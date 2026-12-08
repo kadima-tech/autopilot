@@ -1,8 +1,8 @@
 //! The top navbar: the selected project's views as tabs, the search field
 //! that opens the command palette, and the trailing controls (Capture). The
 //! tabs list a project's sub-views from its workflow
-//! (`autopilot_shared::navigation`), or the portfolio and All Work under All
-//! Projects. The projects themselves are in the rail (`project_rail`).
+//! (`autopilot_shared::navigation`); All Projects, the rail's home tile, has
+//! none. The projects themselves are in the rail (`project_rail`).
 
 use autopilot_shared::present::palette::SEARCH_PLACEHOLDER;
 use autopilot_ui::prelude::*;

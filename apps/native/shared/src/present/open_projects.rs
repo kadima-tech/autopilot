@@ -154,12 +154,12 @@ impl CloseGuard {
                     ));
                 }
                 format!(
-                    "{project_name} still has {}. Closing this tab only removes it from the bar: nothing is stopped, cancelled or archived, and the project stays in Open project and All Work.",
+                    "{project_name} still has {}. Closing it only removes it from the project rail: nothing is stopped, cancelled or archived, and the project stays in Open project and All Projects.",
                     parts.join(" and ")
                 )
             }
             CloseGuard::Unknown => format!(
-                "{project_name} is marked active by the control plane, but its running work is not in this snapshot. Closing this tab does not stop it; the project stays in Open project and All Work."
+                "{project_name} is marked active by the control plane, but its running work is not in this snapshot. Closing it does not stop it; the project stays in Open project and All Projects."
             ),
         }
     }
@@ -328,7 +328,7 @@ mod tests {
         assert!(close_guard(&project, &[]).blocks());
         assert!(close_guard(&project, &[])
             .message("Busy")
-            .contains("Open project and All Work"));
+            .contains("Open project and All Projects"));
     }
 
     #[test]

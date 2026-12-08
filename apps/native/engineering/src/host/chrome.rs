@@ -94,9 +94,12 @@ impl AppWindow {
 
     /// The navbar: the selected project's views as tabs, search and Capture.
     pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
-        // A project lists its workflow's sub-views; All Projects lists the
-        // portfolio and All Work.
-        let (entries, selected_view) = self.nav_toggle(cx);
+        // A project's tabs are its workflow's views. All Projects is the
+        // rail's home tile and has no views of its own, so it shows no tabs.
+        let (entries, selected_view) = match self.app(cx).scope.project_id() {
+            Some(_) => self.nav_toggle(cx),
+            None => (Vec::new(), None),
+        };
         let views: Vec<(SharedString, String)> = entries
             .into_iter()
             .map(|view| (view.title.into(), view.entry.id))
