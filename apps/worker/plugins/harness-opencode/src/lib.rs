@@ -1,7 +1,9 @@
 //! OpenCode on the worker: `opencode run --format json`, and its CLI's own
 //! model list.
 
-use std::path::Path;
+mod local;
+
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
@@ -14,7 +16,7 @@ use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, ModelProbe};
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, HarnessExit, HarnessRun};
+use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, setting, HarnessExit, HarnessRun};
 use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult, WorkerHarness, WorkerPlugin};
@@ -37,7 +39,9 @@ impl WorkerHarness for OpenCode {
 
     async fn models(&self, harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> Option<anyhow::Result<HarnessModelCatalog>> {
         let env = harness_config_env(self, config_path);
-        Some(Ok(cli_model_catalog(harness, &["models".into()], parse_opencode_models, &env, probe).await))
+        let mut catalog = cli_model_catalog(harness, &["models".into()], parse_opencode_models, &env, probe).await;
+        local::merge_models(&mut catalog, local::discover(probe).await);
+        Some(Ok(catalog))
     }
 }
 
@@ -74,13 +78,22 @@ impl Stream {
 /// Verified against `opencode run --format json`: newline-delimited events
 /// `{ type: "step_start" | "step_finish" | "text" | "tool_use" | "error", part? }`
 /// with tool state under `part.state` and errors under `error.data`.
-async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
-    let binary = harness_binary("opencode", "opencode");
-    let model = if ctx.model.contains('/') {
-        ctx.model.clone()
+fn run_model(ctx: &AdapterContext) -> anyhow::Result<(String, Option<local::LocalModel>)> {
+    let base = setting(ctx, "baseUrl");
+    let chosen = ctx.model.trim();
+    let requested = if chosen.contains('/') || (!chosen.is_empty() && base.is_some()) {
+        chosen.to_owned()
     } else {
         autopilot_worker_kit::env::raw_var("OPENCODE_MODEL").unwrap_or_else(|| "opencode/big-pickle".into())
     };
+    let item = local::local_model(&requested, base.as_deref()).map_err(anyhow::Error::msg)?;
+    let model = item.as_ref().map(|item| item.model.clone()).unwrap_or(requested);
+    Ok((model, item))
+}
+
+async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
+    let binary = harness_binary("opencode", "opencode");
+    let (model, server) = run_model(ctx)?;
     // Workstream-scoped: OpenCode keeps its sessions in XDG_DATA_HOME, so a
     // per-run directory would make the next turn's `--session` unresolvable.
     let home = session_home(ctx, "opencode-home").await?;
@@ -93,8 +106,9 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
         None => Default::default(),
     };
+    let imported_config = profile_env.get("XDG_CONFIG_HOME").cloned();
     let tool_env = agent_tool_env(ctx).await?;
-    let env = merged(
+    let mut env = merged(
         merged(merged(merged(process_env(), profile_env), tool_env), credential_env(ctx, "opencode")),
         [
             ("XDG_DATA_HOME", home.join("data").display().to_string()),
@@ -104,6 +118,18 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
             ("CI", "1".into()),
         ],
     );
+    if let Some(item) = server.as_ref() {
+        let config_home = match imported_config {
+            Some(path) => PathBuf::from(path),
+            None => {
+                let path = home.join("config");
+                env.insert("XDG_CONFIG_HOME".into(), path.display().to_string());
+                path
+            }
+        };
+        local::write_provider(&config_home, &item.base_url, &item.model_id).await?;
+        ctx.progress(format!("Local model {} at {}", item.model, local::host_label(&item.base_url)));
+    }
     let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into(), "--dir".into(), ctx.worktree.display().to_string(), "-m".into(), model];
     if let Some(session) = ctx.resume_session_id.as_ref() {
         args.extend(["--session".into(), session.clone()]);
@@ -249,5 +275,33 @@ mod tests {
     fn model_output_becomes_a_deduped_native_id_list() {
         let models = parse_opencode_models("Available models:\n- opencode/big-pickle\nanthropic/claude-sonnet-4\nopencode/big-pickle\n\u{1b}[2mnot a model\u{1b}[0m\n");
         assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opencode/big-pickle", "anthropic/claude-sonnet-4"]);
+    }
+
+    #[test]
+    fn an_ollama_model_uses_the_local_server_and_another_provider_does_not() {
+        let mut ctx = autopilot_worker_kit::testing::context(std::path::Path::new("/repo"));
+        ctx.model = "ollama/qwen4:35b-a3b-nvfp4".into();
+        let (model, server) = run_model(&ctx).unwrap();
+        assert_eq!(model, "ollama/qwen4:35b-a3b-nvfp4");
+        assert_eq!(server.unwrap().base_url, local::DEFAULT_BASE);
+
+        let mut settings = serde_json::Map::new();
+        settings.insert("baseUrl".into(), json!("http://mac.local:11434"));
+        ctx.profile = Some(autopilot_contracts::worker::LeaseProfile {
+            config_dir_env: None,
+            subdir: None,
+            files: Default::default(),
+            settings,
+            source_path: None,
+        });
+        ctx.model = "provider/model".into();
+        let (model, server) = run_model(&ctx).unwrap();
+        assert_eq!(model, "provider/model");
+        assert!(server.is_none());
+
+        ctx.model = "qwen4:35b".into();
+        let (model, server) = run_model(&ctx).unwrap();
+        assert_eq!(model, "ollama/qwen4:35b");
+        assert_eq!(server.unwrap().base_url, "http://mac.local:11434/v1");
     }
 }

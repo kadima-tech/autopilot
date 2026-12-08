@@ -17,6 +17,7 @@ use sqlx::{PgPool, Row};
 use crate::db::{iso_opt, stored_json};
 use crate::domain::project_notes::{self, NoteFilter};
 use crate::domain::task_worker::planning_settings_from;
+use crate::domain::ticket_history::{self, TicketChain};
 use crate::domain::{initiatives, memory, planning, project_mcps, project_tasks, views};
 
 /// How much of a worker's last reply the PM reads.
@@ -237,7 +238,7 @@ fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&
 }
 
 /// The final reply each workstream's worker gave, by workstream id (`latestWorkstreamReplies`).
-async fn latest_workstream_replies(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, String>> {
+pub(crate) async fn latest_workstream_replies(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, String>> {
     if workstream_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -412,7 +413,7 @@ fn harness_context(harness: &Value, worker_adapter: Option<&str>) -> Value {
     Value::Object(out)
 }
 
-fn task_context(task: &Value) -> Value {
+fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::ChainWorkstream>>) -> Value {
     let mut out = Map::new();
     for key in ["id", "title", "status", "kind", "applicationId", "needsDesign"] {
         put(&mut out, key, task.get(key));
@@ -431,6 +432,11 @@ fn task_context(task: &Value) -> Value {
     put(&mut out, "worker", task.pointer("/worker/label"));
     put(&mut out, "workerBlocking", task.pointer("/worker/blocking"));
     put(&mut out, "progress", task.get("progress"));
+    // The ticket's chain, only where it says more than `workstreams` does: an
+    // archived workstream or more than one (a continuation on another harness).
+    if let Some(chain) = chains.get(text(task, "id")).filter(|chain| chain.len() > 1 || chain.iter().any(|ws| ws.archived)) {
+        out.insert("history".into(), TicketChain::new(chain).view(false, &HashMap::new()));
+    }
     Value::Object(out)
 }
 
@@ -466,15 +472,22 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
         .into_iter()
         .map(|(id, name)| json!({ "id": id, "name": name }))
         .collect();
-    let archived: Vec<Value> = sqlx::query_as::<_, (String, Option<String>, String)>(
-        "select id, project_task_id, title from workstreams where project_id=$1 and archived order by updated_at desc limit 20",
+    let archived_rows = sqlx::query_as::<_, (String, Option<String>, String, String)>(
+        "select id, project_task_id, title, status from workstreams where project_id=$1 and archived order by updated_at desc limit 20",
     )
     .bind(project_id)
     .fetch_all(db)
-    .await?
-    .into_iter()
-    .map(|(id, task, title)| json!({ "id": id, "projectTaskId": task, "title": title }))
-    .collect();
+    .await?;
+    let archived_ids: Vec<String> = archived_rows.iter().map(|(id, ..)| id.clone()).collect();
+    let archived_links = ticket_history::links(db, &archived_ids).await?;
+    let archived: Vec<Value> = archived_rows
+        .into_iter()
+        .map(|(id, task, title, status)| {
+            let mut entry = json!({ "id": id, "projectTaskId": task, "title": title, "status": status });
+            ticket_history::put_links(&mut entry, archived_links.get(&id));
+            entry
+        })
+        .collect();
     let configuration: Value = sqlx::query_scalar::<_, Option<Value>>("select configuration from projects where id=$1")
         .bind(project_id)
         .fetch_optional(db)
@@ -541,8 +554,18 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
     };
     let initiative_views: Vec<Value> = initiative_views.iter().map(serde_json::to_value).collect::<serde_json::Result<_>>()?;
     let freshness = repository_freshness(db, &listed_ids).await?;
-    let pm_workstreams: Vec<Value> =
-        listed.iter().map(|workstream| pm_workstream(workstream, replies.get(text(workstream, "id")), freshness.get(text(workstream, "id")))).collect();
+    let links = ticket_history::links(db, &listed_ids).await?;
+    let pm_workstreams: Vec<Value> = listed
+        .iter()
+        .map(|workstream| {
+            let id = text(workstream, "id");
+            let mut entry = pm_workstream(workstream, replies.get(id), freshness.get(id));
+            ticket_history::put_links(&mut entry, links.get(id));
+            entry
+        })
+        .collect();
+    let shown_tasks: Vec<String> = tasks.iter().take(100).map(|task| text(task, "id").to_string()).collect();
+    let chains = ticket_history::load_chains(db, &shown_tasks).await?;
     let repository_sync = project_repository_sync(db, project_id, &pm_workstreams).await?;
     let plan: Value = sqlx::query("select body, revision, updated_at from planning_plans where project_id=$1")
         .bind(project_id)
@@ -583,7 +606,7 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
         "counts".into(),
         json!({ "tasks": count_by(&tasks, "status"), "workstreams": count_by(&workstreams, "status"), "notes": count_by(&notes, "status") }),
     );
-    out.insert("tasks".into(), Value::Array(tasks.iter().take(100).map(task_context).collect()));
+    out.insert("tasks".into(), Value::Array(tasks.iter().take(100).map(|task| task_context(task, &chains)).collect()));
     out.insert("noteCount".into(), json!(notes.len()));
     let note_views: Vec<Value> = notes
         .iter()
@@ -817,6 +840,17 @@ pub fn turn_brief(context: &Value) -> Value {
 pub fn brief_lines(context: &Value) -> [String; 2] {
     [TURN_BRIEF_HINT.to_string(), js::stringify_pretty(&turn_brief(context))]
 }
+/// One ticket's whole chain for the ticket read: every workstream on it,
+/// archived ones too, with every run, the harness it ran on, its error, the
+/// worker's latest reply and the change request, and what the chain came to.
+pub async fn ticket_history_view(db: &PgPool, task_id: &str) -> Result<Value> {
+    let chains = ticket_history::load_chains(db, &[task_id.to_string()]).await?;
+    let chain = chains.get(task_id).map(Vec::as_slice).unwrap_or_default();
+    let ids: Vec<String> = chain.iter().map(|ws| ws.id.clone()).collect();
+    let replies = latest_workstream_replies(db, &ids).await?;
+    Ok(TicketChain::new(chain).view(true, &replies))
+}
+
 const WORKSTREAM_CONVERSATION_TYPES: [&str; 3] = ["user.message", "agent.message", "run.failed"];
 const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
 pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
@@ -848,6 +882,19 @@ pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) ->
     let freshness = repository_freshness(db, &ids).await?;
     let mut workstream = pm_workstream(&view, replies.get(&workstream_id), freshness.get(&workstream_id));
     workstream["archived"] = json!(archived);
+    ticket_history::put_links(&mut workstream, ticket_history::links(db, &ids).await?.get(&workstream_id));
+    if archived {
+        if let Some(successor) = ticket_history::live_successor(db, &workstream_id).await? {
+            workstream["liveSuccessor"] = json!(successor);
+        }
+    }
+    // The ticket's chain: this workstream's latest run is not the ticket's outcome.
+    if let Some(task_id) = view.get("projectTaskId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        let chains = ticket_history::load_chains(db, &[task_id.to_string()]).await?;
+        if let Some(chain) = chains.get(task_id).filter(|chain| chain.len() > 1) {
+            workstream["ticketHistory"] = TicketChain::new(chain).view(false, &HashMap::new());
+        }
+    }
     let newest_reply = events.iter().rposition(|event| event.try_get::<String, _>("type").is_ok_and(|kind| kind == "agent.message"));
     let last = events.len().saturating_sub(1);
     let mut conversation = Vec::new();

@@ -74,6 +74,13 @@
                 "label": "Agent",
                 "placeholder": "build",
                 "type": "text"
+              },
+              {
+                "help": "OpenAI-compatible address of a local model server, such as Ollama on this computer or another machine on your network. A model named ollama/… uses this address, or http://127.0.0.1:11434/v1 when it is empty. The server does not read the OpenCode account key.",
+                "key": "baseUrl",
+                "label": "Local server",
+                "placeholder": "http://127.0.0.1:11434/v1",
+                "type": "text"
               }
             ],
             "versionArgs": [
@@ -161,6 +168,13 @@
               "key": "agent",
               "label": "Agent",
               "placeholder": "build",
+              "type": "text"
+            },
+            {
+              "help": "OpenAI-compatible address of a local model server, such as Ollama on this computer or another machine on your network. A model named ollama/… uses this address, or http://127.0.0.1:11434/v1 when it is empty. The server does not read the OpenCode account key.",
+              "key": "baseUrl",
+              "label": "Local server",
+              "placeholder": "http://127.0.0.1:11434/v1",
               "type": "text"
             }
           ],
@@ -2026,6 +2040,13 @@
                 "label": "Agent",
                 "placeholder": "build",
                 "type": "text"
+              },
+              {
+                "help": "OpenAI-compatible address of a local model server, such as Ollama on this computer or another machine on your network. A model named ollama/… uses this address, or http://127.0.0.1:11434/v1 when it is empty. The server does not read the OpenCode account key.",
+                "key": "baseUrl",
+                "label": "Local server",
+                "placeholder": "http://127.0.0.1:11434/v1",
+                "type": "text"
               }
             ],
             "versionArgs": [
@@ -2113,6 +2134,13 @@
               "key": "agent",
               "label": "Agent",
               "placeholder": "build",
+              "type": "text"
+            },
+            {
+              "help": "OpenAI-compatible address of a local model server, such as Ollama on this computer or another machine on your network. A model named ollama/… uses this address, or http://127.0.0.1:11434/v1 when it is empty. The server does not read the OpenCode account key.",
+              "key": "baseUrl",
+              "label": "Local server",
+              "placeholder": "http://127.0.0.1:11434/v1",
               "type": "text"
             }
           ],

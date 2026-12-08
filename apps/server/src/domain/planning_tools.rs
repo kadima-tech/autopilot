@@ -23,7 +23,7 @@ use crate::domain::planning_context::{self, TURN_BRIEF_HINT, WORKSTREAM_NOT_IN_P
 use crate::domain::planning_turns::Conversation;
 use crate::domain::pm_notes::{create_pm_notes, PmNoteDraft, PmNotesInput};
 use crate::domain::tool_input::{self, Fields};
-use crate::domain::{memory, planning, planning_refinement, project_notes, project_tasks, tools};
+use crate::domain::{memory, planning, planning_refinement, project_notes, project_tasks, ticket_history, tools};
 
 const TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative", "ask"];
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
@@ -201,7 +201,8 @@ async fn context_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Va
         if let Some(task_id) = filter.get("taskId").and_then(Value::as_str) {
             let found = task_in_project(db, task_id, &t.project_id).await?;
             let id = js::to_string(found.get("id")).unwrap_or_default();
-            return Ok(json!({ "ok": true, "result": { "task": project_tasks::get_project_task_view(db, &id).await? } }));
+            let history = planning_context::ticket_history_view(db, &id).await?;
+            return Ok(json!({ "ok": true, "result": { "task": project_tasks::get_project_task_view(db, &id).await?, "history": history } }));
         }
         if let Some(workstream_id) = filter.get("workstreamId").and_then(Value::as_str) {
             let conversation = planning_context::workstream_conversation(db, workstream_id, &t.project_id).await?.map_err(thrown)?;
@@ -522,13 +523,22 @@ async fn ask_tool(p: &Planning<'_>, t: &Turn, c: &Conversation, input: Option<&V
                 .fetch_optional(db)
                 .await?;
             let (id, title, archived) = found.ok_or_else(|| thrown(WORKSTREAM_NOT_IN_PROJECT))?;
-            if archived {
-                return Err(thrown("This workstream is archived; restore it with unarchive_workstream before asking its worker."));
-            }
+            // An archived workstream continued elsewhere is asked through its live successor.
+            let (id, title) = match archived {
+                false => (id, title),
+                true => match ticket_history::live_successor(db, &id).await? {
+                    Some(successor) => {
+                        let title: Option<String> = sqlx::query_scalar("select title from workstreams where id=$1").bind(&successor).fetch_one(db).await?;
+                        (successor, title)
+                    }
+                    None => return Err(thrown("This workstream is archived; restore it with unarchive_workstream before asking its worker.")),
+                },
+            };
             let name = agent_threads::worker_name(title.as_deref().unwrap_or(&id));
             Answerer { kind: "workstream", id, name }
         }
     };
+    let answerer_id = answerer.id.clone();
     let mut asked = agent_threads::ask(p.hub, &t.project_id, &asker, &answerer, &question, &request_key, Some(&t.id)).await?;
     changed(db, &t.project_id, &c.id).await?;
     let who = if project_id.is_some() { "The other PM" } else { "The worker" };
@@ -537,5 +547,12 @@ async fn ask_tool(p: &Planning<'_>, t: &Turn, c: &Conversation, input: Option<&V
     } else {
         format!("Asked. {who}'s reply comes back to you in a later turn, which starts by itself; end this turn and say what you asked.")
     });
+    if let Some(asked_for) = workstream_id.as_deref().filter(|asked_for| *asked_for != answerer_id) {
+        asked["redirectedFrom"] = json!(asked_for);
+        asked["note"] = json!(format!(
+            "{} Workstream {asked_for} is archived and was continued in {answerer_id}, so the question went to that workstream's worker.",
+            asked["note"].as_str().unwrap_or_default()
+        ));
+    }
     Ok(json!({ "ok": true, "result": asked }))
 }

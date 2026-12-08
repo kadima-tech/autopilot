@@ -69,10 +69,10 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
     let mut tx = db.begin().await?;
     // Through the chat's one writer, so a streamed message grows in its row.
     let fields = payload.as_object().cloned().unwrap_or_default();
-    let seqs = vec![append_chat(&mut tx, ChatSurface::Workstream, &lease.workstream_id, Some(&lease.run_id), &kind, &fields, "worker").await?];
+    let seq = append_chat(&mut tx, ChatSurface::Workstream, &lease.workstream_id, Some(&lease.run_id), &kind, &fields, "worker").await?;
     tx.commit().await?;
     let mut conn = db.acquire().await?;
-    observe_checkpoint_event(&mut conn, &lease.run_id, &kind, &payload, seqs.first().copied()).await?;
+    observe_checkpoint_event(&mut conn, &lease.run_id, &kind, &payload, Some(seq)).await?;
     if kind == "session.started" {
         // Harness state the next run on this workstream needs before it starts.
         let session_id = match reported_payload.get("sessionId") {

@@ -221,6 +221,7 @@
           "id": "ws_later",
           "importedSession": null,
           "latestRun": null,
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -234,6 +235,7 @@
             "stopped": false,
             "tone": "faint"
           },
+          "previous": [],
           "projectId": "proj_reads",
           "projectTaskId": null,
           "repoId": "repo_reads",
@@ -288,6 +290,7 @@
             "workstreamId": "ws_open",
             "worktreePath": null
           },
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -301,6 +304,7 @@
             "stopped": false,
             "tone": "amber"
           },
+          "previous": [],
           "projectId": "proj_reads",
           "projectTaskId": null,
           "repoId": "repo_reads",
