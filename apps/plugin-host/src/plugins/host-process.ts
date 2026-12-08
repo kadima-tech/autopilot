@@ -157,7 +157,7 @@ function activate(params: {
   return null;
 }
 
-/** A route the built-in plugins serve, as Fastify registered it (`/api/projects/:id/integrations/github/repositories`). */
+/** A route the built-in plugins serve, as Fastify registered it (`/api/things/:id`). */
 interface ServedRoute {
   method: string;
   url: string;

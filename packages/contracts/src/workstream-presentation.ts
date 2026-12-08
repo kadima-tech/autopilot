@@ -32,8 +32,7 @@ export type WorkstreamState = (typeof WORKSTREAM_STATES)[number];
 
 export type PresentationTone = "faint" | "normal" | "accent" | "amber" | "red" | "green";
 
-/** Sidebar groups, top to bottom. Attention items also list in `needs_action`, one row each. */
-export const SIDEBAR_GROUPS = ["ready", "needs_action", "running", "backlog", "queued", "recent", "archived"] as const;
+export const SIDEBAR_GROUPS = ["ready", "needs_action", "running", "backlog", "queued", "archived"] as const;
 export type SidebarGroup = (typeof SIDEBAR_GROUPS)[number];
 
 export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; tone: PresentationTone }> = {
@@ -115,13 +114,42 @@ function sidebarGroup(input: PresentationInput): SidebarGroup {
       return "backlog";
     case "queued":
       return "queued";
-    case "done":
-    case "cancelled":
-    case "failed":
-      return "recent";
     default:
       return "needs_action";
   }
+}
+
+export interface AutoArchiveInput {
+  status: string;
+  archived: boolean;
+  archiveDecided: boolean;
+  liveRun: boolean;
+  unpushed: boolean;
+  openChange: boolean;
+  changeClosed: boolean;
+  attentionCount: number;
+}
+
+export function autoArchiveReason(input: AutoArchiveInput): string | null {
+  if (input.archived || input.archiveDecided || input.liveRun || input.unpushed) return null;
+  if (input.status === "done") return "finished: done";
+  if (input.openChange || input.attentionCount > 0) return null;
+  if (input.status === "cancelled") return "finished: cancelled";
+  if (input.changeClosed) return "finished: change closed";
+  if (input.status === "failed") return "finished: failed";
+  return null;
+}
+
+export function linkedChangeFlags(
+  linked: boolean,
+  change: { state?: string | null; merged?: boolean | null } | null,
+): { openChange: boolean; changeClosed: boolean } {
+  if (!change) return { openChange: linked, changeClosed: false };
+  const state = (change.state ?? "").toLowerCase();
+  if (change.merged === true || state === "merged") return { openChange: false, changeClosed: false };
+  if (state === "closed" || state === "locked") return { openChange: false, changeClosed: true };
+  if (linked || state.length > 0) return { openChange: true, changeClosed: false };
+  return { openChange: false, changeClosed: false };
 }
 
 function workstreamState(input: PresentationInput): WorkstreamState {

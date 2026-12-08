@@ -1,6 +1,6 @@
 # Bug report screenshots: the private store
 
-The bug reporter (`plugins/github/bug-report.ts`) files reports as issues on
+The bug reporter (`apps/server/src/plugins/github/bug_report.rs`) files reports as issues on
 `kadima-tech/autopilot`, which is public. Screenshots must not be readable by
 everyone, so they are not put on GitHub. They go to a private store, and the
 issue links the stored copy.
@@ -22,8 +22,8 @@ issue links the stored copy.
 
 ## The endpoint contract
 
-autopilot-web implements this; `plugins/github/bug-report-store.ts` is the
-client.
+autopilot-web implements this; `apps/server/src/plugins/github/bug_report_store.rs`
+is the client.
 
 ```text
 POST {base}/v1/bug-reports/screenshots

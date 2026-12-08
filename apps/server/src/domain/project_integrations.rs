@@ -14,7 +14,7 @@
 use autopilot_contracts::js;
 use autopilot_contracts::views::{
     IntegrationSyncState, ProjectIntegrationAuth, ProjectIntegrationAuthState, ProjectIntegrationStatus, ProjectIntegrationView,
-    PublishedIntegration, TrackerInEffect,
+    PublishedAuthChange, PublishedIntegration, TrackerInEffect,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -95,12 +95,14 @@ fn default_auth(configured: bool) -> ProjectIntegrationAuth {
 
 /// `publishIntegrationViews` for the native trackers' connections that
 /// `only` names (`{ id }`, `{ provider }`, or `{}` for all): each tracker in
-/// effect (`in_effect`, by provider) reads its own; a connection whose tracker
-/// is off, or whose config does not parse, is published unread.
+/// effect (`in_effect`, by provider) reads its own, with any credential it
+/// shares across projects filled in, and its auth now and when that changes;
+/// a connection whose tracker is off, or whose config does not parse, is
+/// published unread.
 pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String]) -> anyhow::Result<()> {
     let providers: Vec<String> = crate::plugins::native::native_tracker_providers().into_iter().map(str::to_string).collect();
     let rows = sqlx::query(
-        "select id, provider, config from project_integrations
+        "select id, provider, config, status from project_integrations
           where provider = any($1) and ($2::text is null or id = $2) and ($3::text is null or provider = $3)
           order by created_at asc",
     )
@@ -109,16 +111,27 @@ pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String
     .bind(only.get("provider").and_then(Value::as_str))
     .fetch_all(db)
     .await?;
+    let now = js::now_ms();
     for row in rows {
         let provider: String = row.try_get("provider")?;
-        let raw = stored_object(row.try_get("config")?);
+        let stored = stored_object(row.try_get("config")?);
+        let status = stored_object(row.try_get("status")?);
         let tracker = crate::plugins::native::native_tracker(&provider).filter(|_| in_effect.contains(&provider));
-        let read = tracker.and_then(|tracker| tracker.view(&Value::Object(raw.clone())).ok());
-        let (config, configured) = match read {
-            Some((Value::Object(config), configured)) => (config, configured),
-            _ => unread(&raw),
+        let published = match tracker {
+            Some(tracker) => {
+                let raw = Value::Object(tracker.with_shared_credential(db, stored.clone()).await);
+                match tracker.view(&raw) {
+                    Ok((Value::Object(config), configured)) => {
+                        let auth_at = |at: f64| tracker.auth(&raw, &status, at).unwrap_or_else(|| default_auth(configured));
+                        // When the auth will change with nothing written, publish that too.
+                        let auth_from = tracker.auth_changes_at(&raw).filter(|at| *at > now).map(|at| PublishedAuthChange { at: js::iso_from_ms(at), auth: auth_at(at) });
+                        PublishedIntegration { config, configured, auth: auth_at(now), auth_from }
+                    }
+                    _ => unread_published(&stored),
+                }
+            }
+            None => unread_published(&stored),
         };
-        let published = PublishedIntegration { config, configured, auth: default_auth(configured), auth_from: None };
         sqlx::query("update project_integrations set published = $2::jsonb where id = $1")
             .bind(row.try_get::<String, _>("id")?)
             .bind(serde_json::to_value(&published)?)
@@ -126,6 +139,12 @@ pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String
             .await?;
     }
     Ok(())
+}
+
+/// What a connection whose tracker is off, or whose config does not parse, publishes.
+fn unread_published(raw: &Map<String, Value>) -> PublishedIntegration {
+    let (config, configured) = unread(raw);
+    PublishedIntegration { config, configured, auth: default_auth(configured), auth_from: None }
 }
 
 fn map_view(row: &PgRow, trackers: &[TrackerInEffect]) -> sqlx::Result<ProjectIntegrationView> {

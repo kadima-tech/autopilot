@@ -7476,11 +7476,11 @@
           "url",
           "sha256",
           "asset"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DevBuildAnswer": {
         "type": "object",
+        "description": "Runs on workers never stop for an app update, so nothing here holds an install back.",
         "properties": {
           "release": {
             "anyOf": [
@@ -7495,9 +7495,7 @@
         },
         "required": [
           "release"
-        ],
-        "description": "Runs on workers never stop for an app update, so nothing here holds an install back.",
-        "x-generated": "typescript"
+        ]
       },
       "DevBuildAsset": {
         "type": "object",
@@ -7516,8 +7514,7 @@
           "id",
           "name",
           "size"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DiscoveryDecisionKind": {
         "type": "string",
@@ -8298,8 +8295,7 @@
               "error"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubOAuthStartView": {
         "type": "object",
@@ -8326,8 +8322,7 @@
           "verificationUri",
           "expiresAt",
           "intervalSeconds"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubRepositoryList": {
         "type": "object",
@@ -8346,8 +8341,7 @@
         "required": [
           "repositories",
           "truncated"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubRepositorySummary": {
         "type": "object",
@@ -8395,8 +8389,7 @@
           "description",
           "htmlUrl",
           "pushedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "HarnessAllowanceKind": {
         "type": "string",
@@ -23340,8 +23333,7 @@
               "running",
               "needs_action",
               "archived",
-              "ready",
-              "recent"
+              "ready"
             ]
           },
           "active": {
@@ -28726,8 +28718,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/app-releases.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -28793,8 +28785,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/app-releases.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -29884,8 +29876,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/bug-report-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -33012,8 +33004,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36580,8 +36572,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36670,8 +36662,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36759,8 +36751,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -42953,7 +42945,7 @@
     "/api/workstreams": {
       "get": {
         "summary": "List workstreams",
-        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap.\n",
+        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap. Finished work (merged, a closed change\nrequest, or cancelled or failed with nothing left open) is archived\non its own. A live run, an open change request, or commits that have\nnot reached the remote stay in the normal list, and restoring a\nworkstream puts it back there.\n",
         "parameters": [
           {
             "name": "archived",

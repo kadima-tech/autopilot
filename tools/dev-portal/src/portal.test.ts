@@ -42,8 +42,8 @@ test("the route reader finds the server's routes, the plugins' and the worker so
   assert.equal(find("POST", "/api/commands")?.typescript, null, "and by nothing in TypeScript");
   assert.equal(find("GET", "/api/worker")?.kind, "websocket");
   assert.ok(find("POST", "/api/agent/tools/call/:key"), "the plugin tool route is found");
-  assert.ok(find("GET", "/api/integrations/github/oauth/status")?.typescript, "a built-in plugin's Fastify route is found");
   assert.ok(find("GET", "/api/canvas/:project_id")?.rust, "a native plugin's route is the server's own");
+  assert.ok(find("GET", "/api/integrations/github/oauth/status")?.rust, "and so is a native tracker's");
   assert.equal(find("GET", "/api/health")?.operator, false);
   assert.equal(find("GET", "/api/projects")?.operator, true);
 });

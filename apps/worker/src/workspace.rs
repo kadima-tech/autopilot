@@ -1518,7 +1518,7 @@ mod tests {
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
         let credential = ForgeCredential::leased(None);
         let lease = forge_lease(&url, None);
-        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", &credential, quiet, quiet).await.unwrap();
+        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &credential, quiet, quiet).await.unwrap();
         commit(&first.path, "README.md", "ours\n").await;
         let old = push_git_worktree(&first, &lease, None, &credential, false).await.unwrap().head_sha.unwrap();
         // Main moves on and changes the same line: the branch is stale and conflicts.
@@ -1530,7 +1530,7 @@ mod tests {
 
         // The run brings its branch up to date with standard git and commits the merge itself.
         let next = forge_lease(&url, Some(&old));
-        let running = prepare_git_worktree(&config, "ws_1", &next, "main", &credential, quiet, quiet).await.unwrap();
+        let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, &credential, quiet, quiet).await.unwrap();
         git(&running.path, &["fetch", "-q", "origin", "main"]).await.unwrap();
         assert!(git(&running.path, &["merge", "--no-ff", "origin/main"]).await.is_err(), "the merge conflicts");
         tokio::fs::write(running.path.join("README.md"), "ours and theirs\n").await.unwrap();
@@ -1546,12 +1546,12 @@ mod tests {
 
         // The run's branch is its own: rewriting it (here onto main) is pushed too, and the next run builds on it.
         let after_merge = forge_lease(&url, Some(&merged));
-        let rewriting = prepare_git_worktree(&config, "ws_1", &after_merge, "main", &credential, quiet, quiet).await.unwrap();
+        let rewriting = prepare_git_worktree(&config, "ws_1", &after_merge, "main", None, &credential, quiet, quiet).await.unwrap();
         git(&rewriting.path, &["reset", "-q", "--hard", "origin/main"]).await.unwrap();
         commit(&rewriting.path, "README.md", "ours and theirs, linear\n").await;
         let rewritten = git(&rewriting.path, &["rev-parse", "HEAD"]).await.unwrap();
         assert_eq!(push_git_worktree(&rewriting, &after_merge, None, &credential, false).await.unwrap().head_sha, Some(rewritten.clone()));
-        let again = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&rewritten)), "main", &credential, quiet, quiet).await.unwrap();
+        let again = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&rewritten)), "main", None, &credential, quiet, quiet).await.unwrap();
         assert_eq!(git(&again.path, &["rev-parse", "HEAD"]).await.unwrap(), rewritten);
     }
 

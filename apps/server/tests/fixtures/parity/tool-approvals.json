@@ -428,8 +428,8 @@
     "response": {
       "ok": true,
       "result": {
-        "approvalId": "<generated>",
-        "decision": "pending"
+        "decision": "deny",
+        "message": "Autopilot does not let a run perform `git push to main`: A workstream never changes main directly: main changes only through the workstream's pull request, which the user reviews and merges. Instead: commit on this run's own branch (merging main into it is fine); the platform pushes that branch and opens the pull request. Do not retry it another way."
       }
     }
   },
@@ -1048,25 +1048,6 @@
           "action": "tool",
           "note": null,
           "review_id": null,
-          "run_id": "run_approve",
-          "scope": {
-            "alwaysAsk": true,
-            "input": {
-              "command": "git push --force origin main",
-              "description": "Check"
-            },
-            "operation": "git push --force",
-            "rule": null,
-            "tool": "Bash"
-          },
-          "status": "pending",
-          "task_id": "task_approve",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "action": "tool",
-          "note": null,
-          "review_id": null,
           "run_id": "turn_plan",
           "scope": {
             "chat": {
@@ -1297,33 +1278,6 @@
             },
             "severity": "normal",
             "title": "Run `gh repo delete acme/app --yes`"
-          },
-          "run_id": "run_approve",
-          "turn_id": "run_approve",
-          "type": "approval.requested",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "actor_id": "worker",
-          "chat_id": "ws_approve",
-          "chat_surface": "workstream",
-          "payload": {
-            "action": "tool",
-            "approvalId": "<generated>",
-            "detail": "Check\n\ngit push --force origin main\n\nThis GitHub operation always asks (A force push rewrites published history, which cannot be undone from the run.) Approve allows this one call; Always allow and auto-approve do not apply.",
-            "runId": "run_approve",
-            "scope": {
-              "alwaysAsk": true,
-              "input": {
-                "command": "git push --force origin main",
-                "description": "Check"
-              },
-              "operation": "git push --force",
-              "rule": null,
-              "tool": "Bash"
-            },
-            "severity": "normal",
-            "title": "Run `git push --force origin main`"
           },
           "run_id": "run_approve",
           "turn_id": "run_approve",
