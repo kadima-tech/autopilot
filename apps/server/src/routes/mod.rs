@@ -19,6 +19,7 @@ mod diffs;
 mod environments;
 mod forge;
 mod git;
+mod github;
 mod harnesses;
 mod health;
 mod integrations;
@@ -72,6 +73,7 @@ pub fn router() -> Router<AppState> {
         .merge(desktop::routes())
         .merge(diffs::routes())
         .merge(git::routes())
+        .merge(github::routes())
         .merge(harnesses::routes())
         .merge(health::routes())
         .merge(investigations::routes())

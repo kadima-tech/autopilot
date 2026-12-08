@@ -585,6 +585,34 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { ok: false, error: No settings provided }
   schemas:
+    DevBuildAnswer:
+      type: object
+      description: Runs on workers never stop for an app update, so nothing here holds an install back.
+      properties:
+        release:
+          anyOf:
+            - type: "null"
+            - $ref: "#/components/schemas/DevBuild"
+      required: [release]
+    DevBuild:
+      type: object
+      properties:
+        tag: { type: string }
+        version: { type: string }
+        build: { type: number }
+        commit: { type: string }
+        publishedAt: { type: string }
+        url: { type: string }
+        sha256: { type: string }
+        asset: { $ref: "#/components/schemas/DevBuildAsset" }
+      required: [tag, version, build, commit, publishedAt, url, sha256, asset]
+    DevBuildAsset:
+      type: object
+      properties:
+        id: { type: number }
+        name: { type: string }
+        size: { type: number }
+      required: [id, name, size]
     SystemUpdateCheck:
       type: object
       properties:

@@ -77,7 +77,7 @@ permissions or the account.
 
 A run gets the project's GitHub token as before: `AUTOPILOT_GITHUB_TOKEN`
 plus a per-command git credential helper (`githubGitEnv` in
-`plugins/github/forge-git-auth.ts`). It now also gets `GH_TOKEN`, set to the
+`apps/server/src/plugins/github/forge.rs`). It now also gets `GH_TOKEN`, set to the
 same value, so `gh` acts as the project's GitHub connection rather than as
 whatever account the machine's `gh` is logged in to. This adds no credential.
 The worker redacts every value of the forge credential from the run's output.

@@ -496,6 +496,9 @@ impl Live<'_> {
     }
 }
 
+/// A ticket's title and objective, then its workstream's.
+type TicketRow = (Option<String>, Option<String>, Option<String>, Option<String>);
+
 impl ReviewPorts for Live<'_> {
     fn get<'a>(&'a self, collection: &'a str, key: &'a str) -> BoxFuture<'a, Result<Value>> {
         async move { self.storage().get(collection, key).await }.boxed()
@@ -589,7 +592,7 @@ impl ReviewPorts for Live<'_> {
         async move {
             let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"));
             let task = text(payload, "taskId");
-            let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            let row: Option<TicketRow> = sqlx::query_as(
                 "select t.title, t.objective, w.title, w.objective
                    from (select 1) one
                    left join workstreams w on w.id = $2 and w.project_id = $1

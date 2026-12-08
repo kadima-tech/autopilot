@@ -14,10 +14,11 @@ use autopilot_contracts::domain::{PushRefusalKind, WorkspaceMode, WorkstreamStat
 use autopilot_contracts::js;
 use autopilot_contracts::schema::js_to_number;
 use autopilot_contracts::workstream_attention::{unpushed_attention_detail, unpushed_refused_attention};
+use autopilot_contracts::workstream_presentation::{auto_archive_reason, linked_change_flags, AutoArchiveInput};
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Row};
 
 /// What a pause that waits for a person asks of them; the pause itself says the rest.
 pub const PAUSE_ATTENTION_DETAIL: &str = "Nothing continues this run by itself. Resume it when you are ready.";
@@ -623,9 +624,33 @@ fn observed_change_link(status: Option<&Value>) -> Option<ChangeLink> {
     Some(ChangeLink { url, number: if valid { number } else { 0.0 }, provider: status.get("provider").and_then(Value::as_str).unwrap_or("").to_string() })
 }
 
+fn run_is_live(status: &str) -> bool {
+    matches!(status, "queued" | "leased" | "running" | "recovering" | "pending_approval" | "paused" | "stalled")
+}
+
+fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_archived: bool, linked: bool) -> Option<&'static str> {
+    let status = if kind == Some("investigation") && projection.status == "ready_to_merge" { "done" } else { projection.status };
+    let archived = if projection.archived_changed { projection.archived } else { stored_archived };
+    let (state, merged) = match projection.workspace.pr_status.as_ref() {
+        Some(status) => (status.get("state").and_then(Value::as_str), status.get("merged").and_then(Value::as_bool).unwrap_or(false)),
+        None => (None, false),
+    };
+    let (open_change, change_closed) = linked_change_flags(linked, state, merged);
+    auto_archive_reason(&AutoArchiveInput {
+        status: status.to_owned(),
+        archived,
+        archive_decided: projection.archived_changed,
+        live_run: projection.run_statuses.iter().any(|(_, status)| run_is_live(status)),
+        unpushed: projection.workspace.unpushed.is_some(),
+        open_change,
+        change_closed,
+        attention_count: projection.attentions.len() as i64,
+    })
+}
+
 /// Rebuild one workstream's projected columns, runs and attention items from
 /// its log, under its lock, in `tx`'s transaction.
-pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<()> {
+pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Option<i64>> {
     lock_workstream(tx, workstream_id).await?;
     let rows: Vec<(i64, String, Value)> = sqlx::query_as(&format!(
         "select seq, type, payload from events where workstream_id = $1 and {PROJECTION_EVENT_FILTER} order by seq asc"
@@ -633,12 +658,36 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
     .bind(workstream_id)
     .fetch_all(&mut *tx)
     .await?;
-    let version = rows.last().map_or(0, |row| row.0);
+    let mut version = rows.last().map_or(0, |row| row.0);
     let events: Vec<LoggedEvent> = rows.into_iter().map(|(_, kind, payload)| LoggedEvent { kind, payload }).collect();
     let projection = project(&events);
     let ws = &projection.workspace;
     let link = projection.change_request.clone().or_else(|| observed_change_link(ws.pr_status.as_ref()));
     let pr_number = link.as_ref().map(|link| link.number).filter(|number| *number != 0.0 && !number.is_nan()).map(js::number);
+    let stored = sqlx::query("select kind, archived from workstreams where id = $1").bind(workstream_id).fetch_optional(&mut *tx).await?;
+    let mut archived_changed = projection.archived_changed;
+    let mut archived = projection.archived;
+    let mut recorded = None;
+    if let Some(row) = stored {
+        let kind: Option<String> = row.try_get("kind")?;
+        let stored_archived: bool = row.try_get("archived")?;
+        let linked = link.as_ref().is_some_and(|link| !link.url.is_empty() || (link.number.is_finite() && link.number > 0.0));
+        if let Some(reason) = finish_archive_reason(&projection, kind.as_deref(), stored_archived, linked) {
+            let seq: i64 = sqlx::query_scalar(
+                "insert into events (workstream_id, run_id, type, payload, actor_id, created_at, chat_surface, chat_id, turn_id)
+                 values ($1, null, 'workstream.archived', $2::jsonb, 'system', now(), 'workstream', $1, null)
+                 returning seq",
+            )
+            .bind(workstream_id)
+            .bind(json!({ "reason": reason }))
+            .fetch_one(&mut *tx)
+            .await?;
+            archived_changed = true;
+            archived = true;
+            version = seq;
+            recorded = Some(seq);
+        }
+    }
 
     // An investigation has no change request to merge: a completed run is its finished state.
     sqlx::query(
@@ -660,8 +709,8 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
     .bind(link.as_ref().map(|link| link.url.clone()).filter(|url| !url.is_empty()))
     .bind(pr_number)
     .bind(link.as_ref().map(|link| link.provider.clone()).filter(|provider| !provider.is_empty()))
-    .bind(projection.archived_changed)
-    .bind(projection.archived)
+    .bind(archived_changed)
+    .bind(archived)
     .bind(version)
     .bind(&ws.head_sha)
     .bind(&ws.pr_status)
@@ -710,7 +759,7 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
         .execute(&mut *tx)
         .await?;
     }
-    Ok(())
+    Ok(recorded)
 }
 
 #[cfg(test)]
@@ -725,6 +774,44 @@ mod tests {
     fn attention_ids_hash_the_dedupe_key() {
         assert_eq!(attention_id("approval:apv_1").len(), 16);
         assert!(attention_id("x").starts_with("att_11f6ad8ec52a"));
+    }
+
+    #[test]
+    fn finished_work_is_archived_unless_someone_still_wants_it() {
+        let done = project(&events(&[("workstream.integrated", json!({ "branch": "b" }))]));
+        assert_eq!(finish_archive_reason(&done, None, false, false), Some("finished: done"));
+        assert_eq!(finish_archive_reason(&done, None, true, false), None);
+        let mut restored = done.clone();
+        restored.archived = false;
+        restored.archived_changed = true;
+        assert_eq!(finish_archive_reason(&restored, None, false, false), None);
+
+        let held = project(&events(&[
+            ("workstream.unpushed.held", json!({ "runtimeId": "rt", "runtimeName": "Box", "sha": "abc" })),
+            ("workstream.integrated", json!({ "branch": "b" })),
+        ]));
+        assert_eq!(finish_archive_reason(&held, None, false, false), None);
+
+        let investigation = project(&events(&[
+            ("run.queued", json!({ "runId": "r", "taskId": "t" })),
+            ("run.completed", json!({ "runId": "r" })),
+        ]));
+        assert_eq!(investigation.status, "ready_to_merge");
+        assert_eq!(finish_archive_reason(&investigation, Some("investigation"), false, false), Some("finished: done"));
+        assert_eq!(finish_archive_reason(&investigation, None, false, false), None);
+
+        let live = project(&events(&[
+            ("run.queued", json!({ "runId": "r", "taskId": "t" })),
+            ("run.started", json!({ "runId": "r" })),
+        ]));
+        assert_eq!(finish_archive_reason(&live, None, false, false), None);
+
+        let cancelled = project(&events(&[
+            ("run.queued", json!({ "runId": "r", "taskId": "t" })),
+            ("run.cancelled", json!({ "runId": "r" })),
+        ]));
+        assert_eq!(finish_archive_reason(&cancelled, None, false, false), Some("finished: cancelled"));
+        assert_eq!(finish_archive_reason(&cancelled, None, false, true), None);
     }
 
     #[test]
