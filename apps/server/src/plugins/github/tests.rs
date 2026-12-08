@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use super::account::{missing_scopes, oauth_base_url, parse_config, parse_oauth_settings, requested_scopes, Env};
 use super::api::{api_request, reauthorization_message, redact_secrets, Credential, Http, Reply, Request};
 use super::app_releases::{asset_request, newest_dev_build, parse_dev_build, repository_from_env, DEV_BUILD_MARKER};
-use super::bug_report::{build_body, file, options_from_env, symptom, BugReportDeps, BugReportError, BUG_REPORT_ASSET_BRANCH};
+use super::bug_report::{build_body, file, options_from_env, symptom, BugReportDeps, BugReportError};
+use super::bug_report_store::{BugReportStore, STORE_PATH};
 use super::ci::{check_status, github_check, github_run};
 use super::deployments::deployment_state;
 use super::forge::{github_git_env, is_github_remote, merge_methods_for, probe, refuses_merge_method, GitHub, Identity, IdentityCache, IdentitySource, GITHUB_PACKAGES_AUTH_VAR};
@@ -891,8 +892,8 @@ fn the_body_stays_under_githubs_limit_when_the_context_is_huge() {
 
 #[test]
 fn bug_report_options_default_to_the_autopilot_repository_and_no_dry_run() {
-    assert_eq!(options_from_env(None, None), super::bug_report::BugReportOptions { repository: "kadima-tech/autopilot".into(), dry_run: false });
-    assert_eq!(options_from_env(Some("acme/app"), Some("1")), super::bug_report::BugReportOptions { repository: "acme/app".into(), dry_run: true });
+    assert_eq!(options_from_env(None, None, BugReportStore::default()), super::bug_report::BugReportOptions { repository: "kadima-tech/autopilot".into(), dry_run: false, store: BugReportStore::default() });
+    assert_eq!(options_from_env(Some("acme/app"), Some("1"), store()), super::bug_report::BugReportOptions { repository: "acme/app".into(), dry_run: true, store: store() });
 }
 
 #[test]
@@ -945,12 +946,31 @@ fn created() -> Value {
     json!({ "number": 42, "html_url": "https://github.com/kadima-tech/autopilot/issues/42" })
 }
 
+const STORE_URL: &str = "https://autopilot.example/store";
+
+fn store() -> BugReportStore {
+    BugReportStore { url: Some(STORE_URL.into()), read_key: None }
+}
+
+fn stored_url() -> String {
+    format!("{STORE_URL}{STORE_PATH}/shot_1")
+}
+
+/// The store's route in `routes`: the fake matches paths, so it is the store URL's path.
+fn store_post() -> String {
+    format!("POST /store{STORE_PATH}")
+}
+
 async fn report(github: &FakeGitHub, body: Value) -> Result<Value, (u16, String)> {
     report_as(github, body, Some("ghp_test"), false).await
 }
 
 async fn report_as(github: &FakeGitHub, body: Value, token: Option<&str>, dry_run: bool) -> Result<Value, (u16, String)> {
-    let deps = BugReportDeps { http: github, repository: "kadima-tech/autopilot".into(), api_base_url: None, dry_run, now_iso: "2026-11-11T10:00:00.000Z".into() };
+    report_with(github, body, token, dry_run, BugReportStore::default()).await
+}
+
+async fn report_with(github: &FakeGitHub, body: Value, token: Option<&str>, dry_run: bool, store: BugReportStore) -> Result<Value, (u16, String)> {
+    let deps = BugReportDeps { http: github, repository: "kadima-tech/autopilot".into(), api_base_url: None, dry_run, store, now_iso: "2026-11-11T10:00:00.000Z".into() };
     let token = token.map(str::to_string);
     file(&body, &deps, async move { token }).await.map_err(|err| super::bug_report::failure_message(&err, "kadima-tech/autopilot"))
 }
@@ -960,49 +980,41 @@ fn sent_to<'a>(github: &'a [Sent], method: &str, path: &str) -> Option<&'a Sent>
 }
 
 #[tokio::test]
-async fn filing_a_report_files_a_labelled_issue_with_the_screenshot_on_an_orphan_branch() {
+async fn filing_a_report_stores_the_screenshot_privately_and_links_it_from_a_labelled_issue() {
     let github = routes(vec![
         route(&format!("GET {REPO}/labels/bug"), 200, json!({ "name": "bug" })),
-        route(&format!("POST {REPO}/git/blobs"), 200, json!({ "sha": "blob1" })),
-        route(&format!("POST {REPO}/git/trees"), 200, json!({ "sha": "tree1" })),
-        route(&format!("POST {REPO}/git/commits"), 200, json!({ "sha": "commit1" })),
-        route(&format!("POST {REPO}/git/refs"), 200, json!({})),
+        route(&store_post(), 201, json!({ "id": "shot_1", "url": stored_url() })),
         route(&format!("POST {REPO}/issues"), 200, created()),
     ]);
-    let filed = report(&github, json!({ "title": "Run button is dead", "description": "Nothing happens", "context": context(), "screenshot": png() })).await.unwrap();
+    let filed = report_with(&github, json!({ "title": "Run button is dead", "description": "Nothing happens", "context": context(), "screenshot": png() }), Some("ghp_test"), false, store()).await.unwrap();
     assert_eq!(filed["issue"], json!({ "number": 42, "url": "https://github.com/kadima-tech/autopilot/issues/42" }));
     assert_eq!(filed["warnings"], json!([]));
-    let url = filed["screenshotUrl"].as_str().unwrap();
-    assert!(regex::Regex::new(r"^https://github\.com/kadima-tech/autopilot/blob/commit1/screenshots/2026-11-11/.+\.png\?raw=true$").unwrap().is_match(url), "{url}");
+    assert_eq!(filed["screenshotUrl"], stored_url());
 
     let sent = github.sent();
-    assert_eq!(sent_to(&sent, "POST", &format!("{REPO}/git/trees")).unwrap().body.get("base_tree"), None, "the first screenshot starts an orphan history");
-    assert_eq!(sent_to(&sent, "POST", &format!("{REPO}/git/commits")).unwrap().body["parents"], json!([]));
-    assert_eq!(sent_to(&sent, "POST", &format!("{REPO}/git/refs")).unwrap().body["ref"], format!("refs/heads/{BUG_REPORT_ASSET_BRANCH}"));
+    let submitted = sent.iter().find(|sent| sent.url == format!("{STORE_URL}{STORE_PATH}")).unwrap();
+    assert_eq!(submitted.body, json!({ "repository": "kadima-tech/autopilot", "title": "Run button is dead", "reportedAt": context()["reportedAt"], "image": png() }));
+    assert_eq!(submitted.headers.iter().find(|(name, _)| *name == "authorization"), None, "the GitHub token goes only to GitHub");
+    assert!(!sent.iter().any(|sent| sent.path().contains("/git/")), "nothing is written to the public repository");
     let issue = &sent_to(&sent, "POST", &format!("{REPO}/issues")).unwrap().body;
     assert_eq!(issue["title"], "Run button is dead");
     assert_eq!(issue["labels"], json!(["bug"]));
-    assert!(issue["body"].as_str().unwrap().contains(BUG_REPORT_MARKER));
-    assert!(issue["body"].as_str().unwrap().contains(url));
+    let body = issue["body"].as_str().unwrap();
+    assert!(body.contains(BUG_REPORT_MARKER));
+    assert!(body.contains(&format!("![Screenshot of the reported screen]({})", stored_url())));
+    assert!(body.contains("Stored privately"));
+    assert!(!body.contains("data:image"));
 }
 
 #[tokio::test]
-async fn a_later_screenshot_is_committed_on_top_of_the_existing_asset_branch() {
-    let github = routes(vec![
-        route(&format!("GET {REPO}/labels/bug"), 200, json!({ "name": "bug" })),
-        route(&format!("POST {REPO}/git/blobs"), 200, json!({ "sha": "blob2" })),
-        route(&format!("GET {REPO}/git/ref/heads/{BUG_REPORT_ASSET_BRANCH}"), 200, json!({ "object": { "sha": "head1" } })),
-        route(&format!("GET {REPO}/git/commits/head1"), 200, json!({ "tree": { "sha": "basetree" } })),
-        route(&format!("POST {REPO}/git/trees"), 200, json!({ "sha": "tree2" })),
-        route(&format!("POST {REPO}/git/commits"), 200, json!({ "sha": "commit2" })),
-        route(&format!("PATCH {REPO}/git/refs/heads/{BUG_REPORT_ASSET_BRANCH}"), 200, json!({})),
-        route(&format!("POST {REPO}/issues"), 200, created()),
-    ]);
-    report(&github, json!({ "title": "t", "context": context(), "screenshot": png() })).await.unwrap();
-    let sent = github.sent();
-    assert_eq!(sent_to(&sent, "POST", &format!("{REPO}/git/trees")).unwrap().body["base_tree"], "basetree");
-    assert_eq!(sent_to(&sent, "POST", &format!("{REPO}/git/commits")).unwrap().body["parents"], json!(["head1"]));
-    assert_eq!(sent.iter().find(|sent| sent.method == "PATCH").unwrap().body, json!({ "sha": "commit2", "force": false }));
+async fn without_a_configured_store_the_issue_is_filed_without_the_screenshot_and_says_why() {
+    let github = routes(vec![route(&format!("GET {REPO}/labels/bug"), 200, json!({ "name": "bug" })), route(&format!("POST {REPO}/issues"), 200, created())]);
+    let filed = report(&github, json!({ "title": "t", "context": context(), "screenshot": png() })).await.unwrap();
+    assert_eq!(filed["screenshotUrl"], Value::Null);
+    let warning = filed["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("could not be stored privately") && warning.contains("AUTOPILOT_BUG_REPORT_STORE_URL"), "{warning}");
+    let calls: Vec<String> = github.sent().iter().map(|sent| format!("{} {}", sent.method, sent.path())).collect();
+    assert_eq!(calls, vec![format!("GET {REPO}/labels/bug"), format!("POST {REPO}/issues")], "the screenshot goes nowhere else");
 }
 
 #[tokio::test]
@@ -1020,16 +1032,18 @@ async fn a_missing_bug_label_is_created_and_if_that_fails_the_issue_is_filed_wit
 }
 
 #[tokio::test]
-async fn a_failed_screenshot_upload_still_files_the_issue_and_says_so() {
-    let github = routes(vec![
-        route(&format!("GET {REPO}/labels/bug"), 200, json!({ "name": "bug" })),
-        route(&format!("POST {REPO}/git/blobs"), 403, json!({ "message": "Resource not accessible by integration" })),
-        route(&format!("POST {REPO}/issues"), 200, created()),
-    ]);
-    let filed = report(&github, json!({ "title": "t", "context": context(), "screenshot": png() })).await.unwrap();
-    assert_eq!(filed["screenshotUrl"], Value::Null);
-    assert!(filed["warnings"][0].as_str().unwrap().contains("screenshot could not be uploaded"));
-    assert!(!sent_to(&github.sent(), "POST", &format!("{REPO}/issues")).unwrap().body["body"].as_str().unwrap().contains("### Screenshot"));
+async fn a_failed_or_untrustworthy_store_answer_still_files_the_issue_without_the_screenshot() {
+    for (status, answer) in [
+        (503, json!({ "error": "bucket unavailable" })),
+        (201, json!({ "id": "shot_1", "url": format!("https://elsewhere.example{STORE_PATH}/shot_1") })),
+        (201, json!({ "url": stored_url() })),
+    ] {
+        let github = routes(vec![route(&format!("GET {REPO}/labels/bug"), 200, json!({ "name": "bug" })), route(&store_post(), status, answer), route(&format!("POST {REPO}/issues"), 200, created())]);
+        let filed = report_with(&github, json!({ "title": "t", "context": context(), "screenshot": png() }), Some("t"), false, store()).await.unwrap();
+        assert_eq!(filed["screenshotUrl"], Value::Null);
+        assert!(filed["warnings"][0].as_str().unwrap().contains("screenshot could not be stored privately"));
+        assert!(!sent_to(&github.sent(), "POST", &format!("{REPO}/issues")).unwrap().body["body"].as_str().unwrap().contains("### Screenshot"));
+    }
 }
 
 #[tokio::test]
@@ -1063,7 +1077,7 @@ async fn github_failures_and_a_missing_credential_come_back_readable_and_without
 #[tokio::test]
 async fn a_dry_run_returns_the_body_and_makes_no_github_calls() {
     let github = routes(vec![]);
-    let deps = BugReportDeps { http: &github, repository: "kadima-tech/autopilot".into(), api_base_url: None, dry_run: true, now_iso: String::new() };
+    let deps = BugReportDeps { http: &github, repository: "kadima-tech/autopilot".into(), api_base_url: None, dry_run: true, store: store(), now_iso: String::new() };
     let filed = file(&json!({ "title": "t", "description": "d", "context": context(), "screenshot": png() }), &deps, async { panic!("a dry run resolves no token") }).await.unwrap();
     assert_eq!(filed["dryRun"], true);
     assert_eq!(filed["issue"], Value::Null);

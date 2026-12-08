@@ -12,6 +12,7 @@ pub mod account;
 pub mod api;
 pub mod app_releases;
 pub mod bug_report;
+pub mod bug_report_store;
 pub mod catalog;
 mod ci;
 mod deployments;

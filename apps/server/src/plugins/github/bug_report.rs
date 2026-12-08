@@ -1,6 +1,7 @@
 //! The app's bug reporter (`bug-report.ts`): a report becomes an issue in
-//! Autopilot's own repository, its screenshot committed to an orphan branch
-//! beside it, linked to the earlier reports of the same failing call.
+//! Autopilot's own repository, its screenshot kept in the private bug report
+//! store (`bug_report_store`), linked to the earlier reports of the same
+//! failing call.
 
 use std::sync::LazyLock;
 
@@ -15,32 +16,34 @@ use sha2::{Digest, Sha256};
 
 use super::account::{parse_config, Env};
 use super::api::{api_request, redact_secrets, Credential, GithubError, Http};
+use super::bug_report_store::{self, BugReportStore};
 use super::AUTOPILOT_REPOSITORY;
 use crate::auth::encode_uri_component;
 
-pub const BUG_REPORT_ASSET_BRANCH: &str = "bug-report-assets";
 /// The prefix of a symptom key (`BUG_REPORT_SYMPTOM_PREFIX`).
 pub const SYMPTOM_PREFIX: &str = "sym_";
 /// GitHub rejects issue bodies longer than 65,536 characters.
 const MAX_BODY_CHARS: usize = 65_000;
 
-/// Where reports go: `AUTOPILOT_BUG_REPORT_REPO`, else Autopilot's own; a dry run files nothing.
+/// Where reports go: `AUTOPILOT_BUG_REPORT_REPO`, else Autopilot's own; a
+/// dry run files nothing; screenshots go to the private store.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BugReportOptions {
     pub repository: String,
     pub dry_run: bool,
+    pub store: BugReportStore,
 }
 
-/// `bugReportOptionsFromEnv`.
-pub fn options_from_env(repository: Option<&str>, dry_run: Option<&str>) -> BugReportOptions {
+/// `bugReportOptionsFromEnv`, less the store, which `BugReportStore::from_process` reads.
+pub fn options_from_env(repository: Option<&str>, dry_run: Option<&str>, store: BugReportStore) -> BugReportOptions {
     let repository = repository.map(js::trim).filter(|repository| !repository.is_empty()).unwrap_or(AUTOPILOT_REPOSITORY).to_string();
     let dry_run = matches!(js::trim(dry_run.unwrap_or_default()).to_lowercase().as_str(), "1" | "true" | "yes");
-    BugReportOptions { repository, dry_run }
+    BugReportOptions { repository, dry_run, store }
 }
 
 impl BugReportOptions {
     pub fn from_process() -> BugReportOptions {
-        options_from_env(std::env::var("AUTOPILOT_BUG_REPORT_REPO").ok().as_deref(), std::env::var("AUTOPILOT_BUG_REPORT_DRY_RUN").ok().as_deref())
+        options_from_env(std::env::var("AUTOPILOT_BUG_REPORT_REPO").ok().as_deref(), std::env::var("AUTOPILOT_BUG_REPORT_DRY_RUN").ok().as_deref(), BugReportStore::from_process())
     }
 }
 
@@ -246,6 +249,9 @@ pub fn build_body(description: &str, context: &Value, screenshot_url: Option<&st
     if let Some(url) = screenshot_url.filter(|url| !url.is_empty()) {
         parts.push("### Screenshot".into());
         parts.push(format!("![Screenshot of the reported screen]({url})"));
+        // Kept in the private bug report store: it opens with the store's read
+        // key, which is how work started from this issue downloads it.
+        parts.push("_Stored privately in the Autopilot bug report store; opening it needs the store's read key._".into());
     }
 
     let at = |pointer: &str| str_at(context, pointer);
@@ -407,51 +413,6 @@ impl Client<'_> {
         format!("/repos/{}/{}", self.owner, self.repo)
     }
 
-    /// `uploadBugReportScreenshot`: the issues API has no image upload, so the
-    /// screenshot is committed to an orphan branch in the same repository and
-    /// linked by commit SHA; it inherits the repository's visibility.
-    pub async fn upload_screenshot(&self, web_base: &str, data_url: &str, now_iso: &str) -> Result<String, BugReportError> {
-        let (bytes, extension) = decode_screenshot(data_url)?;
-        let repo_path = self.repo_path();
-        let day = js::slice(now_iso, 0, 10);
-        let stamp = now_iso.replace([':', '.'], "-");
-        let mut random = [0u8; 4];
-        getrandom::getrandom(&mut random).map_err(|err| BugReportError::Github(GithubError::new(err.to_string())))?;
-        let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let file_path = format!("screenshots/{day}/{stamp}-{suffix}.{extension}");
-        let blob = self.request(&format!("{repo_path}/git/blobs"), "POST", Some(json!({ "content": base64::engine::general_purpose::STANDARD.encode(&bytes), "encoding": "base64" }))).await?;
-        let mut attempt = 0;
-        loop {
-            let head = match self.request(&format!("{repo_path}/git/ref/heads/{BUG_REPORT_ASSET_BRANCH}"), "GET", None).await {
-                Ok(found) => found.pointer("/object/sha").and_then(Value::as_str).map(str::to_string),
-                Err(err) if is_not_found(&err) => None,
-                Err(err) => return Err(err.into()),
-            };
-            let base_tree = match &head {
-                Some(head) => self.request(&format!("{repo_path}/git/commits/{head}"), "GET", None).await?.pointer("/tree/sha").and_then(Value::as_str).map(str::to_string),
-                None => None,
-            };
-            let mut tree_body = json!({ "tree": [{ "path": file_path, "mode": "100644", "type": "blob", "sha": blob.get("sha") }] });
-            if let Some(base_tree) = base_tree.filter(|tree| !tree.is_empty()) {
-                tree_body["base_tree"] = json!(base_tree);
-            }
-            let tree = self.request(&format!("{repo_path}/git/trees"), "POST", Some(tree_body)).await?;
-            let parents: Vec<&str> = head.as_deref().into_iter().collect();
-            let commit = self.request(&format!("{repo_path}/git/commits"), "POST", Some(json!({ "message": format!("Add bug report screenshot {file_path}"), "tree": tree.get("sha"), "parents": parents }))).await?;
-            let commit_sha = js::to_string(commit.get("sha")).unwrap_or_else(|| "undefined".into());
-            let moved = match &head {
-                Some(_) => self.request(&format!("{repo_path}/git/refs/heads/{BUG_REPORT_ASSET_BRANCH}"), "PATCH", Some(json!({ "sha": commit_sha, "force": false }))).await,
-                None => self.request(&format!("{repo_path}/git/refs"), "POST", Some(json!({ "ref": format!("refs/heads/{BUG_REPORT_ASSET_BRANCH}"), "sha": commit_sha }))).await,
-            };
-            match moved {
-                Ok(_) => return Ok(format!("{web_base}/{}/{}/blob/{commit_sha}/{file_path}?raw=true", self.owner, self.repo)),
-                // Another report moved the branch between our read and write; rebuild on the new head once.
-                Err(err) if attempt >= 1 => return Err(err.into()),
-                Err(_) => attempt += 1,
-            }
-        }
-    }
-
     fn warn(warnings: &mut Vec<String>, what: &str, err: &GithubError) {
         let reason = if err.auth { "the credential cannot read issues".to_string() } else { redact_secrets(&err.message) };
         warnings.push(format!("{what}: {reason}"));
@@ -523,6 +484,8 @@ pub struct BugReportDeps<'a> {
     pub repository: String,
     pub api_base_url: Option<String>,
     pub dry_run: bool,
+    /// Where screenshots are kept privately; without a URL a report is filed without its screenshot.
+    pub store: BugReportStore,
     pub now_iso: String,
 }
 
@@ -570,16 +533,10 @@ pub async fn file(raw: &Value, deps: &BugReportDeps<'_>, token: impl std::future
 
     let mut screenshot_url: Option<String> = None;
     if let Some(screenshot) = &screenshot {
-        match client.upload_screenshot(&super::web_base(&config.api_base_url), screenshot, &deps.now_iso).await {
-            Ok(url) => screenshot_url = Some(url),
-            Err(err) => {
-                let reason = match err {
-                    BugReportError::Github(err) if err.auth => format!("the credential cannot write to {} (it needs Contents: write)", deps.repository),
-                    BugReportError::Github(err) => redact_secrets(&err.message),
-                    BugReportError::Input(message) => redact_secrets(&message),
-                };
-                warnings.push(format!("The screenshot could not be uploaded, so the issue was filed without it: {reason}"));
-            }
+        let reported_at = context.get("reportedAt").and_then(Value::as_str).filter(|at| !at.is_empty()).unwrap_or(&deps.now_iso);
+        match bug_report_store::submit(deps.http, &deps.store, &deps.repository, &title, reported_at, screenshot).await {
+            Ok((_, url)) => screenshot_url = Some(url),
+            Err(reason) => warnings.push(format!("The screenshot could not be stored privately, so the issue was filed without it: {}", redact_secrets(&reason))),
         }
     }
 

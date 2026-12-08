@@ -102,7 +102,7 @@ async fn bug_reports(State(state): State<AppState>, JsonBody(body): JsonBody) ->
         return plugin_turned_off();
     }
     let options = BugReportOptions::from_process();
-    let deps = BugReportDeps { http: &LiveHttp, repository: options.repository.clone(), api_base_url: None, dry_run: options.dry_run, now_iso: js::now_iso() };
+    let deps = BugReportDeps { http: &LiveHttp, repository: options.repository.clone(), api_base_url: None, dry_run: options.dry_run, store: options.store.clone(), now_iso: js::now_iso() };
     match bug_report::file(&body, &deps, install_token(&state.db)).await {
         Ok(filed) => ok(&filed),
         Err(err) => {

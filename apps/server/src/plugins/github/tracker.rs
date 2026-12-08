@@ -14,6 +14,7 @@ use sqlx::PgPool;
 
 use super::account::{config_object, parse_config, refresh_token_usable, resolve_credential, token_expires_soon, with_shared_credential, Connection, Env, GithubConfig, EXPIRED, PROVIDER, TOKEN_REFRESH_SKEW_MS};
 use super::api::{reauthorization_message, LiveHttp, API_VERSION, AUTH_FAILURE};
+use super::bug_report_store::{image_request as store_image_request, BugReportStore};
 use super::sync::{claim, sync_all, sync_project};
 use super::web_base;
 use crate::domain::hosted_commands::Reach;
@@ -182,8 +183,8 @@ pub fn work_link(task: &Value, title: &str, workstream_id: &str) -> Value {
 }
 
 /// `githubImageRequest`: how to download an image an issue links to, with
-/// the connection's token. A repository file (`…/blob/<ref>/<path>?raw=true`,
-/// how a bug report links its screenshot, or `raw.githubusercontent.com`) goes
+/// the connection's token. A repository file (`…/blob/<ref>/<path>?raw=true`
+/// or `raw.githubusercontent.com`) goes
 /// through the contents API, since the web URLs take no token and the
 /// repository is often private; an issue upload is fetched with the token. The
 /// token never goes to a host outside GitHub; other links are `None`.
@@ -228,7 +229,10 @@ pub fn image_request(raw: &str, token: &str, api_base_url: &str) -> Option<Image
     None
 }
 
-/// `githubTicketImages`: the images an issue's body embeds, downloaded with the project's credential.
+/// `githubTicketImages`: the images an issue's body embeds, GitHub-hosted ones
+/// with the project's credential and a bug report's screenshot with the
+/// private store's read key. Without a GitHub credential only the store's
+/// images are downloaded.
 async fn ticket_images(db: &PgPool, task: &Value, markdown: &str) -> Result<Value, CallError> {
     if ticket_image_references(markdown).is_empty() {
         return Ok(json!([]));
@@ -236,8 +240,9 @@ async fn ticket_images(db: &PgPool, task: &Value, markdown: &str) -> Result<Valu
     let project_id = js::to_string(task.get("project_id")).unwrap_or_default();
     let integration = first_connection(db, PROVIDER, &project_id).await.map_err(|err| CallError::new(format!("{err:#}")))?;
     let connection = integration.map(|row| Connection { id: js::to_string(row.get("id")).unwrap_or_default(), config: row.get("config").cloned().unwrap_or(Value::Null) });
-    let Ok(config) = resolve_credential(db, connection.as_ref(), &LiveHttp, &Env::process(), js::now_ms()).await else { return Ok(json!([])) };
-    Ok(Value::Array(download_ticket_images(markdown, |url| image_request(url, &config.token, &config.api_base_url)).await))
+    let config = resolve_credential(db, connection.as_ref(), &LiveHttp, &Env::process(), js::now_ms()).await.ok();
+    let store = BugReportStore::from_process();
+    Ok(Value::Array(download_ticket_images(markdown, |url| config.as_ref().and_then(|config| image_request(url, &config.token, &config.api_base_url)).or_else(|| store_image_request(url, &store))).await))
 }
 
 pub struct GitHubTracker;
