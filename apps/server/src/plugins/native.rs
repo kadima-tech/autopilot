@@ -10,6 +10,8 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+use autopilot_contracts::views::ProjectIntegrationAuth;
+
 use crate::domain::hosted_commands::Reach;
 use crate::plugin_host::process::CallError;
 use crate::plugin_host::{storage, Forge, ToolCaller};
@@ -138,6 +140,27 @@ pub trait NativeTracker: Sync {
     /// when the config does not parse.
     fn view(&self, raw: &Value) -> Result<(Value, bool), String>;
 
+    /// The auth state a stored connection shows, from its config and its
+    /// stored `status` (`auth`), as of `now_ms`; `None` for connected exactly
+    /// when it is configured. A tracker whose credential can be revoked or
+    /// expire reads the stored `needs_reauth` marker here.
+    fn auth(&self, _raw: &Value, _status: &serde_json::Map<String, Value>, _now_ms: f64) -> Option<ProjectIntegrationAuth> {
+        None
+    }
+
+    /// When `auth` may answer differently with nothing written (a token
+    /// expiring), in epoch ms (`authChangesAt`).
+    fn auth_changes_at(&self, _raw: &Value) -> Option<f64> {
+        None
+    }
+
+    /// The config with any credential the tracker keeps outside the project
+    /// row filled in (`withSharedCredential`), so the view reports the
+    /// connection the project will actually use.
+    fn with_shared_credential<'a>(&'a self, _db: &'a sqlx::PgPool, raw: serde_json::Map<String, Value>) -> BoxFuture<'a, serde_json::Map<String, Value>> {
+        Box::pin(async move { raw })
+    }
+
     /// `method` with the arguments the TypeScript driver takes, less the
     /// database the plugin host would put first (`parseConfig`, `autoStart`,
     /// `syncProject`, `syncAll`, `claim`, `ticket`, `ticketImages`, …). A
@@ -209,7 +232,7 @@ impl NativeStorage<'_> {
     }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin, &super::linear::LinearPlugin];
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin, &super::linear::LinearPlugin, &super::github::GitHubPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {

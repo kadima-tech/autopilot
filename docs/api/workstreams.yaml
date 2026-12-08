@@ -16,7 +16,11 @@ paths:
       description: |
         Every workstream's view, most recently updated first. The normal list
         leaves archived workstreams out; `archived` lists only those instead.
-        The two sets never overlap.
+        The two sets never overlap. Finished work (merged, a closed change
+        request, or cancelled or failed with nothing left open) is archived
+        on its own. A live run, an open change request, or commits that have
+        not reached the remote stay in the normal list, and restoring a
+        workstream puts it back there.
       parameters:
         - name: archived
           in: query

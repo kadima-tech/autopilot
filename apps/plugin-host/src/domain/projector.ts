@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AttentionItem, CiObservation, StoredEvent } from "@autopilot/contracts";
-import { PushRefusalKind, unpushedAttentionDetail, unpushedRefusedAttention, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
+import { autoArchiveReason, linkedChangeFlags, PushRefusalKind, unpushedAttentionDetail, unpushedRefusedAttention, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
 import { discoveryAttention } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
 import { loadWorkstreamView } from "./views";
@@ -527,6 +527,28 @@ export async function refreshWorkstream(db: Db, workstreamId: string) {
   });
 }
 
+const LIVE_RUN_STATUSES = new Set(["queued", "leased", "running", "recovering", "pending_approval", "paused", "stalled"]);
+
+function finishArchiveReason(projection: Projection, kind: string | null, storedArchived: boolean): string | null {
+  const status = kind === "investigation" && projection.status === "ready_to_merge" ? "done" : projection.status;
+  const archived = projection.archivedChanged ? projection.archived : storedArchived;
+  const link = projection.changeRequest ?? observedChangeLink(projection.workspace.prStatus);
+  const linked = Boolean(link?.url || link?.number);
+  const pr = projection.workspace.prStatus;
+  const change = pr ? { state: typeof pr.state === "string" ? pr.state : null, merged: pr.merged === true } : null;
+  const { openChange, changeClosed } = linkedChangeFlags(linked, change);
+  return autoArchiveReason({
+    status,
+    archived,
+    archiveDecided: projection.archivedChanged,
+    liveRun: [...projection.runStatuses.values()].some((run) => LIVE_RUN_STATUSES.has(run)),
+    unpushed: projection.workspace.unpushed != null,
+    openChange,
+    changeClosed,
+    attentionCount: projection.attentions.length,
+  });
+}
+
 function observedChangeLink(status: Record<string, unknown> | null): { provider: string; number: number; url: string } | null {
   if (!status) return null;
   const url = typeof status.url === "string" ? status.url : "";
@@ -548,10 +570,33 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
   );
 
   const projection = project(events);
-  const version = Number(events.at(-1)?.seq ?? 0);
+  let version = Number(events.at(-1)?.seq ?? 0);
   const ws = projection.workspace;
   // A link the forge reported without a change.opened event (adopted, or opened outside Autopilot).
   const link = projection.changeRequest ?? observedChangeLink(ws.prStatus);
+  const stored = await tx.rows<{ kind: string | null; archived: boolean }>(
+    `select kind, archived from workstreams where id = $1`,
+    [workstreamId],
+  );
+  let archivedChanged = projection.archivedChanged;
+  let archived = projection.archived;
+  const row = stored[0];
+  if (row) {
+    const reason = finishArchiveReason(projection, row.kind, row.archived);
+    if (reason) {
+      const inserted = await tx.one<{ seq: string | number }>(
+        `insert into events (workstream_id, run_id, type, payload, actor_id, created_at, chat_surface, chat_id, turn_id)
+         values ($1, null, 'workstream.archived', $2::jsonb, 'system', now(), 'workstream', $1, null)
+         returning seq`,
+        [workstreamId, JSON.stringify({ reason })],
+      );
+      if (inserted) {
+        archivedChanged = true;
+        archived = true;
+        version = Number(inserted.seq);
+      }
+    }
+  }
 
   await tx.rows(
     `update workstreams
@@ -572,8 +617,8 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
       link?.url || null,
       link?.number || null,
       link?.provider || null,
-      projection.archivedChanged,
-      projection.archived,
+      archivedChanged,
+      archived,
       version,
       ws.headSha,
       ws.prStatus ? JSON.stringify(ws.prStatus) : null,

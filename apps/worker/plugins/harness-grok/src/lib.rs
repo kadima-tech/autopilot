@@ -479,7 +479,10 @@ mod tests {
         assert_eq!(models[1].default, None);
     }
 
-    fn play(lines: &[Value]) -> (String, Vec<(String, serde_json::Map<String, Value>)>) {
+    /// What a run said, and each event it sent with its fields.
+    type Played = (String, Vec<(String, serde_json::Map<String, Value>)>);
+
+    fn play(lines: &[Value]) -> Played {
         let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
         let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
         let mut stream = Stream::new(ToolCalls::new());

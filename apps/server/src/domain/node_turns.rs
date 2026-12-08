@@ -322,6 +322,9 @@ pub struct Reaches {
     pub forge_workspace: bool,
 }
 
+/// A workstream's branch, base, head, workspace mode, readiness, repository and remote.
+type CheckoutRow = (String, String, Option<String>, Option<String>, Option<bool>, Option<String>, Option<String>);
+
 /// A node turn's checkout of its workstream's branch, read-only: the `git`
 /// block, the branch, its base and what the agent is told about it. `None`
 /// when the runtime cannot fetch from the forge, the branch does not live on
@@ -331,7 +334,7 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
     if !reaches.git || !reaches.forge_workspace {
         return Ok(None);
     }
-    let row: Option<(String, String, Option<String>, Option<String>, Option<bool>, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<CheckoutRow> = sqlx::query_as(
         "select w.branch, w.base_branch, w.head_sha, w.workspace_mode, w.repo_ready, w.repo_id, r.remote_url
            from workstreams w join repos r on r.id = w.repo_id where w.id = $1",
     )
