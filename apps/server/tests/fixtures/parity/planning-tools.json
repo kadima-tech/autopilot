@@ -261,6 +261,15 @@
     "response": {
       "ok": true,
       "result": {
+        "history": {
+          "liveWorkstreamId": null,
+          "outcome": {
+            "detail": "no run has started on this ticket",
+            "state": "not_started",
+            "workstreamId": null
+          },
+          "workstreams": []
+        },
         "task": {
           "applicationId": null,
           "assignee": null,

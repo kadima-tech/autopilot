@@ -191,9 +191,18 @@ async fn workstream_action_target(db: &PgPool, action: &Map<String, Value>, proj
         }
         return Ok((ws, String::new()));
     }
-    if archived {
-        return Err(thrown("This workstream is already archived."));
-    }
+    let ws = match archived {
+        // A message for an archived workstream continued elsewhere reaches its live successor.
+        true if kind == "message_workstream" => match crate::domain::ticket_history::live_successor(db, &text(&ws, "id")).await? {
+            Some(successor) => {
+                let row = sqlx::query("select id,title,archived,status from workstreams where id=$1").bind(&successor).fetch_one(db).await?;
+                node_row(&row)
+            }
+            None => return Err(thrown("This workstream is already archived.")),
+        },
+        true => return Err(thrown("This workstream is already archived.")),
+        false => ws,
+    };
     let id = text(&ws, "id");
     if kind == "stop_workstream" {
         let run: Option<String> = sqlx::query_scalar(&format!("select id from runs where workstream_id=$1 and status in {STOPPABLE_RUN_STATUSES} order by created_at desc limit 1"))
@@ -835,7 +844,8 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             let finished = target.is_some_and(|(ws, _)| ws.get("status").and_then(Value::as_str) == Some("done"));
             let message = text(action, "text");
             let message = if finished { format!("{FINISHED_WORKSTREAM_NOTE}\n\n{message}") } else { message };
-            ("workstream.message", json!({ "workstreamId": text(action, "workstreamId"), "text": message }))
+            let reached = target.map_or_else(|| text(action, "workstreamId"), |(ws, _)| text(ws, "id"));
+            ("workstream.message", json!({ "workstreamId": reached, "text": message }))
         }
         "start_investigation" => {
             let mut payload = Map::new();

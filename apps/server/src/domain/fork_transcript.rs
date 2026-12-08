@@ -147,6 +147,10 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         Ok(created) => created,
         Err(error) => return Ok(Err(error)),
     };
+    // The link the PM follows from the source to this continuation (`ticket_history`).
+    if let Some(continuation) = created.get("workstreamId").and_then(Value::as_str) {
+        sqlx::query("update workstreams set continued_from = $2 where id = $1").bind(continuation).bind(workstream_id).execute(db).await?;
+    }
     if archive_source {
         let _ = archive_keeping_change(reach, workstream_id, actor_id, "archived by user").await?;
     }

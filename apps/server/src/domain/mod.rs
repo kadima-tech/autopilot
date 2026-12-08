@@ -123,6 +123,7 @@ pub mod task_worker;
 pub mod tasks;
 pub mod ticket_images;
 pub mod terminals;
+pub mod ticket_history;
 pub mod tool_approval_policy;
 pub mod tool_input;
 pub mod tool_approvals;

@@ -1617,3 +1617,20 @@ alter table broker_accounts add column if not exists owner_profile_id text not n
 
 -- migration
 alter table credential_vaults add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+-- The workstream this one continues (`workstream.forkTranscript`, the PM's
+-- fork_workstream): the source stays on the ticket, usually archived, and
+-- this one carries its branch on, often on another harness or model. Null
+-- for a workstream that started fresh.
+alter table workstreams add column if not exists continued_from text references workstreams(id) on delete set null
+
+-- migration
+-- Continuations made before the column existed name their source only in
+-- the objective the fork writes ("This continues workstream `ws_…`").
+update workstreams w set continued_from = source.id
+  from workstreams source
+ where w.continued_from is null
+   and w.objective like '%This continues workstream `%'
+   and source.id = substring(w.objective from 'This continues workstream `([^`]+)`')
+   and source.id <> w.id
