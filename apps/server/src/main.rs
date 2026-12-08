@@ -88,6 +88,14 @@ async fn run() -> Result<()> {
     }
     let core = autopilot_server::domain::hosted_commands::Core { db: database.pool.clone(), data_dir: config.data_dir.clone(), host: plugin_host.clone(), hub: Some(hub.clone()) };
     autopilot_server::domain::integration::start_change_sync(core);
+    let archive_pool = database.pool.clone();
+    tokio::spawn(async move {
+        match autopilot_server::domain::store::archive_finished_workstreams(&archive_pool).await {
+            Ok(0) => {}
+            Ok(count) => println!("[server] archived {count} finished workstream(s)"),
+            Err(err) => eprintln!("[server] could not archive finished workstreams: {err:#}"),
+        }
+    });
     tokio::spawn(hub.clone().run_bridge(database.url.clone()));
     tokio::spawn(hub.clone().run_dispatch());
     hub.wake();

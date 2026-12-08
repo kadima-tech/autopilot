@@ -1403,8 +1403,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"
@@ -2855,8 +2855,8 @@
             "requires": [],
             "server": {
               "api": 1.0,
-              "entry": "server.ts",
-              "network": []
+              "network": [],
+              "runtime": "native"
             },
             "source": {
               "kind": "builtin"
@@ -4181,8 +4181,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"
@@ -5846,8 +5846,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"
@@ -7301,8 +7301,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"
@@ -9196,8 +9196,8 @@
             "requires": [],
             "server": {
               "api": 1.0,
-              "entry": "server.ts",
-              "network": []
+              "network": [],
+              "runtime": "native"
             },
             "source": {
               "kind": "builtin"
@@ -10589,8 +10589,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"
@@ -12084,8 +12084,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"
@@ -13939,8 +13939,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts",
-                  "network": []
+                  "network": [],
+                  "runtime": "native"
                 },
                 "source": {
                   "kind": "builtin"

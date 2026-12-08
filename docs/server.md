@@ -802,10 +802,10 @@ leaves for the questions waiting on it (`live/agent-threads`).
 ## The plugin host
 
 The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
-tech debt and CI nodes are plugins. A built-in plugin's server half is either
-TypeScript the built-in Node host runs or native Rust compiled into this
-server (`"runtime": "native"`: the harness plugins, the CI responder, discovery,
-technical debt, review, the canvas, the GitLab forge and Linear so far, in `src/plugins`); an installed plugin's is a
+tech debt and CI nodes are plugins. Every built-in plugin's server half is
+native Rust compiled into this server (`"runtime": "native"`, in
+`src/plugins`); the built-in Node host still runs the trusted path for one
+should a TypeScript built-in return. An installed plugin's is a
 WebAssembly component (`"runtime": "wasm"`) in a runner process of its own. The host is this server (`src/plugin_host`): it starts the plugin
 processes, decides which plugins are in effect, calls them and publishes
 what they provide.
@@ -876,7 +876,12 @@ statuses, limits, `merge_runs`). Trackers likewise: a `NativeTracker`
 (`NativePlugin::trackers`) answers `tracker_call` here (with `{ result,
 notified }` when the caller asks to be notified), takes its place in
 `tracker_for_task` in registration order, and has its connections' views
-published by this server (`project_integrations::publish_native_views`);
+published by this server (`project_integrations::publish_native_views`:
+the tracker's `view`, its `auth` from the row's status, `auth_changes_at` for
+a token that will expire, and `with_shared_credential` for a credential kept
+outside the row, as GitHub's shared account is); the sync rules every tracker
+shares (the ticket written to `project_tasks`, push or pull, the status, the
+per-project and background passes, the claim) are `domain/tracker_sync.rs`;
 `activate` names the native trackers so the built-in host skips their rows.
 A tracker's ticket images go through `domain/ticket_images.rs`.
 Installed plugins have their own narrower methods (`tool`, `tracker.list`,
@@ -913,10 +918,10 @@ back by a reload. A plugin that fails to start is `failed` with its error in
 `plugin_runtime`; the others are unaffected.
 
 **Routes.** A native plugin's HTTP routes are this server's own (`/api/hooks/ci`
-in `src/routes/ci_hook.rs`, `/api/canvas/*` in `src/routes/canvas.rs`), each
-answering 404 while its plugin is off. The other built-in plugins' routes (the
-GitHub plugin's OAuth, repository, bug report and release routes) are Fastify
-handlers. The built-in host serves them on a loopback port of
+in `src/routes/ci_hook.rs`, `/api/canvas/*` in `src/routes/canvas.rs`, the
+GitHub plugin's OAuth, repository, bug report and release routes in
+`src/routes/github.rs`), each answering 404 while its plugin is off. A
+TypeScript built-in plugin's routes would be Fastify handlers. The built-in host serves them on a loopback port of
 its own (`registerBuiltinPluginRoutes`): every built-in plugin's routes,
 registered whether the plugin is on or not and answering 404 while it is
 off. After each reload this server asks it `routes`, which answers the port

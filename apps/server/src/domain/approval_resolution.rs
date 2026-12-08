@@ -11,6 +11,7 @@
 
 use anyhow::Result;
 use autopilot_contracts::commands::{ApprovalReach, ApprovalResolve};
+use autopilot_contracts::commit_limit::COMMIT_LIMIT_ACTION;
 use autopilot_contracts::discovery::{fresh_discovery, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION};
 use autopilot_contracts::events::ApprovalDecision;
 use autopilot_contracts::investigate::is_investigate_approval_action;
@@ -27,7 +28,7 @@ use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::tool_approvals::{append_approval_events, Conversation, AUTO_APPROVED_NOTE, PLANNING_SURFACES};
 use crate::domain::workstream_lifecycle::{append, row, Row};
-use crate::domain::{access_grants, discovery_decisions, investigations};
+use crate::domain::{access_grants, commit_limit, discovery_decisions, investigations};
 use crate::stream;
 
 
@@ -145,6 +146,13 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         let pending = sqlx::query("select * from approvals where id = $1").bind(approval_id).fetch_one(db).await?;
         let note = decision.note.map(js::trim).filter(|note| !note.is_empty());
         return discovery_decisions::answer_choice(reach, &pending, decision.approved, note, decision.option, actor_id).await;
+    }
+
+    if action == COMMIT_LIMIT_ACTION {
+        if decision.auto_approve || decision.remember {
+            return Ok(Err("Committing past the file limit is approved one run at a time".into()));
+        }
+        return commit_limit::resolve(reach, &approval, decision.approved, decision.note, actor_id).await;
     }
 
     if is_investigate_approval_action(&action) {

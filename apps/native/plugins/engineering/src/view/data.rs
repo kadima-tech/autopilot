@@ -148,6 +148,12 @@ impl EngineeringScreen {
         if self.selected.as_deref() == Some(id.as_str()) {
             return;
         }
+        if !self.workstreams.iter().any(|ws| ws.id == id) {
+            if let Some(ws) = self.archived.iter().flatten().find(|ws| ws.id == id).cloned() {
+                self.workstreams.push(ws);
+            }
+        }
+        let missing = !self.workstreams.iter().any(|ws| ws.id == id);
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
         self.viewer = None;
@@ -177,6 +183,18 @@ impl EngineeringScreen {
         self.load_change(cx);
         self.host.changed();
         cx.notify();
+        if missing {
+            let wanted = id.clone();
+            self.fetch(
+                cx,
+                move |client| client.workstream(&wanted),
+                |this, result, cx| {
+                    if let Ok(workstream) = result {
+                        this.upsert(workstream, cx);
+                    }
+                },
+            );
+        }
     }
 
     fn on_event(&mut self, event: &StoredEvent, cx: &mut Context<Self>) {

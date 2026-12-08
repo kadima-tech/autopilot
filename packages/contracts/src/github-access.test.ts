@@ -62,11 +62,25 @@ test("a platform-tracked operation is refused with the platform's way to do it",
   assert.equal(bash("git push origin HEAD").intercept?.handling, "platform");
 });
 
+test("a push to main is refused with a clear message, and the run's own git work is not intercepted", () => {
+  for (const command of ["git push origin main", "git push origin HEAD:main", "git push -f origin main", "git push origin :refs/heads/master"]) {
+    const found = bash(command).intercept;
+    assert.equal(found?.operation, "git push to main", command);
+    assert.equal(found?.handling, "platform", command);
+    assert.match(githubPlatformMessage(found!), /main changes only through the workstream's pull request/, command);
+  }
+  assert.equal(bash("git push origin HEAD:feature").intercept?.operation, "git push");
+  for (const command of ["git fetch origin main", "git merge --no-ff origin/main", "git commit --no-edit", "git rebase origin/main", "git reset --hard HEAD~1", "git merge-base HEAD origin/main"]) {
+    assert.equal(bash(command).intercept, null, command);
+    assert.equal(allowedByDefault(command), true, command);
+  }
+});
+
 test("an approval-gated operation is recognised through wrappers, shells and substitutions", () => {
   for (const command of [
     "gh repo delete acme/app --yes",
     "env GH_DEBUG=1 gh repo delete acme/app --yes",
-    "timeout 30 git push --force origin main",
+    "timeout 30 git push --force origin feature",
     "/opt/homebrew/bin/gh secret set TOKEN --body x",
     "bash -lc 'gh release delete v1 --yes'",
     "sh -c \"cd x && git push origin :old\"",

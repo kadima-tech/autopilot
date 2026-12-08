@@ -1185,7 +1185,7 @@
                 "provider": "gitlab",
                 "remoteUrl": "git@gitlab.com:acme/side.git",
                 "sortOrder": 0.0,
-                "workstreamCount": 1.0
+                "workstreamCount": 0.0
               }
             ],
             "repositoryCount": 1.0,
@@ -1885,6 +1885,15 @@
         "type": "workstream.imported"
       },
       {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_side",
+        "payload": {
+          "reason": "finished: cancelled"
+        },
+        "type": "workstream.archived"
+      },
+      {
         "actor_id": "system:conductor",
         "created_at": null,
         "external_id": "w_progress",
@@ -1933,6 +1942,15 @@
           "workspaceName": "oslo"
         },
         "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "reason": "finished: done"
+        },
+        "type": "workstream.archived"
       },
       {
         "actor_id": "system:conductor",
@@ -2338,6 +2356,15 @@
         "type": "workstream.imported"
       },
       {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_side",
+        "payload": {
+          "reason": "finished: cancelled"
+        },
+        "type": "workstream.archived"
+      },
+      {
         "actor_id": "system:conductor",
         "created_at": null,
         "external_id": "w_progress",
@@ -2376,6 +2403,15 @@
           "workspaceName": "oslo"
         },
         "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "reason": "finished: done"
+        },
+        "type": "workstream.archived"
       },
       {
         "actor_id": "system:conductor",

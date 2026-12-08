@@ -18,14 +18,19 @@ tokens, whose refresh tokens rotate on use.
 
 The implementation is the same provider-neutral pipeline as Linear:
 
-- `plugins/github/github.ts` owns the config, REST client, sync, claim and
-  branch/PR pairing helpers.
-- `plugins/github/github-oauth.ts` owns the device-flow handshake and
-  stores the resulting access token as the install's GitHub account.
-- `plugins/github/github-account.ts` owns that shared account: loading,
-  saving and renewing it, and the precedence rules below.
-- `plugins/github/server.ts` registers `github` as a tracker alongside
-  `linear`; save, read and sync paths dispatch through the tracker registry.
+The plugin is native in the server (`apps/server/src/plugins/github.rs`):
+
+- `github/tracker.rs` owns the tracker: the public view and auth, the
+  issue a card carries, its branch and change-request ticket, and its images;
+  `github/sync.rs` owns the REST client for issues, the sync and the claim,
+  on the rules every tracker shares in `domain/tracker_sync.rs`.
+- `github/oauth.rs` owns the device-flow handshake and stores the resulting
+  access token as the install's GitHub account.
+- `github/account.rs` owns that shared account: loading, saving and
+  renewing it, and the precedence rules below.
+- `GitHubPlugin` registers `github` as a tracker alongside `linear`; save,
+  read and sync paths dispatch through the tracker registry, and its routes
+  are `src/routes/github.rs`.
 - `apps/server/src/domain/integration_sync.rs` runs a project's connections for
   **Sync now** and for the background poll.
 
@@ -267,7 +272,7 @@ connection. The forge/change-request providers are separate from issue trackers.
 
 The **Report bug** button in the native status bar files an issue on
 `kadima-tech/autopilot` from any screen. The API (`POST /api/bug-reports`,
-`plugins/github/bug-report.ts`) creates the issue server-side with the
+`apps/server/src/plugins/github/bug_report.rs`) creates the issue server-side with the
 install's own GitHub credential — `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`,
 the same one used to open pull requests — so no token reaches the client.
 
@@ -277,17 +282,22 @@ runtimes and harnesses, environment, recent client errors) and the raw JSON.
 The `bug` label is created if missing; if it cannot be applied the issue is
 filed without it and the dialog says so.
 
-Screenshots: the issues API has no image upload, so the image is committed to
-the orphan branch `bug-report-assets` (`screenshots/<date>/…`) and linked by
-commit SHA. It stays inside the repository's access control, unlike a gist, and
-never touches `main`. The native app captures the window before the dialog
-opens; there is no browser capture path.
+Screenshots never go to GitHub: the repository and its issues are public. The
+API submits the image to the private bug report store, an endpoint in
+autopilot-web backed by a private bucket, and the issue links the stored copy
+(`docs/bug-report-store.md`). Submitting is open; reading needs the store's
+read key. When work starts from the issue, the control plane downloads the
+screenshot with that key and attaches it to the run, as it does for images on
+GitHub. Without a store, or when the store fails, the issue is filed without the
+screenshot and the dialog says why. The native app captures the window before
+the dialog opens; there is no browser capture path.
 
 | Variable | Meaning |
 | --- | --- |
 | `AUTOPILOT_BUG_REPORT_REPO` | Target `owner/name`. Default `kadima-tech/autopilot`. |
-| `AUTOPILOT_BUG_REPORT_DRY_RUN` | `1` builds and returns the issue body without calling GitHub. |
+| `AUTOPILOT_BUG_REPORT_DRY_RUN` | `1` builds and returns the issue body without calling GitHub or the store. |
+| `AUTOPILOT_BUG_REPORT_STORE_URL` | Base URL of the private screenshot store (`https://`, or `http://` on loopback). Unset: no screenshots are kept. |
+| `AUTOPILOT_BUG_REPORT_READ_KEY` | The store's read key, for downloading screenshots into runs. Keep it in the project vault's `.env`. |
 
-The credential needs `repo` (classic) or, fine-grained, **Issues: write** and
-**Contents: write** (for screenshots) on the target repository. Without
-Contents access the issue is still filed, without the screenshot.
+The credential needs `repo` (classic) or, fine-grained, **Issues: write** on
+the target repository.

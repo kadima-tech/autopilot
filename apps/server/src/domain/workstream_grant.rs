@@ -544,15 +544,22 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let mut head_sha: Option<String> = None;
     let mut repo_row: Option<Row> = None;
     let mut keep: Option<String> = None;
+    let mut commit_limit_override: Option<String> = None;
     let project = row_of(db, "select * from workstreams where id = $1", &ws_id).await?.unwrap_or_default();
     if let Some(repo_id) = id(&project, "repo_id").filter(|_| !question) {
         if let Some(repo) = row_of(db, "select * from repos where id = $1", &repo_id).await? {
             let interrupted = interrupted_attempt(db, &ws_id, &run_id).await?;
+            let approved = crate::domain::commit_limit::claim_override(db, &ws_id, &run_id).await?;
             keep = if recovered {
                 Some(truncate_120(&format!("Interrupted: {}", text_or(run, "task_title", "previous attempt"))))
             } else {
-                interrupted.map(|title| truncate_120(&format!("Interrupted: {title}")))
+                match (&approved, interrupted) {
+                    // The refused run's work, committed under its own name this time.
+                    (Some((_, subject)), Some(_)) => Some(truncate_120(subject)),
+                    (_, interrupted) => interrupted.map(|title| truncate_120(&format!("Interrupted: {title}"))),
+                }
             };
+            commit_limit_override = approved.map(|(approval_id, _)| approval_id);
             if mode == "forge" {
                 base_sha = id(&project, "head_sha");
                 run_base_sha = if recovered { id(run, "base_sha") } else { None };
@@ -979,6 +986,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         }
     }
     drop(conn);
+    if let Some(approval_id) = &commit_limit_override {
+        events.push(("run.progress", json!({ "runId": run_id, "message": crate::domain::commit_limit::claimed_note(approval_id) })));
+    }
     let mut tx = db.begin().await?;
     append_workstream(&mut tx, &ws_id, &events, "system").await?;
     tx.commit().await?;
@@ -1008,6 +1018,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     });
     if let Some(setup) = setup_command {
         lease["setup"] = json!(setup);
+    }
+    if let Some(approval_id) = commit_limit_override {
+        lease["commitLimitOverride"] = json!(approval_id);
     }
     if let Some(broker) = broker {
         lease["broker"] = broker;

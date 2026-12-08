@@ -588,6 +588,29 @@ pub async fn merge_fast_forward(worktree: &Path, source_ref: &str) -> Result<Str
     git(&at(worktree, &["rev-parse", "HEAD"])).await
 }
 
+/// Where a workstream home's head is kept when a run's rewritten branch replaces it.
+pub const REPLACED_HEADS_PREFIX: &str = "refs/autopilot/replaced/";
+
+/// Move a workstream's home to what its run left on the run's own branch.
+///
+/// Usually a fast-forward. A run may also rewrite its own branch (a rebase,
+/// a reset); the branch is the run's, so its head then replaces the home's,
+/// and the replaced head is kept under `REPLACED_HEADS_PREFIX`. A home with
+/// uncommitted changes is never reset: that refusal is returned instead.
+pub async fn adopt_run_head(worktree: &Path, source_ref: &str) -> Result<String, String> {
+    let refused = match merge_fast_forward(worktree, source_ref).await {
+        Ok(head) => return Ok(head),
+        Err(err) => err,
+    };
+    let (Ok(old), Ok(new)) = (rev_parse(worktree, "HEAD").await, rev_parse(worktree, source_ref).await) else { return Err(refused) };
+    if !git(&at(worktree, &["status", "--porcelain", "--untracked-files=no"])).await.is_ok_and(|status| status.is_empty()) {
+        return Err(refused);
+    }
+    git(&at(worktree, &["update-ref", &format!("{REPLACED_HEADS_PREFIX}{old}"), &old])).await?;
+    git(&at(worktree, &["reset", "--quiet", "--hard", &new])).await?;
+    git(&at(worktree, &["rev-parse", "HEAD"])).await
+}
+
 /// `diffStat`: the counts of `base..head`.
 pub async fn diff_stat(repo: &Path, base: &str, head: &str) -> Result<DiffStat, String> {
     Ok(parse_shortstat(&git(&at(repo, &["diff", "--shortstat", &format!("{base}..{head}")])).await?))
@@ -840,5 +863,45 @@ mod tests {
         assert_eq!(rev_parse(&repo, "HEAD").await.unwrap(), kept);
         assert_eq!(keep_leftovers(&repo, "main", "Interrupted: task").await, None);
         delete_ref(&repo, "refs/autopilot/runs/none").await;
+    }
+
+    #[tokio::test]
+    async fn the_home_takes_a_run_s_merge_commit_and_its_rewritten_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, home) = (dir.path().join("repo"), dir.path().join("home"));
+        tokio::fs::create_dir_all(&repo).await.unwrap();
+        git(&at(&repo, &["init", "-q", "-b", "main"])).await.unwrap();
+        for (key, value) in [("user.email", "t@example.com"), ("user.name", "T")] {
+            git(&at(&repo, &["config", key, value])).await.unwrap();
+        }
+        write(&repo, "a.txt", "one\n").await;
+        git(&at(&repo, &["add", "."])).await.unwrap();
+        git(&at(&repo, &["commit", "-q", "-m", "start"])).await.unwrap();
+        git(&at(&repo, &["worktree", "add", "-q", "-b", "ws", home.to_str().unwrap()])).await.unwrap();
+        write(&home, "b.txt", "workstream\n").await;
+        commit_all(&home, "workstream work").await.unwrap();
+        write(&repo, "c.txt", "main moved\n").await;
+        commit_all(&repo, "main moves on").await.unwrap();
+
+        // The run merges main into its own branch: a two-parent commit the home fast-forwards to.
+        git(&at(&repo, &["branch", "run", "ws"])).await.unwrap();
+        git(&at(&repo, &["checkout", "-q", "run"])).await.unwrap();
+        git(&at(&repo, &["merge", "-q", "--no-ff", "--no-edit", "main"])).await.unwrap();
+        let merged = rev_parse(&repo, "run").await.unwrap();
+        assert_eq!(adopt_run_head(&home, "run").await.unwrap(), merged);
+        assert_eq!(git(&at(&home, &["rev-list", "--parents", "-n", "1", "HEAD"])).await.unwrap().split(' ').count(), 3, "both parents are kept");
+
+        // The run rebases its branch onto main: the home takes the rewritten head and keeps the old one.
+        git(&at(&repo, &["reset", "-q", "--hard", "main"])).await.unwrap();
+        git(&at(&repo, &["cherry-pick", "ws~1"])).await.unwrap();
+        let rebased = rev_parse(&repo, "run").await.unwrap();
+        assert_eq!(adopt_run_head(&home, "run").await.unwrap(), rebased);
+        assert_eq!(rev_parse(&repo, &format!("{REPLACED_HEADS_PREFIX}{merged}")).await.unwrap(), merged);
+
+        // Uncommitted changes in the home are never reset away.
+        git(&at(&repo, &["commit", "-q", "--amend", "-m", "rewritten again"])).await.unwrap();
+        write(&home, "a.txt", "uncommitted\n").await;
+        assert!(adopt_run_head(&home, "run").await.is_err());
+        assert_eq!(rev_parse(&home, "HEAD").await.unwrap(), rebased);
     }
 }

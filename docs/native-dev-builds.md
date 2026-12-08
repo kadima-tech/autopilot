@@ -20,7 +20,7 @@ them, installs them and relaunches into them.
   ones.
 - **Find:** the app reads releases through the control plane, so it also
   works while the repository is private. `GET /api/app-releases/dev`
-  (`plugins/github/app-releases.ts`) returns the newest dev build. It uses
+  (`apps/server/src/plugins/github/app_releases.rs`) returns the newest dev build. It uses
   the GitHub credential the API already holds for bug reports
   (`GITHUB_TOKEN`, `GH_TOKEN`, `gh auth`, or the app's GitHub connection).
   `GET /api/app-releases/assets/:id` streams the zip. Set

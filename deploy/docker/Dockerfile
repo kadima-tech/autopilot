@@ -15,11 +15,13 @@ RUN corepack enable
 WORKDIR /app
 
 # Every package and plugin manifest, gathered rather than listed, so a new
-# plugin cannot ship without its dependencies.
+# plugin cannot ship without its dependencies. A pattern with no match (no
+# built-in plugin is a JavaScript package any more) is skipped.
 FROM base AS manifests
 COPY packages packages
 COPY plugins plugins
-RUN for f in packages/*/package.json plugins/*/package.json; do \
+RUN mkdir -p /manifests && for f in packages/*/package.json plugins/*/package.json; do \
+      [ -f "$f" ] || continue; \
       mkdir -p "/manifests/$(dirname "$f")" && cp "$f" "/manifests/$f"; \
     done
 

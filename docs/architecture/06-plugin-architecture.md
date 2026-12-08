@@ -236,7 +236,7 @@ has its routes.
 | Plugin | Provides |
 |---|---|
 | `plugins/linear` | The Linear tracker and the `read`, `comment` and `write` agent tools, native in the server (`apps/server/src/plugins/linear.rs`; the sync in `linear/sync.rs`) |
-| `plugins/github` | The GitHub Issues tracker, the GitHub forge, the GitHub account and OAuth routes, and bug reports filed as GitHub issues |
+| `plugins/github` | The GitHub Issues tracker, the GitHub forge, the GitHub account and OAuth routes, and bug reports filed as GitHub issues, native in the server (`apps/server/src/plugins/github.rs`; the tracker in `github/tracker.rs` and `github/sync.rs`, the routes in `src/routes/github.rs`) |
 | `plugins/gitlab` | The GitLab forge, native in the server (`apps/server/src/plugins/gitlab.rs`): merge requests, comparisons and GitLab CI over the REST API, with the token from `GITLAB_TOKEN`/`GL_TOKEN` or `glab` |
 | `plugins/harness-claude`, `-codex`, `-opencode`, `-antigravity`, `-grok`, `-dsh` | One harness each: its definition, the worker module that runs it, its adapter and its own helpers |
 | `plugins/harness-detect` | The coding agents that are recognised on a computer but not driven |

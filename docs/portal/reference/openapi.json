@@ -7476,11 +7476,11 @@
           "url",
           "sha256",
           "asset"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DevBuildAnswer": {
         "type": "object",
+        "description": "Runs on workers never stop for an app update, so nothing here holds an install back.",
         "properties": {
           "release": {
             "anyOf": [
@@ -7495,9 +7495,7 @@
         },
         "required": [
           "release"
-        ],
-        "description": "Runs on workers never stop for an app update, so nothing here holds an install back.",
-        "x-generated": "typescript"
+        ]
       },
       "DevBuildAsset": {
         "type": "object",
@@ -7516,8 +7514,7 @@
           "id",
           "name",
           "size"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DiscoveryDecisionKind": {
         "type": "string",
@@ -8298,8 +8295,7 @@
               "error"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubOAuthStartView": {
         "type": "object",
@@ -8326,8 +8322,7 @@
           "verificationUri",
           "expiresAt",
           "intervalSeconds"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubRepositoryList": {
         "type": "object",
@@ -8346,8 +8341,7 @@
         "required": [
           "repositories",
           "truncated"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubRepositorySummary": {
         "type": "object",
@@ -8395,8 +8389,7 @@
           "description",
           "htmlUrl",
           "pushedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "HarnessAllowanceKind": {
         "type": "string",
@@ -23349,8 +23342,7 @@
               "running",
               "needs_action",
               "archived",
-              "ready",
-              "recent"
+              "ready"
             ]
           },
           "active": {
@@ -28735,8 +28727,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/app-releases.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -28802,8 +28794,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/app-releases.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -29821,7 +29813,7 @@
     "/api/bug-reports": {
       "post": {
         "summary": "File a bug report",
-        "description": "Files the report as an issue with the `bug` label in the Autopilot\nrepository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control\nplane's GitHub credential. The body is built from `description` and the\napp's `context`; a screenshot is committed to the repository's\n`bug-report-assets` branch and linked, and `earlierIssues`, with earlier\nreports of the same failing call, are linked with their pull requests.\nWhatever could not be done (the screenshot, the label, reading earlier\nissues) is listed in `warnings` rather than failing the report. With\n`AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the\nanswer carries the body that would have been filed.\n",
+        "description": "Files the report as an issue with the `bug` label in the Autopilot\nrepository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control\nplane's GitHub credential. The body is built from `description` and the\napp's `context`; a screenshot is submitted to the private bug report\nstore (`AUTOPILOT_BUG_REPORT_STORE_URL`) and the issue links the stored\ncopy, which opens only with the store's read key. `earlierIssues`, with\nearlier reports of the same failing call, are linked with their pull\nrequests.\nWhatever could not be done (the screenshot, the label, reading earlier\nissues) is listed in `warnings` rather than failing the report. With\n`AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the\nanswer carries the body that would have been filed.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -29893,8 +29885,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/bug-report-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -33021,8 +33013,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36589,8 +36581,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36679,8 +36671,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36768,8 +36760,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -42962,7 +42954,7 @@
     "/api/workstreams": {
       "get": {
         "summary": "List workstreams",
-        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap.\n",
+        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap. Finished work (merged, a closed change\nrequest, or cancelled or failed with nothing left open) is archived\non its own. A live run, an open change request, or commits that have\nnot reached the remote stay in the normal list, and restoring a\nworkstream puts it back there.\n",
         "parameters": [
           {
             "name": "archived",
