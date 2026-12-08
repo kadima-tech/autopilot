@@ -756,6 +756,7 @@ function workstreamLine(row: ChatEventRow): string {
     case "discovery.recorded":
     case "discovery.decided":
     case "review.automated":
+    case "step.status":
       return str(p.message) || row.type;
     case "workstream.integrated":
       return `Merged into ${str(p.branch)}`;

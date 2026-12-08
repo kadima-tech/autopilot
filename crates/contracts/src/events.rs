@@ -154,6 +154,27 @@ pub enum ReviewAutomationAction {
     MergeBlocked,
 }
 
+/// Where a workflow step's node turn stands.
+#[contract]
+pub enum StepState {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// A workflow step workstream's node turn moved on (`discovery`, `review`,
+/// `debt`); the message says how, in words.
+#[contract]
+pub struct StepStatus {
+    #[contract(id)]
+    pub turn_id: String,
+    pub status: StepState,
+    #[contract(default)]
+    pub message: String,
+}
+
 /// The workflow acted on a review's result without a person.
 #[contract]
 pub struct ReviewAutomated {
@@ -784,6 +805,7 @@ payloads! {
         "discovery.recorded" => DiscoveryRecorded(DiscoveryRecorded),
         "discovery.decided" => DiscoveryDecided(DiscoveryDecided),
         "review.automated" => ReviewAutomated(ReviewAutomated),
+        "step.status" => StepStatus(StepStatus),
         "routing.decided" => RoutingDecided(RoutingDecided),
         "approval.requested" => ApprovalRequested(ApprovalRequested),
         "approval.resolved" => ApprovalResolved(ApprovalResolved),
@@ -878,6 +900,7 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("discovery.recorded", &[("message", 16_000)]),
     ("discovery.decided", &[("message", 8_000)]),
     ("review.automated", &[("message", 8_000)]),
+    ("step.status", &[("message", 16_000)]),
     ("workstream.created", &[("goal", 1_000_000)]),
     ("user.message", &[("text", 1_000_000)]),
     ("agent.message", &[("text", 256_000)]),

@@ -663,6 +663,15 @@ export const EventPayloads = {
     round: z.number().int().min(0).optional(),
     maxRounds: z.number().int().min(0).optional(),
   }),
+  /**
+   * A workflow step workstream's node turn (discovery, review, debt) moved
+   * on; the message says how, in words.
+   */
+  "step.status": z.object({
+    turnId: Id,
+    status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    message: z.string().default(""),
+  }),
   "routing.decided": z.object({
     taskId: Id,
     /**
@@ -1068,6 +1077,7 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "discovery.recorded": { message: 16_000 },
   "discovery.decided": { message: 8_000 },
   "review.automated": { message: 8_000 },
+  "step.status": { message: 16_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },
@@ -2434,6 +2444,21 @@ export interface WorkstreamStats {
   stepsTotal: number;
 }
 
+export type WorkstreamKind = "work" | "investigation" | "discovery" | "review" | "debt";
+
+/**
+ * How one workstream hands control to another: `next` follows the workflow
+ * forward, `continue` carries the same step on in a new workstream, `return`
+ * hands control back to an earlier step.
+ */
+export type WorkstreamLinkRelation = "next" | "continue" | "return";
+
+/** One end of a link between workstreams, as the other side reads it. */
+export interface WorkstreamLink {
+  workstreamId: string;
+  relation: WorkstreamLinkRelation;
+}
+
 export interface WorkstreamView {
   id: string;
   projectId: string;
@@ -2445,11 +2470,13 @@ export interface WorkstreamView {
   branch: string;
   baseBranch: string;
   /**
-   * `investigation` reads and reports findings to the PM that started it: no
-   * branch, checkout or change request. Absent from an older control plane
-   * means `work`.
+   * The workflow step this workstream is. `work` is engineering and ends in a
+   * change request; `investigation` reads and reports findings to the PM that
+   * started it (no branch, checkout or change request); `discovery`, `review`
+   * and `debt` are a workflow node turn's own workstream and only read.
+   * Absent from an older control plane means `work`.
    */
-  kind?: "work" | "investigation";
+  kind?: WorkstreamKind;
   repoId: string | null;
   /** Repository name inside the project, when the workstream is linked. */
   repoName?: string | null;
@@ -2497,6 +2524,10 @@ export interface WorkstreamView {
   stats: WorkstreamStats;
   /** How clients show it, decided once (`workstreamPresentation`). */
   presentation: WorkstreamPresentation;
+  /** The workstreams that handed control to this one, oldest first. */
+  previous?: WorkstreamLink[];
+  /** The workstreams this one handed control to, oldest first. */
+  next?: WorkstreamLink[];
 }
 
 /**

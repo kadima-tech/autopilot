@@ -1233,6 +1233,9 @@
     "review.automated": {
       "message": 8000
     },
+    "step.status": {
+      "message": 16000
+    },
     "workstream.created": {
       "goal": 1000000
     },

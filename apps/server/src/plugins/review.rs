@@ -648,7 +648,12 @@ impl ReviewPorts for Live<'_> {
     }
 
     fn retrigger<'a>(&'a self, workstream_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
-        async move { crate::domain::discovery_decisions::message_workstream(self.reach, workstream_id, text, "review").await.map_err(|error| format!("{error:#}"))? }.boxed()
+        async move {
+            crate::domain::discovery_decisions::message_workstream(self.reach, workstream_id, text, "review").await.map_err(|error| format!("{error:#}"))??;
+            // Control goes back from the review to the engineering it judged.
+            crate::domain::workstream_steps::link_review_return(self.reach.db, workstream_id).await.map_err(|error| format!("{error:#}"))
+        }
+        .boxed()
     }
 
     fn note<'a>(&'a self, workstream_id: &'a str, event: Value) -> BoxFuture<'a, Result<()>> {
