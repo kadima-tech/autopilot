@@ -151,11 +151,16 @@ fn sidebar_group(input: &PresentationInput) -> SidebarGroup {
 pub struct AutoArchiveInput {
     pub status: String,
     pub archived: bool,
+    /// Someone archived or restored it since it last finished (a merge or an
+    /// integration after the decision makes it finished again).
     pub archive_decided: bool,
     pub live_run: bool,
     pub unpushed: bool,
     pub open_change: bool,
     pub change_closed: bool,
+    /// The forge reports its change request merged: the work is finished
+    /// even before the local mirror has caught up.
+    pub change_merged: bool,
     pub attention_count: i64,
 }
 
@@ -165,6 +170,9 @@ pub fn auto_archive_reason(input: &AutoArchiveInput) -> Option<&'static str> {
     }
     if input.status == "done" {
         return Some("finished: done");
+    }
+    if input.change_merged {
+        return Some("finished: merged");
     }
     if input.open_change || input.attention_count > 0 {
         return None;
@@ -181,14 +189,19 @@ pub fn auto_archive_reason(input: &AutoArchiveInput) -> Option<&'static str> {
     None
 }
 
+/// Whether a forge reading says the change request was merged.
+pub fn change_merged(state: Option<&str>, merged: bool) -> bool {
+    merged || state.is_some_and(|state| state.eq_ignore_ascii_case("merged"))
+}
+
 pub fn linked_change_flags(linked: bool, state: Option<&str>, merged: bool) -> (bool, bool) {
     if state.is_none() && !merged {
         return (linked, false);
     }
-    let state = state.unwrap_or("").to_ascii_lowercase();
-    if merged || state == "merged" {
+    if change_merged(state, merged) {
         return (false, false);
     }
+    let state = state.unwrap_or("").to_ascii_lowercase();
     if state == "closed" || state == "locked" {
         return (false, true);
     }

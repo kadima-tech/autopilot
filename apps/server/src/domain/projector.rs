@@ -14,11 +14,14 @@ use autopilot_contracts::domain::{PushRefusalKind, WorkspaceMode, WorkstreamStat
 use autopilot_contracts::js;
 use autopilot_contracts::schema::js_to_number;
 use autopilot_contracts::workstream_attention::{unpushed_attention_detail, unpushed_refused_attention};
-use autopilot_contracts::workstream_presentation::{auto_archive_reason, linked_change_flags, AutoArchiveInput};
+use autopilot_contracts::workstream_presentation::{auto_archive_reason, change_merged, linked_change_flags, AutoArchiveInput};
+use autopilot_contracts::views::WorkstreamKind;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use sqlx::{PgConnection, Row};
+
+use crate::domain::signals::{reaction, Reaction, Role, SignalKind};
 
 /// What a pause that waits for a person asks of them; the pause itself says the rest.
 pub const PAUSE_ATTENTION_DETAIL: &str = "Nothing continues this run by itself. Resume it when you are ready.";
@@ -106,6 +109,9 @@ pub struct Projection {
     pub archived: bool,
     /// Whether the log holds an archive decision; without one the stored flag stays.
     pub archived_changed: bool,
+    /// Whether the work finished (merged or integrated) after the last archive
+    /// decision, so a restore made before the merge no longer holds it.
+    pub finished_since_decision: bool,
     pub attentions: Vec<DerivedAttention>,
     pub stats: WorkstreamStats,
     pub change_request: Option<ChangeLink>,
@@ -201,6 +207,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
     let mut integrated = false;
     let mut archived = false;
     let mut archived_changed = false;
+    let mut finished_since_decision = false;
     let mut imported = false;
     let mut imported_status: Option<&'static str> = None;
     let mut imported_stats: Option<Value> = None;
@@ -336,7 +343,10 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
             "discovery.decided" => {
                 discoveries.shift_remove(&format!("discovery:{}", js_string(p.get("projectTaskId"))));
             }
-            "workstream.integrated" => integrated = true,
+            "workstream.integrated" => {
+                integrated = true;
+                finished_since_decision = true;
+            }
             "step.status" => step = text(p.get("status")),
             "workstream.imported" => {
                 imported = true;
@@ -381,7 +391,14 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
                     workspace.head_sha = Some(sha);
                 }
             }
-            "change.observed" => workspace.pr_status = object_like(p.get("status")),
+            "change.observed" => {
+                let was_merged = reading_merged(workspace.pr_status.as_ref());
+                workspace.pr_status = object_like(p.get("status"));
+                // Only the reading that first says merged finishes the work again.
+                if !was_merged && reading_merged(workspace.pr_status.as_ref()) {
+                    finished_since_decision = true;
+                }
+            }
             "ci.observed" => {
                 workspace.ci = Some(json!({
                     "state": string_or(p.get("state"), ""),
@@ -406,10 +423,12 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
             "workstream.archived" => {
                 archived = true;
                 archived_changed = true;
+                finished_since_decision = false;
             }
             "workstream.unarchived" => {
                 archived = false;
                 archived_changed = true;
+                finished_since_decision = false;
             }
             "change.opened" => {
                 change_request = Some(ChangeLink {
@@ -587,6 +606,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
         status,
         archived,
         archived_changed,
+        finished_since_decision,
         attentions,
         stats,
         change_request,
@@ -624,6 +644,12 @@ fn observed_change_link(status: Option<&Value>) -> Option<ChangeLink> {
     Some(ChangeLink { url, number: if valid { number } else { 0.0 }, provider: status.get("provider").and_then(Value::as_str).unwrap_or("").to_string() })
 }
 
+/// Whether a stored forge reading (`pr_status`) says the change request merged.
+fn reading_merged(status: Option<&Value>) -> bool {
+    let Some(status) = status else { return false };
+    change_merged(status.get("state").and_then(Value::as_str), status.get("merged").and_then(Value::as_bool).unwrap_or(false))
+}
+
 fn run_is_live(status: &str) -> bool {
     matches!(status, "queued" | "leased" | "running" | "recovering" | "pending_approval" | "paused" | "stalled")
 }
@@ -639,7 +665,10 @@ fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_arc
     auto_archive_reason(&AutoArchiveInput {
         status: status.to_owned(),
         archived,
-        archive_decided: projection.archived_changed,
+        archive_decided: projection.archived_changed && !projection.finished_since_decision,
+        // The workstream's type says what its own merge means (`signals::reaction`).
+        change_merged: reading_merged(projection.workspace.pr_status.as_ref())
+            && reaction(WorkstreamKind::from_stored(kind), Role::Subject, SignalKind::PrMerged) == Reaction::Archive,
         live_run: projection.run_statuses.iter().any(|(_, status)| run_is_live(status)),
         unpushed: projection.workspace.unpushed.is_some(),
         open_change,
@@ -784,6 +813,7 @@ mod tests {
         let mut restored = done.clone();
         restored.archived = false;
         restored.archived_changed = true;
+        restored.finished_since_decision = false;
         assert_eq!(finish_archive_reason(&restored, None, false, false), None);
 
         let held = project(&events(&[
@@ -812,6 +842,35 @@ mod tests {
         ]));
         assert_eq!(finish_archive_reason(&cancelled, None, false, false), Some("finished: cancelled"));
         assert_eq!(finish_archive_reason(&cancelled, None, false, true), None);
+    }
+
+    #[test]
+    fn a_merged_change_archives_its_work_before_the_mirror_catches_up() {
+        let merged = || ("change.observed", json!({ "status": { "number": 7, "url": "u", "state": "closed", "merged": true } }));
+        let completed = [("run.queued", json!({ "runId": "r", "taskId": "t" })), ("run.completed", json!({ "runId": "r" }))];
+        let ready = project(&events(&completed));
+        assert_eq!(ready.status, "ready_to_merge");
+        assert_eq!(finish_archive_reason(&ready, None, false, true), None);
+
+        let mut log = completed.to_vec();
+        log.push(merged());
+        let merged_work = project(&events(&log));
+        assert_eq!(merged_work.status, "ready_to_merge", "not integrated yet");
+        assert_eq!(finish_archive_reason(&merged_work, None, false, true), Some("finished: merged"));
+        // Only a type whose reaction to its own merge is to archive is archived.
+        assert_eq!(finish_archive_reason(&merged_work, Some("discovery"), false, true), None);
+
+        // A live run is never archived, even when its change merged.
+        let live = project(&events(&[("run.queued", json!({ "runId": "r", "taskId": "t" })), ("run.started", json!({ "runId": "r" })), merged()]));
+        assert_eq!(finish_archive_reason(&live, None, false, true), None);
+
+        // A restore before the merge does not hold merged work; one after it does.
+        let restored_then_merged = project(&events(&[completed[0].clone(), completed[1].clone(), ("workstream.unarchived", json!({})), merged()]));
+        assert_eq!(finish_archive_reason(&restored_then_merged, None, false, true), Some("finished: merged"));
+        let merged_then_restored = project(&events(&[completed[0].clone(), completed[1].clone(), merged(), ("workstream.archived", json!({})), ("workstream.unarchived", json!({}))]));
+        assert_eq!(finish_archive_reason(&merged_then_restored, None, false, true), None);
+        let done_after_restore = project(&events(&[("workstream.unarchived", json!({})), ("workstream.integrated", json!({ "branch": "b" }))]));
+        assert_eq!(finish_archive_reason(&done_after_restore, None, false, false), Some("finished: done"));
     }
 
     #[test]

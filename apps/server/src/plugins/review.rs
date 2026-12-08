@@ -446,6 +446,12 @@ pub async fn complete_review_turn(ports: &impl ReviewPorts, result: &Value, now:
     let pending_key = format!("{project_id}:{}", text(result, "turnId").unwrap_or_default());
     let pending = ports.get(PENDING, &pending_key).await?;
     let Some(package_id) = text(&pending, "packageId") else { return Ok(no_package()) };
+    // A cancelled turn was stopped on purpose (its change request merged or
+    // closed): nothing is left to review, so nothing goes to a person.
+    if result.get("status").and_then(Value::as_str) == Some("cancelled") {
+        ports.delete(PENDING, &pending_key).await?;
+        return Ok(json!({ "ok": true, "cancelled": true, "packageId": package_id }));
+    }
     let payload = pending.get("payload").filter(|payload| payload.is_object()).cloned().unwrap_or_else(|| json!({}));
     let source_node_id = text(&pending, "sourceNodeId");
     let (policy, settings) = read_policy(ports, &project_id).await?;
@@ -941,6 +947,17 @@ mod tests {
         assert_eq!(failed["state"], "human_review");
         assert!(failed["summary"].as_str().unwrap().contains("harness stopped"));
         assert!(fake.state().merges.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_review_cancelled_because_its_change_merged_goes_to_no_one() {
+        let fake = Fake::default();
+        let finished = finish(&fake, Value::Null, "cancelled").await;
+        assert_eq!((finished["ok"].as_bool(), finished["cancelled"].as_bool()), (Some(true), Some(true)));
+        let state = fake.state();
+        assert_eq!(state.emitted.len(), 1, "only the opening was announced: {:?}", state.emitted.iter().map(|emission| &emission.payload["state"]).collect::<Vec<_>>());
+        assert!(!state.data.contains_key(&(PENDING.to_string(), "prj_1:nturn_1".to_string())), "the pending turn is gone");
+        assert!(state.merges.is_empty() && state.notes.is_empty());
     }
 
     #[tokio::test]

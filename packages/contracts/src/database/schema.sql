@@ -818,6 +818,21 @@ create table if not exists workstream_links (
 );
 create index if not exists workstream_links_to_idx on workstream_links (to_workstream_id);
 
+-- A user action (a merge, a close, a ticket moved, a design approved), recorded
+-- where it happens and delivered once to workstream types and plugins.
+create table if not exists signals (
+  seq            bigserial primary key,
+  kind           text not null,
+  project_id     text references projects(id) on delete cascade,
+  workstream_id  text references workstreams(id) on delete cascade,
+  task_id        text,
+  payload        jsonb not null default '{}'::jsonb,
+  actor_id       text not null default 'system',
+  created_at     timestamptz not null default now(),
+  delivered_at   timestamptz
+);
+create index if not exists signals_pending_idx on signals (seq) where delivered_at is null;
+
 create table if not exists sessions (
   id                  text primary key,
   run_id              text references runs(id) on delete cascade,

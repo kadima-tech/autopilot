@@ -116,6 +116,7 @@ pub mod settings_audit;
 pub mod slug;
 pub mod stages;
 pub mod step_runs;
+pub mod signals;
 pub mod store;
 pub mod supervisor;
 pub mod supervisor_turns;

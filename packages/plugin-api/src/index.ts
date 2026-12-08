@@ -138,6 +138,14 @@ export interface PluginHost {
    * when a project's link delivers `event` to `agent`. Another plugin may
    * register the same capability with a different `agent`; only the container
    * the project listed is called.
+   *
+   * The same handler receives *signals*, the user's actions, without any
+   * link: `signal.pr.merged`, `signal.pr.closed`, `signal.ticket.moved` and
+   * `signal.design.approved`. A container subscribed to one is called once
+   * per action in every project whose workflow has that node. The payload
+   * names the `workstreamId` or `taskId` it happened to, the `actorId`, and
+   * what changed (`change` for a change request, `from`/`to` for a ticket);
+   * `delivery.signal` is `true`.
    */
   readonly workflow?: { handle(handler: WorkflowEventHandler): void };
   /**

@@ -1638,6 +1638,22 @@ create table if not exists workstream_links (
 create index if not exists workstream_links_to_idx on workstream_links (to_workstream_id)
 
 -- migration
+create table if not exists signals (
+  seq            bigserial primary key,
+  kind           text not null,
+  project_id     text references projects(id) on delete cascade,
+  workstream_id  text references workstreams(id) on delete cascade,
+  task_id        text,
+  payload        jsonb not null default '{}'::jsonb,
+  actor_id       text not null default 'system',
+  created_at     timestamptz not null default now(),
+  delivered_at   timestamptz
+)
+
+-- migration
+create index if not exists signals_pending_idx on signals (seq) where delivered_at is null
+
+-- migration
 -- Continuations made before forks were linked name their source only in the
 -- objective the fork writes ("This continues workstream `ws_…`"); link them
 -- as `continue` so the PM can follow a ticket across them (`ticket_history`).
