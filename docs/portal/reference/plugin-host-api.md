@@ -2,7 +2,7 @@
 
 # Server plugin API
 
-What a plugin's server half is written against: `@autopilot/plugin-api` ([`packages/plugin-api/src/index.ts`](../../../packages/plugin-api/src/index.ts)). An installed plugin's entry must be plain JavaScript with no dependencies outside its folder, so the package is types only for it: import `definePlugin` and the types for your editor and compile to a file like `examples/plugins/hello/server.mjs`.
+What a built-in JavaScript plugin's server half in the Node plugin host is written against: `@autopilot/plugin-api` ([`packages/plugin-api/src/index.ts`](../../../packages/plugin-api/src/index.ts)). An installed plugin's server half is WebAssembly written against the Rust SDK in `crates/plugin-sdk` instead (see the plugin guide).
 
 ## PluginStorage
 

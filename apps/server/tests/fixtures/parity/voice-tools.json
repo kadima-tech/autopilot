@@ -921,6 +921,15 @@
           "type": "run.cancelled"
         },
         {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
           "actor_id": "local-user",
           "chat_id": "voice",
           "chat_surface": "supervisor",
@@ -1225,6 +1234,15 @@
           "type": "run.cancelled"
         },
         {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
           "actor_id": "local-user",
           "chat_id": "voice",
           "chat_surface": "supervisor",
@@ -1409,7 +1427,7 @@
           "data": {
             "confirmations": [
               {
-                "afterSeq": 11.0,
+                "afterSeq": 12.0,
                 "fingerprint": "6b3ece73712af062233b8189d713434024228bef9bfe52634b1e093715429198",
                 "input": {
                   "decision": "approve",
@@ -1592,6 +1610,15 @@
           "type": "run.cancelled"
         },
         {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
           "actor_id": "local-user",
           "chat_id": "voice",
           "chat_surface": "supervisor",
@@ -1705,7 +1732,7 @@
               "proj_notes",
               "proj_pm"
             ],
-            "text": "2 things are waiting on you. The agent on workstream \"Login fix\" in Release asks to run npm publish. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+            "text": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
             "via": {
               "ms": "<generated>",
               "tier": 1.0
@@ -1820,7 +1847,7 @@
           "data": {
             "confirmations": [
               {
-                "afterSeq": 11.0,
+                "afterSeq": 12.0,
                 "fingerprint": "6b3ece73712af062233b8189d713434024228bef9bfe52634b1e093715429198",
                 "input": {
                   "decision": "approve",
@@ -1877,7 +1904,7 @@
               "choice": "answer:pending",
               "confidence": 0.9,
               "ms": "<generated>",
-              "offered": 53.0,
+              "offered": 50.0,
               "trimmed": false
             },
             "projectIds": [
@@ -1896,7 +1923,7 @@
           "error": null,
           "request_key": "voice-pending",
           "status": "completed",
-          "summary": "2 things are waiting on you. The agent on workstream \"Login fix\" in Release asks to run npm publish. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+          "summary": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
           "surface": "supervisor"
         }
       ]
@@ -2032,6 +2059,15 @@
           "type": "run.cancelled"
         },
         {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
           "actor_id": "local-user",
           "chat_id": "voice",
           "chat_surface": "supervisor",
@@ -2145,7 +2181,7 @@
               "proj_notes",
               "proj_pm"
             ],
-            "text": "2 things are waiting on you. The agent on workstream \"Login fix\" in Release asks to run npm publish. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+            "text": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
             "via": {
               "ms": "<generated>",
               "tier": 1.0
@@ -2302,7 +2338,7 @@
           "data": {
             "confirmations": [
               {
-                "afterSeq": 11.0,
+                "afterSeq": 12.0,
                 "fingerprint": "6b3ece73712af062233b8189d713434024228bef9bfe52634b1e093715429198",
                 "input": {
                   "decision": "approve",
@@ -2359,7 +2395,7 @@
               "choice": "answer:pending",
               "confidence": 0.9,
               "ms": "<generated>",
-              "offered": 53.0,
+              "offered": 50.0,
               "trimmed": false
             },
             "projectIds": [
@@ -2378,7 +2414,7 @@
           "error": null,
           "request_key": "voice-pending",
           "status": "completed",
-          "summary": "2 things are waiting on you. The agent on workstream \"Login fix\" in Release asks to run npm publish. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+          "summary": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
           "surface": "supervisor"
         }
       ]
@@ -2396,7 +2432,6 @@
             "criteria": {
               "answer:pending": "Say what is waiting on the user: approvals, proposed decisions, requested settings and blocked or failed work.",
               "escalate": "Needs reasoning, a longer answer, or none of these fits.",
-              "show:approval:proj_pm:ws_login:apv_tool": "Open this waiting item: The agent on workstream \"Login fix\" in Release asks to run npm publish.",
               "show:board:proj_notes": "Open the board of Notes API.",
               "show:board:proj_pm": "Open the board of Release.",
               "show:head-of-product": "Open the Head of Product, who reports across every project.",
@@ -2443,8 +2478,6 @@
               "show:view:projects:rules": "Open the Rules tab of the Projects view.",
               "show:view:projects:skills": "Open the Skills tab of the Projects view.",
               "show:view:projects:vault": "Open the Vault tab of the Projects view.",
-              "tool:decide:approve:approval:proj_pm:ws_login:apv_tool": "Approve this: The agent on workstream \"Login fix\" in Release asks to run npm publish.",
-              "tool:decide:reject:approval:proj_pm:ws_login:apv_tool": "Reject this: The agent on workstream \"Login fix\" in Release asks to run npm publish.",
               "tool:instruct_pm:proj_notes": "Send what the user said to the project manager of Notes API, as an instruction to plan, prioritise, create or change tickets.",
               "tool:instruct_pm:proj_pm": "Send what the user said to the project manager of Release, as an instruction to plan, prioritise, create or change tickets."
             },
@@ -2475,7 +2508,6 @@
           "query": "What is waiting on me?",
           "screen": null,
           "waiting": [
-            "The agent on workstream \"Login fix\" in Release asks to run npm publish.",
             "Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken."
           ]
         }
@@ -2487,7 +2519,6 @@
             "criteria": {
               "answer:pending": "Say what is waiting on the user: approvals, proposed decisions, requested settings and blocked or failed work.",
               "escalate": "Needs reasoning, a longer answer, or none of these fits.",
-              "show:approval:proj_pm:ws_login:apv_tool": "Open this waiting item: The agent on workstream \"Login fix\" in Release asks to run npm publish.",
               "show:board:proj_notes": "Open the board of Notes API.",
               "show:board:proj_pm": "Open the board of Release.",
               "show:head-of-product": "Open the Head of Product, who reports across every project.",
@@ -2534,8 +2565,6 @@
               "show:view:projects:rules": "Open the Rules tab of the Projects view.",
               "show:view:projects:skills": "Open the Skills tab of the Projects view.",
               "show:view:projects:vault": "Open the Vault tab of the Projects view.",
-              "tool:decide:approve:approval:proj_pm:ws_login:apv_tool": "Approve this: The agent on workstream \"Login fix\" in Release asks to run npm publish.",
-              "tool:decide:reject:approval:proj_pm:ws_login:apv_tool": "Reject this: The agent on workstream \"Login fix\" in Release asks to run npm publish.",
               "tool:instruct_pm:proj_notes": "Send what the user said to the project manager of Notes API, as an instruction to plan, prioritise, create or change tickets.",
               "tool:instruct_pm:proj_pm": "Send what the user said to the project manager of Release, as an instruction to plan, prioritise, create or change tickets."
             },
@@ -2566,7 +2595,6 @@
           "query": "Summarise the week across every project.",
           "screen": null,
           "waiting": [
-            "The agent on workstream \"Login fix\" in Release asks to run npm publish.",
             "Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken."
           ]
         }
@@ -2592,7 +2620,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 53.0,
+            "offered": 50.0,
             "trimmed": false
           },
           "origin": "user",
@@ -2699,7 +2727,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 53.0,
+            "offered": 50.0,
             "trimmed": false
           },
           "origin": "user",
@@ -2753,7 +2781,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 53.0,
+            "offered": 50.0,
             "trimmed": false
           },
           "origin": "user",
@@ -2860,7 +2888,7 @@
             "choice": "answer:pending",
             "confidence": 0.9,
             "ms": "<generated>",
-            "offered": 53.0,
+            "offered": 50.0,
             "trimmed": false
           },
           "origin": "user",

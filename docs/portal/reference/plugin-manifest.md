@@ -9,7 +9,7 @@ The manifest is the one part of a plugin every side reads. An installed plugin k
 | What | Value | Refused when |
 | --- | --- | --- |
 | `manifestVersion` | 1 | a manifest's is higher |
-| `server.api` | 1 | a manifest's is higher |
+| `server.api` | 2 | a manifest's is higher |
 | `worker.api` | 1 | a manifest's is higher |
 
 ## Top-level fields
@@ -52,8 +52,9 @@ Where the code comes from. A kind this build does not know is kept and ignored.
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `entry` | string |  |  | The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server. 1–400 characters. |
-| `runtime` | "node" \| "native" |  |  | Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only. |
+| `runtime` | "node" \| "native" \| "wasm" |  |  | Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only. |
 | `api` | integer | yes |  | The server plugin API version it was written against. At least 1. |
+| `network` | array of string |  | `[]` | The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission. At most 32 items. |
 
 ## `worker`
 

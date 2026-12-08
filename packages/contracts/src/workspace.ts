@@ -87,8 +87,8 @@ export const PluginClient = z.looseObject({
 });
 export type PluginClient = z.infer<typeof PluginClient>;
 
-/** Where a plugin's server half runs. Absent means `node`; only a built-in plugin can be `native`. */
-export const PluginServerRuntime = z.enum(["node", "native"]);
+/** Where a plugin's server half runs. Absent means `node`; only a built-in plugin can be `native`; `wasm` is a WebAssembly component the plugin runner runs. */
+export const PluginServerRuntime = z.enum(["node", "native", "wasm"]);
 export type PluginServerRuntime = z.infer<typeof PluginServerRuntime>;
 
 /** The control plane's half of a plugin: code run in its own environment. */
@@ -100,6 +100,18 @@ export const PluginServer = z
     runtime: PluginServerRuntime.optional(),
     /** The server plugin API version it was written against. */
     api: z.number().int().min(1),
+    /** The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission. */
+    network: z
+      .array(
+        z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9.:-]+$/, "A host is a name or an address, without a scheme or a path")
+          .min(1)
+          .max(253),
+      )
+      .max(32)
+      .default([]),
   })
   .superRefine((server, ctx) => {
     const native = server.runtime === "native";
@@ -125,8 +137,11 @@ export const PERMISSION_WORKER_EXECUTE = "worker:execute";
 /** What an installed plugin must ask for to add to an agent's instructions. */
 export const PERMISSION_AGENTS_EXTEND = "agents:extend";
 
+/** What a plugin whose server half sends HTTP requests (`server.network`) must ask for. */
+export const PERMISSION_NETWORK_FETCH = "network:fetch";
+
 /** Permissions the person installing a plugin must approve by name; asking for one is not enough. */
-export const APPROVED_PERMISSIONS: readonly string[] = [PERMISSION_WORKER_EXECUTE];
+export const APPROVED_PERMISSIONS: readonly string[] = [PERMISSION_WORKER_EXECUTE, PERMISSION_NETWORK_FETCH];
 
 /** The worker plugin API this build runs. A manifest written for a later one is refused. */
 export const WORKER_PLUGIN_API_VERSION = 1;
@@ -198,6 +213,12 @@ export function manifestProblem(manifest: PluginManifest): string | null {
   if (manifest.server?.runtime === "native" && manifest.source.kind !== "builtin") {
     return `"${manifest.name}" has a native server half, which only a plugin built into Autopilot can have.`;
   }
+  if (manifest.server && manifest.server.network.length > 0 && !manifest.permissions.includes(PERMISSION_NETWORK_FETCH)) {
+    return `"${manifest.name}" sends HTTP requests (server.network), so its manifest must ask for the "${PERMISSION_NETWORK_FETCH}" permission.`;
+  }
+  if (manifest.server && manifest.server.network.length > 0 && manifest.server.runtime !== "wasm") {
+    return `"${manifest.name}" lists hosts for its server half (server.network), which only a WebAssembly one can be limited to.`;
+  }
   if (manifest.worker && !manifest.permissions.includes(PERMISSION_WORKER_EXECUTE)) {
     return `"${manifest.name}" has code that runs on worker computers, so its manifest must ask for the "${PERMISSION_WORKER_EXECUTE}" permission.`;
   }
@@ -232,8 +253,8 @@ export interface PluginServerStatus {
 /** The file at the root of a plugin's source that holds its manifest. */
 export const PLUGIN_MANIFEST_FILE = "autopilot-plugin.json";
 
-/** The server plugin API this build runs. A manifest written for a later one is refused. */
-export const SERVER_PLUGIN_API_VERSION = 1;
+/** The server plugin API this build runs: 2 is the WebAssembly interface (`crates/plugin-sdk/wit/plugin.wit`), 1 the Node plugin host's. A manifest written for a later one is refused. */
+export const SERVER_PLUGIN_API_VERSION = 2;
 
 export const VIEW_PLACEMENTS = ["main", "preferences"] as const;
 

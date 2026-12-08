@@ -225,6 +225,8 @@ struct Isolated {
     version: String,
     dir: PathBuf,
     entry: String,
+    /// The hosts a WebAssembly plugin may reach (`server.network`); empty for a Node one.
+    network: Vec<String>,
     process: PluginProcess,
 }
 
@@ -251,6 +253,7 @@ pub struct PluginHost {
     db: PgPool,
     data_dir: PathBuf,
     node: PathBuf,
+    plugin_runner: PathBuf,
     repo_root: PathBuf,
     trusted: PluginProcess,
     isolated: tokio::sync::Mutex<HashMap<String, Arc<Isolated>>>,
@@ -280,6 +283,7 @@ fn message_of(error: impl std::fmt::Display) -> String {
 impl PluginHost {
     pub fn new(config: &Config, db: PgPool, database_url: &str) -> Arc<PluginHost> {
         let node = config.node.clone();
+        let plugin_runner = config.plugin_runner.clone();
         let repo_root = config.repo_root.clone();
         let data_dir = config.data_dir.clone();
         let config = config.clone();
@@ -309,6 +313,7 @@ impl PluginHost {
                 db,
                 data_dir,
                 node: on_path(&node),
+                plugin_runner,
                 repo_root,
                 trusted: PluginProcess::new(
                     Launch { name: "host".into(), command: Box::new(command), inherit_output: true, announces_ready: true },
@@ -431,15 +436,25 @@ impl PluginHost {
         };
         let mut isolated = self.isolated.lock().await;
         if let Some(existing) = isolated.get(&manifest.id) {
-            if existing.version == manifest.version && existing.dir == dir && existing.entry == entry {
+            let network = server.map(|server| server.network.as_slice()).unwrap_or_default();
+            if existing.version == manifest.version && existing.dir == dir && existing.entry == entry && existing.network == network {
                 return Ok(existing.clone());
             }
             existing.process.stop().await;
         }
-        let flag = self.permission_flag().await;
-        let (node, process_entry, db, plugin_id) = (self.node.clone(), self.process_entry(), self.db.clone(), manifest.id.clone());
+        let wasm = server.is_some_and(PluginServer::is_wasm);
+        let flag = if wasm { None } else { self.permission_flag().await };
+        let (node, runner, process_entry, db, plugin_id) = (self.node.clone(), self.plugin_runner.clone(), self.process_entry(), self.db.clone(), manifest.id.clone());
         let folder = dir.clone();
         let command = move || {
+            if wasm {
+                // The sandbox is the runner's: it reads only the component setup names, and starts with nothing of ours.
+                let real = std::fs::canonicalize(&folder).map_err(|err| format!("ENOENT: no such file or directory, realpath '{}' ({err})", folder.display()))?;
+                // The folder is only a label, so `ps` shows which plugin a runner runs.
+                let mut command = tokio::process::Command::new(&runner);
+                command.arg(&real).current_dir(&real).env_clear();
+                return Ok(command);
+            }
             let flag = flag.clone().ok_or("This Node version cannot isolate plugins (it has no permission model)")?;
             let real = std::fs::canonicalize(&folder).map_err(|err| format!("ENOENT: no such file or directory, realpath '{}' ({err})", folder.display()))?;
             let mut command = tokio::process::Command::new(&node);
@@ -470,6 +485,7 @@ impl PluginHost {
             version: manifest.version.clone(),
             dir,
             entry,
+            network: server.map(|server| server.network.clone()).unwrap_or_default(),
             process: PluginProcess::new(
                 Launch { name: manifest.id.clone(), command: Box::new(command), inherit_output: false, announces_ready: false },
                 serve,
@@ -490,7 +506,7 @@ impl PluginHost {
         let id = plugin.process.name().to_string();
         let answer = plugin
             .process
-            .request("setup", json!({ "entry": entry.display().to_string(), "plugin": { "id": id, "version": plugin.version } }), SETUP_TIMEOUT)
+            .request("setup", json!({ "entry": entry.display().to_string(), "plugin": { "id": id, "version": plugin.version }, "network": plugin.network }), SETUP_TIMEOUT)
             .await?;
         serde_json::from_value(answer).map_err(|err| CallError::new(err.to_string()))
     }
@@ -517,7 +533,9 @@ impl PluginHost {
         let worker = match manifest.worker.as_ref().filter(|_| !harnesses.is_empty()) {
             Some(worker) => {
                 let dir = plugin.dir.clone();
-                let files = tokio::task::spawn_blocking(move || source::read_plugin_files(&dir)).await.map_err(message_of)??;
+                // A WebAssembly server half's component never runs on a worker.
+                let skip = manifest.server.as_ref().filter(|server| server.is_wasm()).and_then(|server| server.entry.clone());
+                let files = tokio::task::spawn_blocking(move || source::read_plugin_files(&dir, skip.as_deref())).await.map_err(message_of)??;
                 Some(json!({ "id": manifest.id, "version": manifest.version, "entry": worker.entry, "files": files }))
             }
             None => None,

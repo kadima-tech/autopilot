@@ -12,7 +12,7 @@ import { permissionFlag } from "./isolated";
 import { PluginRuntime } from "./runtime";
 
 const PROBE = fileURLToPath(new URL("./fixtures/probe", import.meta.url));
-const HELLO = fileURLToPath(new URL("../../../../examples/plugins/hello", import.meta.url));
+const HELLO = fileURLToPath(new URL("./fixtures/hello", import.meta.url));
 const OUTSIDE = fileURLToPath(new URL("../../package.json", import.meta.url));
 const caller = { projectId: "proj_1", role: "engineering", workstreamId: "ws_1" };
 

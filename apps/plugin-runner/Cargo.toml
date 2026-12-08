@@ -1,0 +1,23 @@
+[package]
+name = "autopilot-plugin-runner"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Runs one installed Autopilot plugin, compiled to WebAssembly, for the server's plugin host"
+
+[[bin]]
+name = "autopilot-plugin-runner"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+http = "1"
+http-body-util = "0.1"
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "component-model", "async", "std", "addr2line"] }
+wasmtime-wasi = "51"
+wasmtime-wasi-http = "51"
+
+[dev-dependencies]
+libc = "0.2"

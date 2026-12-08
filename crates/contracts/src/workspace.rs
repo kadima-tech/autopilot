@@ -124,6 +124,9 @@ pub enum PluginServerRuntime {
     Node,
     /// Code compiled into the server. Only a built-in plugin can be native.
     Native,
+    /// A WebAssembly component (`entry`, built with `autopilot-plugin-sdk`)
+    /// the plugin runner runs in its sandbox.
+    Wasm,
 }
 
 fn entry_unless_native(value: &Value) -> Vec<Issue> {
@@ -145,6 +148,10 @@ pub struct PluginServer {
     pub runtime: Option<PluginServerRuntime>,
     #[contract(min = 1)]
     pub api: i64,
+    /// The hosts a WebAssembly server half may send HTTP requests to; it
+    /// reaches no other. Needs the `network:fetch` permission.
+    #[contract(max = 32, items(trim, regex("^[A-Za-z0-9.:-]+$", "", "A host is a name or an address, without a scheme or a path"), min = 1, max = 253), default)]
+    pub network: Vec<String>,
     #[contract(rest)]
     pub rest: Map<String, Value>,
 }
@@ -164,12 +171,15 @@ pub struct PluginWorker {
 pub const PERMISSION_WORKER_EXECUTE: &str = "worker:execute";
 /// What an installed plugin must ask for to add to an agent's instructions.
 pub const PERMISSION_AGENTS_EXTEND: &str = "agents:extend";
+/// What a plugin whose server half sends HTTP requests (`server.network`) must ask for.
+pub const PERMISSION_NETWORK_FETCH: &str = "network:fetch";
 /// Permissions the person installing a plugin must approve by name.
-pub const APPROVED_PERMISSIONS: &[&str] = &[PERMISSION_WORKER_EXECUTE];
+pub const APPROVED_PERMISSIONS: &[&str] = &[PERMISSION_WORKER_EXECUTE, PERMISSION_NETWORK_FETCH];
 /// The worker plugin API this build runs.
 pub const WORKER_PLUGIN_API_VERSION: i64 = 1;
-/// The server plugin API this build runs.
-pub const SERVER_PLUGIN_API_VERSION: i64 = 1;
+/// The server plugin API this build runs: 2 is the WebAssembly interface
+/// (`crates/plugin-sdk/wit/plugin.wit`), 1 the Node plugin host's.
+pub const SERVER_PLUGIN_API_VERSION: i64 = 2;
 /// The file at the root of a plugin's source that holds its manifest.
 pub const PLUGIN_MANIFEST_FILE: &str = "autopilot-plugin.json";
 /// The slot a tracker's connection panel fills, in a project's Integrations tab.
@@ -248,6 +258,11 @@ impl PluginServer {
     pub fn is_native(&self) -> bool {
         self.runtime == Some(PluginServerRuntime::Native)
     }
+
+    /// Whether it is a WebAssembly component the plugin runner runs.
+    pub fn is_wasm(&self) -> bool {
+        self.runtime == Some(PluginServerRuntime::Wasm)
+    }
 }
 
 /// Why a manifest cannot be installed on this build, or `None` when it can.
@@ -273,6 +288,14 @@ pub fn manifest_problem(manifest: &PluginManifest) -> Option<String> {
     }
     if manifest.server.as_ref().is_some_and(PluginServer::is_native) && manifest.source.kind != "builtin" {
         return Some(format!("\"{name}\" has a native server half, which only a plugin built into Autopilot can have."));
+    }
+    if manifest.server.as_ref().is_some_and(|server| !server.network.is_empty()) && !manifest.permissions.iter().any(|permission| permission == PERMISSION_NETWORK_FETCH) {
+        return Some(format!(
+            "\"{name}\" sends HTTP requests (server.network), so its manifest must ask for the \"{PERMISSION_NETWORK_FETCH}\" permission."
+        ));
+    }
+    if manifest.server.as_ref().is_some_and(|server| !server.network.is_empty() && server.runtime != Some(PluginServerRuntime::Wasm)) {
+        return Some(format!("\"{name}\" lists hosts for its server half (server.network), which only a WebAssembly one can be limited to."));
     }
     if manifest.worker.is_some() && !manifest.permissions.iter().any(|permission| permission == PERMISSION_WORKER_EXECUTE) {
         return Some(format!(
@@ -602,6 +625,32 @@ mod tests {
         assert_eq!(manifest.source.rest.get("extra"), Some(&json!(1)));
         assert!(manifest_problem(&manifest).unwrap().contains("worker:execute"));
         assert_eq!(unapproved_permissions(&manifest, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_wasm_server_half_reaches_only_listed_hosts_once_approved() {
+        let manifest = |permissions: Value, server: Value| {
+            crate::parse::<PluginManifest>(&json!({
+                "id": "acme.tool", "name": "Acme", "version": "1.0.0", "source": { "kind": "path", "path": "." },
+                "permissions": permissions, "server": server,
+            }))
+        };
+        let quiet = manifest(json!([]), json!({ "runtime": "wasm", "entry": "server.wasm", "api": 2 })).unwrap();
+        assert!(quiet.server.as_ref().unwrap().is_wasm());
+        assert_eq!(manifest_problem(&quiet), None);
+
+        let fetching = json!({ "runtime": "wasm", "entry": "server.wasm", "api": 2, "network": [" api.linear.app "] });
+        let unasked = manifest(json!([]), fetching.clone()).unwrap();
+        assert!(manifest_problem(&unasked).unwrap().contains("network:fetch"));
+        let asked = manifest(json!(["network:fetch"]), fetching).unwrap();
+        assert_eq!(asked.server.as_ref().unwrap().network, ["api.linear.app"]);
+        assert_eq!(manifest_problem(&asked), None);
+        assert_eq!(unapproved_permissions(&asked, &[]), ["network:fetch"]);
+
+        assert!(manifest(json!(["network:fetch"]), json!({ "runtime": "wasm", "entry": "server.wasm", "api": 2, "network": ["https://x/y"] })).is_err());
+        assert!(manifest(json!([]), json!({ "runtime": "wasm", "api": 2 })).is_err(), "a wasm half names its component");
+        let node = manifest(json!(["network:fetch"]), json!({ "entry": "server.mjs", "api": 1, "network": ["x.test"] })).unwrap();
+        assert!(manifest_problem(&node).unwrap().contains("only a WebAssembly one"));
     }
 
     #[test]

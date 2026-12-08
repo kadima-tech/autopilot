@@ -422,6 +422,15 @@
           },
           "type": "workstream.integrated",
           "workstream_id": "ws_local"
+        },
+        {
+          "actor_id": "system",
+          "has_sha": false,
+          "payload": {
+            "reason": "finished: done"
+          },
+          "type": "workstream.archived",
+          "workstream_id": "ws_local"
         }
       ],
       "forge": [
@@ -516,6 +525,15 @@
             "branch": "main"
           },
           "type": "workstream.integrated",
+          "workstream_id": "ws_local"
+        },
+        {
+          "actor_id": "system",
+          "has_sha": false,
+          "payload": {
+            "reason": "finished: done"
+          },
+          "type": "workstream.archived",
           "workstream_id": "ws_local"
         }
       ],
