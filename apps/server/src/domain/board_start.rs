@@ -355,7 +355,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         }
         let claimed = reach
             .host
-            .tracker_call(&tracker.provider, "claim", vec![json!(task_id), json!({})], TrackerCall { db: true, notify: true })
+            .tracker_call(&tracker.provider, "claim", vec![json!(task_id), json!({})], TrackerCall { notify: true })
             .await
             .map_err(|err| anyhow!(err.message))?;
         if claimed["notified"] == Value::Bool(true) {

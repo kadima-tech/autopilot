@@ -35,7 +35,6 @@
       "pages": [
         { "slug": "plugins", "file": "docs/portal/plugins.md", "label": "Plugin development" },
         { "slug": "plugins/manifest", "file": "docs/portal/reference/plugin-manifest.md", "label": "Manifest reference" },
-        { "slug": "plugins/server-api", "file": "docs/portal/reference/plugin-host-api.md", "label": "Server plugin API" },
         { "slug": "plugins/architecture", "file": "docs/architecture/06-plugin-architecture.md", "label": "Plugin architecture" }
       ]
     },

@@ -8,7 +8,7 @@
     "dev:api": "cargo run -p autopilot-server",
     "dev:worker": "cargo run -p autopilot-worker",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/plugin-host test && pnpm --filter @autopilot/dev-portal test",
+    "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/dev-portal test",
     "native": "node scripts/native.mjs",
     "native:plugins": "node scripts/plugins.mjs",
     "native:build": "cargo build -p autopilot-engineering",

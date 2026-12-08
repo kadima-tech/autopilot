@@ -236,7 +236,7 @@ async fn ticket_images(reach: &Reach<'_>, ticket: &Map<String, Value>, objective
         return Vec::new();
     }
     let markdown = format!("{objective}\n\n{}", text(ticket, "objective"));
-    let Ok(Value::Array(images)) = reach.host.tracker_call(&provider, "ticketImages", vec![Value::Object(ticket.clone()), json!(markdown)], TrackerCall { db: true, notify: false }).await else {
+    let Ok(Value::Array(images)) = reach.host.tracker_call(&provider, "ticketImages", vec![Value::Object(ticket.clone()), json!(markdown)], TrackerCall { notify: false }).await else {
         return Vec::new();
     };
     images

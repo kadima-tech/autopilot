@@ -6,10 +6,11 @@
  * rolled-back write is never announced. Payloads stay small (Postgres caps
  * them at 8000 bytes): a stored chat or workstream row travels as a pointer to
  * its `seq`, a refreshed workstream projection as its id, and anything else
- * whole (`wholeMessage`). The plugin host publishes what its plugins announce
- * on `STREAM_API_NOTIFY_CHANNEL` this way (`forwardToStream` in
- * `apps/plugin-host`).
+ * whole (`wholeMessage`).
  */
+
+import type { ChatRef, ChatStoredEvent } from "./chat";
+import type { NoteCaptureView, StoredEvent, WorkstreamView } from "./index";
 
 export const STREAM_NOTIFY_CHANNEL = "autopilot_stream";
 
@@ -43,3 +44,45 @@ export type StreamHintKind = (typeof STREAM_HINT_KINDS)[number];
 /** What the worker hub tells the workers after a change that committed (`runtime-control`, never for clients). */
 export const RUNTIME_CONTROL_ACTIONS = ["cancel-run", "release-workspaces"] as const;
 export type RuntimeControlAction = (typeof RUNTIME_CONTROL_ACTIONS)[number];
+
+/**
+ * A stored row from a chat other than a workstream. It travels as its own
+ * kind so every consumer of `kind: "event"` keeps seeing workstream rows only.
+ */
+export interface ChatStreamMessage {
+  kind: "chat";
+  seq: number;
+  surface: ChatRef["surface"];
+  id: string;
+  event: ChatStoredEvent;
+}
+
+/** A chat's turn or cards changed without a stored row; clients refetch its view. */
+export interface ChatHintMessage {
+  kind: "chat";
+  surface: ChatRef["surface"];
+  id: string;
+  seq?: undefined;
+  event?: undefined;
+}
+
+/**
+ * What `/api/stream` sends a client (`crates/contracts/src/stream.rs` is the
+ * server's side). The docs portal lists these kinds.
+ */
+export type StreamMessage =
+  | { kind: "event"; seq: number; event: StoredEvent }
+  | ChatStreamMessage
+  | ChatHintMessage
+  | { kind: "workstream"; workstream: WorkstreamView }
+  | { kind: "planning"; projectId: string; conversationId: string }
+  | { kind: "design" }
+  | { kind: "board" }
+  | { kind: "notes"; projectId: string }
+  | { kind: "note-capture"; capture: NoteCaptureView }
+  | { kind: "note-captures" }
+  | { kind: "projects" }
+  | { kind: "runtime" }
+  | { kind: "workspace" }
+  | { kind: "canvas"; projectId: string }
+  | { kind: "ready" };

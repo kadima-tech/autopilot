@@ -4,8 +4,8 @@
 //! What a connection's tracker computes from its config and credentials (the
 //! public config, `configured`, the auth state) is plugin code. The plugin
 //! host stores the result on the row (`published`) after every write and
-//! plugin reload, and this reads it; a native tracker's connections are
-//! published here (`publish_native_views`). A row never published reads as the
+//! plugin reload, and this reads it: a native tracker's connections
+//! (`publish_native_views`) and every other (`publish_installed_views`). A row never published reads as the
 //! TypeScript view reads a connection whose tracker is not in effect.
 //!
 //! Connections are saved and deleted here (`save`, `delete`; the commands are
@@ -131,6 +131,41 @@ pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String
                 }
             }
             None => unread_published(&stored),
+        };
+        sqlx::query("update project_integrations set published = $2::jsonb where id = $1")
+            .bind(row.try_get::<String, _>("id")?)
+            .bind(serde_json::to_value(&published)?)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// `publishIntegrationViews` for every other connection `only` names: one an
+/// installed plugin's tracker in effect reads (`installed`, by provider) is
+/// its config redacted and configured, as `pluginTrackerDriver` reads it; any
+/// other, whose tracker is off or gone, is published unread. Native trackers'
+/// connections and the internal providers' rows are left alone.
+pub async fn publish_installed_views(db: &PgPool, only: &Value, installed: &[String]) -> anyhow::Result<()> {
+    let mut skipped: Vec<String> = crate::plugins::native::native_tracker_providers().into_iter().map(str::to_string).collect();
+    skipped.extend(INTERNAL_PROVIDERS.iter().map(|provider| provider.to_string()));
+    let rows = sqlx::query(
+        "select id, provider, config from project_integrations
+          where provider <> all($1) and ($2::text is null or id = $2) and ($3::text is null or provider = $3)
+          order by created_at asc",
+    )
+    .bind(&skipped)
+    .bind(only.get("id").and_then(Value::as_str))
+    .bind(only.get("provider").and_then(Value::as_str))
+    .fetch_all(db)
+    .await?;
+    for row in rows {
+        let provider: String = row.try_get("provider")?;
+        let stored = stored_object(row.try_get("config")?);
+        let published = if installed.contains(&provider) {
+            PublishedIntegration { config: redact_config(&stored), configured: true, auth: default_auth(true), auth_from: None }
+        } else {
+            unread_published(&stored)
         };
         sqlx::query("update project_integrations set published = $2::jsonb where id = $1")
             .bind(row.try_get::<String, _>("id")?)

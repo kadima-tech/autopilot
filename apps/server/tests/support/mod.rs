@@ -1,9 +1,5 @@
 //! What the server's integration tests share: a fresh embedded database and
 //! the server started over it, the way `pnpm dev` starts it.
-//!
-//! Needs the checkout's `node_modules` (`pnpm install`) because the server
-//! starts the built-in plugin host in Node; without them `Database::open`
-//! answers `None` with a notice, so `cargo test` works in a Rust-only checkout.
 
 #![allow(dead_code)]
 
@@ -94,7 +90,6 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .env("DATABASE_URL", database_url)
         .env("AUTOPILOT_API_TOKEN", TOKEN)
         .env("AUTOPILOT_WORKER_TOKEN", TOKEN)
-        .env("AUTOPILOT_REPO_ROOT", repo_root())
         // Nothing here should reach a tracker or a forge.
         .env("AUTOPILOT_TRACKER_SYNC_MS", "0")
         // A fixed broker key, so the broker's public key is the same in every recording.
@@ -176,12 +171,9 @@ pub struct Database {
 }
 
 impl Database {
-    /// `None` (with a notice) when the plugin host cannot start here.
+    /// A fresh database. (`Option` from when a checkout without
+    /// `node_modules` skipped the tests; it is always `Some` now.)
     pub async fn open() -> Option<Database> {
-        if !repo_root().join("node_modules/tsx/dist/cli.mjs").is_file() {
-            eprintln!("skipped: run `pnpm install` so the plugin host can start");
-            return None;
-        }
         let dir = tempfile::tempdir().unwrap();
         // The first open in a process unpacks the runtime into a staging
         // directory named by the process id; tests opening at once race to

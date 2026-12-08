@@ -166,7 +166,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
     }
 }
 
-/* What `/api/stream` sends a client (`StreamMessage` in `apps/plugin-host/src/domain/store.ts`). */
+/* What `/api/stream` sends a client (`StreamMessage` in `packages/contracts/src/stream.ts`). */
 
 /// A stored workstream row.
 pub fn event_message(event: &crate::events::StoredEvent) -> Value {

@@ -26,7 +26,7 @@ them when an update asks it to:
 
 | Process | What it is |
 | --- | --- |
-| `api` | `autopilot-server` (`apps/server`): owns the port and the database, answers every route and runs the plugins in its plugin host (`apps/plugin-host`). |
+| `api` | `autopilot-server` (`apps/server`): owns the port and the database, answers every route and runs the plugins (built-in ones compiled in, installed ones in `autopilot-plugin-runner`). |
 | `worker` | `autopilot-worker` (`apps/worker`): enrolls this computer, leases work and runs harnesses. |
 
 Then start the client in another terminal:
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:3001/api/health
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | How many runs this machine executes at once (default 4). |
 | `LINEAR_API_KEY`, `GITHUB_OAUTH_CLIENT_ID` | Fallback credentials for the Linear and GitHub Issues integrations. |
 
-The Rust server's own settings (`AUTOPILOT_NODE`, `AUTOPILOT_DB_RECOVERY`, …) are listed in
+The Rust server's own settings (`AUTOPILOT_PLUGIN_RUNNER`, `AUTOPILOT_DB_RECOVERY`, …) are listed in
 [The Rust control plane](../server.md#settings); running on a server with
 authentication is in [Deployment](../deployment.md).
 

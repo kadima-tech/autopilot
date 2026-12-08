@@ -27,7 +27,6 @@ request as the code they describe.
 | [Commands](reference/commands.md) | `CommandPayloads` in `packages/contracts/src/index.ts` (schemas and their JSDoc) |
 | [MCP tool reference](reference/mcp-tools.md) | `MCP_TOOLS` and the scopes in `packages/contracts/src/mcp.ts` |
 | [Plugin manifest](reference/plugin-manifest.md) | The manifest schemas in `packages/contracts/src/workspace.ts` and every `plugin.json` and example manifest |
-| [Server plugin API](reference/plugin-host-api.md) | `packages/plugin-api/src/index.ts` and its JSDoc |
 | [Components](reference/components.md) | `Cargo.toml`, `pnpm-workspace.yaml`, each component's own `description`, and `docs/portal/areas.json` |
 
 A hand-written page can also hold a generated region, filled in by

@@ -7,8 +7,6 @@
 //! workstream events with their projection, note captures and hints), a
 //! burst, and what a reconnecting client is replayed. Generated ids and
 //! timestamps are masked.
-//!
-//! Needs the checkout's `node_modules` (`pnpm install`).
 
 mod support;
 

@@ -10,7 +10,7 @@ import { COMPONENTS_PAGE, readInventory, renderComponentsPage, renderComponentsR
 import { fillRegions, regions } from "./markdown";
 import { bundleOpenApi, OPENAPI_JSON, renderOpenApi, renderRoutesRegion } from "./openapi";
 import { MCP_TOOLS_PAGE, renderMcpScopesRegion, renderMcpToolsPage, renderMcpToolsRegion } from "./mcp";
-import { HOST_API_PAGE, MANIFEST_PAGE, renderHostApiPage, renderManifestPage } from "./plugins";
+import { MANIFEST_PAGE, renderManifestPage } from "./plugins";
 import { checkPortal, portalPages, readPortal, PORTAL_FILE } from "./portal";
 import { tagged, type Problem } from "./problem";
 import { renderStreamRegion } from "./stream";
@@ -35,7 +35,6 @@ export function generate(): Generation {
   files.set(COMMANDS_PAGE, renderCommandsPage(readCommands()));
   files.set(MCP_TOOLS_PAGE, renderMcpToolsPage());
   files.set(MANIFEST_PAGE, renderManifestPage());
-  files.set(HOST_API_PAGE, renderHostApiPage());
   files.set(COMPONENTS_PAGE, renderComponentsPage(inventory));
 
   setPendingFiles(files.keys());
