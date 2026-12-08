@@ -102,7 +102,6 @@ impl Render for Root {
                     groups,
                     on_toggle: Rc::new(|_, _, _, _| {}),
                     on_select: Rc::new(|_, _, _| {}),
-                    on_search: Rc::new(|_, _| {}),
                     on_new_task: Rc::new(|_, _| {}),
                 }),
             )

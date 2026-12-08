@@ -1,4 +1,4 @@
-//! The explicit open-project set behind the top bar's project tabs.
+//! The explicit open-project set behind the project rail.
 //!
 //! A tab means "the user opened this project", not "this project exists". The
 //! set is navigation state only: opening or closing a tab never writes to a
@@ -47,7 +47,7 @@ impl OpenProjects {
         self.ids.iter().any(|open| open == id)
     }
 
-    /// Open a project at the end of the strip. `true` when the set changed.
+    /// Open a project at the end of the rail. `true` when the set changed.
     pub fn open(&mut self, id: impl Into<String>) -> bool {
         let id = id.into();
         if self.contains(&id) {
@@ -186,18 +186,6 @@ pub fn close_guard(project: &Project, workstreams: &[Workstream]) -> CloseGuard 
         CloseGuard::Unknown
     } else {
         CloseGuard::Clear
-    }
-}
-
-/// Split the open tabs into the ones the strip shows and the ones behind its
-/// overflow control. Order is preserved, and `max` is the strip's capacity
-/// when there is nothing to overflow.
-pub fn tab_layout<T>(open: &[T], max: usize) -> (&[T], &[T]) {
-    let max = max.max(1);
-    if open.len() <= max {
-        (open, &[])
-    } else {
-        open.split_at(max)
     }
 }
 
@@ -374,22 +362,5 @@ mod tests {
         assert!(close_guard(&active, &[])
             .message("Maybe")
             .contains("active"));
-    }
-
-    #[test]
-    fn tabs_follow_their_order_and_split_at_the_overflow_point() {
-        let catalog = [project("a"), project("b"), project("c"), project("d")];
-        let (visible, overflow) = tab_layout(&catalog, 3);
-        assert_eq!(ids(&visible.iter().collect::<Vec<_>>()), ["a", "b", "c"]);
-        assert_eq!(ids(&overflow.iter().collect::<Vec<_>>()), ["d"]);
-
-        let (visible, overflow) = tab_layout(&catalog, 8);
-        assert_eq!(visible.len(), 4);
-        assert!(overflow.is_empty());
-
-        let empty: [Project; 0] = [];
-        let (visible, overflow) = tab_layout(&empty, 4);
-        assert!(visible.is_empty());
-        assert!(overflow.is_empty());
     }
 }

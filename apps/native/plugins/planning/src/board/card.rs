@@ -7,7 +7,7 @@ use crate::PlanningScreen;
 use autopilot_kit::cards::hint;
 use autopilot_shared::design::{column_status, ProjectTask, TaskAssignee};
 use autopilot_shared::planning::board::{
-    assign_payload, assignee_initials, assignee_title, blocked_label, design_skipped_label, ignorable, ignore_payload,
+    assign_payload, assignee_title, blocked_label, design_skipped_label, ignorable, ignore_payload,
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
 };
 use autopilot_shared::planning::discovery::card_cue;
@@ -232,7 +232,7 @@ impl PlanningScreen {
                         .text_color(color(base.text))
                         .text_size(px(7.5))
                         .font_weight(FontWeight::BOLD)
-                        .child(assignee_initials(&assignee.name)),
+                        .child(autopilot_shared::present::initials(&assignee.name)),
                 )
                 .child(div().min_w_0().truncate().child(assignee.name.clone()))
                 .into_any_element(),

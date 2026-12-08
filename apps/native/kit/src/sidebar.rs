@@ -3,7 +3,7 @@
 //! state.
 
 use crate::marks::state_glyph;
-use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
+use autopilot_shared::present::palette::NEW_TASK;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::present::{GroupKey, StateMark};
 use autopilot_ui::theme::{color, text, theme};
@@ -53,20 +53,18 @@ pub struct Sidebar {
     pub on_toggle: OnToggle,
     /// Called with the row's index among all navigable rows.
     pub on_select: OnSelect,
-    /// The search box opens the command palette, as on the web.
-    pub on_search: OnPress,
     pub on_new_task: OnPress,
 }
 
-/// The search box and the primary create button above a sidebar's groups
-/// (`.search`, `.sidebar-new-task`).
-pub fn tools(search: SearchField, create: Button) -> AnyElement {
+/// A sidebar's own search box (when it filters the list) and the primary
+/// create button above its groups (`.search`, `.sidebar-new-task`).
+pub fn tools(search: Option<SearchField>, create: Button) -> AnyElement {
     div()
         .flex_none()
         .flex()
         .flex_col()
         .pt(px(12.))
-        .child(search)
+        .children(search.map(|search| div().mx(px(12.)).mb(px(10.)).child(search)))
         .child(
             div()
                 .mx(px(12.))
@@ -234,17 +232,14 @@ impl RenderOnce for Sidebar {
             groups,
             on_toggle,
             on_select,
-            on_search,
             on_new_task,
         } = self;
         let panel = Panel::new()
             .size_full()
             .border_r_1()
+            // Search is in the top navbar, for every view.
             .child(tools(
-                SearchField::new("sidebar-search")
-                    .placeholder(SEARCH_PLACEHOLDER)
-                    .keycap("⌘K")
-                    .on_click(move |_, window, cx| on_search(window, cx)),
+                None,
                 Button::new("sidebar-new-task", format!("+ {NEW_TASK}"))
                     .on_click(move |_, window, cx| on_new_task(window, cx)),
             ))
