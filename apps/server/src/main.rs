@@ -87,15 +87,21 @@ async fn run() -> Result<()> {
         return Err(err).context("listening for the runs agent threads wait on");
     }
     let core = autopilot_server::domain::hosted_commands::Core { db: database.pool.clone(), data_dir: config.data_dir.clone(), host: plugin_host.clone(), hub: Some(hub.clone()) };
-    autopilot_server::domain::integration::start_change_sync(core);
-    let archive_pool = database.pool.clone();
+    autopilot_server::domain::integration::start_change_sync(core.clone());
+    let cleanup = core.clone();
     tokio::spawn(async move {
-        match autopilot_server::domain::store::archive_finished_workstreams(&archive_pool).await {
+        match autopilot_server::domain::store::archive_finished_workstreams(&cleanup.db).await {
             Ok(0) => {}
             Ok(count) => println!("[server] archived {count} finished workstream(s)"),
             Err(err) => eprintln!("[server] could not archive finished workstreams: {err:#}"),
         }
+        match autopilot_server::domain::signals::settle_merged_before_signals(&cleanup.reach()).await {
+            Ok(settled) if settled.is_empty() => {}
+            Ok(settled) => println!("[server] settled the review steps of {} merged workstream(s)", settled.len()),
+            Err(err) => eprintln!("[server] could not settle the review steps of merged workstreams: {err:#}"),
+        }
     });
+    autopilot_server::domain::signals::start_dispatch(core);
     tokio::spawn(hub.clone().run_bridge(database.url.clone()));
     tokio::spawn(hub.clone().run_dispatch());
     hub.wake();

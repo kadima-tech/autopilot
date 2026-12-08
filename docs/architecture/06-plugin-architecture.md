@@ -172,6 +172,37 @@ A plugin step's turn is queued on the harness `node_turn_harness`
 branch-failure listener, in `apps/server/src/plugins/ci_responder.rs`), each
 doing nothing while the plugin is disabled.
 
+### Signals: the user's actions
+
+A user action is recorded as a *signal* where it happens
+(`apps/server/src/domain/signals.rs`): `signal.pr.merged` and
+`signal.pr.closed` when a forge reading first says so (in the event store,
+whoever merged or closed it), `signal.ticket.moved` when a ticket changes
+column, and `signal.design.approved` when a proposal is handed to engineering.
+Signals are rows in `signals`, so each is delivered once and survives a
+restart. The dispatcher hands each one to two kinds of subscriber:
+
+- **Workstream types.** The workstream the action happened to (the subject)
+  and the step workstreams whose node turns judge it (attached) each react as
+  their kind says in one table, `signals::reaction`: work is archived when its
+  change request merges or closes, a review is cancelled because a merged or
+  closed change needs no review, and tech debt keeps working after a merge.
+  A kind's reaction to anything the table does not name is to ignore it, so
+  running and unmerged work is never stopped by a signal. A merged change's
+  own workstream is archived by the projector in the transaction that records
+  the merge, as its type's reaction says, so it never shows in Needs Action
+  in between. A live run, unpushed commits or a restore after the merge keep
+  it listed.
+- **Plugins.** A plugin subscribes to a signal the way it subscribes to a
+  workflow event: a handler for the signal's name on one of its node
+  containers (`host.workflow.handle`, `Registrar::workflow`,
+  `NativePlugin::workflow`). It is called for every project whose workflow
+  has that node, with no link needed, and with `delivery.signal` set.
+
+At boot, finished work an older server left in the live list (a merge it
+observed but did not archive, and a review still waiting on it) is archived
+and cancelled the same way, without telling plugins again.
+
 A Node plugin's `server.entry` module default-exports an object with
 `setup(host)`. `setup` registers what the plugin provides, one method per
 extension point, and is run again whenever the plugins in effect change, so
@@ -179,26 +210,29 @@ everything a disabled plugin provided is gone. The interface is
 `packages/plugin-api`; the host is the Rust server
 (`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`), which
 runs the built-in plugins in one Node process
-(`apps/plugin-host/src/plugins/host-process.ts`) and each installed plugin in one of
-its own.
+(`apps/plugin-host/src/plugins/host-process.ts`). An installed plugin's server
+half is instead a WebAssembly component written against the Rust SDK
+(`crates/plugin-sdk`, the WIT world `autopilot:plugin@2.0.0`), run in a
+process of its own by `autopilot-plugin-runner` (`apps/plugin-runner`).
 
 **Two trust levels, one interface.**
 
 | | Built-in plugin | Installed plugin |
 |---|---|---|
 | Where its code is | This repository, `plugins/<name>/` | Fetched by the control plane from its source |
-| Where `setup` and its handlers run | In the built-in host, one Node process for all of them | In a process of its own |
-| What it can reach | The database, the environment and the network, as the built-in host can | Its own folder (read only), its own stored data, and the host calls below |
+| Where `setup` and its handlers run | In the built-in host, one Node process for all of them | A fresh WebAssembly instance per call, in a runner process of its own |
+| What it can reach | The database, the environment and the network, as the built-in host can | Its own stored data, its log, the host calls below, and HTTP to the hosts its manifest lists |
 
-**What an installed plugin's process cannot do** (enforced by Node's
-permission model and how it is started, and tested in
-`apps/plugin-host/src/plugins/runtime.test.ts`): read a file outside its folder,
-write any file, start a process or a worker thread, load a native add-on, or
-see an environment variable. It is started with an empty environment, so it
-never holds the operator or worker token. **What is not restricted:** Node
-cannot limit a process's network access, so a plugin can make outbound
-requests. It has none of our secrets to send, and it can send whatever its
-own tools are given.
+**What an installed plugin cannot do** (enforced by the WebAssembly sandbox
+and how the runner is started, and tested in
+`apps/plugin-runner/tests/runner.rs`): read or write any file, see an
+environment variable or argument, start a process, or open a socket. Its
+only network access is outgoing HTTP to the hosts in its manifest's
+`server.network`, which needs the `network:fetch` permission; any other
+request is refused. The runner is started with an empty environment, so it
+never holds the operator or worker token. A call has a deadline (55 seconds,
+14 for `setup`) and the instance 256 MiB of memory; one that exceeds either
+is stopped, and every call starts from a fresh instance.
 
 A plugin that fails to start is reported as failed in the served
 configuration and does not affect the others. One that crashes or does not

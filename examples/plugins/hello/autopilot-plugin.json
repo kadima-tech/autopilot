@@ -12,8 +12,9 @@
     "agents:extend"
   ],
   "server": {
-    "entry": "server.mjs",
-    "api": 1
+    "runtime": "wasm",
+    "entry": "server.wasm",
+    "api": 2
   },
   "client": {
     "crate": "autopilot-example-hello",

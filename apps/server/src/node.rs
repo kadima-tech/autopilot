@@ -33,6 +33,7 @@ mod tests {
             public_url: "http://127.0.0.1:0".into(),
             repo_root: root.clone(),
             node: PathBuf::from("node"),
+            plugin_runner: PathBuf::from("autopilot-plugin-runner"),
         };
         let command = typescript_command(&config, "plugins/host.ts").unwrap();
         let args: Vec<String> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();

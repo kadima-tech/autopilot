@@ -775,6 +775,10 @@ create table if not exists node_turns (
   -- The ticket a turn judges before any workstream exists (Discovery), so
   -- the workstream started on it later lists the turn among its stages.
   project_task_id  text references project_tasks(id) on delete set null,
+  -- The turn's own workstream: the workflow step (discovery, review, debt)
+  -- it is, listed beside the engineering work. workstream_id stays the work
+  -- it judges.
+  step_workstream_id text references workstreams(id) on delete set null,
   status           text not null default 'queued',
   adapter          text not null,
   model            text not null default '',
@@ -796,6 +800,38 @@ create table if not exists node_turns (
   check (status in ('queued','leased','running','completed','failed','cancelled'))
 );
 create index if not exists node_turns_queue_idx on node_turns (status, created_at);
+
+-- Workstreams form a chain shaped like the workflow they follow: each row is
+-- one hand-off of control. 'next' goes forward (discovery -> engineering ->
+-- review), 'continue' carries a step on in a new workstream, 'return' hands
+-- control back to an earlier step.
+create table if not exists workstream_links (
+  id                  text primary key,
+  project_id          text not null references projects(id) on delete cascade,
+  from_workstream_id  text not null references workstreams(id) on delete cascade,
+  to_workstream_id    text not null references workstreams(id) on delete cascade,
+  relation            text not null,
+  created_at          timestamptz not null default now(),
+  check (relation in ('next','continue','return')),
+  check (from_workstream_id <> to_workstream_id),
+  unique (from_workstream_id, to_workstream_id, relation)
+);
+create index if not exists workstream_links_to_idx on workstream_links (to_workstream_id);
+
+-- A user action (a merge, a close, a ticket moved, a design approved), recorded
+-- where it happens and delivered once to workstream types and plugins.
+create table if not exists signals (
+  seq            bigserial primary key,
+  kind           text not null,
+  project_id     text references projects(id) on delete cascade,
+  workstream_id  text references workstreams(id) on delete cascade,
+  task_id        text,
+  payload        jsonb not null default '{}'::jsonb,
+  actor_id       text not null default 'system',
+  created_at     timestamptz not null default now(),
+  delivered_at   timestamptz
+);
+create index if not exists signals_pending_idx on signals (seq) where delivered_at is null;
 
 create table if not exists sessions (
   id                  text primary key,

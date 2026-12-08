@@ -2,7 +2,7 @@
 
 # Server plugin API
 
-What a plugin's server half is written against: `@autopilot/plugin-api` ([`packages/plugin-api/src/index.ts`](../../../packages/plugin-api/src/index.ts)). An installed plugin's entry must be plain JavaScript with no dependencies outside its folder, so the package is types only for it: import `definePlugin` and the types for your editor and compile to a file like `examples/plugins/hello/server.mjs`.
+What a built-in JavaScript plugin's server half in the Node plugin host is written against: `@autopilot/plugin-api` ([`packages/plugin-api/src/index.ts`](../../../packages/plugin-api/src/index.ts)). An installed plugin's server half is WebAssembly written against the Rust SDK in `crates/plugin-sdk` instead (see the plugin guide).
 
 ## PluginStorage
 
@@ -77,7 +77,7 @@ A tracker: a service whose tickets a project's board imports. A project connects
 | `readonly trackers?: { register(tracker: PluginTracker): void }` | Present on hosts that support plugin trackers; check before using. |
 | `readonly harnesses?: { define(definition: HarnessDefinition): void }` | Describe a harness the plugin's worker half runs. Present on hosts that support plugin harnesses; check before using. The definition is data: what is not JSON is dropped. Needs a worker half and the `worker:execute` permission, because that half runs programs on worker computers. |
 | `readonly agents?: { extend(extension: AgentExtension): void }` | Add to an existing agent. Present on hosts that support it; check before using. `instructions` is appended to what every run or turn in that role is told, after the platform's own rules. To give the agent a tool, register the tool with that role. An installed plugin needs the `agents:extend` permission. |
-| `readonly workflow?: { handle(handler: WorkflowEventHandler): void }` | Subscribe a node container to a workflow event. Present on hosts that deliver workflow events; check before using. The platform calls `handle` when a project's link delivers `event` to `agent`. Another plugin may register the same capability with a different `agent`; only the container the project listed is called. |
+| `readonly workflow?: { handle(handler: WorkflowEventHandler): void }` | Subscribe a node container to a workflow event. Present on hosts that deliver workflow events; check before using. The platform calls `handle` when a project's link delivers `event` to `agent`. Another plugin may register the same capability with a different `agent`; only the container the project listed is called. The same handler receives *signals*, the user's actions, without any link: `signal.pr.merged`, `signal.pr.closed`, `signal.ticket.moved` and `signal.design.approved`. A container subscribed to one is called once per action in every project whose workflow has that node. The payload names the `workstreamId` or `taskId` it happened to, the `actorId`, and what changed (`change` for a change request, `from`/`to` for a ticket); `delivery.signal` is `true`. |
 | `readonly turns?: { enqueue(request: NodeTurnRequest): Promise<{ id: string }>; handle(handler: NodeTurnBinding): void; }` | Queue an agent turn for a node container this plugin contributes, and receive the worker's JSON output. Present on hosts that lease node turns; check before using. The core does not name the plugin: `agent` is the container id `<plugin>/<contribution>`. |
 | `log(message: string): void` |  |
 

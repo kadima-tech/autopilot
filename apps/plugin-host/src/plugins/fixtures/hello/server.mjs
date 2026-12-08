@@ -1,3 +1,5 @@
+// The Hello example as it was before plugins became WebAssembly: the Node
+// plugin host still runs JavaScript plugins until it is removed.
 // An example server plugin. It runs in its own process: it can read only this
 // folder, and reaches the control plane only through `host`.
 //

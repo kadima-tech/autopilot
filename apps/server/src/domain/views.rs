@@ -15,7 +15,7 @@ use autopilot_contracts::harness::{empty_harness_model_catalog, HarnessModelCata
 use autopilot_contracts::harness_settings::effective_project_configuration;
 use autopilot_contracts::harnesses::{harness_catalog, harness_definition};
 use autopilot_contracts::schema::{js_string_to_number, js_to_number, json_number};
-use autopilot_contracts::views::{ImportSource, ProjectRepositoryView, ProjectView, RuntimeStatus};
+use autopilot_contracts::views::{ImportSource, ProjectRepositoryView, ProjectView, RuntimeStatus, WorkstreamKind};
 use autopilot_contracts::workstream_presentation::{workstream_presentation, CiObservation, PresentationInput, ACTIVE_WORKSTREAM_STATUSES};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
@@ -238,7 +238,10 @@ const WORKSTREAM_SELECT: &str = "
          (select r.remote_url from repos r where r.id = w.repo_id) as repo_remote_url,
          (select r.name from repos r where r.id = w.repo_id) as repo_name,
          (select r.provider from repos r where r.id = w.repo_id) as repo_provider,
-         (select count(*)::int from runs where workstream_id = w.id) as run_count
+         (select count(*)::int from runs where workstream_id = w.id) as run_count,
+         -- A step workstream keeps no ticket of its own: its turn's, or that of the work it judges.
+         (select coalesce(n.project_task_id, jw.project_task_id) from node_turns n
+            left join workstreams jw on jw.id = n.workstream_id where n.step_workstream_id = w.id limit 1) as step_task_id
     from workstreams w
     left join lateral (
       select * from runs where workstream_id = w.id order by created_at desc limit 1
@@ -419,7 +422,7 @@ pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
     }
 }
 
-fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
+fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<Value>)) -> sqlx::Result<Value> {
     let text = |name: &str| row.try_get::<Option<String>, _>(name);
     let id: String = row.try_get("id")?;
     let stats = parse_json(row.try_get("stats")?);
@@ -432,7 +435,7 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
     let archived = row.try_get::<Option<bool>, _>("archived")?.unwrap_or(false);
     let status = text("status")?.unwrap_or_default();
     let branch = text("branch")?.unwrap_or_default();
-    let investigation = text("kind")?.as_deref() == Some("investigation");
+    let kind = WorkstreamKind::from_stored(text("kind")?.as_deref());
     let presentation = workstream_presentation(&PresentationInput {
         status: status.clone(),
         archived,
@@ -443,13 +446,14 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
         ci: ci.clone(),
         attention_count: attentions.len() as i64,
         latest_run_status: latest_run.get("status").and_then(Value::as_str).map(str::to_string),
-        investigation,
+        // Every read-only step reports rather than merges, as an investigation does.
+        investigation: kind.read_only(),
     });
     let now = chrono::Utc::now;
     let mut view = json!({
         "id": id,
         "projectId": text("project_id")?,
-        "projectTaskId": text("project_task_id")?,
+        "projectTaskId": text("project_task_id")?.or(text("step_task_id")?),
         "title": text("title")?,
         "objective": text("objective")?.unwrap_or_default(),
         "status": status,
@@ -484,10 +488,12 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
             "stepsTotal": stat("stepsTotal"),
         },
         "presentation": to_value(&presentation),
+        "previous": links.0,
+        "next": links.1,
     });
-    // Only an investigation says so; absent means `work`.
-    if investigation {
-        view["kind"] = json!("investigation");
+    // Only another step says so; absent means `work`.
+    if kind != WorkstreamKind::Work {
+        view["kind"] = json!(kind.as_str());
     }
     Ok(view)
 }
@@ -495,7 +501,11 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
 async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Value>> {
     let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
     let mut attentions = load_attentions(db, &ids).await?;
-    rows.iter().zip(&ids).map(|(row, id)| workstream_view(row, attentions.remove(id).unwrap_or_default())).collect()
+    let mut links = crate::domain::workstream_steps::links_of(db, &ids).await?;
+    rows.iter()
+        .zip(&ids)
+        .map(|(row, id)| workstream_view(row, attentions.remove(id).unwrap_or_default(), links.remove(id).unwrap_or_default()))
+        .collect()
 }
 
 pub async fn load_workstream_view(db: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {

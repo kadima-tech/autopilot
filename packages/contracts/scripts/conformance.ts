@@ -66,6 +66,7 @@ const REGEX_SAMPLES: Record<string, string> = {
   "/^[a-z0-9.-]+\\/[a-z0-9.-]+$/": "autopilot.engineering/view",
   "/^[a-z0-9][a-z0-9._-]{0,39}$/": "linear",
   "/^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$/": "design.requested",
+  "/^[A-Za-z0-9.:-]+$/": "api.linear.app",
 };
 
 const def = (schema: z.ZodType): Def => (schema as any)._zod.def;

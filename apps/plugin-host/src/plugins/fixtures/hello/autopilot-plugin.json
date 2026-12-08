@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 1,
+  "id": "example.hello",
+  "name": "Hello",
+  "version": "0.1.0",
+  "description": "The Hello plugin as JavaScript, for the Node plugin host tests until that host is removed.",
+  "source": {
+    "kind": "path",
+    "path": "."
+  },
+  "permissions": [
+    "agents:extend"
+  ],
+  "server": {
+    "entry": "server.mjs",
+    "api": 1
+  },
+  "contributes": []
+}

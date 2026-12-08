@@ -1,0 +1,15 @@
+[package]
+name = "autopilot-plugin-runner-probe"
+version = "0.1.0"
+description = "A plugin that tries the sandbox's walls, for the runner's tests"
+edition = "2021"
+publish = false
+
+# Built on its own for wasm32-wasip2, not as part of the repository's workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+autopilot-plugin-sdk = { path = "../../../../crates/plugin-sdk" }

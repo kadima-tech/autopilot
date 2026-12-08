@@ -85,7 +85,7 @@ fn hello_copy(dir: &Path) -> PathBuf {
     let from = support::repo_root().join("examples/plugins/hello");
     let to = dir.join("hello");
     std::fs::create_dir_all(&to).unwrap();
-    for file in ["autopilot-plugin.json", "server.mjs"] {
+    for file in ["autopilot-plugin.json", "server.wasm"] {
         std::fs::copy(from.join(file), to.join(file)).unwrap();
     }
     to.canonicalize().unwrap()
@@ -96,7 +96,7 @@ fn plugin_processes(dir: &Path) -> usize {
     let output = std::process::Command::new("ps").args(["-axww", "-o", "command="]).output().unwrap();
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .filter(|line| line.contains("plugin-process.mjs") && line.contains(&dir.display().to_string()))
+        .filter(|line| line.contains("autopilot-plugin-runner") && line.contains(&dir.display().to_string()))
         .count()
 }
 

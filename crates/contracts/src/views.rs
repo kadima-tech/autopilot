@@ -254,13 +254,75 @@ pub enum ImportSource {
     Conductor,
 }
 
-/// What a workstream is for: `work` ends in a change request; an
-/// `investigation` only reads and reports its findings to the PM that started it.
+/// What a workstream is for, which is also the step of the workflow it is.
+/// `work` is the engineering step and ends in a change request; an
+/// `investigation` only reads and reports its findings to the PM that started
+/// it. `discovery`, `review` and `debt` are the workflow's node steps (a node
+/// turn's own workstream): they read and judge, never write.
+///
+/// Workstreams form a chain shaped like the workflow they follow
+/// (Discovery → Engineering → Review), linked by [`WorkstreamLinkRelation`].
 #[crate::contract(derive(Default))]
 pub enum WorkstreamKind {
     #[default]
     Work,
     Investigation,
+    Discovery,
+    Review,
+    Debt,
+}
+
+impl WorkstreamKind {
+    /// The kind a node container's capability gives its step workstream, or
+    /// `None` for a capability that is not a workflow step of its own.
+    pub fn from_capability(capability: &str) -> Option<Self> {
+        match capability {
+            "discovery" => Some(WorkstreamKind::Discovery),
+            "review" => Some(WorkstreamKind::Review),
+            "debt.post_merge" => Some(WorkstreamKind::Debt),
+            _ => None,
+        }
+    }
+
+    /// The stored kind, `work` for anything unknown (an older or newer writer).
+    pub fn from_stored(value: Option<&str>) -> Self {
+        value.and_then(WorkstreamKind::from_wire).unwrap_or_default()
+    }
+
+    /// The step's name, one wording for every place that marks it.
+    pub const fn label(self) -> &'static str {
+        match self {
+            WorkstreamKind::Work => "Engineering",
+            WorkstreamKind::Investigation => "Investigation",
+            WorkstreamKind::Discovery => "Discovery",
+            WorkstreamKind::Review => "Review",
+            WorkstreamKind::Debt => "Tech debt",
+        }
+    }
+
+    /// Whether the workstream only reads: it never commits to its branch and
+    /// never opens a change request of its own.
+    pub const fn read_only(self) -> bool {
+        !matches!(self, WorkstreamKind::Work)
+    }
+}
+
+/// How one workstream hands control to another. `next` follows the workflow
+/// forward (Discovery → Engineering → Review); `continue` carries the same
+/// step on in a new workstream (a fork); `return` hands control back to an
+/// earlier step (a review sending the work back to engineering).
+#[crate::contract]
+pub enum WorkstreamLinkRelation {
+    Next,
+    Continue,
+    Return,
+}
+
+/// One end of a link, as the workstream on the other side reads it.
+#[view]
+pub struct WorkstreamLink {
+    pub workstream_id: String,
+    pub relation: WorkstreamLinkRelation,
 }
 
 #[view]
@@ -308,6 +370,12 @@ pub struct WorkstreamView {
     /// How clients show it; absent from an older control plane.
     #[contract(optional)]
     pub presentation: Option<WorkstreamPresentation>,
+    /// The workstreams that handed control to this one, oldest first.
+    #[contract(default)]
+    pub previous: Vec<WorkstreamLink>,
+    /// The workstreams this one handed control to, oldest first.
+    #[contract(default)]
+    pub next: Vec<WorkstreamLink>,
 }
 
 /// One execution attempt group attached to a planning task.
@@ -1219,5 +1287,24 @@ mod tests {
             project_task_delivery(Some("linear"), &[], &trackers).reason.as_deref(),
             Some("No Linear connection is configured for this project; the Autopilot board is the source of truth.")
         );
+    }
+
+    #[test]
+    fn a_workflow_capability_names_its_step_kind() {
+        assert_eq!(WorkstreamKind::from_capability("discovery"), Some(WorkstreamKind::Discovery));
+        assert_eq!(WorkstreamKind::from_capability("review"), Some(WorkstreamKind::Review));
+        assert_eq!(WorkstreamKind::from_capability("debt.post_merge"), Some(WorkstreamKind::Debt));
+        assert_eq!(WorkstreamKind::from_capability("design"), None);
+    }
+
+    #[test]
+    fn only_the_engineering_step_writes() {
+        assert!(!WorkstreamKind::Work.read_only());
+        for kind in [WorkstreamKind::Investigation, WorkstreamKind::Discovery, WorkstreamKind::Review, WorkstreamKind::Debt] {
+            assert!(kind.read_only(), "{kind} reads only");
+        }
+        assert_eq!(WorkstreamKind::from_stored(None), WorkstreamKind::Work);
+        assert_eq!(WorkstreamKind::from_stored(Some("something-newer")), WorkstreamKind::Work);
+        assert_eq!(WorkstreamKind::from_stored(Some("review")), WorkstreamKind::Review);
     }
 }

@@ -312,6 +312,21 @@ fn put(input: &mut Map<String, Value>, key: &str, value: Option<Value>) {
 }
 
 /// `projectTask.update`. A design ticket moved to In Progress from its editor starts its design loop.
+/// A ticket moved to another column: signal it (`signal.ticket.moved`).
+async fn ticket_moved(db: &sqlx::PgPool, task_id: &str, from: &str, to: &str, actor: &str) -> Result<()> {
+    use crate::domain::signals::{record_now, Signal, SignalKind};
+    let signal = Signal {
+        kind: SignalKind::TicketMoved,
+        project_id: None,
+        workstream_id: None,
+        task_id: Some(task_id.to_string()),
+        payload: json!({ "from": from, "to": to }),
+        actor_id: actor.to_string(),
+    };
+    record_now(db, &signal).await?;
+    Ok(())
+}
+
 pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate, actor: &str) -> Result<Result<Value, String>> {
     let db = reach.db;
     let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(&payload.task_id).fetch_optional(db).await? else {
@@ -459,6 +474,9 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
     if let Err(err) = updated {
         return Ok(Err(err.to_string()));
     }
+    if status != previous_status {
+        ticket_moved(db, &payload.task_id, &previous_status, &status, actor).await?;
+    }
 
     // Only a design ticket starts from its editor; an engineering worker starts from a drag or the Spawn composer.
     let trigger = wire(&payload.trigger).as_str().unwrap_or("board").to_string();
@@ -511,6 +529,9 @@ pub async fn reorder_project_task(reach: &Reach<'_>, payload: &ProjectTaskReorde
         .await?;
     }
     tx.commit().await?;
+    if status != previous {
+        ticket_moved(db, &payload.task_id, &previous, &status, actor).await?;
+    }
 
     let trigger = wire(&payload.trigger).as_str().unwrap_or("board").to_string();
     let starts = status == "in_progress" && (previous != "in_progress" || trigger == "drag");

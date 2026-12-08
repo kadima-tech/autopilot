@@ -1619,6 +1619,41 @@ alter table broker_accounts add column if not exists owner_profile_id text not n
 alter table credential_vaults add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
 
 -- migration
+alter table node_turns add column if not exists step_workstream_id text references workstreams(id) on delete set null
+
+-- migration
+create table if not exists workstream_links (
+     id                  text primary key,
+     project_id          text not null references projects(id) on delete cascade,
+     from_workstream_id  text not null references workstreams(id) on delete cascade,
+     to_workstream_id    text not null references workstreams(id) on delete cascade,
+     relation            text not null,
+     created_at          timestamptz not null default now(),
+     check (relation in ('next','continue','return')),
+     check (from_workstream_id <> to_workstream_id),
+     unique (from_workstream_id, to_workstream_id, relation)
+   )
+
+-- migration
+create index if not exists workstream_links_to_idx on workstream_links (to_workstream_id)
+
+-- migration
+create table if not exists signals (
+  seq            bigserial primary key,
+  kind           text not null,
+  project_id     text references projects(id) on delete cascade,
+  workstream_id  text references workstreams(id) on delete cascade,
+  task_id        text,
+  payload        jsonb not null default '{}'::jsonb,
+  actor_id       text not null default 'system',
+  created_at     timestamptz not null default now(),
+  delivered_at   timestamptz
+)
+
+-- migration
+create index if not exists signals_pending_idx on signals (seq) where delivered_at is null
+
+-- migration
 -- A row belongs to the profile of the project or workstream it belongs to,
 -- whichever process inserts it (profile data isolation).
 create or replace function autopilot_owner_from_project() returns trigger language plpgsql as $$

@@ -12,7 +12,7 @@ A plugin is a manifest plus up to three pieces of code:
 
 | Half | Runs | Written against | Can provide |
 | --- | --- | --- | --- |
-| Server | On the control plane: in its own locked-down Node process for an installed plugin; a built-in one in the plugin host's Node process, or compiled into the server when its manifest says `"runtime": "native"` | `@autopilot/plugin-api` ([reference](reference/plugin-host-api.md)) | Agent tools, trackers, harness definitions, agent instructions, workflow event handlers |
+| Server | On the control plane: WebAssembly in a sandboxed runner process for an installed plugin; a built-in one compiled into the server (`"runtime": "native"`) | The Rust plugin SDK (`crates/plugin-sdk`) | Agent tools, trackers, harness definitions, agent instructions, workflow event handlers |
 | Client | Inside the native app, on each computer that approves it | The `autopilot-plugin` crate (`apps/native/plugin`) | Views, tabs, palette commands, chat widgets, panels |
 | Worker | Inside the worker process (approved by name at install) | `examples/plugins/echo-harness/worker.mjs` shows the shape | A harness's adapter |
 
@@ -25,9 +25,11 @@ the only part every side reads. Its fields are in the
 `examples/plugins/hello` has a server half with two tools that keep notes in
 the plugin's own storage, a line added to the engineering agent's
 instructions, and a client half with a view. Install it on a local stack from
-a `path` source (a folder on the control plane's own disk):
+a `path` source (a folder on the control plane's own disk), after building
+its server half (needs the `wasm32-wasip2` Rust target):
 
 ```sh
+node scripts/wasm-plugins.mjs
 curl -s -X POST http://127.0.0.1:3001/api/commands \
   -H 'content-type: application/json' \
   -d '{"type":"plugin.install","payload":{"source":{"kind":"path","path":"'"$PWD"'/examples/plugins/hello"}}}'
@@ -64,7 +66,7 @@ of its source. A minimal one with a server half:
   "description": "Keeps a running standup log agents can read and add to.",
   "source": { "kind": "path", "path": "." },
   "permissions": ["agents:extend"],
-  "server": { "entry": "server.mjs", "api": 1 }
+  "server": { "runtime": "wasm", "entry": "server.wasm", "api": 2 }
 }
 ```
 
@@ -80,70 +82,88 @@ of its source. A minimal one with a server half:
 
 ## The server half
 
-The entry module default-exports an object with `setup(host)`. `setup`
-registers what the plugin provides and nothing else: it runs again whenever
-the set of plugins in effect changes, and everything from the previous run is
-dropped first.
+An installed plugin's server half is a WebAssembly component written in Rust
+against the plugin SDK (`crates/plugin-sdk`, crate `autopilot-plugin-sdk`).
+The crate is a `cdylib` that implements `Plugin` and exports it with
+`export_plugin!`. `setup` registers what the plugin provides and nothing
+else: it runs again whenever the set of plugins in effect changes, and
+everything from the previous run is dropped first.
 
-```js
-// server.mjs: plain JavaScript, no imports from outside this folder.
-export default {
-  setup(host) {
-    host.agents?.extend({
-      role: "engineering",
-      instructions: "Read the standup log with the acme.standup.read tool before you start.",
-    });
-    host.tools.register({
-      id: "read",
-      name: "Read the standup log",
-      description: "Returns this project's standup entries, newest last.",
-      usage: "Read what earlier runs reported. No input.",
-      permission: "standup:read",
-      roles: ["engineering", "pm"],
-      async handler(_input, context) {
-        return { entries: (await context.storage.get("log", context.projectId)) ?? [] };
-      },
-    });
-  },
-};
+```rust
+use autopilot_plugin_sdk::{export_plugin, json, storage, Plugin, Registrar, Tool, Value};
+
+struct Standup;
+
+impl Plugin for Standup {
+    fn setup(host: &mut Registrar) {
+        host.extend_agent("engineering", "Read the standup log with the acme.standup.read tool before you start.");
+        host.tool(
+            Tool::new("read", "Read the standup log")
+                .description("Returns this project's standup entries, newest last.")
+                .usage("Read what earlier runs reported. No input.")
+                .permission("standup:read")
+                .roles(&["engineering", "pm"])
+                .handler(|_input, context| {
+                    let entries: Vec<Value> = storage::get("log", &context.project_id)?.unwrap_or_default();
+                    Ok(json!({ "entries": entries }))
+                }),
+        );
+    }
+}
+
+export_plugin!(Standup);
 ```
 
-What `host` offers, member by member, is the
-[server plugin API](reference/plugin-host-api.md). In short:
+Build it for the `wasm32-wasip2` target and point the manifest's
+`server.entry` at the result:
 
-- **Tools.** `host.tools.register` adds a tool to the tool library under
-  `<plugin id>.<id>`, granted to the roles it names the first time it is seen.
-  After that the operator owns the grant: a revoked grant stays revoked. A run
-  holding the grant is told the tool's `usage` and calls it with
-  `autopilot tool <key> '<json>'` inside the run, which posts to
+```sh
+rustup target add wasm32-wasip2
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/acme_standup.wasm server.wasm
+```
+
+`examples/plugins/hello/server` is a complete crate; `node
+scripts/wasm-plugins.mjs` builds the examples in this repository. What the SDK
+offers:
+
+- **Tools.** `host.tool(Tool::new(id, name)…)` adds a tool to the tool
+  library under `<plugin id>.<id>`, granted to the roles it names the first
+  time it is seen. After that the operator owns the grant: a revoked grant
+  stays revoked. A run holding the grant is told the tool's `usage` and calls
+  it with `autopilot tool <key> '<json>'` inside the run, which posts to
   `POST /api/agent/tools/call/:key` with the run's own lease token.
-- **Storage.** `host.storage` (and `context.storage` in a handler) is JSON
-  values in named collections, bound to your plugin's id. There is no SQL and
-  no access to core tables. Uninstalling the plugin deletes its data.
-- **Agents.** `host.agents.extend` appends instructions to every run or turn
-  in a role (`engineering`, `pm`, `breakout`), after the platform's own rules.
-- **Trackers.** `host.trackers.register({ id, label, list })` lets a project
-  connect your ticket service; `list` returns the tickets of one connection
-  and the control plane imports them as board cards.
-- **Harnesses.** `host.harnesses.define(definition)` describes a coding agent
-  your worker half runs. `examples/plugins/echo-harness` is a complete one.
+- **Storage.** `storage::get`, `put`, `delete` and `list` keep JSON values in
+  named collections, bound to your plugin's id. There is no SQL and no access
+  to core tables. Uninstalling the plugin deletes its data.
+- **Agents.** `host.extend_agent(role, instructions)` appends instructions to
+  every run or turn in a role (`engineering`, `pm`, `breakout`), after the
+  platform's own rules.
+- **Trackers.** `host.tracker(id, label, list)` lets a project connect your
+  ticket service; `list` returns the tickets of one connection and the
+  control plane imports them as board cards.
+- **Harnesses.** `host.harness(definition)` describes a coding agent your
+  worker half runs. `examples/plugins/echo-harness` is a complete one.
+- **HTTP.** `http::Request::get(url).send()` reaches the hosts the manifest
+  lists in `server.network`, which needs the `network:fetch` permission.
+- **Logs.** `log(message)` writes to the control plane's log under your
+  plugin's name.
 
-Members such as `host.trackers` and `host.agents` are optional: a control
-plane that predates them does not offer them, so use `?.` and the plugin
-degrades instead of failing.
+The interface between the SDK and the control plane is the WIT world in
+`crates/plugin-sdk/wit/plugin.wit` (`autopilot:plugin@2.0.0`); payloads cross
+it as JSON, so another language that targets the component model can
+implement it too.
 
-### What an installed plugin's process can do
+### What an installed plugin can do
 
-It runs under Node's permission model with an empty environment: it can read
-only its own folder, cannot write files, start processes or worker threads,
-load native add-ons, or see environment variables, so it never holds the
-operator or worker token. It can make outbound network requests. These limits
-are tested in `apps/plugin-host/src/plugins/runtime.test.ts`.
-
-For editor types, write the plugin in TypeScript against
-`@autopilot/plugin-api` (`definePlugin`, `PluginHost`, `PluginTool`, …) and
-compile it to a single JavaScript file; the installed entry must be plain
-JavaScript with no dependencies outside its folder.
+Each call runs in a fresh instance of the component, in
+`autopilot-plugin-runner`, a process of its own started with an empty
+environment. The component sees no files, environment variables or
+arguments, cannot start processes, and reaches the network only through HTTP
+to the hosts its manifest lists. A call that runs past its deadline (55
+seconds; 14 for `setup`) or grows past 256 MiB of memory is stopped, and the
+next call starts clean. These limits are tested in
+`apps/plugin-runner/tests/runner.rs`.
 
 ## The client half
 

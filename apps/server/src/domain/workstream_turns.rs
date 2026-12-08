@@ -3,7 +3,7 @@
 //! `CommandService.completeRun`
 //! (`apps/api/src/domain/chat/sources/workstream.ts`).
 //!
-//! Events are appended here (`store::append_workstream`) with the turn
+//! Events are appended here (`store::append_chat`) with the turn
 //! source's bookkeeping: the run's fetched base, the project MCP report, the
 //! checkpoint fold and the harness session row. A completion is fenced here
 //! (the lease ends before the pushed ref is read) and the pushed commit is
@@ -15,17 +15,18 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::Result;
+use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::stream::StreamHintKind;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::PgPool;
 
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{note_resumed, Lease};
 use crate::domain::project_mcps::{mcp_reports_from, record_project_mcp_report};
 use crate::domain::repo_manager::{adopt_run_head, delete_ref, home_path, mirror_path, rev_parse};
 use crate::domain::run_checkpoint::observe_checkpoint_event;
-use crate::domain::store::append_workstream;
+use crate::domain::store::append_chat;
 use crate::stream::publish_hint;
 
 static BASE_SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{40,64}$").expect("static pattern"));
@@ -66,16 +67,9 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
         }
     }
     let mut tx = db.begin().await?;
-    if kind == "agent.message" {
-        if let Some(seq) = open_message_seq(&mut tx, &lease.workstream_id, &lease.run_id, &payload).await? {
-            crate::domain::store::revise_workstream_event(&mut tx, seq, &kind, &payload).await?;
-            tx.commit().await?;
-            let mut conn = db.acquire().await?;
-            observe_checkpoint_event(&mut conn, &lease.run_id, &kind, &payload, Some(seq)).await?;
-            return Ok(());
-        }
-    }
-    let seqs = append_workstream(&mut tx, &lease.workstream_id, &[(kind.as_str(), payload.clone())], "worker").await?;
+    // Through the chat's one writer, so a streamed message grows in its row.
+    let fields = payload.as_object().cloned().unwrap_or_default();
+    let seqs = vec![append_chat(&mut tx, ChatSurface::Workstream, &lease.workstream_id, Some(&lease.run_id), &kind, &fields, "worker").await?];
     tx.commit().await?;
     let mut conn = db.acquire().await?;
     observe_checkpoint_event(&mut conn, &lease.run_id, &kind, &payload, seqs.first().copied()).await?;
@@ -97,35 +91,6 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
             .await?;
     }
     Ok(())
-}
-
-pub(crate) fn extends_open_message(previous: &Value, next_text: &str) -> bool {
-    let Some(previous) = previous.as_object() else { return false };
-    if previous.get("partial") != Some(&Value::Bool(true)) {
-        return false;
-    }
-    let Some(old) = previous.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) else {
-        return false;
-    };
-    next_text.starts_with(old)
-}
-
-async fn open_message_seq(tx: &mut PgConnection, workstream_id: &str, run_id: &str, next: &Value) -> Result<Option<i64>> {
-    let next_text = next.get("text").and_then(Value::as_str).unwrap_or("");
-    let Some(row) = sqlx::query(
-        "select seq, payload from events
-          where workstream_id = $1 and run_id = $2 and type = 'agent.message'
-          order by seq desc limit 1",
-    )
-    .bind(workstream_id)
-    .bind(run_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    else {
-        return Ok(None);
-    };
-    let payload: Value = row.try_get("payload")?;
-    if extends_open_message(&payload, next_text) { Ok(Some(row.try_get("seq")?)) } else { Ok(None) }
 }
 
 /// `integratePushed`: move the workstream branch to what a git transport
@@ -158,20 +123,4 @@ pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_
 
 fn short(sha: &str) -> String {
     sha.chars().take(12).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_growing_partial_extends_one_message_and_a_closed_one_does_not() {
-        let open = json!({ "text": "Hello ", "partial": true });
-        assert!(extends_open_message(&open, "Hello world"));
-        assert!(extends_open_message(&open, "Hello "));
-        assert!(!extends_open_message(&open, "Goodbye"));
-        assert!(!extends_open_message(&json!({ "text": "Hello ", "partial": false }), "Hello world"));
-        assert!(!extends_open_message(&json!({ "text": "Hello " }), "Hello world"));
-        assert!(!extends_open_message(&json!({ "text": "", "partial": true }), "Hello"));
-    }
 }

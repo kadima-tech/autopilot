@@ -18,7 +18,7 @@
         "id": "aex_waiting",
         "status": "failed",
         "answer": null,
-        "error": "\"claude\" has no account set up. Add one in Settings → Accounts, then try again.",
+        "error": "This workstream is archived; restore it before asking its worker.",
         "unanswered": true
       }
     ],
@@ -39,32 +39,13 @@
         }
       },
       {
-        "chat_surface": "workstream",
-        "chat_id": "ws_login",
-        "type": "user.message",
-        "payload": {
-          "from": {
-            "kind": "agent",
-            "name": "Head of Product",
-            "role": "head_of_product"
-          },
-          "text": "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done, using the conversation of this workstream below. This run has no checkout of the repository and its branch may no longer exist, so do not look for code and do not change anything, commit or open a change request. If the question can only be answered by reading the code, say so in your answer and say what you would need to look at: that is a complete answer. Your final message is sent back to the project manager as your answer.\n\nWhat did you change?",
-          "runId": "run_login",
-          "agentThread": {
-            "threadId": "athread_ws2",
-            "exchangeId": "aex_waiting"
-          },
-          "attachments": []
-        }
-      },
-      {
         "chat_surface": "supervisor",
         "chat_id": "head-of-product",
         "type": "agent.reply",
         "payload": {
           "ok": false,
           "from": "Worker: Login fix",
-          "text": "Worker: Login fix could not answer your question \"What did you change?\": \"claude\" has no account set up. Add one in Settings → Accounts, then try again.",
+          "text": "Worker: Login fix could not answer your question \"What did you change?\": This workstream is archived; restore it before asking its worker.",
           "threadId": "athread_ws2",
           "exchangeId": "aex_waiting",
           "projectIds": [

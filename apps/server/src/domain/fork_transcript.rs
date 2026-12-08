@@ -147,6 +147,11 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         Ok(created) => created,
         Err(error) => return Ok(Err(error)),
     };
+    if let Some(forked) = created.get("workstreamId").and_then(Value::as_str) {
+        let mut tx = reach.db.begin().await?;
+        crate::domain::workstream_steps::link(&mut tx, workstream_id, forked, autopilot_contracts::views::WorkstreamLinkRelation::Continue).await?;
+        tx.commit().await?;
+    }
     if archive_source {
         let _ = archive_keeping_change(reach, workstream_id, actor_id, "archived by user").await?;
     }

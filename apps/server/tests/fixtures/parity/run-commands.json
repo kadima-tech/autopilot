@@ -218,6 +218,14 @@
           },
           "run_id": "run_queued",
           "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived"
         }
       ],
       "runs": [
@@ -271,6 +279,14 @@
           },
           "run_id": "run_queued",
           "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived"
         }
       ],
       "runs": [
@@ -324,6 +340,14 @@
           },
           "run_id": "run_queued",
           "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived"
         }
       ],
       "runs": [
@@ -376,6 +400,14 @@
           },
           "run_id": "run_queued",
           "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived"
         }
       ],
       "runs": [
