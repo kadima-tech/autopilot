@@ -316,6 +316,7 @@
           "workstreamId": "ws_review",
           "worktreePath": null
         },
+        "next": [],
         "objective": "Fix the bug",
         "prNumber": 7.0,
         "prProvider": "github",
@@ -329,6 +330,7 @@
           "stopped": false,
           "tone": "amber"
         },
+        "previous": [],
         "projectId": "proj_notes",
         "projectTaskId": null,
         "repoId": "repo_ws",

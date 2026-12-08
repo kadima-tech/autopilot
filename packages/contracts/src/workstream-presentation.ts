@@ -122,22 +122,32 @@ function sidebarGroup(input: PresentationInput): SidebarGroup {
 export interface AutoArchiveInput {
   status: string;
   archived: boolean;
+  /** Someone archived or restored it since it last finished (a merge or an integration after the decision makes it finished again). */
   archiveDecided: boolean;
   liveRun: boolean;
   unpushed: boolean;
   openChange: boolean;
   changeClosed: boolean;
+  /** The forge reports its change request merged: the work is finished even before the local mirror has caught up. */
+  changeMerged: boolean;
   attentionCount: number;
 }
 
 export function autoArchiveReason(input: AutoArchiveInput): string | null {
   if (input.archived || input.archiveDecided || input.liveRun || input.unpushed) return null;
   if (input.status === "done") return "finished: done";
+  if (input.changeMerged) return "finished: merged";
   if (input.openChange || input.attentionCount > 0) return null;
   if (input.status === "cancelled") return "finished: cancelled";
   if (input.changeClosed) return "finished: change closed";
   if (input.status === "failed") return "finished: failed";
   return null;
+}
+
+/** Whether a forge reading says the change request was merged. */
+export function changeMerged(change: { state?: string | null; merged?: boolean | null } | null): boolean {
+  if (!change) return false;
+  return change.merged === true || (change.state ?? "").toLowerCase() === "merged";
 }
 
 export function linkedChangeFlags(
@@ -146,7 +156,7 @@ export function linkedChangeFlags(
 ): { openChange: boolean; changeClosed: boolean } {
   if (!change) return { openChange: linked, changeClosed: false };
   const state = (change.state ?? "").toLowerCase();
-  if (change.merged === true || state === "merged") return { openChange: false, changeClosed: false };
+  if (changeMerged(change)) return { openChange: false, changeClosed: false };
   if (state === "closed" || state === "locked") return { openChange: false, changeClosed: true };
   if (linked || state.length > 0) return { openChange: true, changeClosed: false };
   return { openChange: false, changeClosed: false };

@@ -33,7 +33,7 @@ use crate::domain::harness_credentials::lease_credential_for;
 use crate::domain::harness_resolver::{check_planning_access, harness_availability, resolve_planning_harness, HarnessAccounts, PlanningHarnessRequest};
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::Fence;
-use crate::domain::planning_turns::{Handled, Slot};
+use crate::domain::planning_turns::{self, Handled, Slot};
 use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
 use crate::domain::worker_hub::WorkerHub;
 use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, voice, voice_tools};
@@ -561,7 +561,9 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
             let payload = message.pointer("/event/payload").cloned().unwrap_or(Value::Null);
             if chat_id == VOICE_CHAT_ID && event_kind == "agent.message" {
                 if let Some(said) = payload.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
-                    event(db, &turn_id, "agent.message", json!({ "text": js::truncate(said, 100000), "final": false })).await?;
+                    let mut said = planning_turns::streamed_text(said, &payload);
+                    said["final"] = json!(false);
+                    event(db, &turn_id, "agent.message", said).await?;
                 }
             }
             for (row_kind, row) in agent_stream::agent_stream_rows(&event_kind, &payload) {

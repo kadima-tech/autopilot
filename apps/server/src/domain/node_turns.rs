@@ -109,6 +109,7 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
     .execute(db)
     .await
     .map_err(fail)?;
+    crate::domain::workstream_steps::open_step(db, &id).await;
     Ok(json!({ "id": id }))
 }
 
@@ -255,6 +256,7 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
     if ended.is_none() {
         return Ok(false);
     }
+    crate::domain::workstream_steps::step_moved(db, &turn.id, status, if status == "completed" { summary } else { error }).await;
     let result = json!({
         "turnId": turn.id,
         "projectId": turn.project_id,
@@ -286,6 +288,29 @@ pub async fn expire(db: &PgPool, host: &PluginHost) -> sqlx::Result<Vec<String>>
         }
     }
     Ok(freed)
+}
+
+/// Cancel the unfinished turns `condition` (an SQL `where` over `node_turns`,
+/// with `$1` bound to `bind`) selects, with `reason` as their error, and have
+/// any worker running one told to stop. The ids of the turns this ended.
+pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::domain::worker_hub::WorkerHub>, condition: &str, bind: &str, reason: &str) -> sqlx::Result<Vec<String>> {
+    let turns: Vec<NodeTurn> = sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where status in ('queued','leased','running') and ({condition})"))
+        .bind(bind)
+        .fetch_all(db)
+        .await?
+        .iter()
+        .map(node_turn)
+        .collect::<sqlx::Result<_>>()?;
+    let mut ended = Vec::new();
+    for turn in turns {
+        if finish(db, host, &turn, "cancelled", Some(reason), None, &Value::Null).await? {
+            if let (Some(hub), Some(runtime_id)) = (hub, turn.runtime_id.as_deref()) {
+                hub.cancel_turn(runtime_id, &turn.id);
+            }
+            ended.push(turn.id);
+        }
+    }
+    Ok(ended)
 }
 
 /// At boot: no worker can still be running a turn the previous process leased.
@@ -407,6 +432,7 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Pa
     .fetch_optional(db)
     .await?;
     let Some(epoch) = epoch else { return Ok(None) };
+    crate::domain::workstream_steps::step_moved(db, turn_id, "running", None).await;
     let profile = match &profile_id {
         Some(id) => crate::domain::harness_profiles::profile_payload(db, id).await?,
         None => None,

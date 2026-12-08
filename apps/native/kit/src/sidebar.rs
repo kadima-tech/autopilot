@@ -7,6 +7,7 @@ use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::present::{GroupKey, StateMark};
 use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::badge::Tag;
 use autopilot_ui::{
     tooltip, Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, Resizable, SearchField,
     SelectableList, StatusDot,
@@ -26,6 +27,9 @@ pub struct Row {
     pub state: Option<StateMark>,
     /// What the row leaves out, on hover: the state and the full status.
     pub detail: Option<SharedString>,
+    /// What kind of item it is, as a quiet tag before [`Row::sub`] (a
+    /// workstream's workflow step); `None` for the usual kind.
+    pub tag: Option<SharedString>,
 }
 
 pub struct Group {
@@ -203,12 +207,22 @@ fn render_row(ix: usize, row: &Row, selected: bool) -> AnyElement {
                 )
                 .child(
                     div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(text::small())
-                        .text_color(color(if selected { base.dim } else { base.faint }))
-                        .child(row.sub.clone()),
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .children(row.tag.clone().map(Tag::new))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(text::small())
+                                .text_color(color(if selected { base.dim } else { base.faint }))
+                                .child(row.sub.clone()),
+                        ),
                 ),
         )
         .into_any_element()

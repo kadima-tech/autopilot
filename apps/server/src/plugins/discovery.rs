@@ -156,7 +156,7 @@ pub async fn observe_package(db: &PgPool, project_id: &str, task_id: &str, input
     };
     let row = crate::db::node_row(&task);
     let repos = sqlx::query("select id, name from repos where project_id = $1 order by sort_order asc, created_at asc").bind(project_id).fetch_all(db).await?;
-    let work = sqlx::query("select id, title, project_task_id, repo_id, status from workstreams where project_id = $1 and archived = false")
+    let work = sqlx::query("select id, title, project_task_id, repo_id, status from workstreams where project_id = $1 and archived = false and kind in ('work', 'investigation')")
         .bind(project_id)
         .fetch_all(db)
         .await?;

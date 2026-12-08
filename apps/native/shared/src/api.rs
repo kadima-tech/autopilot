@@ -495,6 +495,17 @@ pub struct ImportedSession {
     pub model: Option<String>,
 }
 
+/// One end of a hand-off between workstreams (`WorkstreamLink`), read leniently.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkstreamLink {
+    #[serde(deserialize_with = "de::string")]
+    pub workstream_id: String,
+    /// `next`, `continue` or `return`.
+    #[serde(deserialize_with = "de::string")]
+    pub relation: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Workstream {
@@ -512,9 +523,13 @@ pub struct Workstream {
     pub branch: String,
     #[serde(deserialize_with = "de::string")]
     pub base_branch: String,
-    /// `investigation` for a read-only workstream that reports findings (no branch, no change request); absent means `work`.
+    /// The workflow step it is (`WorkstreamKind`'s wire name); absent means `work`. Read it with [`Workstream::kind`].
     #[serde(deserialize_with = "de::opt_string")]
     pub kind: Option<String>,
+    /// The workstreams that handed control to this one, oldest first.
+    pub previous: Vec<WorkstreamLink>,
+    /// The workstreams this one handed control to, oldest first.
+    pub next: Vec<WorkstreamLink>,
     #[serde(deserialize_with = "de::opt_string")]
     pub repo_name: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -574,9 +589,14 @@ impl Workstream {
         Some(model.split('/').next().unwrap_or(&model).to_owned())
     }
 
+    /// The workflow step it is; anything unknown reads as engineering.
+    pub fn kind(&self) -> autopilot_contracts::views::WorkstreamKind {
+        autopilot_contracts::views::WorkstreamKind::from_stored(self.kind.as_deref())
+    }
+
     /// A read-only investigation: it has no branch or change request and ends by reporting findings.
     pub fn is_investigation(&self) -> bool {
-        self.kind.as_deref() == Some("investigation")
+        self.kind() == autopilot_contracts::views::WorkstreamKind::Investigation
     }
 
     pub fn run_active(&self) -> bool {

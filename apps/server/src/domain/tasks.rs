@@ -520,6 +520,9 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     .bind(payload.runtime_id.as_deref().filter(|id| !id.is_empty()))
     .execute(&mut *tx)
     .await?;
+    if let Some(ticket) = &project_task_id {
+        crate::domain::workstream_steps::link_engineering_start(&mut tx, ticket, &workstream_id).await?;
+    }
     if let (Some(ticket), Some(adapter), false) = (&linked, &requested_adapter, requested_is_project_default) {
         sqlx::query("update project_tasks set worker_adapter = $2, worker_model = $3, worker_profile_id = $4, updated_at = now() where id = $1")
             .bind(text(ticket, "id"))

@@ -1617,3 +1617,50 @@ alter table broker_accounts add column if not exists owner_profile_id text not n
 
 -- migration
 alter table credential_vaults add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table node_turns add column if not exists step_workstream_id text references workstreams(id) on delete set null
+
+-- migration
+create table if not exists workstream_links (
+     id                  text primary key,
+     project_id          text not null references projects(id) on delete cascade,
+     from_workstream_id  text not null references workstreams(id) on delete cascade,
+     to_workstream_id    text not null references workstreams(id) on delete cascade,
+     relation            text not null,
+     created_at          timestamptz not null default now(),
+     check (relation in ('next','continue','return')),
+     check (from_workstream_id <> to_workstream_id),
+     unique (from_workstream_id, to_workstream_id, relation)
+   )
+
+-- migration
+create index if not exists workstream_links_to_idx on workstream_links (to_workstream_id)
+
+-- migration
+create table if not exists signals (
+  seq            bigserial primary key,
+  kind           text not null,
+  project_id     text references projects(id) on delete cascade,
+  workstream_id  text references workstreams(id) on delete cascade,
+  task_id        text,
+  payload        jsonb not null default '{}'::jsonb,
+  actor_id       text not null default 'system',
+  created_at     timestamptz not null default now(),
+  delivered_at   timestamptz
+)
+
+-- migration
+create index if not exists signals_pending_idx on signals (seq) where delivered_at is null
+
+-- migration
+-- Continuations made before forks were linked name their source only in the
+-- objective the fork writes ("This continues workstream `ws_…`"); link them
+-- as `continue` so the PM can follow a ticket across them (`ticket_history`).
+insert into workstream_links (id, project_id, from_workstream_id, to_workstream_id, relation)
+select 'wslink_' || md5(source.id || '>' || w.id), source.project_id, source.id, w.id, 'continue'
+  from workstreams w
+  join workstreams source on source.id = substring(w.objective from 'This continues workstream `([^`]+)`')
+ where w.objective like '%This continues workstream `%'
+   and source.id <> w.id
+on conflict (from_workstream_id, to_workstream_id, relation) do nothing

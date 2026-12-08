@@ -107,6 +107,7 @@
             "workstreamId": "ws_review",
             "worktreePath": null
           },
+          "next": [],
           "objective": "Fix the bug",
           "prNumber": 7.0,
           "prProvider": "github",
@@ -120,6 +121,7 @@
             "stopped": false,
             "tone": "amber"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": "repo_ws",
@@ -181,6 +183,7 @@
             "workstreamId": "ws_odd",
             "worktreePath": null
           },
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -194,6 +197,7 @@
             "stopped": true,
             "tone": "amber"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": null,
@@ -228,6 +232,7 @@
           "id": "ws_bare",
           "importedSession": null,
           "latestRun": null,
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -241,6 +246,7 @@
             "stopped": false,
             "tone": "faint"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": null,
@@ -284,6 +290,7 @@
           "id": "ws_archived",
           "importedSession": null,
           "latestRun": null,
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -297,6 +304,7 @@
             "stopped": false,
             "tone": "faint"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": null,
@@ -340,6 +348,7 @@
           "id": "ws_archived",
           "importedSession": null,
           "latestRun": null,
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -353,6 +362,7 @@
             "stopped": false,
             "tone": "faint"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": null,
@@ -487,6 +497,7 @@
             "workstreamId": "ws_review",
             "worktreePath": null
           },
+          "next": [],
           "objective": "Fix the bug",
           "prNumber": 7.0,
           "prProvider": "github",
@@ -500,6 +511,7 @@
             "stopped": false,
             "tone": "amber"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": "repo_ws",
@@ -561,6 +573,7 @@
             "workstreamId": "ws_odd",
             "worktreePath": null
           },
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -574,6 +587,7 @@
             "stopped": true,
             "tone": "amber"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": null,
@@ -608,6 +622,7 @@
           "id": "ws_bare",
           "importedSession": null,
           "latestRun": null,
+          "next": [],
           "objective": "",
           "prNumber": null,
           "prProvider": null,
@@ -621,6 +636,7 @@
             "stopped": false,
             "tone": "faint"
           },
+          "previous": [],
           "projectId": "proj_notes",
           "projectTaskId": null,
           "repoId": null,
@@ -753,6 +769,7 @@
         "workstreamId": "ws_review",
         "worktreePath": null
       },
+      "next": [],
       "objective": "Fix the bug",
       "prNumber": 7.0,
       "prProvider": "github",
@@ -766,6 +783,7 @@
         "stopped": false,
         "tone": "amber"
       },
+      "previous": [],
       "projectId": "proj_notes",
       "projectTaskId": null,
       "repoId": "repo_ws",
@@ -832,6 +850,7 @@
         "workstreamId": "ws_odd",
         "worktreePath": null
       },
+      "next": [],
       "objective": "",
       "prNumber": null,
       "prProvider": null,
@@ -845,6 +864,7 @@
         "stopped": true,
         "tone": "amber"
       },
+      "previous": [],
       "projectId": "proj_notes",
       "projectTaskId": null,
       "repoId": null,
@@ -884,6 +904,7 @@
       "id": "ws_bare",
       "importedSession": null,
       "latestRun": null,
+      "next": [],
       "objective": "",
       "prNumber": null,
       "prProvider": null,
@@ -897,6 +918,7 @@
         "stopped": false,
         "tone": "faint"
       },
+      "previous": [],
       "projectId": "proj_notes",
       "projectTaskId": null,
       "repoId": null,
@@ -936,6 +958,7 @@
       "id": "ws_archived",
       "importedSession": null,
       "latestRun": null,
+      "next": [],
       "objective": "",
       "prNumber": null,
       "prProvider": null,
@@ -949,6 +972,7 @@
         "stopped": false,
         "tone": "faint"
       },
+      "previous": [],
       "projectId": "proj_notes",
       "projectTaskId": null,
       "repoId": null,

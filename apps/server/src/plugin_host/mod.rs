@@ -684,6 +684,19 @@ impl PluginHost {
         Ok(results)
     }
 
+    /// The node containers a plugin in effect subscribed to `event` on, each once.
+    /// A signal (`signal.pr.merged`, …) is delivered to these through
+    /// [`Self::workflow_event`], as a graph-routed event is.
+    pub fn subscribed_agents(&self, event: &str) -> Vec<String> {
+        let mut agents: Vec<String> = Vec::new();
+        for (_, _, binding) in &self.in_effect.read().unwrap_or_else(|p| p.into_inner()).workflow {
+            if binding.event == event && !agents.contains(&binding.agent) {
+                agents.push(binding.agent.clone());
+            }
+        }
+        agents
+    }
+
     /// Whether a plugin in effect handles the turn results of the node container `agent`.
     pub fn handles_turns(&self, agent: &str) -> bool {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).turns.iter().any(|(known, ..)| known == agent)
