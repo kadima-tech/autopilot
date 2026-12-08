@@ -1617,3 +1617,22 @@ alter table broker_accounts add column if not exists owner_profile_id text not n
 
 -- migration
 alter table credential_vaults add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table node_turns add column if not exists step_workstream_id text references workstreams(id) on delete set null
+
+-- migration
+create table if not exists workstream_links (
+     id                  text primary key,
+     project_id          text not null references projects(id) on delete cascade,
+     from_workstream_id  text not null references workstreams(id) on delete cascade,
+     to_workstream_id    text not null references workstreams(id) on delete cascade,
+     relation            text not null,
+     created_at          timestamptz not null default now(),
+     check (relation in ('next','continue','return')),
+     check (from_workstream_id <> to_workstream_id),
+     unique (from_workstream_id, to_workstream_id, relation)
+   )
+
+-- migration
+create index if not exists workstream_links_to_idx on workstream_links (to_workstream_id)

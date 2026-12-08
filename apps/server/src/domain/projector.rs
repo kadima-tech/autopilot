@@ -216,6 +216,8 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
     };
     let mut discoveries: IndexMap<String, DerivedAttention> = IndexMap::new();
     let mut tool_approvals: HashSet<String> = HashSet::new();
+    // A workflow step workstream's node turn, as `step.status` last said.
+    let mut step: Option<String> = None;
 
     let end_run = |runs: &mut IndexMap<String, Run>,
                    task_runs: &mut IndexMap<String, Vec<String>>,
@@ -335,6 +337,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
                 discoveries.shift_remove(&format!("discovery:{}", js_string(p.get("projectTaskId"))));
             }
             "workstream.integrated" => integrated = true,
+            "step.status" => step = text(p.get("status")),
             "workstream.imported" => {
                 imported = true;
                 if let Some(status) = p.get("status").and_then(Value::as_str) {
@@ -543,7 +546,16 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
     let waiting_on_pause = runs.values().last().is_some_and(|run| run.status == "paused");
 
     let mut status = if imported { imported_status.unwrap_or("running") } else { "queued" };
-    if integrated {
+    if let Some(step) = step.as_deref() {
+        // A step has no runs: its node turn's state is the workstream's.
+        status = match step {
+            "running" => "running",
+            "completed" => "done",
+            "failed" => "failed",
+            "cancelled" => "cancelled",
+            _ => "queued",
+        };
+    } else if integrated {
         status = "done";
     } else if !attentions.is_empty() {
         status = "needs_action";
@@ -816,5 +828,18 @@ mod tests {
             ("run.queued", json!({ "runId": "r2", "taskId": "t2" })),
         ]));
         assert_eq!((retried.status, retried.attentions.len()), ("queued", 0));
+    }
+
+    #[test]
+    fn a_step_workstream_follows_its_node_turn() {
+        let step = |states: &[&str]| {
+            let list: Vec<(&str, Value)> = states.iter().map(|state| ("step.status", json!({ "turnId": "nturn_1", "status": state }))).collect();
+            project(&events(&list)).status
+        };
+        assert_eq!(step(&["queued"]), "queued");
+        assert_eq!(step(&["queued", "running"]), "running");
+        assert_eq!(step(&["queued", "running", "completed"]), "done");
+        assert_eq!(step(&["queued", "running", "failed"]), "failed");
+        assert_eq!(step(&["queued", "cancelled"]), "cancelled");
     }
 }
