@@ -72,7 +72,9 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
         seqs.push(seq);
     }
     if projects {
-        refresh_workstream(tx, workstream_id).await?;
+        if let Some(seq) = refresh_workstream(tx, workstream_id).await? {
+            seqs.push(seq);
+        }
     }
     for seq in &seqs {
         publish(tx, &event_pointer(*seq)).await?;
@@ -81,6 +83,43 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
         publish(tx, &workstream_pointer(workstream_id)).await?;
     }
     Ok(seqs)
+}
+
+pub async fn archive_finished_workstreams(pool: &PgPool) -> Result<u32> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "select id from workstreams
+          where archived = false
+            and (
+              status in ('done', 'cancelled', 'failed')
+              or (
+                coalesce(pr_status->>'state', '') in ('closed', 'locked')
+                and coalesce(pr_status->>'merged', 'false') <> 'true'
+              )
+            )",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut archived = 0u32;
+    for id in ids {
+        match archive_if_finished(pool, &id).await {
+            Ok(true) => archived += 1,
+            Ok(false) => {}
+            Err(err) => eprintln!("[server] could not archive finished workstream {id}: {err:#}"),
+        }
+    }
+    Ok(archived)
+}
+
+async fn archive_if_finished(pool: &PgPool, id: &str) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let Some(seq) = refresh_workstream(&mut tx, id).await? else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    publish(&mut tx, &event_pointer(seq)).await?;
+    publish(&mut tx, &workstream_pointer(id)).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn revise_workstream_event(tx: &mut PgConnection, seq: i64, kind: &str, payload: &Value) -> Result<()> {

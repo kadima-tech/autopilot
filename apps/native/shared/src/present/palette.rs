@@ -116,17 +116,19 @@ pub fn palette_items(
             PaletteTarget::Project(p.id.clone()),
         )
     }));
-    items.extend(workstreams.iter().filter(|w| !w.archived).map(|w| {
+    let workstream_item = |w: &Workstream, kind: &str| {
         item(
             format!("ws-{}", w.id),
             &w.title,
-            "Workstream",
+            kind,
             PaletteTarget::Workstream {
                 id: w.id.clone(),
                 project_id: w.project_id.clone(),
             },
         )
-    }));
+    };
+    items.extend(workstreams.iter().filter(|w| !w.archived).map(|w| workstream_item(w, "Workstream")));
+    items.extend(workstreams.iter().filter(|w| w.archived).map(|w| workstream_item(w, "Archived")));
     items
 }
 
@@ -193,6 +195,7 @@ mod tests {
                 ("Projects overview", "View"),
                 ("Autopilot", "Project"),
                 ("Fix login", "Workstream"),
+                ("Gone", "Archived"),
             ]
         );
         assert_eq!(

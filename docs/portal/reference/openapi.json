@@ -23340,8 +23340,7 @@
               "running",
               "needs_action",
               "archived",
-              "ready",
-              "recent"
+              "ready"
             ]
           },
           "active": {
@@ -42953,7 +42952,7 @@
     "/api/workstreams": {
       "get": {
         "summary": "List workstreams",
-        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap.\n",
+        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap. Finished work (merged, a closed change\nrequest, or cancelled or failed with nothing left open) is archived\non its own. A live run, an open change request, or commits that have\nnot reached the remote stay in the normal list, and restoring a\nworkstream puts it back there.\n",
         "parameters": [
           {
             "name": "archived",
