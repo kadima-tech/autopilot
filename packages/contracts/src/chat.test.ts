@@ -7,6 +7,7 @@ import {
   chatEntriesFromEvents,
   chatEntriesFromPlanning,
   chatEntriesFromWorkstreamEvents,
+  continuesStreamedMessage,
   formatElapsed,
   toolCallView,
   workstreamProjection,
@@ -59,6 +60,25 @@ function detailPaneShape(entries: ChatEntry[]) {
 test("the workstream projector groups exactly like DetailPane", () => {
   assert.deepEqual(detailPaneShape(chatEntriesFromWorkstreamEvents(fixture.events)), fixture.expected.idle);
   assert.deepEqual(detailPaneShape(chatEntriesFromWorkstreamEvents(fixture.events, { live: true })), fixture.expected.live);
+});
+
+test("a streamed message stored apart reads as one row; full messages stay their own", () => {
+  const row = (seq: number, turn: string, payload: Record<string, unknown>): StoredEvent => ({
+    seq, workstreamId: "ws_1", runId: turn, type: "agent.message", payload, actorId: "worker", createdAt: `2026-11-16T10:00:0${seq}Z`,
+  });
+  const events = [
+    row(1, "r1", { text: "The ", partial: true }),
+    row(2, "r1", { text: "The shared ", partial: true }),
+    row(3, "r1", { text: "The shared rule.", partial: false }),
+    row(4, "r2", { text: "Done" }),
+    row(5, "r2", { text: "Done again" }),
+  ];
+  const texts = chatEntriesFromWorkstreamEvents(events).filter((entry) => entry.eventType === "agent.message").map((entry) => [entry.text, entry.seq]);
+  assert.deepEqual(texts, [["The shared rule.", 1], ["Done", 4], ["Done again", 5]]);
+  assert.equal(continuesStreamedMessage({ text: "Hello ", partial: true }, "Hello world"), true);
+  assert.equal(continuesStreamedMessage({ text: "Hello ", partial: true }, "Goodbye"), false);
+  assert.equal(continuesStreamedMessage({ text: "Hello " }, "Hello world"), false);
+  assert.equal(continuesStreamedMessage({ text: "", partial: true }, "Hello"), false);
 });
 
 test("a finished burst measures to the in-turn event that ended it", () => {

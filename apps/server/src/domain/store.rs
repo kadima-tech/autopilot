@@ -6,7 +6,7 @@
 //! would have.
 
 use anyhow::{anyhow, Result};
-use autopilot_contracts::chat::{ChatEventRow, ChatSurface};
+use autopilot_contracts::chat::{continues_streamed_message, ChatEventRow, ChatSurface};
 use autopilot_contracts::events::{cap_event_payload, cap_stored_event, event_payload_schema, StoredEvent};
 use autopilot_contracts::stream::{self, chat_pointer, event_pointer, workstream_pointer};
 use serde_json::{json, Map, Value};
@@ -83,11 +83,43 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
     Ok(seqs)
 }
 
-pub async fn revise_workstream_event(tx: &mut PgConnection, seq: i64, kind: &str, payload: &Value) -> Result<()> {
-    let payload = bounded_payload(kind, payload)?;
-    sqlx::query("update events set payload = $2::jsonb where seq = $1").bind(seq).bind(Value::Object(payload)).execute(&mut *tx).await?;
-    publish(tx, &event_pointer(seq)).await?;
-    Ok(())
+/// A streamed `agent.message` continuing its turn's open one, rewritten in
+/// place and announced again; `None` when it is a message of its own.
+///
+/// A streaming harness (Grok) sends the text so far with `partial: true` as
+/// it grows. When `payload` continues the turn's newest `agent.message`
+/// (`continues_streamed_message`), that row takes the new payload, so every
+/// chat shows one row that grows and history holds the text once. A
+/// full-message harness (Codex, Claude Code) never marks a message partial.
+async fn revise_streamed_message(tx: &mut PgConnection, surface: ChatSurface, chat_id: &str, turn_id: &str, payload: &Map<String, Value>) -> Result<Option<i64>> {
+    const KIND: &str = "agent.message";
+    let open = sqlx::query(
+        "select seq, payload from events
+          where chat_surface = $1 and chat_id = $2 and turn_id = $3 and type = 'agent.message'
+          order by seq desc limit 1",
+    )
+    .bind(surface.as_str())
+    .bind(chat_id)
+    .bind(turn_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(open) = open else { return Ok(None) };
+    let previous: Value = open.try_get("payload")?;
+    let text = payload.get("text").and_then(Value::as_str).unwrap_or("");
+    if !previous.as_object().is_some_and(|previous| continues_streamed_message(previous, text)) {
+        return Ok(None);
+    }
+    let seq: i64 = open.try_get("seq")?;
+    let (stored, pointer) = if surface == ChatSurface::Workstream {
+        let mut payload = payload.clone();
+        payload.insert("runId".into(), json!(turn_id));
+        (bounded_payload(KIND, &Value::Object(payload))?, event_pointer(seq))
+    } else {
+        (cap_event_payload(KIND, payload), chat_pointer(seq))
+    };
+    sqlx::query("update events set payload = $2::jsonb where seq = $1").bind(seq).bind(Value::Object(stored)).execute(&mut *tx).await?;
+    publish(tx, &pointer).await?;
+    Ok(Some(seq))
 }
 
 fn stored_event(row: &PgRow) -> sqlx::Result<StoredEvent> {
@@ -126,7 +158,9 @@ pub async fn workstream_page(db: &PgPool, workstream_id: &str, before: Option<i6
 }
 
 /// Store one row in a chat and announce it, in `tx`'s transaction: the row
-/// and the announcement commit together or not at all. Its `seq`.
+/// and the announcement commit together or not at all. A streamed
+/// `agent.message` grows in its turn's open row instead
+/// (`revise_streamed_message`). Its `seq`.
 pub async fn append_chat(
     tx: &mut PgConnection,
     surface: ChatSurface,
@@ -136,6 +170,11 @@ pub async fn append_chat(
     payload: &Map<String, Value>,
     actor_id: &str,
 ) -> Result<i64> {
+    if let (Some(turn_id), "agent.message") = (turn_id, kind) {
+        if let Some(seq) = revise_streamed_message(tx, surface, chat_id, turn_id, payload).await? {
+            return Ok(seq);
+        }
+    }
     if surface == ChatSurface::Workstream {
         let mut payload = payload.clone();
         if let Some(turn_id) = turn_id {
