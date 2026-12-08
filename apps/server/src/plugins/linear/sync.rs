@@ -12,25 +12,12 @@ use futures_util::future::join3;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
-use super::client::{Graphql, Issue, LinearClient, State, User};
+use super::client::{Graphql, Issue, LinearClient, State};
 use super::{parse_config, state_for_status, status_for_state, LinearConfig};
 use crate::db::{node_row, stored_object};
-use crate::domain::ids::new_id;
+use crate::domain::tracker_sync::{self, claim_result, decide, first_connection, local_values, optional, record_claim, record_sync_error, task_row, text, Decision, Failure, Row, Summary, Ticket};
 
-type Row = Map<String, Value>;
-
-fn text(row: &Row, key: &str) -> String {
-    js::to_string(row.get(key)).unwrap_or_default()
-}
-
-fn optional(row: &Row, key: &str) -> Option<String> {
-    row.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-/// The board values a sync agreed with Linear (`SyncSnapshot.local`).
-fn local_values(task: &Row) -> Value {
-    json!({ "title": text(task, "title"), "objective": text(task, "objective"), "status": task.get("status").cloned().unwrap_or(Value::Null), "assigneeId": task.get("assignee_id").cloned().unwrap_or(Value::Null) })
-}
+const PROVIDER: &str = "linear";
 
 /// Linear's values a sync agreed (`SyncSnapshot.remote`).
 fn remote_values(issue: &Issue) -> Value {
@@ -43,83 +30,34 @@ fn remote_values(issue: &Issue) -> Value {
     })
 }
 
-fn same(a: &Value, b: &Value, keys: &[&str]) -> bool {
-    a.is_object() && b.is_object() && keys.iter().all(|key| a.get(*key).unwrap_or(&Value::Null) == b.get(*key).unwrap_or(&Value::Null))
-}
+const REMOTE_KEYS: [&str; 4] = ["title", "description", "stateId", "assigneeId"];
 
 fn next_snapshot(local: Value, issue: &Issue, origin: &str) -> Value {
-    json!({ "provider": "linear", "local": local, "remote": remote_values(issue), "lastOrigin": origin, "lastError": null })
+    tracker_sync::next_snapshot(PROVIDER, local, remote_values(issue), origin)
 }
 
-fn metadata(issue_id: &str) -> Value {
-    json!({ "provider": "linear", "issueId": issue_id, "syncedAt": js::now_iso() })
-}
-
-fn state_field(issue: &Issue, field: fn(&State) -> &String) -> Option<String> {
-    issue.state.as_ref().map(|state| field(state).clone())
-}
-
-/// `issue.updatedAt || null`.
-fn updated_at(issue: &Issue) -> Option<&str> {
-    Some(issue.updated_at.as_str()).filter(|at| !at.is_empty())
-}
-
-/// The summary of one connection's pass (`LinearSyncSummary`).
-#[derive(Default)]
-struct Summary {
-    imported: u32,
-    updated_from_remote: u32,
-    pushed_to_remote: u32,
-    created_in_remote: u32,
-    claimed: u32,
-    unchanged: u32,
-    conflicts: u32,
-    errors: Vec<String>,
-}
-
-impl Summary {
-    fn json(&self, integration_id: &str, project_id: &str) -> Value {
-        json!({
-            "integrationId": integration_id,
-            "projectId": project_id,
-            "provider": "linear",
-            "imported": self.imported,
-            "updatedFromRemote": self.updated_from_remote,
-            "pushedToRemote": self.pushed_to_remote,
-            "createdInRemote": self.created_in_remote,
-            "claimed": self.claimed,
-            "unchanged": self.unchanged,
-            "conflicts": self.conflicts,
-            "errors": self.errors,
-            "started": 0,
-        })
+/// The fields a card keeps of a Linear issue.
+fn ticket(issue: &Issue) -> Ticket<'_> {
+    Ticket {
+        provider: PROVIDER,
+        id: &issue.id,
+        identifier: &issue.identifier,
+        number: issue.number as i32,
+        url: &issue.url,
+        title: &issue.title,
+        body: issue.description.as_deref().unwrap_or_default(),
+        state_id: issue.state.as_ref().map(|state| state.id.as_str()),
+        state_name: issue.state.as_ref().map(|state| state.name.as_str()),
+        state_type: issue.state.as_ref().map(|state| state.kind.as_str()),
+        updated_at: Some(issue.updated_at.as_str()).filter(|at| !at.is_empty()),
+        assignee: issue.assignee.as_ref().map(|user| (user.id.as_str(), user.name.as_str(), user.email.as_deref())),
     }
-
-    fn stats(&self) -> Value {
-        json!({
-            "imported": self.imported,
-            "updatedFromRemote": self.updated_from_remote,
-            "pushedToRemote": self.pushed_to_remote,
-            "createdInRemote": self.created_in_remote,
-            "unchanged": self.unchanged,
-            "conflicts": self.conflicts,
-            "errors": self.errors.len(),
-        })
-    }
-}
-
-async fn task_row(db: &PgPool, sql: &str, binds: &[&str]) -> Result<Option<Row>> {
-    let mut query = sqlx::query(sql);
-    for bind in binds {
-        query = query.bind(*bind);
-    }
-    Ok(query.fetch_optional(db).await?.as_ref().map(node_row))
 }
 
 async fn insert_imported(db: &PgPool, project_id: &str, issue: &Issue, status: &str) -> Result<()> {
-    let local = json!({ "title": issue.title, "objective": issue.description.clone().unwrap_or_default(), "status": status, "assigneeId": issue.assignee.as_ref().map(|user| user.id.clone()) });
+    let ticket = ticket(issue);
     let imported = json!({
-        "provider": "linear",
+        "provider": PROVIDER,
         "issueId": issue.id,
         "identifier": issue.identifier,
         "number": js::number_value(issue.number),
@@ -127,128 +65,15 @@ async fn insert_imported(db: &PgPool, project_id: &str, issue: &Issue, status: &
         "team": issue.team,
         "syncedAt": js::now_iso(),
     });
-    sqlx::query(
-        "insert into project_tasks
-           (id, project_id, title, objective, status, sort_order,
-            external_source, external_id, external_identifier, external_number, external_url,
-            external_metadata, external_state_id, external_state_name, external_state_type,
-            external_updated_at, assignee_id, assignee_name, assignee_email,
-            sync_state, last_synced_at)
-         values ($1, $2, $3, $4, $5,
-            (select coalesce(max(sort_order), -1) + 1 from project_tasks where status = $5),
-            'linear', $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz, $15, $16, $17, $18, now())",
-    )
-    .bind(new_id("ptask"))
-    .bind(project_id)
-    .bind(&issue.title)
-    .bind(issue.description.clone().unwrap_or_default())
-    .bind(status)
-    .bind(&issue.id)
-    .bind(&issue.identifier)
-    .bind(issue.number as i32)
-    .bind(&issue.url)
-    .bind(imported)
-    .bind(state_field(issue, |state| &state.id))
-    .bind(state_field(issue, |state| &state.name))
-    .bind(state_field(issue, |state| &state.kind))
-    .bind(updated_at(issue))
-    .bind(issue.assignee.as_ref().map(|user| user.id.clone()))
-    .bind(issue.assignee.as_ref().map(|user| user.name.clone()))
-    .bind(issue.assignee.as_ref().and_then(|user| user.email.clone()))
-    .bind(next_snapshot(local, issue, "linear"))
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// Linear's values onto the card, only over the row the sync compared: a card moved meanwhile keeps its move (`unchangedLocalGuard`).
-async fn pull(db: &PgPool, task: &Row, issue: &Issue, status: &str) -> Result<()> {
-    let local = json!({ "title": issue.title, "objective": issue.description.clone().unwrap_or_default(), "status": status, "assigneeId": issue.assignee.as_ref().map(|user| user.id.clone()) });
-    sqlx::query(
-        "update project_tasks
-            set title = $2, objective = $3, status = $4,
-                external_identifier = $5, external_number = $6, external_url = $7,
-                external_state_id = $8, external_state_name = $9, external_state_type = $10,
-                external_updated_at = $11::timestamptz,
-                assignee_id = $12, assignee_name = $13, assignee_email = $14,
-                external_metadata = coalesce(external_metadata, '{}'::jsonb) || $15,
-                sync_state = $16, last_synced_at = now(), updated_at = now()
-          where id = $1
-            and title is not distinct from $17 and objective is not distinct from $18
-            and status = $19 and assignee_id is not distinct from $20",
-    )
-    .bind(text(task, "id"))
-    .bind(&issue.title)
-    .bind(issue.description.clone().unwrap_or_default())
-    .bind(status)
-    .bind(&issue.identifier)
-    .bind(issue.number as i32)
-    .bind(&issue.url)
-    .bind(state_field(issue, |state| &state.id))
-    .bind(state_field(issue, |state| &state.name))
-    .bind(state_field(issue, |state| &state.kind))
-    .bind(updated_at(issue))
-    .bind(issue.assignee.as_ref().map(|user| user.id.clone()))
-    .bind(issue.assignee.as_ref().map(|user| user.name.clone()))
-    .bind(issue.assignee.as_ref().and_then(|user| user.email.clone()))
-    .bind(metadata(&issue.id))
-    .bind(next_snapshot(local, issue, "linear"))
-    .bind(optional(task, "title"))
-    .bind(optional(task, "objective"))
-    .bind(text(task, "status"))
-    .bind(optional(task, "assignee_id"))
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// What Linear answered for a card the sync wrote to it.
-async fn record_remote(db: &PgPool, task_id: &str, issue: &Issue, snapshot: Value, linked: bool) -> Result<()> {
-    let link = if linked { "external_source = 'linear', external_id = $11," } else { "" };
-    let sql = format!(
-        "update project_tasks
-            set {link} external_identifier = $2, external_number = $3, external_url = $4,
-                external_state_id = $5, external_state_name = $6, external_state_type = $7,
-                external_updated_at = $8::timestamptz,
-                external_metadata = coalesce(external_metadata, '{{}}'::jsonb) || $9,
-                sync_state = $10, last_synced_at = now(), updated_at = now()
-          where id = $1"
-    );
-    let mut query = sqlx::query(&sql)
-        .bind(task_id)
-        .bind(&issue.identifier)
-        .bind(issue.number as i32)
-        .bind(&issue.url)
-        .bind(state_field(issue, |state| &state.id))
-        .bind(state_field(issue, |state| &state.name))
-        .bind(state_field(issue, |state| &state.kind))
-        .bind(updated_at(issue))
-        .bind(metadata(&issue.id))
-        .bind(snapshot);
-    if linked {
-        query = query.bind(&issue.id);
-    }
-    query.execute(db).await?;
-    Ok(())
-}
-
-async fn record_sync_error(db: &PgPool, task_id: &str, message: &str) -> Result<()> {
-    sqlx::query("update project_tasks set sync_state = coalesce(sync_state, '{}'::jsonb) || jsonb_build_object('lastError', $2::text), updated_at = now() where id = $1")
-        .bind(task_id)
-        .bind(message)
-        .execute(db)
-        .await?;
-    Ok(())
+    ticket.insert(db, project_id, status, imported, next_snapshot(ticket.local(status), issue, PROVIDER)).await
 }
 
 async fn set_status(db: &PgPool, integration_id: &str, status: Value, synced: bool) -> Result<()> {
-    let synced = if synced { ", last_synced_at = now()" } else { "" };
-    sqlx::query(&format!("update project_integrations set status = $2::jsonb{synced}, updated_at = now() where id = $1"))
-        .bind(integration_id)
-        .bind(status)
-        .execute(db)
-        .await?;
-    crate::domain::project_integrations::publish_native_views(db, &json!({ "id": integration_id }), &["linear".to_string()]).await
+    tracker_sync::set_status(db, PROVIDER, integration_id, status, synced).await
+}
+
+fn failure(err: &anyhow::Error) -> Failure {
+    Failure { message: format!("{err:#}"), needs_reauth: false }
 }
 
 /// `syncLinearIntegration`: one connection's pass, its summary as the integration view counts it.
@@ -363,7 +188,7 @@ pub(super) async fn sync_integration_capped(
             let created = client.create_issue(&team_id, &title, Some(objective.as_str()).filter(|text| !text.is_empty()), state.as_deref(), assignee.as_deref()).await;
             match created {
                 Ok(created) => {
-                    record_remote(db, &id, &created, next_snapshot(local_values(task), &created, "local"), true).await?;
+                    ticket(&created).record(db, &id, next_snapshot(local_values(task), &created, "local"), true).await?;
                     summary.created_in_remote += 1;
                 }
                 Err(message) => {
@@ -381,7 +206,7 @@ pub(super) async fn sync_integration_capped(
         "stats": summary.stats(),
     });
     set_status(db, integration_id, status, true).await?;
-    Ok(summary.json(integration_id, &owner))
+    Ok(summary.json(PROVIDER, integration_id, &owner))
 }
 
 /// One issue a card already holds: push the card, pull the issue, or refresh what Linear reports.
@@ -389,17 +214,12 @@ pub(super) async fn sync_integration_capped(
 async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig, states: &[State], existing: &Row, issue: &Issue, remote_status: &str, summary: &mut Summary) -> Result<()> {
     let snapshot = stored_object(existing.get("sync_state").cloned());
     let local_now = local_values(existing);
-    let remote_now = remote_values(issue);
-    let local_keys = ["title", "objective", "status", "assigneeId"];
-    let remote_keys = ["title", "description", "stateId", "assigneeId"];
-    let local_changed = snapshot.get("local").is_some_and(|local| !same(&local_now, local, &local_keys));
-    let remote_changed = snapshot.get("remote").is_none_or(|remote| !same(&remote_now, remote, &remote_keys));
-    if local_changed && remote_changed {
+    let (decision, conflict) = decide(&snapshot, &local_now, &remote_values(issue), &REMOTE_KEYS, &config.conflict_policy);
+    if conflict {
         summary.conflicts += 1;
     }
-    let push = local_changed && (config.conflict_policy == "local" || !remote_changed);
     let id = text(existing, "id");
-    if push {
+    if decision == Decision::Push {
         let mut input = Map::new();
         input.insert("title".into(), json!(text(existing, "title")));
         let objective = text(existing, "objective");
@@ -419,7 +239,7 @@ async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig,
         }
         match client.update_issue(&issue.id, input).await {
             Ok(updated) => {
-                record_remote(db, &id, &updated, next_snapshot(local_now, &updated, "local"), false).await?;
+                ticket(&updated).record(db, &id, next_snapshot(local_now, &updated, "local"), false).await?;
                 summary.pushed_to_remote += 1;
             }
             Err(message) => {
@@ -427,87 +247,25 @@ async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig,
                 record_sync_error(db, &id, &message).await?;
             }
         }
-    } else if remote_changed {
-        pull(db, existing, issue, remote_status).await?;
+    } else if decision == Decision::Pull {
+        let ticket = ticket(issue);
+        ticket.pull(db, existing, remote_status, next_snapshot(ticket.local(remote_status), issue, PROVIDER)).await?;
         summary.updated_from_remote += 1;
     } else {
         summary.unchanged += 1;
-        // The agreed values did not change; the ticket's number, URL and state still follow Linear.
-        sqlx::query(
-            "update project_tasks
-                set external_identifier = $2, external_number = $3, external_url = $4,
-                    external_state_id = $5, external_state_name = $6, external_state_type = $7,
-                    external_updated_at = $8::timestamptz, last_synced_at = now()
-              where id = $1",
-        )
-        .bind(&id)
-        .bind(&issue.identifier)
-        .bind(issue.number as i32)
-        .bind(&issue.url)
-        .bind(state_field(issue, |state| &state.id))
-        .bind(state_field(issue, |state| &state.name))
-        .bind(state_field(issue, |state| &state.kind))
-        .bind(updated_at(issue))
-        .execute(db)
-        .await?;
+        ticket(issue).refresh(db, &id).await?;
     }
     Ok(())
 }
 
-async fn integration_failed(db: &PgPool, integration_id: &str, message: &str) -> Result<()> {
-    set_status(db, integration_id, json!({ "state": "error", "message": message }), false).await
-}
-
 /// `syncLinearProject`: every enabled Linear connection of a project (or the one named); one broken connection never stops another.
 pub async fn sync_project(db: &PgPool, graphql: &dyn Graphql, project_id: &str, integration_id: Option<&str>, env_key: Option<&str>) -> Result<Value> {
-    let ids: Vec<String> = match integration_id {
-        Some(id) => sqlx::query_scalar("select id from project_integrations where id = $1 and project_id = $2 and provider = 'linear'").bind(id).bind(project_id).fetch_all(db).await?,
-        None => {
-            sqlx::query_scalar("select id from project_integrations where project_id = $1 and provider = 'linear' and enabled = true order by created_at asc")
-                .bind(project_id)
-                .fetch_all(db)
-                .await?
-        }
-    };
-    let (mut integrations, mut errors) = (Vec::new(), Vec::new());
-    for id in ids {
-        match sync_integration(db, graphql, &id, Some(project_id), env_key).await {
-            Ok(summary) => integrations.push(summary),
-            Err(err) => {
-                let message = format!("{err:#}");
-                integration_failed(db, &id, &message).await?;
-                errors.push(message);
-            }
-        }
-    }
-    Ok(json!({ "projectId": project_id, "integrations": integrations, "errors": errors }))
+    tracker_sync::sync_project(db, PROVIDER, project_id, integration_id, |id| async move { sync_integration(db, graphql, &id, Some(project_id), env_key).await }, failure).await
 }
 
 /// `syncAllLinearIntegrations`: every enabled connection, for the background tick.
 pub async fn sync_all(db: &PgPool, graphql: &dyn Graphql, env_key: Option<&str>) -> Result<Value> {
-    let rows: Vec<(String, String)> = sqlx::query_as("select id, project_id from project_integrations where provider = 'linear' and enabled = true order by created_at asc").fetch_all(db).await?;
-    let mut projects: Vec<String> = Vec::new();
-    let (mut integrations, mut errors) = (0, Vec::new());
-    for (id, project_id) in rows {
-        match sync_integration(db, graphql, &id, Some(&project_id), env_key).await {
-            Ok(_) => {
-                if !projects.contains(&project_id) {
-                    projects.push(project_id);
-                }
-                integrations += 1;
-            }
-            Err(err) => {
-                let message = format!("{err:#}");
-                integration_failed(db, &id, &message).await?;
-                errors.push(message);
-            }
-        }
-    }
-    Ok(json!({ "projects": projects.len(), "integrations": integrations, "errors": errors }))
-}
-
-fn claim_result(ok: bool, claimed: bool, required: bool, assignee: Option<&User>, integration_id: Option<&str>, error: Option<String>) -> Value {
-    json!({ "ok": ok, "claimed": claimed, "required": required, "assignee": assignee.map(User::json), "integrationId": integration_id, "error": error })
+    tracker_sync::sync_all(db, PROVIDER, |id, project_id| async move { sync_integration(db, graphql, &id, Some(&project_id), env_key).await }, failure).await
 }
 
 /// `claimLinearTask`: assign the ticket to the connection's user (or the
@@ -520,12 +278,7 @@ pub async fn claim(db: &PgPool, graphql: &dyn Graphql, task_id: &str, env_key: O
     if text(&task, "external_source") != "linear" || !js::truthy(task.get("external_id")) {
         return Ok(claim_result(true, false, false, None, None, None));
     }
-    let integration = task_row(
-        db,
-        "select * from project_integrations where project_id = $1 and provider = 'linear' and enabled = true order by created_at asc limit 1",
-        &[&text(&task, "project_id")],
-    )
-    .await?;
+    let integration = first_connection(db, PROVIDER, &text(&task, "project_id")).await?;
     let Some(integration) = integration else {
         let error = "This ticket has no enabled Linear connection; work can still start, but it was not claimed in Linear.";
         return Ok(claim_result(true, false, false, None, None, Some(error.into())));
@@ -556,42 +309,8 @@ pub async fn claim(db: &PgPool, graphql: &dyn Graphql, task_id: &str, env_key: O
             return Ok(claim_result(false, false, true, None, Some(&integration_id), Some(format!("Could not claim the Linear ticket: {message}"))));
         }
     };
-    // The claim agrees only the assignee with Linear. The rest of the snapshot
-    // stays as last synced, so the move that led to the claim still reads as a
-    // local change and is pushed on the next sync instead of pulled back.
-    let mut snapshot = stored_object(task.get("sync_state").cloned());
-    let mut local = match snapshot.get("local") {
-        Some(Value::Object(local)) => local.clone(),
-        _ => local_values(&task).as_object().cloned().unwrap_or_default(),
-    };
-    local.insert("assigneeId".into(), json!(assignee.id));
-    let mut remote = match snapshot.get("remote") {
-        Some(Value::Object(remote)) => remote.clone(),
-        _ => json!({ "title": issue.title, "description": issue.description.clone().unwrap_or_default(), "stateId": issue.state.as_ref().map(|state| state.id.clone()), "updatedAt": issue.updated_at })
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-    };
-    remote.insert("assigneeId".into(), json!(issue.assignee.as_ref().map_or(&assignee.id, |user| &user.id)));
-    snapshot.insert("provider".into(), json!("linear"));
-    snapshot.insert("local".into(), Value::Object(local));
-    snapshot.insert("remote".into(), Value::Object(remote));
-    snapshot.insert("lastOrigin".into(), json!("local"));
-    snapshot.insert("lastError".into(), Value::Null);
-    sqlx::query(
-        "update project_tasks
-            set assignee_id = $2, assignee_name = $3, assignee_email = $4,
-                external_metadata = coalesce(external_metadata, '{}'::jsonb) || $5,
-                sync_state = $6, last_synced_at = now(), updated_at = now()
-          where id = $1",
-    )
-    .bind(task_id)
-    .bind(&assignee.id)
-    .bind(&assignee.name)
-    .bind(&assignee.email)
-    .bind(json!({ "provider": "linear", "claimedAt": js::now_iso() }))
-    .bind(Value::Object(snapshot))
-    .execute(db)
-    .await?;
-    Ok(claim_result(true, true, true, Some(&assignee), Some(&integration_id), None))
+    let remote = json!({ "title": issue.title, "description": issue.description.clone().unwrap_or_default(), "stateId": issue.state.as_ref().map(|state| state.id.clone()), "updatedAt": issue.updated_at });
+    let remote_assignee = issue.assignee.as_ref().map_or(&assignee.id, |user| &user.id);
+    record_claim(db, PROVIDER, &task, (&assignee.id, &assignee.name, assignee.email.as_deref()), remote_assignee, remote).await?;
+    Ok(claim_result(true, true, true, Some(assignee.json()), Some(&integration_id), None))
 }
