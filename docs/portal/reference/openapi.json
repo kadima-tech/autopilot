@@ -4,7 +4,7 @@
     "title": "Autopilot control plane API",
     "version": "1",
     "summary": "Projects, workstreams, runs, plugins and settings of one Autopilot control plane.",
-    "description": "One HTTP API on one port serves the native app, workers, agent runs and\nexternal MCP clients. Reads are `GET` routes returning JSON; most writes\nare commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601\nUTC strings.\n\nEvery route and every response here is checked against the code: the\nroute list is read from the code that registers each route, schemas named\nafter a contract type are generated from it, and the contract tests in\n`tools/dev-portal/src/contract` hold the running API to every documented\nresponse. A response marked unverified has no test exercising it yet.\n"
+    "description": "One HTTP API on one port serves the native app, workers, agent runs and\nexternal MCP clients. Reads are `GET` routes returning JSON; most writes\nare commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601\nUTC strings.\n\nEvery operator request acts as one profile: the default profile,\n`profile_default`, or the active profile the `x-autopilot-profile`\nheader names (an unknown or disabled one is refused with 403). A run's,\na PM turn's or the voice agent's token acts as the profile of what it\nbelongs to. One profile never sees another's projects, tickets, notes,\nmemory, workstreams, runs or their artifacts: lists, search, reports,\nthe snapshot and the stream leave them out, and a request naming one of\ntheir ids, in its path, query or body, answers `404 Not found`, as for\nan id nobody has, and changes nothing. The Head of Product and voice\nchats belong to the default profile; other profiles get 403 there.\n\nEvery route and every response here is checked against the code: the\nroute list is read from the code that registers each route, schemas named\nafter a contract type are generated from it, and the contract tests in\n`tools/dev-portal/src/contract` hold the running API to every documented\nresponse. A response marked unverified has no test exercising it yet.\n"
   },
   "servers": [
     {
@@ -29041,8 +29041,19 @@
     "/api/auth/session": {
       "get": {
         "summary": "Read the session state",
-        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`), and the profile those credentials act as\n(`profileId`). It needs no credential, so a client calls it first to\ndecide whether to ask for the token. With no operator token configured,\nevery request is authenticated. The operator token and its session act\nas the default profile, `profile_default`.\n",
+        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`), and the profile those credentials act as\n(`profileId`). It needs no credential, so a client calls it first to\ndecide whether to ask for the token. With no operator token configured,\nevery request is authenticated. The operator token and its session act\nas the default profile, `profile_default`, or as the active profile the\n`x-autopilot-profile` header names.\n",
         "security": [],
+        "parameters": [
+          {
+            "name": "x-autopilot-profile",
+            "in": "header",
+            "description": "The profile to act as. It must name an active profile; without it the request acts as `profile_default`.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "profile_default"
+          }
+        ],
         "responses": {
           "200": {
             "description": "The session state.",
@@ -29077,6 +29088,20 @@
                   "required": true,
                   "authenticated": false,
                   "profileId": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The header names a profile that does not exist or is disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This profile does not exist or is disabled."
                 }
               }
             }

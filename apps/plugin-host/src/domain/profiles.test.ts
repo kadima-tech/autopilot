@@ -6,6 +6,7 @@ import { openMemoryDb } from "../db/testing";
 const PROFILE_OWNED_TABLES = [
   "projects", "project_tasks", "project_notes", "memories", "workstreams", "tasks",
   "runs", "worktrees", "harness_profiles", "harness_credentials", "broker_accounts", "credential_vaults",
+  "note_captures",
 ] as const;
 
 async function owners(db: Awaited<ReturnType<typeof openMemoryDb>>, table: string): Promise<string[]> {
@@ -44,8 +45,11 @@ test("every profile-owned table names its profile, required and defaulted", asyn
 
 test("an install from before profiles is backfilled to the default profile on boot, and a second boot changes nothing", async () => {
   const db = await openMemoryDb();
-  // The database as it was before profiles: no profiles table, no owner columns.
-  for (const table of PROFILE_OWNED_TABLES) await db.exec(`alter table ${table} drop column owner_profile_id`);
+  // The database as it was before profiles: no profiles table, no owner
+  // columns, no triggers that fill them from the parent.
+  for (const table of PROFILE_OWNED_TABLES) {
+    await db.exec(`drop trigger if exists autopilot_owner on ${table}; alter table ${table} drop column owner_profile_id`);
+  }
   await db.exec(`drop table profiles`);
   await db.rows(`insert into projects (id, name, slug) values ('proj_old','Old','old')`);
   await db.rows(`insert into project_tasks (id, project_id, title) values ('ptask_old','proj_old','Old ticket')`);
