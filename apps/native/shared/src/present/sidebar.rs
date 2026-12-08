@@ -16,19 +16,17 @@ pub enum GroupKey {
     Running,
     Backlog,
     Queued,
-    Recent,
     Archived,
 }
 
 impl GroupKey {
     /// Display order, top to bottom. Review & Merge leads.
-    pub const ORDER: [GroupKey; 7] = [
+    pub const ORDER: [GroupKey; 6] = [
         GroupKey::Ready,
         GroupKey::NeedsAction,
         GroupKey::Running,
         GroupKey::Backlog,
         GroupKey::Queued,
-        GroupKey::Recent,
         GroupKey::Archived,
     ];
 
@@ -40,7 +38,6 @@ impl GroupKey {
             GroupKey::Running => "running",
             GroupKey::Backlog => "backlog",
             GroupKey::Queued => "queued",
-            GroupKey::Recent => "recent",
             GroupKey::Archived => "archived",
         }
     }
@@ -57,7 +54,6 @@ impl GroupKey {
             GroupKey::Backlog => "Backlog",
             GroupKey::Ready => "Review & Merge",
             GroupKey::Queued => "Queued",
-            GroupKey::Recent => "Recent",
             GroupKey::Archived => "Archived",
         }
     }
@@ -70,7 +66,6 @@ impl GroupKey {
             GroupKey::Running => "Nothing running.",
             GroupKey::Backlog => "No backlog.",
             GroupKey::Queued => "Queue is empty.",
-            GroupKey::Recent => "Nothing completed yet.",
             GroupKey::Archived => "Nothing archived.",
         }
     }
@@ -155,13 +150,6 @@ impl SidebarRow<'_> {
             },
             GroupKey::Backlog => format!("From Conductor · {}", ws.branch),
             GroupKey::Queued => project(&ws.project_id),
-            GroupKey::Recent => {
-                if ws.status == "done" {
-                    "Merged".to_owned()
-                } else {
-                    ws.status.clone()
-                }
-            }
             GroupKey::Archived => ws.branch.clone(),
         }
     }
@@ -201,10 +189,21 @@ pub fn sidebar_groups<'a>(
                 GroupKey::NeedsAction => workstreams
                     .iter()
                     .flat_map(|ws| {
-                        ws.attentions.iter().map(move |item| SidebarRow {
-                            workstream: ws,
-                            attention: Some(item),
-                        })
+                        if !ws.attentions.is_empty() {
+                            return ws
+                                .attentions
+                                .iter()
+                                .map(|item| SidebarRow {
+                                    workstream: ws,
+                                    attention: Some(item),
+                                })
+                                .collect();
+                        }
+                        if crate::branch::presentation(ws).group.as_str() == key.key() {
+                            vec![plain_row(ws)]
+                        } else {
+                            Vec::new()
+                        }
                     })
                     .collect(),
                 GroupKey::Archived => archived
@@ -274,7 +273,6 @@ mod tests {
                 "Running",
                 "Backlog",
                 "Queued",
-                "Recent",
                 "Archived"
             ]
         );
@@ -299,9 +297,7 @@ mod tests {
         assert_eq!(ids(group(&groups, GroupKey::Running)), ["a", "j"]);
         assert_eq!(ids(group(&groups, GroupKey::Backlog)), ["f"]);
         assert_eq!(ids(group(&groups, GroupKey::Queued)), ["e"]);
-        assert_eq!(ids(group(&groups, GroupKey::Recent)), ["c", "g", "h"]);
-        // Needs Action lists attention items, not statuses.
-        assert_eq!(group(&groups, GroupKey::NeedsAction).count(), 0);
+        assert_eq!(ids(group(&groups, GroupKey::NeedsAction)), ["c", "g", "h", "i"]);
     }
 
     #[test]
@@ -370,11 +366,12 @@ mod tests {
         assert_eq!(row.sub(GroupKey::Queued, project), "Project p1");
         assert_eq!(row.sub(GroupKey::Running, project), "— · Project p1");
         assert_eq!(row.sub(GroupKey::NeedsAction, project), "a title");
-        let done = ws("b", "p1", "done");
+        let mut done = ws("b", "p1", "done");
+        done.branch = "agent/merged".into();
         let row = SidebarRow {
             workstream: &done,
             attention: None,
         };
-        assert_eq!(row.sub(GroupKey::Recent, project), "Merged");
+        assert_eq!(row.sub(GroupKey::Archived, project), "agent/merged");
     }
 }

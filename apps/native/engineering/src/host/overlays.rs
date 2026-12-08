@@ -4,7 +4,7 @@
 use super::{AppWindow, KEY_CONTEXT};
 use crate::palette::{CommandPalette, PaletteEvent};
 use autopilot_kit::new_task::{NewTaskDialog, NewTaskEvent};
-use autopilot_shared::present::palette::{palette_commands, PaletteTarget};
+use autopilot_shared::present::palette::{palette_commands, palette_items, PaletteTarget};
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::present::ProjectScope;
 use gpui::IntoElement;
@@ -64,6 +64,23 @@ impl AppWindow {
         let entity = cx.new(|cx| {
             CommandPalette::new(&commands, &app.projects, &app.workstreams, window, cx)
         });
+        let palette = entity.clone();
+        let projects = app.projects.clone();
+        let mut live = app.workstreams.clone();
+        self.fetch(
+            cx,
+            |client| client.workstreams(true),
+            move |_, result, cx| {
+                let Ok(archived) = result else { return };
+                for workstream in archived {
+                    if live.iter().all(|existing| existing.id != workstream.id) {
+                        live.push(workstream);
+                    }
+                }
+                let items = palette_items(&commands, &projects, &live);
+                let _ = palette.update(cx, |palette, cx| palette.set_items(items, cx));
+            },
+        );
         let subscription = cx.subscribe_in(
             &entity,
             window,

@@ -70,6 +70,12 @@ impl CommandPalette {
         }
     }
 
+    pub fn set_items(&mut self, items: Vec<PaletteItem>, cx: &mut Context<Self>) {
+        self.items = items;
+        self.active = 0;
+        cx.notify();
+    }
+
     fn matches(&self) -> Vec<&PaletteItem> {
         filter_palette(&self.items, &self.last_query)
     }
