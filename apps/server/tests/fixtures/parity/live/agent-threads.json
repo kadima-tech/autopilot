@@ -48,7 +48,7 @@
             "name": "Head of Product",
             "role": "head_of_product"
           },
-          "text": "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done. Do not change files, commit or open a change request for it. Your final message is sent back to the project manager as your answer.\n\nWhat did you change?",
+          "text": "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done, using the conversation of this workstream below. This run has no checkout of the repository and its branch may no longer exist, so do not look for code and do not change anything, commit or open a change request. If the question can only be answered by reading the code, say so in your answer and say what you would need to look at: that is a complete answer. Your final message is sent back to the project manager as your answer.\n\nWhat did you change?",
           "runId": "run_login",
           "agentThread": {
             "threadId": "athread_ws2",

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { StoredEvent } from "@autopilot/contracts";
 import { parseCommand, parseEvent } from "@autopilot/contracts";
+import { openMemoryDb } from "../db/testing";
+import { EventStore } from "./store";
 import { PAUSE_ATTENTION_DETAIL, project } from "./projector";
 
 function event(seq: number, type: string, payload: Record<string, unknown> = {}): StoredEvent {
@@ -422,4 +424,104 @@ test("the header counts the whole branch a run reported, not the files of a merg
   assert.equal(earlier("").additions, 3);
   assert.equal(earlier("/data/ws/home").filesChanged, 2);
   assert.equal(earlier("/data/ws/home").additions, 15);
+});
+
+test("finishing a workstream archives it, and work someone still wants stays listed", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1', 'P', 'p')`);
+  const store = new EventStore(db);
+  const seed = async (id: string, kind = "work") => {
+    await db.rows(`insert into workstreams (id, project_id, title, branch, kind) values ($1, 'proj_1', $1, 'b', $2)`, [id, kind]);
+  };
+  const archivedReason = async (id: string) => {
+    const row = await db.one<{ archived: boolean; status: string }>(`select archived, status from workstreams where id = $1`, [id]);
+    const events = await db.rows<{ type: string; payload: { reason?: string }; actor_id: string; run_id: string | null; turn_id: string | null; chat_id: string }>(
+      `select type, payload, actor_id, run_id, turn_id, chat_id from events where workstream_id = $1 and type = 'workstream.archived' order by seq`,
+      [id],
+    );
+    return { archived: row!.archived, status: row!.status, events };
+  };
+
+  await seed("ws_done");
+  await store.append("ws_done", [parseEvent({ type: "workstream.integrated", payload: { branch: "b" } })]);
+  const done = await archivedReason("ws_done");
+  assert.equal(done.archived, true);
+  assert.equal(done.status, "done");
+  assert.equal(done.events.length, 1);
+  assert.equal(done.events[0]!.actor_id, "system");
+  assert.equal(done.events[0]!.run_id, null);
+  assert.equal(done.events[0]!.turn_id, null);
+  assert.equal(done.events[0]!.chat_id, "ws_done");
+  assert.deepEqual(done.events[0]!.payload, { reason: "finished: done" });
+
+  await store.append("ws_done", [parseEvent({ type: "workstream.unarchived", payload: {} })]);
+  const restored = await archivedReason("ws_done");
+  assert.equal(restored.archived, false);
+  assert.equal(restored.events.length, 1);
+
+  await seed("ws_cancel");
+  await store.append("ws_cancel", [
+    parseEvent({ type: "run.queued", payload: { runId: "run_c", taskId: "task_c", attempt: 1, adapter: "scripted", model: "m" } }),
+    parseEvent({ type: "run.cancelled", payload: { runId: "run_c", reason: "stop" } }),
+  ]);
+  const cancelled = await archivedReason("ws_cancel");
+  assert.equal(cancelled.archived, true);
+  assert.equal(cancelled.status, "cancelled");
+  assert.deepEqual(cancelled.events[0]!.payload, { reason: "finished: cancelled" });
+
+  await seed("ws_open");
+  await store.append("ws_open", [
+    parseEvent({ type: "change.opened", payload: { provider: "github", number: 4, url: "https://forge/pr/4", head: "b", base: "main" } }),
+    parseEvent({ type: "run.queued", payload: { runId: "run_o", taskId: "task_o", attempt: 1, adapter: "scripted", model: "m" } }),
+    parseEvent({ type: "run.cancelled", payload: { runId: "run_o", reason: "stop" } }),
+  ]);
+  const open = await archivedReason("ws_open");
+  assert.equal(open.archived, false);
+  assert.equal(open.events.length, 0);
+
+  await seed("ws_fail");
+  await store.append("ws_fail", [
+    parseEvent({ type: "run.queued", payload: { runId: "run_f", taskId: "task_f", attempt: 1, adapter: "scripted", model: "m" } }),
+    parseEvent({ type: "run.failed", payload: { runId: "run_f", error: "boom" } }),
+  ]);
+  const failed = await archivedReason("ws_fail");
+  assert.equal(failed.archived, false);
+  assert.equal(failed.status, "needs_action");
+
+  await seed("ws_live");
+  await store.append("ws_live", [
+    parseEvent({ type: "run.queued", payload: { runId: "run_l", taskId: "task_l", attempt: 1, adapter: "scripted", model: "m" } }),
+    parseEvent({ type: "run.started", payload: { runId: "run_l", adapter: "scripted", model: "m" } }),
+  ]);
+  assert.equal((await archivedReason("ws_live")).archived, false);
+
+  await seed("ws_held");
+  await store.append("ws_held", [
+    parseEvent({ type: "workstream.unpushed.held", payload: { runtimeId: "rt", runtimeName: "Box", sha: "abc" } }),
+    parseEvent({ type: "workstream.integrated", payload: { branch: "b" } }),
+  ]);
+  const held = await archivedReason("ws_held");
+  assert.equal(held.archived, false);
+  assert.equal(held.status, "done");
+
+  await seed("ws_closed");
+  await store.append("ws_closed", [
+    parseEvent({ type: "run.queued", payload: { runId: "run_x", taskId: "task_x", attempt: 1, adapter: "scripted", model: "m" } }),
+    parseEvent({ type: "run.completed", payload: { runId: "run_x", summary: "done" } }),
+    parseEvent({ type: "change.observed", payload: { status: { url: "https://forge/pr/9", number: 9, provider: "github", state: "closed", merged: false } } }),
+  ]);
+  const closed = await archivedReason("ws_closed");
+  assert.equal(closed.archived, true);
+  assert.deepEqual(closed.events[0]!.payload, { reason: "finished: change closed" });
+
+  await seed("ws_inv", "investigation");
+  await store.append("ws_inv", [
+    parseEvent({ type: "run.queued", payload: { runId: "run_i", taskId: "task_i", attempt: 1, adapter: "scripted", model: "m" } }),
+    parseEvent({ type: "run.completed", payload: { runId: "run_i", summary: "reported" } }),
+  ]);
+  const investigation = await archivedReason("ws_inv");
+  assert.equal(investigation.status, "done");
+  assert.equal(investigation.archived, true);
+  assert.deepEqual(investigation.events[0]!.payload, { reason: "finished: done" });
 });

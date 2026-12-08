@@ -5,7 +5,7 @@
  */
 
 import type { ChangeRequestStatus } from "../src/index";
-import { workstreamPresentation, type CiObservation, type PresentationInput } from "../src/workstream-presentation";
+import { autoArchiveReason, workstreamPresentation, type AutoArchiveInput, type CiObservation, type PresentationInput } from "../src/workstream-presentation";
 
 const change = (mergeable: boolean | null, mergeableState: string, extra: Partial<ChangeRequestStatus> = {}): ChangeRequestStatus => ({
   provider: "github",
@@ -72,5 +72,36 @@ export function renderPresentationVectors(): string {
     c("a queued investigation has no branch to wait for", { status: "queued", branch: "", prNumber: null, prUrl: null, investigation: true, latestRunStatus: "queued" }),
     c("a running investigation is working", { status: "running", branch: "", prNumber: null, prUrl: null, investigation: true, latestRunStatus: "running" }),
   ];
-  return `${JSON.stringify({ cases }, null, 2)}\n`;
+  const archiveBase: AutoArchiveInput = {
+    status: "done",
+    archived: false,
+    archiveDecided: false,
+    liveRun: false,
+    unpushed: false,
+    openChange: false,
+    changeClosed: false,
+    attentionCount: 0,
+  };
+  const a = (name: string, input: Partial<AutoArchiveInput>) => {
+    const full = { ...archiveBase, ...input };
+    return { name, input: full, expected: autoArchiveReason(full) };
+  };
+  const archive = [
+    a("merged work is archived", { status: "done" }),
+    a("a merged workstream with a stale open reading is still archived", { status: "done", openChange: true }),
+    a("cancelled work with nothing open is archived", { status: "cancelled" }),
+    a("a failed workstream with nothing open is archived", { status: "failed" }),
+    a("a closed change request is archived", { status: "ready_for_review", changeClosed: true }),
+    a("a failed workstream whose change is closed is archived for the change", { status: "failed", changeClosed: true }),
+    a("an already archived workstream is left alone", { archived: true }),
+    a("a restored workstream stays restored", { archiveDecided: true }),
+    a("a live run is never archived", { liveRun: true }),
+    a("unpushed commits are never archived", { unpushed: true }),
+    a("an open change request is never archived", { status: "cancelled", openChange: true }),
+    a("unresolved attention is never archived", { status: "failed", attentionCount: 1 }),
+    a("review work stays in the live list", { status: "ready_to_merge" }),
+    a("running work stays in the live list", { status: "running", liveRun: true }),
+    a("queued work stays in the live list", { status: "queued" }),
+  ];
+  return `${JSON.stringify({ cases, archive }, null, 2)}\n`;
 }

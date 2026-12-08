@@ -578,6 +578,7 @@ pub fn investigation_objective(question: &str, scope: Option<&str>, repositories
 /// A PM started an investigation engineer: its first run is the open question,
 /// and the run's final message returns to the PM as the reply and starts its
 /// next turn (`run_ended`). The PM's conversation gets the exchange's line.
+#[allow(clippy::too_many_arguments)]
 pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker, workstream_id: &str, title: &str, question: &str, run_id: &str, turn_id: Option<&str>) -> anyhow::Result<()> {
     let db = hub.db();
     let answerer = Answerer { kind: "workstream", id: workstream_id.to_string(), name: investigation_name(title) };

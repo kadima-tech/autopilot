@@ -385,7 +385,7 @@ async fn integrations(server: &Server, db: &sqlx::PgPool, stub: &Stub) -> Vec<St
     check.finish()
 }
 
-/// A built-in plugin's routes, and the 404 they answer while it is off.
+/// A native plugin's routes, and the 404 they answer while it is off.
 async fn plugin_routes(check: &mut Check<'_>, stub: &Stub) {
     step(check, stub, "GET", "/api/integrations/github/oauth/status", None).await;
     step(check, stub, "GET", "/api/canvas/proj_gone", None).await;
@@ -395,7 +395,7 @@ async fn plugin_routes(check: &mut Check<'_>, stub: &Stub) {
     step(check, stub, "POST", "/api/commands", Some(command("plugin.enable", json!({ "pluginId": "autopilot.github" })))).await;
     step(check, stub, "GET", "/api/integrations/github/oauth/status", None).await;
     let response = check.server.http.get(format!("{}/api/integrations/github/oauth/status", check.server.base)).bearer_auth(support::TOKEN).send().await.unwrap();
-    assert_eq!(response.headers()["x-autopilot-served-by"], "plugins", "the plugin host answers the plugins' routes");
+    assert_eq!(response.headers()["x-autopilot-served-by"], "rust", "a native plugin's routes are the server's own");
     let refused = check.server.http.get(format!("{}/api/integrations/github/oauth/status", check.server.base)).send().await.unwrap();
     assert_eq!(refused.status().as_u16(), 401, "a plugin route is checked like the server's own");
 }

@@ -311,6 +311,86 @@
                     "source": "default"
                   },
                   {
+                    "rule": "bash:git rev-list",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-base",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-tree",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cat-file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show-ref",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git describe",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git shortlog",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git range-diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git add",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rm",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git mv",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git commit",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git pull",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rebase",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cherry-pick",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git revert",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git reset",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git restore",
+                    "source": "default"
+                  },
+                  {
                     "rule": "bash:pnpm test",
                     "source": "default"
                   },
@@ -1173,6 +1253,86 @@
                     "source": "default"
                   },
                   {
+                    "rule": "bash:git rev-list",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-base",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-tree",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cat-file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show-ref",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git describe",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git shortlog",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git range-diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git add",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rm",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git mv",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git commit",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git pull",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rebase",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cherry-pick",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git revert",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git reset",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git restore",
+                    "source": "default"
+                  },
+                  {
                     "rule": "bash:pnpm test",
                     "source": "default"
                   },
@@ -1676,6 +1836,86 @@
                   },
                   {
                     "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-list",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-base",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-tree",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cat-file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show-ref",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git describe",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git shortlog",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git range-diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git add",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rm",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git mv",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git commit",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git pull",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rebase",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cherry-pick",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git revert",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git reset",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git restore",
                     "source": "default"
                   },
                   {
@@ -2448,6 +2688,86 @@
                     "source": "default"
                   },
                   {
+                    "rule": "bash:git rev-list",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-base",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-tree",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cat-file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show-ref",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git describe",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git shortlog",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git range-diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git add",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rm",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git mv",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git commit",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git pull",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rebase",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cherry-pick",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git revert",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git reset",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git restore",
+                    "source": "default"
+                  },
+                  {
                     "rule": "bash:pnpm test",
                     "source": "default"
                   },
@@ -2951,6 +3271,86 @@
                   },
                   {
                     "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-list",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-base",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge-tree",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cat-file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show-ref",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git describe",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git shortlog",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git range-diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git add",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rm",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git mv",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git commit",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git pull",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git merge",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rebase",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git cherry-pick",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git revert",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git reset",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git restore",
                     "source": "default"
                   },
                   {
