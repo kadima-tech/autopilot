@@ -29,7 +29,9 @@
 //! `agent-thread` is the Head of Product's conversation after it asked two
 //! PMs a question: one line per exchange, the answered one opened on its
 //! agent-to-agent thread, and the Head of Product's instruction as a PM's
-//! conversation shows it, labelled with its sender.
+//! conversation shows it, labelled with its sender. `streamed` is a Grok
+//! answer streamed word by word, stored as one row per word, projected by
+//! the contracts' chat projection: one message.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -636,9 +638,42 @@ fn agent_thread_model() -> ChatViewModel {
     ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
 }
 
+/// What Grok streamed for one answer, a word at a time.
+const STREAMED: &str = "The shared rule is in place. Next I will apply it to the planning chat and run the tests.";
+
+/// A Grok run's transcript as the control plane projects it: every growing
+/// `partial` message of a word-by-word stream stored as its own row (as
+/// history from before the fix holds them), then the closed message, through
+/// the contracts' own projection. It reads as one row.
+fn streamed_model() -> ChatViewModel {
+    use autopilot_contracts::chat::{chat_entries_from_events, ChatEventRow, WorkstreamProjection};
+    let row = |seq: i64, kind: &str, payload: Value| ChatEventRow {
+        seq,
+        kind: kind.into(),
+        payload: payload.as_object().cloned().unwrap_or_default(),
+        created_at: ago(60 - seq.min(59)),
+        turn_id: Some(TURN.into()),
+    };
+    let mut rows = vec![row(1, "user.message", json!({ "text": "Share the chat rule and apply it everywhere." }))];
+    let mut said = String::new();
+    for word in STREAMED.split_inclusive(' ') {
+        said.push_str(word);
+        rows.push(row(rows.len() as i64 + 1, "agent.message", json!({ "text": said, "partial": true })));
+    }
+    rows.push(row(rows.len() as i64 + 1, "agent.message", json!({ "text": said, "partial": false })));
+    let projected = chat_entries_from_events(&WorkstreamProjection, &rows, true);
+    let entries: Vec<ChatEntry> =
+        serde_json::from_value(serde_json::to_value(projected).expect("entries serialize")).expect("entries read back");
+    let turn = ChatTurnState { id: TURN.into(), status: "running".into(), adapter: "grok".into(), ..Default::default() };
+    ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
+}
+
 fn model(state: &str) -> ChatViewModel {
     if state == "agent-thread" {
         return agent_thread_model();
+    }
+    if state == "streamed" {
+        return streamed_model();
     }
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
