@@ -892,9 +892,8 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
                     None => task.map(|task| js::to_string(task.get("objective")).unwrap_or_default()).unwrap_or_default(),
                 };
                 payload.insert("objective".into(), json!(with_design_decision(&base, decision, reason)));
-                if decision == DesignDecision::Required {
-                    payload.insert("needsDesign".into(), json!(true));
-                }
+                // The decision sets the flag both ways: "not required" clears Needs design and its gate.
+                payload.insert("needsDesign".into(), json!(decision == DesignDecision::Required));
             }
             ("projectTask.update", Value::Object(payload))
         }
