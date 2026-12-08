@@ -80,6 +80,7 @@ export function renderPresentationVectors(): string {
     unpushed: false,
     openChange: false,
     changeClosed: false,
+    changeMerged: false,
     attentionCount: 0,
   };
   const a = (name: string, input: Partial<AutoArchiveInput>) => {
@@ -100,6 +101,11 @@ export function renderPresentationVectors(): string {
     a("an open change request is never archived", { status: "cancelled", openChange: true }),
     a("unresolved attention is never archived", { status: "failed", attentionCount: 1 }),
     a("review work stays in the live list", { status: "ready_to_merge" }),
+    a("a merged change request is archived before the mirror catches up", { status: "ready_to_merge", changeMerged: true }),
+    a("a merged change request is archived despite open attention", { status: "needs_action", changeMerged: true, attentionCount: 1 }),
+    a("a merged change request with a live run waits for it", { status: "running", changeMerged: true, liveRun: true }),
+    a("a merged change request with unpushed commits is kept", { status: "ready_to_merge", changeMerged: true, unpushed: true }),
+    a("a merged change request restored after the merge stays restored", { status: "ready_to_merge", changeMerged: true, archiveDecided: true }),
     a("running work stays in the live list", { status: "running", liveRun: true }),
     a("queued work stays in the live list", { status: "queued" }),
   ];

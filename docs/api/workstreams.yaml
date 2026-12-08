@@ -18,9 +18,11 @@ paths:
         leaves archived workstreams out; `archived` lists only those instead.
         The two sets never overlap. Finished work (merged, a closed change
         request, or cancelled or failed with nothing left open) is archived
-        on its own. A live run, an open change request, or commits that have
-        not reached the remote stay in the normal list, and restoring a
-        workstream puts it back there.
+        on its own; a merged change request archives its workstream as soon
+        as the merge is recorded, before the mirror catches up. A live run,
+        an open change request, or commits that have not reached the remote
+        stay in the normal list, and restoring a workstream puts it back
+        there until it finishes again.
       parameters:
         - name: archived
           in: query

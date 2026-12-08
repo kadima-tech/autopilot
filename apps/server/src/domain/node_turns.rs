@@ -290,6 +290,29 @@ pub async fn expire(db: &PgPool, host: &PluginHost) -> sqlx::Result<Vec<String>>
     Ok(freed)
 }
 
+/// Cancel the unfinished turns `condition` (an SQL `where` over `node_turns`,
+/// with `$1` bound to `bind`) selects, with `reason` as their error, and have
+/// any worker running one told to stop. The ids of the turns this ended.
+pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::domain::worker_hub::WorkerHub>, condition: &str, bind: &str, reason: &str) -> sqlx::Result<Vec<String>> {
+    let turns: Vec<NodeTurn> = sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where status in ('queued','leased','running') and ({condition})"))
+        .bind(bind)
+        .fetch_all(db)
+        .await?
+        .iter()
+        .map(node_turn)
+        .collect::<sqlx::Result<_>>()?;
+    let mut ended = Vec::new();
+    for turn in turns {
+        if finish(db, host, &turn, "cancelled", Some(reason), None, &Value::Null).await? {
+            if let (Some(hub), Some(runtime_id)) = (hub, turn.runtime_id.as_deref()) {
+                hub.cancel_turn(runtime_id, &turn.id);
+            }
+            ended.push(turn.id);
+        }
+    }
+    Ok(ended)
+}
+
 /// At boot: no worker can still be running a turn the previous process leased.
 pub async fn recover(db: &PgPool, host: &PluginHost) -> sqlx::Result<usize> {
     let turns = turns_where(db, "status in ('leased','running')").await?;

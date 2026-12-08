@@ -861,6 +861,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": "finished: done"
@@ -875,6 +876,7 @@
         "unpushed": false,
         "openChange": true,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": "finished: done"
@@ -889,6 +891,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": "finished: cancelled"
@@ -903,6 +906,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": "finished: failed"
@@ -917,6 +921,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": true,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": "finished: change closed"
@@ -931,6 +936,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": true,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": "finished: change closed"
@@ -945,6 +951,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
@@ -959,6 +966,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
@@ -973,6 +981,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
@@ -987,6 +996,7 @@
         "unpushed": true,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
@@ -1001,6 +1011,7 @@
         "unpushed": false,
         "openChange": true,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
@@ -1015,6 +1026,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 1
       },
       "expected": null
@@ -1029,6 +1041,82 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a merged change request is archived before the mirror catches up",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": "finished: merged"
+    },
+    {
+      "name": "a merged change request is archived despite open attention",
+      "input": {
+        "status": "needs_action",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 1
+      },
+      "expected": "finished: merged"
+    },
+    {
+      "name": "a merged change request with a live run waits for it",
+      "input": {
+        "status": "running",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": true,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a merged change request with unpushed commits is kept",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": true,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a merged change request restored after the merge stays restored",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": true,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
         "attentionCount": 0
       },
       "expected": null
@@ -1043,6 +1131,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
@@ -1057,6 +1146,7 @@
         "unpushed": false,
         "openChange": false,
         "changeClosed": false,
+        "changeMerged": false,
         "attentionCount": 0
       },
       "expected": null
