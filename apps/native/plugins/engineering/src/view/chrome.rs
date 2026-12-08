@@ -145,9 +145,8 @@ impl EngineeringScreen {
             .collect();
 
         let (toggle, select) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let (search, new_task) = (self.host.clone(), self.host.clone());
+        let new_task = self.host.clone();
         Sidebar {
-            on_search: Rc::new(move |_, _| search.request(HostRequest::OpenPalette)),
             on_new_task: Rc::new(move |_, _| new_task.request(HostRequest::NewTask)),
             groups: models,
             on_toggle: Rc::new(move |key, open, _, cx| {

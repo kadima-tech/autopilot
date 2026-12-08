@@ -12,7 +12,7 @@
 //! - Controls: [`Button`], [`Tabs`], [`Segmented`], [`Collapsible`],
 //!   [`SelectableList`], [`TextInput`], [`Select`], [`Checkbox`], [`Chip`].
 //! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
-//!   [`StageBadge`], [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
+//!   [`StageBadge`], [`CheckRow`] (a check's status row), [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
 //!   [`markdown`], and [`web_preview`] (live HTML, on macOS).
 //! - Layout: [`Resizable`] (a sidebar or panel with a draggable edge), [`Dialog`] (a modal over the window), [`Field`] and
 //!   [`KeyedList`] (a virtualized list for long, variable-height rows).
@@ -30,6 +30,7 @@ pub mod attachments;
 pub mod badge;
 pub mod banner;
 pub mod button;
+pub mod check_row;
 pub mod chip;
 pub mod choice;
 pub mod code_block;
@@ -72,6 +73,7 @@ pub mod web_preview;
 pub use badge::{mono, role_label, Count, CountTone, Keycap, Mono, Pill, Tag};
 pub use banner::{Banner, BannerKind};
 pub use button::{pending_label, Button, ButtonVariant};
+pub use check_row::{check_icon, CheckRow};
 pub use chip::{Chip, ChipSize, StageBadge};
 pub use choice::{ChoiceBuilder, Segmented, Tabs};
 pub use code_block::{code_block, code_frame};

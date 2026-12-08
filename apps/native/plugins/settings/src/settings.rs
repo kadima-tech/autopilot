@@ -17,7 +17,7 @@ use autopilot_kit::OtherTabs;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::stream::StreamMessage;
-use autopilot_kit::screen::{self, header, section_head, ScreenEvent};
+use autopilot_kit::screen::{self, section_head, ScreenEvent};
 use autopilot_shared::api::{command_outcome, AccountView, ApiClient, ApiError, ApiResult, Harness, Runtime};
 use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
@@ -3589,16 +3589,19 @@ impl Render for SettingsScreen {
         let section = self.section;
         let other = self.others.element();
         let own = other.is_none();
-        let title = self
-            .others
-            .title()
-            .unwrap_or_else(|| section.label().to_owned());
-        let sub = div().child(if other.is_some() {
-            String::new()
-        } else if self.vault_loading || self.loading {
-            "Reading Settings…".to_owned()
-        } else {
-            section.summary().to_owned()
+        // What the section is for (or that it is loading), beside Refresh;
+        // the sidebar already names the section.
+        let about = (own).then(|| {
+            div()
+                .pb(px(9.))
+                .text_size(text::control())
+                .text_color(color(base.dim))
+                .child(if self.vault_loading || self.loading {
+                    "Reading Settings…".to_owned()
+                } else {
+                    section.summary().to_owned()
+                })
+                .into_any_element()
         });
         let content: AnyElement = match section {
             _ if other.is_some() => other
@@ -3640,15 +3643,12 @@ impl Render for SettingsScreen {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(header(
-                        title,
-                        sub,
-                        // A contributed section reads its own data; Refresh,
-                        // the vault's errors and the attention list are this
-                        // screen's and stay with its own sections.
-                        if own { vec![refresh.into_any_element()] } else { Vec::new() },
-                        None,
-                    ))
+                    // A contributed section reads its own data; Refresh, the
+                    // vault's errors and the attention list are this screen's
+                    // and stay with its own sections.
+                    .when(own, |el| {
+                        el.child(screen::toolbar(about, vec![refresh.into_any_element()]))
+                    })
                     .child(
                         div()
                             .id("settings-body")
@@ -3658,8 +3658,8 @@ impl Render for SettingsScreen {
                             .flex()
                             .flex_col()
                             .gap(px(18.))
-                            .px(px(20.))
-                            .py(px(16.))
+                            .px(px(screen::PAGE_MARGIN))
+                            .py(px(20.))
                             .when_some(self.error.clone().filter(|_| own), |el, error| el.child(Banner::error(error)))
                             .when_some(self.vault_error.clone().filter(|_| own), |el, error| el.child(Banner::error(error)))
                             .when_some(self.settings_error.clone().filter(|_| own), |el, error| el.child(Banner::error(error)))

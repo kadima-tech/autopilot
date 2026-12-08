@@ -9,8 +9,9 @@
 
 use crate::WriteStatus;
 use autopilot_shared::api::{ApiClient, Project};
-use autopilot_shared::verify::{self, Tone, VerifyAction, VerifyOutcome, VerifyProgress};
-use autopilot_ui::{hint_text, mono, Banner, Button};
+use autopilot_shared::checks;
+use autopilot_shared::verify::{self, VerifyAction, VerifyOutcome, VerifyProgress};
+use autopilot_ui::{hint_text, mono, Button, CheckRow};
 use gpui::{div, prelude::*, px, ClickEvent, Context, IntoElement, Render, SharedString, Window};
 use std::time::Duration;
 
@@ -133,26 +134,29 @@ impl VerifyPanel {
     }
 }
 
-/// A finished step: its result when it ran, or why it did not.
-fn render_outcome(action: VerifyAction, outcome: &VerifyOutcome) -> impl IntoElement {
-    let refusal = match outcome.state.tone() {
-        Tone::Ran => None,
-        tone => {
-            let text = format!("{}: {}", outcome.state.title(), outcome.detail);
-            Some(match tone {
-                Tone::Neutral => Banner::neutral(text),
-                Tone::Warning => Banner::warning(text),
-                _ => Banner::error(text),
-            })
-        }
+/// A finished step as a check row (Retry when it failed), then where it ran
+/// and what it printed.
+fn render_outcome(
+    action: VerifyAction,
+    outcome: &VerifyOutcome,
+    retry: Option<Button>,
+) -> impl IntoElement {
+    let state = checks::outcome_state(outcome);
+    let row = CheckRow::new(
+        SharedString::from(format!("verify-outcome-{}", action.key())),
+        state,
+        action.label(),
+    )
+    .detail(checks::outcome_detail(outcome));
+    let row = match retry.filter(|_| state.retryable()) {
+        Some(retry) => row.action(retry),
+        None => row,
     };
-    let ran = outcome.state.ran();
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .when(ran, |el| el.child(format!("{}: {}", action.label(), outcome.detail)))
-        .children(refusal)
+        .child(row)
         .children(outcome.ran_on().map(hint_text))
         .when(outcome.screenshot_kept, |el| {
             el.child(hint_text(
@@ -174,7 +178,16 @@ impl Render for VerifyPanel {
             .pending(self.running == Some(action))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.run(action, cx)))
         });
-        let result = self.last.as_ref().map(|(action, outcome)| render_outcome(*action, outcome));
+        let result = self.last.as_ref().map(|(action, outcome)| {
+            let again = *action;
+            let retry = Button::new(
+                SharedString::from(format!("verify-retry-{}", action.key())),
+                "Retry",
+            )
+            .disabled(self.running.is_some())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.run(again, cx)));
+            render_outcome(*action, outcome, Some(retry))
+        });
         div()
             .flex()
             .flex_col()

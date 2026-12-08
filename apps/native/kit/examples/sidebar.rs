@@ -32,8 +32,7 @@ struct Root;
 impl Render for Root {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
-        let search = Rc::new(|_: &mut Window, _: &mut App| {});
-        let create = search.clone();
+        let create = Rc::new(|_: &mut Window, _: &mut App| {});
         div()
             .size_full()
             .flex()
@@ -66,7 +65,6 @@ impl Render for Root {
                 ],
                 on_toggle: Rc::new(|_, _, _, _| {}),
                 on_select: Rc::new(|_, _, _| {}),
-                on_search: search,
                 on_new_task: create,
             })
     }
