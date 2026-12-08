@@ -1652,3 +1652,15 @@ create table if not exists signals (
 
 -- migration
 create index if not exists signals_pending_idx on signals (seq) where delivered_at is null
+
+-- migration
+-- Continuations made before forks were linked name their source only in the
+-- objective the fork writes ("This continues workstream `ws_…`"); link them
+-- as `continue` so the PM can follow a ticket across them (`ticket_history`).
+insert into workstream_links (id, project_id, from_workstream_id, to_workstream_id, relation)
+select 'wslink_' || md5(source.id || '>' || w.id), source.project_id, source.id, w.id, 'continue'
+  from workstreams w
+  join workstreams source on source.id = substring(w.objective from 'This continues workstream `([^`]+)`')
+ where w.objective like '%This continues workstream `%'
+   and source.id <> w.id
+on conflict (from_workstream_id, to_workstream_id, relation) do nothing

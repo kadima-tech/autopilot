@@ -125,6 +125,7 @@ pub mod tasks;
 pub mod ticket_images;
 pub mod tracker_sync;
 pub mod terminals;
+pub mod ticket_history;
 pub mod tool_approval_policy;
 pub mod tool_input;
 pub mod tool_approvals;
