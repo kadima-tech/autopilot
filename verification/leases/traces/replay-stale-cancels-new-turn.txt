@@ -1,0 +1,6 @@
+[runtime] control plane error: stale lease epoch for run run_1
+epoch 1 (stale) cancelled: false
+epoch 2 (current) cancelled: true
+thread 'control::scratch_lease_model_replay::a_stale_error_for_the_old_turn_cancels_the_new_one' (34761554) panicked at apps/worker/src/control.rs:591:9:
+the current lease's turn was cancelled by the old turn's stale error
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.00s
