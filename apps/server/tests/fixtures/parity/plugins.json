@@ -1646,6 +1646,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -1663,7 +1688,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -1677,7 +1702,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
@@ -3119,6 +3144,31 @@
                 "id": "agent",
                 "kind": "node",
                 "leaseSession": true,
+                "options": [
+                  {
+                    "default": false,
+                    "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                    "id": "retrigger",
+                    "kind": "toggle",
+                    "title": "Re-run engineering on changes requested"
+                  },
+                  {
+                    "default": 3.0,
+                    "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                    "id": "max-rounds",
+                    "kind": "number",
+                    "max": 10.0,
+                    "min": 1.0,
+                    "title": "Automatic rounds before asking you"
+                  },
+                  {
+                    "default": false,
+                    "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                    "id": "auto-merge",
+                    "kind": "toggle",
+                    "title": "Merge on approval"
+                  }
+                ],
                 "output": {
                   "file": "verdict.json",
                   "kind": "json-file",
@@ -3136,7 +3186,7 @@
                 "workspace": "git-worktree"
               }
             ],
-            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
             "id": "autopilot.review",
             "manifestVersion": 1.0,
             "name": "Review",
@@ -3150,7 +3200,7 @@
             "source": {
               "kind": "builtin"
             },
-            "version": "1.0.0"
+            "version": "1.1.0"
           },
           "server": {
             "state": "running"
@@ -4374,6 +4424,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -4391,7 +4466,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -4405,7 +4480,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
@@ -6014,6 +6089,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -6031,7 +6131,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -6045,7 +6145,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
@@ -7444,6 +7544,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -7461,7 +7586,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -7475,7 +7600,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
@@ -9360,6 +9485,31 @@
                 "id": "agent",
                 "kind": "node",
                 "leaseSession": true,
+                "options": [
+                  {
+                    "default": false,
+                    "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                    "id": "retrigger",
+                    "kind": "toggle",
+                    "title": "Re-run engineering on changes requested"
+                  },
+                  {
+                    "default": 3.0,
+                    "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                    "id": "max-rounds",
+                    "kind": "number",
+                    "max": 10.0,
+                    "min": 1.0,
+                    "title": "Automatic rounds before asking you"
+                  },
+                  {
+                    "default": false,
+                    "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                    "id": "auto-merge",
+                    "kind": "toggle",
+                    "title": "Merge on approval"
+                  }
+                ],
                 "output": {
                   "file": "verdict.json",
                   "kind": "json-file",
@@ -9377,7 +9527,7 @@
                 "workspace": "git-worktree"
               }
             ],
-            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
             "id": "autopilot.review",
             "manifestVersion": 1.0,
             "name": "Review",
@@ -9391,7 +9541,7 @@
             "source": {
               "kind": "builtin"
             },
-            "version": "1.0.0"
+            "version": "1.1.0"
           },
           "server": {
             "state": "running"
@@ -10682,6 +10832,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -10699,7 +10874,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -10713,7 +10888,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
@@ -12152,6 +12327,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -12169,7 +12369,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -12183,7 +12383,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
@@ -13982,6 +14182,31 @@
                     "id": "agent",
                     "kind": "node",
                     "leaseSession": true,
+                    "options": [
+                      {
+                        "default": false,
+                        "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                        "id": "retrigger",
+                        "kind": "toggle",
+                        "title": "Re-run engineering on changes requested"
+                      },
+                      {
+                        "default": 3.0,
+                        "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                        "id": "max-rounds",
+                        "kind": "number",
+                        "max": 10.0,
+                        "min": 1.0,
+                        "title": "Automatic rounds before asking you"
+                      },
+                      {
+                        "default": false,
+                        "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step.",
+                        "id": "auto-merge",
+                        "kind": "toggle",
+                        "title": "Merge on approval"
+                      }
+                    ],
                     "output": {
                       "file": "verdict.json",
                       "kind": "json-file",
@@ -13999,7 +14224,7 @@
                     "workspace": "git-worktree"
                   }
                 ],
-                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
@@ -14013,7 +14238,7 @@
                 "source": {
                   "kind": "builtin"
                 },
-                "version": "1.0.0"
+                "version": "1.1.0"
               }
             },
             {
