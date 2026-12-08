@@ -167,7 +167,10 @@ fn label(title: &str, body: &str) -> String {
 
 /// `createPmNotes`: what was filed and what was not, with the confirmation the PM relays.
 pub async fn create_pm_notes(db: &PgPool, input: PmNotesInput<'_>) -> anyhow::Result<Result<(Value, Vec<String>), String>> {
-    let projects = load_route_projects(db).await?;
+    let owner: Option<String> =
+        sqlx::query_scalar("select owner_profile_id from projects where id = $1").bind(&input.conversation_project_id).fetch_optional(db).await?;
+    let Some(owner) = owner else { return Ok(Err("Unknown project".into())) };
+    let projects = load_route_projects(db, &owner).await?;
     let Some(home) = projects.iter().find(|project| project.id == input.conversation_project_id) else { return Ok(Err("Unknown project".into())) };
     let batch = match (&input.project_id, &input.project) {
         (Some(id), _) => by_id(id, &projects),

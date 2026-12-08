@@ -18,6 +18,17 @@ info:
     are commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601
     UTC strings.
 
+    Every operator request acts as one profile: the default profile,
+    `profile_default`, or the active profile the `x-autopilot-profile`
+    header names (an unknown or disabled one is refused with 403). A run's,
+    a PM turn's or the voice agent's token acts as the profile of what it
+    belongs to. One profile never sees another's projects, tickets, notes,
+    memory, workstreams, runs or their artifacts: lists, search, reports,
+    the snapshot and the stream leave them out, and a request naming one of
+    their ids, in its path, query or body, answers `404 Not found`, as for
+    an id nobody has, and changes nothing. The Head of Product and voice
+    chats belong to the default profile; other profiles get 403 there.
+
     Every route and every response here is checked against the code: the
     route list is read from the code that registers each route, schemas named
     after a contract type are generated from it, and the contract tests in

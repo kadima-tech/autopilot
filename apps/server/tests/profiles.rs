@@ -21,6 +21,7 @@ const OWNED: &[&str] = &[
     "harness_credentials",
     "broker_accounts",
     "credential_vaults",
+    "note_captures",
 ];
 
 #[tokio::test]

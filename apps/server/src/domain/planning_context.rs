@@ -452,13 +452,15 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
     let Some(project) = views::load_project_view(db, project_id).await? else { return Ok(None) };
     planning::reconcile_delegations(db, project_id).await?;
     let tasks = project_tasks::list_project_task_views(db, &[project_id.to_string()]).await?;
-    let workstreams: Vec<Value> = views::list_workstream_views(db, false)
+    let owner: String = sqlx::query_scalar("select owner_profile_id from projects where id=$1").bind(project_id).fetch_one(db).await?;
+    let workstreams: Vec<Value> = views::list_workstream_views(db, false, &owner)
         .await?
         .into_iter()
         .filter(|workstream| text(workstream, "projectId") == project_id && !js::truthy(workstream.get("archived")))
         .collect();
-    let other_projects: Vec<Value> = sqlx::query_as::<_, (String, String)>("select id, name from projects where id<>$1 order by name limit 50")
+    let other_projects: Vec<Value> = sqlx::query_as::<_, (String, String)>("select id, name from projects where id<>$1 and owner_profile_id=$2 order by name limit 50")
         .bind(project_id)
+        .bind(&owner)
         .fetch_all(db)
         .await?
         .into_iter()

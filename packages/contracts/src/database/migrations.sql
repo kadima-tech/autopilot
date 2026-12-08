@@ -1617,3 +1617,38 @@ alter table broker_accounts add column if not exists owner_profile_id text not n
 
 -- migration
 alter table credential_vaults add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+-- A row belongs to the profile of the project or workstream it belongs to,
+-- whichever process inserts it (profile data isolation).
+create or replace function autopilot_owner_from_project() returns trigger language plpgsql as $$
+begin
+  select owner_profile_id into new.owner_profile_id from projects where id = new.project_id;
+  if new.owner_profile_id is null then new.owner_profile_id := 'profile_default'; end if;
+  return new;
+end $$;
+create or replace function autopilot_owner_from_workstream() returns trigger language plpgsql as $$
+begin
+  select owner_profile_id into new.owner_profile_id from workstreams where id = new.workstream_id;
+  if new.owner_profile_id is null then new.owner_profile_id := 'profile_default'; end if;
+  return new;
+end $$;
+drop trigger if exists autopilot_owner on project_tasks;
+create trigger autopilot_owner before insert or update of project_id on project_tasks for each row execute function autopilot_owner_from_project();
+drop trigger if exists autopilot_owner on project_notes;
+create trigger autopilot_owner before insert or update of project_id on project_notes for each row execute function autopilot_owner_from_project();
+drop trigger if exists autopilot_owner on memories;
+create trigger autopilot_owner before insert or update of project_id on memories for each row execute function autopilot_owner_from_project();
+drop trigger if exists autopilot_owner on workstreams;
+create trigger autopilot_owner before insert or update of project_id on workstreams for each row execute function autopilot_owner_from_project();
+drop trigger if exists autopilot_owner on tasks;
+create trigger autopilot_owner before insert or update of workstream_id on tasks for each row execute function autopilot_owner_from_workstream();
+drop trigger if exists autopilot_owner on runs;
+create trigger autopilot_owner before insert or update of workstream_id on runs for each row execute function autopilot_owner_from_workstream();
+drop trigger if exists autopilot_owner on worktrees;
+create trigger autopilot_owner before insert or update of workstream_id on worktrees for each row execute function autopilot_owner_from_workstream()
+
+-- migration
+-- A captured note belongs to the profile that captured it and is routed only
+-- to that profile's projects.
+alter table note_captures add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id)

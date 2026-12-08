@@ -8,10 +8,11 @@ use axum::Router;
 
 use crate::domain::{views, workspace};
 use crate::http::{ok, ApiResult};
+use crate::profile_scope;
 use crate::state::AppState;
 
 async fn snapshot(State(state): State<AppState>) -> ApiResult {
-    Ok(ok(&views::load_snapshot(&state.db).await?))
+    Ok(ok(&views::load_snapshot(&state.db, &profile_scope::current()).await?))
 }
 
 async fn served(State(state): State<AppState>) -> ApiResult {

@@ -222,14 +222,23 @@ pub async fn create_project(reach: &Reach<'_>, payload: &ProjectCreate) -> anyho
     if name.is_empty() {
         return Ok(Err("A project name is required".into()));
     }
-    let slug = slugify(&name);
-    let existing: Option<String> = sqlx::query_scalar("select id from projects where slug = $1").bind(&slug).fetch_optional(db).await?;
+    let owner = crate::profile_scope::current();
+    let base_slug = slugify(&name);
+    let existing: Option<String> = sqlx::query_scalar("select id from projects where slug = $1 and owner_profile_id = $2")
+        .bind(&base_slug)
+        .bind(&owner)
+        .fetch_optional(db)
+        .await?;
     if existing.is_some() {
         return Ok(Err(format!("A project named \"{name}\" already exists")));
     }
+    let slug = crate::profile_scope::free_slug(db, &base_slug).await?;
     let inputs = project_repository_inputs(payload);
     let project_id = new_id("proj");
-    let sort_order: i32 = sqlx::query_scalar("select (coalesce(max(sort_order), -1) + 1)::int from projects").fetch_one(db).await?;
+    let sort_order: i32 = sqlx::query_scalar("select (coalesce(max(sort_order), -1) + 1)::int from projects where owner_profile_id = $1")
+        .bind(&owner)
+        .fetch_one(db)
+        .await?;
 
     let mut seen_remotes = std::collections::HashSet::new();
     let mut prepared: Vec<PreparedRepository> = Vec::new();
@@ -248,8 +257,8 @@ pub async fn create_project(reach: &Reach<'_>, payload: &ProjectCreate) -> anyho
     let organization = organization_from_remote(prepared.first().and_then(|repo| repo.remote_url.as_deref()));
     let mut tx = db.begin().await?;
     sqlx::query(
-        "insert into projects (id, name, slug, description, stage, organization, sort_order, configuration)
-         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)",
+        "insert into projects (id, name, slug, description, stage, organization, sort_order, configuration, owner_profile_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)",
     )
     .bind(&project_id)
     .bind(&name)
@@ -259,6 +268,7 @@ pub async fn create_project(reach: &Reach<'_>, payload: &ProjectCreate) -> anyho
     .bind(&organization)
     .bind(sort_order)
     .bind(Value::Object(payload.configuration.clone()))
+    .bind(&owner)
     .execute(&mut *tx)
     .await?;
     for repo in &prepared {

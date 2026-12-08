@@ -24,7 +24,7 @@ fn answer(outcome: Outcome) -> ApiResult {
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult {
-    Ok(ok(&investigations::overview(&state.db).await?))
+    Ok(ok(&investigations::overview(&state.db, &crate::profile_scope::current()).await?))
 }
 
 async fn target_reach(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> ApiResult {

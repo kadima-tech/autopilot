@@ -552,7 +552,14 @@ fn workstream_ids(workstreams: &[Value]) -> Vec<String> {
 pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Vec<Value>> {
     ensure_legacy_design_reviews_migrated(db).await?;
     let tickets = if project_ids.is_empty() {
-        sqlx::query("select * from project_tasks order by created_at asc").fetch_all(db).await?.iter().map(node_row).collect()
+        // Every ticket the acting profile owns; never another profile's.
+        sqlx::query("select * from project_tasks where owner_profile_id = $1 order by created_at asc")
+            .bind(crate::profile_scope::current())
+            .fetch_all(db)
+            .await?
+            .iter()
+            .map(node_row)
+            .collect()
     } else {
         rows(db, "select * from project_tasks where project_id = any($1) order by created_at asc", project_ids).await?
     };
