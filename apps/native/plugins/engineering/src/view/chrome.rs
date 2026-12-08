@@ -12,9 +12,6 @@ use autopilot_ui::list;
 use gpui::Context;
 use std::rc::Rc;
 
-/// How often the listed workstreams' CI is read again. The server reuses a
-/// read for a minute, so asking sooner would not be fresher.
-
 impl EngineeringScreen {
     pub(super) fn group_open(&self, key: &str) -> bool {
         nav::is_open(key, &self.groups)

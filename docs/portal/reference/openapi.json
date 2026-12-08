@@ -1087,9 +1087,9 @@
           "kind": {
             "type": "string",
             "enum": [
+              "review",
               "approval",
               "failure",
-              "review",
               "clarification"
             ]
           },
@@ -15713,6 +15713,17 @@
             ],
             "description": "A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket."
           },
+          "discovery": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
+              }
+            ],
+            "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
+          },
           "worker": {
             "allOf": [
               {
@@ -15805,17 +15816,6 @@
               }
             ],
             "description": "Present while a human has skipped this ticket's design gate. It is not an approval: `designBlock` is null and `designSpec` stays empty."
-          },
-          "discovery": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
-              }
-            ],
-            "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
           },
           "ignored": {
             "type": "boolean",
@@ -16019,6 +16019,7 @@
           "design",
           "id",
           "investigation",
+          "discovery",
           "worker",
           "status",
           "title",
@@ -16032,7 +16033,6 @@
           "designTicket",
           "designBlock",
           "designSkip",
-          "discovery",
           "ignored",
           "externalSource",
           "externalId",
@@ -23295,6 +23295,33 @@
         "description": "A page of one workstream's events (`GET /api/workstreams/:id/events`).",
         "x-generated": "typescript"
       },
+      "WorkstreamLink": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string"
+          },
+          "relation": {
+            "$ref": "#/components/schemas/WorkstreamLinkRelation"
+          }
+        },
+        "required": [
+          "workstreamId",
+          "relation"
+        ],
+        "description": "One end of a link between workstreams, as the other side reads it.",
+        "x-generated": "typescript"
+      },
+      "WorkstreamLinkRelation": {
+        "type": "string",
+        "enum": [
+          "next",
+          "continue",
+          "return"
+        ],
+        "description": "How one workstream hands control to another: `next` follows the workflow forward, `continue` carries the same step on in a new workstream, `return` hands control back to an earlier step.",
+        "x-generated": "typescript"
+      },
       "WorkstreamPresentation": {
         "type": "object",
         "properties": {
@@ -23958,9 +23985,12 @@
             "type": "string",
             "enum": [
               "work",
-              "investigation"
+              "investigation",
+              "discovery",
+              "review",
+              "debt"
             ],
-            "description": "`investigation` reads and reports findings to the PM that started it: no branch, checkout or change request. Absent from an older control plane means `work`."
+            "description": "The workflow step this workstream is. `work` is engineering and ends in a change request; `investigation` reads and reports findings to the PM that started it (no branch, checkout or change request); `discovery`, `review` and `debt` are a workflow node turn's own workstream and only read. Absent from an older control plane means `work`."
           },
           "repoId": {
             "type": [
@@ -24097,6 +24127,20 @@
               }
             ],
             "description": "How clients show it, decided once (`workstreamPresentation`)."
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamLink"
+            },
+            "description": "The workstreams that handed control to this one, oldest first."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamLink"
+            },
+            "description": "The workstreams this one handed control to, oldest first."
           }
         },
         "required": [
