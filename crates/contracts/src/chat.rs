@@ -462,7 +462,7 @@ fn by_time_then(a_time: &str, b_time: &str, a_key: &str, b_key: &str) -> std::cm
 pub fn chat_entries_from_events<P: ChatProjection>(strategy: &P, events: &[ChatEventRow], live: bool) -> Vec<ChatEntry> {
     let mut rows: Vec<ChatEventRow> = events.iter().filter(|row| strategy.visible(row)).cloned().collect();
     rows.sort_by_key(|row| row.seq);
-    let rows = fold_tool_calls(rows);
+    let rows = fold_streamed_messages(fold_tool_calls(rows));
     let state = strategy.prepare(&rows);
     let mut anchored = strategy.anchored(&state);
     anchored.sort_by(|a, b| by_time_then(&a.created_at, &b.created_at, &a.key, &b.key));
@@ -547,6 +547,44 @@ fn fold_tool_calls(rows: Vec<ChatEventRow>) -> Vec<ChatEventRow> {
                 first.payload.insert("durationMs".into(), json!(elapsed as i64));
             }
         }
+    }
+    folded
+}
+
+/// Whether an `agent.message` whose text is `next_text` continues `previous`,
+/// the turn's newest `agent.message` payload: it is still streaming
+/// (`partial: true`, which only a streaming harness such as Grok sets) and
+/// the new text extends what it said so far. The control plane then
+/// rewrites that row instead of storing another, and a transcript shows one.
+pub fn continues_streamed_message(previous: &Map<String, Value>, next_text: &str) -> bool {
+    if previous.get("partial") != Some(&Value::Bool(true)) {
+        return false;
+    }
+    previous.get("text").and_then(Value::as_str).is_some_and(|said| !said.is_empty() && next_text.starts_with(said))
+}
+
+/// One row per streamed message: an `agent.message` that continues the
+/// turn's open (partial) one replaces its payload and keeps its place, seq
+/// and key, so rows stored apart (before the control plane rewrote them in
+/// place) still read as the one message that grew.
+fn fold_streamed_messages(rows: Vec<ChatEventRow>) -> Vec<ChatEventRow> {
+    let mut open: HashMap<String, usize> = HashMap::new();
+    let mut folded: Vec<ChatEventRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.kind != "agent.message" {
+            folded.push(row);
+            continue;
+        }
+        let turn = row.turn_id.clone().unwrap_or_default();
+        let text = row.payload.get("text").and_then(Value::as_str).unwrap_or("");
+        if let Some(&index) = open.get(&turn) {
+            if continues_streamed_message(&folded[index].payload, text) {
+                folded[index].payload = row.payload;
+                continue;
+            }
+        }
+        open.insert(turn, folded.len());
+        folded.push(row);
     }
     folded
 }
@@ -1827,6 +1865,44 @@ mod tests {
         let entries = chat_entries_from_events(&PlanningProjection { context }, &rows, false);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].text.as_deref(), Some("Final"));
+    }
+
+    #[test]
+    fn a_streamed_message_stored_apart_reads_as_one_row_on_every_surface() {
+        let at = |second: u32| format!("2026-11-16T10:00:{second:02}Z");
+        let mut rows: Vec<ChatEventRow> = ["The ", "The shared ", "The shared rule."]
+            .iter()
+            .enumerate()
+            .map(|(index, text)| row(index as i64 + 1, "agent.message", json!({ "text": text, "partial": true }), &at(index as u32), Some("r1")))
+            .collect();
+        rows.push(row(4, "agent.message", json!({ "text": "The shared rule.", "partial": false }), &at(3), Some("r1")));
+        rows.push(row(5, "tool.call", json!({ "name": "Read", "args": { "file_path": "a.rs" } }), &at(4), Some("r1")));
+        rows.push(row(6, "agent.message", json!({ "text": "Next", "partial": true }), &at(5), Some("r1")));
+        rows.push(row(7, "agent.message", json!({ "text": "Next step" }), &at(6), Some("r1")));
+        // Full-message harnesses never mark a message partial: each stays its own row.
+        rows.push(row(8, "agent.message", json!({ "text": "Done" }), &at(7), Some("r2")));
+        rows.push(row(9, "agent.message", json!({ "text": "Done again" }), &at(8), Some("r2")));
+
+        let texts = |entries: Vec<ChatEntry>| -> Vec<(String, Option<i64>)> {
+            entries.into_iter().filter(|entry| entry.event_type.as_deref() == Some("agent.message")).map(|entry| (entry.text.unwrap_or_default(), entry.seq)).collect()
+        };
+        let expected = |pairs: &[(&str, i64)]| -> Vec<(String, Option<i64>)> { pairs.iter().map(|(text, seq)| (text.to_string(), Some(*seq))).collect() };
+        assert_eq!(
+            texts(chat_entries_from_events(&WorkstreamProjection, &rows, true)),
+            expected(&[("The shared rule.", 1), ("Next step", 6), ("Done", 8), ("Done again", 9)])
+        );
+        assert_eq!(
+            texts(chat_entries_from_events(&DesignStreamProjection, &rows, true)),
+            expected(&[("The shared rule.", 1), ("Next step", 6), ("Done", 8), ("Done again", 9)])
+        );
+        let context = PlanningProjectionContext { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![], latest_page: true };
+        assert_eq!(texts(chat_entries_from_events(&PlanningProjection { context }, &rows, true)), expected(&[("Next step", 6), ("Done again", 9)]));
+
+        assert!(continues_streamed_message(json!({ "text": "Hello ", "partial": true }).as_object().unwrap(), "Hello world"));
+        assert!(!continues_streamed_message(json!({ "text": "Hello ", "partial": true }).as_object().unwrap(), "Goodbye"));
+        assert!(!continues_streamed_message(json!({ "text": "Hello ", "partial": false }).as_object().unwrap(), "Hello world"));
+        assert!(!continues_streamed_message(json!({ "text": "Hello " }).as_object().unwrap(), "Hello world"));
+        assert!(!continues_streamed_message(json!({ "text": "", "partial": true }).as_object().unwrap(), "Hello"));
     }
 
     fn tool(entry: &ChatEntry) -> &Value {
