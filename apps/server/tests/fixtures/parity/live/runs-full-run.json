@@ -731,6 +731,11 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "release.report",
+                  "name": "Report a release",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "repo.switch",
                   "name": "Switch repository",
                   "reason": "This run has no endpoint for this tool."
@@ -1692,6 +1697,11 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "release.report",
+                  "name": "Report a release",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "repo.switch",
                   "name": "Switch repository",
                   "reason": "This run has no endpoint for this tool."
@@ -2275,6 +2285,11 @@
                 {
                   "id": "desktop",
                   "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "release.report",
+                  "name": "Report a release",
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
@@ -3146,6 +3161,11 @@
                   "reason": "This run has no endpoint for this tool."
                 },
                 {
+                  "id": "release.report",
+                  "name": "Report a release",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
                   "id": "repo.switch",
                   "name": "Switch repository",
                   "reason": "This run has no endpoint for this tool."
@@ -3729,6 +3749,11 @@
                 {
                   "id": "desktop",
                   "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "release.report",
+                  "name": "Report a release",
                   "reason": "This run has no endpoint for this tool."
                 },
                 {

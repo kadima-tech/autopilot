@@ -2232,6 +2232,118 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_release_report",
+              "toolKey": "release.report",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_release_report",
+          "key": "release.report",
+          "name": "Report a release",
+          "parameters": [
+            {
+              "description": "check, step or outcome.",
+              "name": "kind",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The check or runbook step, as the user would recognise it.",
+              "name": "name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+              "name": "state",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+              "name": "detail",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The version released (outcome).",
+              "name": "version",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The runbook step that failed (a failed outcome).",
+              "name": "step",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "project:release",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+              "name": "Report a release",
+              "parameters": [
+                {
+                  "description": "check, step or outcome.",
+                  "name": "kind",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The check or runbook step, as the user would recognise it.",
+                  "name": "name",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+                  "name": "state",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+                  "name": "detail",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The version released (outcome).",
+                  "name": "version",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The runbook step that failed (a failed outcome).",
+                  "name": "step",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "project:release",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask the user for one named credential or configuration value in the conversation. The value is entered in a protected reply, written to the existing credential store and never returned to the agent.",
           "executable": true,
           "grants": [
@@ -4900,6 +5012,118 @@
                 }
               ],
               "permission": "design:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_release_report",
+              "toolKey": "release.report",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_release_report",
+          "key": "release.report",
+          "name": "Report a release",
+          "parameters": [
+            {
+              "description": "check, step or outcome.",
+              "name": "kind",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The check or runbook step, as the user would recognise it.",
+              "name": "name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+              "name": "state",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+              "name": "detail",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The version released (outcome).",
+              "name": "version",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The runbook step that failed (a failed outcome).",
+              "name": "step",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "project:release",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+              "name": "Report a release",
+              "parameters": [
+                {
+                  "description": "check, step or outcome.",
+                  "name": "kind",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The check or runbook step, as the user would recognise it.",
+                  "name": "name",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+                  "name": "state",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+                  "name": "detail",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The version released (outcome).",
+                  "name": "version",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The runbook step that failed (a failed outcome).",
+                  "name": "step",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "project:release",
               "secretRef": null,
               "version": 1.0
             }
@@ -8896,6 +9120,118 @@
                 }
               ],
               "permission": "design:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_release_report",
+              "toolKey": "release.report",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_release_report",
+          "key": "release.report",
+          "name": "Report a release",
+          "parameters": [
+            {
+              "description": "check, step or outcome.",
+              "name": "kind",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The check or runbook step, as the user would recognise it.",
+              "name": "name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+              "name": "state",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+              "name": "detail",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The version released (outcome).",
+              "name": "version",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The runbook step that failed (a failed outcome).",
+              "name": "step",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "project:release",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+              "name": "Report a release",
+              "parameters": [
+                {
+                  "description": "check, step or outcome.",
+                  "name": "kind",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The check or runbook step, as the user would recognise it.",
+                  "name": "name",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+                  "name": "state",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+                  "name": "detail",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The version released (outcome).",
+                  "name": "version",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The runbook step that failed (a failed outcome).",
+                  "name": "step",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "project:release",
               "secretRef": null,
               "version": 1.0
             }
