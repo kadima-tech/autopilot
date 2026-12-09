@@ -180,7 +180,9 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
      * An explicit harness, model and account for the investigation, as
      * delegate takes them from context.harnesses. Omitted means the project's
      * worker default, then normal routing; `model` and `profileId` need
-     * `adapter`. An unavailable choice fails the action with its reason.
+     * `adapter`. An unavailable choice fails the action with its reason, or,
+     * with the project's harness fallback on, runs on another allowed harness
+     * with a "Fell back to" note.
      */
     adapter: z.string().trim().min(1).max(80).optional(),
     model: z.string().trim().min(1).max(160).optional(),

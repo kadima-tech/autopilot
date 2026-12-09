@@ -332,9 +332,12 @@ pub struct StartInvestigationAction {
     /// Filled by the control plane from `computer`.
     #[contract(min = 1, max = 120)]
     pub runtime_id: Option<String>,
-    /// An explicit harness/account/model for the investigation, as delegate
-    /// takes them. Omitted means the project's worker default, then normal
-    /// routing; `model` and `profile_id` need `adapter`.
+    /// An explicit harness, model and account for the investigation, as
+    /// delegate takes them from context.harnesses. Omitted means the project's
+    /// worker default, then normal routing; `model` and `profile_id` need
+    /// `adapter`. An unavailable choice fails the action with its reason, or,
+    /// with the project's harness fallback on, runs on another allowed harness
+    /// with a "Fell back to" note.
     #[contract(trim, min = 1, max = 80)]
     pub adapter: Option<String>,
     #[contract(trim, min = 1, max = 160)]

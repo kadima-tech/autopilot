@@ -161,7 +161,8 @@ optional title/objective/status), and `delegate` (taskId, objective, optional re
 and risk), and `start_investigation` (question, optional scope, title, computer,
 and adapter/model/profileId like `delegate`: omitted, it runs on the project's
 worker default, then normal routing; an unavailable harness or account fails the
-action with its reason, and a model or account without an adapter is refused,
+action with its reason (with the project's harness fallback on, an unavailable
+harness runs on another allowed one and the run records a "Fell back to" note), and a model or account without an adapter is refused,
 as for `delegate`). An
 investigation is a read-only engineer for evidence the PM cannot get itself: it
 runs as a workstream of kind `investigation` with no repository, branch or change
