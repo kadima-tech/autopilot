@@ -820,7 +820,7 @@ impl WorkerHub {
     async fn run_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         let fence = Fence::of(&message);
         let fenced = match kind {
-            LeaseMessageKind::Complete => lease_fence::fence_lease_ending(&self.db, runtime_id, &fence).await,
+            LeaseMessageKind::Complete => lease_fence::fence_lease_ending(&self.db, runtime_id, &fence, &message).await,
             _ => lease_fence::fence_lease(&self.db, runtime_id, &fence).await,
         };
         let lease = match fenced {
@@ -840,7 +840,7 @@ impl WorkerHub {
         let hub = self.clone();
         let runtime_id = runtime_id.to_string();
         tokio::spawn(async move {
-            if let Err(err) = hub.complete_run(&runtime_id, &lease, &message).await {
+            if let Err(err) = hub.complete_run(&runtime_id, &lease, &message, None).await {
                 hub.error(conn, &format!("{err:#}"));
             }
             hub.wake();
@@ -969,13 +969,19 @@ impl WorkerHub {
 
     /// `onComplete` after the fence: the pushed commit is integrated, the run
     /// finished (`run_completion`), then its slot is free and dispatch
-    /// wakes (`released`).
-    async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value) -> anyhow::Result<()> {
+    /// wakes (`released`). `integrated` is the integration's outcome when a
+    /// taken completion is finished again after a restart that already ran it.
+    async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value, integrated: Option<Option<String>>) -> anyhow::Result<()> {
         lease_fence::note_resumed(&self.db, lease).await?;
         let context = &self.runs;
-        let refused = match &lease.git {
-            Some(git) => workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await,
-            None => None,
+        let refused = match (integrated, &lease.git) {
+            (Some(refused), _) => refused,
+            (None, Some(git)) => {
+                let refused = workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await;
+                lease_fence::note_integrated(&self.db, &lease.lease_id, refused.as_deref()).await?;
+                refused
+            }
+            (None, None) => None,
         };
         let reach = Reach { db: &self.db, data_dir: &context.data_dir, host: &context.plugin_host, hub: Some(self) };
         let finished = run_completion::complete_run(self, &reach, lease, run_completion::Finished::of(message, refused)).await;
@@ -985,12 +991,27 @@ impl WorkerHub {
         finished
     }
 
-    /// Rebuild the workstream leases after a restart; before any worker is admitted.
-    pub async fn recover_leases(&self) {
-        match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
-            Ok(0) => {}
-            Ok(marked) => println!("[server] marked {marked} in-flight run(s) for recovery after a restart"),
-            Err(err) => eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
+    /// Rebuild the workstream leases after a restart; before any worker is
+    /// admitted. A run whose completion was taken before the restart is
+    /// finished from it, in a task of its own as `run_message` does.
+    pub async fn recover_leases(self: &Arc<Self>) {
+        let recovered = match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
+            Ok(recovered) => recovered,
+            Err(err) => return eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
+        };
+        if recovered.marked > 0 {
+            println!("[server] marked {} in-flight run(s) for recovery after a restart", recovered.marked);
+        }
+        for taken in recovered.taken {
+            println!("[server] finishing run {} from the completion taken before the restart", taken.lease.run_id);
+            let hub = self.clone();
+            tokio::spawn(async move {
+                let lease = &taken.lease;
+                if let Err(err) = hub.complete_run(&lease.runtime_id, lease, &taken.message, taken.integrated).await {
+                    eprintln!("[server] could not finish run {}: {err:#}", lease.run_id);
+                }
+                hub.wake();
+            });
         }
     }
 
