@@ -247,10 +247,13 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   `workspaces.release` for the 2000 most recently finished workstreams.
 - **Leases.** Every workstream lease message is fenced and renewed before
   anything else reads it (`domain/lease_fence.rs`, over "The lease table"
-  below; a stale one gets `stale lease epoch for run …`), heartbeats renew
+  below; a stale one gets `stale lease epoch for run …`, with the refused
+  message's `runId`, `leaseId` and `epoch`, so the worker abandons that
+  lease's turn and not a newer lease of the same run), heartbeats renew
   and resume interrupted runs, leases whose time ran out expire (the run is
   interrupted, then requeued or parked), a reconnecting worker's leases are
-  adopted, and at boot they are rebuilt (`recover`, before any worker is
+  adopted (only those its hello lists in `activeLeases`, or by run id in
+  `activeRuns` from a worker that sends no lease ids), and at boot they are rebuilt (`recover`, before any worker is
   admitted). Chat, design, node and supervisor turns are fenced on their own
   rows the same way.
 - **Dispatch** ("Dispatch", below) decides which connection has a free slot,

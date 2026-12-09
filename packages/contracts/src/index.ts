@@ -4333,8 +4333,14 @@ export type WorkerHello = {
    * Run ids this process is actually executing. A worker that finished a run
    * while the control plane was down reports none, so its stale lease is
    * resumed at once instead of waiting for the TTL.
+   * Kept for a control plane that does not read `activeLeases`.
    */
   activeRuns?: string[];
+  /**
+   * Lease ids this process is actually executing. Exact where `activeRuns` is
+   * not: an old turn of a run can run beside a newer lease of the same run.
+   */
+  activeLeases?: string[];
   capabilities: {
     adapters: string[];
     models: string[];
@@ -4876,7 +4882,14 @@ export type ControlToWorker =
       planType?: string | null;
       error?: string;
     }
-  | { type: "error"; message: string };
+  | {
+      type: "error";
+      message: string;
+      /** A stale-lease refusal names the lease it refused, so the worker abandons only that turn. */
+      runId?: string;
+      leaseId?: string;
+      epoch?: number;
+    };
 
 /** The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`). */
 export interface AppVersion {

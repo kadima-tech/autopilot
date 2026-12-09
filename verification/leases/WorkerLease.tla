@@ -7,7 +7,7 @@
 (*   apps/worker/src/lease.rs    run_lease_with: heartbeat ticker, push,   *)
 (*                               `complete`, the shutdown that sends none  *)
 (*   apps/worker/src/control.rs  handle_lease, hello (incarnation,         *)
-(*                               activeRuns), the stale-epoch `error`      *)
+(*                               activeLeases), the stale-epoch `error`    *)
 (*   apps/server/src/domain/lease_fence.rs   fence_lease,                  *)
 (*                               fence_lease_ending, expire, recover,      *)
 (*                               adopt, interrupt_lease                    *)
@@ -30,7 +30,7 @@ CONSTANTS
     MaxServerRestarts,  \* bound on control-plane restarts
     MaxDisconnects,     \* bound on dropped sockets, per worker
     Mutation,           \* "none" or a past bug put back (see README.md)
-    FixKeyByLease,      \* TRUE: the worker keys its turns by lease, not run (proposed fix)
+    FixKeyByLease,      \* TRUE: the worker keys its turns by lease (today's code, #931); FALSE: by run, as before
     FixRecoverFinished  \* TRUE: recover finishes a run whose completion was taken (proposed fix)
 
 Mutations == {"none",
@@ -265,7 +265,8 @@ Disconnect(w) ==
 
 (* hello, then lease_fence::adopt for this runtime's active leases.        *)
 (* adopt: a lease of another incarnation, of a run the worker no longer    *)
-(* lists in activeRuns (by run id), or one that lapsed while away is      *)
+(* lists in activeLeases (FixKeyByLease; activeRuns, by run id, before),  *)
+(* or one that lapsed while away is                                        *)
 (* interrupted; the rest are renewed. M2_adopt_any: every unexpired lease  *)
 (* is renewed                                                              *)
 (* (64c55b9f, before 6d7de538).                                            *)
@@ -274,7 +275,7 @@ Connect(w) ==
     /\ ~stopping[w]
     /\ conn' = [conn EXCEPT ![w] = "up"]
     /\ LET mine == IF run = "leased" THEN {e \in ActiveLeases : lease[e].rt = w} ELSE {}
-           \* activeRuns lists run ids; FixKeyByLease: it lists leases.
+           \* FixKeyByLease: activeLeases lists leases; before, activeRuns listed run ids.
            listed(e) == IF FixKeyByLease THEN e \in active[w] ELSE active[w] /= {}
            bad(e) == IF Mutation = "M2_adopt_any"
                      THEN lease[e].lapsed
@@ -296,8 +297,9 @@ Connect(w) ==
 -----------------------------------------------------------------------------
 (* A worker *)
 
-(* control.rs `lease` -> handle_lease: shared.active.insert(run_id, …),    *)
-(* which replaces any turn already filed under the same run.               *)
+(* control.rs `lease` -> handle_lease: shared.active.insert(lease_id, …).  *)
+(* Before FixKeyByLease it was keyed by run id, so it replaced any turn    *)
+(* already filed under the same run.                                       *)
 WorkerTakesLease(w) ==
     /\ conn[w] = "up"
     /\ toWorker[w] /= <<>>
@@ -309,9 +311,10 @@ WorkerTakesLease(w) ==
     /\ toWorker' = [toWorker EXCEPT ![w] = Tail(@)]
     /\ UNCHANGED <<server, inc, conn, stopping, cancelled, toServer, bounds, ghosts>>
 
-(* control.rs `error` "stale lease epoch for run R": the turn filed under  *)
-(* R in shared.active is cancelled. The message names the run, not the     *)
-(* epoch. FixKeyByLease: only the turn of that lease is cancelled.        *)
+(* control.rs `error` "stale lease epoch for run R": FixKeyByLease (the    *)
+(* hub echoes the refused leaseId): only the turn of that lease is         *)
+(* cancelled. Before, the message named only the run, and the turn filed  *)
+(* under R in shared.active was cancelled.                                 *)
 WorkerHearsStale(w) ==
     /\ conn[w] = "up"
     /\ toWorker[w] /= <<>>
@@ -333,7 +336,7 @@ Heartbeat(w, e) ==
 
 (* lease.rs run_lease_with, from the harness's end to `complete`: what the *)
 (* turn left is pushed (an interrupted turn too), then `complete` is sent; *)
-(* handle_lease then removes the run's entry from shared.active.           *)
+(* handle_lease then removes the lease's entry from shared.active.         *)
 TurnEnds(w, e, res) ==
     /\ e \in tasks[w]
     /\ ~stopping[w]
