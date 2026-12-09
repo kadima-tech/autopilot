@@ -5,14 +5,15 @@
 //! in the project's PM conversation (`configuration.rs`), and this module only
 //! reports whether each one is stored. What a workstream run is leased
 //! (`leaseProjectMcp`) and the workers' reports (`mcpReportsFrom`,
-//! `recordProjectMcpReport`) are here for the Rust grant; renewing an OAuth
-//! token close to expiry, the PM's `save_mcp` proposal and the OAuth sign-in
-//! stay in TypeScript with their callers, which still use the TypeScript copy.
+//! `recordProjectMcpReport`) are here too; a lease renews an OAuth token
+//! close to expiry first (`mcp_oauth::mcp_access_token`), so a signed-in
+//! server is not left out once its first access token expires.
 
 use std::collections::HashSet;
 
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope};
 use autopilot_contracts::harnesses::harness_definitions;
+use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::project_mcps::{
     project_mcp_credential_key, project_mcp_oauth_key, project_mcp_problem, ProjectMcpStatus, project_mcp_status, ProjectMcpAgentView, ProjectMcpAuth, ProjectMcpCredential,
     ProjectMcpCredentialView, ProjectMcpFields, ProjectMcpOAuthView, ProjectMcpTransport, ProjectMcpView, ProjectMcpsView,
@@ -24,9 +25,9 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 
 use crate::db::{iso, iso_opt};
-use crate::domain::configuration::{create_configuration_request, delete_project_value, stored_value, NewConfigurationRequest, CONFIG_PROVIDER};
+use crate::domain::configuration::{create_configuration_request, delete_project_value, load_project_value, stored_value, NewConfigurationRequest, CONFIG_PROVIDER};
 use crate::domain::ids::new_id;
-use crate::domain::mcp_oauth::forget_mcp_oauth;
+use crate::domain::mcp_oauth::{forget_mcp_oauth, mcp_access_token};
 
 const PM_LABEL: &str = "Project manager";
 
@@ -392,39 +393,6 @@ pub async fn request_project_mcp_credential(
 }
 
 const REPORT_MAX: usize = 300;
-const RENEW_MARGIN_MS: f64 = 5.0 * 60.0 * 1000.0;
-
-/// `loadConfigurationValue` at project scope.
-async fn project_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
-    let config: Option<Value> = sqlx::query_scalar(
-        "select config from project_integrations
-          where project_id = $1 and provider = $2 and name = $3 and enabled = true
-          order by created_at asc limit 1",
-    )
-    .bind(project_id)
-    .bind(CONFIG_PROVIDER)
-    .bind(key)
-    .fetch_optional(&mut *tx)
-    .await?;
-    Ok(config.and_then(|config| stored_value(&crate::db::stored_json(&config)).map(str::to_string)))
-}
-
-/// `mcpAccessToken` without its renewal: the stored token while it has not
-/// expired. One close to expiry is renewed by the TypeScript API's timer
-/// (`renewMcpOAuthTokens`), not here.
-async fn mcp_access_token(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Option<String>> {
-    let Some(value) = project_value(tx, project_id, &project_mcp_oauth_key(mcp_id)).await? else { return Ok(None) };
-    let Ok(record) = serde_json::from_str::<Value>(&value) else { return Ok(None) };
-    if !autopilot_contracts::js::truthy(record.get("client")) {
-        return Ok(None);
-    }
-    let Some(token) = record.get("accessToken").and_then(Value::as_str) else { return Ok(None) };
-    let now = Utc::now().timestamp_millis() as f64;
-    Ok(match record.get("expiresAt").and_then(Value::as_f64) {
-        Some(expires) if expires - now <= RENEW_MARGIN_MS && expires <= now => None,
-        _ => Some(token.to_string()),
-    })
-}
 
 /// `leaseProjectMcp`: the servers one run may start, credentials sealed to
 /// the runtime that claimed it. `None` when the project manages no servers,
@@ -452,14 +420,18 @@ pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agen
         }
         let mut env = Vec::new();
         if oauth {
-            let Some(token) = mcp_access_token(&mut tx, project_id, &mcp.id).await? else { continue };
+            let answer = mcp_access_token(&mut tx, project_id, &mcp.id).await?;
+            if answer.changed() {
+                crate::stream::publish_hint(&mut tx, StreamHintKind::Projects).await?;
+            }
+            let Some(token) = answer.token() else { continue };
             let secret = format!("AUTOPILOT_MCP_{}_OAUTH_TOKEN", index + 1);
             secrets.insert(secret.clone(), Value::String(token));
             env.push(json!({ "name": secret, "secret": secret }));
         }
         let mut complete = true;
         for credential in &mcp.credentials {
-            let Some(value) = project_value(&mut tx, project_id, &project_mcp_credential_key(&mcp.id, &credential.env_var)).await? else {
+            let Some(value) = load_project_value(&mut tx, project_id, &project_mcp_credential_key(&mcp.id, &credential.env_var)).await? else {
                 complete = false;
                 break;
             };
