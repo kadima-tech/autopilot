@@ -220,4 +220,10 @@ mod tests {
         let key = create_vault_key().unwrap();
         assert_eq!(encrypt_project_vault_file(&key, &[], FILE).unwrap_err(), "a vault file cannot be empty");
     }
+
+    #[test]
+    fn a_path_that_is_too_long_or_missing_says_so() {
+        assert_eq!(project_vault_path_error(&"a".repeat(1025)), Some("That path is too long"));
+        assert_eq!(project_vault_path_error(""), Some("A vault file needs a path"));
+    }
 }
