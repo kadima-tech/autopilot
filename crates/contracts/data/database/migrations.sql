@@ -1714,3 +1714,28 @@ alter table environment_releases add column if not exists failed_step text
 -- control-plane restart before the run is finished then finishes it from
 -- this instead of queuing the run to run again (`lease_fence::recover`).
 alter table leases add column if not exists completion jsonb
+
+-- migration
+-- A harness account's name is unique within its profile, not across the
+-- runner: two profiles may each have a "Work" Claude account.
+alter table harness_profiles drop constraint if exists harness_profiles_harness_id_name_key;
+create unique index if not exists harness_profiles_owner_name_idx on harness_profiles (owner_profile_id, harness_id, name)
+
+-- migration
+-- Settings that belong to a profile, not the install: the harness and model
+-- defaults, the harness fallback order and account-scope configuration
+-- values (`app_settings::PROFILE_KEYS`). The install's own preferences stay
+-- in app_settings.
+create table if not exists profile_settings (
+  owner_profile_id text not null references profiles(id) on delete cascade,
+  key              text not null,
+  value            jsonb not null,
+  updated_at       timestamptz not null default now(),
+  primary key (owner_profile_id, key)
+);
+-- What the install had becomes the default profile's.
+insert into profile_settings (owner_profile_id, key, value, updated_at)
+select 'profile_default', key, value, updated_at from app_settings
+ where key in ('harnessDefaults', 'harnessFallbackOrder') or key like 'config:%'
+on conflict (owner_profile_id, key) do nothing;
+delete from app_settings where key in ('harnessDefaults', 'harnessFallbackOrder') or key like 'config:%'

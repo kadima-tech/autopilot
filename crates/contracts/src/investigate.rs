@@ -235,9 +235,6 @@ struct Patterns {
     rule: Regex,
     url_host: Regex,
     subcommand: Regex,
-    secrets: Vec<Regex>,
-    assignment: Regex,
-    bearer: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -246,24 +243,6 @@ fn patterns() -> &'static Patterns {
         rule: Regex::new(r"(?s)^(Run|Read|Fetch)(?:\((.*)\))?$").unwrap(),
         url_host: Regex::new(r"(?i)^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?(\[[^\]]+\]|[^:/?#]+)").unwrap(),
         subcommand: Regex::new(r"^[A-Za-z][\w:.-]*$").unwrap(),
-        secrets: [
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-            r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            r"\bglpat-[A-Za-z0-9_-]{20,}\b",
-            r"\bsk-[A-Za-z0-9_-]{20,}\b",
-            r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b",
-            r"\bAKIA[0-9A-Z]{16}\b",
-            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
-        ]
-        .iter()
-        .map(|source| Regex::new(source).unwrap())
-        .collect(),
-        assignment: Regex::new(
-            r#"(?i)\b((?:[A-Za-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*)["']?\s*[=:]\s*["']?)([^\s"',;]{4,})"#,
-        )
-        .unwrap(),
-        bearer: Regex::new(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}").unwrap(),
     })
 }
 
@@ -1029,24 +1008,8 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
 /* ------------------------------------------------------------------ */
 
 pub const INVESTIGATION_OUTPUT_LIMIT: usize = 16_000;
-pub const REDACTED: &str = "[redacted]";
-
-/// Redact secrets from command output.
-pub fn redact_secrets(text: &str, known: &[String]) -> String {
-    let p = patterns();
-    let mut out = text.to_owned();
-    let mut known: Vec<&String> = known.iter().filter(|value| value.encode_utf16().count() >= 6).collect();
-    known.sort_by_key(|value| std::cmp::Reverse(value.encode_utf16().count()));
-    for value in known {
-        out = out.replace(value.as_str(), REDACTED);
-    }
-    for pattern in &p.secrets {
-        out = pattern.replace_all(&out, REDACTED).into_owned();
-    }
-    out = p.bearer.replace_all(&out, |caps: &regex::Captures| format!("{} {REDACTED}", &caps[1])).into_owned();
-    out = p.assignment.replace_all(&out, |caps: &regex::Captures| format!("{}{REDACTED}", &caps[1])).into_owned();
-    out
-}
+/// Command output is redacted by the shared [`crate::redaction`] rules.
+pub use crate::redaction::{redact_secrets, REDACTED};
 
 /// The tail of `text` within `limit` UTF-16 units, marked when cut.
 pub fn cap_investigation_output(text: &str, limit: usize) -> String {
