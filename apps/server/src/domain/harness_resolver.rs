@@ -643,7 +643,13 @@ mod tests {
             harness_accounts: IndexMap::new(),
             harness_models: IndexMap::new(),
             auto_route_models: true,
+            harness_fallback: true,
         }
+    }
+
+    fn no_fallback(mut policy: ProjectHarnessPolicy) -> ProjectHarnessPolicy {
+        policy.harness_fallback = false;
+        policy
     }
 
     fn fleet() -> HarnessAvailability {
@@ -675,9 +681,148 @@ mod tests {
             resolve_workstream_harness(&policy(Some(vec!["claude"]), None), None, None, &none, &order).err().unwrap(),
             "None of this project's assigned harnesses (claude) is available on an online runtime"
         );
-        assert_eq!(resolve_workstream_harness(&policy(None, None), Some("opencode"), None, &fleet, &order).err().unwrap(), account_required("opencode"));
-        let scripted = resolve_workstream_harness(&policy(None, None), Some("scripted"), None, &fleet, &order).ok().unwrap();
-        assert_eq!((scripted.model.as_str(), scripted.model_source), ("scripted/deterministic", ModelSource::Default));
+        assert_eq!(
+            resolve_workstream_harness(
+                &no_fallback(policy(None, None)),
+                Some("opencode"),
+                None,
+                &fleet,
+                &order
+            )
+            .err()
+            .unwrap(),
+            account_required("opencode")
+        );
+        let scripted =
+            resolve_workstream_harness(&policy(None, None), Some("scripted"), None, &fleet, &order)
+                .ok()
+                .unwrap();
+        assert_eq!(
+            (scripted.model.as_str(), scripted.model_source),
+            ("scripted/deterministic", ModelSource::Default)
+        );
+    }
+
+    #[test]
+    fn an_unavailable_worker_harness_falls_back_with_the_reason_when_the_project_allows_it() {
+        let fleet = fleet();
+        let order = vec!["codex".to_string(), "claude".to_string()];
+        // Not assigned to the project.
+        let unassigned = resolve_workstream_harness(
+            &policy(Some(vec!["claude", "codex"]), Some("claude")),
+            Some("dsh"),
+            None,
+            &fleet,
+            &order,
+        )
+        .unwrap();
+        assert_eq!(unassigned.adapter, "claude");
+        let note = unassigned.fell_back.as_deref().unwrap();
+        assert!(note.starts_with("Fell back to \"claude\": "), "{note}");
+        assert!(note.contains("dsh"), "{note}");
+        assert!(unassigned.reason.contains(note));
+        // No account on the chosen harness; the requested model is not carried over.
+        let accountless = resolve_workstream_harness(
+            &policy(None, None),
+            Some("opencode"),
+            Some("opencode/x"),
+            &fleet,
+            &order,
+        )
+        .unwrap();
+        assert_eq!(accountless.adapter, "codex");
+        assert_eq!(accountless.model, "codex/default");
+        assert!(accountless.fell_back.is_some());
+    }
+
+    #[test]
+    fn with_fallback_off_or_nothing_to_fall_back_to_the_run_is_refused() {
+        let fleet = fleet();
+        let order = vec!["codex".to_string()];
+        let off = resolve_workstream_harness(
+            &no_fallback(policy(Some(vec!["claude"]), None)),
+            Some("dsh"),
+            None,
+            &fleet,
+            &order,
+        )
+        .err()
+        .unwrap();
+        assert!(off.contains("dsh"), "{off}");
+        assert!(!off.contains("fall back"), "{off}");
+        let none = harness_availability(&[], &HarnessAccounts::new());
+        let alone = resolve_workstream_harness(
+            &policy(Some(vec!["claude"]), None),
+            Some("claude"),
+            None,
+            &none,
+            &order,
+        )
+        .err()
+        .unwrap();
+        assert!(
+            alone.contains("No other allowed harness is available to fall back to"),
+            "{alone}"
+        );
+    }
+
+    #[test]
+    fn an_available_explicit_choice_is_respected_and_not_marked_as_a_fallback() {
+        let fleet = fleet();
+        let order = vec!["codex".to_string()];
+        let explicit = resolve_workstream_harness(
+            &policy(None, Some("codex")),
+            Some("claude"),
+            None,
+            &fleet,
+            &order,
+        )
+        .unwrap();
+        assert_eq!(explicit.adapter, "claude");
+        assert!(explicit.fell_back.is_none());
+    }
+
+    #[test]
+    fn a_planning_turn_on_an_unavailable_pm_harness_falls_back_or_is_refused() {
+        let fleet = fleet();
+        let order = vec!["claude".to_string()];
+        let pinned = PlanningHarnessRequest {
+            adapter: None,
+            model: None,
+            surface_adapter: Some("dsh"),
+            surface_model: Some("dsh/x"),
+        };
+        let resolved =
+            resolve_planning_harness(&policy(None, None), &pinned, &fleet, &order).unwrap();
+        assert_eq!(resolved.adapter, "claude");
+        assert_ne!(resolved.model, "dsh/x");
+        let note = resolved.fell_back.unwrap();
+        assert!(note.contains("configured PM harness (dsh)"), "{note}");
+        let refused =
+            resolve_planning_harness(&no_fallback(policy(None, None)), &pinned, &fleet, &order)
+                .unwrap_err();
+        assert_eq!(
+            refused,
+            "The configured PM harness (dsh) is not available on an online runtime."
+        );
+        let none = harness_availability(&[], &HarnessAccounts::new());
+        assert!(
+            resolve_planning_harness(&policy(None, None), &pinned, &none, &order)
+                .unwrap_err()
+                .contains("No other allowed harness")
+        );
+        let chosen = PlanningHarnessRequest {
+            adapter: Some("codex"),
+            model: None,
+            surface_adapter: Some("dsh"),
+            surface_model: None,
+        };
+        let explicit =
+            resolve_planning_harness(&policy(None, None), &chosen, &fleet, &order).unwrap();
+        assert_eq!(
+            (explicit.adapter.as_str(), explicit.fell_back.is_none()),
+            ("codex", true)
+        );
     }
 
     #[test]

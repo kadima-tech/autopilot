@@ -1980,7 +1980,8 @@
     "harnessModels",
     "autoRouteModels",
     "billingMode",
-    "autoApproveTools"
+    "autoApproveTools",
+    "harnessFallback"
   ],
   "HEAD_OF_PRODUCT_TOOLS": [
     "status",

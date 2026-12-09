@@ -24,6 +24,8 @@ pub struct HarnessDraft {
     pub accounts: BTreeMap<String, String>,
     pub models: BTreeMap<String, String>,
     pub auto_route_models: bool,
+    /// Run on another allowed harness when the chosen one is unavailable.
+    pub harness_fallback: bool,
     pub auto_approve_tools: bool,
     /// `""` is the explicit API-credits default; the other value is
     /// `subscription`. The saved label is shown beside the select.
@@ -38,6 +40,7 @@ impl Default for HarnessDraft {
             accounts: BTreeMap::new(),
             models: BTreeMap::new(),
             auto_route_models: true,
+            harness_fallback: true,
             auto_approve_tools: false,
             billing_mode: String::new(),
         }
@@ -105,6 +108,7 @@ impl HarnessDraft {
             accounts: policy.accounts.clone(),
             models: policy.models.clone(),
             auto_route_models: policy.auto_route_models,
+            harness_fallback: policy.harness_fallback,
             auto_approve_tools: policy.auto_approve_tools,
             billing_mode: policy.billing_mode.clone().unwrap_or_default(),
         }
@@ -200,6 +204,7 @@ impl HarnessDraft {
         initial != sorted(&self.allowed)
             || self.default_harness != policy.default_harness.clone().unwrap_or_default()
             || self.auto_route_models != policy.auto_route_models
+            || self.harness_fallback != policy.harness_fallback
             || self.auto_approve_tools != policy.auto_approve_tools
             || visible_entries(&self.accounts, &initial)
                 != visible_entries(&policy.accounts, &initial)
@@ -303,6 +308,7 @@ pub fn save(
     next.insert("harnessAccounts".into(), json!(accounts));
     next.insert("harnessModels".into(), json!(models));
     next.insert("autoRouteModels".into(), json!(draft.auto_route_models));
+    next.insert("harnessFallback".into(), json!(draft.harness_fallback));
     next.insert(
         AUTO_APPROVE_TOOLS_KEY.into(),
         json!(draft.auto_approve_tools),
@@ -321,6 +327,7 @@ pub fn save(
         accounts,
         models,
         auto_route_models: draft.auto_route_models,
+        harness_fallback: draft.harness_fallback,
         auto_approve_tools: draft.auto_approve_tools,
         billing_mode: draft.billing_mode.clone(),
     };
@@ -328,12 +335,13 @@ pub fn save(
 }
 
 /// The harness settings a project can override, as stored keys.
-pub const OVERRIDABLE_KEYS: [&str; 7] = [
+pub const OVERRIDABLE_KEYS: [&str; 8] = [
     "allowedHarnesses",
     "defaultHarness",
     "harnessAccounts",
     "harnessModels",
     "autoRouteModels",
+    "harnessFallback",
     "billingMode",
     AUTO_APPROVE_TOOLS_KEY,
 ];
@@ -346,6 +354,7 @@ pub fn setting_label(key: &str) -> &'static str {
         "harnessAccounts" => "Accounts",
         "harnessModels" => "Models",
         "autoRouteModels" => "Model routing",
+        "harnessFallback" => "Harness fallback",
         "billingMode" => "How runs pay",
         _ => "Tool auto-approval",
     }
@@ -361,6 +370,7 @@ fn draft_value(draft: &HarnessDraft, key: &str) -> Value {
         "harnessAccounts" => json!(draft.accounts),
         "harnessModels" => json!(draft.models),
         "autoRouteModels" => json!(draft.auto_route_models),
+        "harnessFallback" => json!(draft.harness_fallback),
         "billingMode" => json!(if draft.billing_mode == "subscription" {
             "subscription"
         } else {
@@ -409,6 +419,7 @@ pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy,
         "harnessAccounts" => draft.accounts = base.accounts,
         "harnessModels" => draft.models = base.models,
         "autoRouteModels" => draft.auto_route_models = base.auto_route_models,
+        "harnessFallback" => draft.harness_fallback = base.harness_fallback,
         "billingMode" => draft.billing_mode = base.billing_mode,
         _ => draft.auto_approve_tools = base.auto_approve_tools,
     }
@@ -786,6 +797,7 @@ mod tests {
             accounts: [("claude".to_owned(), "work".to_owned())].into(),
             models: BTreeMap::new(),
             auto_route_models: true,
+            harness_fallback: true,
             auto_approve_tools: false,
             billing_mode: String::new(),
         };
@@ -795,5 +807,16 @@ mod tests {
         draft.clear();
         assert!(draft.allowed.is_empty() && draft.accounts.is_empty());
         assert_eq!(draft.configured_default(), None);
+    }
+
+    #[test]
+    fn the_fallback_switch_is_on_by_default_and_saved_with_the_policy() {
+        let mut draft = HarnessDraft::default();
+        assert!(draft.harness_fallback);
+        draft.harness_fallback = false;
+        let (next, saved) = save(&Map::new(), &draft, &[]);
+        assert_eq!(next["harnessFallback"], json!(false));
+        assert!(!saved.harness_fallback);
+        assert!(!HarnessPolicy::read(&next).harness_fallback);
     }
 }

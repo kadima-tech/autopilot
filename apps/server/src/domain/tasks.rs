@@ -59,6 +59,8 @@ pub struct RoutingDecision {
     pub routed_by: &'static str,
     pub fallback: bool,
     pub fallback_reason: Option<String>,
+    /// Why the chosen harness was skipped, when the project's harness fallback ran the work elsewhere.
+    pub harness_fallback: Option<String>,
     pub confidence: Option<f64>,
 }
 
@@ -71,14 +73,27 @@ impl RoutingDecision {
             model_reason,
             mode,
             routed_by,
-            fallback: false,
-            fallback_reason: None,
+            // A harness fallback is recorded here too, so the run and the user see why the chosen one was skipped.
+            fallback: resolved.fell_back.is_some(),
+            fallback_reason: resolved.fell_back.clone(),
+            harness_fallback: resolved.fell_back.clone(),
             confidence: None,
         }
     }
 
     fn fell_back(resolved: &HarnessResolution, reason: String) -> RoutingDecision {
-        RoutingDecision { fallback: true, fallback_reason: Some(reason.clone()), ..RoutingDecision::via(resolved, reason, "fallback", "fallback") }
+        let reason_shown = resolved
+            .fell_back
+            .iter()
+            .cloned()
+            .chain([reason.clone()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        RoutingDecision {
+            fallback: true,
+            fallback_reason: Some(reason_shown),
+            ..RoutingDecision::via(resolved, reason, "fallback", "fallback")
+        }
     }
 }
 
@@ -449,13 +464,23 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
             record.insert("policyVersion".into(), Value::Null);
             record.insert("nodePath".into(), json!([]));
             record.insert("overridden".into(), json!(explicit_choice));
-            let why = if explicit_choice { choice_reason.to_string() } else { routing.reason.clone() };
-            let reasons: Vec<String> = gate.iter().cloned().chain([why, routing.model_reason.clone()]).filter(|reason| !reason.is_empty()).collect();
+            let why = match (&routing.harness_fallback, explicit_choice) {
+                (Some(note), true) => format!("{choice_reason}; {note}"),
+                (None, true) => choice_reason.to_string(),
+                _ => routing.reason.clone(),
+            };
+            let reasons: Vec<String> = gate
+                .iter()
+                .cloned()
+                .chain([why, routing.model_reason.clone()])
+                .filter(|reason| !reason.is_empty())
+                .collect();
             record.insert("reasons".into(), json!(reasons));
         }
     }
 
-    let explicit_profile = if requested_is_project_default {
+    // An account belongs to the harness it was chosen with; a fallback runs on the project's account for its own.
+    let explicit_profile = if requested_is_project_default || routing.harness_fallback.is_some() {
         None
     } else {
         requested_profile
@@ -482,8 +507,8 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
             route.reasons.last().cloned().unwrap_or_else(|| "the project routing policy selected this model".into()),
             "policy",
             "project",
-            false,
-            None,
+            routing.fallback,
+            routing.fallback_reason.clone(),
             None,
         ),
         None => (routing.model_reason.clone(), routing.mode, routing.routed_by, routing.fallback, routing.fallback_reason.clone(), routing.confidence),
@@ -693,6 +718,7 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
                     routed_by: if scripted { "default" } else { "project" },
                     fallback: false,
                     fallback_reason: None,
+                    harness_fallback: None,
                     confidence: None,
                 })
             } else {

@@ -31,6 +31,19 @@ fn optional(input: &Value, name: &str) -> Option<String> {
 /// chosen for its node; the answer is the turn's id.
 pub async fn enqueue_on_harness(db: &PgPool, mut turn: Value, harness: crate::domain::task_worker::NodeTurnHarness) -> Result<String, String> {
     turn["adapter"] = Value::String(harness.adapter);
+    // Never silent: a fallback is stated on the turn itself, which its run and the user read.
+    if let Some(note) = harness.fell_back {
+        let objective = turn["objective"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_end()
+            .to_string();
+        turn["objective"] = Value::String(
+            format!("{objective}\n\nHarness: {note}")
+                .trim_start()
+                .to_string(),
+        );
+    }
     if let Some(model) = harness.model {
         turn["model"] = Value::String(model);
     }
