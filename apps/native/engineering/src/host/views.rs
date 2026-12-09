@@ -201,11 +201,27 @@ impl AppWindow {
             }
             return;
         }
-        let start = self
-            .config(cx)
-            .resolved
-            .start_view(wanted)
-            .map(|view| view.id.clone());
+        // All Projects is the portfolio alone: it opens there unless `wanted`
+        // names a view outside every project (a project's sub-view, such as
+        // the old All Work, needs a project).
+        let config = self.config(cx);
+        let wanted = wanted.filter(|id| {
+            autopilot_shared::navigation::find(&self.nav_views(cx), id).is_some()
+                || autopilot_shared::navigation::find(
+                    &autopilot_shared::navigation::project_views(
+                        autopilot_shared::projects::workflow::default_project_workflow(),
+                        config,
+                    ),
+                    id,
+                )
+                .is_none()
+        });
+        let Some(wanted) = wanted else {
+            self.active.clear();
+            self.show_scope_start(window, cx);
+            return;
+        };
+        let start = config.resolved.start_view(Some(wanted)).map(|view| view.id.clone());
         if let Some(id) = start {
             self.active.clear();
             self.show_view(&id, window, cx);

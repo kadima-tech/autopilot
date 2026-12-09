@@ -263,11 +263,11 @@ async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> 
     if link.is_none() {
         return Ok(Err("This ticket is not linked to the note, so the proposal cannot update it.".into()));
     }
-    let task: Option<String> =
-        sqlx::query_scalar("select id from project_tasks where id = $1 and project_id = $2").bind(task_id).bind(project_id).fetch_optional(&mut *tx).await?;
-    if task.is_none() {
+    let needs_design: Option<Option<bool>> =
+        sqlx::query_scalar("select needs_design from project_tasks where id = $1 and project_id = $2").bind(task_id).bind(project_id).fetch_optional(&mut *tx).await?;
+    let Some(needs_design) = needs_design else {
         return Ok(Err("Unknown ticket".into()));
-    }
+    };
     sqlx::query("update project_tasks set title = $3, objective = $4, updated_at = now() where id = $1 and project_id = $2")
         .bind(task_id)
         .bind(project_id)
@@ -277,6 +277,11 @@ async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> 
         .await?;
     if payload.design_decision == DesignDecision::Required {
         if let Err(error) = design_in(reach, &mut tx, project_id, task_id, &title).await? {
+            return Ok(Err(error));
+        }
+    } else if needs_design == Some(true) {
+        // "Not required" clears Needs design and its gate, as `projectTask.update` does.
+        if let Err(error) = clear_design_ticket(&mut tx, task_id).await? {
             return Ok(Err(error));
         }
     }

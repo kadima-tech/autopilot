@@ -11,7 +11,6 @@ pub mod domain;
 pub mod env;
 pub mod http;
 pub mod lock;
-pub mod node;
 pub mod pglite_runtime;
 pub mod plugin_host;
 pub mod plugins;

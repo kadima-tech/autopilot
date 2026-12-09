@@ -334,9 +334,8 @@ impl RenderOnce for StatusBar {
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(12.))
-            .border_t_1()
-            .border_color(color(base.line))
+            // Part of the chrome around the content card, like the rail.
+            .px(px(16.))
             .bg(color(base.panel))
             .text_size(text::small())
             .text_color(color(base.faint))

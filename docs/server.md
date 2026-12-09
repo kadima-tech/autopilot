@@ -13,36 +13,32 @@ native app, worker, MCP clients
 autopilot-server ── routes, commands, ────────────► sqlx pool ─┐
         │           worker hub, stream                          │  one database
         │                                                       │  DATABASE_URL, or
-        └─ plugin_host ─┬─► built-in host (one Node process) ───┤  embedded PGlite
-                        └─► one Node process per installed plugin
+        └─ plugin_host ─┬─► built-in plugins, native Rust ──────┤  embedded PGlite
+                        └─► one autopilot-plugin-runner per installed plugin
 ```
 
 - **Auth** is `src/auth.rs`: the operator token, the worker token, the
   public paths and CORS, checked before any handler.
-- **An unknown route** (`proxy::unrouted`) is a CORS preflight, else a
-  built-in plugin's route ("Routes" under "The plugin host"), else the
+- **An unknown route** (`proxy::unrouted`) is a CORS preflight, else the
   operator refusal, else Fastify's 404 as the TypeScript API sent it:
   `{ message: "Route <METHOD>:<url> not found", error: "Not Found",
   statusCode: 404 }`.
-- **Every response** carries `x-autopilot-served-by: rust`, or `plugins` for
-  a built-in plugin's route, so a failing request on a deployed control plane
-  says what answered it. The server logs as `[server]`, each plugin as
+- **Every response** carries `x-autopilot-served-by: rust`, so a failing
+  request on a deployed control plane says what answered it. The server logs as `[server]`, each plugin as
   `[plugin <id>]`.
 
-The Docker image's API target runs `autopilot-server` from the checkout at
-`AUTOPILOT_REPO_ROOT=/app`, which the plugin host needs (the built-in host is
-`apps/plugin-host/src/plugins/host-process.ts`, "The plugin host"). Its base is
-Debian 13, since the embedded PGlite engine needs glibc 2.38 or later. The
-smoke test (`deploy/docker/smoke-test.sh`) checks the server started, health
-and a forge read through the plugin host, every built-in plugin loading,
+The Docker image's API target is `autopilot-server` and
+`autopilot-plugin-runner` alone: the built-in plugins are compiled in, so it
+needs no checkout. Its base is Debian 13, since the embedded PGlite engine
+needs glibc 2.38 or later. The smoke test (`deploy/docker/smoke-test.sh`)
+checks the server started, health and a forge read through the plugin host, every built-in plugin loading,
 auth, a worker enrolling and a scripted run reaching review.
 
 ## The database
 
 With `DATABASE_URL` set (the cluster), the server uses that Postgres.
 Without it, it runs embedded PGlite (the `pglite-rs` crate) in
-multi-process mode: real Postgres sessions on a private unix socket, which
-is how the built-in host shares the database. The files are in
+multi-process mode: real Postgres sessions on a private unix socket. The files are in
 `DATA_DIR/pgdata-native`.
 
 At every start, before anything reads the database (`db::boot_database`),
@@ -122,12 +118,11 @@ and the routes read it (`plugins::plugins_in_effect`). What a tracker
 computes for one connection from its config, credentials and last status
 (its public config, `configured`, its auth state, and when that auth state
 changes on its own, as an OAuth token expiring) is plugin code, so the
-built-in host stores the result on the row, `project_integrations.published`
+plugin host stores the result on the row, `project_integrations.published`
 (`PublishedIntegration`, never a secret), on every reload and after every
 write to a connection or to a credential its tracker shares. A new writer to
 `project_integrations` asks the plugin host to publish it
-(`PluginHost::publish_integrations`, the built-in host's
-`integrations.publish` with the row's `id` or a `provider`). A ticket's
+(`PluginHost::publish_integrations`, with the row's `id` or a `provider`). A ticket's
 delivery (who owns its status) is the contracts' `project_task_delivery`
 over those two records, the trackers' labels and each connection's
 published view.
@@ -173,14 +168,14 @@ Postgres:
   transaction. `domain::store::append_workstream` stores workstream rows,
   refreshes the projection (`domain/projector.rs`) and announces both in the
   caller's transaction, under the workstream's advisory lock
-  (`pg_advisory_xact_lock(hashtextextended(id, 0))`), which the built-in
-  host's event store takes too. `tests/parity_workstream_events.rs` holds
-  every projected row to what the TypeScript `EventStore` folded from the
-  same events.
-- The built-in host publishes on `autopilot_stream_api` (`forwardToStream`):
-  a message whole (`{ kind: "message", message }`) when it fits, else a
-  pointer (a row by `seq`, a workstream or note capture by id) that the
-  server reads back.
+  (`pg_advisory_xact_lock(hashtextextended(id, 0))`).
+  `tests/parity_workstream_events.rs` holds every projected row to a
+  recording first made when the TypeScript `EventStore` folded the same
+  events to the same rows.
+- `autopilot_stream_api` was where the Node plugin host published; nothing
+  writes to it now, though the server still listens. A message there is whole
+  (`{ kind: "message", message }`) when it fits, else a pointer (a row by
+  `seq`, a workstream or note capture by id) that the server reads back.
 
 **The server listens on both channels on one connection**
 (`StreamHub::listen`, before it accepts requests), so Postgres delivers them
@@ -308,8 +303,7 @@ A repository's bare mirror (`DATA_DIR/repos/<repoId>.git`) is written by
 `repo_manager::Mirrors`: clone, config rewrite, `setRemote`, branch and base
 fetches, fast-forward. Every write holds the mirror's Postgres advisory
 lock, `pg_advisory_lock(MIRROR_LOCK_KEY)` over the mirror's directory name
-(the key is in the contracts), for the whole git command, as the
-TypeScript `RepoManager` the built-in host's library still holds does.
+(the key is in the contracts), for the whole git command.
 Writes queue per mirror in memory too, so a long clone holds one connection,
 not one per waiting request. A holder dropped mid-write closes its
 connection rather than return it to the pool, which releases the lock.
@@ -804,31 +798,29 @@ leaves for the questions waiting on it (`live/agent-threads`).
 The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
 tech debt and CI nodes are plugins. Every built-in plugin's server half is
 native Rust compiled into this server (`"runtime": "native"`, in
-`src/plugins`); the built-in Node host still runs the trusted path for one
-should a TypeScript built-in return. An installed plugin's is a
-WebAssembly component (`"runtime": "wasm"`) in a runner process of its own. The host is this server (`src/plugin_host`): it starts the plugin
-processes, decides which plugins are in effect, calls them and publishes
-what they provide.
+`src/plugins`). An installed plugin's is a WebAssembly component
+(`"runtime": "wasm"`) in a runner process of its own; a JavaScript server
+half no longer runs, and its plugin fails to start with a message saying to
+rebuild it as WebAssembly. The host is this server (`src/plugin_host`): it
+starts the plugin processes, decides which plugins are in effect, calls them
+and publishes what they provide.
 
 ```
-autopilot-server (Rust) ── plugin_host ──┬─► built-in host (one Node process)
-  decides what is in effect,             │     every built-in plugin's setup and
-  publishes plugin_runtime,              │     handlers, with the trusted host
+autopilot-server (Rust) ── plugin_host ──┬─► built-in plugins (src/plugins)
+  decides what is in effect,             │     native Rust, in this process
+  publishes plugin_runtime,              │
   runs plugin.* commands,                │
   calls forges, trackers, tools,         └─► one autopilot-plugin-runner per installed plugin
-  workflow and turn handlers, routes          a WebAssembly component, fresh per call,
+  workflow and turn handlers                  a WebAssembly component, fresh per call,
                                               empty environment, its own storage
 ```
 
-**One protocol for both.** Every plugin process is Node started with an IPC
-channel on fd 3 (`NODE_CHANNEL_FD`, what `child_process.fork` sets up), so
-it has `process.send` and frames each message as a line of JSON:
+**The protocol.** A runner is started with an IPC channel on fd 3
+(`NODE_CHANNEL_FD`, the framing `child_process.fork` set up, kept from when
+plugins ran in Node) and frames each message as a line of JSON:
 `{ kind: "request", id, method, params }` either way, answered by
 `{ kind: "response", id, result }` or `{ …, error }`, plus `{ kind: "log" }`.
-The built-in host adds `{ kind: "ready" }` once its modules have loaded, and
-`errorName`/`errorState` on an error, so a forge's `RepositoryCatalogError`
-keeps its state (`no_connection`, …) across the boundary. The Rust side is
-`plugin_host::process::PluginProcess`.
+The Rust side is `plugin_host::process::PluginProcess`.
 
 **Installed plugins** run as `autopilot-plugin-runner <folder>`
 (`apps/plugin-runner`, found beside this server or at
@@ -845,99 +837,60 @@ plugin's id; anything else is refused. WASI gives it no files, environment or
 arguments; outgoing HTTP reaches only the listed hosts. Fetching a source (`git` without our environment, or a
 `path`) is `plugin_host::source`.
 
-**Built-in plugins** are trusted: they import `apps/plugin-host` modules (the
-database helpers, the tracker and forge types, `publishIntegrationViews`,
-workflow dispatch) and get `TrustedHost.core` (the database and the event
-store). They run in one Node process, `apps/plugin-host/src/plugins/host-process.ts`
-started through tsx with this server's environment, the database's URL and
-`DATA_DIR`. It runs each plugin's `setup` (`setupTrustedPlugin`), and its
-event store announces what a plugin publishes on `autopilot_stream_api`, so
-clients hear it ("The stream"). One process rather than one per plugin
-because they share those modules and a connection pool; a crash restarts all
-of them.
+**Built-in plugins** are trusted: they are this server's own code and reach
+what it does (the database, the environment, the network).
 
-**Capabilities, as requests to the built-in host.** Built-in drivers are
-rich objects (`TrackerDriver`, `RepoProvider`), so the host calls them by
-path rather than mirroring every method: `forge.call { forge, method, args }`
-(`detect`, `repositories.owners`, `getChangeRequest`, `ci.runs`, …),
-`tracker.call { provider, method, args, db?, notify? }` (`db: true` passes
-the database as the first argument, as `syncProject` and `syncAll` take it;
-`notify: true` puts a callback on the last, options, argument and answers
-`{ result, notified }`), `tool { key, input, context }`, `workflow.event`,
-`turns.result`, `integrations.publish { id?, provider? }`, `routes`. A
-native plugin's forge (`NativePlugin::forges`, a `NativeForge`) is called the
-same way without the round trip: `PluginHost::forge_call` answers a forge
-call in this server when the forge is native, and asks the built-in host
-otherwise. A method a forge lacks fails as `It has no <method>` either way,
-and a native forge's CI refusal carries `CiError` and its failure as a host
-forge's does. Shared forge rules live in `domain/providers.rs` (slugs,
-`unified_patch`, `ref_path`, `push_branch`) and `domain/forge_ci.rs` (CI
-statuses, limits, `merge_runs`). Trackers likewise: a `NativeTracker`
-(`NativePlugin::trackers`) answers `tracker_call` here (with `{ result,
-notified }` when the caller asks to be notified), takes its place in
-`tracker_for_task` in registration order, and has its connections' views
-published by this server (`project_integrations::publish_native_views`:
-the tracker's `view`, its `auth` from the row's status, `auth_changes_at` for
-a token that will expire, and `with_shared_credential` for a credential kept
-outside the row, as GitHub's shared account is); the sync rules every tracker
-shares (the ticket written to `project_tasks`, push or pull, the status, the
-per-project and background passes, the claim) are `domain/tracker_sync.rs`;
-`activate` names the native trackers so the built-in host skips their rows.
+**Capabilities.** A native plugin's forge (`NativePlugin::forges`, a
+`NativeForge`) answers `PluginHost::forge_call`; a method a forge lacks fails
+as `It has no <method>`, and a native forge's CI refusal carries `CiError`.
+Shared forge rules live in `domain/providers.rs` (slugs, `unified_patch`,
+`ref_path`, `push_branch`) and `domain/forge_ci.rs` (CI statuses, limits,
+`merge_runs`). Trackers likewise: a `NativeTracker` (`NativePlugin::trackers`)
+answers `tracker_call` (with `{ result, notified }` when the caller asks to be
+notified), takes its place in `tracker_for_task` in registration order, and
+has its connections' views published by this server
+(`project_integrations::publish_native_views`: the tracker's `view`, its
+`auth` from the row's status, `auth_changes_at` for a token that will
+expire, and `with_shared_credential` for a credential kept outside the row,
+as GitHub's shared account is); the sync rules every tracker shares (the
+ticket written to `project_tasks`, push or pull, the status, the per-project
+and background passes, the claim) are `domain/tracker_sync.rs`.
 A tracker's ticket images go through `domain/ticket_images.rs`.
 Installed plugins have their own narrower methods (`tool`, `tracker.list`,
-`workflow.event`, `turns.result`). The built-in host asks back
-`tracker.list { key, … }` for an installed plugin's tracker, which it holds
-as a `pluginTrackerDriver` proxy, so code there that reads the tracker
-registry sees every tracker, and `workflow.deliver` for the nested workflow
-events its handlers raise.
+`workflow.event`, `turns.result`). An installed plugin's tracker only lists
+tickets; this server syncs them (`plugin_host::installed_tracker`: the
+tickets checked and capped, then imported into the backlog or updated in
+place, the connection's status written, and its view published by
+`project_integrations::publish_installed_views`).
 
 **Reloads.** `PluginHost::reload` lists the installed plugins, takes those
 in effect (`active_plugins`), runs `setup` for each with a server half
-(native built-in: its definitions and its `NativePlugin` workflow bindings
-from this server, no host call; other
-built-in: `setup` on the built-in host; installed: its own process, reused
-while version, folder and entry match), refuses a plugin as a whole when its
+(built-in: its definitions and its `NativePlugin` workflow bindings from
+this server; installed: its own process, reused while version, folder and
+entry match), refuses a plugin as a whole when its
 harness clashes or its registrations need a permission its manifest does not
 ask for (`agents:extend`, `tasks:write`, `worker:execute` with a `worker`
-entry), then swaps everything in at once: `activate` on the built-in host
-(the plugins that made it, in order, the installed trackers' proxies and the
-harnesses in effect), the tool library (`domain::tools::register_plugin_tools`),
-`plugin_runtime` (`PluginsInEffect`) and each connection's published view
-(`integrations.publish`, since that is tracker code). An installed harness
+entry), then swaps everything in at once: the tool library (`domain::tools::register_plugin_tools`),
+`plugin_runtime` (`PluginsInEffect`) and each connection's published view. An installed harness
 plugin's folder is packaged (`source::read_plugin_files`) and sent to every
 approved worker (`WorkerHub::set_worker_plugins`), and with its `hello`. A
 plugin turned off has its process stopped; one uninstalled also loses its
 storage. One reload runs at a time.
 
 **Crashes.** A call that is not answered in time (15 s for `setup`, 60 s for
-a call, 120 s for the built-in host to start) kills the process; an exit
-fails every call in flight with the reason (`The plugin's process stopped
-(exit code 1)`). The next call starts it again: an installed plugin's
-`setup` runs again first, and a built-in host that had stopped is brought
-back by a reload. A plugin that fails to start is `failed` with its error in
+a call) kills the process; an exit fails every call in flight with the
+reason (`The plugin's process stopped (exit code 1)`). The next call starts
+it again, `setup` first. A plugin that fails to start is `failed` with its error in
 `plugin_runtime`; the others are unaffected.
 
-**Routes.** A native plugin's HTTP routes are this server's own (`/api/hooks/ci`
+**Routes.** A plugin's HTTP routes are this server's own (`/api/hooks/ci`
 in `src/routes/ci_hook.rs`, `/api/canvas/*` in `src/routes/canvas.rs`, the
 GitHub plugin's OAuth, repository, bug report and release routes in
-`src/routes/github.rs`), each answering 404 while its plugin is off. A
-TypeScript built-in plugin's routes would be Fastify handlers. The built-in host serves them on a loopback port of
-its own (`registerBuiltinPluginRoutes`): every built-in plugin's routes,
-registered whether the plugin is on or not and answering 404 while it is
-off. After each reload this server asks it `routes`, which answers the port
-and every method and pattern it registered, so the server names no plugin.
-A request this server has no route for whose method and path one of them
-matches (`plugin_host::routes`) is checked as the server's own routes are
-(the operator token, the public paths, CORS) and forwarded there
-(`proxy::forward`), answering with `x-autopilot-served-by: plugins`; a host
-that had stopped is started again first. A request a plugin makes of its own
-app that no plugin registered (`app.inject`) is sent on to this server
-(`forwardToServer`, at `AUTOPILOT_SERVER_URL`, `Config::local_url`) with the
-caller's credentials, and checked as any request is.
+`src/routes/github.rs`), each answering 404 while its plugin is off.
 
 **What a plugin may reach.** An installed plugin reaches its folder, its
-storage and the requests above; a built-in plugin reaches what the built-in
-host process can (the database, the environment, the network). Secrets
+storage, the requests above and the hosts its manifest lists; a built-in
+plugin reaches what this server can. Secrets
 reach a plugin only through what it already reads: a tracker connection's
 config and the credentials stored for it are passed by the caller, the forge
 reads its own environment and the app's connection. Permissions are checked
@@ -961,7 +914,7 @@ need the forge (a `forge` workstream's `compare`, a linked change request's
 a local stub with `GITLAB_HOST`, GitHub without a credential, failing `gh`
 and `glab` first on the `PATH`), installs the example Hello plugin from its
 folder, and requires the answers, `plugin_runtime` after each change and the
-tool library rows recorded from the TypeScript runtime
+tool library rows, first recorded from the TypeScript runtime
 (`tests/fixtures/parity/plugins.json`). `tests/parity_forge.rs` does the
 same for the plugin tool route (`plugin-tools`: an installed Hello plugin's
 tools called with a run's and a PM turn's token, every refusal, the storage
@@ -1031,8 +984,7 @@ leaves (`tests/fixtures/parity/environments.json`).
   worker choice (`task_worker.rs`), attachments, the application's
   repository (`applications.rs`), the execution approval, and on a retry the
   parked, paused and superseded runs. A ticket's work link and images come
-  from its tracker: `tracker.call workLink`, and `ticketImages` with the
-  built-in host's database first (`tracker.call` with `db: true`). The run
+  from its tracker: `tracker.call workLink`, and `ticketImages`. The run
   is left `queued`; dispatch leases it and the grant prepares the
   repository.
 
@@ -1062,14 +1014,10 @@ then for each delivery
    `work.state_changed` (a split creates the packages; a block asks the user
    through the planning service);
 2. every plugin handler subscribed to that container and event, through
-   `PluginHost::workflow_event`: a built-in plugin's on the built-in host
-   (`workflow.event` with the plugin's id, answering once per handler), a
-   native built-in's in this process (`plugins::native`), an
-   installed plugin's in its own process. The host keeps each plugin's
+   `PluginHost::workflow_event`: a built-in's in this process
+   (`plugins::native`), an installed plugin's in its own process. The host keeps each plugin's
    `(container, event)` bindings from its `setup`.
 
-A Node plugin handler that emits an event asks this server (`workflow.deliver`, `setWorkflowDelivery` in
-`workflow-dispatch.ts`), so nested events reach the built-in handlers too.
 `discovery_gate` decides whether a ticket starts with discovery.
 
 The board commands that ask the workflow (`domain/board_commands.rs`):
@@ -1091,8 +1039,8 @@ breadth.
   (`project_task_start.rs`), the agent slots (`dispatch::capacity_refusal`:
   each leasing connection's `leases` rows and turns, plus the queued runs
   and chat turns its harnesses run), the tracker's automatic-start setting
-  and claim (`tracker.forTask`, then `tracker.call` `parseConfig`,
-  `autoStart` and `claim` with `db` and `notify`), `tasks::create_task`, the
+  and claim (`PluginHost::tracker_for_task`, then `tracker_call` `parseConfig`,
+  `autoStart` and `claim` with `notify`), `tasks::create_task`, the
   `project_task.started` event and the card's last start. Starts run one at
   a time. A design ticket's start queues its turn
   (`design_commands::start_design_ticket`).
@@ -1137,11 +1085,12 @@ effect and runs its `parseConfig` through `tracker.call`, writes the row
 view before answering with it. Deleting writes the row only. A sync
 (`project.integration.sync`, `POST
 /api/projects/:id/integrations/:integrationId/sync`) dispatches the
-project's connections by provider (`syncProject` with `db` and `notify`),
+project's connections by provider (`syncProject` with `notify`),
 and the poll (`AUTOPILOT_TRACKER_SYNC_MS`, else `AUTOPILOT_LINEAR_SYNC_MS`,
 15 s by default, 0 off) runs each tracker's `syncAll`, then sends `board`
 once when any connection synced. The trackers write their rows, statuses and
-published views themselves, in the built-in host. Each command sends the
+published views themselves (an installed plugin's tracker through
+`plugin_host::installed_tracker`). Each command sends the
 `projects` and `board` hints.
 
 `tests/parity_integrations.rs` holds the integrations to the TypeScript
@@ -1149,8 +1098,8 @@ answers: saves and their refusals (an unknown provider, the tracker's own
 config error, a name already taken), the rows and published views, syncs
 against a stub GitHub API (the real GitHub Issues tracker through its
 `apiBaseUrl`) with the requests it received, a refused credential, the sync
-route, deletes, a built-in plugin's routes on, off and on again (with
-`x-autopilot-served-by: plugins` and the operator check), and the forge
+route, deletes, a built-in plugin's routes on, off and on again (with the
+operator check), and the forge
 credential renewal's refusals. Its `mcp-oauth` group holds the OAuth MCP
 sign-in (`domain/mcp_oauth.rs`: discovery, dynamic registration, PKCE, the
 callback's code exchange) against a stub authorization server.
@@ -1191,8 +1140,8 @@ Where an answer deliberately differs from what the TypeScript API gave:
 |---|---|
 | `PORT`, `AUTOPILOT_HOST`, `DATA_DIR`, `DATABASE_URL`, `AUTOPILOT_API_TOKEN`, `AUTOPILOT_WORKER_TOKEN`, `AUTOPILOT_API_URL` | The port, bind address, data directory, database and tokens. |
 | `AUTOPILOT_DB_RECOVERY=1` | Start the embedded engine with damaged pages zeroed. |
-| `AUTOPILOT_NODE` | The `node` that runs the plugin processes (default: `node` on `PATH`). |
-| `AUTOPILOT_REPO_ROOT` | The checkout holding the plugins and the built-in host (default: found from the working directory or the binary). |
+| `AUTOPILOT_PLUGIN_RUNNER` | The `autopilot-plugin-runner` that runs installed plugins (default: beside this server). |
+| `AUTOPILOT_REPO_ROOT` | The checkout whose `.env` is loaded in development (default: found from the working directory or the binary). |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | The deployment's default agents per computer. |
 | `AUTOPILOT_CHANGE_SYNC_MS`, `AUTOPILOT_CHANGE_SETTLE_MS` | The change-request poll (30 s, 0 off) and how long an integration waits for the forge to settle. |
 | `AUTOPILOT_TRACKER_SYNC_MS` (`AUTOPILOT_LINEAR_SYNC_MS`) | The tracker poll (15 s, 0 off). |

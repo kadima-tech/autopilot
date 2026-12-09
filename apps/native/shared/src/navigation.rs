@@ -2,10 +2,10 @@
 //! view whose sub-views come from that project's stored workflow
 //! ([`crate::projects::workflow`]).
 //!
-//! - The strip's first tab is All Projects. Its views toggle offers the
-//!   portfolio and All Work (every project's workstreams), the views the
-//!   layout routes `project.close` and `workstream.open` to.
-//! - A project tab's toggle lists the project's workflow nodes in order, each
+//! - The rail's home tile is All Projects: the portfolio, the view the
+//!   layout routes `project.close` to. It has no sub-views, so the navbar
+//!   shows no tabs for it.
+//! - A project's navbar tabs list the project's workflow nodes in order, each
 //!   shown by the view its node names, then the Workflow editor. A project
 //!   that has not saved a workflow, or whose workflow is not read yet, uses
 //!   the default (Planning leading Engineering, Design and Canvas). A saved
@@ -23,10 +23,8 @@ use crate::projects::workflow_editor;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use std::collections::{BTreeMap, HashMap};
 
-/// The strip's first tab, and the portfolio's name in its toggle.
+/// The rail's home tile: the portfolio.
 pub const ALL_PROJECTS: &str = "All Projects";
-/// Every project's workstreams, in the All Projects toggle.
-pub const ALL_WORK: &str = "All Work";
 
 /// One entry of the views toggle.
 #[derive(Debug, Clone, PartialEq)]
@@ -129,25 +127,20 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
     views
 }
 
-/// The All Projects toggle: the portfolio, then All Work. `portfolio` and
-/// `all_work` are the intents the layout routes to them.
-pub fn top_level_views(config: &WorkspaceConfig, portfolio: &str, all_work: &str) -> Vec<NavView> {
-    let mut views: Vec<NavView> = Vec::new();
-    for (intent, title) in [(portfolio, ALL_PROJECTS), (all_work, ALL_WORK)] {
-        let Some(entry) = config.resolved.intent_view(intent) else {
-            continue;
-        };
-        if views.iter().any(|view| view.entry.id == entry.id) {
-            continue;
-        }
-        views.push(NavView {
+/// All Projects' one view: the portfolio, the view the layout routes
+/// `portfolio` (an intent) to.
+pub fn top_level_views(config: &WorkspaceConfig, portfolio: &str) -> Vec<NavView> {
+    config
+        .resolved
+        .intent_view(portfolio)
+        .map(|entry| NavView {
             entry: entry.clone(),
-            title: title.to_owned(),
+            title: ALL_PROJECTS.to_owned(),
             node: None,
             lead: false,
-        });
-    }
-    views
+        })
+        .into_iter()
+        .collect()
 }
 
 /// Where a scope opens: `remembered` when it is still one of `views`, else
@@ -381,13 +374,12 @@ mod tests {
     }
 
     #[test]
-    fn all_projects_offers_the_portfolio_and_all_work() {
+    fn all_projects_is_the_portfolio_alone() {
         let config = WorkspaceConfig::default();
-        let views = top_level_views(&config, "project.close", "workstream.open");
-        assert_eq!(ids(&views), ["projects", "engineering"]);
-        let titles: Vec<&str> = views.iter().map(|view| view.title.as_str()).collect();
-        assert_eq!(titles, [ALL_PROJECTS, ALL_WORK]);
-        assert!(top_level_views(&config, "nothing", "none").is_empty());
+        let views = top_level_views(&config, "project.close");
+        assert_eq!(ids(&views), ["projects"]);
+        assert_eq!(views[0].title, ALL_PROJECTS);
+        assert!(top_level_views(&config, "nothing").is_empty());
     }
 
     #[test]
@@ -397,7 +389,7 @@ mod tests {
         assert_eq!(start_view(&views, Some("design")).map(NavView::id), Some("design"));
         assert_eq!(start_view(&views, Some("gone")).map(NavView::id), Some("planning"));
         assert_eq!(start_view(&views, None).map(NavView::id), Some("planning"));
-        let top = top_level_views(&config, "project.close", "workstream.open");
+        let top = top_level_views(&config, "project.close");
         assert_eq!(start_view(&top, None).map(NavView::id), Some("projects"), "no lead: the first");
         assert_eq!(find(&views, "canvas").map(NavView::id), Some("autopilot.canvas/view"));
         assert_eq!(find(&views, "engineering").map(NavView::id), Some("engineering"));

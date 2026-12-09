@@ -1,0 +1,80 @@
+---
+name: verify-worker-lease
+description: "Check a change to workstream run leasing (the worker's lease.rs and control.rs, the server's lease_fence.rs, workstream_grant.rs, worker_hub.rs lease handling, run_completion.rs) against the TLA+ model in verification/leases. Use when a change touches who holds a run, epochs, heartbeats, expiry, adoption after a reconnect, restart recovery, or how a run's completion is taken. Hand-run only; never a merge gate."
+---
+
+# Verify the worker lease
+
+`verification/leases/WorkerLease.tla` models one run's lease between the
+control plane and the workers, and TLC checks six rules over every order of
+steps within small bounds. Its README holds the rules in plain words, the
+coverage table (model action to code) and the sync commit. Read it first.
+
+A result here is advice. A failed or stale check never blocks a ticket or a
+merge, and nothing in CI runs it.
+
+## Does your change touch it?
+
+It does if the diff from the sync commit in `verification/leases/README.md`
+changes any code in its coverage table, or adds code that writes `leases`
+rows, `runs.status` for a leased run, `shared.active` on the worker, or the
+lease messages (`heartbeat`, `event`, `complete`, `lease`, the stale-epoch
+`error`):
+
+```sh
+git diff <sync commit> -- apps/worker/src/lease.rs apps/worker/src/control.rs apps/worker/src/main.rs apps/worker/src/state.rs \
+  apps/server/src/domain/lease_fence.rs apps/server/src/domain/workstream_grant.rs apps/server/src/domain/worker_hub.rs \
+  apps/server/src/domain/run_completion.rs apps/server/src/domain/run_checkpoint.rs apps/server/src/domain/dispatch.rs
+```
+
+Most of `lease.rs` (prompt, workspace, attachments, output file) is not
+modelled; a change there needs no recheck. Changes to the order of push and
+`complete`, the heartbeat, the shutdown path or `handle_lease` do.
+
+## Run it
+
+Install Java and `tla2tools.jar` outside the checkout as the README says,
+then:
+
+```sh
+verification/leases/check.sh
+```
+
+Compare every line with the "Pilot result" column of the README's table.
+The `fixed` check must pass and every mutation must still break its rule.
+The `finding-*` checks break until the findings are fixed in the code (see
+`docs/research/worker-lease-tla-pilot.md`).
+
+Read a broken rule with the pstack `/statechart` skill if it is available:
+it tells each counterexample as its shortest path in plain words. Without
+it, read `verification/leases/out/<check>.out` step by step against the
+action names in the README's coverage table.
+
+## A real bug or a modelling error?
+
+Replay the trace against the real code, one step per action, before you
+believe it. If a step cannot happen in the code, the model is wrong: fix the
+model and say what was wrong. If every step can happen, it is a bug: tell it
+as steps in the code's own words, with the harm in one sentence, and propose
+a ticket. Do not weaken a rule or the model to make a check pass, and do not
+change lease behaviour in the same change as the model.
+
+A cheap replay is a scratch test that drives the real function: the worker's
+`control::handle_message` with a `Shared` built as in `lease.rs`'s tests, or
+the server's `lease_fence` functions on `support::Database` (see
+`apps/server/tests/profiles.rs`). Keep it as evidence in
+`verification/leases/traces/replay-*.txt`; do not commit the test.
+
+## When the code changed on purpose
+
+Update the model from the code, not from the result: keep one indivisible
+step in the code as one action, and point every changed action at the code
+in the README's coverage table. Change a rule only when the promise changed
+on purpose, citing the evidence (doc comment, test, commit message). Rerun,
+and if a check now passes, break the new code the way the rule guards
+against and confirm the check catches it. When `fixed` passes and every
+mutation still breaks its rule, move the sync commit in the README to the
+commit you checked, and update the results table with the new numbers.
+
+For drift that built up across several merges, use the pstack
+`/maintain-formal-verification-skill`.

@@ -91,7 +91,6 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
       // The checkout whose plugins the server hosts; the working directory
       // stays the throwaway one above.
       AUTOPILOT_REPO_ROOT: abs("."),
-      AUTOPILOT_NODE: process.execPath,
       HOME: home,
       PORT: String(port),
       DATA_DIR: dataDir,

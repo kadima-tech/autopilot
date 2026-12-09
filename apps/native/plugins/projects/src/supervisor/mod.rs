@@ -485,13 +485,13 @@ impl Render for SupervisorScreen {
             _ => None,
         };
         div().flex_1().min_h_0().min_w_0().h_full().flex().flex_col()
-            .child(screen::header("Head of Product", row().child("Across your projects"),
-                vec![Button::new("supervisor-refresh", "Refresh").pending(self.loading).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))).into_any_element()],
-                Some(Tabs::new("supervisor-tabs").items(supervisor::TABS).keyboard_focus(self.tab_focus.to_vec()).selected(self.tab).on_select(cx.listener(|this, ix: &usize, _, cx| this.set_tab(*ix, cx))).into_any_element())))
+            .child(screen::toolbar(
+                Some(Tabs::new("supervisor-tabs").items(supervisor::TABS).keyboard_focus(self.tab_focus.to_vec()).selected(self.tab).on_select(cx.listener(|this, ix: &usize, _, cx| this.set_tab(*ix, cx))).into_any_element()),
+                vec![Button::new("supervisor-refresh", "Refresh").pending(self.loading).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))).into_any_element()]))
             .when_some(self.error.clone(), |el, error| el.child(Banner::error(error)))
-            .child(div().px(px(20.)).py(px(8.)).child(hint(self.overview.as_ref().map(|o| o.limits.clone()).unwrap_or_else(|| "I summarize reports and route instructions. Project permissions still apply.".into()))))
+            .child(div().px(px(screen::PAGE_MARGIN)).py(px(10.)).child(hint(self.overview.as_ref().map(|o| o.limits.clone()).unwrap_or_else(|| "I summarize reports and route instructions. Project permissions still apply.".into()))))
             .children(body)
-            .child(div().px(px(20.)).py(px(6.)).child(row().child(hint(label))
+            .child(div().px(px(screen::PAGE_MARGIN)).py(px(8.)).child(row().child(hint(label))
                 .child(Button::new("supervisor-portfolio", "Portfolio report").disabled(uncertain).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.bind(None, cx))))))
             .when(uncertain, |el| el.child(hint("Delivery not confirmed: retry the original message before changing its text or destination.")))
             .child(self.chat.clone())

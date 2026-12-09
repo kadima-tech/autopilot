@@ -174,7 +174,11 @@ starts a turn, and a finished one is archived like any workstream.
 is recorded on the ticket objective and shown before approval. A required decision
 reuses the shipped `Needs design` path to create or link exactly one design ticket,
 and an engineering start stays blocked until a human approves and pins that design.
-A `not_required` decision never clears an existing design pass; that stays an explicit `Needs design` gesture. The PM cannot approve, pin or bypass a design gate. Inspect the returned action
+A `not_required` decision clears `Needs design` the same way unticking it does: the
+flag and any skip go, and a linked design ticket is removed when no design work has
+started on it, so a worker can start without a design. Once design work has started
+the decision is refused with the existing message; cancel the design ticket instead.
+The PM cannot approve, pin or bypass a design gate. Inspect the returned action
 status and outcome; a proposal is not an applied change. Review-mode actions also
 produce a decision focus event.
 

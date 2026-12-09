@@ -6,9 +6,10 @@
 
 use crate::screen;
 use autopilot_shared::api::ApiClient;
+use autopilot_shared::checks;
 use autopilot_shared::verify::{StepLog, StepsReply, VerifyStep};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{code_block, hint_text, mono, Banner, Button, Dialog, EmptyNote};
+use autopilot_ui::{code_block, hint_text, mono, Banner, Button, CheckRow, Dialog, EmptyNote};
 use gpui::{
     div, prelude::*, px, ClickEvent, Context, FontWeight, IntoElement, Render,
     SharedString, Window,
@@ -219,11 +220,6 @@ impl VerifyInspector {
         let log = self.logs.get(&step.id);
         let busy = log.is_some_and(|log| log.run.is_busy());
         let unavailable = reply.unavailable.is_some();
-        let evidence_color = match step.evidence.state.as_str() {
-            "passed" => base.green,
-            "failed" => base.red,
-            _ => base.amber,
-        };
         let (run_id, stop_id, confirm_step) = (step.id.clone(), step.id.clone(), step.clone());
         div()
             .flex()
@@ -245,31 +241,19 @@ impl VerifyInspector {
             .child(code_block(step.command.clone()))
             .child(hint_text("Runs in"))
             .child(mono(format!("This machine · {}", reply.directory(step))))
-            .child(
-                div()
-                    .text_size(text::control())
-                    .text_color(color(evidence_color))
-                    .child(step.evidence.detail.clone()),
+            // Where it stands is the step's row above; a local failure also
+            // says what it means.
+            .when(
+                log.is_some_and(|log| matches!(log.run.status.as_str(), "failed" | "error")),
+                |el| {
+                    el.child(
+                        div()
+                            .text_size(text::control())
+                            .text_color(color(base.red))
+                            .child("The application is not confirmed working."),
+                    )
+                },
             )
-            .children(log.map(|log| {
-                let failed = matches!(log.run.status.as_str(), "failed" | "error");
-                div()
-                    .text_size(text::control())
-                    .text_color(color(match log.run.status.as_str() {
-                        "passed" => base.green,
-                        "failed" | "error" | "unknown" => base.red,
-                        _ => base.dim,
-                    }))
-                    .child(format!(
-                        "{}{}",
-                        log.run.status_line(),
-                        if failed {
-                            " · the application is not confirmed working"
-                        } else {
-                            ""
-                        }
-                    ))
-            }))
             .child(
                 div()
                     .flex()
@@ -355,19 +339,38 @@ impl Render for VerifyInspector {
                         .flex_col()
                         .gap(px(10.))
                         .children(reply.unavailable.clone().map(|why| Banner::warning(why)))
-                        .child(div().flex().flex_col().gap(px(3.)).children(
+                        .child(div().flex().flex_col().gap(px(6.)).children(
                             reply.steps.iter().map(|step| {
                                 let id = step.id.clone();
                                 let active = selected.is_some_and(|s| s.id == step.id);
-                                Button::new(
+                                let run = self.logs.get(&step.id).map(|log| &log.run);
+                                let state = checks::step_state(step, run);
+                                let row = CheckRow::new(
                                     SharedString::from(format!("verify-step-{}", step.id)),
-                                    format!("{} · {}", step.name, step.group),
+                                    state,
+                                    step.name.clone(),
                                 )
-                                .when(active, |button| button.accent())
-                                .full_width()
-                                .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| this.select(&id, cx),
-                                ))
+                                .detail(format!("{} · {}", step.group, checks::step_detail(step, run)))
+                                .selected(active)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.select(&id, cx)
+                                }));
+                                if !state.retryable() {
+                                    return row;
+                                }
+                                let retry = step.clone();
+                                row.action(
+                                    Button::new(
+                                        SharedString::from(format!("verify-retry-{}", step.id)),
+                                        "Retry",
+                                    )
+                                    .disabled(reply.unavailable.is_some() || self.starting.is_some())
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.select(&retry.id, cx);
+                                        this.request_run(&retry, cx);
+                                    })),
+                                )
                             }),
                         ))
                         .children(selected.map(|step| self.render_step(reply, step, cx)))

@@ -19,11 +19,6 @@ pub struct Config {
     pub auth: AuthConfig,
     /// The URL runs and tools reach this control plane on.
     pub public_url: String,
-    /// The checkout: the built-in plugin host and the plugin processes run
-    /// from its TypeScript (`plugin_host`).
-    pub repo_root: PathBuf,
-    /// The Node binary that runs them (`AUTOPILOT_NODE`, default `node`).
-    pub node: PathBuf,
     /// The binary that runs an installed WebAssembly plugin
     /// (`AUTOPILOT_PLUGIN_RUNNER`, default `autopilot-plugin-runner` beside this server).
     pub plugin_runner: PathBuf,
@@ -66,7 +61,7 @@ pub fn find_repo_root() -> Option<PathBuf> {
 }
 
 impl Config {
-    pub fn from_env(repo_root: Option<PathBuf>) -> Result<Config> {
+    pub fn from_env() -> Result<Config> {
         let cwd = std::env::current_dir().context("reading the working directory")?;
         let data_dir = cwd.join(var("DATA_DIR").unwrap_or_else(|| ".data".into()));
         let port = match var("PORT") {
@@ -81,7 +76,6 @@ impl Config {
                 eprintln!("[server] {retired} is ignored: the TypeScript API is gone and this server holds everything it did");
             }
         }
-        let repo_root = repo_root.context("the plugin host runs from the checkout, which was not found; set AUTOPILOT_REPO_ROOT")?;
         Ok(Config {
             data_dir,
             port,
@@ -89,8 +83,6 @@ impl Config {
             database_url: var("DATABASE_URL"),
             auth,
             public_url,
-            repo_root,
-            node: var("AUTOPILOT_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node")),
             plugin_runner: var("AUTOPILOT_PLUGIN_RUNNER").map(PathBuf::from).unwrap_or_else(default_plugin_runner),
         })
     }

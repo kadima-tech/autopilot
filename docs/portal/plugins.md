@@ -205,13 +205,12 @@ changes, a new harness means a new built-in harness plugin in this repository.
 ## Built-in plugins
 
 A plugin that ships with Autopilot lives in `plugins/<name>/`: `plugin.json`
-(its manifest, with `"source": { "kind": "builtin" }`), `server.ts` (its
-`setup`, which receives a `TrustedHost` from `apps/plugin-host/src/plugins/trusted.ts`
-with core services an installed plugin is not given), and its code and tests.
-HTTP routes are a separate `routes` export, registered at start whether the
-plugin is on or not, answering 404 while it is off. A built-in plugin turned off
-is gone from every registry, because the control plane never imports a plugin
-directly; tests that need one call `startBuiltinPlugins`.
+(its manifest, with `"source": { "kind": "builtin" }` and `"server": {
+"runtime": "native" }`) and any definitions. Its server half is Rust compiled
+into the control plane (`apps/server/src/plugins`), with its HTTP routes in
+`apps/server/src/routes`, each answering 404 while the plugin is off. A
+built-in plugin turned off is gone from every registry, because the control
+plane reaches what a plugin provides only through them.
 
 The rules that keep plugins independent (no plugin names another, shared code
 names no tracker, forge or harness) are in [Repository rules](../../AGENTS.md)

@@ -48,34 +48,18 @@ impl ProjectsScreen {
         let head = div()
             .flex()
             .flex_wrap()
-            .items_end()
+            .items_center()
             .gap(px(12.))
+            // No page title: the navbar's tab already says this is the
+            // portfolio.
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(base.faint))
-                            .child("PORTFOLIO"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Projects"),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::mono())
-                            .text_color(color(base.faint))
-                            .child(summary.subtitle()),
-                    ),
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::mono())
+                    .text_color(color(base.faint))
+                    .child(summary.subtitle()),
             )
-            .child(div().flex_1())
             .child(div().w(px(260.)).child(self.query.clone()))
             .child(
                 Button::new("projects-import", "Import from Conductor")

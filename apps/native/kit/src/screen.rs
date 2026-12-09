@@ -329,56 +329,37 @@ pub fn list_column(
     Resizable::new(spec, Edge::Right, panel)
 }
 
-/// A detail header: title, a line of facts, and actions on the right.
-pub fn header(
-    title: impl Into<SharedString>,
-    sub: Div,
-    actions: Vec<AnyElement>,
-    below: Option<AnyElement>,
-) -> Div {
+/// The strip at the top of a view's content: its tabs (or other leading
+/// controls) on the left and its actions on the right, over a hairline. There
+/// is no title: the navbar's tabs and the rail already say where the user is.
+pub fn toolbar(leading: Option<AnyElement>, actions: Vec<AnyElement>) -> Div {
     let base = theme().base;
     div()
         .flex_none()
         .flex()
-        .flex_col()
-        .gap(px(8.))
-        .px(px(20.))
-        .py(px(12.))
+        .items_end()
+        .gap(px(12.))
+        .px(px(PAGE_MARGIN))
+        .pt(px(10.))
+        .min_h(px(44.))
         .border_b_1()
-        .border_color(color(base.line))
+        .border_color(color(base.line_soft))
+        .child(div().flex_1().min_w_0().flex().flex_col().children(leading))
         .child(
             div()
+                .flex_none()
                 .flex()
-                .items_start()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title.into()),
-                        )
-                        .child(
-                            sub.flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_size(text::control())
-                                .text_color(color(base.dim)),
-                        ),
-                )
-                .child(div().flex_none().flex().gap(px(6.)).children(actions)),
+                .items_center()
+                .gap(px(6.))
+                .pb(px(7.))
+                .children(actions),
         )
-        .children(below)
 }
 
-/// A tab's scrolling body between the header and the composer.
+/// The horizontal space between a view's content and its card's edge.
+pub const PAGE_MARGIN: f32 = 24.;
+
+/// A tab's scrolling body between the toolbar and the composer.
 pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
     div()
         .id(id)
@@ -387,9 +368,9 @@ pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .px(px(20.))
-        .py(px(14.))
+        .gap(px(12.))
+        .px(px(PAGE_MARGIN))
+        .py(px(18.))
 }
 
 /// A section title with an optional count and hint, as the web's

@@ -1,12 +1,12 @@
-//! The Planning screen's header: the project and conversation pickers, the
-//! and the tabs, and the note when there is no conversation.
+//! The Planning screen's toolbar (its tabs, a breakout's problem and the
+//! breakout actions), and the note when there is no conversation.
 
 use super::PlanningScreen;
-use autopilot_kit::screen::{header, ScreenEvent};
+use autopilot_kit::screen::{toolbar, ScreenEvent};
 use autopilot_shared::planning::BreakoutState;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{Button, EmptyNote, Tabs, Tag};
+use autopilot_ui::{Button, EmptyNote, Tabs};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString};
 
 impl PlanningScreen {
@@ -19,11 +19,6 @@ impl PlanningScreen {
                 .find(|b| b.conversation_id == conversation.id)
                 .cloned()
         });
-        let kind = match conversation.map(|c| c.kind.as_str()) {
-            Some("breakout") => "Breakout",
-            Some("mcp") => "External agents",
-            _ => "Project manager",
-        };
         let is_pm = conversation.is_none_or(|c| !c.is_breakout() && !c.is_external());
 
         let mut actions = Vec::new();
@@ -44,20 +39,6 @@ impl PlanningScreen {
                     .into_any_element(),
             );
         }
-        let sub = div()
-            .child(Tag::new(kind))
-            .child(self.project_name())
-            .when_some(breakout.as_ref(), |el, b| {
-                el.child(format!(
-                    "Linked from {}",
-                    if b.parent_conversation_title.is_empty() {
-                        "the PM thread"
-                    } else {
-                        &b.parent_conversation_title
-                    }
-                ))
-            });
-
         let tabs = Tabs::new("planning-tabs")
             .scrollable(self.tabs_scroll.clone())
             .items(
@@ -104,12 +85,9 @@ impl PlanningScreen {
                         }),
                 )
             })
-            .child(div().mb(px(-12.)).child(tabs))
+            .child(tabs)
             .into_any_element();
-        let title = conversation
-            .map(|c| c.title.clone())
-            .unwrap_or_else(|| "Project manager".to_owned());
-        header(title, sub, actions, Some(below)).into_any_element()
+        toolbar(Some(below), actions).into_any_element()
     }
 
     /// The Conversation tab with no conversation yet.

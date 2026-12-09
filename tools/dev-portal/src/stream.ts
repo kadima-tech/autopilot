@@ -1,12 +1,12 @@
 /**
- * The messages `/api/stream` sends, read from the `StreamMessage` union in the
- * TypeScript API's event store.
+ * The messages `/api/stream` sends, read from the `StreamMessage` union in
+ * the contracts package.
  */
 import ts from "typescript";
 import { code, table } from "./markdown";
 import { flat, jsDoc, parse, propertyName } from "./tsdoc";
 
-export const STREAM_SOURCE = "apps/plugin-host/src/domain/store.ts";
+export const STREAM_SOURCE = "packages/contracts/src/stream.ts";
 
 interface StreamKind {
   kind: string;

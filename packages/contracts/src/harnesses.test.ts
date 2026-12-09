@@ -86,8 +86,6 @@ const quoted = (ids: string[]) => `["'](${ids.join("|")})["']`;
 test("shared code names no harness: only its own plugin does", () => {
   const out = grepSource(quoted(drivenIds()), [
     "packages/contracts/src",
-    "packages/plugin-api/src",
-    "apps/plugin-host/src",
     ":!*.test.ts",
     ":!packages/contracts/src/fixtures/**",
     // Demo seed data for a fresh install, not harness logic.

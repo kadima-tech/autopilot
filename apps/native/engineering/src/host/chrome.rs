@@ -1,9 +1,10 @@
-//! The shell around the view on show: the project tabs and scope, the views
-//! toggle, the status bar and the close guard. Rendering lives in
+//! The shell around the view on show: the project rail and scope, the
+//! navbar with the views as tabs and search, the status bar and the close
+//! guard. Rendering lives in
 //! `crate::shell`.
 
 use super::{AppWindow, PendingClose};
-use crate::shell::{OpenTab, StatusBar, TopBar, TopBarActions};
+use crate::shell::{ProjectRail, RailActions, RailProject, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
 use autopilot_shared::present::{close_guard, runtimes_online, ProjectScope};
 use autopilot_shared::usage::ActiveHarness;
@@ -91,13 +92,43 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn render_top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> TopBar {
+    /// The navbar: the selected project's views as tabs, search and Capture.
+    pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
+        // A project's tabs are its workflow's views. All Projects is the
+        // rail's home tile and has no views of its own, so it shows no tabs.
+        let (entries, selected_view) = match self.app(cx).scope.project_id() {
+            Some(_) => self.nav_toggle(cx),
+            None => (Vec::new(), None),
+        };
+        let views: Vec<(SharedString, String)> = entries
+            .into_iter()
+            .map(|view| (view.title.into(), view.entry.id))
+            .collect();
+        let view = cx.entity().downgrade();
+        let search = cx.entity().downgrade();
+        TopBar::new(
+            views,
+            selected_view,
+            TopBarActions {
+                on_view: Rc::new(move |id, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.show_view(&id, window, cx));
+                }),
+                on_search: Rc::new(move |window, cx| {
+                    let _ = search.update(cx, |this, cx| this.open_palette(window, cx));
+                }),
+            },
+        )
+        .trailing(self.capture_trigger(cx))
+    }
+
+    /// The project rail: All Projects, the open projects and the switcher.
+    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> ProjectRail {
         let app = self.app(cx);
-        let tabs: Vec<OpenTab> = self
+        let open: Vec<RailProject> = self
             .open
             .projects(&app.projects)
             .into_iter()
-            .map(|project| OpenTab {
+            .map(|project| RailProject {
                 id: project.id.clone().into(),
                 label: project.name.clone().into(),
                 running: close_guard(project, &app.workstreams).blocks(),
@@ -107,29 +138,12 @@ impl AppWindow {
             .scope
             .project_id()
             .map(|id| SharedString::from(id.to_owned()));
-        // A project tab lists its workflow's sub-views; All Projects lists the
-        // portfolio and All Work.
-        let (entries, selected_view) = self.nav_toggle(cx);
-        let views: Vec<(SharedString, String)> = entries
-            .into_iter()
-            .map(|view| (view.title.into(), view.entry.id))
-            .collect();
-        let width = f32::from(window.viewport_size().width);
-        let capacity = crate::shell::top_bar::tab_capacity(
-            width,
-            crate::shell::top_bar::controls_width(views.iter().map(|(label, _)| label.as_ref())),
-        );
         let this = cx.entity().downgrade();
         let close = cx.entity().downgrade();
-        let switcher = self.switcher.clone();
-        let view = cx.entity().downgrade();
-        TopBar::new(
-            tabs,
+        ProjectRail::new(
+            open,
             selected,
-            views,
-            selected_view,
-            capacity,
-            TopBarActions {
+            RailActions {
                 on_project: Rc::new(move |id, window, cx| {
                     let scope = id.map(ProjectScope::Project).unwrap_or(ProjectScope::All);
                     let _ = this.update(cx, |this, cx| this.select_scope(scope, window, cx));
@@ -137,16 +151,9 @@ impl AppWindow {
                 on_close: Rc::new(move |id, _, cx| {
                     let _ = close.update(cx, |this, cx| this.request_close(id, cx));
                 }),
-                on_open: Rc::new(move |window, cx| {
-                    switcher.update(cx, |switcher, cx| switcher.open_panel(window, cx));
-                }),
-                on_view: Rc::new(move |id, window, cx| {
-                    let _ = view.update(cx, |this, cx| this.show_view(&id, window, cx));
-                }),
             },
         )
         .switcher(self.switcher.clone())
-        .trailing(self.capture_trigger(cx))
     }
 
     /// Close a tab, or hold the close back when the project has running or
@@ -229,7 +236,7 @@ impl AppWindow {
                     .text_size(text::small())
                     .text_color(color(theme().base.faint))
                     .child(
-                        "Closing only removes the tab. The project and its work stay reachable from Open project, All Projects and the overflow menu.",
+                        "Closing only removes it from the project rail. The project and its work stay reachable from Open project (+) and All Projects.",
                     ),
             )
             .footer(keep)
