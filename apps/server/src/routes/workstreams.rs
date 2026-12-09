@@ -14,11 +14,12 @@ use serde_json::json;
 
 use crate::domain::{run_task_snapshot, store, views};
 use crate::http::{json_response, ok, ApiResult};
+use crate::profile_scope;
 use crate::state::AppState;
 
 async fn list(State(state): State<AppState>, Query(params): Query<HashMap<String, String>>) -> ApiResult {
     let archived = matches!(params.get("archived").map(String::as_str), Some("1" | "true"));
-    Ok(ok(&json!({ "workstreams": views::list_workstream_views(&state.db, archived).await? })))
+    Ok(ok(&json!({ "workstreams": views::list_workstream_views(&state.db, archived, &profile_scope::current()).await? })))
 }
 
 async fn one(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {

@@ -91,9 +91,11 @@ fn view(row: &PgRow) -> sqlx::Result<NoteCaptureView> {
 }
 
 /// The most recent captures, newest first.
-pub async fn list(db: &PgPool) -> sqlx::Result<Vec<NoteCaptureView>> {
-    sqlx::query(&format!("{CAPTURE_SELECT} order by c.created_at desc, c.id asc limit $1"))
+/// `owner`'s captures, newest first.
+pub async fn list(db: &PgPool, owner: &str) -> sqlx::Result<Vec<NoteCaptureView>> {
+    sqlx::query(&format!("{CAPTURE_SELECT} where c.owner_profile_id = $2 order by c.created_at desc, c.id asc limit $1"))
         .bind(MAX_NOTE_CAPTURES)
+        .bind(owner)
         .fetch_all(db)
         .await?
         .iter()
@@ -153,11 +155,12 @@ pub async fn capture(db: &PgPool, title: &str, body: &str, actor_id: &str) -> an
     }
     let id = new_id("ncap");
     let mut tx = db.begin().await?;
-    sqlx::query("insert into note_captures (id, title, body, status, created_by) values ($1,$2,$3,'pending',$4)")
+    sqlx::query("insert into note_captures (id, title, body, status, created_by, owner_profile_id) values ($1,$2,$3,'pending',$4,$5)")
         .bind(&id)
         .bind(title)
         .bind(body)
         .bind(actor_id)
+        .bind(crate::profile_scope::current())
         .execute(&mut *tx)
         .await?;
     announce(&mut tx, &id).await?;
@@ -209,9 +212,10 @@ async fn process(db: &PgPool, id: &str) {
 }
 
 async fn route(db: &PgPool, id: &str) -> anyhow::Result<()> {
-    let status: Option<(String, String)> = sqlx::query_as("select status, body from note_captures where id = $1").bind(id).fetch_optional(db).await?;
-    let Some((_, body)) = status.filter(|(status, _)| status == "pending") else { return Ok(()) };
-    let projects = load_route_projects(db).await?;
+    let status: Option<(String, String, String)> =
+        sqlx::query_as("select status, body, owner_profile_id from note_captures where id = $1").bind(id).fetch_optional(db).await?;
+    let Some((_, body, owner)) = status.filter(|(status, _, _)| status == "pending") else { return Ok(()) };
+    let projects = load_route_projects(db, &owner).await?;
     let routed = route_note(&body, &projects);
     let basis = if projects.is_empty() || routed.shorthand.is_none() { "content" } else { "shorthand" };
     let decision = Decision { basis, confidence: routed.confidence, shorthand: routed.shorthand, reason: routed.reason, candidates: candidates_json(&routed.candidates) };
@@ -248,7 +252,14 @@ async fn file(db: &PgPool, id: &str, project_id: &str, decision: &Decision, acto
     let Some(capture) = capture else { anyhow::bail!("Unknown note capture") };
     let already = capture.get("status").and_then(Value::as_str) == Some("filed") && capture.get("project_note_id").is_some_and(|note| js::truthy(Some(note)));
     if !already {
-        let exists: Option<String> = sqlx::query_scalar("select id from projects where id = $1").bind(project_id).fetch_optional(&mut *tx).await?;
+        // Only a project of the capture's own profile.
+        let exists: Option<String> = sqlx::query_scalar(
+            "select p.id from projects p join note_captures c on c.owner_profile_id = p.owner_profile_id where p.id = $1 and c.id = $2",
+        )
+        .bind(project_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
         if exists.is_none() {
             anyhow::bail!("Unknown project");
         }

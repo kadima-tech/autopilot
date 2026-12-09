@@ -153,12 +153,13 @@ async fn rules(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationRul
         .collect()
 }
 
-/// Every target and rule, the projects' modes and the computers a rule can name.
-pub async fn overview(db: &PgPool) -> sqlx::Result<Value> {
+/// Every target and rule, the projects' modes and the computers a rule can
+/// name, as `owner` sees them: nothing about another profile's projects.
+pub async fn overview(db: &PgPool, owner: &str) -> sqlx::Result<Value> {
     let target_rows = sqlx::query("select * from investigation_targets where state <> 'revoked' order by created_at desc").fetch_all(db).await?;
     let rule_rows = sqlx::query("select * from investigation_rules order by created_at asc, id asc").fetch_all(db).await?;
     let projects: Vec<(String, String, Option<Value>)> =
-        sqlx::query_as("select id, name, configuration from projects order by name asc").fetch_all(db).await?;
+        sqlx::query_as("select id, name, configuration from projects where owner_profile_id = $1 order by name asc").bind(owner).fetch_all(db).await?;
     // The worker hub marks a runtime online while its connection is open.
     let computers: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "select id, name, status from runtimes where approval_state = 'approved' and removed_at is null order by name asc",
@@ -166,8 +167,8 @@ pub async fn overview(db: &PgPool) -> sqlx::Result<Value> {
     .fetch_all(db)
     .await?;
     Ok(json!({
-        "targets": targets(db, &target_rows).await?,
-        "rules": rules(db, &rule_rows).await?,
+        "targets": crate::profile_scope::keep_own(db, owner, list(serde_json::to_value(targets(db, &target_rows).await?))).await?,
+        "rules": crate::profile_scope::keep_own(db, owner, list(serde_json::to_value(rules(db, &rule_rows).await?))).await?,
         "projects": projects.into_iter().map(|(id, name, configuration)| {
             let configuration = Value::Object(object(configuration));
             json!({ "id": id, "name": name, "mode": project_investigation_mode(&configuration).as_str() })
@@ -176,6 +177,13 @@ pub async fn overview(db: &PgPool) -> sqlx::Result<Value> {
             json!({ "runtimeId": id, "name": name.unwrap_or_else(|| id.clone()), "online": status.as_deref() == Some("online") })
         }).collect::<Vec<_>>(),
     }))
+}
+
+fn list(value: serde_json::Result<Value>) -> Vec<Value> {
+    match value {
+        Ok(Value::Array(items)) => items,
+        _ => Vec::new(),
+    }
 }
 
 /// Appended without failing the change it records, as the TypeScript side did.

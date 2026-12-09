@@ -28,7 +28,7 @@ use sqlx::{PgPool, Row};
 use super::discovery_assess::{assess_discovery, finding, DiscoveryOutcome, DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS};
 use super::native::{project_node, NativeBinding, NativePlugin, WorkflowCall};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::workflow_dispatch::{deliver_workflow_event, Delivered, WorkflowEvent};
+use crate::domain::workflow_dispatch::{deliver_workflow_event_on, Delivered, WorkflowEvent};
 
 pub const DISCOVERY_PLUGIN_ID: &str = "autopilot.discovery";
 /// The reason code of an outcome that is discovery failing, not discovery asking.
@@ -329,11 +329,21 @@ pub fn needs_human(headline: &str) -> DiscoveryOutcome {
     }
 }
 
+/// The discovery run an outcome comes from: its ticket, who asked, and the
+/// step workstream its turn ran on, whose timeline records what it sends.
+struct Run<'a> {
+    project_id: &'a str,
+    task_id: &'a str,
+    payload: &'a Value,
+    step: Option<&'a str>,
+}
+
 /// The project's discovery node: the first node whose container is discovery's.
-async fn emit(reach: &Reach<'_>, project_id: &str, kind: &str, node_id: Option<String>, task_id: &str, mut body: Value) -> Result<Delivered> {
-    body["taskId"] = json!(task_id);
+async fn emit(reach: &Reach<'_>, run: &Run<'_>, kind: &str, node_id: Option<String>, mut body: Value) -> Result<Delivered> {
+    body["taskId"] = json!(run.task_id);
     body["fromDiscovery"] = json!(true);
-    deliver_workflow_event(reach, None, &WorkflowEvent { project_id: project_id.to_string(), kind: kind.to_string(), source_node_id: node_id, payload: body }).await
+    let event = WorkflowEvent { project_id: run.project_id.to_string(), kind: kind.to_string(), source_node_id: node_id, payload: body };
+    deliver_workflow_event_on(reach, &event, run.step).await
 }
 
 fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &Delivered) -> Value {
@@ -341,7 +351,8 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
 }
 
 /// `emitOutcome`: record the outcome on the ticket and emit the next event from the discovery node.
-async fn emit_outcome(reach: &Reach<'_>, project_id: &str, task_id: &str, outcome: &DiscoveryOutcome, bug: bool, payload: &Value, constraints: &[String]) -> Result<Value> {
+async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutcome, bug: bool, constraints: &[String]) -> Result<Value> {
+    let (project_id, task_id, payload) = (run.project_id, run.task_id, run.payload);
     let node_id = project_node(reach.db, project_id, DISCOVERY_AGENT).await?.map(|node| node.id);
     let record = stored_record(outcome, bug, constraints, &js::now_iso());
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(reach.db).await?;
@@ -353,7 +364,7 @@ async fn emit_outcome(reach: &Reach<'_>, project_id: &str, task_id: &str, outcom
             "trigger": payload.get("trigger").cloned().unwrap_or(Value::Null),
             "brief": brief,
         });
-        let delivery = emit(reach, project_id, "ticket.ready", node_id, task_id, body).await?;
+        let delivery = emit(reach, run, "ticket.ready", node_id, body).await?;
         return Ok(judgement(outcome.verdict, &outcome.headline, Some(&brief.repo_id), &delivery));
     }
     let mut body = json!({
@@ -368,7 +379,7 @@ async fn emit_outcome(reach: &Reach<'_>, project_id: &str, task_id: &str, outcom
     if let Some(options) = &outcome.options {
         body["options"] = json!(options);
     }
-    let delivery = emit(reach, project_id, "work.state_changed", node_id, task_id, body).await?;
+    let delivery = emit(reach, run, "work.state_changed", node_id, body).await?;
     Ok(judgement(outcome.verdict, &outcome.headline, None, &delivery))
 }
 
@@ -431,7 +442,9 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
         let node_id = node_id.clone();
         let task_id = task_id.clone();
         async move {
-            let delivery = emit(reach, project_id, "work.state_changed", node_id, &task_id, json!({ "verdict": "needs_human", "headline": headline })).await?;
+            // Refused before a turn ran: no step workstream exists to record it on.
+            let run = Run { project_id, task_id: &task_id, payload, step: None };
+            let delivery = emit(reach, &run, "work.state_changed", node_id, json!({ "verdict": "needs_human", "headline": headline })).await?;
             Ok::<Value, anyhow::Error>(judgement("needs_human", &headline, None, &delivery))
         }
     };
@@ -463,21 +476,23 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
 /// from that plus the repositories, the design and the work already in flight.
 async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value> {
     let turn_id = result.get("turnId").and_then(Value::as_str).unwrap_or_default();
-    let Some(turn) = sqlx::query("select project_id, objective from node_turns where id = $1").bind(turn_id).fetch_optional(reach.db).await? else { return Ok(Value::Null) };
+    let Some(turn) = sqlx::query("select project_id, objective, step_workstream_id from node_turns where id = $1").bind(turn_id).fetch_optional(reach.db).await? else { return Ok(Value::Null) };
     let project_id: String = turn.try_get("project_id")?;
     let objective: String = turn.try_get::<Option<String>, _>("objective")?.unwrap_or_default();
     let payload = json!({ "actorId": ticket_line(&objective, "Actor"), "trigger": ticket_line(&objective, "Trigger") });
     let Some(task_id) = ticket_line(&objective, "Ticket") else { return Ok(Value::Null) };
+    let step: Option<String> = turn.try_get("step_workstream_id")?;
+    let run = Run { project_id: &project_id, task_id: &task_id, payload: &payload, step: step.as_deref() };
     let failed = |headline: String| needs_human(&headline);
     if result.get("status").and_then(Value::as_str) != Some("completed") {
         let error = result.get("error").and_then(Value::as_str).map(js::trim).filter(|error| !error.is_empty());
         let headline = error.unwrap_or("Discovery did not finish inspecting this package.").to_string();
-        return emit_outcome(reach, &project_id, &task_id, &failed(headline), false, &payload, &[]).await;
+        return emit_outcome(reach, &run, &failed(headline), false, &[]).await;
     }
     let found = object(result.get("output")).and_then(|value| value.as_object().cloned()).unwrap_or_default();
     let mut snapshot = match observe_package(reach.db, &project_id, &task_id, &found_input(&found)).await? {
         Ok(snapshot) => snapshot,
-        Err(error) => return emit_outcome(reach, &project_id, &task_id, &failed(error), false, &payload, &[]).await,
+        Err(error) => return emit_outcome(reach, &run, &failed(error), false, &[]).await,
     };
     if let Some(summary) = found.get("summary").filter(|summary| summary.is_string()) {
         snapshot["summary"] = summary.clone();
@@ -489,11 +504,11 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
     }
     let bug = snapshot["package"]["bug"] == json!(true);
     match assess_discovery(&snapshot) {
-        Err(error) => emit_outcome(reach, &project_id, &task_id, &failed(error), bug, &payload, &[]).await,
+        Err(error) => emit_outcome(reach, &run, &failed(error), bug, &[]).await,
         Ok(outcome) => {
             // The constraints the ticket states, which an option that breaks one quotes.
             let constraints = user_constraints(snapshot["package"]["objective"].as_str().unwrap_or_default());
-            emit_outcome(reach, &project_id, &task_id, &outcome, bug, &payload, &constraints).await
+            emit_outcome(reach, &run, &outcome, bug, &constraints).await
         }
     }
 }

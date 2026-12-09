@@ -972,6 +972,9 @@ pub struct ProjectHarnessPolicy {
     pub harness_models: IndexMap<String, String>,
     /// Ask Jev to choose the model when nothing else did; on unless turned off.
     pub auto_route_models: bool,
+    /// Run on another allowed harness when the chosen one is not assigned or
+    /// not online, recording why; on unless `harnessFallback: false`.
+    pub harness_fallback: bool,
 }
 
 #[crate::contract]
@@ -1035,6 +1038,7 @@ pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
         harness_models: string_map(first_present(config, &["harnessModels", "models"])),
         auto_route_models: config.get("autoRouteModels") != Some(&Value::Bool(false))
             && config.get("autoRoute") != Some(&Value::Bool(false)),
+        harness_fallback: config.get("harnessFallback") != Some(&Value::Bool(false)),
     }
 }
 
@@ -1271,6 +1275,8 @@ mod tests {
         assert!(project_allows_harness(&policy, "scripted"));
         assert!(!project_allows_harness(&policy, "grok"));
         assert!(project_harness_policy(&json!({})).auto_route_models);
+        assert!(project_harness_policy(&json!({})).harness_fallback, "fallback is on unless turned off");
+        assert!(!project_harness_policy(&json!({ "harnessFallback": false })).harness_fallback);
     }
 
     #[test]

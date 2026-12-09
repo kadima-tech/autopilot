@@ -48,7 +48,13 @@ mod tests {
         let refused = acquire(dir.path()).err().expect("the second worker is refused");
         assert!(refused.to_string().contains("another worker is already running"), "{refused}");
         drop(first);
-        acquire(dir.path()).expect("the data directory is free once the first worker stops");
+        // A process another test spawns at this moment shares the lock until
+        // it execs, so allow it a moment to let go.
+        let started = std::time::Instant::now();
+        while let Err(err) = acquire(dir.path()) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the data directory is free once the first worker stops: {err}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]

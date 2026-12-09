@@ -573,7 +573,10 @@ pub fn history_entry(
                 _ => "PM status changed",
             }
             .to_owned(),
-            text_at(payload, "error"),
+            // Why the failure, else why the configured harness was skipped: never a silent switch.
+            Some(text_at(payload, "error"))
+                .filter(|error| !error.is_empty())
+                .unwrap_or_else(|| text_at(payload, "harnessFallback")),
         ),
         "agent.progress" => {
             let message = text_at(payload, "message").trim().to_owned();
@@ -857,19 +860,24 @@ pub fn note_listing<'a>(
     }
 }
 
-pub fn notes_should_reload(
-    showing_notes: bool,
+/// Whether a project tab's list (Notes, MCPs) is read again. Opening the
+/// tab always reads, since a held list may predate a write made elsewhere
+/// (a PM action, a promotion). A change hint for the list reads it while the
+/// tab shows or while a list for this project is held, so returning to the
+/// tab already shows the change.
+pub fn list_should_reload(
+    showing: bool,
     has_project: bool,
     list_for_project: bool,
-    notes_hint: bool,
+    hint: bool,
 ) -> bool {
     if !has_project {
         return false;
     }
-    if notes_hint {
-        return showing_notes || list_for_project;
+    if hint {
+        return showing || list_for_project;
     }
-    showing_notes
+    showing
 }
 
 /// `CHAT_SPECS.planning.composer`: Stop and a harness picker; a message sent
@@ -2121,6 +2129,16 @@ mod tests {
             ),
             Some(("Could not finish responding".into(), "boom".into()))
         );
+        assert_eq!(
+            line(
+                "turn.status",
+                json!({ "status": "queued", "harnessFallback": "Fell back to \"claude\": dsh is not online." })
+            ),
+            Some((
+                "Waiting for a PM runtime".into(),
+                "Fell back to \"claude\": dsh is not online.".into()
+            ))
+        );
         assert_eq!(line("agent.progress", json!({ "message": "Bash" })), None);
         assert_eq!(
             line("agent.progress", json!({ "message": "Reading the board" })),
@@ -2196,18 +2214,33 @@ mod tests {
     #[test]
     fn a_held_notes_list_is_reread_after_promotion_or_refinement() {
         assert!(
-            notes_should_reload(true, true, true, false),
+            list_should_reload(true, true, true, false),
             "reopening Notes must read again; a held list still shows archived notes as open"
         );
         assert!(
-            notes_should_reload(false, true, true, true),
+            list_should_reload(false, true, true, true),
             "a notes hint must refresh a held list even from another tab"
         );
-        assert!(notes_should_reload(true, true, false, false));
-        assert!(notes_should_reload(true, true, false, true));
-        assert!(!notes_should_reload(false, true, false, true));
-        assert!(!notes_should_reload(true, false, false, false));
-        assert!(!notes_should_reload(false, false, true, true));
+        assert!(list_should_reload(true, true, false, false));
+        assert!(list_should_reload(true, true, false, true));
+        assert!(!list_should_reload(false, true, false, true));
+        assert!(!list_should_reload(true, false, false, false));
+        assert!(!list_should_reload(false, false, true, true));
+    }
+
+    #[test]
+    fn a_held_mcp_list_shows_a_server_the_pm_saved() {
+        // The list was read empty, then the PM's save_mcp (or remove_mcp)
+        // announced `projects` while the Conversation tab was open.
+        assert!(
+            list_should_reload(false, true, true, true),
+            "the hint must refresh the held list from another tab"
+        );
+        assert!(
+            list_should_reload(true, true, true, false),
+            "returning to the MCPs tab must read again rather than show the held list"
+        );
+        assert!(list_should_reload(true, true, true, true));
     }
 
     #[test]

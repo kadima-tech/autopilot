@@ -36,7 +36,7 @@ async fn reviews(State(state): State<AppState>, Query(params): Query<HashMap<Str
         project_task_id: param("projectTaskId"),
         design_for_task_id: param("designForTaskId"),
     };
-    Ok(ok(&json!({ "reviews": list_design_review_summaries(&state.db, &filter).await? })))
+    Ok(ok(&json!({ "reviews": crate::profile_scope::own_list(&state.db, &list_design_review_summaries(&state.db, &filter).await?).await? })))
 }
 
 async fn review(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {

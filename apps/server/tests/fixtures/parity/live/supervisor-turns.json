@@ -1373,7 +1373,10 @@
     "answer": null,
     "received": [
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run <generated>",
+        "runId": "<generated>",
         "type": "error"
       }
     ],
@@ -2863,7 +2866,10 @@
     "answer": null,
     "received": [
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run <generated>",
+        "runId": "<generated>",
         "type": "error"
       }
     ],
