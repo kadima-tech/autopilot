@@ -21,6 +21,7 @@ fn names(lease: &Option<Value>) -> Vec<String> {
 async fn a_signed_in_server_granted_to_the_pm_is_leased_to_its_turn() {
     let Some(database) = Database::open().await else { return };
     let db = database.pool().await;
+    autopilot_server::db::apply_schema(&db).await.unwrap();
     sqlx::query("insert into projects (id, name, slug) values ('proj_pm', 'P', 'proj-pm')").execute(&db).await.unwrap();
     sqlx::query(
         "insert into project_mcp_servers (id, project_id, name, transport, url, auth, access, oauth_connected)
