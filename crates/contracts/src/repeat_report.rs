@@ -100,4 +100,49 @@ mod tests {
             "Investigation · Needs you · Missing access to investigate\nEarlier attempts: #1\nMissing access: not named\nNothing is implemented until the investigation can look where the failure happens."
         );
     }
+
+    #[test]
+    fn earlier_attempts_are_read_by_number_from_their_section_and_not_their_pull_requests() {
+        let body = [
+            "### Description",
+            "Still broken. See #12 for context.",
+            "",
+            "### Earlier attempts",
+            "",
+            "This symptom was reported before and still fails after these attempts.",
+            "",
+            "- [#573](https://x/573) Capture fails (closed)",
+            "  - Pull requests: [#580](https://x/580) Fix (merged)",
+            "- #583",
+            "- [#573](https://x/573) again",
+            "",
+            "### Where it happened",
+            "- [#999](https://x/999) not an attempt",
+        ]
+        .join("\n");
+        assert_eq!(repeat_report_of(&body), Some(RepeatReport { earlier_issues: vec![573, 583], symptom: None }));
+        assert_eq!(repeat_report_of("| **Symptom** | `sym_0123456789ab` |"), Some(RepeatReport { earlier_issues: vec![], symptom: Some("sym_0123456789ab".into()) }));
+        assert_eq!(repeat_report_of("Add dark mode. Fixes #12."), None);
+        assert_eq!(repeat_report_of(""), None);
+    }
+
+    #[test]
+    fn the_investigation_note_reads_the_same_everywhere() {
+        let recorded = serde_json::json!({
+            "status": "recorded", "earlier": ["#573 Capture fails"], "whyEarlierFixesDidNotHold": "The caller had no workstream.",
+            "evidence": ["no checkout recorded"], "missingAccess": null, "workstreamId": "ws_1", "updatedAt": "",
+            "label": investigation_state_label("recorded"), "open": false,
+        });
+        assert_eq!(
+            investigation_message(&recorded),
+            [
+                "Investigation · Investigated · Earlier fixes explained",
+                "Earlier attempts: #573 Capture fails",
+                "Why the earlier fixes didn't hold: The caller had no workstream.",
+                "Evidence: no checkout recorded",
+            ]
+            .join("\n")
+        );
+        assert!(investigation_is_open("investigating"));
+    }
 }

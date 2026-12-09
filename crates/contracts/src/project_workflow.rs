@@ -337,4 +337,53 @@ mod tests {
         assert_eq!(back["nodes"][0]["position"], json!({ "x": 10, "y": 20 }));
         assert_eq!(back["origin"], json!("community"));
     }
+
+    #[test]
+    fn a_node_with_no_view_is_a_step_without_a_screen() {
+        let parsed: ProjectWorkflow = crate::parse(&json!({
+            "version": 1, "name": "Mine",
+            "nodes": [
+                { "id": "planning", "title": "Planning", "plugin": "autopilot.planning", "view": "autopilot.planning/view", "agent": "autopilot.planning/pm", "order": 0, "lead": true },
+                { "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 4, "lead": false }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(parsed.nodes[1].view, None);
+        assert_eq!(parsed.nodes[1].agent.as_deref(), Some("autopilot.review/agent"));
+    }
+
+    #[test]
+    fn a_named_entry_must_be_the_lead_and_every_reference_a_node() {
+        let with = |nodes: Vec<Value>, extra: Value| {
+            let mut value = workflow(nodes);
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            crate::parse::<ProjectWorkflow>(&value)
+        };
+        let by_entry = with(vec![node("design", 0, false)], json!({ "entry": "design" })).unwrap();
+        assert_eq!(crate::workflow_events::workflow_entry(&by_entry).map(|node| node.id.as_str()), Some("design"));
+        assert!(with(vec![node("planning", 0, true)], json!({ "entry": "planning" })).is_ok());
+        let disagree = with(vec![node("planning", 0, true), node("design", 1, false)], json!({ "entry": "design" })).unwrap_err();
+        assert_eq!(
+            disagree.message(),
+            "The entry point and the Project Lead must be the same node (\"design\" is the entry and \"planning\" is marked as the lead)."
+        );
+        let dangling = with(vec![node("planning", 0, true)], json!({ "entry": "missing", "links": [{ "from": "planning", "to": "gone", "trigger": "design.requested" }] })).unwrap_err();
+        assert_eq!(
+            dangling.issues.iter().map(|issue| issue.message.as_str()).collect::<Vec<_>>(),
+            [
+                "The entry point \"missing\" is not one of this workflow's nodes.",
+                "The link from \"planning\" to \"gone\" names a node this workflow does not have.",
+            ]
+        );
+    }
+
+    #[test]
+    fn saving_a_configuration_keeps_the_stored_workflow_and_cannot_set_one() {
+        let stored = workflow(vec![node("planning", 0, true)]);
+        let keep = |previous: Value, next: Value| Value::Object(keep_project_workflow(&previous, next.as_object().cloned().unwrap()));
+        assert_eq!(keep(json!({ "workflow": stored, "a": 1 }), json!({ "b": 2 })), json!({ "b": 2, "workflow": stored }));
+        assert_eq!(keep(json!({ "workflow": stored }), json!({ "workflow": workflow(vec![]) })), json!({ "workflow": stored }));
+        assert_eq!(keep(json!({}), json!({ "workflow": workflow(vec![]), "b": 2 })), json!({ "b": 2 }));
+        assert_eq!(keep(Value::String(json!({ "workflow": stored }).to_string()), json!({ "b": 2 })), json!({ "b": 2, "workflow": stored }));
+    }
 }

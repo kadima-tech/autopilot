@@ -110,4 +110,20 @@ mod tests {
         assert_eq!(choice(Some(ProjectWorkflowNodeHarness { adapter: "  ".into(), model: None, profile_id: None }), json!({})), None);
         assert!(node_harness_missing("Review").starts_with("Review has no harness: choose one for this step on the workflow screen"));
     }
+
+    #[test]
+    fn a_node_saves_its_harness_trimmed_and_refuses_an_empty_one() {
+        let node = json!({ "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 1 });
+        let with = |harness: Value| {
+            let mut value = node.clone();
+            value["harness"] = harness;
+            crate::parse::<crate::project_workflow::ProjectWorkflowNode>(&value)
+        };
+        let parsed = with(json!({ "adapter": " claude ", "model": "opus" })).unwrap();
+        assert_eq!(serde_json::to_value(parsed.harness).unwrap(), json!({ "adapter": "claude", "model": "opus" }));
+        assert!(crate::parse::<crate::project_workflow::ProjectWorkflowNode>(&node).unwrap().harness.is_none());
+        assert!(with(json!({ "adapter": "" })).is_err());
+        let trimmed = choice(None, json!({ "planning": { "workerAdapter": " claude " } })).unwrap();
+        assert_eq!((trimmed.adapter.as_str(), trimmed.source), ("claude", NodeHarnessSource::Worker));
+    }
 }
