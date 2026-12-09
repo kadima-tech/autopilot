@@ -1,6 +1,8 @@
 //! `workstream.forkTranscript` (and the PM's `fork_workstream`): a new
 //! workstream that starts from an old one's transcript, on its branch and
-//! with its change request, and the old one archived. Port of
+//! with its change request, and the old one archived. An investigation's
+//! continuation or fork stays an investigation: no repository, branch,
+//! checkout or change request. Port of
 //! `forkTranscript` in `apps/api/src/domain/commands.ts`; runs here when this
 //! server owns the run lifecycle, since it starts a task and archives.
 
@@ -52,6 +54,7 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
     let workstream_id = payload.workstream_id.as_str();
     let archive_source = payload.archive_source;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
+    let investigation = optional(&ws, "kind").as_deref() == Some("investigation");
 
     let events: Vec<(String, Value)> = sqlx::query_as("select type, payload from events where workstream_id = $1 order by seq asc").bind(workstream_id).fetch_all(db).await?;
     let (mut messages, mut summaries, mut commits) = (Vec::new(), Vec::new(), Vec::new());
@@ -103,12 +106,17 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
     lines.push(if commits.is_empty() { String::new() } else { "## Commits on the branch".into() });
     lines.extend(tail(&commits, 20).into_iter().map(|line| format!("- {line}")));
     lines.push(String::new());
-    lines.push(format!(
-        "This workstream continues on the same branch, `{}` (targeting `{}`): your checkout starts from everything pushed there{}.",
-        written(&ws, "branch"),
-        written(&ws, "base_branch"),
-        pr_url.as_ref().map(|url| format!(", and its pull request ({url}) stays this workstream's")).unwrap_or_default()
-    ));
+    lines.push(if investigation {
+        // An investigation has no branch or checkout: its continuation stays read-only too.
+        "This continues the investigation: read and report as before, with no branch, checkout or change request.".into()
+    } else {
+        format!(
+            "This workstream continues on the same branch, `{}` (targeting `{}`): your checkout starts from everything pushed there{}.",
+            written(&ws, "branch"),
+            written(&ws, "base_branch"),
+            pr_url.as_ref().map(|url| format!(", and its pull request ({url}) stays this workstream's")).unwrap_or_default()
+        )
+    });
     lines.push("Continue the work from here.".into());
     let transcript = lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
 
@@ -129,7 +137,7 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         .collect();
     let create = TaskCreate {
         project_id: text(&ws, "project_id"),
-        repo_id: optional(&ws, "repo_id"),
+        repo_id: if investigation { None } else { optional(&ws, "repo_id") },
         title: format!("Continue: {}", js::truncate(&written(&ws, "title"), 50)),
         objective: transcript,
         risk: Risk::Low,
@@ -138,11 +146,12 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         profile_id,
         requires_approval: None,
         attachments,
-        project_task_id: optional(&ws, "project_task_id"),
-        investigation: false,
-        runtime_id: None,
+        project_task_id: if investigation { None } else { optional(&ws, "project_task_id") },
+        investigation,
+        // An investigation reads on the computer it was pinned to; its continuation stays there.
+        runtime_id: if investigation { optional(&ws, "required_runtime_id") } else { None },
     };
-    let continuing = archive_source.then(|| continuation_of(&ws));
+    let continuing = (archive_source && !investigation).then(|| continuation_of(&ws));
     let created = match create_task_continuing(reach, &create, actor_id, continuing.as_ref()).await? {
         Ok(created) => created,
         Err(error) => return Ok(Err(error)),

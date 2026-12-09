@@ -16,7 +16,7 @@ use sqlx::PgPool;
 
 use support::parity::{Check, command, compare_transcript, normalize, rows_json};
 use support::worker::{admit, mask, wait_for, Worker, SETTLE};
-use support::{repo_root, start, start_with, Database, Server};
+use support::{repo_root, seed, start, start_with, Database, Server};
 
 /// No CI poll may read a forge between the steps.
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
@@ -54,12 +54,6 @@ async fn step(check: &mut Check<'_>, paths: &[(&str, &str)], name: &str, payload
 async fn observe(check: &mut Check<'_>, db: &PgPool, paths: &[(&str, &str)], name: &str, sql: &str) {
     let rows = rows_json(db, sql).await;
     check.observe(name, None, (200, clean(&rows, paths)));
-}
-
-async fn seed(db: &PgPool, statements: &[&str]) {
-    for statement in statements {
-        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
-    }
 }
 
 const CAPTURES: &str = "select title, body, status, project_id, route_basis, route_confidence::text as confidence, route_shorthand, reason, error, candidates,

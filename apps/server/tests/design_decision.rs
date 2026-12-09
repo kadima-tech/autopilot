@@ -9,15 +9,9 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::command;
-use support::{start_with, Database, Server};
+use support::{seed, start_with, Database, Server};
 
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
-
-async fn seed(db: &PgPool, statements: &[&str]) {
-    for statement in statements {
-        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
-    }
-}
 
 /// A project whose board starts workers without asking, and a ticket marked Needs design with no design.
 async fn seed_gated_ticket(db: &PgPool) {

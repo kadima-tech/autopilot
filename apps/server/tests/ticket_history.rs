@@ -8,18 +8,11 @@ mod support;
 
 use autopilot_server::domain::{planning_context, ticket_history};
 use serde_json::{json, Value};
-use sqlx::PgPool;
 
 use support::parity::command;
-use support::{start_with, Database};
+use support::{seed, start_with, Database};
 
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
-
-async fn seed(db: &PgPool, statements: &[&str]) {
-    for statement in statements {
-        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
-    }
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {

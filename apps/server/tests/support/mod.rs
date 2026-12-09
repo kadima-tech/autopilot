@@ -203,3 +203,10 @@ impl Database {
         self.engine.close().await.unwrap();
     }
 }
+
+/// Runs each seeding statement in order, naming the one that failed.
+pub async fn seed(db: &sqlx::PgPool, statements: &[&str]) {
+    for statement in statements {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+}
