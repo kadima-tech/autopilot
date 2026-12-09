@@ -330,7 +330,7 @@ pub async fn require_operator(
             Ok(profile) => {
                 request.extensions_mut().insert(profile);
             }
-            Err(response) => return response,
+            Err(response) => return *response,
         }
     }
     next.run(request).await
@@ -339,7 +339,7 @@ pub async fn require_operator(
 /// The profile an accepted operator request acts as: the one its
 /// [`PROFILE_HEADER`](crate::profile_scope::PROFILE_HEADER) names, or the
 /// default profile.
-async fn requested_profile(state: &AppState, headers: &HeaderMap) -> Result<ActingProfile, Response> {
+async fn requested_profile(state: &AppState, headers: &HeaderMap) -> Result<ActingProfile, Box<Response>> {
     let requested = header_str(headers, crate::profile_scope::PROFILE_HEADER);
     crate::profile_scope::resolve(&state.db, requested).await.map(ActingProfile)
 }
@@ -349,7 +349,7 @@ async fn session(State(state): State<AppState>, headers: HeaderMap) -> Response 
     let profile = match acting_profile(authorize(&Method::GET, "/api/snapshot", &headers, config)) {
         Some(_) => match requested_profile(&state, &headers).await {
             Ok(profile) => Some(profile),
-            Err(response) => return response,
+            Err(response) => return *response,
         },
         None => None,
     };

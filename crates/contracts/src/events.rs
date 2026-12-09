@@ -152,6 +152,11 @@ pub enum ReviewAutomationAction {
     Merge,
     /// An approved change was not merged, and why.
     MergeBlocked,
+    /// A changes-requested review sent its comments back to this workstream
+    /// along the workflow's link from Review to Engineering.
+    Returned,
+    /// The comments did not reach the workstream along that link, and why.
+    ReturnFailed,
 }
 
 /// Where a workflow step's node turn stands.
@@ -171,6 +176,30 @@ pub struct StepStatus {
     #[contract(id)]
     pub turn_id: String,
     pub status: StepState,
+    #[contract(default)]
+    pub message: String,
+    /// The turn's agent events are kept on this workstream. Absent on a step
+    /// recorded before they were, so its empty activity is told apart.
+    pub records_turns: Option<bool>,
+}
+
+/// A workflow node an event left or reached, as the project's workflow named it then.
+#[contract]
+pub struct WorkflowNodeRef {
+    pub id: String,
+    pub title: String,
+    pub capability: Option<String>,
+}
+
+/// A workflow event was sent along the project's links: from which node and
+/// which nodes it reached (none when no link carries it); the message says
+/// so in words.
+#[contract]
+pub struct WorkflowDelivered {
+    pub event: String,
+    pub from: Option<WorkflowNodeRef>,
+    #[contract(default)]
+    pub reached: Vec<WorkflowNodeRef>,
     #[contract(default)]
     pub message: String,
 }
@@ -806,6 +835,7 @@ payloads! {
         "discovery.decided" => DiscoveryDecided(DiscoveryDecided),
         "review.automated" => ReviewAutomated(ReviewAutomated),
         "step.status" => StepStatus(StepStatus),
+        "workflow.delivered" => WorkflowDelivered(WorkflowDelivered),
         "routing.decided" => RoutingDecided(RoutingDecided),
         "approval.requested" => ApprovalRequested(ApprovalRequested),
         "approval.resolved" => ApprovalResolved(ApprovalResolved),
@@ -901,6 +931,7 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("discovery.decided", &[("message", 8_000)]),
     ("review.automated", &[("message", 8_000)]),
     ("step.status", &[("message", 16_000)]),
+    ("workflow.delivered", &[("message", 4_000)]),
     ("workstream.created", &[("goal", 1_000_000)]),
     ("user.message", &[("text", 1_000_000)]),
     ("agent.message", &[("text", 256_000)]),

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::{command, compare_transcript, rows_json};
-use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
+use support::worker::{admit, fence, queue_run, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start, start_with, Database};
 
 async fn runtime_row(db: &PgPool) -> Value {
@@ -39,17 +39,6 @@ async fn run_rows(db: &PgPool, run: &str) -> Value {
         "checkpoint": rows_json(db, &format!("select interruptions, recoveries, safe_point, parked_reason from run_checkpoints where run_id = '{run}'")).await,
         "events": rows_json(db, &format!("select type, actor_id, payload from events where run_id = '{run}' order by seq")).await,
     })
-}
-
-async fn queue_run(db: &PgPool, id: &str) {
-    for statement in [
-        format!("insert into workstreams (id, project_id, title, branch) values ('ws_{id}', 'proj_parity', '{id}', '{id}')"),
-        format!("insert into tasks (id, workstream_id, title) values ('task_{id}', 'ws_{id}', 'Task')"),
-        format!("insert into runs (id, task_id, workstream_id, adapter, status) values ('{id}', 'task_{id}', 'ws_{id}', 'scripted', 'queued')"),
-    ] {
-        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
-    }
-    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
 }
 
 /// One worker's whole life against one hub.

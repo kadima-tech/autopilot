@@ -53,6 +53,7 @@ export const CORE_TOOL_HANDLERS = [
   "investigate",
   "workstream.status",
   "desktop",
+  "release.report",
 ] as const;
 
 /** Environment variables a tool definition may reference as `env:NAME`. */

@@ -899,6 +899,49 @@
           },
           "method": "POST",
           "name": "record_playbook_entry"
+        },
+        {
+          "description": "Report one pre-release check, one runbook step or the outcome of the release this run carries out, so the user sees each result on the release. Only a release run holds it.",
+          "endpoint": "/api/agent/tools/release",
+          "input": {
+            "properties": {
+              "detail": {
+                "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "check",
+                  "step",
+                  "outcome"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "The check or runbook step.",
+                "type": "string"
+              },
+              "state": {
+                "description": "passed, failed or skipped for a check or step; released, blocked or failed for the outcome.",
+                "type": "string"
+              },
+              "step": {
+                "description": "The runbook step that failed (a failed outcome).",
+                "type": "string"
+              },
+              "version": {
+                "description": "The version released (a released outcome).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "state"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "report_release"
         }
       ]
     }

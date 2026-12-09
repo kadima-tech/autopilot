@@ -55,10 +55,21 @@
       },
       "type": "task.create"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "\"opencode\" has no account set up. Add one in Settings → Accounts, then try again.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/no-account-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
     }
   },
   {
@@ -71,10 +82,21 @@
       },
       "type": "task.create"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "\"grok\" is not installed on any online runtime (available: claude, codex)",
-      "ok": false
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/missing-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
     }
   },
   {
@@ -178,7 +200,7 @@
     },
     "status": 400,
     "response": {
-      "error": "Reopen this cancelled planning task before starting a worker",
+      "error": "Reopen this cancelled planning task before starting a worker.",
       "ok": false
     }
   },
@@ -817,6 +839,10 @@
         "repoId": "repo_start",
         "requiresApproval": false,
         "runId": "<generated>",
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
         "taskId": "<generated>",
         "workstreamId": "<generated>"
       }
@@ -964,6 +990,36 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "message": "Ticket claimed and an agent was started for this card.",
+          "mode": "workstream",
+          "projectId": "proj_start",
+          "projectTaskId": "ptask_choice",
+          "trigger": "start"
+        },
+        "type": "project_task.started"
       }
     ]
   },
@@ -993,6 +1049,10 @@
         "repoId": "repo_start",
         "requiresApproval": false,
         "runId": "<generated>",
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
         "taskId": "<generated>",
         "workstreamId": "<generated>"
       }
@@ -1140,6 +1200,36 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "message": "Ticket claimed and an agent was started for this card.",
+          "mode": "workstream",
+          "projectId": "proj_start",
+          "projectTaskId": "ptask_plain",
+          "trigger": "start"
+        },
+        "type": "project_task.started"
       }
     ]
   },
@@ -1165,6 +1255,10 @@
         "repoId": "repo_start",
         "requiresApproval": false,
         "runId": "<generated>",
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
         "taskId": "<generated>",
         "workstreamId": "<generated>"
       }
@@ -1312,6 +1406,36 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "message": "Ticket claimed and an agent was started for this card.",
+          "mode": "workstream",
+          "projectId": "proj_start",
+          "projectTaskId": "ptask_gh",
+          "trigger": "start"
+        },
+        "type": "project_task.started"
       }
     ]
   },
@@ -1338,6 +1462,10 @@
         "repoId": "repo_start2",
         "requiresApproval": false,
         "runId": "<generated>",
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
         "taskId": "<generated>",
         "workstreamId": "<generated>"
       }
@@ -1485,6 +1613,36 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "message": "Ticket claimed and an agent was started for this card.",
+          "mode": "workstream",
+          "projectId": "proj_start",
+          "projectTaskId": "ptask_app",
+          "trigger": "start"
+        },
+        "type": "project_task.started"
       }
     ]
   },
@@ -1516,7 +1674,7 @@
       },
       {
         "id": "ptask_gh",
-        "status": "review",
+        "status": "in_progress",
         "worker_adapter": null,
         "worker_model": null,
         "worker_profile_id": null
@@ -2977,6 +3135,36 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "message": "Ticket claimed and an agent was started for this card.",
+          "mode": "workstream",
+          "projectId": "proj_start",
+          "projectTaskId": "ptask_choice",
+          "trigger": "start"
+        },
+        "type": "project_task.started"
       },
       {
         "actor_id": "local-user",

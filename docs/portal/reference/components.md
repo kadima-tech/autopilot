@@ -2,7 +2,7 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 50 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 51 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
@@ -73,6 +73,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | [`plugins/canvas`](../../../plugins/canvas/plugin.json) | `autopilot.canvas` | Plugin | A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features. |
 | [`plugins/ci-responder`](../../../plugins/ci-responder/plugin.json) | `autopilot.ci-responder` | Plugin | CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own. |
 | [`plugins/discovery`](../../../plugins/discovery/plugin.json) | `autopilot.discovery` | Plugin | Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node. |
+| [`plugins/formal-verification`](../../../plugins/formal-verification/plugin.json) | `autopilot.formal-verification` | Plugin | Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. |
 | [`plugins/github`](../../../plugins/github/plugin.json) | `autopilot.github` | Plugin | GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues. |
 | [`plugins/gitlab`](../../../plugins/gitlab/plugin.json) | `autopilot.gitlab` | Plugin | GitLab as a forge for merge requests. |
 | [`plugins/harness-antigravity`](../../../plugins/harness-antigravity/plugin.json) | `autopilot.harness-antigravity` | Plugin | Runs Antigravity as a harness. |
@@ -83,7 +84,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | [`plugins/harness-grok`](../../../plugins/harness-grok/plugin.json) | `autopilot.harness-grok` | Plugin | Runs Grok Build as a harness. |
 | [`plugins/harness-opencode`](../../../plugins/harness-opencode/plugin.json) | `autopilot.harness-opencode` | Plugin | Runs OpenCode as a harness. |
 | [`plugins/linear`](../../../plugins/linear/plugin.json) | `autopilot.linear` | Plugin | Keeps a project's board in step with a Linear team. |
-| [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on. |
+| [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. A project opts in by adding the node. A link from Review to Engineering on work.state_changed sends requested changes back to the workstream that opened the pull request, up to the round limit. Approvals are posted and move the ticket. Re-running engineering without the link, and merging, are off until turned on. |
 | [`plugins/tech-debt`](../../../plugins/tech-debt/plugin.json) | `autopilot.tech-debt` | Plugin | Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge. |
 
 ## Example plugins

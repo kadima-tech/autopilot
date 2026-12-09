@@ -549,7 +549,10 @@ client contract is `docs/voice.md`.
   in `WorkerHub.onLeaseMessage`. The fence is the same for every surface and
   version: a wrong lease id, epoch or runtime, or an expired lease, writes
   nothing and gets `stale lease epoch for run <id>`, which makes any worker
-  version abandon the run. Workstream leases are fenced in memory, planning and
+  version abandon that turn. The error also carries the refused message's
+  `runId`, `leaseId` and `epoch`; a worker files its turns by lease id and
+  abandons only that lease's turn, so a newer lease of the same run (granted
+  to it again after an outage) keeps running. Workstream leases are fenced in memory, planning and
   design leases by their turn row (`StaleLeaseError`).
   `worker-hub.test.ts` covers stale epochs, expiry and single holders for each
   surface with v1 and v2 workers, including one of each competing for a turn.

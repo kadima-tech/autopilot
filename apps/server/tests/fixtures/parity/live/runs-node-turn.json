@@ -77,7 +77,10 @@
     "step": "renewed, its session kept and a stale fence refused",
     "received": [
       {
+        "epoch": 99.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run nturn_a",
+        "runId": "nturn_a",
         "type": "error"
       }
     ],

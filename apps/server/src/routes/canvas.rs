@@ -352,6 +352,7 @@ async fn choose(State(state): State<AppState>, Path((project_id, ticket_id)): Pa
 /// approved design from the Canvas node to engineering, or when the design
 /// gate refuses it; nothing is written then and the user can approve again.
 async fn approve(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
+    let host = state.plugin_host.clone();
     serve(state, request, async |c, _| {
         project(c.db, &project_id).await?;
         let row = ticket(c.db, &project_id, &ticket_id).await?;
@@ -380,6 +381,15 @@ async fn approve(State(state): State<AppState>, Path((project_id, ticket_id)): P
         let note = format!("Approved {label} ({name}) on the design ticket's canvas.");
         crate::domain::design_stage::approve_design_proposal(c.db, &ticket_id, &spec, &note, "local-user").await?.map_err(refused)?;
         c.store.set_link(&key, LinkChange { approved: Some(Some(unit.key.clone())), ..LinkChange::default() }).await?;
+        // The approval goes along the workflow from the Canvas node: the implementation ticket starts.
+        let review_id: Option<String> = sqlx::query_scalar("select id from design_reviews where project_task_id = $1 order by updated_at desc limit 1")
+            .bind(&ticket_id)
+            .fetch_optional(c.db)
+            .await
+            .map_err(|error| StoreError::Failed(error.into()))?;
+        if let Some(review_id) = review_id {
+            crate::domain::design_handoff::announce_design_approved(&host.reach(), &review_id, crate::domain::design_handoff::ApprovedBy::Canvas).await;
+        }
         let mut conn = c.db.acquire().await.map_err(|error| StoreError::Failed(error.into()))?;
         crate::stream::publish_hint(&mut conn, StreamHintKind::Board).await.map_err(|error| StoreError::Failed(error.into()))?;
         let project_canvas = c.store.read(&project_id).await?;

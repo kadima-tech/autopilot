@@ -173,8 +173,17 @@ impl Resolved<'_> {
         payload.insert("risk".into(), json!(risk.key()));
         fields.insert_into(&mut payload);
         payload.insert("attachments".into(), attachments::payload(images));
+        as_board_ticket(&mut payload);
         Ok(Value::Object(payload))
     }
+}
+
+/// Mark a `task.create` as a board ticket: the server opens a ticket for the
+/// work and starts it through the board's start, so the project's workflow
+/// (discovery, the design gate, the tracker claim) decides it like any
+/// other ticket start.
+pub fn as_board_ticket(payload: &mut Map<String, Value>) {
+    payload.insert("ticket".into(), json!(true));
 }
 
 /// The new workstream in `task.create`'s result.
@@ -390,7 +399,8 @@ mod tests {
             json!({
                 "projectId": "a", "repoId": "web", "title": "Fix it", "objective": "Because",
                 "risk": "high",
-                "attachments": [{ "name": "a.png", "mimeType": "image/png", "data": "Zm9v" }]
+                "attachments": [{ "name": "a.png", "mimeType": "image/png", "data": "Zm9v" }],
+                "ticket": true
             })
         );
 

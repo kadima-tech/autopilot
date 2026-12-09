@@ -30,6 +30,8 @@ pub mod canvas_store;
 pub mod github;
 pub mod gitlab;
 pub mod linear;
+pub mod formal_verification;
+pub mod node_kit;
 pub mod review;
 pub mod review_route;
 pub mod tech_debt;

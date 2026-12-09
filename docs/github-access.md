@@ -35,6 +35,40 @@ When a compound command contains both kinds, `platform` wins.
 All other shell commands go through the existing rules: the defaults, the
 playbook and "Always allow", or auto-approve.
 
+## Repositories outside the project
+
+The run's GitHub sign-in reaches every repository the connection can, not
+only the project's. A run may read any of them, for example to follow the
+conventions of a sibling repository: `gh repo clone`, `git clone`, `gh api`
+reads, `gh … view`/`list`/`diff`. It works only in the project's own
+repositories (`repos.remote_url`). Before the table below is consulted,
+`githubRepositoryWrites` (`github_repository_writes` in Rust) names the GitHub
+repositories a command would change, and the server's tool approval
+(`apps/server/src/domain/tool_approvals.rs`) refuses a command that would
+change one outside the project, whatever auto-approve or an approval says
+(`apps/server/tests/unlinked_repositories.rs`):
+
+- a write through `gh api` (`POST`, `PUT`, `PATCH`, `DELETE`) under
+  `repos/<owner>/<name>/…`, such as `contents` (a commit), `git/commits`,
+  `git/refs`, `pulls` or `releases`;
+- a GraphQL mutation that names `repositoryNameWithOwner`
+  (`createCommitOnBranch`);
+- a `gh` command given `--repo`/`-R` that is not a read (`pr create`,
+  `pr merge`, `pr comment`, `release create`, `workflow run`, …), and
+  `gh repo edit`/`archive`/`unarchive`/`delete`/`sync` of a named repository;
+- `git push` to a github.com URL.
+
+Issues are not work in the repository, so `gh issue …` and `gh api` writes
+under `repos/<owner>/<name>/issues` are left to the table. The run is told:
+`` Autopilot does not let a run change `owner/name`: it is not one of this
+project's repositories. `` followed by what it may do instead. The
+repositories of the project keep the behaviour described below.
+
+Only a repository the command names is known. A push from a clone of another
+repository through its remote's name (`git push origin`) is still caught by
+the table (a plain push is refused, a force push asks), and a GraphQL mutation
+that names the repository only by node id asks, as every mutation does.
+
 ## The intercepted operations
 
 ### Routed through the platform (`platform`)

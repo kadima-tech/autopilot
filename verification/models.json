@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "worker-lease",
+      "title": "Worker lease",
+      "kind": "tla+",
+      "covers": [
+        "apps/worker/src/lease.rs",
+        "apps/worker/src/control.rs",
+        "apps/worker/src/main.rs",
+        "apps/worker/src/state.rs",
+        "apps/server/src/domain/lease_fence.rs",
+        "apps/server/src/domain/workstream_grant.rs",
+        "apps/server/src/domain/worker_hub.rs",
+        "apps/server/src/domain/run_completion.rs",
+        "apps/server/src/domain/run_checkpoint.rs",
+        "apps/server/src/domain/dispatch.rs"
+      ],
+      "files": ["verification/leases/**"],
+      "check": "verification/leases/check.sh",
+      "setup": "Java 11 or later and tla2tools.jar from the TLA+ v1.8.0 release, installed in $AUTOPILOT_TOOLCHAIN_HOME as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes about 2.5 minutes on 16 cores.",
+      "assumptions": "verification/leases/README.md",
+      "pin": "573587e71722006fcd69fe0352d93002f9c73943"
+    }
+  ]
+}

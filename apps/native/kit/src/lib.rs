@@ -18,6 +18,7 @@ pub mod panel;
 pub mod planning_chat;
 pub mod pm_report;
 pub mod project_ci;
+pub mod release;
 pub mod screen;
 pub mod sidebar;
 pub mod stages_panel;
