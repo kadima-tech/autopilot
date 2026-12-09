@@ -90,7 +90,36 @@ pub trait VolumeDriver: Send + Sync {
     async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()>;
     /// Delete the ciphertext.
     async fn destroy(&self, container: &Path) -> anyhow::Result<()>;
+    /// Host disk the ciphertext occupies; `None` when it shrinks by itself as
+    /// files are deleted.
+    fn allocated(&self, _container: &Path) -> Option<u64> {
+        None
+    }
+    /// Bytes in use inside the mounted volume, where the volume can tell.
+    fn used(&self, _mount_point: &Path) -> Option<u64> {
+        None
+    }
+    /// Give that space back to the host. Runs unmounted.
+    async fn compact(&self, _container: &Path, _passphrase: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// The mounted volume was made in a format that cannot give space back,
+    /// so it is rebuilt as a fresh one.
+    fn outdated(&self, _mount_point: &Path) -> bool {
+        false
+    }
+    /// Copy everything in one mounted volume into another.
+    async fn copy_volume(&self, _from: &Path, _to: &Path) -> anyhow::Result<()> {
+        bail!("this volume is never rebuilt")
+    }
+    /// Move the ciphertext.
+    async fn rename(&self, _from: &Path, _to: &Path) -> anyhow::Result<()> {
+        bail!("this volume is never rebuilt")
+    }
 }
+
+/// Growth since the last compaction that makes a worker compact again.
+pub const COMPACT_THRESHOLD_BYTES: u64 = 10 << 30;
 
 async fn run<S: AsRef<str>>(binary: &str, args: &[S], stdin: Option<&str>) -> anyhow::Result<()> {
     command::run(binary, args, CommandOptions { stdin: stdin.map(str::as_bytes), ..Default::default() }).await?;
@@ -119,7 +148,8 @@ fn mounted_at(mount_point: &Path) -> bool {
     }
 }
 
-/// macOS: an AES-256 encrypted APFS sparsebundle.
+/// macOS: an AES-256 encrypted HFS+ sparsebundle. HFS+, not APFS: `hdiutil
+/// compact` gives back almost nothing from an APFS volume over 8 GB.
 pub struct SparsebundleDriver;
 
 fn bundle(container: &Path) -> PathBuf {
@@ -142,7 +172,7 @@ impl VolumeDriver for SparsebundleDriver {
 
     async fn create(&self, container: &Path, passphrase: &str) -> anyhow::Result<()> {
         let args = [
-            "create", "-size", "512g", "-type", "SPARSEBUNDLE", "-fs", "APFS", "-encryption", "AES-256", "-stdinpass", "-volname",
+            "create", "-size", "512g", "-type", "SPARSEBUNDLE", "-fs", "JHFS+", "-encryption", "AES-256", "-stdinpass", "-volname",
             "autopilot-workspace", "-nospotlight",
         ];
         let mut args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
@@ -167,6 +197,117 @@ impl VolumeDriver for SparsebundleDriver {
     async fn destroy(&self, container: &Path) -> anyhow::Result<()> {
         autopilot_worker_kit::homes::remove_path(&bundle(container)).await;
         Ok(())
+    }
+
+    fn allocated(&self, container: &Path) -> Option<u64> {
+        allocated_bytes(&bundle(container).join("bands"))
+    }
+
+    /// Only APFS: in a sparse image HFS+ reports the host's free space as its own.
+    fn used(&self, mount_point: &Path) -> Option<u64> {
+        used_bytes(mount_point).filter(|_| self.outdated(mount_point))
+    }
+
+    async fn compact(&self, container: &Path, passphrase: &str) -> anyhow::Result<()> {
+        run("hdiutil", &["compact".to_owned(), "-stdinpass".to_owned(), text(&bundle(container))], Some(passphrase)).await
+    }
+
+    fn outdated(&self, mount_point: &Path) -> bool {
+        filesystem(mount_point).is_some_and(|name| name == "apfs")
+    }
+
+    async fn copy_volume(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+        for entry in std::fs::read_dir(from)?.filter_map(Result::ok) {
+            if !VOLUME_SYSTEM_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()) {
+                run("ditto", &[text(&entry.path()), text(&to.join(entry.file_name()))], None).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn rename(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+        Ok(tokio::fs::rename(bundle(from), bundle(to)).await?)
+    }
+}
+
+/// What macOS keeps at a volume's root for itself.
+const VOLUME_SYSTEM_DIRS: [&str; 4] = [".fseventsd", ".Spotlight-V100", ".Trashes", ".TemporaryItems"];
+
+#[cfg(target_os = "macos")]
+fn statfs(path: &Path) -> Option<libc::statfs> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statfs(path.as_ptr(), &mut stat) } == 0).then_some(stat)
+}
+
+/// The filesystem type mounted at `path`, such as `apfs` or `hfs`.
+fn filesystem(path: &Path) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let stat = statfs(path)?;
+        let name = unsafe { std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()) };
+        Some(name.to_string_lossy().into_owned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Bytes free for this user on the disk holding `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let stat = statfs(path)?;
+        Some(stat.f_bavail * u64::from(stat.f_bsize))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Disk blocks the files directly in `dir` occupy.
+fn allocated_bytes(dir: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let entries = std::fs::read_dir(dir).ok()?;
+        Some(entries.filter_map(Result::ok).filter_map(|entry| entry.metadata().ok()).map(|meta| meta.blocks() * 512).sum())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
+/// Bytes in use on the APFS volume mounted at `mount_point`. Not from
+/// `statfs`: it caps free blocks at the host disk's free space.
+fn used_bytes(mount_point: &Path) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        #[repr(C, packed(4))]
+        struct SpaceUsed {
+            length: u32,
+            bytes: libc::off_t,
+        }
+        let path = std::ffi::CString::new(mount_point.as_os_str().as_bytes()).ok()?;
+        let mut request: libc::attrlist = unsafe { std::mem::zeroed() };
+        request.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        request.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_SPACEUSED;
+        let mut reply = SpaceUsed { length: 0, bytes: 0 };
+        let status = unsafe { libc::getattrlist(path.as_ptr(), (&raw mut request).cast(), (&raw mut reply).cast(), std::mem::size_of::<SpaceUsed>(), 0) };
+        (status == 0).then_some(reply.bytes).and_then(|bytes| u64::try_from(bytes).ok())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = mount_point;
+        None
     }
 }
 
@@ -378,9 +519,121 @@ pub async fn open_workspace(
     }
     if already_mounted {
         log("the encrypted workspace was already mounted; this worker leaves it mounted when it stops");
+    } else {
+        if driver.outdated(&mount_point) {
+            rebuild(driver.as_ref(), data_dir, &passphrase, log).await?;
+        }
+        compact_if_worthwhile(driver.as_ref(), data_dir, &passphrase, log).await?;
     }
     log(&format!("checkouts are encrypted at rest ({}); unlocked with this device's key", driver.kind()));
     Ok(OpenWorkspace { root: mount_point, encrypted: true, driver: Some(driver), owns_mount: !already_mounted })
+}
+
+/// Deleting files inside the volume never shrinks a sparsebundle, so a worker
+/// that just mounted it compacts it once it has grown enough since the last time.
+async fn compact_if_worthwhile(driver: &dyn VolumeDriver, data_dir: &Path, passphrase: &str, log: &(dyn Fn(&str) + Sync)) -> anyhow::Result<()> {
+    let (container, mount_point, record) = (container_path(data_dir), mount_path(data_dir), compacted_record(data_dir));
+    let Some(allocated) = driver.allocated(&container) else { return Ok(()) };
+    let compacted_at = std::fs::read_to_string(&record).ok().and_then(|text| text.trim().parse::<u64>().ok()).unwrap_or(0);
+    if allocated.saturating_sub(compacted_at) < COMPACT_THRESHOLD_BYTES {
+        return Ok(());
+    }
+    if let Err(err) = driver.unmount(&mount_point).await {
+        log(&format!("could not unmount the encrypted workspace to compact it: {err:#}"));
+        return Ok(());
+    }
+    log(&format!("compacting the encrypted workspace ({} on disk)", gib(allocated)));
+    let compacted = driver.compact(&container, passphrase).await;
+    driver.mount(&container, &mount_point, passphrase).await?;
+    match compacted {
+        Ok(()) => {
+            let now = driver.allocated(&container).unwrap_or(allocated);
+            let _ = std::fs::write(&record, now.to_string());
+            log(&format!("compacted the encrypted workspace: {} went back to the disk", gib(allocated.saturating_sub(now))));
+        }
+        Err(err) => log(&format!("could not compact the encrypted workspace: {err:#}")),
+    }
+    Ok(())
+}
+
+/// How big the ciphertext was right after it was last compacted.
+fn compacted_record(data_dir: &Path) -> PathBuf {
+    data_dir.join("workspace.vault.compacted")
+}
+
+/// Directories a run rebuilds when they are missing, dropped before a rebuild
+/// so it copies only what cannot be fetched or rebuilt again.
+const REBUILDABLE_DIRS: [&str; 2] = ["node_modules", ".pnpm-store"];
+
+/// Remove every cache directory under `dir`: one named in [`REBUILDABLE_DIRS`]
+/// or tagged with a `CACHEDIR.TAG` (Cargo's `target`, among others).
+fn prune_caches(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        if REBUILDABLE_DIRS.contains(&entry.file_name().to_string_lossy().as_ref()) || path.join("CACHEDIR.TAG").is_file() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else if entry.file_name() != ".git" {
+            prune_caches(&path);
+        }
+    }
+}
+
+/// Move an outdated volume's contents into a fresh one and swap them in; the
+/// old ciphertext goes only once the new volume is mounted in its place.
+async fn rebuild(driver: &dyn VolumeDriver, data_dir: &Path, passphrase: &str, log: &(dyn Fn(&str) + Sync)) -> anyhow::Result<()> {
+    let (container, mount_point) = (container_path(data_dir), mount_path(data_dir));
+    let (next, next_mount, old) = (data_dir.join("workspace.vault.next"), data_dir.join("workspace.next"), data_dir.join("workspace.vault.old"));
+    let pruning = mount_point.clone();
+    tokio::task::spawn_blocking(move || prune_caches(&pruning)).await?;
+    let needed = driver.used(&mount_point).unwrap_or(0) + REBUILD_MARGIN_BYTES;
+    if let Some(free) = free_bytes(data_dir).filter(|free| *free < needed) {
+        log(&format!(
+            "the encrypted workspace's format cannot give deleted space back; moving it to a new one needs {} free on this disk and {} is, so it waits for the next start",
+            gib(needed),
+            gib(free)
+        ));
+        return Ok(());
+    }
+    log(&format!("moving the encrypted workspace ({}) to a new volume that gives deleted space back", gib(needed - REBUILD_MARGIN_BYTES)));
+    let copied = async {
+        driver.destroy(&next).await?;
+        driver.create(&next, passphrase).await?;
+        driver.mount(&next, &next_mount, passphrase).await?;
+        driver.copy_volume(&mount_point, &next_mount).await
+    }
+    .await;
+    let _ = driver.unmount(&next_mount).await;
+    let _ = tokio::fs::remove_dir(&next_mount).await;
+    if let Err(err) = copied {
+        let _ = driver.destroy(&next).await;
+        log(&format!("could not move the encrypted workspace to a new volume; it stays as it is: {err:#}"));
+        return Ok(());
+    }
+    driver.unmount(&mount_point).await?;
+    driver.rename(&container, &old).await?;
+    driver.rename(&next, &container).await?;
+    if let Err(err) = driver.mount(&container, &mount_point, passphrase).await {
+        driver.rename(&container, &next).await?;
+        driver.rename(&old, &container).await?;
+        driver.mount(&container, &mount_point, passphrase).await?;
+        log(&format!("the new encrypted workspace would not mount; the old one stays: {err:#}"));
+        return Ok(());
+    }
+    driver.destroy(&old).await?;
+    let _ = tokio::fs::remove_file(compacted_record(data_dir)).await;
+    log("moved the encrypted workspace to the new volume");
+    Ok(())
+}
+
+/// Room left on the disk after a rebuild has copied the volume.
+const REBUILD_MARGIN_BYTES: u64 = 2 << 30;
+
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / f64::from(1u32 << 30))
 }
 
 /// Revocation: unmount and delete the volume so the ciphertext is gone from this machine.
@@ -418,11 +671,13 @@ mod tests {
     struct FakeDriver {
         available: bool,
         mounted: Mutex<HashMap<PathBuf, PathBuf>>,
+        allocated: Mutex<u64>,
+        compactions: Mutex<Vec<bool>>,
     }
 
     impl FakeDriver {
         fn new(available: bool) -> Arc<Self> {
-            Arc::new(Self { available, mounted: Mutex::default() })
+            Arc::new(Self { available, mounted: Mutex::default(), allocated: Mutex::default(), compactions: Mutex::default() })
         }
     }
 
@@ -460,6 +715,26 @@ mod tests {
         async fn destroy(&self, container: &Path) -> anyhow::Result<()> {
             let _ = tokio::fs::remove_dir_all(container).await;
             Ok(())
+        }
+        fn allocated(&self, _container: &Path) -> Option<u64> {
+            Some(*self.allocated.lock().unwrap())
+        }
+        async fn compact(&self, _container: &Path, _passphrase: &str) -> anyhow::Result<()> {
+            let mounted = !self.mounted.lock().unwrap().is_empty();
+            self.compactions.lock().unwrap().push(mounted);
+            *self.allocated.lock().unwrap() = 0;
+            Ok(())
+        }
+        fn outdated(&self, mount_point: &Path) -> bool {
+            self.mounted.lock().unwrap().get(mount_point).is_some_and(|container| container.join("old-format").exists())
+        }
+        async fn copy_volume(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+            let (from, to) = (from.to_path_buf(), to.to_path_buf());
+            tokio::task::spawn_blocking(move || autopilot_worker_kit::tree::copy_tree(&from, &to, &from, false)).await??;
+            Ok(())
+        }
+        async fn rename(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+            Ok(tokio::fs::rename(from, to).await?)
         }
     }
 
@@ -550,6 +825,101 @@ mod tests {
         let refused = open_workspace(dir.path(), &key(2), EncryptionMode::Reset, Some(driver.clone()), &quiet).await;
         assert!(refused.err().unwrap().to_string().contains("already mounted"));
         assert!(driver.exists(&container_path(dir.path())), "the volume in use is kept");
+        assert!(driver.is_mounted(&first.root));
+    }
+
+    #[tokio::test]
+    async fn a_volume_that_grew_past_the_threshold_is_compacted_unmounted_and_remounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = FakeDriver::new(true);
+        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap().close().await;
+
+        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES - 1;
+        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap().close().await;
+        assert!(driver.compactions.lock().unwrap().is_empty(), "a little slack is left alone");
+
+        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
+        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        assert_eq!(*driver.compactions.lock().unwrap(), vec![false], "compacted once, while unmounted");
+        assert!(driver.is_mounted(&opened.root), "mounted again for the worker");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sparsebundle_gives_back_deleted_space_only_when_compacted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (container, mount_point, passphrase) = (dir.path().join("vault"), dir.path().join("mnt"), "pass");
+        let driver = SparsebundleDriver;
+        driver.create(&container, passphrase).await.unwrap();
+        driver.mount(&container, &mount_point, passphrase).await.unwrap();
+        std::fs::write(mount_point.join("blob"), vec![7u8; 200 << 20]).unwrap();
+        std::fs::remove_file(mount_point.join("blob")).unwrap();
+        driver.unmount(&mount_point).await.unwrap();
+        let before = driver.allocated(&container).unwrap();
+        driver.compact(&container, passphrase).await.unwrap();
+        let after = driver.allocated(&container).unwrap();
+        assert!(before - after >= 150 << 20, "compaction gave the deleted file's space back: {before} -> {after}");
+    }
+
+    #[tokio::test]
+    async fn an_outdated_volume_is_rebuilt_without_its_caches_and_swapped_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = FakeDriver::new(true);
+        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let home = opened.root.join("worktrees/ws_1/home");
+        std::fs::create_dir_all(home.join("target/debug")).unwrap();
+        std::fs::write(home.join("target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+        std::fs::create_dir_all(home.join("web/node_modules/x")).unwrap();
+        std::fs::write(home.join("main.rs"), "work").unwrap();
+        opened.close().await;
+        std::fs::write(container_path(dir.path()).join("old-format"), "").unwrap();
+
+        let rebuilt = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        assert!(driver.is_mounted(&rebuilt.root));
+        assert!(!driver.outdated(&rebuilt.root), "the new volume is mounted in the old one's place");
+        assert!(!dir.path().join("workspace.vault.old").exists(), "the old ciphertext is gone");
+        let copied = dir.path().join("workspace.next/worktrees/ws_1/home");
+        assert_eq!(std::fs::read_to_string(copied.join("main.rs")).unwrap(), "work");
+        assert!(!copied.join("target").exists() && !copied.join("web/node_modules").exists(), "caches are not carried over");
+        assert!(copied.join("web").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_worker_moves_an_apfs_sparsebundle_to_one_that_compacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let container = container_path(dir.path());
+        let passphrase = derive_passphrase(&key(1)).unwrap();
+        let args = ["create", "-size", "512g", "-type", "SPARSEBUNDLE", "-fs", "APFS", "-encryption", "AES-256", "-stdinpass", "-volname", "old"];
+        let mut args: Vec<String> = args.map(str::to_owned).to_vec();
+        args.push(text(&bundle(&container)));
+        run("hdiutil", &args, Some(&passphrase)).await.unwrap();
+        let driver = Arc::new(SparsebundleDriver);
+        driver.mount(&container, &mount_path(dir.path()), &passphrase).await.unwrap();
+        std::fs::create_dir_all(mount_path(dir.path()).join("repos/r.git")).unwrap();
+        std::fs::write(mount_path(dir.path()).join("repos/r.git/HEAD"), "ref: refs/heads/main").unwrap();
+        std::fs::create_dir_all(mount_path(dir.path()).join("worktrees/w/home/node_modules")).unwrap();
+        driver.unmount(&mount_path(dir.path())).await.unwrap();
+
+        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let filesystem = filesystem(&opened.root);
+        let head = std::fs::read_to_string(opened.root.join("repos/r.git/HEAD")).ok();
+        let cache_kept = opened.root.join("worktrees/w/home/node_modules").exists();
+        opened.close().await;
+        assert_eq!(filesystem.as_deref(), Some("hfs"));
+        assert_eq!(head.as_deref(), Some("ref: refs/heads/main"));
+        assert!(!cache_kept);
+        assert!(!bundle(&dir.path().join("workspace.vault.old")).exists() && !bundle(&dir.path().join("workspace.vault.next")).exists());
+    }
+
+    #[tokio::test]
+    async fn a_volume_another_worker_has_mounted_is_not_compacted() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = FakeDriver::new(true);
+        let first = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
+        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        assert!(driver.compactions.lock().unwrap().is_empty());
         assert!(driver.is_mounted(&first.root));
     }
 
