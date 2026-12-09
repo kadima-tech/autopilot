@@ -394,7 +394,7 @@ async fn run_lease_with(
                     (message, report)
                 }
             };
-            if shared.stopping.load(Ordering::SeqCst) {
+            if shared.is_stopping() {
                 // Not a cancellation: the control plane resumes the run, from the branch just pushed.
                 sink.log(&format!("stopped {} as the worker shuts down; its work is on the branch", lease.run_id));
                 heartbeat.abort();
@@ -728,7 +728,6 @@ mod tests {
         assert_eq!(scratch_turn(&design, "turn_1"), "turn_1");
     }
     use crate::workspace::testing::{accept_any_token, forge, forge_head, require_token};
-    use crate::workspace::GitTransport;
     use autopilot_contracts::harness_credentials::{create_vault_key, encrypt_harness_credential};
     use autopilot_worker_kit::git::{commit_worktree_changes, git};
 
@@ -809,19 +808,7 @@ mod tests {
     }
 
     fn runtime(root: &Path) -> Runtime {
-        let data_dir = root.join("data");
-        let config = crate::config::Config {
-            control_url: "ws://127.0.0.1:1/api/worker".into(),
-            runtime_id: "rt_test".into(),
-            token: "t".into(),
-            name: None,
-            max_concurrent: 0,
-            data_dir: data_dir.clone(),
-            force_git: true,
-        };
-        let identity = crate::identity::load_or_create_runtime_identity("rt_test", &autopilot_platform::secret_store::MemoryStore::new()).unwrap();
-        let git = GitTransport { data_dir, control_base: "http://127.0.0.1:1".into() };
-        let shared = Arc::new(Shared::new(config, identity, "Mac Studio".into(), None, git));
+        let shared = Arc::new(crate::state::test_shared(root.join("data"), "ws://127.0.0.1:1/api/worker"));
         let vault_key = create_vault_key().unwrap();
         shared.vault.lock().unwrap().key = Some(vault_key.clone());
         let (sender, outbox) = tokio::sync::mpsc::unbounded_channel();
@@ -1011,7 +998,7 @@ mod tests {
         assert_eq!(on_forge(head.clone()).await.as_deref(), Some("unfinished"));
         assert_eq!(git(&forge, &["log", "-1", "--format=%s", &head]).await.unwrap(), "Interrupted: Add the feature");
 
-        runtime.shared.stopping.store(true, Ordering::SeqCst);
+        runtime.shared.begin_stopping();
         let cancel = CancellationToken::new();
         let mut stopping = lease(&runtime, "run_2", &url);
         if let Some(LeaseGit::Forge(forge)) = stopping.git.as_mut() {
