@@ -379,7 +379,8 @@ pub(crate) async fn engineering_node_id(db: &PgPool, project_id: &str) -> sqlx::
             .workflow
             .nodes
             .into_iter()
-            .find(|node| node.agent.as_deref() == Some(agent.as_str()))
+            // A saved node may name only its view; the container it resolves to is what counts.
+            .find(|node| autopilot_contracts::workflow_events::node_agent_ref(node) == Some(agent.as_str()))
             .map(|node| node.id)
     }))
 }

@@ -174,7 +174,9 @@ pub fn workflow_carries(workflow: &ProjectWorkflow, event: &str, source_node_id:
 /// drew only the line that carries the opening out of Engineering, so a fix pushed after a review
 /// reaches that review again.
 pub fn change_update_event(workflow: &ProjectWorkflow, source_node_id: Option<&str>) -> &'static str {
-    if !workflow_carries(workflow, "pr.updated", source_node_id, None) && workflow_carries(workflow, "pr.opened", source_node_id, None) {
+    // With no Engineering node found, any line carrying the event counts, as delivery does.
+    let carried = |event: &str| route_workflow_event(workflow, event, source_node_id).iter().any(|delivery| delivery.from.is_some());
+    if !carried("pr.updated") && carried("pr.opened") {
         "pr.opened"
     } else {
         "pr.updated"
@@ -521,6 +523,7 @@ mod tests {
         let both = workflow_with(&[("engineering", "review", "pr.opened"), ("engineering", "review", "pr.updated")]);
         assert_eq!(change_update_event(&both, Some("engineering")), "pr.updated");
         assert_eq!(change_update_event(&preset, Some("engineering")), "pr.updated", "with no line nothing changes");
+        assert_eq!(change_update_event(&returning, None), "pr.opened", "an Engineering node not found by its agent still uses the line");
 
         // Built-in Design and Canvas are not a project's own design node: the built-in design start stays.
         assert!(own_nodes(&preset, DESIGN_REQUESTED, &["design", "canvas"]).is_empty());

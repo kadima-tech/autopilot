@@ -1373,6 +1373,48 @@ mod tests {
         assert_eq!(fake.state().integrated, ["ws_1"]);
     }
 
+    /// ws_a6789536bc (PR #946): the workstream, continued from another, opened its pull request, so
+    /// its first review came from `pr.opened` over the only line the user drew from Engineering to
+    /// Review. The review requested changes and returned them; the engineer pushed; the push was
+    /// published as `pr.updated`, which no line carried, so it went to the entry and the second
+    /// review never ran. The push now travels the `pr.opened` line and the review runs again.
+    #[tokio::test]
+    async fn a_returned_fix_pushed_on_a_workflow_with_only_the_pr_opened_line_is_reviewed_again() {
+        use crate::domain::workflow_dispatch::change_update_event;
+        use autopilot_contracts::workflow_events::route_workflow_event;
+        let mut workflow = autopilot_contracts::project_workflow::default_project_workflow().clone();
+        workflow.nodes.push(serde_json::from_value(json!({ "id": "review", "title": "Review", "plugin": REVIEW_PLUGIN_ID, "agent": REVIEW_AGENT, "order": 4, "lead": false })).unwrap());
+        workflow.links.push(serde_json::from_value(json!({ "from": "engineering", "to": "review", "trigger": "pr.opened" })).unwrap());
+        // The event an Engineering push travels as, and whether a line takes it to the review node.
+        let reaches_review = |event: &str| route_workflow_event(&workflow, event, Some("engineering")).iter().any(|delivery| delivery.from.is_some() && delivery.to_id == "review");
+
+        let fake = Fake::default();
+        fake.state().settings = node(false, true, 3);
+        let opened = json!({ "id": "ws_a6789536bc", "workstreamId": "ws_a6789536bc", "paths": ["apps/worker/src/turns.rs"], "number": 946 });
+        assert!(reaches_review("pr.opened"));
+        assert_eq!(run(&fake, "pr.opened", opened.clone()).await["state"], "agent_review");
+
+        // The review requests changes and returns them to the same workstream.
+        let result = json!({ "turnId": "nturn_1", "projectId": "prj_1", "agent": REVIEW_AGENT, "status": "completed", "output": changes() });
+        assert_eq!(complete_review_turn(&fake, &result, NOW).await.unwrap()["state"], "changes_requested");
+        assert_eq!(fake.state().retriggered.iter().map(|(workstream, _)| workstream.as_str()).collect::<Vec<_>>(), ["ws_a6789536bc"]);
+
+        // The engineer pushes d632d3a. As published before, pr.updated reaches no review on this workflow.
+        assert!(!reaches_review("pr.updated"), "the failure: a push announced as pr.updated goes nowhere");
+        let pushed = change_update_event(&workflow, Some("engineering"));
+        assert_eq!(pushed, "pr.opened");
+        assert!(reaches_review(pushed));
+
+        // The second review fires.
+        let mut push = opened.clone();
+        push["sha"] = json!("d632d3a");
+        let again = run(&fake, pushed, push).await;
+        assert_eq!(again["state"], "agent_review", "{again}");
+        let state = fake.state();
+        assert_eq!(state.queued.len(), 2, "a second review turn is queued");
+        assert_eq!(state.queued[1].workstream_id.as_deref(), Some("ws_a6789536bc"));
+    }
+
     #[test]
     fn a_verdict_needs_an_outcome_a_summary_and_whether_the_app_ran() {
         assert!(verdict_from_output(&json!({ "outcome": "approve", "summary": "ok", "appRunPassed": true })).is_ok());
