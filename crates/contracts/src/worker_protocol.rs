@@ -527,4 +527,11 @@ mod tests {
         assert_eq!(read(json!("complete"), Some(json!("supervisor"))), (LeaseMessageKind::Complete, Some(ChatSurface::Supervisor), Some("supervisor".into()), 2));
         assert!(read_lease_message(Some(&json!("planning.hello")), None).is_none());
     }
+
+    #[test]
+    fn the_voice_lease_swaps_the_supervisor_role_for_the_voice_role_with_its_context_inline() {
+        let chat = lease_chat(ChatSurface::Supervisor, &LeaseChatOptions { voice: true, ..Default::default() });
+        assert_eq!(chat.prompt_parts, vec![PromptPartId::RoleVoice]);
+        assert_eq!(chat.context_file, None, "the context is inline in the objective");
+    }
 }
