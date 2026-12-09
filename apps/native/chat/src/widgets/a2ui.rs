@@ -59,7 +59,7 @@ impl A2uiStore {
             changed.iter().filter_map(|id| inner.views.get(id).cloned()).collect()
         };
         for view in views {
-            view.update(cx, |_, cx| cx.notify());
+            notify(&view, cx);
         }
     }
 
@@ -85,7 +85,7 @@ impl A2uiStore {
             inner.views.get(surface).cloned()
         };
         if let Some(view) = view {
-            view.update(cx, |_, cx| cx.notify());
+            notify(&view, cx);
         }
     }
 
@@ -128,6 +128,13 @@ impl A2uiStore {
             cx.defer(move |cx| flush(cx));
         }
     }
+}
+
+/// Redraw `view` without updating it: the store tells a view from inside
+/// that view's own update (pressing a button marks its surface answered), and
+/// updating an entity already being updated panics (#839).
+fn notify(view: &Entity<SurfaceView>, cx: &mut App) {
+    cx.notify(view.entity_id());
 }
 
 /// One surface, drawn.
@@ -1161,6 +1168,9 @@ mod tests {
         cx.update(|cx| store.sync([Entry { key: "a", text: &text }], cx));
         let links = LinkHandler::new(|_, _| {});
         let (view, cx) = cx.add_window_view(|_, _| SurfaceView::new("s1", store.clone(), reply, links));
+        // Registered with the store as `A2uiStore::view` does in the chat, so
+        // pressing the button marks this very view answered (#839).
+        store.0.borrow_mut().views.insert("s1".to_owned(), view.clone());
         view.update_in(cx, |view, window, cx| {
             let _ = view.render(window, cx);
         });
