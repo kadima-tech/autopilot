@@ -49,6 +49,13 @@ pub fn list_field(value: &Value, name: &str, max: usize) -> Option<Vec<Value>> {
     }
 }
 
+/// A stable id for an entry: `<prefix>_` and the first 16 hex digits of the SHA-1 of `key`.
+pub fn digest_id(prefix: &str, key: &str) -> String {
+    use sha1::{Digest, Sha1};
+    let hex: String = Sha1::digest(key).iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{prefix}_{}", &hex[..16])
+}
+
 /// The turn a node queues, before the harness is chosen.
 pub struct NodeTurn {
     pub agent: &'static str,

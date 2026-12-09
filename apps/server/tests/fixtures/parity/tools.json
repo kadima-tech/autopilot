@@ -96,6 +96,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_act",
+              "toolKey": "autopilot.formal-verification.act",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_act",
+          "key": "autopilot.formal-verification.act",
+          "name": "Act on a model candidate the user answered",
+          "parameters": [
+            {
+              "description": "The candidate's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "yes or no, as the user answered.",
+              "name": "answer",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The ticket created for building it.",
+              "name": "ticketId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:act",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "name": "Act on a model candidate the user answered",
+              "parameters": [
+                {
+                  "description": "The candidate's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "yes or no, as the user answered.",
+                  "name": "answer",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The ticket created for building it.",
+                  "name": "ticketId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:act",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
           "executable": true,
           "grants": [
@@ -252,6 +328,70 @@
                 }
               ],
               "permission": "debt:ask",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_ask",
+              "toolKey": "autopilot.formal-verification.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_ask",
+          "key": "autopilot.formal-verification.ask",
+          "name": "Ask the user about a model candidate",
+          "parameters": [
+            {
+              "description": "The candidate's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The question as you put it to the user.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:ask",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+              "name": "Ask the user about a model candidate",
+              "parameters": [
+                {
+                  "description": "The candidate's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The question as you put it to the user.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:ask",
               "secretRef": null,
               "version": 1.0
             }
@@ -576,6 +716,82 @@
                 }
               ],
               "permission": "linear:comment",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_dismiss",
+              "toolKey": "autopilot.formal-verification.dismiss",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_dismiss",
+          "key": "autopilot.formal-verification.dismiss",
+          "name": "Dismiss a stale model flag",
+          "parameters": [
+            {
+              "description": "The model id.",
+              "name": "model",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "Why the change does not affect the model.",
+              "name": "reason",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The check to dismiss it on.",
+              "name": "checkId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:dismiss",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+              "name": "Dismiss a stale model flag",
+              "parameters": [
+                {
+                  "description": "The model id.",
+                  "name": "model",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the change does not affect the model.",
+                  "name": "reason",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The check to dismiss it on.",
+                  "name": "checkId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:dismiss",
               "secretRef": null,
               "version": 1.0
             }
@@ -1424,6 +1640,69 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_list",
+              "toolKey": "autopilot.formal-verification.list",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_list",
+              "toolKey": "autopilot.formal-verification.list",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_list",
+          "key": "autopilot.formal-verification.list",
+          "name": "Read formal model checks",
+          "parameters": [
+            {
+              "description": "proposed, approved or declined.",
+              "name": "status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+              "name": "Read formal model checks",
+              "parameters": [
+                {
+                  "description": "proposed, approved or declined.",
+                  "name": "status",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Read the live project snapshot, board, notes and pending actions.",
           "executable": true,
           "grants": [
@@ -2069,6 +2348,58 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_scan",
+              "toolKey": "autopilot.formal-verification.scan",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_scan",
+          "key": "autopilot.formal-verification.scan",
+          "name": "Scan the codebase for formal model candidates",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:scan",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+              "name": "Scan the codebase for formal model candidates",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:scan",
               "secretRef": null,
               "version": 1.0
             }
@@ -2441,6 +2772,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_act",
+              "toolKey": "autopilot.formal-verification.act",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_act",
+          "key": "autopilot.formal-verification.act",
+          "name": "Act on a model candidate the user answered",
+          "parameters": [
+            {
+              "description": "The candidate's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "yes or no, as the user answered.",
+              "name": "answer",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The ticket created for building it.",
+              "name": "ticketId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:act",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "name": "Act on a model candidate the user answered",
+              "parameters": [
+                {
+                  "description": "The candidate's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "yes or no, as the user answered.",
+                  "name": "answer",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The ticket created for building it.",
+                  "name": "ticketId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:act",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
           "executable": true,
           "grants": [
@@ -2597,6 +3004,70 @@
                 }
               ],
               "permission": "debt:ask",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_ask",
+              "toolKey": "autopilot.formal-verification.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_ask",
+          "key": "autopilot.formal-verification.ask",
+          "name": "Ask the user about a model candidate",
+          "parameters": [
+            {
+              "description": "The candidate's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The question as you put it to the user.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:ask",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+              "name": "Ask the user about a model candidate",
+              "parameters": [
+                {
+                  "description": "The candidate's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The question as you put it to the user.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:ask",
               "secretRef": null,
               "version": 1.0
             }
@@ -2921,6 +3392,82 @@
                 }
               ],
               "permission": "linear:comment",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_dismiss",
+              "toolKey": "autopilot.formal-verification.dismiss",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_dismiss",
+          "key": "autopilot.formal-verification.dismiss",
+          "name": "Dismiss a stale model flag",
+          "parameters": [
+            {
+              "description": "The model id.",
+              "name": "model",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "Why the change does not affect the model.",
+              "name": "reason",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The check to dismiss it on.",
+              "name": "checkId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:dismiss",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+              "name": "Dismiss a stale model flag",
+              "parameters": [
+                {
+                  "description": "The model id.",
+                  "name": "model",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the change does not affect the model.",
+                  "name": "reason",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The check to dismiss it on.",
+                  "name": "checkId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:dismiss",
               "secretRef": null,
               "version": 1.0
             }
@@ -3769,6 +4316,69 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_list",
+              "toolKey": "autopilot.formal-verification.list",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_list",
+              "toolKey": "autopilot.formal-verification.list",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_list",
+          "key": "autopilot.formal-verification.list",
+          "name": "Read formal model checks",
+          "parameters": [
+            {
+              "description": "proposed, approved or declined.",
+              "name": "status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+              "name": "Read formal model checks",
+              "parameters": [
+                {
+                  "description": "proposed, approved or declined.",
+                  "name": "status",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Read the live project snapshot, board, notes and pending actions.",
           "executable": true,
           "grants": [
@@ -4414,6 +5024,58 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_scan",
+              "toolKey": "autopilot.formal-verification.scan",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_scan",
+          "key": "autopilot.formal-verification.scan",
+          "name": "Scan the codebase for formal model candidates",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:scan",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+              "name": "Scan the codebase for formal model candidates",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:scan",
               "secretRef": null,
               "version": 1.0
             }
@@ -4806,6 +5468,71 @@
     "status": 200,
     "response": {
       "grants": [
+        {
+          "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.act",
+          "key": "autopilot.formal-verification.act",
+          "name": "Act on a model candidate the user answered",
+          "permission": "formal:act",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_act",
+          "version": 1.0
+        },
+        {
+          "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.ask",
+          "key": "autopilot.formal-verification.ask",
+          "name": "Ask the user about a model candidate",
+          "permission": "formal:ask",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_ask",
+          "version": 1.0
+        },
+        {
+          "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.dismiss",
+          "key": "autopilot.formal-verification.dismiss",
+          "name": "Dismiss a stale model flag",
+          "permission": "formal:dismiss",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_dismiss",
+          "version": 1.0
+        },
+        {
+          "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.list",
+          "key": "autopilot.formal-verification.list",
+          "name": "Read formal model checks",
+          "permission": "formal:read",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_list",
+          "version": 1.0
+        },
+        {
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.scan",
+          "key": "autopilot.formal-verification.scan",
+          "name": "Scan the codebase for formal model candidates",
+          "permission": "formal:scan",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_scan",
+          "version": 1.0
+        },
         {
           "description": "Search the repositories the project's connected GitHub account can already reach.",
           "grantId": "<generated>",
@@ -5497,6 +6224,71 @@
     "response": {
       "grants": [
         {
+          "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.act",
+          "key": "autopilot.formal-verification.act",
+          "name": "Act on a model candidate the user answered",
+          "permission": "formal:act",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_act",
+          "version": 1.0
+        },
+        {
+          "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.ask",
+          "key": "autopilot.formal-verification.ask",
+          "name": "Ask the user about a model candidate",
+          "permission": "formal:ask",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_ask",
+          "version": 1.0
+        },
+        {
+          "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.dismiss",
+          "key": "autopilot.formal-verification.dismiss",
+          "name": "Dismiss a stale model flag",
+          "permission": "formal:dismiss",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_dismiss",
+          "version": 1.0
+        },
+        {
+          "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.list",
+          "key": "autopilot.formal-verification.list",
+          "name": "Read formal model checks",
+          "permission": "formal:read",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_list",
+          "version": 1.0
+        },
+        {
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.scan",
+          "key": "autopilot.formal-verification.scan",
+          "name": "Scan the codebase for formal model candidates",
+          "permission": "formal:scan",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_scan",
+          "version": 1.0
+        },
+        {
           "description": "Search the repositories the project's connected GitHub account can already reach.",
           "grantId": "<generated>",
           "handler": "autopilot.github.repository.search",
@@ -5890,6 +6682,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_act",
+              "toolKey": "autopilot.formal-verification.act",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_act",
+          "key": "autopilot.formal-verification.act",
+          "name": "Act on a model candidate the user answered",
+          "parameters": [
+            {
+              "description": "The candidate's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "yes or no, as the user answered.",
+              "name": "answer",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The ticket created for building it.",
+              "name": "ticketId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:act",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "name": "Act on a model candidate the user answered",
+              "parameters": [
+                {
+                  "description": "The candidate's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "yes or no, as the user answered.",
+                  "name": "answer",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The ticket created for building it.",
+                  "name": "ticketId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:act",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
           "executable": true,
           "grants": [
@@ -6046,6 +6914,70 @@
                 }
               ],
               "permission": "debt:ask",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_ask",
+              "toolKey": "autopilot.formal-verification.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_ask",
+          "key": "autopilot.formal-verification.ask",
+          "name": "Ask the user about a model candidate",
+          "parameters": [
+            {
+              "description": "The candidate's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The question as you put it to the user.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:ask",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+              "name": "Ask the user about a model candidate",
+              "parameters": [
+                {
+                  "description": "The candidate's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The question as you put it to the user.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:ask",
               "secretRef": null,
               "version": 1.0
             }
@@ -6370,6 +7302,82 @@
                 }
               ],
               "permission": "linear:comment",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_dismiss",
+              "toolKey": "autopilot.formal-verification.dismiss",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_dismiss",
+          "key": "autopilot.formal-verification.dismiss",
+          "name": "Dismiss a stale model flag",
+          "parameters": [
+            {
+              "description": "The model id.",
+              "name": "model",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "Why the change does not affect the model.",
+              "name": "reason",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The check to dismiss it on.",
+              "name": "checkId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:dismiss",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+              "name": "Dismiss a stale model flag",
+              "parameters": [
+                {
+                  "description": "The model id.",
+                  "name": "model",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the change does not affect the model.",
+                  "name": "reason",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The check to dismiss it on.",
+                  "name": "checkId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:dismiss",
               "secretRef": null,
               "version": 1.0
             }
@@ -7210,6 +8218,69 @@
                 }
               ],
               "permission": "linear:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_list",
+              "toolKey": "autopilot.formal-verification.list",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_list",
+              "toolKey": "autopilot.formal-verification.list",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_list",
+          "key": "autopilot.formal-verification.list",
+          "name": "Read formal model checks",
+          "parameters": [
+            {
+              "description": "proposed, approved or declined.",
+              "name": "status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+              "name": "Read formal model checks",
+              "parameters": [
+                {
+                  "description": "proposed, approved or declined.",
+                  "name": "status",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:read",
               "secretRef": null,
               "version": 1.0
             }
@@ -7949,6 +9020,58 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_scan",
+              "toolKey": "autopilot.formal-verification.scan",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_scan",
+          "key": "autopilot.formal-verification.scan",
+          "name": "Scan the codebase for formal model candidates",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:scan",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+              "name": "Scan the codebase for formal model candidates",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:scan",
               "secretRef": null,
               "version": 1.0
             }

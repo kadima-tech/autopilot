@@ -1,6 +1,6 @@
 //! A project's registered formal models and what one after-run check of them
-//! concluded. Pure: the formal verification plugin records it, and the
-//! workstream's Formal models stage shows it, from the same answers.
+//! concluded. Pure: the formal verification plugin records it and its
+//! tools show it, from the same answers.
 //!
 //! A repository registers its models in [`REGISTRY_PATH`]: for each, the
 //! code paths it covers, its own files, the command that checks it and the
@@ -360,6 +360,77 @@ pub fn assess(output: &FormalOutput, dismissed: &[(String, String)]) -> Assessme
     Assessment { verdicts, registry_problem }
 }
 
+/* Upkeep and candidates ----------------------------------------------- */
+
+/// What keeping one model in step has cost over the changes that updated it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Upkeep {
+    pub model: String,
+    /// Changes that updated the model and said what it took.
+    pub changes: usize,
+    pub total_minutes: f64,
+    pub mean_minutes: f64,
+    pub max_minutes: f64,
+    /// Whether the mean is above [`UPKEEP_BUDGET_MINUTES`].
+    pub over_budget: bool,
+}
+
+/// Upkeep per model from the verdicts of past changes, models in first-seen order.
+pub fn upkeep_summary<'a>(verdicts: impl IntoIterator<Item = &'a ModelVerdict>) -> Vec<Upkeep> {
+    let mut minutes: Vec<(String, Vec<f64>)> = Vec::new();
+    for verdict in verdicts {
+        let Some(spent) = verdict
+            .upkeep_minutes
+            .filter(|spent| spent.is_finite() && *spent >= 0.0)
+        else {
+            continue;
+        };
+        match minutes.iter_mut().find(|(id, _)| id == &verdict.id) {
+            Some((_, spent_on)) => spent_on.push(spent),
+            None => minutes.push((verdict.id.clone(), vec![spent])),
+        }
+    }
+    minutes
+        .into_iter()
+        .map(|(model, spent)| {
+            let total: f64 = spent.iter().sum();
+            let mean = total / spent.len() as f64;
+            Upkeep {
+                model,
+                changes: spent.len(),
+                total_minutes: total,
+                mean_minutes: mean,
+                max_minutes: spent.iter().cloned().fold(0.0, f64::max),
+                over_budget: mean > UPKEEP_BUDGET_MINUTES,
+            }
+        })
+        .collect()
+}
+
+fn position(order: &[&str], value: &str) -> usize {
+    order
+        .iter()
+        .position(|known| *known == value)
+        .unwrap_or(order.len())
+}
+
+/// Sort key for a shortlist: highest risk first, then the cheapest to build.
+pub fn candidate_rank(candidate: &CandidateFinding) -> (usize, usize) {
+    (
+        position(&RISKS, &candidate.risk),
+        position(&COSTS, &candidate.cost),
+    )
+}
+
+/// Whether a candidate's code is already covered by a registered model.
+pub fn already_modelled(registry: &Registry, candidate: &CandidateFinding) -> bool {
+    candidate
+        .paths
+        .iter()
+        .all(|path| registry.models.iter().any(|model| model.covers_path(path)))
+}
+
 /* The cheap screen before any agent runs ------------------------------ */
 
 /// Words that mark protocol-shaped code: leases, locks, epochs, retries,
@@ -368,7 +439,7 @@ const PROTOCOL_WORDS: [(&str, &str); 12] = [
     ("lease", r"\blease"),
     ("lock", r"\b(lock|locks|locked|locking|mutex|rwlock|advisory)\b"),
     ("epoch", r"\b(epoch|fence|fencing|generation)\b"),
-    ("retry", r"\b(retry|retries|retried|backoff)\b"),
+    ("retry", r"\b(retry|retries|retried|backoff)"),
     ("idempotency", r"idempoten"),
     ("state machine", r"(state[ _-]?machine|\btransition(s|ed)?\b)"),
     ("queue", r"\b(queue|queued|dequeue|enqueue)"),
@@ -539,7 +610,7 @@ mod tests {
         let patch = "diff --git a/src/jobs.rs b/src/jobs.rs\n+++ b/src/jobs.rs\n+    let lease = claim(job, epoch + 1);\n+    retry_with_backoff(3);\n diff\ndiff --git a/README.md b/README.md\n+++ b/README.md\n+The queue recovers after a restart.\ndiff --git a/Cargo.lock b/Cargo.lock\n+name = \"parking_lot\" # lock\n";
         let hits = protocol_screen(&["src/jobs.rs".into(), "README.md".into(), "Cargo.lock".into()], patch);
         let words: Vec<&str> = hits.iter().map(|(word, _)| word.as_str()).collect();
-        assert_eq!(words, ["lease", "epoch", "retry", "claim"]);
+        assert_eq!(words, ["lease", "epoch", "claim", "retry"]);
         assert!(hits.iter().all(|(_, path)| path == "src/jobs.rs"));
         assert!(protocol_screen(&["src/ui/button.rs".into()], "diff --git a/src/ui/button.rs b/src/ui/button.rs\n+    let colour = theme.accent;\n").is_empty());
         assert!(!protocol_screen(&["apps/worker/src/lease.rs".into()], "").is_empty(), "a path names it too");

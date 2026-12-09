@@ -40,6 +40,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -125,6 +130,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -227,6 +237,155 @@
           }
         ],
         "permission": "design:read"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.act",
+        "key": "autopilot.formal-verification.act",
+        "name": "Act on a model candidate the user answered",
+        "parameters": [
+          {
+            "description": "The candidate's id.",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "yes or no, as the user answered.",
+            "name": "answer",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The ticket created for building it.",
+            "name": "ticketId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:act"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.ask",
+        "key": "autopilot.formal-verification.ask",
+        "name": "Ask the user about a model candidate",
+        "parameters": [
+          {
+            "description": "The candidate's id.",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The question as you put it to the user.",
+            "name": "question",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:ask"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.dismiss",
+        "key": "autopilot.formal-verification.dismiss",
+        "name": "Dismiss a stale model flag",
+        "parameters": [
+          {
+            "description": "The model id.",
+            "name": "model",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Why the change does not affect the model.",
+            "name": "reason",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The check to dismiss it on.",
+            "name": "checkId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:dismiss"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "breakout"
+          },
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.list",
+        "key": "autopilot.formal-verification.list",
+        "name": "Read formal model checks",
+        "parameters": [
+          {
+            "description": "proposed, approved or declined.",
+            "name": "status",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:read"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.scan",
+        "key": "autopilot.formal-verification.scan",
+        "name": "Scan the codebase for formal model candidates",
+        "parameters": [
+          {
+            "description": "An area or path to focus on.",
+            "name": "scope",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:scan"
       },
       {
         "created_by": "plugin:autopilot.github",
@@ -1388,6 +1547,69 @@
               "manifest": {
                 "contributes": [
                   {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
                     "handles": [],
                     "id": "connection",
                     "kind": "panel",
@@ -1913,6 +2135,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -1998,6 +2225,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -2818,6 +3050,72 @@
             "id": "autopilot.discovery",
             "manifestVersion": 1.0,
             "name": "Discovery",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "network": [],
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "formal.after_run",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "after-run",
+                "kind": "node",
+                "output": {
+                  "file": "formal.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "pr.opened",
+                  "pr.updated"
+                ],
+                "title": "Formal models after a run",
+                "workspace": "git-worktree"
+              },
+              {
+                "activity": "intent-only",
+                "capability": "formal.scan",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "scanner",
+                "kind": "node",
+                "output": {
+                  "file": "formal.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "formal.scan_requested"
+                ],
+                "title": "Formal model candidate scan",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+            "id": "autopilot.formal-verification",
+            "manifestVersion": 1.0,
+            "name": "Formal verification",
             "permissions": [],
             "requires": [],
             "server": {
@@ -4166,6 +4464,69 @@
               "manifest": {
                 "contributes": [
                   {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
                     "handles": [],
                     "id": "connection",
                     "kind": "panel",
@@ -4698,6 +5059,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -4783,6 +5149,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -5831,6 +6202,69 @@
               "manifest": {
                 "contributes": [
                   {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
                     "handles": [],
                     "id": "connection",
                     "kind": "panel",
@@ -6390,6 +6824,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -6475,6 +6914,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -7286,6 +7730,69 @@
               "manifest": {
                 "contributes": [
                   {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
                     "handles": [],
                     "id": "connection",
                     "kind": "panel",
@@ -7883,6 +8390,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -7973,6 +8485,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -8077,6 +8594,155 @@
           }
         ],
         "permission": "design:read"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.act",
+        "key": "autopilot.formal-verification.act",
+        "name": "Act on a model candidate the user answered",
+        "parameters": [
+          {
+            "description": "The candidate's id.",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "yes or no, as the user answered.",
+            "name": "answer",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The ticket created for building it.",
+            "name": "ticketId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:act"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.ask",
+        "key": "autopilot.formal-verification.ask",
+        "name": "Ask the user about a model candidate",
+        "parameters": [
+          {
+            "description": "The candidate's id.",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The question as you put it to the user.",
+            "name": "question",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:ask"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.dismiss",
+        "key": "autopilot.formal-verification.dismiss",
+        "name": "Dismiss a stale model flag",
+        "parameters": [
+          {
+            "description": "The model id.",
+            "name": "model",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Why the change does not affect the model.",
+            "name": "reason",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The check to dismiss it on.",
+            "name": "checkId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:dismiss"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "breakout"
+          },
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.list",
+        "key": "autopilot.formal-verification.list",
+        "name": "Read formal model checks",
+        "parameters": [
+          {
+            "description": "proposed, approved or declined.",
+            "name": "status",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:read"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.scan",
+        "key": "autopilot.formal-verification.scan",
+        "name": "Scan the codebase for formal model candidates",
+        "parameters": [
+          {
+            "description": "An area or path to focus on.",
+            "name": "scope",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:scan"
       },
       {
         "created_by": "plugin:autopilot.github",
@@ -9159,6 +9825,72 @@
             "id": "autopilot.discovery",
             "manifestVersion": 1.0,
             "name": "Discovery",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "network": [],
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "formal.after_run",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "after-run",
+                "kind": "node",
+                "output": {
+                  "file": "formal.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "pr.opened",
+                  "pr.updated"
+                ],
+                "title": "Formal models after a run",
+                "workspace": "git-worktree"
+              },
+              {
+                "activity": "intent-only",
+                "capability": "formal.scan",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "scanner",
+                "kind": "node",
+                "output": {
+                  "file": "formal.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "formal.scan_requested"
+                ],
+                "title": "Formal model candidate scan",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+            "id": "autopilot.formal-verification",
+            "manifestVersion": 1.0,
+            "name": "Formal verification",
             "permissions": [],
             "requires": [],
             "server": {
@@ -10574,6 +11306,69 @@
               "manifest": {
                 "contributes": [
                   {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
                     "handles": [],
                     "id": "connection",
                     "kind": "panel",
@@ -11171,6 +11966,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -11261,6 +12061,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -12069,6 +12874,69 @@
               "manifest": {
                 "contributes": [
                   {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
                     "handles": [],
                     "id": "connection",
                     "kind": "panel",
@@ -12628,6 +13496,11 @@
               }
             },
             "autopilot.engineering": {},
+            "autopilot.formal-verification": {
+              "server": {
+                "state": "running"
+              }
+            },
             "autopilot.github": {
               "provides": {
                 "trackers": [
@@ -12713,6 +13586,11 @@
             "autopilot.canvas.read",
             "autopilot.canvas.apply",
             "autopilot.canvas.capture",
+            "autopilot.formal-verification.list",
+            "autopilot.formal-verification.dismiss",
+            "autopilot.formal-verification.scan",
+            "autopilot.formal-verification.ask",
+            "autopilot.formal-verification.act",
             "autopilot.github.repository.search",
             "autopilot.linear.read",
             "autopilot.linear.comment",
@@ -12815,6 +13693,155 @@
           }
         ],
         "permission": "design:read"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Carry out what the user agreed to: approve the candidate and get the ticket brief to propose with planning.action, or close it when they declined. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.act",
+        "key": "autopilot.formal-verification.act",
+        "name": "Act on a model candidate the user answered",
+        "parameters": [
+          {
+            "description": "The candidate's id.",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "yes or no, as the user answered.",
+            "name": "answer",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The ticket created for building it.",
+            "name": "ticketId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:act"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Record that you are asking the user whether to build a formal model for a candidate. Nothing is started or changed by this call.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.ask",
+        "key": "autopilot.formal-verification.ask",
+        "name": "Ask the user about a model candidate",
+        "parameters": [
+          {
+            "description": "The candidate's id.",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The question as you put it to the user.",
+            "name": "question",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:ask"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Record that a change that touched a model's covered code does not affect the model, with the user's reason. The model stops being flagged stale for that workstream's change; a later change flags it again.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.dismiss",
+        "key": "autopilot.formal-verification.dismiss",
+        "name": "Dismiss a stale model flag",
+        "parameters": [
+          {
+            "description": "The model id.",
+            "name": "model",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Why the change does not affect the model.",
+            "name": "reason",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "The check to dismiss it on.",
+            "name": "checkId",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:dismiss"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "breakout"
+          },
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.list",
+        "key": "autopilot.formal-verification.list",
+        "name": "Read formal model checks",
+        "parameters": [
+          {
+            "description": "proposed, approved or declined.",
+            "name": "status",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:read"
+      },
+      {
+        "created_by": "plugin:autopilot.formal-verification",
+        "current_version": 1.0,
+        "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and adds candidates for formal models to the shortlist. Needs the project's Formal model candidate scan node. It reads and reports; it builds nothing.",
+        "grants": [
+          {
+            "by": "plugin:autopilot.formal-verification",
+            "role": "pm"
+          }
+        ],
+        "handler": "autopilot.formal-verification.scan",
+        "key": "autopilot.formal-verification.scan",
+        "name": "Scan the codebase for formal model candidates",
+        "parameters": [
+          {
+            "description": "An area or path to focus on.",
+            "name": "scope",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "permission": "formal:scan"
       },
       {
         "created_by": "plugin:autopilot.github",
@@ -13905,6 +14932,69 @@
                 "id": "autopilot.discovery",
                 "manifestVersion": 1.0,
                 "name": "Discovery",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
                 "permissions": [],
                 "requires": [],
                 "server": {

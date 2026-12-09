@@ -15,7 +15,6 @@ use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha1::{Digest, Sha1};
 use sqlx::PgPool;
 
 use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin, NativeStorage, NativeTool, WorkflowCall};
@@ -181,9 +180,7 @@ pub fn parse_output(value: &Value) -> Option<DebtOutput> {
 
 /// The same finding at the same place is the same item, however often a scan finds it.
 pub fn item_id(project_id: &str, location: &str, title: &str) -> String {
-    let digest = Sha1::digest(format!("{project_id}\n{}\n{}", location.to_lowercase(), title.to_lowercase()));
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("debt_{}", &hex[..16])
+    node_kit::digest_id("debt", &format!("{project_id}\n{}\n{}", location.to_lowercase(), title.to_lowercase()))
 }
 
 /// The ticket brief that solving an item starts from.
@@ -692,6 +689,7 @@ impl NativePlugin for TechDebtPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha1::{Digest, Sha1};
 
     fn finding(priority: &str) -> Value {
         json!({ "title": " Hard-coded retry count ", "description": "Retries are fixed at 3.", "location": "src/queue.ts", "whyItMatters": "Cannot tune under load.", "priority": priority })
