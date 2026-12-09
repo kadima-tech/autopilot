@@ -343,7 +343,10 @@ async fn run_lease_with(
     };
 
     let mut git = TurnState { prepared: None, credential: ForgeCredential::leased(None), harness_credential: None };
-    let outcome = match turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await {
+    let turned = turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await;
+    // The agent is done: nothing more is written into its checkout on its behalf.
+    shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).remove(&lease.lease_id);
+    let outcome = match turned {
         Ok(done) => push(&lease, &git, None).await.map(|report| (done, report)).map_err(Failure::Push),
         Err(err) => Err(Failure::Turn(err)),
     };
@@ -546,6 +549,9 @@ async fn turn(
         tokio::fs::create_dir_all(&worktree).await?;
     }
     crate::desktop::register_run(&lease.run_id, &lease.workstream_id, &worktree).await;
+    let redacting = sink.clone();
+    let checkout = crate::state::RunCheckout { run_id: lease.run_id.clone(), worktree: worktree.clone(), redact: Arc::new(move |secret| redacting.redact(secret)) };
+    shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).insert(lease.lease_id.clone(), checkout);
     // The base is recorded before the harness starts, so review can name the
     // exact commit this run fetched rather than the branch it expected.
     sink.emit(

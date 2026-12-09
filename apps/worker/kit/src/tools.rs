@@ -42,6 +42,7 @@ use crate::env::Env;
 use crate::homes::run_dir;
 use crate::process::APPROVAL_WAIT_MS;
 
+mod credential;
 mod desktop;
 mod investigate;
 
@@ -240,6 +241,9 @@ const USAGE: &str = "usage:
   autopilot investigate output <watchId> [--since N]
   autopilot investigate stop <watchId>
   autopilot investigate note (--why \"<why the earlier fixes didn't hold>\" [--evidence \"...\"]... | --missing-access \"<access>\")
+  autopilot credential write --name <NAME> --path <file in this checkout> [--reason \"...\"]
+  autopilot credential wait <requestId>
+  autopilot credential write --approval <requestId>
   autopilot desktop start|status|stop
   autopilot desktop screenshot [--out FILE]
   autopilot desktop click <x> <y> [--right|--middle] [--double]
@@ -337,6 +341,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         }
         ["investigate", rest @ ..] => ("investigate".into(), rest, Verb::Investigate),
         ["desktop", rest @ ..] => ("desktop".into(), rest, Verb::Desktop),
+        ["credential", rest @ ..] => (autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL.into(), rest, Verb::Credential),
         ["status", rest @ ..] => ("workstream.status".into(), rest, Verb::Status),
         ["tool", rest @ ..] => {
             let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
@@ -354,6 +359,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             Verb::Investigate => "investigate is not available on this run".to_owned(),
             Verb::Desktop => "desktop is not available on this run: the project has not turned the virtual desktop on".to_owned(),
+            Verb::Credential => "credential is not available on this run".to_owned(),
             Verb::Status => "status is not available on this run".to_owned(),
             _ => "this command is not available on this run".to_owned(),
         };
@@ -377,6 +383,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
         Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
         Verb::Desktop => desktop::run(&rest, url, &auth).await,
+        Verb::Credential => credential::run(&rest, url, &auth, &config).await,
         Verb::Status => workstream_status(&rest, url, &auth).await,
     }
 }
@@ -394,6 +401,7 @@ enum Verb {
     Plugin,
     Investigate,
     Desktop,
+    Credential,
     Status,
 }
 

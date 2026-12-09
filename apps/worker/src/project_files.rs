@@ -61,10 +61,11 @@ async fn tracked(worktree: &Path, path: &str) -> bool {
 }
 
 /// Where `path` lands inside the worktree, refusing anything that would
-/// write outside it, also through a symlinked directory.
-async fn contained_target(worktree: &Path, real_root: &Path, path: &str) -> anyhow::Result<PathBuf> {
+/// write outside it, also through a symlinked directory. `refused` opens
+/// each refusal, such as `project file "x" was not restored`.
+async fn contained_target(worktree: &Path, real_root: &Path, path: &str, refused: &str) -> anyhow::Result<PathBuf> {
     if let Some(error) = project_vault_path_error(path) {
-        bail!("project file \"{path}\" was not restored: {error}.");
+        bail!("{refused}: {error}.");
     }
     let target = worktree.join(path);
     let mut parent = target.parent().map(Path::to_path_buf).unwrap_or_else(|| worktree.to_path_buf());
@@ -75,14 +76,18 @@ async fn contained_target(worktree: &Path, real_root: &Path, path: &str) -> anyh
     }
     let real_parent = tokio::fs::canonicalize(&parent).await.unwrap_or(parent);
     if !real_parent.starts_with(real_root) {
-        bail!("project file \"{path}\" was not restored: its path leaves the checkout.");
+        bail!("{refused}: its path leaves the checkout.");
     }
     if let Ok(meta) = tokio::fs::symlink_metadata(&target).await {
         if !meta.is_file() {
-            bail!("project file \"{path}\" was not restored: a link or a folder is already at that path.");
+            bail!("{refused}: a link or a folder is already at that path.");
         }
     }
     Ok(target)
+}
+
+fn not_restored(path: &str) -> String {
+    format!("project file \"{path}\" was not restored")
 }
 
 async fn write_with_mode(target: &Path, bytes: &[u8], mode: i64) -> std::io::Result<()> {
@@ -125,7 +130,7 @@ pub async fn restore_project_files(
     for file in files {
         let key = vault_key.ok_or_else(|| anyhow!("{missing_key}"))?;
         let path = file.path.as_str();
-        let target = contained_target(worktree, &real_root, path).await?;
+        let target = contained_target(worktree, &real_root, path, &not_restored(path)).await?;
         let stored = ProjectVaultFileRef { project_id: &file.project_id, repo_id: &file.repo_id, path };
         let bytes = decrypt_project_vault_file(key, &file.ciphertext, stored).map_err(|_| {
             anyhow!("project file rejected: {path} could not be decrypted for this run. Rotate the vault, or remove the file and add it again in the project's Vault settings.")
@@ -150,7 +155,7 @@ pub async fn restore_project_files(
         if tracked(worktree, &stale.path).await {
             continue;
         }
-        if let Ok(target) = contained_target(worktree, &real_root, &stale.path).await {
+        if let Ok(target) = contained_target(worktree, &real_root, &stale.path, &not_restored(&stale.path)).await {
             let _ = tokio::fs::remove_file(&target).await;
         }
     }
@@ -162,6 +167,29 @@ pub async fn restore_project_files(
         let names: Vec<&str> = recorded.iter().map(|file| file.path.as_str()).collect();
         note(&format!("Restored {} project file{} from the vault: {}", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", ")));
     }
+    Ok(())
+}
+
+/// Write one approved credential (`credential.file.write`) into the worktree
+/// at `path`, readable only by its owner, and keep it out of commits as a
+/// restored vault file is: excluded, unstaged by the platform's staging and
+/// refused by [`assert_no_project_files_pushed`]. A file git tracks is never
+/// written: the value would be one `git add` away from a commit. The next
+/// run's restore removes it, so the write is not retained.
+pub async fn write_credential_file(worktree: &Path, path: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let refused = format!("the credential was not written into \"{path}\"");
+    let real_root = tokio::fs::canonicalize(worktree).await.map_err(|_| anyhow!("{refused}: the run's checkout is gone."))?;
+    let target = contained_target(worktree, &real_root, path, &refused).await?;
+    if tracked(worktree, path).await {
+        bail!("{refused}: git tracks that file, so the value would be committed. Write it into a file git does not track and take it from there.");
+    }
+    write_with_mode(&target, bytes, 0o600).await.map_err(|err| anyhow!("{refused}: {err}"))?;
+    let blob = git(worktree, &["hash-object", "--", path]).await?;
+    let mut recorded = recorded_project_files(worktree).await;
+    recorded.retain(|file| file.path != path);
+    recorded.push(RecordedProjectFile { path: path.to_owned(), blob });
+    exclude_from_commits(worktree, &[literal_exclude_pattern(path)]).await?;
+    record_project_files(worktree, &recorded).await?;
     Ok(())
 }
 

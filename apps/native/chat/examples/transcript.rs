@@ -16,7 +16,8 @@
 //! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
 //! loading, error. `access` pins an environment write approval; `github` an
-//! approval-gated GitHub operation. `investigate` pins an investigation
+//! approval-gated GitHub operation; `credential-file` a run asking for one
+//! credential to be written into a file of its checkout. `investigate` pins an investigation
 //! command approval and `investigate-target` a proposed target;
 //! `investigate-login` asks for the first use of one of the user's logins
 //! and `investigate-write` for one write to a live system through it.
@@ -344,6 +345,48 @@ fn write_approval() -> ChatEntry {
                     "approveLabel": "Approve one write",
                     "declineLabel": "Decline write",
                     "alwaysAsk": true
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
+/// A run asking for one credential from the project credential store to be
+/// written into a file of its checkout: the credential, the file and the run,
+/// worded as the control plane words it.
+fn credential_file_approval() -> ChatEntry {
+    use autopilot_contracts::credential_files::{
+        credential_file_approval_detail, CredentialFileRequest, CREDENTIAL_FILE_ACTION, CREDENTIAL_FILE_APPROVE, CREDENTIAL_FILE_DECLINE, CREDENTIAL_FILE_TITLE,
+    };
+    let detail = credential_file_approval_detail(&CredentialFileRequest {
+        credential: "CM_IDIN_MERCHANT_TOKEN",
+        path: "secrets/idin-merchant.token",
+        run_label: "Add the iDIN merchant to checkout",
+        run_id: "run_8f3a2c",
+        computer: "Build Mac",
+        reason: "Encrypt it into deploy/secrets.enc.yaml with sops so the staging deploy can read it",
+    });
+    ChatEntry {
+        key: "apv_credential".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_credential",
+                "action": CREDENTIAL_FILE_ACTION,
+                "title": CREDENTIAL_FILE_TITLE,
+                "detail": detail,
+                "scope": {
+                    "credential": "CM_IDIN_MERCHANT_TOKEN",
+                    "path": "secrets/idin-merchant.token",
+                    "approveLabel": CREDENTIAL_FILE_APPROVE,
+                    "declineLabel": CREDENTIAL_FILE_DECLINE,
+                    "alwaysAsk": true,
+                    "fullDetail": true
                 }
             }),
         }),
@@ -742,7 +785,7 @@ fn model(state: &str) -> ChatViewModel {
     let (status, newest) = match state {
         "queued" => ("queued", 12),
         "discovery-access" | "discovery-answer" | "discovery-choice" => ("running", 12),
-        "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "credential-file" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" | "commit-limit" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -808,6 +851,8 @@ fn model(state: &str) -> ChatViewModel {
     };
     let (pinned, open_decisions) = if state == "access" {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
+    } else if state == "credential-file" {
+        (vec![credential_file_approval()], ["apv_credential".to_owned()].into_iter().collect())
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
     } else if state == "discovery-choice" {

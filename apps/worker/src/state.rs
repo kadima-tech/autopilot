@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -40,6 +40,16 @@ pub struct ActiveRun {
     pub workstream_id: String,
 }
 
+/// What a run in flight lends to requests about its checkout
+/// (`credential.file.write`): where it is, and the run's redactor.
+#[derive(Clone)]
+pub struct RunCheckout {
+    pub run_id: String,
+    pub worktree: std::path::PathBuf,
+    /// Hides a value from everything the run reports from now on.
+    pub redact: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
 pub struct Shared {
     pub config: Config,
     pub identity: RuntimeIdentity,
@@ -54,6 +64,8 @@ pub struct Shared {
     pub vault: Mutex<VaultKey>,
     /// The turns in flight, by lease id.
     pub active: Mutex<HashMap<String, ActiveRun>>,
+    /// The checkouts of the turns in flight, by lease id, once prepared.
+    pub checkouts: Mutex<HashMap<String, RunCheckout>>,
     /// The worker is shutting down: runs push what they have and leave the
     /// control plane to resume them, instead of reporting themselves cancelled.
     stopping: std::sync::atomic::AtomicBool,
@@ -80,6 +92,7 @@ impl Shared {
             protocol: AtomicI64::new(1),
             vault: Mutex::default(),
             active: Mutex::default(),
+            checkouts: Mutex::default(),
             stopping: Default::default(),
             stop: CancellationToken::new(),
             sleep: SleepGuard::default(),
