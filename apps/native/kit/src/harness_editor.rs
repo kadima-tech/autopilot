@@ -657,6 +657,28 @@ impl HarnessEditor {
                     "When a task has no model chosen, Jev picks one from the active harness's live list. Off keeps every saved model choice and uses the harness default where none is set.",
                 )),
         );
+        let fallback_pid = pid.clone();
+        policy_box = policy_box.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .pt(px(9.))
+                .border_t_1()
+                .border_color(color(base.line_soft))
+                .child(
+                    Checkbox::new("project-harness-fallback", "Fall back to another harness")
+                        .checked(draft.harness_fallback)
+                        .disabled(busy)
+                        .on_toggle(cx.listener(move |this, checked: &bool, _, cx| {
+                            let (pid, checked) = (fallback_pid.clone(), *checked);
+                            this.edit_harness(&pid, move |d, _| d.harness_fallback = checked, cx)
+                        })),
+                )
+                .child(hint_text(
+                    "When the harness chosen for work is not assigned to this project or has no online runtime, run on another allowed harness and say why. Off fails the work with the reason. A harness you choose for a ticket is used whenever it is available.",
+                )),
+        );
         let approve_pid = pid.clone();
         policy_box = policy_box.child(
             div()

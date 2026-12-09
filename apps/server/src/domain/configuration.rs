@@ -239,7 +239,7 @@ pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &s
     .bind(key)
     .fetch_optional(&mut *tx)
     .await?;
-    Ok(config.as_ref().and_then(stored_value).map(str::to_string))
+    Ok(config.map(|config| crate::db::stored_json(&config)).as_ref().and_then(stored_value).map(str::to_string))
 }
 
 async fn load_request(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<Option<ConfigurationRequestView>> {

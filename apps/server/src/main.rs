@@ -73,6 +73,7 @@ async fn run() -> Result<()> {
     if let Some(every) = integration_sync::poll_interval(|name| std::env::var(name).ok()) {
         integration_sync::start_polling(database.pool.clone(), &plugin_host, every);
     }
+    autopilot_server::domain::mcp_oauth::start_renewing(database.pool.clone());
     hub.recover_turns().await;
     if let Err(err) = autopilot_server::domain::checkout_provisioning::clear(&database.pool).await {
         eprintln!("[server] could not end the Verify steps a restart interrupted: {err}");

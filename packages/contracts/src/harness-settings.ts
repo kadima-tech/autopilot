@@ -23,6 +23,7 @@ export const HARNESS_SETTING_KEYS = [
   "autoRouteModels",
   "billingMode",
   "autoApproveTools",
+  "harnessFallback",
 ] as const;
 
 export type HarnessSettingKey = (typeof HARNESS_SETTING_KEYS)[number];
@@ -38,6 +39,8 @@ export interface HarnessSettings {
   autoRouteModels?: boolean;
   billingMode?: BillingMode;
   autoApproveTools?: boolean;
+  /** Run on another allowed harness when the chosen one is unavailable; on unless turned off. */
+  harnessFallback?: boolean;
 }
 
 /** Where an effective value came from. */
@@ -58,6 +61,7 @@ const ALIASES: Record<HarnessSettingKey, readonly string[]> = {
   autoRouteModels: ["autoRouteModels", "autoRoute"],
   billingMode: ["billingMode", "billing"],
   autoApproveTools: ["autoApproveTools"],
+  harnessFallback: ["harnessFallback"],
 };
 
 const MAP_KEYS: ReadonlySet<HarnessSettingKey> = new Set(["harnessAccounts", "harnessModels"]);
@@ -99,6 +103,7 @@ function parseValue(key: HarnessSettingKey, value: unknown): unknown {
       return stringMap(value);
     case "autoRouteModels":
     case "autoApproveTools":
+    case "harnessFallback":
       return typeof value === "boolean" ? value : undefined;
     case "billingMode":
       return normalizeBillingMode(value) ?? undefined;

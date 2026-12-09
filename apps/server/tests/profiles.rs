@@ -21,6 +21,7 @@ const OWNED: &[&str] = &[
     "harness_credentials",
     "broker_accounts",
     "credential_vaults",
+    "note_captures",
 ];
 
 #[tokio::test]
@@ -52,7 +53,9 @@ async fn default_profile_and_upgrade_preserve_identity() {
     for (table, nullable, default) in columns {
         assert_eq!(nullable, "NO", "{table}");
         assert!(default.contains(DEFAULT_PROFILE_ID), "{table}");
-        sqlx::raw_sql(&format!("alter table {table} drop column owner_profile_id"))
+        // A database from before profiles has neither the column nor the
+        // trigger that fills it from the parent.
+        sqlx::raw_sql(&format!("drop trigger if exists autopilot_owner on {table}; alter table {table} drop column owner_profile_id"))
             .execute(&pool)
             .await
             .unwrap();

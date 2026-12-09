@@ -17,6 +17,7 @@
             "billingMode": "default",
             "defaultHarness": "global",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -83,6 +84,7 @@
             "billingMode": "default",
             "defaultHarness": "global",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -224,6 +226,7 @@
             "billingMode": "default",
             "defaultHarness": "global",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -292,6 +295,7 @@
             "billingMode": "default",
             "defaultHarness": "project",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -672,6 +676,7 @@
           "billingMode": "default",
           "defaultHarness": "project",
           "harnessAccounts": "default",
+          "harnessFallback": "default",
           "harnessModels": "default"
         },
         "createdAt": "<generated>",
@@ -1286,6 +1291,7 @@
           "billingMode": "default",
           "defaultHarness": "global",
           "harnessAccounts": "default",
+          "harnessFallback": "default",
           "harnessModels": "default"
         },
         "createdAt": "<generated>",
@@ -1504,6 +1510,7 @@
           "billingMode": "default",
           "defaultHarness": "global",
           "harnessAccounts": "default",
+          "harnessFallback": "default",
           "harnessModels": "default"
         },
         "createdAt": "<generated>",

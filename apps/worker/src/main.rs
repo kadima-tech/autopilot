@@ -116,12 +116,39 @@ async fn harnesses(as_json: bool) -> i32 {
     0
 }
 
-/// Stop every run, release what the worker holds and exit with `code`.
 /// How long a shutdown waits for stopped runs to push what they have.
 const SHUTDOWN_PUSH_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// The whole shutdown, push wait and cleanup together. Past it the process
+/// exits anyway: a step that hangs must not keep a worker alive.
+const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// Stop every run, release what the worker holds and exit with `code`, by
+/// `SHUTDOWN_DEADLINE` at the latest.
 async fn shut_down(shared: &Arc<state::Shared>, code: i32) {
-    shared.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    if !shared.begin_stopping() {
+        // Another stop (a signal, an update, the parent leaving) is already
+        // running and ends the process.
+        return std::future::pending().await;
+    }
+    exit_by_deadline(SHUTDOWN_DEADLINE, code, release(shared)).await;
+}
+
+/// Run `steps`, then exit with `code`; if they have not finished when
+/// `deadline` passes, exit with `code` anyway. The deadline is kept on its own
+/// thread so a step that blocks the async runtime cannot hold it off.
+async fn exit_by_deadline(deadline: std::time::Duration, code: i32, steps: impl std::future::Future<Output = ()>) -> ! {
+    std::thread::spawn(move || {
+        std::thread::sleep(deadline);
+        log(&format!("shutdown did not finish within {}s; exiting anyway", deadline.as_secs_f32()));
+        std::process::exit(code);
+    });
+    steps.await;
+    std::process::exit(code);
+}
+
+/// What a stopping worker does before it exits. `begin_stopping` has already
+/// closed the control plane connection, so no new lease arrives meanwhile.
+async fn release(shared: &Arc<state::Shared>) {
     for run in shared.active.lock().unwrap_or_else(|p| p.into_inner()).values() {
         run.cancel.cancel();
     }
@@ -147,7 +174,19 @@ async fn shut_down(shared: &Arc<state::Shared>, code: i32) {
     if let Some(workspace) = workspace {
         workspace.close().await;
     }
-    std::process::exit(code);
+}
+
+/// Set by a supervisor that holds the write end of this worker's stdin (as
+/// `scripts/dev.mjs` does): stdin reaching end-of-file means it has gone,
+/// however it went, and the worker stops with it instead of outliving it.
+const EXIT_WITH_PARENT_ENV: &str = "AUTOPILOT_WORKER_EXIT_WITH_PARENT";
+
+/// Resolves when `input` reaches end-of-file (or fails): the process holding
+/// its other end has exited.
+async fn parent_gone(mut input: impl tokio::io::AsyncRead + Unpin) {
+    use tokio::io::AsyncReadExt;
+    let mut buffer = [0u8; 256];
+    while matches!(input.read(&mut buffer).await, Ok(read) if read > 0) {}
 }
 
 /// Ctrl-C, or SIGTERM from a supervisor (Docker, launchd, systemd).
@@ -225,6 +264,14 @@ async fn serve() -> i32 {
         stop_signal().await;
         shut_down(&stopping, 0).await;
     });
+    if autopilot_worker_kit::env::var(EXIT_WITH_PARENT_ENV).as_deref() == Some("1") {
+        let orphaned = shared.clone();
+        tokio::spawn(async move {
+            parent_gone(tokio::io::stdin()).await;
+            orphaned.log("the process that started this worker has exited; stopping");
+            shut_down(&orphaned, 0).await;
+        });
+    }
     if let Some(file) = self_update::update_file() {
         let updating = shared.clone();
         tokio::spawn(async move {
@@ -240,5 +287,112 @@ async fn serve() -> i32 {
         }
     });
     control::run(shared).await;
-    0
+    // The connection closes only once the worker is stopping; `shut_down`
+    // ends the process.
+    std::future::pending().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// Which role a re-run of this test binary plays.
+    const ROLE_ENV: &str = "AUTOPILOT_WORKER_TEST_ROLE";
+
+    /// This test binary again, running only `test` with `role` set.
+    fn this_test_again(test: &str, role: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", test, "--nocapture", "--test-threads=1"]).env(ROLE_ENV, role);
+        command
+    }
+
+    fn role() -> Option<String> {
+        std::env::var(ROLE_ENV).ok()
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    #[test]
+    fn a_stuck_shutdown_still_exits_by_its_deadline() {
+        const TEST: &str = "tests::a_stuck_shutdown_still_exits_by_its_deadline";
+        match role().as_deref() {
+            // A step that never finishes.
+            Some("pending") => runtime().block_on(exit_by_deadline(Duration::from_millis(300), 7, std::future::pending())),
+            // A step that blocks the only runtime thread, so no timer on it could fire.
+            Some("blocking") => runtime().block_on(exit_by_deadline(Duration::from_millis(300), 7, async { std::thread::sleep(Duration::from_secs(600)) })),
+            _ => {
+                for stuck in ["pending", "blocking"] {
+                    let started = Instant::now();
+                    let status = this_test_again(TEST, stuck).stdout(Stdio::null()).status().unwrap();
+                    assert_eq!(status.code(), Some(7), "{stuck}");
+                    assert!(started.elapsed() < Duration::from_secs(20), "{stuck} took {:?}", started.elapsed());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shutdown_that_finishes_exits_without_waiting_for_the_deadline() {
+        const TEST: &str = "tests::a_shutdown_that_finishes_exits_without_waiting_for_the_deadline";
+        if role().as_deref() == Some("done") {
+            runtime().block_on(exit_by_deadline(Duration::from_secs(600), 3, async {}));
+        }
+        let started = Instant::now();
+        let status = this_test_again(TEST, "done").stdout(Stdio::null()).status().unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert!(started.elapsed() < Duration::from_secs(20), "took {:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn the_parent_is_gone_once_its_pipe_closes() {
+        let (parent, child) = tokio::io::duplex(64);
+        let mut gone = Box::pin(parent_gone(child));
+        assert!(tokio::time::timeout(Duration::from_millis(200), &mut gone).await.is_err(), "gone while the parent holds the pipe");
+        drop(parent);
+        tokio::time::timeout(Duration::from_secs(5), gone).await.expect("not gone after the parent closed the pipe");
+    }
+
+    /// As under `scripts/dev.mjs`: a supervisor holds the worker's stdin and is
+    /// SIGKILLed (as a launchd kickstart can), and the worker must not survive it.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_exits_when_its_parent_is_killed() {
+        const TEST: &str = "tests::a_worker_exits_when_its_parent_is_killed";
+        match role().as_deref() {
+            Some("worker") => {
+                runtime().block_on(parent_gone(tokio::io::stdin()));
+                std::process::exit(0);
+            }
+            Some("supervisor") => {
+                let worker = this_test_again(TEST, "worker").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+                println!("worker pid {}", worker.id());
+                // Hold the pipe until killed.
+                std::thread::sleep(Duration::from_secs(600));
+                std::process::exit(0);
+            }
+            _ => {}
+        }
+        let mut supervisor = this_test_again(TEST, "supervisor").stdout(Stdio::piped()).spawn().unwrap();
+        let output = std::io::BufReader::new(supervisor.stdout.take().unwrap());
+        let worker: libc::pid_t = std::io::BufRead::lines(output)
+            .map_while(Result::ok)
+            .find_map(|line| line.split("worker pid ").nth(1).map(|pid| pid.trim().to_owned()))
+            .expect("the supervisor named no worker")
+            .parse()
+            .unwrap();
+        let alive = || unsafe { libc::kill(worker, 0) } == 0;
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(), "the worker exited while its supervisor was alive");
+        supervisor.kill().unwrap();
+        supervisor.wait().unwrap();
+        let started = Instant::now();
+        while alive() {
+            assert!(started.elapsed() < Duration::from_secs(10), "the worker outlived its killed supervisor");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }

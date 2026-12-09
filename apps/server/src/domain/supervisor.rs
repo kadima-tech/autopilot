@@ -138,10 +138,19 @@ async fn delegations(db: &PgPool) -> anyhow::Result<Vec<Value>> {
         .collect()
 }
 
-/// The operator's portfolio (`SupervisorService.overview`).
+/// The profile the Head of Product and the voice agent work for. They are one
+/// conversation each, so they belong to the default profile and see only its
+/// projects; other profiles are refused their routes (`profile_scope`).
+pub const SUPERVISOR_PROFILE: &str = autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
+
+/// The operator's portfolio (`SupervisorService.overview`): the
+/// [`SUPERVISOR_PROFILE`]'s projects.
 pub async fn overview(db: &PgPool) -> anyhow::Result<Value> {
-    let projects = sqlx::query("select id,name,stage from projects order by sort_order,name,id").fetch_all(db).await?;
-    let views = views::list_workstream_views(db, false).await?;
+    let projects = sqlx::query("select id,name,stage from projects where owner_profile_id=$1 order by sort_order,name,id")
+        .bind(SUPERVISOR_PROFILE)
+        .fetch_all(db)
+        .await?;
+    let views = views::list_workstream_views(db, false, SUPERVISOR_PROFILE).await?;
     let mut result: Vec<SupervisorProject> = Vec::new();
     for project in &projects {
         let id: String = project.try_get("id")?;

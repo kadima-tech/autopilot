@@ -411,7 +411,10 @@
     "step": "completed",
     "received": [
       {
+        "epoch": 0.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run run_done",
+        "runId": "run_done",
         "type": "error"
       }
     ],
@@ -759,11 +762,17 @@
     "step": "a forged fence is refused",
     "received": [
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run run_lapse",
+        "runId": "run_lapse",
         "type": "error"
       },
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run run_other",
+        "runId": "run_other",
         "type": "error"
       }
     ],
@@ -994,7 +1003,10 @@
     "step": "the expired lease writes nothing",
     "received": [
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run run_lapse",
+        "runId": "run_lapse",
         "type": "error"
       }
     ],

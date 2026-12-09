@@ -532,6 +532,7 @@ vendor billing.
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | worker | agents this runtime runs at once (default 4; the stack file sets 1). The limit set for the computer in Settings → Computers overrides it |
 | `AUTOPILOT_WORKER_DATA_DIR` | worker | clones and scratch directories for git mode, and `worker.log` (everything the worker logs, timestamped; moved to `worker.log.1` at 10 MB) |
 | `AUTOPILOT_WORKER_TRANSPORT=git` | worker | use git mode even when the API's data directory is visible |
+| `AUTOPILOT_WORKER_EXIT_WITH_PARENT=1` | worker | stop when stdin reaches end-of-file, i.e. when the supervisor holding its other end exits (however it exits). `dev.mjs` sets it so a restart leaves no stray worker. On SIGTERM, Ctrl-C or this, the worker closes its control-plane connection at once (it gets no new lease), gives stopped runs up to 60s to push, and exits within 90s whatever step hangs |
 | `AUTOPILOT_REMOTE_URL` | `pnpm dev` | start this machine's worker against a remote control plane |
 | `AUTOPILOT_REMOTE_WORKER=1` | `pnpm dev` | enroll this machine's worker against a remote control plane |
 | `AUTOPILOT_WORKER_AUTO_UPDATE=0` | `pnpm dev` | keep the remote worker on its current commit instead of following main |

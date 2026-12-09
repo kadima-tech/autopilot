@@ -18,3 +18,11 @@ export const DEFAULT_PROFILE_ID = "profile_default";
 
 /** The default profile's name until an operator renames it. */
 export const DEFAULT_PROFILE_NAME = "Default";
+
+/**
+ * The request header a client names the profile it acts as with. Without it
+ * an operator request acts as the default profile. The id must name an active
+ * profile, or the request is refused (403). Another profile's data answers as
+ * missing (404), in every read, list, search, report, stream and write.
+ */
+export const PROFILE_HEADER = "x-autopilot-profile";
