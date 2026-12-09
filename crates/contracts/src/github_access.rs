@@ -279,6 +279,8 @@ mod tests {
         let extra: Vec<String> = [default_tool_approval_rules(), &["bash:gh".to_string(), "bash:git push".to_string()]].concat();
         for entry in github_intercepts() {
             assert!(!entry.examples.is_empty(), "{}", entry.operation);
+            assert!(entry.why.ends_with('.'), "{}: its reason is a sentence", entry.operation);
+            assert_eq!(entry.handling == GithubInterceptHandling::Platform, entry.instead.is_some(), "{}: only a platform entry says what to do instead", entry.operation);
             for example in &entry.examples {
                 let subject = bash(example);
                 let expected = (entry.handling != GithubInterceptHandling::Allow).then(|| entry.operation.clone());
@@ -345,5 +347,14 @@ mod tests {
         assert_eq!(gh_api_request(&words(&["-XPATCH", "repos/a/b"])), ("PATCH".into(), "repos/a/b".into()));
         assert_eq!(gh_api_request(&words(&["--method=delete", "repos/a/b"])), ("DELETE".into(), "repos/a/b".into()));
         assert_eq!(gh_api_request(&words(&["graphql", "-f", "query=mutation { x }"])), ("MUTATION".into(), "graphql".into()));
+    }
+
+    #[test]
+    fn a_platform_tracked_operation_is_refused_with_the_platform_way_to_do_it() {
+        let create = bash("gh pr create --fill").intercept.unwrap();
+        assert_eq!(create.handling, GithubInterceptHandling::Platform);
+        assert!(github_platform_message(&create).contains("autopilot pr open"));
+        assert_eq!(bash("git push origin HEAD").intercept.map(|found| found.handling), Some(GithubInterceptHandling::Platform));
+        assert_eq!(github_intercept(&[vec!["ls".to_string()]], "ls", false), None);
     }
 }
