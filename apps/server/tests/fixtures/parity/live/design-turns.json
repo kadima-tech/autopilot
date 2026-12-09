@@ -277,11 +277,17 @@
     "step": "a stale and a forged fence write nothing",
     "received": [
       {
+        "epoch": 99.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run dturn_one",
+        "runId": "dturn_one",
         "type": "error"
       },
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run dturn_one",
+        "runId": "dturn_one",
         "type": "error"
       }
     ],
@@ -759,7 +765,10 @@
         "workstreamId": "dreview_two"
       },
       {
+        "epoch": 1.0,
+        "leaseId": "<generated>",
         "message": "stale lease epoch for run dturn_three",
+        "runId": "dturn_three",
         "type": "error"
       }
     ],

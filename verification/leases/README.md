@@ -48,7 +48,7 @@ breaks is broken by that mutation alone.
 | `fixed` | Today's code with the recover fix (not yet made) | pass: 25,036,528 states, 47 steps deep, 65 s |
 | `as-is` | Today's code (the worker fixed in #931, `recover` not) | breaks `CompletedRunNotRerun` in 6 steps |
 | `finding-rerun-after-restart` | Today's `recover` | breaks `CompletedRunNotRerun` in 6 steps |
-| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run), fixed `recover` | breaks `PlatformNeverEndsARun` in 16 steps |
+| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run), fixed `recover` | breaks `PlatformNeverEndsARun` in 14 steps |
 | `finding-adopt-by-run-id` | The worker before #931 (hello lists run ids), fixed `recover` | breaks `HeldLeaseIsRunning` in 9 steps |
 | `M1_disconnect_expires` | 64c55b9f put back | breaks `PlatformNeverEndsARun` in 3 steps |
 | `M2_adopt_any` | 6d7de538 put back | breaks `HeldLeaseIsRunning` in 4 steps |
@@ -72,8 +72,8 @@ breaks is broken by that mutation alone.
 ## What it covers
 
 Coverage, last confirmed against the code at commit
-**`573587e71722006fcd69fe0352d93002f9c73943`** (the sync commit), except
-the worker rows, which were updated by hand for #931:
+**`e5388891d1062555a1aaf4a6aeb6c5aa07d517c2`** (#931, the worker keys its
+turns by lease, merged with main):
 
 | Model action | Code |
 |---|---|
