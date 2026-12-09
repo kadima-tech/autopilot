@@ -56,6 +56,8 @@ named! {
     "schema:ProjectApplicationSchema" => crate::applications::ProjectApplication,
     "schema:EnvironmentStateSource" => crate::environments::EnvironmentStateSource,
     "schema:ReleaseStatus" => crate::environments::ReleaseStatus,
+    "schema:ReleaseStepKind" => crate::environments::ReleaseStepKind,
+    "schema:ReleaseStepState" => crate::environments::ReleaseStepState,
     "schema:ToolDefinitionInputSchema" => crate::tools::ToolDefinitionInput,
     "schema:ToolDefinitionUpdateSchema" => crate::tools::ToolDefinitionUpdate,
     "schema:ToolGrantInputSchema" => crate::tools::ToolGrantInput,

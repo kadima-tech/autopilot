@@ -10,9 +10,9 @@
 //! are this process's memory, as they were the TypeScript service's: a tab
 //! refresh is not a forge read.
 //!
-//! The release executor is the unconfigured one, the only one there is: it
-//! refuses, and the attempt is recorded as failed with the last reading left
-//! untouched.
+//! A confirmed release that nothing blocks is carried out by the release
+//! agent (`releases`), following the project's release runbook; without a
+//! runbook the attempt is recorded as failed and nothing is sent.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -35,6 +35,8 @@ use sqlx::PgPool;
 
 use crate::db::{iso, node_row};
 use crate::domain::commands::{done, refused};
+use crate::domain::hosted_commands::Reach;
+use crate::domain::releases;
 use crate::domain::environment_detection::{detect_environments, tag_matches, DeploymentSignals, DetectedEnvironment};
 use crate::domain::ids::new_id;
 use crate::domain::project_tasks::list_project_task_views;
@@ -56,7 +58,6 @@ const READ_TTL: Duration = Duration::from_secs(60);
 /// A forge that does not answer in this long leaves the last reading in place.
 const READ_TIMEOUT: Duration = Duration::from_secs(12);
 const EPOCH: &str = "1970-01-01T00:00:00.000Z";
-const UNCONFIGURED_EXECUTOR: &str = "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.";
 
 /// When each repository was last read for environments.
 static DETECTED_AT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
@@ -534,10 +535,20 @@ async fn read_flow(host: &PluginHost, forge: &Forge, slug: &str, repo: &Reposito
     }
 }
 
+fn reading_key(environment_id: &str, flow: &EnvironmentReleaseFlow) -> String {
+    format!("{environment_id}:{}", flow_json(flow))
+}
+
+/// Drop an environment's reused readings, so the next read asks its provider again.
+pub fn forget_readings(environment_id: &str) {
+    let prefix = format!("{environment_id}:");
+    lock(&READINGS).retain(|key, _| !key.starts_with(&prefix));
+}
+
 /// `RepositoryEnvironments.observe`: an environment's state through its release flow, reused for a minute.
 async fn observe(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -> Result<Option<Row>, String> {
     let (Some(flow), Some(repository_id)) = (&record.release_flow, &record.repository_id) else { return Ok(None) };
-    let key = format!("{}:{}", record.id, flow_json(flow));
+    let key = reading_key(&record.id, flow);
     if let Some((at, value)) = lock(&READINGS).get(&key) {
         if at.elapsed() < READ_TTL {
             return Ok(value.clone());
@@ -972,6 +983,12 @@ fn map_release(row: &Row) -> ReleaseView {
         triggered_by: text(row.get("triggered_by"), ""),
         message: text(row.get("message"), ""),
         blockers,
+        workstream_id: optional_text(row.get("workstream_id")),
+        steps: match parse_json(row.get("steps")) {
+            Value::Array(items) => items.into_iter().filter_map(|item| serde_json::from_value(item).ok()).collect(),
+            _ => Vec::new(),
+        },
+        failed_step: optional_text(row.get("failed_step")),
         created_at: to_iso(row.get("created_at")).unwrap_or_else(|| EPOCH.into()),
         finished_at: to_iso(row.get("finished_at")),
     }
@@ -998,6 +1015,8 @@ async fn releases(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ReleaseView
 pub async fn ledger(db: &PgPool, host: &PluginHost, project_id: &str) -> Result<EnvironmentLedger> {
     ensure_inventory(db, project_id).await?;
     detect_inventory(db, host, project_id, false).await?;
+    releases::settle_abandoned(db, project_id).await?;
+    let runbook = releases::runbook(db, project_id).await?.is_some();
     let records = rows(db, project_id).await?;
     let mut states = Vec::with_capacity(records.len());
     for record in &records {
@@ -1039,7 +1058,7 @@ pub async fn ledger(db: &PgPool, host: &PluginHost, project_id: &str) -> Result<
         })
         .collect();
     let production = production.map(|at| environments[at].clone());
-    Ok(EnvironmentLedger { project_id: project_id.to_string(), environments, production, candidate, releases })
+    Ok(EnvironmentLedger { project_id: project_id.to_string(), environments, production, candidate, releases, runbook })
 }
 
 /* ------------------------------------------------------------------ */
@@ -1203,7 +1222,7 @@ struct Attempt<'a> {
     confirmation: &'a str,
 }
 
-async fn release_by_id(db: &PgPool, id: &str) -> sqlx::Result<Option<ReleaseView>> {
+pub async fn release_by_id(db: &PgPool, id: &str) -> sqlx::Result<Option<ReleaseView>> {
     let row = sqlx::query(
         "select r.*, e.name as environment_name
            from environment_releases r
@@ -1243,10 +1262,12 @@ async fn insert_release(db: &PgPool, input: &Attempt<'_>, status: ReleaseStatus,
     release_by_id(db, &id).await?.ok_or_else(|| anyhow::anyhow!("The release record could not be read back."))
 }
 
-/// `release`: guard, record and execute one production release. A blocked
-/// attempt is recorded with its blockers, and the executor's refusal as a
-/// failed release; neither touches the last reading.
-async fn release(db: &PgPool, host: &PluginHost, input: &EnvironmentRelease, actor_id: &str) -> Result<Result<ReleaseView, ReleaseRefusal>> {
+/// `release`: guard, record and start one production release. A blocked
+/// attempt is recorded with its blockers; one nothing blocks is handed to
+/// the release agent, and without a runbook it is recorded as failed. None
+/// of them touches the last reading.
+async fn release(reach: &Reach<'_>, input: &EnvironmentRelease, actor_id: &str) -> Result<Result<ReleaseView, ReleaseRefusal>> {
+    let (db, host) = (reach.db, reach.host);
     let row = sqlx::query("select * from project_environments where id = $1 and project_id = $2")
         .bind(&input.environment_id)
         .bind(&input.project_id)
@@ -1296,16 +1317,28 @@ async fn release(db: &PgPool, host: &PluginHost, input: &EnvironmentRelease, act
         let release = insert_release(db, &attempt, ReleaseStatus::Blocked, &message, &blockers).await?;
         return Ok(Err(ReleaseRefusal { error: message, release: Some(release), blockers: Some(blockers) }));
     }
+    let start = releases::StartInput {
+        project_id: &input.project_id,
+        environment_id: Some(&environment.id),
+        actor_id,
+        confirmation: &confirmation,
+        version: Some(&input.version),
+        commit: Some(&commit),
+    };
+    let error = match releases::start(reach, &start).await? {
+        Ok(release) => return Ok(Ok(release)),
+        Err(error) => error,
+    };
     let running = insert_release(db, &attempt, ReleaseStatus::Running, "", &[]).await?;
     sqlx::query("update environment_releases set status = $1, message = $2, finished_at = $3 where id = $4")
         .bind("failed")
-        .bind(UNCONFIGURED_EXECUTOR)
+        .bind(&error)
         .bind(now())
         .bind(&running.id)
         .execute(db)
         .await?;
     let release = release_by_id(db, &running.id).await?;
-    Ok(Err(ReleaseRefusal { error: UNCONFIGURED_EXECUTOR.into(), release, blockers: None }))
+    Ok(Err(ReleaseRefusal { error, release, blockers: None }))
 }
 
 async fn board_changed(db: &PgPool) -> Result<()> {
@@ -1315,7 +1348,8 @@ async fn board_changed(db: &PgPool) -> Result<()> {
 }
 
 /// `environment.declare`, `detect` and `release`, answered as `CommandService` did.
-pub async fn execute(db: &PgPool, host: &PluginHost, command: &CommandInput, payload: Option<&Value>, actor_id: &str) -> Result<Value> {
+pub async fn execute(reach: &Reach<'_>, command: &CommandInput, payload: Option<&Value>, actor_id: &str) -> Result<Value> {
+    let (db, host) = (reach.db, reach.host);
     let payload = payload.cloned().unwrap_or(Value::Null);
     Ok(match command {
         CommandInput::EnvironmentDeclare(input) => match declare(db, host, input, &payload).await? {
@@ -1334,7 +1368,7 @@ pub async fn execute(db: &PgPool, host: &PluginHost, command: &CommandInput, pay
                 done(json!({ "ledger": ledger, "detected": detected, "errors": errors }))
             }
         }
-        CommandInput::EnvironmentRelease(input) => match release(db, host, input, actor_id).await? {
+        CommandInput::EnvironmentRelease(input) => match release(reach, input, actor_id).await? {
             Ok(release) => {
                 board_changed(db).await?;
                 done(json!({ "release": release }))

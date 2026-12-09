@@ -377,6 +377,49 @@
           }
         }
       }
+    },
+    {
+      "name": "report_release",
+      "description": "Report one pre-release check, one runbook step or the outcome of the release this run carries out, so the user sees each result on the release. Only a release run holds it.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/release",
+      "input": {
+        "type": "object",
+        "required": [
+          "kind",
+          "state"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "step",
+              "outcome"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The check or runbook step."
+          },
+          "state": {
+            "type": "string",
+            "description": "passed, failed or skipped for a check or step; released, blocked or failed for the outcome."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What was found or done, and where. Required for a failure, a block and the outcome."
+          },
+          "version": {
+            "type": "string",
+            "description": "The version released (a released outcome)."
+          },
+          "step": {
+            "type": "string",
+            "description": "The runbook step that failed (a failed outcome)."
+          }
+        }
+      }
     }
   ]
 }

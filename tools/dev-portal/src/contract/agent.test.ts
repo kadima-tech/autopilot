@@ -106,6 +106,7 @@ test("agent endpoints answer as documented", async (t) => {
     "/api/agent/tools/discovery/status",
     "/api/agent/tools/repo-switch",
     "/api/agent/tools/playbook",
+    "/api/agent/tools/release",
     "/api/agent/tools/forge-access",
     "/api/agent/tools/access/propose",
     "/api/agent/tools/access/read",
@@ -239,6 +240,16 @@ test("agent endpoints answer as documented", async (t) => {
   await api.run("approval.resolve", { approvalId: id, decision: "approved" });
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/authorize", { params: { id }, token, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/complete", { params: { id }, token, body: { result: "Added the tags column." } })).status, 200);
+
+  // ── A release run reports on the release it carries out ───────────────
+  const check = { input: { kind: "check", name: "Tests", state: "passed", detail: "12 passed" } };
+  assert.equal((await api.call("post", "/api/agent/tools/release", { token, body: check })).status, 400, "an engineering run holds no release tool");
+  await api.run("project.update", { projectId: "proj_notes", configuration: { virtualDesktop: { enabled: true }, playbook: { release: "1. Tag the version.\n2. Push the tag." } } });
+  const release = await api.run("release.start", { projectId: "proj_notes" });
+  const releaseRun = await worker.lease((lease) => lease.workstreamId === release.release.workstreamId, "the release lease");
+  const releaseToken = releaseRun.tools!.token;
+  assert.equal((await api.call("post", "/api/agent/tools/release", { token: releaseToken, body: check })).status, 200);
+  assert.equal((await api.call("post", "/api/agent/tools/release", { token: releaseToken, body: { input: { kind: "outcome", state: "released" } } })).status, 400, "an outcome names what happened");
 
   // A plugin tool: granted to the PM, not to an engineering run.
   assert.equal((await api.call("post", "/api/agent/tools/call/{key}", { params: { key: searchTool }, token, body: { input: { query: "billing" } } })).status, 403);

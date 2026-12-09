@@ -950,9 +950,20 @@ each environment is read through its release flow:
 whether it reads deployments in its descriptor (`deployments`). When each
 repository was last detected (10 minutes, retried at once after a failure)
 and each environment's last reading (a minute) are this process's memory.
-The release executor is the unconfigured one, the only one there is: a
-release that passes its guard is recorded and refused. A declare sends
-`board`.
+A release is carried out by the release agent (`domain/releases.rs`):
+`release.start` (the Release button) and an `environment.release` that
+passes its guard start a `release` workstream in the environment's
+repository, whose brief carries the project's release runbook (the
+playbook's `release` entry), every environment's tracked deployment status
+and the ledger's blockers. Without a runbook nothing starts (and a guarded
+release is recorded as failed). The run holds `release.report`
+(`POST /api/agent/tools/release`, `autopilot tool release.report`) instead
+of the pull-request, discovery and playbook tools, and its checkout is
+read-only: nothing it leaves is committed or pushed. Each check, runbook
+step and the outcome lands in the release's `steps`; the status is read
+before the agent starts and read again, fresh, after its outcome. A running
+release whose workstream has no live run left is failed on the next ledger
+read. A declare, a release start and each report send `board`.
 
 `tests/parity_environments.rs` runs the real GitHub plugin against a stub of
 GitHub's API (`AUTOPILOT_GITHUB_API_URL`) serving a temporary repository's
