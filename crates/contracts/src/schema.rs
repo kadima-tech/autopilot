@@ -9,7 +9,7 @@
 //!
 //! Contract types get their schema from `#[contract]`; [`parse`] runs it and
 //! deserialises the normalised value into the typed struct. The shared
-//! conformance fixture (`packages/contracts/src/fixtures/conformance.json`) holds
+//! conformance fixture (`crates/contracts/data/fixtures/conformance.json`) holds
 //! both implementations to the same verdicts.
 
 use std::fmt;

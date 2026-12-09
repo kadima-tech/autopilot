@@ -22,7 +22,7 @@ import { renderNoteTextVectors } from "./note-text-vectors";
 import { renderWorkstreamAttentionVectors } from "./workstream-attention-vectors";
 import { renderDiscoveryVectors } from "./discovery-vectors";
 
-const FIXTURES = path.resolve(import.meta.dirname, "../src/fixtures");
+const FIXTURES = path.resolve(import.meta.dirname, "../../../crates/contracts/data/fixtures");
 
 /** Values that are data rather than code: no function or zod schema anywhere inside. */
 function isData(value: unknown): boolean {

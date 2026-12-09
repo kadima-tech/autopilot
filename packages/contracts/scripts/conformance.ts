@@ -48,7 +48,7 @@ export interface ConformanceSchema {
   cases: ConformanceCase[];
 }
 
-export const FIXTURE_PATH = path.resolve(import.meta.dirname, "../src/fixtures/conformance.json");
+export const FIXTURE_PATH = path.resolve(import.meta.dirname, "../../../crates/contracts/data/fixtures/conformance.json");
 
 /** Strings longer than this travel as `{ "$str": { … } }` so a 1 MB limit does not make a 1 MB fixture. */
 const INLINE_STRING_MAX = 256;

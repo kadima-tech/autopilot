@@ -422,7 +422,7 @@ pub fn common_harness_settings() -> Vec<HarnessSettingField> {
 /// The built-in plugins' definitions as the TypeScript test setup registers
 /// them, for tests that need real harness data.
 #[cfg(test)]
-pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../../../packages/contracts/src/fixtures/harness-definitions.json");
+pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../data/fixtures/harness-definitions.json");
 
 /// Register the built-in plugins' definitions, as the TypeScript tests do.
 #[cfg(test)]

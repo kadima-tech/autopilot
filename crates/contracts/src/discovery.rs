@@ -945,7 +945,7 @@ mod tests {
     }
 
     fn vectors() -> Value {
-        serde_json::from_str(include_str!("../../../packages/contracts/src/fixtures/discovery.json")).expect("discovery.json parses")
+        serde_json::from_str(include_str!("../data/fixtures/discovery.json")).expect("discovery.json parses")
     }
 
     #[test]

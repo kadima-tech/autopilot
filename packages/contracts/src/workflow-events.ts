@@ -19,7 +19,7 @@
 import type { ChatSpec, ChatSurface, ComposerSpec, ToolGrantId } from "./chat";
 import type { PromptPartId } from "./prompt-parts";
 import type { NodeConfigValue, ProjectWorkflow, ProjectWorkflowLink, ProjectWorkflowNode } from "./project-workflow";
-import catalog from "./node-containers.json";
+import catalog from "../../../crates/contracts/data/node-containers.json";
 
 /** A dotted platform or plugin event name, such as `design.requested`. */
 const WORKFLOW_EVENT_TYPE = /^[a-z][a-z0-9]*(\.[a-z0-9_]+)+$/;

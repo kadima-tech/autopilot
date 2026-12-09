@@ -263,7 +263,7 @@ mod tests {
 
     fn vectors() -> Vectors {
         serde_json::from_str(include_str!(
-            "../../../../packages/contracts/src/harness-credentials.vectors.json"
+            "../../../../crates/contracts/data/harness-credentials.vectors.json"
         ))
         .expect("the shared credential vectors parse")
     }

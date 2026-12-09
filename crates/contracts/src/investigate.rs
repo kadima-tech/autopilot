@@ -1206,7 +1206,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const VECTORS: &str = include_str!("../../../packages/contracts/src/fixtures/investigate.json");
+    const VECTORS: &str = include_str!("../data/fixtures/investigate.json");
 
     fn vectors() -> Value {
         serde_json::from_str(VECTORS).expect("investigate.json parses")

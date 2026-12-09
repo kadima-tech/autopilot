@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import credentialVectors from "./harness-credentials.vectors.json";
-import vector from "./project-vault.vectors.json";
+import credentialVectors from "../../../crates/contracts/data/harness-credentials.vectors.json";
+import vector from "../../../crates/contracts/data/project-vault.vectors.json";
 import { CommandPayloads, RepositoryInput } from "./index";
 import {
   PROJECT_VAULT_PATH_CASES,

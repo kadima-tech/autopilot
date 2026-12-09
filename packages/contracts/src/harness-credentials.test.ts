@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import rawVectors from "./harness-credentials.vectors.json";
+import rawVectors from "../../../crates/contracts/data/harness-credentials.vectors.json";
 import {
   type CredentialCiphertext,
   type RecoveryWrap,

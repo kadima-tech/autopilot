@@ -15,7 +15,7 @@ use crate::schema::{Issue, Schema};
 use crate::workspace::{contribution_ref_schema, local_id, plugin_id};
 use crate::{contract, view};
 
-const DEFAULTS_JSON: &str = include_str!("../../../packages/contracts/src/project-workflow.defaults.json");
+const DEFAULTS_JSON: &str = include_str!("../data/project-workflow.defaults.json");
 
 /// Where a project's workflow is kept in its configuration.
 pub const PROJECT_WORKFLOW_KEY: &str = "workflow";

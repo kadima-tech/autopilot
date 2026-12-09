@@ -45,7 +45,7 @@ pub(crate) mod tests {
     use serde_json::Value;
 
     pub(crate) fn vectors() -> Value {
-        serde_json::from_str(include_str!("../../../packages/contracts/src/fixtures/workstream-attention.json")).expect("workstream-attention.json parses")
+        serde_json::from_str(include_str!("../data/fixtures/workstream-attention.json")).expect("workstream-attention.json parses")
     }
 
     fn kind(value: &Value) -> PushRefusalKind {

@@ -201,9 +201,9 @@ mod tests {
     #[test]
     fn the_typescript_vector_opens_here() {
         let vector: serde_json::Value =
-            serde_json::from_str(include_str!("../../../packages/contracts/src/project-vault.vectors.json")).unwrap();
+            serde_json::from_str(include_str!("../data/project-vault.vectors.json")).unwrap();
         let credentials: serde_json::Value =
-            serde_json::from_str(include_str!("../../../packages/contracts/src/harness-credentials.vectors.json")).unwrap();
+            serde_json::from_str(include_str!("../data/harness-credentials.vectors.json")).unwrap();
         let ciphertext: CredentialCiphertext = serde_json::from_value(vector["ciphertext"].clone()).unwrap();
         let file = ProjectVaultFileRef {
             project_id: vector["file"]["projectId"].as_str().unwrap(),

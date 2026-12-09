@@ -10,7 +10,7 @@
 
 import { z } from "zod";
 import { ContributionRef, LocalId, PluginId } from "./plugin-ids";
-import defaults from "./workspace.defaults.json";
+import defaults from "../../../crates/contracts/data/workspace.defaults.json";
 
 /**
  * The manifest format this build writes and fully understands. A manifest

@@ -16,7 +16,7 @@
 
 import { z } from "zod";
 import { ContributionRef, LocalId, PluginId } from "./plugin-ids";
-import defaults from "./project-workflow.defaults.json";
+import defaults from "../../../crates/contracts/data/project-workflow.defaults.json";
 
 /** Where a project's workflow is kept in its configuration. */
 export const PROJECT_WORKFLOW_KEY = "workflow";

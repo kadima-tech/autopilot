@@ -1,7 +1,7 @@
 //! The workspace configuration (`workspace.ts`): which plugins are installed
 //! and how their contributions are laid out.
 //!
-//! `packages/contracts/src/workspace.defaults.json` is the default setup; the
+//! `crates/contracts/data/workspace.defaults.json` is the default setup; the
 //! TypeScript, the native client and this module all read that one file.
 
 use std::collections::{BTreeSet, HashSet};
@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::schema::{Contract, Field, Issue, Schema};
 use crate::{contract, view};
 
-const DEFAULTS_JSON: &str = include_str!("../../../packages/contracts/src/workspace.defaults.json");
+const DEFAULTS_JSON: &str = include_str!("../data/workspace.defaults.json");
 
 const ID_PATTERN: &str = "^[a-z0-9]+(?:[.-][a-z0-9]+)*$";
 

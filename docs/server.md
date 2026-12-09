@@ -43,7 +43,7 @@ multi-process mode: real Postgres sessions on a private unix socket. The files a
 
 At every start, before anything reads the database (`db::boot_database`),
 the server applies the schema: the tables, the migrations, then the indexes,
-from `packages/contracts/src/database` (`schema.sql`, `migrations.sql`, one
+from `crates/contracts/data/database` (`schema.sql`, `migrations.sql`, one
 migration per `-- migration` line). The same boot backfills the workstream
 chat columns and seeds the tool catalog (`builtin-tools.json`,
 `tools::seed_tool_catalog`). A fresh install is then seeded with the demo

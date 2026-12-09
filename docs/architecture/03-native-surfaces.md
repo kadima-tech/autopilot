@@ -834,7 +834,7 @@ on, and capture, a stale frame.
    messages in, saved state out, the intents it handles). `screen::mount`
    keeps a built-in screen in step with the shared `Workspace`.
 2. Declare the plugin and its contributions in
-   `packages/contracts/src/workspace.defaults.json`, and place the view in
+   `crates/contracts/data/workspace.defaults.json`, and place the view in
    the default layout there if it ships switched on. Give it a crate under
    `apps/native/plugins/` and install it in `host::plugins()`. The host itself is not edited: it finds the view
    through the layout.

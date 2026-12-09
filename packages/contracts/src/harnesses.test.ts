@@ -87,9 +87,9 @@ test("shared code names no harness: only its own plugin does", () => {
   const out = grepSource(quoted(drivenIds()), [
     "packages/contracts/src",
     ":!*.test.ts",
-    ":!packages/contracts/src/fixtures/**",
+    ":!crates/contracts/data/fixtures/**",
     // Demo seed data for a fresh install, not harness logic.
-    ":!packages/contracts/src/database/seed-project.json",
+    ":!crates/contracts/data/database/seed-project.json",
   ]);
   assert.equal(out, "", `harness ids in shared code:\n${out}`);
 });

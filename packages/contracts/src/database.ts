@@ -5,7 +5,7 @@ import type { ToolParameter, ToolRole } from "./tools";
  * The database schema both processes apply at boot, read from the same files
  * the Rust server compiles in (`autopilot_contracts::database`).
  */
-const read = (file: string) => readFileSync(new URL(`./database/${file}`, import.meta.url), "utf8");
+const read = (file: string) => readFileSync(new URL(`../../../crates/contracts/data/database/${file}`, import.meta.url), "utf8");
 
 export const SCHEMA = read("schema.sql");
 
