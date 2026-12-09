@@ -590,4 +590,18 @@ mod tests {
         assert_eq!(plain.visual_evidence, None);
         assert!(!plain.text.contains("screenshot") && !plain.text.contains("Visual"));
     }
+
+    #[test]
+    fn a_stored_pm_report_row_renders_as_one_report_widget_in_the_pm_transcript() {
+        let report = pm_report_for_event(&source("run.failed", json!({ "runId": "r1", "error": "boom" })), &subject()).unwrap();
+        let event: crate::planning::PlanningEvent = serde_json::from_value(json!({
+            "seq": 5, "turnId": null, "type": PM_REPORT_EVENT, "payload": report, "createdAt": "2026-11-13T10:00:00.000Z",
+        }))
+        .unwrap();
+        let entries = crate::chat::chat_entries_from_planning(&[event], &[], &[], None, &[], &[], None, false);
+        assert_eq!(entries.len(), 1);
+        let widget = entries[0].widget.as_ref().unwrap();
+        assert_eq!(widget.kind, crate::chat::WidgetKind::PmReport);
+        assert_eq!(widget.data["report"]["dedupeKey"], "run:r1");
+    }
 }

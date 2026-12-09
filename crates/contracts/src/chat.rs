@@ -1961,4 +1961,443 @@ mod tests {
             json!({ "name": "Bash", "ok": false, "status": "completed", "content": "withheld", "callId": "c1", "durationMs": 2000, "exitCode": 1 })
         );
     }
+
+    /* Workstream: DetailPane parity, classification and timing ---------- */
+
+    fn workstream_fixture() -> Value {
+        serde_json::from_str(include_str!("../data/fixtures/workstream-events.json")).expect("workstream-events.json parses")
+    }
+
+    fn stored(events: &Value) -> Vec<crate::events::StoredEvent> {
+        serde_json::from_value(events.clone()).unwrap()
+    }
+
+    /// The shape the former workbench's DetailPane grouped events into.
+    fn detail_pane_shape(entries: &[ChatEntry]) -> Value {
+        Value::Array(
+            entries
+                .iter()
+                .map(|entry| match &entry.activity {
+                    Some(activity) => json!({
+                        "kind": "group", "id": entry.key, "seqs": activity.entries.iter().map(|item| item.seq).collect::<Vec<_>>(),
+                        "live": activity.live, "label": activity.label, "count": activity.events, "latest": activity.latest, "duration": activity.duration,
+                    }),
+                    None => {
+                        let status = entry.widget.as_ref().filter(|widget| widget.kind == WidgetKind::RunStatus).map(|widget| &widget.data);
+                        let has_answer = status.is_some_and(|data| data["status"] == "completed" && data["hasAnswer"].as_bool().unwrap_or(false));
+                        json!({
+                            "kind": "event", "seq": entry.seq, "type": entry.event_type,
+                            "asPrompt": entry.event_type.as_deref() == Some("task.created") && entry.role == ChatRole::User,
+                            "hasAnswer": has_answer,
+                        })
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_workstream_projector_groups_exactly_like_detail_pane() {
+        let fixture = workstream_fixture();
+        let events = stored(&fixture["events"]);
+        assert_eq!(detail_pane_shape(&chat_entries_from_workstream_events(&events, false)), fixture["expected"]["idle"]);
+        assert_eq!(detail_pane_shape(&chat_entries_from_workstream_events(&events, true)), fixture["expected"]["live"]);
+        let mut shuffled = events.clone();
+        shuffled.reverse();
+        assert_eq!(chat_entries_from_workstream_events(&shuffled, false), chat_entries_from_workstream_events(&events, false), "order of input does not matter");
+    }
+
+    #[test]
+    fn workstream_events_classify_into_user_agent_system_and_widget_entries() {
+        let entries = chat_entries_from_workstream_events(&stored(&workstream_fixture()["events"]), false);
+        let by_seq = |seq: i64| entries.iter().find(|entry| entry.seq == Some(seq)).unwrap();
+        let opening = by_seq(101);
+        assert_eq!(opening.role, ChatRole::User);
+        assert_eq!(opening.text.as_deref(), Some("Retry transient failures in the fetcher."));
+        assert_eq!(opening.attachments.as_ref().unwrap()[0]["id"], "att_1");
+        let follow_up = by_seq(121);
+        assert_eq!((follow_up.role, follow_up.kind, follow_up.text.as_deref()), (ChatRole::System, ChatEntryKind::Text, Some("Task created · low risk")));
+        assert_eq!(by_seq(100).text.as_deref(), Some("Workstream created on autopilot/ws-1"));
+        assert_eq!(by_seq(102).text.as_deref(), Some("Routed to claude / claude/sonnet"));
+        assert_eq!(by_seq(117).role, ChatRole::Agent);
+        assert_eq!(by_seq(119).widget.as_ref().map(|widget| widget.kind), Some(WidgetKind::Change));
+        assert_eq!(by_seq(126).widget.as_ref().map(|widget| widget.kind), Some(WidgetKind::Approval));
+        assert_eq!(by_seq(127).widget.as_ref().unwrap().data["image"]["caption"], "after");
+        let burst = entries.iter().find(|entry| entry.kind == ChatEntryKind::Activity).unwrap();
+        let kinds: Vec<Value> = burst
+            .activity
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|entry| entry.widget.as_ref().map(|widget| serde_json::to_value(widget.kind).unwrap()).unwrap_or_else(|| serde_json::to_value(entry.kind).unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            ["run.progress", "thinking", "thinking", "tool.call", "tool.call", "file.changed", "test.result", "thinking", "test.result", "file.changed", "git.commit"]
+        );
+        assert_eq!(burst.turn_id.as_deref(), Some("run_1"));
+    }
+
+    #[test]
+    fn a_finished_burst_measures_to_the_in_turn_event_that_ended_it() {
+        let at = |second: u32| format!("2026-11-11T10:{:02}:{:02}.000Z", second / 60, second % 60);
+        let rows = vec![
+            row(1, "tool.call", json!({ "name": "bash" }), &at(0), Some("run_1")),
+            row(2, "run.progress", json!({}), &at(5), Some("run_1")),
+            row(3, "agent.message", json!({ "text": "done" }), &at(30), Some("run_1")),
+            // A later prompt does not stretch the next run's burst.
+            row(4, "tool.call", json!({ "name": "edit" }), &at(40), Some("run_2")),
+            row(5, "user.message", json!({ "text": "again" }), &at(400), None),
+        ];
+        let bursts: Vec<ChatActivity> = chat_entries_from_events(&WorkstreamProjection, &rows, false).into_iter().filter_map(|entry| entry.activity).collect();
+        assert_eq!(bursts[0].duration, "30s");
+        assert_eq!(bursts[1].duration, "");
+        let start = "2026-11-11T10:00:00.000Z";
+        let now = crate::js::parse_date_ms(start).unwrap();
+        assert_eq!(format_elapsed(start, now), "");
+        assert_eq!(format_elapsed(start, now + 500.0), "1s");
+        assert_eq!(format_elapsed(start, now + 65_000.0), "1m 5s");
+        assert_eq!(format_elapsed(start, now + 3_600_000.0), "1h 0m");
+    }
+
+    /* Planning ----------------------------------------------------------- */
+
+    fn at_minute(minute: u32) -> String {
+        format!("2026-11-11T10:{minute:02}:00.000Z")
+    }
+
+    fn planning_event(seq: i64, kind: &str, payload: Value, minute: u32) -> PlanningEvent {
+        serde_json::from_value(json!({
+            "seq": seq, "turnId": if kind == "user.message" { Value::Null } else { json!("turn_1") },
+            "type": kind, "payload": payload, "createdAt": at_minute(minute),
+        }))
+        .unwrap()
+    }
+
+    fn action(id: &str, status: &str, minute: u32) -> PlanningAction {
+        serde_json::from_value(json!({
+            "id": id, "conversationId": "conv_1", "reason": "One outcome", "status": status, "result": null, "createdAt": at_minute(minute),
+            "action": { "kind": "create_task", "title": format!("Ticket {id}"), "objective": "Outcome", "status": "backlog" },
+        }))
+        .unwrap()
+    }
+
+    fn session(id: &str, minute: u32, notes: Value) -> NoteRefinementSession {
+        serde_json::from_value(json!({
+            "id": id, "projectId": "proj_1", "conversationId": "conv_1", "status": "open", "notes": notes,
+            "createdAt": at_minute(minute), "updatedAt": at_minute(minute),
+        }))
+        .unwrap()
+    }
+
+    fn breakout(id: &str, status: &str) -> PlanningBreakout {
+        serde_json::from_value(json!({
+            "id": id, "projectId": "proj_1", "parentConversationId": "conv_1", "parentConversationTitle": "Project manager",
+            "conversationId": format!("conv_{id}"), "title": "Pricing", "problem": "Decide usage pricing", "status": status,
+            "summary": if status == "returned" { json!("Usage-based") } else { Value::Null }, "noteIds": [], "actionIds": [],
+            "createdAt": at_minute(0), "updatedAt": at_minute(0), "returnedAt": null,
+        }))
+        .unwrap()
+    }
+
+    fn planning_events(scale: i64) -> Vec<PlanningEvent> {
+        [
+            (1, "user.message", json!({ "text": "Plan the release" }), 1),
+            (2, "turn.status", json!({ "status": "running" }), 1),
+            (3, "agent.progress", json!({ "message": "Reading context" }), 2),
+            (4, "panel.focus", json!({ "panel": "board", "reason": "Compare priorities" }), 3),
+            (5, "action.proposed", json!({ "actionId": "act_1" }), 4),
+            (6, "action.proposed", json!({ "actionId": "act_gone" }), 4),
+            (7, "agent.message", json!({ "text": "I proposed one ticket." }), 6),
+            (8, "breakout.opened", json!({ "breakoutId": "bo_open" }), 7),
+            (9, "breakout.opened", json!({ "breakoutId": "bo_done" }), 7),
+            (10, "breakout.returned", json!({ "breakoutId": "bo_done", "summary": "Usage-based" }), 8),
+            (11, "refinement.started", json!({ "sessionId": "ref_started" }), 9),
+            (12, "action.result", json!({ "actionId": "act_old", "ok": true }), 10),
+        ]
+        .into_iter()
+        .map(|(seq, kind, payload, minute)| planning_event(seq * scale, kind, payload, minute))
+        .collect()
+    }
+
+    struct Detail {
+        actions: Vec<PlanningAction>,
+        refinements: Vec<NoteRefinementSession>,
+        breakout: Option<PlanningBreakout>,
+        breakouts: Vec<PlanningBreakout>,
+    }
+
+    fn planning_detail() -> Detail {
+        Detail {
+            actions: vec![action("act_1", "pending", 4), action("act_gone", "superseded", 4), action("act_loose", "pending", 11)],
+            refinements: vec![session("ref_started", 9, json!([])), session("ref_unanchored", 5, json!([]))],
+            breakout: None,
+            breakouts: vec![breakout("bo_open", "open"), breakout("bo_done", "returned")],
+        }
+    }
+
+    fn planning(events: &[PlanningEvent], detail: &Detail, latest_page: Option<bool>, live: bool) -> Vec<ChatEntry> {
+        chat_entries_from_planning(events, &detail.actions, &detail.refinements, detail.breakout.as_ref(), &detail.breakouts, &[], latest_page, live)
+    }
+
+    fn keys(entries: &[ChatEntry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.key.as_str()).collect()
+    }
+
+    fn widget_or_kind(entry: &ChatEntry) -> Value {
+        entry.widget.as_ref().map(|widget| serde_json::to_value(widget.kind).unwrap()).unwrap_or_else(|| serde_json::to_value(entry.kind).unwrap())
+    }
+
+    #[test]
+    fn planning_entries_follow_the_pm_transcript_with_refinements_in_place() {
+        let entries = planning(&planning_events(1), &planning_detail(), None, false);
+        assert_eq!(
+            keys(&entries),
+            ["event-1", "activity:turn_1:3", "event-4", "event-5-act_1", "refinement-ref_unanchored", "event-7", "event-8", "event-10", "event-11", "event-12", "action-act_loose"]
+        );
+        assert_eq!(
+            entries.iter().map(widget_or_kind).collect::<Vec<_>>(),
+            [
+                "text", "activity", "planning.focus", "planning.action", "planning.refinement", "text",
+                "planning.breakout", "planning.breakout", "planning.refinement", "planning.action", "planning.action",
+            ]
+        );
+        let older = planning(&planning_events(1), &planning_detail(), Some(false), false);
+        assert!(!keys(&older).contains(&"refinement-ref_unanchored") && !keys(&older).contains(&"action-act_loose"), "only the newest page has them");
+        let inside = Detail { breakout: Some(breakout("bo_done", "returned")), ..planning_detail() };
+        assert!(!keys(&planning(&planning_events(1), &inside, None, false)).contains(&"event-10"), "inside a breakout the banner shows the return");
+    }
+
+    #[test]
+    fn planning_widgets_carry_the_outcomes_action_and_a_sessions_proposals() {
+        let applied = action("act_old", "applied", 10);
+        let proposal = action("act_ref", "pending", 9);
+        let mut detail = planning_detail();
+        detail.actions.extend([applied.clone(), proposal.clone()]);
+        detail.refinements = vec![session(
+            "ref_started",
+            9,
+            json!([{ "noteId": "n1", "title": "Note", "noteStatus": "raw", "state": "proposed", "reason": "", "producedTickets": [],
+                "proposals": [{ "actionId": "act_ref", "intent": "create", "title": "T", "status": "pending", "taskId": null, "revisions": [] }] }]),
+        )];
+        let entries = planning(&planning_events(1), &detail, None, false);
+        let data = |key: &str| entries.iter().find(|entry| entry.key == key).unwrap().widget.as_ref().unwrap().data.clone();
+        assert_eq!(data("event-12")["action"], serde_json::to_value(&applied).unwrap());
+        assert_eq!(data("event-11")["actions"], json!([serde_json::to_value(&proposal).unwrap()]));
+    }
+
+    #[test]
+    fn the_planning_transcript_shows_each_turns_latest_message_once_the_stream_is_stored() {
+        let base = planning_events(10);
+        let mut stream = base[..2].to_vec();
+        stream.extend([
+            planning_event(21, "agent.thinking", json!({ "text": "Weighing it" }), 2),
+            planning_event(22, "tool.call", json!({ "name": "bash" }), 2),
+            planning_event(23, "agent.message", json!({ "text": "I proposed" }), 3),
+        ]);
+        stream.extend_from_slice(&base[2..]);
+        let entries = planning(&stream, &planning_detail(), None, false);
+        let messages: Vec<_> = entries.iter().filter(|entry| entry.event_type.as_deref() == Some("agent.message")).map(|entry| entry.text.as_deref()).collect();
+        assert_eq!(messages, [Some("I proposed one ticket.")]);
+        let without_activity = |entries: &[ChatEntry]| -> Vec<String> { entries.iter().filter(|entry| entry.kind != ChatEntryKind::Activity).map(|entry| entry.key.clone()).collect() };
+        assert_eq!(without_activity(&entries), without_activity(&planning(&base, &planning_detail(), None, false)), "the raw stream does not change the rest");
+        let bursts: Vec<&ChatActivity> = entries.iter().filter_map(|entry| entry.activity.as_ref()).collect();
+        assert_eq!(bursts.len(), 1, "a superseded draft does not split the activity around it");
+        assert_eq!(bursts[0].entries.iter().map(|entry| entry.event_type.as_deref()).collect::<Vec<_>>(), [Some("tool.call"), Some("agent.progress")]);
+    }
+
+    #[test]
+    fn a_configuration_request_shows_masked_presence_and_folds_later_writes() {
+        let request = json!({
+            "id": "cfg_1", "projectId": "proj_1", "conversationId": "conv_1", "key": "jev-api-key", "name": "Jev API key",
+            "purpose": "Automatic model routing needs it.", "destination": "Jev model routing", "secret": true, "required": true,
+            "requestedScope": "project", "status": "pending", "valueScope": null, "setBy": null, "setAt": null,
+            "createdAt": at_minute(1), "updatedAt": at_minute(1),
+        });
+        let events = vec![
+            planning_event(1, "config.requested", json!({ "request": request }), 1),
+            planning_event(2, "config.updated", json!({ "requestId": "cfg_1", "status": "set", "scope": "project", "setBy": "local-user", "setAt": at_minute(2) }), 2),
+        ];
+        let empty = Detail { actions: vec![], refinements: vec![], breakout: None, breakouts: vec![] };
+        let entries = planning(&events, &empty, None, false);
+        assert_eq!(entries.len(), 1, "the update folds into the request card");
+        let widget = entries[0].widget.as_ref().unwrap();
+        assert_eq!(widget.kind, WidgetKind::ConfigRequest);
+        let shown = &widget.data["request"];
+        assert_eq!((&shown["status"], &shown["valueScope"], &shown["setBy"]), (&json!("set"), &json!("project"), &json!("local-user")));
+        assert!(shown.get("value").is_none(), "only presence metadata is projected");
+    }
+
+    #[test]
+    fn a_planning_message_keeps_the_images_it_carried() {
+        let image = json!({ "id": "att_1", "name": "screen.png", "mimeType": "image/png", "size": 12 });
+        let mut events = planning_events(1);
+        events.push(planning_event(50, "user.message", json!({ "text": "This one", "attachments": [image] }), 20));
+        let entries = planning(&events, &planning_detail(), None, false);
+        assert_eq!(entries.iter().find(|entry| entry.key == "event-50").unwrap().attachments, Some(vec![image]));
+    }
+
+    /* Design ------------------------------------------------------------- */
+
+    fn design_version(id: &str, stage: &str, minute: u32, artifact: Value) -> Value {
+        let mut body = json!({ "kind": stage, "format": "markdown", "title": format!("{stage} output"), "body": "## Heading\n\nThe first paragraph." });
+        body.as_object_mut().unwrap().extend(artifact.as_object().unwrap().clone());
+        json!({
+            "id": id, "reviewId": "dreview_1", "stage": stage, "version": 1, "artifact": body, "mode": "annotated-spec", "packId": null,
+            "harness": "claude", "harnessReason": "", "generator": "agent", "prompt": "", "notes": "", "status": "draft",
+            "approvedAt": null, "approvedBy": null, "createdAt": at_minute(minute),
+        })
+    }
+
+    /// A review with a brief, a directions stage offering two designs and the brief gate, plus `extra` fields.
+    fn design_review(extra: Value) -> DesignReviewView {
+        let directions = design_version(
+            "dver_dir",
+            "directions",
+            3,
+            json!({ "options": [{ "id": "opt_a", "name": "Calm", "summary": "Quiet layout" }, { "id": "opt_b", "name": "Bold", "summary": "Loud layout" }] }),
+        );
+        let mut review = json!({
+            "id": "dreview_1", "projectId": "proj_1", "projectTaskId": null, "projectTaskTitle": null, "designForTaskId": null,
+            "designForTaskTitle": null, "intent": "new_feature", "title": "Checkout", "mode": "annotated-spec", "modeLabel": "Annotated spec",
+            "packId": null, "packName": null, "status": "in_progress", "stage": "directions", "designCount": 2,
+            "session": {
+                "carriedForward": [], "iteration": 1, "producedCount": 2, "requestedCount": 2, "selections": [], "stage": "select",
+                "prototype": { "clickable": false, "directionId": null, "directionName": null, "format": null, "iteration": null, "label": "Prototype",
+                    "reason": "", "sourceVersion": null, "sourceVersionId": null, "state": "none", "title": null, "version": null, "versionId": null },
+            },
+            "awaitingGate": null, "pinnedSpecVersionId": null, "handoffProjectTaskId": null, "updatedAt": at_minute(3),
+            "brief": "# Checkout\nMake checkout faster", "stageVersions": {}, "versions": [design_version("dver_brief", "brief", 1, json!({})), directions],
+            "gates": [{ "id": "gate_1", "reviewId": "dreview_1", "gate": "g1", "versionId": "dver_brief", "decision": "approved", "directionId": null,
+                "note": "", "actorId": "u", "createdAt": at_minute(2) }],
+            "nextStage": null, "chosenDirectionId": null, "chosenDirectionVersionId": null, "pinnedSpec": null, "handoffVersionId": null,
+            "lastError": null, "createdAt": at_minute(0),
+        });
+        review.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(review).unwrap()
+    }
+
+    fn design_row(seq: i64, kind: &str, payload: Value, minute: u32, turn: &str) -> ChatEventRow {
+        row(seq, kind, payload, &at_minute(minute), Some(turn))
+    }
+
+    fn conversation(entries: Value) -> DesignReviewView {
+        design_review(json!({ "conversation": entries }))
+    }
+
+    #[test]
+    fn a_derived_design_conversation_becomes_brief_stage_gate_and_options_entries() {
+        let entries = chat_entries_from_design(&design_review(json!({})));
+        let shape: Vec<(&str, Value)> = entries.iter().map(|entry| (entry.key.as_str(), widget_or_kind(entry))).collect();
+        assert_eq!(
+            shape,
+            [
+                ("brief", json!("design.brief")),
+                ("stage-dver_brief", json!("design.stage")),
+                ("gate-gate_1", json!("design.gate")),
+                ("stage-dver_dir", json!("design.stage")),
+                ("options-dver_dir", json!("design.options")),
+            ]
+        );
+        let options = &entries.last().unwrap().widget.as_ref().unwrap().data["options"];
+        assert_eq!(options.as_array().unwrap().iter().map(|option| option["id"].clone()).collect::<Vec<_>>(), [json!("opt_a"), json!("opt_b")]);
+        assert!(entries[3].widget.as_ref().unwrap().data["body"].as_str().unwrap().contains("I worked out 2 designs: Calm, Bold"));
+    }
+
+    #[test]
+    fn a_recorded_design_conversation_is_used_as_sent_and_structured_questions_keep_their_choices() {
+        let entries = chat_entries_from_design(&conversation(json!([
+            { "id": "brief", "role": "user", "kind": "brief", "body": "Brief", "stage": null, "versionId": null, "createdAt": at_minute(0) },
+            { "id": "note-x", "role": "user", "kind": "message", "body": "Make it calmer", "stage": "directions", "versionId": "x", "createdAt": at_minute(1) },
+            { "id": "questions-y", "role": "agent", "kind": "question", "body": "- Which market?", "stage": "brief", "versionId": "y", "createdAt": at_minute(1) },
+            { "id": "error-z", "role": "system", "kind": "error", "body": "The Spec run failed.", "stage": "spec", "versionId": null, "createdAt": at_minute(2) },
+        ])));
+        let shape: Vec<(ChatRole, Value)> = entries.iter().map(|entry| (entry.role, widget_or_kind(entry))).collect();
+        assert_eq!(
+            shape,
+            [(ChatRole::User, json!("design.brief")), (ChatRole::User, json!("text")), (ChatRole::Agent, json!("design.question")), (ChatRole::System, json!("error"))]
+        );
+        assert!(entries[2].widget.as_ref().unwrap().data.get("questions").is_none(), "Markdown-only questions stay as they were");
+
+        let questions = json!([{ "id": "tier", "prompt": "Which tier?", "options": ["Free", "Pro"], "assumption": "Pro" }]);
+        let parsed: Vec<crate::design_review::DesignQuestion> = serde_json::from_value(questions.clone()).unwrap();
+        let entries = chat_entries_from_design(&conversation(json!([{
+            "id": "questions-t1", "role": "agent", "kind": "question", "body": crate::design_review::design_questions_text(&parsed), "stage": "brief",
+            "versionId": null, "turnId": "t1", "questions": questions, "answered": false, "createdAt": at_minute(1),
+        }])));
+        assert_eq!(
+            entries[0].widget.as_ref().unwrap().data,
+            json!({ "stage": "brief", "versionId": null, "body": "1. Which tier?\n   Options: Free · Pro\n   If unanswered: Pro", "questions": questions, "answered": false, "turnId": "t1" })
+        );
+    }
+
+    #[test]
+    fn a_design_message_renders_once_at_send_time_before_its_response() {
+        let sent = conversation(json!([
+            { "id": "brief", "role": "user", "kind": "brief", "body": "Brief", "stage": null, "versionId": null, "createdAt": at_minute(0) },
+            { "id": "note-v2", "role": "user", "kind": "message", "body": "Make it calmer", "stage": "directions", "versionId": "v2", "turnId": "exec_2", "createdAt": at_minute(1) },
+            { "id": "stage-v2", "role": "agent", "kind": "stage", "body": "Directions ready", "stage": "directions", "versionId": "v2", "createdAt": at_minute(3) },
+        ]));
+        let rows = vec![
+            design_row(1, "user.message", json!({ "text": "Make it calmer" }), 1, "exec_2"),
+            design_row(2, "agent.message", json!({ "text": "Directions ready" }), 3, "exec_2"),
+        ];
+        let stored_turns = HashSet::from(["exec_2".to_string()]);
+        let entries = chat_entries_from_design_events(&sent, &rows, false, None, Some(&stored_turns));
+        let shape: Vec<(&str, ChatRole, Value)> =
+            entries.iter().map(|entry| (entry.key.as_str(), entry.role, entry.text.as_ref().map(|text| json!(text)).unwrap_or_else(|| widget_or_kind(entry)))).collect();
+        assert_eq!(
+            shape,
+            [
+                ("brief", ChatRole::User, json!("design.brief")),
+                ("event-1", ChatRole::User, json!("Make it calmer")),
+                ("stage-v2", ChatRole::Agent, json!("design.stage")),
+                ("event-2", ChatRole::Agent, json!("Directions ready")),
+            ]
+        );
+        // A review recorded before messages were stored derives the note from the turn's send time.
+        let legacy: Vec<(String, String)> =
+            chat_entries_from_design(&sent).into_iter().filter(|entry| entry.role == ChatRole::User).map(|entry| (entry.key, entry.created_at)).collect();
+        assert_eq!(legacy, [("brief".to_string(), at_minute(0)), ("note-v2".to_string(), at_minute(1))]);
+    }
+
+    #[test]
+    fn a_design_review_with_a_stored_stream_places_the_record_among_the_agent_rows() {
+        let review = design_review(json!({}));
+        let rows = vec![
+            design_row(1, "agent.thinking", json!({ "text": "Reading" }), 1, "exec_1"),
+            design_row(2, "tool.call", json!({ "name": "write" }), 1, "exec_1"),
+            design_row(3, "agent.message", json!({ "text": "Directions ready" }), 3, "exec_2"),
+        ];
+        let entries = chat_entries_from_design_events(&review, &rows, false, None, None);
+        assert_eq!(keys(&entries), ["brief", "stage-dver_brief", "activity:exec_1:1", "gate-gate_1", "stage-dver_dir", "options-dver_dir", "event-3"]);
+        assert_eq!(chat_entries_from_design_events(&review, &[], false, None, None), chat_entries_from_design(&review), "legacy reviews stay derived");
+        assert_eq!(keys(&chat_entries_from_design_events(&review, &rows, false, Some(false), None)), ["activity:exec_1:1", "event-3"]);
+
+        let folded = chat_entries_from_design_events(
+            &review,
+            &[
+                row(1, "tool.call", json!({ "name": "Read", "args": { "file_path": "a.css" }, "output": "x" }), "2026-11-11T10:00:00.000Z", Some("exec_1")),
+                row(2, "file.changed", json!({ "path": "a.css", "additions": 1, "deletions": 0 }), "2026-11-11T10:00:01.000Z", Some("exec_1")),
+                row(3, "turn.status", json!({ "status": "completed" }), "2026-11-11T10:00:05.000Z", Some("exec_1")),
+            ],
+            false,
+            Some(false),
+            None,
+        );
+        assert_eq!(folded.len(), 1);
+        let activity = folded[0].activity.as_ref().unwrap();
+        assert_eq!((activity.summary.as_str(), activity.duration.as_str()), ("2 actions · 1 file", "5s"), "the turn's end still closes the burst");
+
+        let image = json!({ "id": "att_2", "name": "brief.png", "mimeType": "image/png", "size": 9 });
+        let reply = chat_entries_from_design_events(&review, &[design_row(1, "user.message", json!({ "text": "Match this", "attachments": [image] }), 1, "turn_1")], false, None, None);
+        assert_eq!(reply.iter().find(|entry| entry.key == "event-1").unwrap().attachments, Some(vec![image]));
+    }
+
+    #[test]
+    fn an_intent_only_tool_view_withholds_arguments_and_output() {
+        let payload = json!({ "name": "Bash", "args": { "command": "x" }, "output": "y", "range": { "start": 1, "end": 2 }, "edit": { "path": "a" } });
+        assert_eq!(tool_call_view(payload.as_object().unwrap(), ToolCallShow::Intent), json!({ "name": "Bash", "ok": true, "status": "completed", "content": "withheld" }));
+    }
 }

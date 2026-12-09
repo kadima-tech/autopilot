@@ -1315,4 +1315,13 @@ mod tests {
         assert_eq!(cleared.assignee_id, Some(None));
         assert_eq!(cleared.assignee_name, None);
     }
+
+    #[test]
+    fn the_head_of_product_keeps_a_harness_choice_but_sends_and_stops_only_through_its_own_routes() {
+        let chat = json!({ "surface": "supervisor", "id": crate::supervisor::SUPERVISOR_ID });
+        assert!(parse_command("chat.harness.select", Some(&json!({ "ref": chat, "adapter": "codex", "model": "gpt-5" }))).is_ok());
+        assert!(parse_command("chat.harness.select", Some(&json!({ "ref": chat, "adapter": null }))).is_ok());
+        assert!(parse_command("chat.send", Some(&json!({ "ref": chat, "text": "Hi", "requestKey": "k" }))).is_err());
+        assert!(parse_command("chat.stop", Some(&json!({ "ref": chat }))).is_err());
+    }
 }
