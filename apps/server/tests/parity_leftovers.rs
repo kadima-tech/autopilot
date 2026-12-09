@@ -426,6 +426,8 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         "insert into projects (id, name, slug, configuration) values ('proj_approve', 'Approve', 'approve',
            '{\"playbook\": {\"test\": \"pnpm test --run\", \"build\": \"bazel build //...\", \"recorded\": {\"build\": {\"by\": \"agent\", \"runId\": \"run_x\", \"at\": \"2026-01-01T00:00:00.000Z\"}}}}'::jsonb)",
         "insert into tool_approval_rules (project_id, rule) values ('proj_approve', 'bash:make')",
+        // The project's own repository: a write to it keeps the recorded rules; one to any other is refused (`unlinked_repositories.rs`).
+        "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_approve', 'proj_approve', 'app', '/tmp/app.git', 'git@github.com:acme/app.git')",
         "insert into workstreams (id, project_id, title, branch) values ('ws_approve', 'proj_approve', 'Approve', 'approve')",
         "insert into tasks (id, workstream_id, title) values ('task_approve', 'ws_approve', 'Task')",
         "insert into runs (id, task_id, workstream_id, adapter, status) values
