@@ -211,6 +211,7 @@ use crate::*;
 constants! {
     "DEFAULT_PROFILE_ID" => profiles::DEFAULT_PROFILE_ID,
     "DEFAULT_PROFILE_NAME" => profiles::DEFAULT_PROFILE_NAME,
+    "PROFILE_HEADER" => profiles::PROFILE_HEADER,
     "AGENT_REPLY_EVENT" => agent_threads::AGENT_REPLY_EVENT,
     "AGENT_THREAD_EVENT" => agent_threads::AGENT_THREAD_EVENT,
     "AGENT_TURN_TYPES" => chat::AGENT_TURN_TYPES,

@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::domain::{project_integrations, projects, views};
 use crate::http::{json_response, ok, ApiResult};
+use crate::profile_scope;
 use crate::state::AppState;
 
 fn not_found() -> axum::response::Response {
@@ -17,7 +18,7 @@ fn not_found() -> axum::response::Response {
 }
 
 async fn list(State(state): State<AppState>) -> ApiResult {
-    Ok(ok(&json!({ "projects": views::list_project_views(&state.db, &[]).await? })))
+    Ok(ok(&json!({ "projects": views::list_project_views(&state.db, &[], Some(&profile_scope::current())).await? })))
 }
 
 async fn detail(State(state): State<AppState>, Path(project_id): Path<String>) -> ApiResult {

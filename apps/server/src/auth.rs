@@ -323,15 +323,36 @@ pub async fn require_operator(
     if let Some(response) = refusal(decision) {
         return response;
     }
-    if let Some(profile) = acting_profile(decision) {
-        request.extensions_mut().insert(profile);
+    // A scoped token's route (a run's agent tools, git, MCP) acts as what its
+    // token names; only operator routes act as the profile the client chose.
+    if acting_profile(decision).is_some() && !is_public_route(request.method(), request.uri().path()) {
+        match requested_profile(&state, request.headers()).await {
+            Ok(profile) => {
+                request.extensions_mut().insert(profile);
+            }
+            Err(response) => return response,
+        }
     }
     next.run(request).await
 }
 
+/// The profile an accepted operator request acts as: the one its
+/// [`PROFILE_HEADER`](crate::profile_scope::PROFILE_HEADER) names, or the
+/// default profile.
+async fn requested_profile(state: &AppState, headers: &HeaderMap) -> Result<ActingProfile, Response> {
+    let requested = header_str(headers, crate::profile_scope::PROFILE_HEADER);
+    crate::profile_scope::resolve(&state.db, requested).await.map(ActingProfile)
+}
+
 async fn session(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let config = &state.config.auth;
-    let profile = acting_profile(authorize(&Method::GET, "/api/snapshot", &headers, config));
+    let profile = match acting_profile(authorize(&Method::GET, "/api/snapshot", &headers, config)) {
+        Some(_) => match requested_profile(&state, &headers).await {
+            Ok(profile) => Some(profile),
+            Err(response) => return response,
+        },
+        None => None,
+    };
     let authenticated = profile.is_some();
     json_response(
         StatusCode::OK,

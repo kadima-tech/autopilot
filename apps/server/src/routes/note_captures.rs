@@ -12,7 +12,7 @@ use crate::http::{ok, ApiError, ApiResult};
 use crate::state::AppState;
 
 async fn list(State(state): State<AppState>) -> ApiResult {
-    Ok(ok(&json!({ "captures": note_capture::list(&state.db).await? })))
+    Ok(ok(&json!({ "captures": note_capture::list(&state.db, &crate::profile_scope::current()).await? })))
 }
 
 async fn detail(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {

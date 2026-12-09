@@ -33,11 +33,15 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// Store the complete tab order: the given ids first (unknown and repeated
-/// ones skipped), then every other project in its current order. Answers
+/// Store the acting profile's complete tab order: the given ids first
+/// (unknown and repeated ones skipped), then every other project of the
+/// profile in its current order. Answers
 /// every project's view.
 pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Result<Value, String>> {
-    let existing: Vec<String> = sqlx::query_scalar("select id from projects order by sort_order asc, created_at asc").fetch_all(db).await?;
+    let existing: Vec<String> = sqlx::query_scalar("select id from projects where owner_profile_id = $1 order by sort_order asc, created_at asc")
+        .bind(crate::profile_scope::current())
+        .fetch_all(db)
+        .await?;
     let mut ordered: Vec<&String> = Vec::new();
     for id in project_ids.iter().chain(&existing) {
         if existing.contains(id) && !ordered.contains(&id) {
@@ -53,7 +57,7 @@ pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Resu
     }
     publish_hint(&mut tx, StreamHintKind::Projects).await?;
     tx.commit().await?;
-    Ok(Ok(json!({ "projects": crate::domain::views::list_project_views(db, &[]).await? })))
+    Ok(Ok(json!({ "projects": crate::domain::views::list_project_views(db, &[], Some(&crate::profile_scope::current())).await? })))
 }
 
 /// Add (no `application_id`), rename, relink or remove one of a project's
