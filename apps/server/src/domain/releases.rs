@@ -208,6 +208,7 @@ pub async fn start(reach: &Reach<'_>, input: &StartInput<'_>) -> Result<Result<R
         attachments: Vec::new(),
         project_task_id: None,
         investigation: false,
+        ticket: false,
         runtime_id: None,
     };
     let created = match create_task_of_kind(reach, &payload, input.actor_id, WorkstreamKind::Release).await? {
