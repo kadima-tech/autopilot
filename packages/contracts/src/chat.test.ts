@@ -114,9 +114,11 @@ test("a harness fallback is stated in the routing line", () => {
   const entries = chatEntriesFromWorkstreamEvents([
     {
       seq: 1,
+      workstreamId: "ws_1",
+      runId: null,
       type: "routing.decided",
+      actorId: "system",
       createdAt: "2026-11-18T10:00:00Z",
-      turnId: null,
       payload: { adapter: "claude", model: "claude/opus", modelReason: "requested model", harnessFallback: 'Fell back to "claude": "dsh" is not assigned to this project.', fallback: true },
     },
   ]);
