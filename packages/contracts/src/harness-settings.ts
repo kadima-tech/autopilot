@@ -22,6 +22,7 @@ export const HARNESS_SETTING_KEYS = [
   "autoRouteModels",
   "billingMode",
   "autoApproveTools",
+  "harnessFallback",
 ] as const;
 
 export type HarnessSettingKey = (typeof HARNESS_SETTING_KEYS)[number];
@@ -37,6 +38,8 @@ export interface HarnessSettings {
   autoRouteModels?: boolean;
   billingMode?: BillingMode;
   autoApproveTools?: boolean;
+  /** Run on another allowed harness when the chosen one is unavailable; on unless turned off. */
+  harnessFallback?: boolean;
 }
 
 /** Where an effective value came from. */
@@ -46,4 +49,15 @@ export interface EffectiveHarnessSettings {
   /** The project's configuration with every harness setting resolved. */
   configuration: Record<string, unknown>;
   sources: Record<HarnessSettingKey, HarnessSettingSource>;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
+    try {
+      return record(JSON.parse(value));
+    } catch {
+      return {};
+    }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }

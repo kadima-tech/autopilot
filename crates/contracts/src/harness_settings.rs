@@ -1,5 +1,5 @@
 //! Harness settings: configured once globally, overridden per project
-//! (`harness-settings.ts`).
+//!.
 //!
 //! Every surface reads the effective configuration from
 //! [`effective_project_configuration`]: a project value wins, then the global
@@ -20,6 +20,7 @@ pub enum HarnessSettingKey {
     AutoRouteModels,
     BillingMode,
     AutoApproveTools,
+    HarnessFallback,
 }
 
 pub const HARNESS_SETTING_KEYS: &[&str] = HarnessSettingKey::WIRE;
@@ -35,6 +36,7 @@ impl HarnessSettingKey {
             HarnessSettingKey::AutoRouteModels => &["autoRouteModels", "autoRoute"],
             HarnessSettingKey::BillingMode => &["billingMode", "billing"],
             HarnessSettingKey::AutoApproveTools => &["autoApproveTools"],
+            HarnessSettingKey::HarnessFallback => &["harnessFallback"],
         }
     }
 
@@ -61,6 +63,9 @@ pub struct HarnessSettings {
     pub billing_mode: Option<BillingMode>,
     #[contract(optional)]
     pub auto_approve_tools: Option<bool>,
+    /// Run on another allowed harness when the chosen one is unavailable; on unless turned off.
+    #[contract(optional)]
+    pub harness_fallback: Option<bool>,
 }
 
 /// Where an effective value came from.
@@ -129,7 +134,7 @@ fn parse_value(key: HarnessSettingKey, value: &Value) -> Option<Value> {
         HarnessSettingKey::HarnessAccounts | HarnessSettingKey::HarnessModels => {
             string_map(value).map(|map| serde_json::to_value(map).unwrap())
         }
-        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools => value.as_bool().map(Value::Bool),
+        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools | HarnessSettingKey::HarnessFallback => value.as_bool().map(Value::Bool),
         HarnessSettingKey::BillingMode => normalize_billing_mode(value).map(|mode| Value::String(mode.as_str().to_string())),
     }
 }

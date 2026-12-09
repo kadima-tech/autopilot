@@ -1,7 +1,6 @@
-//! Workflow events and node containers (`workflow-events.ts`).
+//! Workflow events and node containers.
 //!
-//! `node-containers.json` is the built-in containers, the same file the
-//! TypeScript reads. A project's links name event types; this module routes
+//! `node-containers.json` is the built-in containers. A project's links name event types; this module routes
 //! an event along those links and never names a plugin.
 
 use std::sync::{Mutex, OnceLock};
@@ -123,7 +122,7 @@ pub struct NodeChoice {
     pub title: String,
 }
 
-/// One setting a node container declares (`NodeOption` in the TypeScript).
+/// One setting a node container declares.
 /// The value is stored on the workflow node (`config`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeOption {
@@ -488,7 +487,7 @@ pub fn node_emits(node: &ProjectWorkflowNode, event: &str) -> bool {
     node_agent(node).and_then(container_by_id).is_some_and(|container| container.emits.iter().any(|emitted| emitted == event))
 }
 
-/// Where an event goes. See `routeWorkflowEvent` in the TypeScript module.
+/// Where an event goes, from [`route_workflow_event`].
 pub struct WorkflowDelivery<'a> {
     /// The node it was sent from: the link's other end, or none at the entry.
     pub from: Option<&'a ProjectWorkflowNode>,

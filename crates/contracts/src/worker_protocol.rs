@@ -1,4 +1,4 @@
-//! Worker protocol versions and the lease's `chat` block (`worker-protocol.ts`).
+//! Worker protocol versions and the lease's `chat` block.
 //!
 //! v1 leases carry `purpose` and worker messages are prefixed by it; v2 leases
 //! also carry `chat` and messages are unprefixed, naming their `surface`. Each

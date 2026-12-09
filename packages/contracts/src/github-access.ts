@@ -56,3 +56,13 @@ export interface GithubInterceptMatch {
   why: string;
   instead: string | null;
 }
+
+function entry(fields: Partial<GithubIntercept> & Pick<GithubIntercept, "operation" | "words" | "handling" | "why" | "examples">): GithubIntercept {
+  return { args: [], methods: [], path: null, instead: null, ...fields };
+}
+
+/** One command as the table reads it, and the repository `gh`'s `--repo` named. */
+interface ReadCommand {
+  words: string[];
+  repo: string | null;
+}

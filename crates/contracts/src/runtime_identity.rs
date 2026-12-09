@@ -1,4 +1,4 @@
-//! Runtime identity and approval (`runtime-identity.ts`).
+//! Runtime identity and approval.
 //!
 //! The key format, fingerprint derivation, approval state and the first-hello
 //! transition are defined once in the contract. The native app reads the same

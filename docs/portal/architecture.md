@@ -93,11 +93,10 @@ step:
 
 ## Contracts
 
-Everything that crosses a process boundary is defined once per language in
-the contracts: `packages/contracts` (TypeScript, the source) and
+Everything that crosses a process boundary is defined once, in
 `crates/contracts` (Rust, used by the server, the worker and the native app).
-Generated fixtures hold the two to the same verdicts, constants and prompts,
-and a contract change changes both in the same commit. Worker messages
+`packages/contracts` keeps TypeScript types and zod schemas for the docs
+portal only. Worker messages
 (`ControlToWorker`, `WorkerToControl`), command payloads, chat parts and
 harness definitions are all there.
 
@@ -110,9 +109,9 @@ through a registry that the plugins in effect fill:
 | --- | --- | --- |
 | Trackers (Linear, GitHub Issues) | `NativeTracker`s (`apps/server/src/plugins/native.rs`) and installed plugins' trackers (`plugin_host::installed_tracker`) | Server plugins |
 | Forges (GitHub, GitLab, local) | `NativeForge`s (`apps/server/src/plugins/native.rs`) | Built-in server plugins |
-| Harnesses | `HARNESS_DEFINITIONS` (`setHarnessDefinitions`) on the control plane; `apps/worker/src/registry.rs` on the worker | Harness plugins, both halves |
+| Harnesses | `set_harness_definitions` (`crates/contracts/src/harnesses.rs`) on the control plane; `apps/worker/src/registry.rs` on the worker | Harness plugins, both halves |
 | Agent tools | The tool library (`/api/tools`) | Server plugins and the core's own tools |
-| Views, tabs, commands, widgets, panels | The native plugin registry, arranged by the server-owned layout (`resolveLayout`) | Native plugin crates |
+| Views, tabs, commands, widgets, panels | The native plugin registry, arranged by the server-owned layout (`resolve_layout`) | Native plugin crates |
 
 Turning a plugin off removes what it provided from every registry without a
 restart. That is why the rule "shared code names no harness, tracker or

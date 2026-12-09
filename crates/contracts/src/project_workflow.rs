@@ -1,8 +1,8 @@
-//! A project's workflow (`project-workflow.ts`): the nodes it opted into, its
+//! A project's workflow: the nodes it opted into, its
 //! entry point, and the links that carry events between those nodes.
 //!
 //! It is stored at `configuration.workflow`. A project that never saved one
-//! reads `project-workflow.defaults.json`, the file the TypeScript reads too.
+//! reads `project-workflow.defaults.json`.
 //! The entry point and the Project Lead are one node: `entry` names it, and
 //! a document that only sets `lead` names the same node.
 

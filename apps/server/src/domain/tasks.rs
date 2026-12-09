@@ -13,7 +13,7 @@ use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
 use autopilot_contracts::routing::{routing_sample_from_task, RoutingTaskContext};
 use autopilot_contracts::stream::StreamHintKind;
-use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_policy, ProjectHarnessPolicy};
+use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_policy, ProjectHarnessPolicy, WorkstreamKind};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -59,6 +59,8 @@ pub struct RoutingDecision {
     pub routed_by: &'static str,
     pub fallback: bool,
     pub fallback_reason: Option<String>,
+    /// Why the chosen harness was skipped, when the project's harness fallback ran the work elsewhere.
+    pub harness_fallback: Option<String>,
     pub confidence: Option<f64>,
 }
 
@@ -71,14 +73,27 @@ impl RoutingDecision {
             model_reason,
             mode,
             routed_by,
-            fallback: false,
-            fallback_reason: None,
+            // A harness fallback is recorded here too, so the run and the user see why the chosen one was skipped.
+            fallback: resolved.fell_back.is_some(),
+            fallback_reason: resolved.fell_back.clone(),
+            harness_fallback: resolved.fell_back.clone(),
             confidence: None,
         }
     }
 
     fn fell_back(resolved: &HarnessResolution, reason: String) -> RoutingDecision {
-        RoutingDecision { fallback: true, fallback_reason: Some(reason.clone()), ..RoutingDecision::via(resolved, reason, "fallback", "fallback") }
+        let reason_shown = resolved
+            .fell_back
+            .iter()
+            .cloned()
+            .chain([reason.clone()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        RoutingDecision {
+            fallback: true,
+            fallback_reason: Some(reason_shown),
+            ..RoutingDecision::via(resolved, reason, "fallback", "fallback")
+        }
     }
 }
 
@@ -274,6 +289,22 @@ pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str
 
 /// [`create_task`], optionally on the branch (and change request) of the workstream it continues.
 pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, continuing: Option<&Continuing>) -> anyhow::Result<Result<Value, String>> {
+    create_workstream_task(reach, payload, actor_id, continuing, None).await
+}
+
+/// [`create_task`] for a workstream of its own kind (a release), which works
+/// in the repository's checkout like an engineering run but never commits.
+pub async fn create_task_of_kind(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, kind: WorkstreamKind) -> anyhow::Result<Result<Value, String>> {
+    create_workstream_task(reach, payload, actor_id, None, Some(kind)).await
+}
+
+async fn create_workstream_task(
+    reach: &Reach<'_>,
+    payload: &TaskCreate,
+    actor_id: &str,
+    continuing: Option<&Continuing>,
+    kind: Option<WorkstreamKind>,
+) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let project_id = payload.project_id.clone();
     let mut title = payload.title.clone();
@@ -449,13 +480,23 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
             record.insert("policyVersion".into(), Value::Null);
             record.insert("nodePath".into(), json!([]));
             record.insert("overridden".into(), json!(explicit_choice));
-            let why = if explicit_choice { choice_reason.to_string() } else { routing.reason.clone() };
-            let reasons: Vec<String> = gate.iter().cloned().chain([why, routing.model_reason.clone()]).filter(|reason| !reason.is_empty()).collect();
+            let why = match (&routing.harness_fallback, explicit_choice) {
+                (Some(note), true) => format!("{choice_reason}; {note}"),
+                (None, true) => choice_reason.to_string(),
+                _ => routing.reason.clone(),
+            };
+            let reasons: Vec<String> = gate
+                .iter()
+                .cloned()
+                .chain([why, routing.model_reason.clone()])
+                .filter(|reason| !reason.is_empty())
+                .collect();
             record.insert("reasons".into(), json!(reasons));
         }
     }
 
-    let explicit_profile = if requested_is_project_default {
+    // An account belongs to the harness it was chosen with; a fallback runs on the project's account for its own.
+    let explicit_profile = if requested_is_project_default || routing.harness_fallback.is_some() {
         None
     } else {
         requested_profile
@@ -482,8 +523,8 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
             route.reasons.last().cloned().unwrap_or_else(|| "the project routing policy selected this model".into()),
             "policy",
             "project",
-            false,
-            None,
+            routing.fallback,
+            routing.fallback_reason.clone(),
             None,
         ),
         None => (routing.model_reason.clone(), routing.mode, routing.routed_by, routing.fallback, routing.fallback_reason.clone(), routing.confidence),
@@ -516,7 +557,11 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     .bind(&provider)
     .bind(&external_id)
     .bind(investigation)
-    .bind(if investigation { "investigation" } else { "work" })
+    .bind(match kind {
+        Some(kind) => kind.as_str(),
+        None if investigation => "investigation",
+        None => "work",
+    })
     .bind(payload.runtime_id.as_deref().filter(|id| !id.is_empty()))
     .execute(&mut *tx)
     .await?;
@@ -578,6 +623,9 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
         "reasons": record["reasons"],
         "overridden": record["overridden"],
     });
+    if let Some(note) = &routing.harness_fallback {
+        routed["harnessFallback"] = json!(note);
+    }
     if let Some(route) = &policy_route {
         routed["policyId"] = json!(route.policy_id);
         routed["policyName"] = json!(route.policy_name);
@@ -693,6 +741,7 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
                     routed_by: if scripted { "default" } else { "project" },
                     fallback: false,
                     fallback_reason: None,
+                    harness_fallback: None,
                     confidence: None,
                 })
             } else {
@@ -711,7 +760,8 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
     let adapter = routing.adapter.clone();
     let model = Some(routing.model.clone()).filter(|model| !model.is_empty());
     let preferred_profile = match (&stored, &notice) {
-        (Some(stored), _) => stored.profile_id.clone(),
+        // An account belongs to the harness it was chosen with; a fallback uses the project's for its own.
+        (Some(stored), _) => stored.profile_id.clone().filter(|_| routing.harness_fallback.is_none()),
         (None, Some(_)) => project_harness_account(&policy, &adapter).map(str::to_string),
         (None, None) => previous.as_ref().and_then(|run| run.get("profile_id")).and_then(Value::as_str).map(str::to_string),
     };
@@ -732,6 +782,7 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
         reasons.push("the ticket's saved harness/model choice".into());
     }
     reasons.extend(notice.clone());
+    reasons.extend(routing.harness_fallback.clone());
     if !routing.model_reason.is_empty() {
         reasons.push(routing.model_reason.clone());
     }
@@ -785,6 +836,9 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
             }),
         ),
     ];
+    if let Some(note) = &routing.harness_fallback {
+        events[1].1["harnessFallback"] = json!(note);
+    }
     events.extend(superseded_pause_events(&mut tx, workstream_id).await?);
     if let Some(notice) = &notice {
         events.push(("run.progress", json!({ "runId": run_id, "message": notice })));

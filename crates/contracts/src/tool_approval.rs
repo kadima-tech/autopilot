@@ -1,4 +1,4 @@
-//! Tool approvals (`tool-approval.ts`).
+//! Tool approvals.
 //!
 //! A request that matches an approval rule is allowed at once; anything else
 //! becomes an `approval.requested` the user decides from the app. A rule is

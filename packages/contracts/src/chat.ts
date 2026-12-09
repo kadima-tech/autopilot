@@ -3,6 +3,7 @@ import type { AttachmentRef,LineRange,ToolEdit } from "./index";
 import { ChatDeliveryMode } from "./index";
 import type { NoteRefinementSession,PlanningAction,PlanningBreakout } from "./planning";
 import type { PromptPartId } from "./prompt-parts";
+import type { ConfigurationRequestView } from "./configuration";
 
 /*
  * The unified chat model (docs/architecture/04-chat-module.md).
@@ -276,6 +277,17 @@ export interface ChatProjectionOptions {
   live?: boolean;
 }
 
+function base(row: ChatEventRow, role: ChatEntry["role"], kind: ChatEntry["kind"], key = `event-${row.seq}`): ChatEntry {
+  return { key, seq: row.seq, turnId: row.turnId, createdAt: row.createdAt, role, kind, eventType: row.type };
+}
+
+interface WorkstreamState {
+  firstTaskSeq: number | null;
+  answeredTurns: Set<string>;
+  /** A finished step's note on its missing turns (`stepTurnsNote`). */
+  stepNote: ChatEntry | null;
+}
+
 export interface PlanningProjectionContext {
   actions: PlanningAction[];
   refinements: NoteRefinementSession[];
@@ -288,4 +300,13 @@ export interface PlanningProjectionContext {
    * and pending proposals without one only belong there.
    */
   latestPage: boolean;
+}
+
+interface PlanningState {
+  context: PlanningProjectionContext;
+  started: Set<string>;
+  proposed: Set<string>;
+  superseded: Set<number>;
+  /** The latest known state of each configuration request, by id. */
+  configurations: Map<string, ConfigurationRequestView>;
 }

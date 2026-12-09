@@ -1,4 +1,4 @@
-//! Environment inventory and guarded production releases (`environments.ts`).
+//! Environment inventory and guarded production releases.
 //! Missing readings stay `unknown`; old readings stay visible but `stale`.
 
 use crate::{contract, view};
@@ -264,17 +264,72 @@ pub struct ReleaseCandidateView {
     pub features: Vec<EnvironmentCandidateFeature>,
 }
 
+/// What one entry of a release's record is: the tracked deployment status
+/// read before or after, a pre-release check, or a step of the runbook.
+#[contract]
+pub enum ReleaseStepKind {
+    Status,
+    Check,
+    Step,
+}
+
+impl ReleaseStepKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ReleaseStepKind::Status => "Status",
+            ReleaseStepKind::Check => "Check",
+            ReleaseStepKind::Step => "Step",
+        }
+    }
+}
+
+#[contract]
+pub enum ReleaseStepState {
+    Passed,
+    Failed,
+    Skipped,
+    Info,
+}
+
+impl ReleaseStepState {
+    pub fn label(self) -> &'static str {
+        match self {
+            ReleaseStepState::Passed => "Passed",
+            ReleaseStepState::Failed => "Failed",
+            ReleaseStepState::Skipped => "Skipped",
+            ReleaseStepState::Info => "Noted",
+        }
+    }
+}
+
+/// One entry of a release's record, in the order it happened.
+#[view]
+pub struct ReleaseStep {
+    pub kind: ReleaseStepKind,
+    pub name: String,
+    pub state: ReleaseStepState,
+    pub detail: Option<String>,
+    pub at: String,
+}
+
 #[view]
 pub struct ReleaseView {
     pub id: String,
     pub environment_id: String,
     pub environment_name: String,
+    /// Empty until the release agent reports the version it released.
     pub version: String,
     pub commit: Option<String>,
     pub status: ReleaseStatus,
     pub triggered_by: String,
     pub message: String,
     pub blockers: Vec<EnvironmentBlocker>,
+    /// The release agent's workstream, when an agent carried this release out.
+    pub workstream_id: Option<String>,
+    /// The status before, each check, each runbook step and the status after.
+    pub steps: Vec<ReleaseStep>,
+    /// The runbook step a failed release stopped at.
+    pub failed_step: Option<String>,
     pub created_at: String,
     pub finished_at: Option<String>,
 }
@@ -287,6 +342,8 @@ pub struct EnvironmentLedger {
     pub candidate: ReleaseCandidateView,
     /// Newest first; blocked and failed attempts stay in the record.
     pub releases: Vec<ReleaseView>,
+    /// Whether the project's playbook has a release runbook, which a release needs.
+    pub runbook: bool,
 }
 
 /// `a1b2c3d` for a full sha, unchanged for an ordinary version string.
@@ -344,6 +401,15 @@ pub fn environment_summary(environment: &EnvironmentView) -> String {
     }
 }
 
+/// One line for an entry of a release's record: `Check · Tests: Passed — 212 passed`.
+pub fn release_step_line(step: &ReleaseStep) -> String {
+    let head = format!("{} · {}: {}", step.kind.label(), step.name, step.state.label());
+    match step.detail.as_deref().map(crate::js::trim).filter(|detail| !detail.is_empty()) {
+        Some(detail) => format!("{head} — {detail}"),
+        None => head,
+    }
+}
+
 /// The confirmation a release needs before the server will send it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseConfirmationInput {
@@ -391,6 +457,19 @@ mod tests {
         assert_eq!(short_commit(Some(" a1b2c3d4e5f6 "), 7).as_deref(), Some("a1b2c3d"));
         assert_eq!(short_commit(Some("v1.2.3"), 7).as_deref(), Some("v1.2.3"));
         assert_eq!(short_commit(Some("  "), 7), None);
+    }
+
+    #[test]
+    fn a_release_step_reads_as_one_line() {
+        let step = ReleaseStep {
+            kind: ReleaseStepKind::Check,
+            name: "Tests".into(),
+            state: ReleaseStepState::Failed,
+            detail: Some(" 2 failed in api/ ".into()),
+            at: "2026-12-09T10:00:00Z".into(),
+        };
+        assert_eq!(release_step_line(&step), "Check · Tests: Failed — 2 failed in api/");
+        assert_eq!(release_step_line(&ReleaseStep { detail: None, ..step }), "Check · Tests: Failed");
     }
 
     #[test]
@@ -478,7 +557,7 @@ mod tests {
         let release = |id: &str, created_at: &str| -> ReleaseView {
             serde_json::from_value(json!({
                 "id": id, "environmentId": "e", "environmentName": "Production", "version": "v", "commit": null, "status": "succeeded",
-                "triggeredBy": "u", "message": "", "blockers": [], "createdAt": created_at, "finishedAt": null
+                "triggeredBy": "u", "message": "", "blockers": [], "steps": [], "createdAt": created_at, "finishedAt": null
             }))
             .unwrap()
         };

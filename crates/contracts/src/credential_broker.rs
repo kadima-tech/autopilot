@@ -1,4 +1,4 @@
-//! Subscription credential broker: the shared vocabulary (`credential-broker.ts`).
+//! Subscription credential broker: the shared vocabulary.
 //!
 //! The broker (in the API) is the only process allowed to spend a vendor
 //! refresh token; workers receive short-lived access tokens. This module holds

@@ -1699,3 +1699,18 @@ create trigger autopilot_owner before insert or update of workstream_id on workt
 -- A captured note belongs to the profile that captured it and is routed only
 -- to that profile's projects.
 alter table note_captures add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id)
+
+-- migration
+-- A release is carried out by a release agent: its workstream, what it
+-- reported (status before and after, each check, each runbook step) and the
+-- step a failed release stopped at.
+alter table environment_releases add column if not exists workstream_id text;
+alter table environment_releases add column if not exists steps jsonb not null default '[]'::jsonb;
+alter table environment_releases add column if not exists failed_step text
+
+-- migration
+-- The worker's `complete` message, stored by the statement that takes it
+-- (`fence_lease_ending`), and whether its pushed commit was integrated. A
+-- control-plane restart before the run is finished then finishes it from
+-- this instead of queuing the run to run again (`lease_fence::recover`).
+alter table leases add column if not exists completion jsonb

@@ -1,4 +1,4 @@
-//! The bug report a user files from the app (`bug-report.ts`).
+//! The bug report a user files from the app.
 
 use crate::{contract, view};
 

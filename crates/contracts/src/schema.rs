@@ -1,16 +1,15 @@
 //! A zod-compatible schema runtime.
 //!
-//! `packages/contracts` validates untrusted JSON with zod 4. This module is the
-//! Rust side of the same rules: it validates and normalises a
-//! [`serde_json::Value`] (trimming, lower-casing, applying defaults, dropping
+//! The contract was first validated with zod 4. This module keeps those rules:
+//! it validates and normalises a [`serde_json::Value`] (trimming, lower-casing, applying defaults, dropping
 //! unknown keys) and reports [`Issue`]s with zod's own codes, paths and
-//! messages, so the API can answer a bad request with the same sentence
-//! whichever implementation served it.
+//! messages, so a bad request is answered with the sentence clients already
+//! know.
 //!
 //! Contract types get their schema from `#[contract]`; [`parse`] runs it and
 //! deserialises the normalised value into the typed struct. The shared
 //! conformance fixture (`crates/contracts/data/fixtures/conformance.json`) holds
-//! both implementations to the same verdicts.
+//! zod's recorded verdicts, and the schemas here must keep giving them.
 
 use std::fmt;
 use std::sync::Arc;
@@ -392,8 +391,8 @@ impl Schema {
         self.push_string(StringCheck::StartsWith(prefix.to_string()))
     }
 
-    /// `.regex(/pattern/flags)`. The pattern is shared with the TypeScript
-    /// source, so the message quotes it exactly as zod does.
+    /// `.regex(/pattern/flags)`. The message quotes the pattern exactly as zod
+    /// does.
     pub fn regex(self, pattern: &str, flags: &str, message: Option<&str>) -> Self {
         let compiled = if flags.contains('i') { format!("(?i){pattern}") } else { pattern.to_string() };
         let regex = Regex::new(&compiled).expect("contract regex compiles");

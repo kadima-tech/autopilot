@@ -1,4 +1,4 @@
-//! Model-routing policy (`routing.ts`): node kinds, typed ports, graph
+//! Model-routing policy: node kinds, typed ports, graph
 //! validation and the deterministic dry-run evaluator.
 //!
 //! A node kind is a stable identity plus typed, labelled ports, a declared

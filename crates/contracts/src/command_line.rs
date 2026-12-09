@@ -1,5 +1,5 @@
 //! A command line from a project's playbook, run without a shell
-//! (`command-line.ts`). The control plane and a runtime read the same text
+//!. The control plane and a runtime read the same text
 //! the same way.
 
 use std::collections::HashMap;

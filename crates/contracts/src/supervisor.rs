@@ -1,4 +1,4 @@
-//! The operator's portfolio (`supervisor.ts`). It consolidates PM reports and
+//! The operator's portfolio. It consolidates PM reports and
 //! routes instructions; it grants no runtime or PM access.
 
 use crate::pm_reports::PmReport;

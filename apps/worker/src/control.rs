@@ -83,7 +83,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         }
     }
     let config = &shared.config;
-    let active_runs = Some(shared.active.lock().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect());
+    let (active_runs, active_leases) = running(shared);
     WorkerToControl::Hello(Box::new(WorkerHello {
         runtime_id: config.runtime_id.clone(),
         token: config.token.clone(),
@@ -95,7 +95,8 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         public_key: Some(shared.identity.public_key.clone()),
         fingerprint: Some(shared.identity.fingerprint.clone()),
         incarnation: Some(shared.incarnation.clone()),
-        active_runs,
+        active_runs: Some(active_runs),
+        active_leases: Some(active_leases),
         capabilities: WorkerCapabilities {
             adapters,
             models: vec![
@@ -202,15 +203,49 @@ async fn answer_workspace_probe(shared: Arc<Shared>, session: Arc<Session>, prob
     }
 }
 
-async fn handle_lease(shared: Arc<Shared>, lease: Lease) {
+/// The run ids and the lease ids of the turns in flight, for `hello`.
+fn running(shared: &Shared) -> (Vec<String>, Vec<String>) {
+    let active = shared.active.lock().unwrap_or_else(|p| p.into_inner());
+    let mut runs: Vec<String> = active.values().map(|run| run.run_id.clone()).collect();
+    runs.sort();
+    runs.dedup();
+    let mut leases: Vec<String> = active.keys().cloned().collect();
+    leases.sort();
+    (runs, leases)
+}
+
+/// File a turn under its lease id. A newer lease of the same run (granted
+/// after an outage) is a turn of its own beside the old one, not a
+/// replacement for it.
+fn track(shared: &Shared, lease: &Lease) -> CancellationToken {
     let cancel = CancellationToken::new();
-    let run_id = lease.run_id.clone();
-    let run = ActiveRun { cancel: cancel.clone(), workstream_id: lease.workstream_id.clone() };
-    shared.active.lock().unwrap_or_else(|p| p.into_inner()).insert(run_id.clone(), run);
+    let run = ActiveRun { cancel: cancel.clone(), run_id: lease.run_id.clone(), workstream_id: lease.workstream_id.clone() };
+    shared.active.lock().unwrap_or_else(|p| p.into_inner()).insert(lease.lease_id.clone(), run);
     shared.sleep.update(shared.active_count());
+    cancel
+}
+
+/// The turn of this lease ended; any other turn of its run stays filed.
+fn untrack(shared: &Shared, lease_id: &str) {
+    shared.active.lock().unwrap_or_else(|p| p.into_inner()).remove(lease_id);
+    shared.sleep.update(shared.active_count());
+}
+
+/// Cancel the turns `pick` selects, logging `why` for each.
+fn cancel_turns(shared: &Shared, pick: impl Fn(&str, &ActiveRun) -> bool, why: &str) {
+    for (lease_id, run) in shared.active.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+        if pick(lease_id, run) {
+            shared.log(&format!("{why} {} (lease {lease_id})", run.run_id));
+            run.cancel.cancel();
+        }
+    }
+}
+
+async fn handle_lease(shared: Arc<Shared>, lease: Lease) {
+    let cancel = track(&shared, &lease);
+    let lease_id = lease.lease_id.clone();
     crate::lease::run_chat_lease(shared.clone(), lease, cancel).await;
-    shared.active.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id);
-    shared.sleep.update(shared.active_count());
+    untrack(&shared, &lease_id);
 }
 
 async fn handle_workspaces_release(shared: Arc<Shared>, ids: Vec<String>) {
@@ -441,19 +476,21 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         }
         "cancel" => {
             let run_id = text_field(&message, "runId");
-            if let Some(run) = shared.active.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id) {
-                shared.log(&format!("cancel requested for {run_id}"));
-                // `keepWork` is not read: a stopped turn always keeps its work.
-                run.cancel.cancel();
-            }
+            // `keepWork` is not read: a stopped turn always keeps its work.
+            cancel_turns(shared, |_, run| run.run_id == run_id, "cancel requested for");
         }
         "error" => {
             let text = text_field(&message, "message");
             shared.log(&format!("control plane error: {text}"));
             if let Some(run_id) = text.split("stale lease epoch for run ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
-                if let Some(run) = shared.active.lock().unwrap_or_else(|p| p.into_inner()).get(run_id) {
-                    shared.log(&format!("abandoning {run_id}: another lease owns this run now"));
-                    run.cancel.cancel();
+                // Only the refused lease's turn is abandoned: a newer lease of
+                // the same run may be running here too. A control plane that
+                // does not name the lease leaves only the run to go by.
+                let lease_id = message.get("leaseId").and_then(Value::as_str);
+                let why = "abandoning a stale lease of";
+                match lease_id {
+                    Some(lease_id) => cancel_turns(shared, |id, run| id == lease_id && run.run_id == run_id, why),
+                    None => cancel_turns(shared, |_, run| run.run_id == run_id, why),
                 }
             }
         }
@@ -618,7 +655,7 @@ mod tests {
         }
 
         // A run in flight is not waited for: the connection goes first.
-        shared.active.lock().unwrap().insert("run_busy".into(), ActiveRun { cancel: CancellationToken::new(), workstream_id: "ws_1".into() });
+        shared.active.lock().unwrap().insert("run_busy".into(), ActiveRun { cancel: CancellationToken::new(), run_id: "run_busy".into(), workstream_id: "ws_1".into() });
         shared.begin_stopping();
         let closed = tokio::time::timeout(WAIT, async {
             loop {
@@ -667,5 +704,78 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(shared.active_count(), 0, "a stopping worker started a lease");
         assert!(!shared.begin_stopping(), "a second stop must not run the shutdown again");
+    }
+
+    fn lease(lease_id: &str, epoch: i64, run_id: &str) -> Lease {
+        serde_json::from_value(json!({
+            "leaseId": lease_id, "epoch": epoch, "runId": run_id, "workstreamId": "ws_1", "adapter": "scripted", "model": "default",
+            "task": { "title": "Add the feature", "objective": "Do it", "risk": "low" },
+            "profile": null,
+            "workspace": { "path": "", "transport": "git", "branch": "ws/feature", "baseRef": "ws/feature", "baseBranch": "main", "repoPath": "" }
+        }))
+        .unwrap()
+    }
+
+    fn worker() -> (tempfile::TempDir, Arc<Shared>, Arc<Session>) {
+        let root = tempfile::tempdir().unwrap();
+        let (shared, _outbox) = Shared::for_test(root.path().join("data"));
+        (root, Arc::new(shared), Arc::new(Session::default()))
+    }
+
+    /// The pilot's trace (`verification/leases/traces/finding-stale-cancels-new-turn.txt`):
+    /// the worker runs the turn of lease 1; its socket stays down for over
+    /// 60 s, so lease 1 lapses; on reconnect the run is granted again to the
+    /// same worker as lease 2 while the old turn is still running. The old
+    /// turn's next heartbeat is stale, and the control plane says so.
+    #[test]
+    fn a_stale_error_for_the_old_turn_leaves_the_newer_turn_of_the_run_running() {
+        let (_root, shared, session) = worker();
+        let old = track(&shared, &lease("lease_1", 1, "run_1"));
+        let new = track(&shared, &lease("lease_2", 2, "run_1"));
+
+        let stale = json!({ "type": "error", "message": "stale lease epoch for run run_1", "runId": "run_1", "leaseId": "lease_1", "epoch": 1 });
+        handle_message(&shared, &session, &stale.to_string());
+
+        assert!(old.is_cancelled(), "the old turn is abandoned");
+        assert!(!new.is_cancelled(), "the newer turn of the same run was cancelled by the old turn's stale error");
+
+        // The old turn ends; the newer one is still filed, so a later stale
+        // error for it, a user's cancel and the next hello still find it.
+        untrack(&shared, "lease_1");
+        assert_eq!(running(&shared), (vec!["run_1".to_owned()], vec!["lease_2".to_owned()]));
+        let stale = json!({ "type": "error", "message": "stale lease epoch for run run_1", "runId": "run_1", "leaseId": "lease_2", "epoch": 2 });
+        handle_message(&shared, &session, &stale.to_string());
+        assert!(new.is_cancelled(), "a stale error for the newer lease abandons it");
+    }
+
+    #[test]
+    fn hello_lists_each_turn_by_lease_and_each_run_once() {
+        let (_root, shared, _session) = worker();
+        track(&shared, &lease("lease_1", 1, "run_1"));
+        track(&shared, &lease("lease_2", 2, "run_1"));
+        track(&shared, &lease("lease_9", 1, "run_9"));
+        assert_eq!(running(&shared), (vec!["run_1".to_owned(), "run_9".to_owned()], vec!["lease_1".to_owned(), "lease_2".to_owned(), "lease_9".to_owned()]));
+    }
+
+    /// A control plane that does not name the lease leaves only the run to go by.
+    #[test]
+    fn a_stale_error_without_a_lease_abandons_the_run_and_spares_others() {
+        let (_root, shared, session) = worker();
+        let mine = track(&shared, &lease("lease_1", 1, "run_1"));
+        let other = track(&shared, &lease("lease_9", 1, "run_9"));
+        handle_message(&shared, &session, &json!({ "type": "error", "message": "stale lease epoch for run run_1" }).to_string());
+        assert!(mine.is_cancelled());
+        assert!(!other.is_cancelled());
+    }
+
+    #[test]
+    fn a_cancel_stops_every_turn_of_its_run() {
+        let (_root, shared, session) = worker();
+        let old = track(&shared, &lease("lease_1", 1, "run_1"));
+        let new = track(&shared, &lease("lease_2", 2, "run_1"));
+        let other = track(&shared, &lease("lease_9", 1, "run_9"));
+        handle_message(&shared, &session, &json!({ "type": "cancel", "runId": "run_1" }).to_string());
+        assert!(old.is_cancelled() && new.is_cancelled());
+        assert!(!other.is_cancelled());
     }
 }

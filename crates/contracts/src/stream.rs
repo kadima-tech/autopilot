@@ -1,5 +1,5 @@
 //! Messages published through Postgres for the server's `/api/stream`
-//! (`stream.ts`).
+//!.
 //!
 //! A writer sends `NOTIFY` on [`STREAM_NOTIFY_CHANNEL`] inside the transaction
 //! that made the change, so a rolled-back write is never announced. Payloads
@@ -166,7 +166,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
     }
 }
 
-/* What `/api/stream` sends a client (`StreamMessage` in `packages/contracts/src/stream.ts`). */
+/* What `/api/stream` sends a client. */
 
 /// A stored workstream row.
 pub fn event_message(event: &crate::events::StoredEvent) -> Value {
@@ -242,7 +242,7 @@ mod tests {
             Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))
         );
         assert_eq!(read_bridged_message(r#"{"kind":"runtime-control","action":"release-workspaces","workstreamIds":[]}"#), None);
-        // The runtime decisions and the vault push the TypeScript API acted on are no longer sent.
+        // The runtime decisions and the vault push the former TypeScript API acted on are no longer sent.
         for retired in [
             r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r"}"#,
             r#"{"kind":"runtime-control","action":"push-vault"}"#,

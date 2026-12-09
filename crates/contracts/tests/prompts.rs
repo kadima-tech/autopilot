@@ -1,5 +1,5 @@
 //! Replays `crates/contracts/data/fixtures/prompts.json`: each run's lease
-//! `chat` block and composed prompt must be byte-identical to the TypeScript.
+//! `chat` block and composed prompt must be byte-identical to the frozen one.
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::DesignHandoffReference;

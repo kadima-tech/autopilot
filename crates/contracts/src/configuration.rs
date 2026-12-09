@@ -1,4 +1,4 @@
-//! Configuration requested from the conversation (`configuration.ts`). The
+//! Configuration requested from the conversation. The
 //! value itself is never part of this contract.
 
 use crate::{contract, view};

@@ -11,8 +11,8 @@ prompt part (below).
 ## How agents learn A2UI
 
 The instructions are the prompt part `ui.a2ui`: its text is `A2UI_PROMPT` in
-`packages/contracts/src/prompt-parts.ts` (Rust reads it from the generated
-constants, `prompt_parts::a2ui_prompt`). The injection point is prompt
+`crates/contracts/data/fixtures/constants.json`, read by
+`prompt_parts::a2ui_prompt`. The injection point is prompt
 assembly, `composePrompt` / `compose_prompt`, which every harness gets its
 prompt from on every turn, so it applies the same way to all of them: the text
 follows the rules in `system` (Claude's system-prompt channel) and ends

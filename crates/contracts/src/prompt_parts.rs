@@ -1,4 +1,4 @@
-//! Prompt parts and their fixed layout (`prompt-parts.ts`). The texts come
+//! Prompt parts and their fixed layout. The texts come
 //! from the generated constants; only the layout is code.
 
 use crate::constants;

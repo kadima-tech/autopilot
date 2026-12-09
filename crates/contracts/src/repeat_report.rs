@@ -1,5 +1,4 @@
-//! A repeat report's investigation: the parts of
-//! `packages/contracts/src/repeat-report.ts` Rust reads.
+//! A repeat report: the earlier attempts it names, and its investigation.
 
 pub const INVESTIGATION_STATUSES: &[&str] = &["investigating", "recorded", "blocked"];
 

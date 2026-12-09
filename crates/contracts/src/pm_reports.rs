@@ -1,5 +1,5 @@
 //! What the PM tells the user about work it does not run itself
-//! (`pm-reports.ts`). A worker event becomes at most one report; the mapping,
+//!. A worker event becomes at most one report; the mapping,
 //! the wording and the escalation boundary are defined here once.
 
 use serde_json::{Map, Value};

@@ -1,8 +1,7 @@
-//! Discovery: the parts of `packages/contracts/src/discovery.ts` Rust reads,
-//! and the record an agent writes with `autopilot discovery record`: its
+//! Discovery: what a ticket's discovery reads as, and the record an agent writes with `autopilot discovery record`: its
 //! schema, the rules that refuse an unverified picture and the words the
 //! ticket, the conversation and the approval card say. `fixtures/discovery.json`
-//! holds the TypeScript answers.
+//! holds the frozen answers the tests replay.
 
 use serde_json::{json, Value};
 

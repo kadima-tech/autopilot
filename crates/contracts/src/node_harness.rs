@@ -1,5 +1,5 @@
 //! The harness a workflow plugin step (Review, Discovery, …) runs its agent
-//! turns on (`node-harness.ts`). The workflow screen saves the user's choice
+//! turns on. The workflow screen saves the user's choice
 //! on the node (`node.harness`); a node without one uses the project worker
 //! default (`planning.workerAdapter` / `planning.workerModel`), else the
 //! project's default harness. With none of the three the step has no harness.

@@ -1,5 +1,5 @@
 //! The `@⟦name⟧(attachment:id)` mention harnesses write into a prompt
-//! (`index.ts`). Offsets are byte offsets into the same text: they index the
+//!. Offsets are byte offsets into the same text: they index the
 //! string locally and never travel on the wire.
 
 use std::sync::OnceLock;

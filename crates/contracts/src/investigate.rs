@@ -1,4 +1,4 @@
-//! Investigation: the port of `packages/contracts/src/investigate.ts`.
+//! Investigation.
 //!
 //! An agent looks where the user's problem happens: a computer, or an app on
 //! one. Commands follow Claude Code's permission model (allow, ask and deny
@@ -6,8 +6,8 @@
 //! built-in set of read-only commands never ask; compound commands are
 //! checked part by part; modes ask, accept reads and bypass).
 //!
-//! `fixtures/investigate.json` holds inputs with the TypeScript answers, and
-//! the tests below hold this port to them.
+//! `fixtures/investigate.json` holds inputs with their frozen answers, and
+//! the tests below hold this module to them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;

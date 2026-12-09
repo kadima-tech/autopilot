@@ -88,7 +88,7 @@ Run the checks for what you touched; CI (`.github/workflows`) runs them too.
 | You changed | Run |
 | --- | --- |
 | TypeScript anywhere | `pnpm typecheck` |
-| The contracts | `pnpm --filter @autopilot/contracts test`, `pnpm contracts:test`; regenerate fixtures with `pnpm --filter @autopilot/contracts fixtures` |
+| The contracts | `pnpm contracts:test`, `pnpm contracts:clippy` |
 | The plugin host or a built-in plugin | `pnpm test` |
 | The Rust server | `pnpm server:test`, `pnpm server:clippy` |
 | The worker or a harness crate | `pnpm worker:test`, `pnpm worker:clippy` |

@@ -1,4 +1,4 @@
-//! Computers: what Settings shows instead of keys (`computers.ts`).
+//! Computers: what Settings shows instead of keys.
 //!
 //! One machine can hold several identities (the app's device key, a worker's
 //! runtime key). Settings groups them by the machine id both report, falling

@@ -34,22 +34,6 @@ export const PmOperation = z.enum([
 ]);
 export type PmOperation = z.infer<typeof PmOperation>;
 
-export const PM_OPERATION_LABELS: Record<PmOperation, string> = {
-  report: "Keep this thread up to date",
-  file_note: "File the outcome as a follow-up note",
-  update_plan: "Update the project plan",
-  propose_follow_up: "Propose a follow-up ticket for approval",
-  review_change: "Review the change",
-  merge: "Merge the change",
-  deploy: "Deploy",
-  approve_request: "Approve or deny the request",
-  approve_design: "Approve the design",
-  retry_run: "Retry the run",
-  start_work: "Start new work",
-  publish_change: "Open the review request",
-  change_project_state: "Change the project's state",
-};
-
 export const PmReportStep = z.object({ operation: PmOperation, label: z.string() });
 export type PmReportStep = z.infer<typeof PmReportStep>;
 

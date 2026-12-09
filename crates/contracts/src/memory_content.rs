@@ -1,13 +1,13 @@
-//! The memory write-path boundary (`memory-content.ts`).
+//! The memory write-path boundary.
 //!
 //! Memory is a small set of durable claims. Transcripts, ticket text,
 //! repository contents, code and secrets are refused before any row is
 //! written. This is a deterministic filter rather than a prompt instruction,
 //! so neither a worker candidate nor a PM assessment can argue past it.
 //!
-//! `crates/contracts/data/fixtures/memory-content.json` holds the TypeScript
-//! filter's answer for every rule on each side of it; the tests below hold this
-//! port to every one. Lengths are UTF-16 units and `\d`/`\w` are ASCII, as in
+//! `crates/contracts/data/fixtures/memory-content.json` holds the frozen
+//! answer for every rule on each side of it; the tests below hold this module
+//! to every one. Lengths are UTF-16 units and `\d`/`\w` are ASCII, as in
 //! JavaScript.
 
 use std::sync::OnceLock;

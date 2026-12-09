@@ -6,7 +6,7 @@ use autopilot_contracts::registry::named_schema;
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../data/fixtures/conformance.json");
-/// The built-in plugins' harness definitions, registered as the TypeScript test setup does.
+/// The built-in plugins' harness definitions, frozen.
 const DEFINITIONS: &str = include_str!("../data/fixtures/harness-definitions.json");
 
 /// Expand the fixture's run-length forms (`$str`, `$list`).

@@ -1,4 +1,4 @@
-//! The project vault (`project-vault.ts`): local configuration files a
+//! The project vault: local configuration files a
 //! checkout needs but its repository does not hold.
 //!
 //! The native app encrypts each file under the install vault key and uploads

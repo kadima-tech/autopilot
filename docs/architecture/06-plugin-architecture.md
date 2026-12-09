@@ -133,8 +133,8 @@ older one supports. Each of these is tested.
 
 ## Control plane
 
-- `packages/contracts/src/workspace.ts`: the manifest and layout schemas and
-  `resolveLayout`, which drops whatever a disabled or uninstalled plugin
+- `crates/contracts/src/workspace.rs`: the manifest and layout schemas and
+  `resolve_layout`, which drops whatever a disabled or uninstalled plugin
   provides and falls back to the default views when none is left.
 - `crates/contracts/data/workspace.defaults.json`: the built-in plugins and
   the default layout, declared once. The native client reads the same file.
@@ -144,7 +144,7 @@ older one supports. Each of these is tested.
   default".
 - `GET /api/workspace` returns `{ plugins, layout, resolved, revision }`.
 - A plugin is in effect when it is enabled and everything it `requires` is in
-  effect too (`activePlugins`).
+  effect too (`active_plugins`).
 - Writes go through `/api/commands` like every other write: `plugin.install`,
   `plugin.enable`, `plugin.disable`, `plugin.uninstall`, `layout.save` (with
   an optional `revision` that refuses a stale edit) and `layout.reset`. Each
@@ -381,8 +381,8 @@ everything a worker can reach (its files, its environment, the credentials
 of a run). That is what running a harness requires, and it is why the
 approval is separate and explicit. The plugin's server half stays isolated.
 
-Rules that tests enforce (`packages/contracts/src/harnesses.test.ts`): shared
-code (`packages/contracts`, the worker's
+Rules that tests enforce (`crates/contracts/tests/harness_names.rs`): shared
+code (the contracts, the worker's
 `src` and `kit`, the native app) names no harness, a harness plugin (either
 half) names no other harness, and no other plugin names one.
 

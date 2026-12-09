@@ -2,6 +2,16 @@
 
 > **Status:** research findings for #691, 2026-12-09. No code was changed.
 > Read from `main` at `f83c88d6`. Line numbers are from that commit.
+>
+> **Update (#939):** items 1, 2, 4 and 5 below are done. Every ticket-backed
+> `task.create` (delegate; the New-task window and Canvas with `ticket`)
+> starts through `board_start`. In-run discovery is off when the entry's
+> `ticket.ready` reaches a Discovery node. A plugin design node takes design
+> ticket starts. Review gets pull-request CI with the workstream id, posts
+> approvals and applies `boardStatus`. It sends requested changes back as
+> `work.state_changed` with `returnTo` along a Review → Engineering link, up
+> to `max-rounds`. `design.approved` is emitted at handoff and starts the
+> implementation ticket. Items 3 and 6–9 remain.
 
 The question came from a project whose workflow lists a Discovery node and a
 Review node, with no sign that either ever ran. Short answer: **the workflow

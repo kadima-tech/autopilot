@@ -1,4 +1,4 @@
-//! Harness credentials (`harness-credentials.ts`).
+//! Harness credentials.
 //!
 //! The scheme is defined once; the API, the worker and the native app all use
 //! this implementation:
@@ -9,8 +9,8 @@
 //! - recovery: HKDF-SHA256(recovery key) -> XChaCha20-Poly1305 over the vault
 //!   key.
 //!
-//! `harness-credentials.vectors.json` is shared with the TypeScript tests, so
-//! both implementations are held to the same bytes.
+//! `harness-credentials.vectors.json` holds frozen vectors, so the bytes on
+//! the wire cannot drift.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;

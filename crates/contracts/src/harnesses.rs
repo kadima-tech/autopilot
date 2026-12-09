@@ -1,5 +1,4 @@
-//! What a harness is (`harnesses/*.ts` and the harness declaration types in
-//! `index.ts`), and the registry of the harnesses in effect.
+//! What a harness is, and the registry of the harnesses in effect.
 //!
 //! A harness is a plugin: its definition is registered when the plugin is in
 //! effect, so the contracts know no harness by name. Every table that lists
@@ -102,7 +101,7 @@ pub struct HarnessLocalLogin {
 }
 
 /// Where the credential and its identity live in a vendor login file. Each
-/// list is tried in order (see `LoginFieldPaths` in the TypeScript source).
+/// list is tried in order.
 #[view]
 pub struct HarnessSignInFields {
     pub secret: Vec<String>,
@@ -419,12 +418,12 @@ pub fn common_harness_settings() -> Vec<HarnessSettingField> {
     ]
 }
 
-/// The built-in plugins' definitions as the TypeScript test setup registers
-/// them, for tests that need real harness data.
+/// The built-in plugins' definitions, frozen, for tests that need real
+/// harness data.
 #[cfg(test)]
 pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../data/fixtures/harness-definitions.json");
 
-/// Register the built-in plugins' definitions, as the TypeScript tests do.
+/// Register the built-in plugins' frozen definitions.
 #[cfg(test)]
 pub(crate) fn register_fixture_definitions() {
     set_harness_definitions(harness_definitions_from_json(FIXTURE_DEFINITIONS_JSON).expect("the definitions fixture parses"));

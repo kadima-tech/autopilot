@@ -1,5 +1,4 @@
 //! Initiatives: the PM's living account of one outcome above its tickets.
-//! Port of `packages/contracts/src/initiatives.ts`.
 //!
 //! An initiative composes tickets, follow-ups, checks, watched metrics, flags
 //! and cleanup items and walks four phases. A phase or an item is only checked
@@ -142,7 +141,7 @@ pub const INITIATIVE_EVIDENCE_MAX: usize = 10;
 pub const INITIATIVE_NOTE_MAX: usize = 300;
 pub const INITIATIVE_REASON_MAX: usize = 500;
 
-/// `INITIATIVE_LIMITS`, as the TypeScript table.
+/// `INITIATIVE_LIMITS`, the limits as one table.
 pub fn initiative_limits() -> serde_json::Value {
     serde_json::json!({
         "title": INITIATIVE_TITLE_MAX,

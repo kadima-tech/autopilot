@@ -56,6 +56,16 @@ export type EnvironmentBlockerKind = z.infer<typeof EnvironmentBlockerKind>;
 export const ReleaseStatus = z.enum(["blocked", "running", "succeeded", "failed"]);
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 
+/**
+ * What one entry of a release's record is: the tracked deployment status read
+ * before or after, a pre-release check, or a step of the runbook.
+ */
+export const ReleaseStepKind = z.enum(["status", "check", "step"]);
+export type ReleaseStepKind = z.infer<typeof ReleaseStepKind>;
+
+export const ReleaseStepState = z.enum(["passed", "failed", "skipped", "info"]);
+export type ReleaseStepState = z.infer<typeof ReleaseStepState>;
+
 /** A check or flag an environment requires before a production release. */
 export const EnvironmentRequirementSchema = z.object({
   key: z.string().trim().min(1).max(ENVIRONMENT_KEY_MAX),
@@ -188,16 +198,32 @@ export interface ReleaseCandidateView {
   features: EnvironmentCandidateFeature[];
 }
 
+/** One entry of a release's record, in the order it happened. */
+export interface ReleaseStep {
+  kind: ReleaseStepKind;
+  name: string;
+  state: ReleaseStepState;
+  detail: string | null;
+  at: string;
+}
+
 export interface ReleaseView {
   id: string;
   environmentId: string;
   environmentName: string;
+  /** Empty until the release agent reports the version it released. */
   version: string;
   commit: string | null;
   status: ReleaseStatus;
   triggeredBy: string;
   message: string;
   blockers: EnvironmentBlocker[];
+  /** The release agent's workstream, when an agent carried this release out. */
+  workstreamId: string | null;
+  /** The status before, each check, each runbook step and the status after. */
+  steps: ReleaseStep[];
+  /** The runbook step a failed release stopped at. */
+  failedStep: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -210,6 +236,8 @@ export interface EnvironmentLedger {
   candidate: ReleaseCandidateView;
   /** Newest first; blocked and failed attempts stay in the record. */
   releases: ReleaseView[];
+  /** Whether the project's playbook has a release runbook, which a release needs. */
+  runbook: boolean;
 }
 
 /** `a1b2c3d` for a full sha, unchanged for an ordinary version string. */

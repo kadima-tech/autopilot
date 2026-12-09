@@ -1,6 +1,6 @@
 //! What a workstream's derived attention says about commits one computer
-//! holds unpushed: `packages/contracts/src/workstream-attention.ts`.
-//! `fixtures/workstream-attention.json` holds the TypeScript answers.
+//! holds unpushed. `fixtures/workstream-attention.json` holds the frozen
+//! answers the tests replay.
 
 use crate::domain::PushRefusalKind;
 use crate::js;

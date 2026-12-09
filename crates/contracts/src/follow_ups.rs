@@ -1,4 +1,4 @@
-//! Follow-ups (`follow-ups.ts`): optional recommendations an engineering
+//! Follow-ups: optional recommendations an engineering
 //! stream leaves at sign-off. Never blockers.
 
 pub const FOLLOW_UP_MAX_COUNT: usize = 8;

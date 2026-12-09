@@ -1,19 +1,7 @@
+import { type HarnessDefinition } from "./harnesses";
+import type { CiObservation,WorkstreamPresentation } from "./workstream-presentation";
+import type { HarnessSettingKey,HarnessSettingSource,HarnessSettings } from "./harness-settings";
 import { z } from "zod";
-import type { AccountState } from "./accounts";
-import { AgentAuthorSchema,AgentThreadRefSchema } from "./agent-threads";
-import { APPLICATION_NAME_MAX,applicationIdSchema,type ProjectApplication } from "./applications";
-import { AttachmentRef,Id,ImageOutput,MAX_ATTACHMENTS,type AttachmentData } from "./attachments";
-import type { ChatSurface } from "./chat";
-import { ConfigurationScope,MAX_CONFIGURATION_VALUE } from "./configuration";
-import {
-DesignGate,
-DesignHandoffReference,
-DesignIntent,
-DesignOutputMode,
-DesignReviewStatus,
-DesignStage,
-} from "./design-review";
-import { DISCOVERY_OPTIONS_MAX,DiscoveryChoiceSchema,DiscoveryDecisionSchema,type ProjectTaskDiscoveryView } from "./discovery";
 import {
 ENVIRONMENT_KEY_MAX,
 ENVIRONMENT_NAME_MAX,
@@ -24,22 +12,26 @@ EnvironmentKind,
 EnvironmentReleaseFlowSchema,
 EnvironmentRequirementSchema,
 } from "./environments";
+import { VisualEvidence } from "./visual-evidence";
+import { APPLICATION_NAME_MAX,applicationIdSchema,type ProjectApplication } from "./applications";
+import { DISCOVERY_OPTIONS_MAX,DiscoveryChoiceSchema,DiscoveryDecisionSchema,type ProjectTaskDiscoveryView } from "./discovery";
+import type { ProjectTaskInvestigation } from "./repeat-report";
+import type { VirtualDesktopKind,VirtualDesktopOp,VirtualDesktopViewerOp } from "./virtual-desktop";
+import { Layout,PluginManifest,PluginSource,type PluginProvides,type PluginServerStatus,type WorkerPluginPackage } from "./workspace";
+import type { AccountState } from "./accounts";
+import { AttachmentRef,Id,ImageOutput,MAX_ATTACHMENTS,type AttachmentData } from "./attachments";
 import {
-CredentialCiphertextSchema,
-HarnessCredentialKindSchema,
-RecoveryWrapSchema,
-VaultRecipientSchema,
-type CredentialCiphertext,
-type HarnessCredentialKind,
-type HarnessCredentialProbe,
-type HarnessCredentialStatus,
-type LeaseCredential,
-type SealedBoxEnvelope,
-} from "./harness-credentials";
-import type { HarnessSettingKey,HarnessSettingSource,HarnessSettings } from "./harness-settings";
-import { type HarnessDefinition } from "./harnesses";
-import { InitiativeOperationSchema } from "./initiatives";
+DesignGate,
+DesignHandoffReference,
+DesignIntent,
+DesignOutputMode,
+DesignReviewStatus,
+DesignStage,
+} from "./design-review";
 import { DESIGN_DECISION_MAX_REASON,DesignDecisionSchema } from "./planning";
+import { InitiativeOperationSchema } from "./initiatives";
+import { AgentAuthorSchema,AgentThreadRefSchema } from "./agent-threads";
+import { ConfigurationScope,MAX_CONFIGURATION_VALUE } from "./configuration";
 import {
 ProjectMcpCredentialCommand,
 ProjectMcpOAuthDisconnectCommand,
@@ -47,6 +39,10 @@ ProjectMcpOAuthStartCommand,
 ProjectMcpRemoveCommand,
 ProjectMcpSaveCommand,
 } from "./project-mcps";
+import type { ChatSurface } from "./chat";
+import type { LeasePurpose } from "./worker-protocol";
+import type { LeaseChat,LeaseGit,LeaseGitForge,WorkspaceDiffStat,WorkspaceTransport } from "./worker-protocol";
+import type { RuntimeApprovalState } from "./runtime-identity";
 import {
 LocalCheckoutInput,
 PROJECT_VAULT_MAX_FILE_BYTES,
@@ -54,32 +50,37 @@ PROJECT_VAULT_MAX_PATH,
 type LeaseProjectFile,
 type RepositoryLocalSource,
 } from "./project-vault";
-import type { ProjectTaskInvestigation } from "./repeat-report";
-import type { RuntimeApprovalState } from "./runtime-identity";
-import type { VirtualDesktopKind,VirtualDesktopOp,VirtualDesktopViewerOp } from "./virtual-desktop";
-import { VisualEvidence } from "./visual-evidence";
-import type { LeaseChat,LeaseGit,LeaseGitForge,LeasePurpose,WorkspaceDiffStat,WorkspaceTransport } from "./worker-protocol";
-import { Layout,PluginManifest,PluginSource,type PluginProvides,type PluginServerStatus,type WorkerPluginPackage } from "./workspace";
-import type { CiObservation,WorkstreamPresentation } from "./workstream-presentation";
+import {
+CredentialCiphertextSchema,
+type CredentialCiphertext,
+HarnessCredentialKindSchema,
+RecoveryWrapSchema,
+VaultRecipientSchema,
+type HarnessCredentialKind,
+type HarnessCredentialProbe,
+type HarnessCredentialStatus,
+type LeaseCredential,
+type SealedBoxEnvelope,
+} from "./harness-credentials";
 
-export * from "./access-grants";
-export * from "./accounts";
-export * from "./applications";
-export * from "./attachments";
-export * from "./computers";
-export { DISCOVERY_ACCESS_ACTION,DISCOVERY_CHOICE_ACTION,DiscoveryRecordSchema } from "./discovery";
-export * from "./environments";
-export * from "./github-access";
 export * from "./harness-credentials";
-export * from "./harness-settings";
-export * from "./harnesses";
-export * from "./investigate";
-export * from "./pr-skill";
-export * from "./project-vault";
-export * from "./routing";
-export * from "./tool-approval";
 export * from "./vault-settings";
+export * from "./project-vault";
+export * from "./computers";
+export * from "./harnesses";
+export * from "./harness-settings";
+export * from "./accounts";
+export * from "./pr-skill";
+export * from "./environments";
+export * from "./routing";
+export * from "./applications";
+export * from "./tool-approval";
+export * from "./github-access";
+export * from "./access-grants";
+export * from "./investigate";
 export * from "./virtual-desktop";
+export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DiscoveryRecordSchema } from "./discovery";
+export * from "./attachments";
 
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
 export type Risk = z.infer<typeof Risk>;
@@ -371,6 +372,9 @@ const lineRange = z.object({ start: z.number(), end: z.number() });
 /** 1-based, inclusive line numbers. */
 export type LineRange = z.infer<typeof lineRange>;
 
+/** A workflow node an event left or reached, as the project's workflow named it then. */
+const WorkflowNodeRef = z.object({ id: z.string(), title: z.string(), capability: z.string().optional() });
+
 export const EventPayloads = {
   "workstream.created": z.object({
     projectId: Id,
@@ -457,7 +461,7 @@ export const EventPayloads = {
   }),
   /** The workflow acted on a review's result by itself; the message says why. */
   "review.automated": z.object({
-    action: z.enum(["retrigger", "round_limit", "merge", "merge_blocked"]),
+    action: z.enum(["retrigger", "round_limit", "merge", "merge_blocked", "returned", "return_failed"]),
     message: z.string().default(""),
     round: z.number().int().min(0).optional(),
     maxRounds: z.number().int().min(0).optional(),
@@ -469,6 +473,22 @@ export const EventPayloads = {
   "step.status": z.object({
     turnId: Id,
     status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    message: z.string().default(""),
+    /**
+     * The turn's agent events are kept on this workstream. Absent on a step
+     * recorded before they were, so its empty activity is told apart.
+     */
+    recordsTurns: z.boolean().optional(),
+  }),
+  /**
+   * A workflow event was sent along the project's links: from which node and
+   * which nodes it reached (none when no link carries it); the message says
+   * so in words.
+   */
+  "workflow.delivered": z.object({
+    event: z.string(),
+    from: WorkflowNodeRef.optional(),
+    reached: z.array(WorkflowNodeRef).default([]),
     message: z.string().default(""),
   }),
   "routing.decided": z.object({
@@ -913,6 +933,12 @@ export const CommandPayloads = {
     investigation: z.boolean().default(false),
     /** Limit the workstream's runs to this computer. */
     runtimeId: Id.optional(),
+    /**
+     * Open a board ticket for this work and start it through the board's
+     * start, so the project's workflow (discovery, design gate, tracker claim)
+     * decides it like any other ticket. Ignored when `projectTaskId` names one.
+     */
+    ticket: z.boolean().default(false),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),
@@ -1854,6 +1880,17 @@ export const CommandPayloads = {
     confirmEnvironment: z.string().max(ENVIRONMENT_NAME_MAX),
     confirmVersion: z.string().max(ENVIRONMENT_VERSION_MAX),
   }),
+  /**
+   * Start the release agent: it runs the pre-release checks and, when nothing
+   * blocks, rolls out a release the way the project's release runbook says.
+   * The press is the user's decision to release now; the agent decides
+   * nothing about timing. Refused when the project has no release runbook.
+   */
+  "release.start": z.object({
+    projectId: Id,
+    /** The environment to release to; omitted is the project's production environment. */
+    environmentId: Id.optional(),
+  }),
   "chat.pending.update": z.object({
     ref: ChatRefInput,
     id: Id,
@@ -2100,7 +2137,7 @@ export interface WorkstreamStats {
   stepsTotal: number;
 }
 
-export type WorkstreamKind = "work" | "investigation" | "discovery" | "review" | "debt";
+export type WorkstreamKind = "work" | "investigation" | "discovery" | "review" | "debt" | "release";
 
 /**
  * How one workstream hands control to another: `next` follows the workflow
@@ -2914,6 +2951,12 @@ export interface ProjectHarnessPolicy {
    * `autoRouteModels: false`; its saved `harnessModels` choices are kept.
    */
   autoRouteModels: boolean;
+  /**
+   * When the chosen harness (a ticket's, the worker default, the PM's pin or
+   * one named on an action) is not assigned or not online, run on another
+   * allowed harness and record why. On unless `harnessFallback: false`.
+   */
+  harnessFallback: boolean;
 }
 
 /** Where a Jev key comes from: the project's own, the one saved for the whole install, or `JEV_API_KEY`. */
@@ -3592,8 +3635,14 @@ export type WorkerHello = {
    * Run ids this process is actually executing. A worker that finished a run
    * while the control plane was down reports none, so its stale lease is
    * resumed at once instead of waiting for the TTL.
+   * Kept for a control plane that does not read `activeLeases`.
    */
   activeRuns?: string[];
+  /**
+   * Lease ids this process is actually executing. Exact where `activeRuns` is
+   * not: an old turn of a run can run beside a newer lease of the same run.
+   */
+  activeLeases?: string[];
   capabilities: {
     adapters: string[];
     models: string[];
@@ -4135,7 +4184,14 @@ export type ControlToWorker =
       planType?: string | null;
       error?: string;
     }
-  | { type: "error"; message: string };
+  | {
+      type: "error";
+      message: string;
+      /** A stale-lease refusal names the lease it refused, so the worker abandons only that turn. */
+      runId?: string;
+      leaseId?: string;
+      epoch?: number;
+    };
 
 /** The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`). */
 export interface AppVersion {
@@ -4162,20 +4218,20 @@ export * from "./workstream-presentation";
 export * from "./bug-report";
 export * from "./credential-broker";
 
-export * from "./agent-threads";
-export * from "./chat";
-export * from "./git-access";
-export * from "./pm-reports";
 export * from "./prompt-parts";
-export * from "./runtime-identity";
-export * from "./tools";
+export * from "./chat";
+export * from "./pm-reports";
+export * from "./agent-threads";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
+export * from "./git-access";
+export * from "./runtime-identity";
+export * from "./tools";
 
-export * from "./node-harness";
-export * from "./node-turns";
-export * from "./project-workflow";
 export * from "./supervisor";
 export * from "./voice";
-export * from "./workflow-events";
 export * from "./workspace";
+export * from "./project-workflow";
+export * from "./workflow-events";
+export * from "./node-turns";
+export * from "./node-harness";

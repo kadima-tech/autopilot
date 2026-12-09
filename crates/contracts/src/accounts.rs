@@ -1,4 +1,4 @@
-//! Accounts: what Settings → Accounts lists and Add account creates (`accounts.ts`).
+//! Accounts: what Settings → Accounts lists and Add account creates.
 
 use crate::credential_broker::BillingMode;
 use crate::view;

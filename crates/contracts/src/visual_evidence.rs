@@ -1,5 +1,5 @@
 //! Whether a finished run owes the user a screenshot, and whether it delivered
-//! (`visual-evidence.ts`). The API records the decision on `run.completed`;
+//!. The API records the decision on `run.completed`;
 //! the PM report and the task read that record instead of re-deciding.
 
 use regex::Regex;

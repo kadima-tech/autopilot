@@ -1,8 +1,8 @@
-//! The workspace configuration (`workspace.ts`): which plugins are installed
+//! The workspace configuration: which plugins are installed
 //! and how their contributions are laid out.
 //!
 //! `crates/contracts/data/workspace.defaults.json` is the default setup; the
-//! TypeScript, the native client and this module all read that one file.
+//! native client and this module both read that one file.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;

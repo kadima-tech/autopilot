@@ -44,13 +44,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm --filter @autopilot/contracts test
       - run: pnpm --filter "./plugins/*" test
 
-  # The Rust port of the contracts, held to the TypeScript by the generated
-  # fixtures (zod conformance, constants, prompts, harness definitions). The
-  # TypeScript side fails `check` when a fixture is stale; this side fails when
-  # the Rust no longer answers the same.
+  # The contracts crate, the source of the wire contract. Its tests replay the
+  # frozen fixtures in crates/contracts/data/fixtures (zod conformance,
+  # constants, prompts, harness definitions) and hold the repository rules.
   contracts-rust:
     runs-on: ubuntu-latest
     steps:
