@@ -88,6 +88,17 @@ async fn configuration(db: &mut PgConnection, project_id: &str) -> sqlx::Result<
 /// handlers write in; plugin handlers run in their own processes and see
 /// only what is committed.
 pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgConnection>, event: &'a WorkflowEvent) -> BoxFuture<'a, Result<Delivered>> {
+    deliver(reach, conn, event, None)
+}
+
+/// Deliver `event` from a sender that knows the workstream it concerns, when
+/// its payload names none: the delivery is recorded on `timeline`'s timeline
+/// unless the payload places it. What the nodes receive is unchanged.
+pub fn deliver_workflow_event_on<'a>(reach: &'a Reach<'a>, event: &'a WorkflowEvent, timeline: Option<&'a str>) -> BoxFuture<'a, Result<Delivered>> {
+    deliver(reach, None, event, timeline)
+}
+
+fn deliver<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgConnection>, event: &'a WorkflowEvent, timeline: Option<&'a str>) -> BoxFuture<'a, Result<Delivered>> {
     async move {
         let mut pooled: Option<sqlx::pool::PoolConnection<sqlx::Postgres>> = None;
         let conn: &mut PgConnection = match conn {
@@ -102,7 +113,11 @@ pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgC
         let handled = handle_deliveries(reach, conn, event, &routed, &mut delivered).await;
         // Recorded whatever the handlers answered: the event was sent and reached these nodes.
         let record = delivery_record(&view.workflow, event, &routed);
-        match timeline_of(conn, &event.project_id, &event.payload, sent_at).await {
+        let placed = match timeline_of(conn, &event.project_id, &event.payload, sent_at).await {
+            Ok(None) => timeline_given(conn, &event.project_id, timeline.or_else(|| opened_by(&delivered.results))).await,
+            found => found,
+        };
+        match placed {
             Ok(Some(workstream_id)) => {
                 if let Err(err) = record_delivery(conn, &workstream_id, &record).await {
                     eprintln!("[server] could not record the {} delivery on {workstream_id}: {err:#}", event.kind);
@@ -212,7 +227,7 @@ fn delivery_record(workflow: &ProjectWorkflow, event: &WorkflowEvent, routed: &[
 /// later event. None when it names neither, or nothing was opened.
 async fn timeline_of(conn: &mut PgConnection, project_id: &str, payload: &Value, sent_at: chrono::DateTime<chrono::Utc>) -> sqlx::Result<Option<String>> {
     if let Some(id) = payload_text(payload, "workstreamId") {
-        return sqlx::query_scalar("select id from workstreams where id = $1 and project_id = $2").bind(id).bind(project_id).fetch_optional(conn).await;
+        return timeline_given(conn, project_id, Some(id)).await;
     }
     let Some(task) = payload_text(payload, "taskId").or_else(|| payload_text(payload, "projectTaskId")) else { return Ok(None) };
     sqlx::query_scalar(
@@ -227,6 +242,18 @@ async fn timeline_of(conn: &mut PgConnection, project_id: &str, payload: &Value,
     .bind(sent_at)
     .fetch_optional(conn)
     .await
+}
+
+/// `id`, when it is a workstream of the project.
+async fn timeline_given(conn: &mut PgConnection, project_id: &str, id: Option<&str>) -> sqlx::Result<Option<String>> {
+    let Some(id) = id.filter(|id| !id.is_empty()) else { return Ok(None) };
+    sqlx::query_scalar("select id from workstreams where id = $1 and project_id = $2").bind(id).bind(project_id).fetch_optional(conn).await
+}
+
+/// The workstream a handler answered that it opened (`OpenedWork`), such as
+/// the engineer a red default branch's `ticket.ready` starts.
+fn opened_by(results: &[Value]) -> Option<&str> {
+    results.iter().find_map(|result| payload_text(result, "workstreamId"))
 }
 
 /// Put a `workflow.delivered` record on `workstream_id`'s timeline.
