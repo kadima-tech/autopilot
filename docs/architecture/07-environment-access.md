@@ -33,3 +33,34 @@ Two approvals, never one (`apps/server/src/domain/access_grants.rs`):
 Agent tools: `propose_environment_access`, `read_environment_access`,
 `request_environment_write` (`/api/agent/tools/access/*`). App routes:
 `/api/access-grants` (read, store credential, mark a manual step, revoke).
+
+## A credential written into a file
+
+A run that needs a named value from the project credential store as a file
+(for example a token it must encrypt into a SOPS secrets file) asks for it
+with `autopilot credential write --name <key> --path <file>`
+(`apps/server/src/domain/credential_files.rs`). It follows the write
+approval above:
+
+| Approval | When | Retained |
+| --- | --- | --- |
+| `credential_file` | each transfer: one credential into one file for one run | never; single use |
+
+- The approval names the credential, the destination file and the run with
+  its computer (`credential_file_approval_detail` in
+  `crates/contracts/src/credential_files.rs`). Declining, or not answering,
+  writes nothing. It cannot be remembered or auto-approved.
+- After approval the run calls `/api/agent/tools/credential-file/:id/write`
+  once. The approval is spent first; the value (a project value, else the
+  shared account value) is sealed to the run's computer and sent as
+  `credential.file.write` only to a worker that advertised `credentialFiles`.
+- The worker opens it in memory, adds it to the run's redactor, and writes it
+  at the path inside the run's worktree with mode 0600, refusing a path that
+  leaves the checkout and a file git tracks. The path joins the restored
+  vault files' record (`apps/worker/src/project_files.rs`), so it is excluded,
+  unstaged by the platform's staging, refused at push, and removed by the
+  next run's restore.
+- No tool answer, event, approval, log or audit entry carries the value. Each
+  write, failed write and decline is in the settings audit
+  (`credential.file.write`, `.fail`, `.decline`, subject `credential`), shown
+  in Settings with the run that asked.

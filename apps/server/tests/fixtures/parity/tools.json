@@ -2735,6 +2735,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_credential_file",
+              "toolKey": "credential.file",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_credential_file",
+          "key": "credential.file",
+          "name": "Write a credential into a file",
+          "parameters": [
+            {
+              "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+              "name": "name",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+              "name": "path",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "Why the work needs it, shown to the user with the request.",
+              "name": "reason",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "credential:write-file",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+              "name": "Write a credential into a file",
+              "parameters": [
+                {
+                  "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+                  "name": "name",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+                  "name": "path",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the work needs it, shown to the user with the request.",
+                  "name": "reason",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "credential:write-file",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Write or replace the project's shared plan.",
           "executable": true,
           "grants": [
@@ -5515,6 +5591,82 @@
                 }
               ],
               "permission": "workstream:repository",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_credential_file",
+              "toolKey": "credential.file",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_credential_file",
+          "key": "credential.file",
+          "name": "Write a credential into a file",
+          "parameters": [
+            {
+              "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+              "name": "name",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+              "name": "path",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "Why the work needs it, shown to the user with the request.",
+              "name": "reason",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "credential:write-file",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+              "name": "Write a credential into a file",
+              "parameters": [
+                {
+                  "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+                  "name": "name",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+                  "name": "path",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the work needs it, shown to the user with the request.",
+                  "name": "reason",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "credential:write-file",
               "secretRef": null,
               "version": 1.0
             }
@@ -9623,6 +9775,82 @@
                 }
               ],
               "permission": "workstream:repository",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_credential_file",
+              "toolKey": "credential.file",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_credential_file",
+          "key": "credential.file",
+          "name": "Write a credential into a file",
+          "parameters": [
+            {
+              "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+              "name": "name",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+              "name": "path",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "Why the work needs it, shown to the user with the request.",
+              "name": "reason",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "credential:write-file",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+              "name": "Write a credential into a file",
+              "parameters": [
+                {
+                  "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+                  "name": "name",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+                  "name": "path",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the work needs it, shown to the user with the request.",
+                  "name": "reason",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "credential:write-file",
               "secretRef": null,
               "version": 1.0
             }

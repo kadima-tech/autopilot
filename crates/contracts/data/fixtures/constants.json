@@ -682,7 +682,8 @@
     "investigate",
     "workstream.status",
     "desktop",
-    "release.report"
+    "release.report",
+    "credential.file"
   ],
   "CREDENTIAL_AAD": "autopilot.harness-credential.v1",
   "CREDENTIAL_AEAD_ALGORITHM": "xchacha20poly1305-ietf",
