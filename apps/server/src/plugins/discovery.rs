@@ -442,7 +442,9 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
         let node_id = node_id.clone();
         let task_id = task_id.clone();
         async move {
-            let delivery = emit(reach, project_id, "work.state_changed", node_id, &task_id, json!({ "verdict": "needs_human", "headline": headline })).await?;
+            // Refused before a turn ran: no step workstream exists to record it on.
+            let run = Run { project_id, task_id: &task_id, payload, step: None };
+            let delivery = emit(reach, &run, "work.state_changed", node_id, json!({ "verdict": "needs_human", "headline": headline })).await?;
             Ok::<Value, anyhow::Error>(judgement("needs_human", &headline, None, &delivery))
         }
     };

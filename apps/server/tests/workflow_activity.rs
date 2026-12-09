@@ -1,7 +1,8 @@
 //! What a workflow node's run leaves where the Engineering view reads it:
 //! a review turn's agent events are kept on its step workstream and read back
 //! in its chat as an engineering run's are, and a step that never started
-//! says so.
+//! says so. What a review or discovery run sends is recorded on the timeline
+//! of the workstream it concerns.
 
 mod support;
 
@@ -13,6 +14,7 @@ use support::worker::{admit, wait_for, with, Worker};
 use support::{start, Database};
 
 const REVIEW: &str = "autopilot.review/agent";
+const DISCOVERY: &str = "autopilot.discovery/agent";
 
 async fn seed(db: &PgPool) {
     for statement in [
@@ -23,11 +25,18 @@ async fn seed(db: &PgPool) {
     }
 }
 
-/// The review plugin's node container, as the server registers it from the
-/// manifest, so this process opens a step workstream for its turns too.
+/// The review and discovery plugins' node containers, as the server registers
+/// them from their manifests, so this process opens a step workstream for their turns too.
 fn register_review() {
-    let manifest: Value = serde_json::from_str(include_str!("../../../plugins/review/plugin.json")).unwrap();
-    let nodes = manifest["contributes"].as_array().unwrap().iter().filter(|c| c["kind"] == "node").map(|c| ("autopilot.review".to_string(), c.clone())).collect();
+    let manifests = [("autopilot.review", include_str!("../../../plugins/review/plugin.json")), ("autopilot.discovery", include_str!("../../../plugins/discovery/plugin.json"))];
+    let nodes = manifests
+        .into_iter()
+        .flat_map(|(plugin, manifest)| {
+            let manifest: Value = serde_json::from_str(manifest).unwrap();
+            let nodes: Vec<(String, Value)> = manifest["contributes"].as_array().unwrap().iter().filter(|c| c["kind"] == "node").map(|c| (plugin.to_string(), c.clone())).collect();
+            nodes
+        })
+        .collect();
     autopilot_contracts::workflow_events::set_node_containers(nodes);
 }
 
@@ -110,6 +119,77 @@ async fn a_review_turn_shows_its_agent_turns_on_its_step_workstream() {
     wait_for(&db, &format!("select exists (select 1 from node_turns where id = '{turn}' and status = 'completed')")).await;
     let (_, chat) = server.call("GET", &format!("/api/chat/workstream/{step}"), None).await;
     assert!(!texts(&chat).iter().any(|text| text == STEP_NEVER_RAN), "a step with turns needs no note: {chat}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+/// The events of `event` kind `workflow.delivered` records on `workstream`.
+async fn delivered_on(db: &PgPool, workstream: &str) -> Vec<String> {
+    sqlx::query_scalar("select payload->>'event' from events where workstream_id = $1 and type = 'workflow.delivered' order by seq").bind(workstream).fetch_all(db).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_decision_and_a_discovery_outcome_are_recorded_where_they_belong() {
+    let Some(database) = Database::open().await else { return };
+    let data_dir = database.data_dir();
+    let server = start(&data_dir, &database.url).await;
+    let db = database.pool().await;
+    seed(&db).await;
+    register_review();
+    sqlx::query("insert into project_tasks (id, project_id, title, objective, kind, status, sort_order) values ('ptask_wa', 'proj_wa', 'Search', 'Find things.', 'feature', 'backlog', 0)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    // A review of ws_work waiting on its agent, as review_workflow_event leaves it.
+    let (turn, _) = queue_review(&db).await;
+    let record = json!({
+        "id": "pkg_wa:1", "projectId": "proj_wa", "packageId": "pkg_wa", "at": "2026-12-09T00:00:00.000Z", "signal": "package_ready",
+        "risk": "low", "reasons": [], "state": "agent_review", "action": "route_agent", "summary": "Queued.", "merge": false,
+        "boardStatus": "in_review", "verified": false,
+    });
+    for (collection, key, value) in [
+        ("log", "proj_wa:pkg_wa".to_string(), json!([record])),
+        ("pending", format!("proj_wa:{turn}"), json!({ "packageId": "pkg_wa", "payload": { "workstreamId": "ws_work", "id": "pkg_wa" }, "sourceNodeId": null })),
+    ] {
+        sqlx::query("insert into plugin_storage (plugin_id, collection, key, value, updated_at) values ('autopilot.review', $1, $2, $3, now())")
+            .bind(collection)
+            .bind(key)
+            .bind(value)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let lease = worker.until(Some("lease")).await;
+    assert_eq!(lease["runId"], json!(turn));
+    let fenced = json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": REVIEW });
+    worker.send(with(&fenced, json!({ "type": "complete", "status": "failed", "error": "The harness stopped." }))).await;
+    // The decision record names no workstream; it is recorded on the reviewed one.
+    wait_for(&db, "select exists (select 1 from events where workstream_id = 'ws_work' and type = 'workflow.delivered')").await;
+    assert_eq!(delivered_on(&db, "ws_work").await, vec!["work.state_changed".to_string()]);
+
+    // A discovery outcome that opens no workstream is recorded on the discovery step.
+    let queued = autopilot_server::domain::node_turns::enqueue_node_turn(
+        &db,
+        &json!({ "agent": DISCOVERY, "projectId": "proj_wa", "projectTaskId": "ptask_wa", "adapter": "scripted", "title": "Discovery: Search", "objective": "Ticket: ptask_wa\nActor: user\nTrigger: board" }),
+    )
+    .await
+    .expect("queued");
+    let discovery = queued["id"].as_str().unwrap().to_string();
+    let step: String = sqlx::query_scalar("select step_workstream_id from node_turns where id = $1").bind(&discovery).fetch_one(&db).await.unwrap();
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(&db).await.unwrap();
+    let lease = worker.until(Some("lease")).await;
+    assert_eq!(lease["runId"], json!(discovery));
+    let fenced = json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": DISCOVERY });
+    worker.send(with(&fenced, json!({ "type": "complete", "status": "failed", "error": "The harness stopped." }))).await;
+    wait_for(&db, &format!("select exists (select 1 from events where workstream_id = '{step}' and type = 'workflow.delivered')")).await;
+    assert_eq!(delivered_on(&db, &step).await, vec!["work.state_changed".to_string()]);
+    let (_, chat) = server.call("GET", &format!("/api/chat/workstream/{step}"), None).await;
+    assert!(texts(&chat).iter().any(|text| text.starts_with("Workflow: work.state_changed")), "{chat}");
 
     drop(server);
     db.close().await;

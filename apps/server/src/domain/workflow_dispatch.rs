@@ -518,4 +518,12 @@ mod tests {
         let ready = json!([{ "verdict": "ready", "headline": "Go", "repoId": "repo_1", "delivery": { "deliveries": engineering } }]);
         assert_eq!(discovery_gate(&offered(discovery, ready)), Gate::Start { repo_id: Some("repo_1".into()) });
     }
+
+    #[test]
+    fn a_red_branch_ticket_is_placed_on_the_workstream_its_engineer_opened() {
+        // A red default branch's `ticket.ready` names no ticket; the engineering handler answers the work it opened.
+        let results = [Value::Null, json!({ "taskId": "ptask_1", "workstreamId": null, "state": "refused" }), json!({ "taskId": "ptask_2", "workstreamId": "ws_2", "state": "started" })];
+        assert_eq!(opened_by(&results), Some("ws_2"));
+        assert_eq!(opened_by(&results[..2]), None);
+    }
 }
