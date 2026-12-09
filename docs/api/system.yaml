@@ -159,8 +159,15 @@ paths:
         (`profileId`). It needs no credential, so a client calls it first to
         decide whether to ask for the token. With no operator token configured,
         every request is authenticated. The operator token and its session act
-        as the default profile, `profile_default`.
+        as the default profile, `profile_default`, or as the active profile the
+        `x-autopilot-profile` header names.
       security: []
+      parameters:
+        - name: x-autopilot-profile
+          in: header
+          description: The profile to act as. It must name an active profile; without it the request acts as `profile_default`.
+          schema: { type: string }
+          example: profile_default
       responses:
         "200":
           description: The session state.
@@ -176,6 +183,12 @@ paths:
                     description: The profile this request's credentials act as; null when they are not accepted.
                 required: [required, authenticated, profileId]
               example: { required: true, authenticated: false, profileId: null }
+        "403":
+          description: The header names a profile that does not exist or is disabled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This profile does not exist or is disabled. }
 
   /api/bug-reports:
     post:

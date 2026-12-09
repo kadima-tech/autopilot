@@ -167,17 +167,19 @@ type WorkstreamRow = (String, String, Option<String>, Option<String>, bool);
 async fn load_voice_items(db: &PgPool, projects: &[(String, String)]) -> Result<Vec<VoiceItem>> {
     let name = |id: &str| projects.iter().find(|(project, _)| project == id).map(|(_, name)| name.clone());
     let tasks: Vec<TaskRow> = sqlx::query_as(
-        "select id,project_id,title,external_identifier,status from project_tasks where ignored_at is null order by created_at desc limit $1",
+        "select id,project_id,title,external_identifier,status from project_tasks where ignored_at is null and owner_profile_id=$2 order by created_at desc limit $1",
     )
     .bind(ITEM_LIMIT)
+    .bind(crate::domain::supervisor::SUPERVISOR_PROFILE)
     .fetch_all(db)
     .await?;
     let workstreams: Vec<WorkstreamRow> = sqlx::query_as(
         "select w.id,w.project_id,w.title,w.status,
             exists(select 1 from runs r where r.workstream_id=w.id and r.status in ('queued','leased','running','recovering','pending_approval')) as running
-           from workstreams w where not w.archived order by w.updated_at desc limit $1",
+           from workstreams w where not w.archived and w.owner_profile_id=$2 order by w.updated_at desc limit $1",
     )
     .bind(ITEM_LIMIT)
+    .bind(crate::domain::supervisor::SUPERVISOR_PROFILE)
     .fetch_all(db)
     .await?;
     let mut items: Vec<VoiceItem> = projects

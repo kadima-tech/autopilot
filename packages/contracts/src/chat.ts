@@ -717,6 +717,45 @@ export const WORKSTREAM_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   "test.result",
 ]);
 
+/**
+ * What an agent's turn reports that a workstream transcript shows: its
+ * activity, messages and images. A workflow node's turn keeps exactly these
+ * on its step workstream, so they render as an engineering run's do.
+ */
+export const AGENT_TURN_TYPES: ReadonlySet<string> = new Set([
+  ...WORKSTREAM_ACTIVITY_TYPES,
+  "agent.message",
+  "agent.image",
+  "agent.image.missing",
+]);
+
+/** A finished workflow step whose agent reported nothing: no agent started on it. */
+export const STEP_NEVER_RAN = "This step never ran: no agent started on it.";
+/** A finished workflow step whose agent ran and reported nothing. */
+export const STEP_RAN_QUIETLY = "The agent ran but reported no turns.";
+/** A finished workflow step from before node turns were kept on its workstream. */
+export const STEP_TURNS_NOT_RECORDED = "No agent turns were recorded: this step ran before node runs kept them.";
+
+/**
+ * What a finished workflow step's transcript says when it shows no agent
+ * turns, and the `step.status` row it follows: that the step never ran, ran
+ * without a word, or ran before its turns were kept. Null while it is still
+ * queued or running, when it shows turns, or on a workstream that is not a step.
+ */
+export function stepTurnsNote(rows: ChatEventRow[]): { row: ChatEventRow; note: string } | null {
+  const statuses = rows.filter((row) => row.type === "step.status");
+  const last = statuses.at(-1);
+  if (!last) return null;
+  const status = (row: ChatEventRow) => str(row.payload.status);
+  if (status(last) === "queued" || status(last) === "running" || rows.some((row) => AGENT_TURN_TYPES.has(row.type))) return null;
+  const note = !statuses.some((row) => status(row) === "running")
+    ? STEP_NEVER_RAN
+    : statuses.some((row) => row.payload.recordsTurns === true)
+      ? STEP_RAN_QUIETLY
+      : STEP_TURNS_NOT_RECORDED;
+  return { row: last, note };
+}
+
 /** The entry for one activity event, on every surface that shows the full stream. */
 function activityEntries(row: ChatEventRow): ChatEntry[] {
   const p = row.payload;
@@ -739,6 +778,8 @@ function activityEntries(row: ChatEventRow): ChatEntry[] {
 interface WorkstreamState {
   firstTaskSeq: number | null;
   answeredTurns: Set<string>;
+  /** A finished step's note on its missing turns (`stepTurnsNote`). */
+  stepNote: ChatEntry | null;
 }
 
 /**
@@ -775,7 +816,8 @@ function workstreamLine(row: ChatEventRow): string {
       const reasons = Array.isArray(p.reasons)
         ? p.reasons.map((reason) => str(reason)).filter(Boolean).join(" · ")
         : "";
-      const reason = str(p.modelReason) || reasons;
+      // Which harness ran and why the chosen one was skipped comes first: never a silent switch.
+      const reason = [str(p.harnessFallback), str(p.modelReason) || reasons].filter(Boolean).join(" · ");
       const fallback = p.fallback === true ? " · fallback" : "";
       return `Routed to ${str(p.adapter)} / ${str(p.model)}${reason ? ` — ${reason}` : ""}${fallback}`;
     }
@@ -796,6 +838,7 @@ function workstreamLine(row: ChatEventRow): string {
     case "discovery.decided":
     case "review.automated":
     case "step.status":
+    case "workflow.delivered":
       return str(p.message) || row.type;
     case "workstream.integrated":
       return `Merged into ${str(p.branch)}`;
@@ -902,8 +945,13 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
 
 export const workstreamProjection: ChatProjectionStrategy<WorkstreamState> = {
   activityTypes: WORKSTREAM_ACTIVITY_TYPES,
-  prepare: (rows) => ({ firstTaskSeq: firstTaskPromptSeq(rows), answeredTurns: turnsWithAgentAnswer(rows) }),
+  prepare: (rows) => {
+    const step = stepTurnsNote(rows);
+    const stepNote = step ? { ...base(step.row, "system", "text", `step-note-${step.row.seq}`), text: step.note } : null;
+    return { firstTaskSeq: firstTaskPromptSeq(rows), answeredTurns: turnsWithAgentAnswer(rows), stepNote };
+  },
   entries: workstreamEntries,
+  trailing: ({ stepNote }) => (stepNote ? [stepNote] : []),
 };
 
 /** Workstream events keep their run id as the turn id. */

@@ -11,7 +11,7 @@ use super::{Loaded, PlanningScreen};
 use autopilot_kit::cards::{card, hint, row, title};
 use autopilot_kit::screen::{self, section_head, tab_body};
 use autopilot_shared::mcp_oauth_relay::{client_id_hint, SIGN_IN_NOTE};
-use autopilot_shared::planning::PlanningTab;
+use autopilot_shared::planning::{list_should_reload, PlanningTab};
 use autopilot_shared::project_mcps::{
     access_line, access_payload, toggled, McpForm, ProjectMcp, ProjectMcps,
 };
@@ -27,6 +27,8 @@ const DRAWER_WIDTH: f32 = 340.;
 /// What the MCPs tab holds besides the loaded list.
 pub(super) struct McpTab {
     pub(super) list: Loaded<ProjectMcps>,
+    /// One read in flight; a reload asked for meanwhile (a save's hint) runs after it.
+    read: screen::Coalesced,
     query: Entity<TextInput>,
     /// 0 is "All", 1 is "Needs attention".
     filter: usize,
@@ -57,6 +59,7 @@ impl McpTab {
         cx.observe(&query, |_, _, cx| cx.notify()).detach();
         Self {
             list: Loaded::default(),
+            read: screen::Coalesced::default(),
             query,
             filter: 0,
             open: None,
@@ -121,27 +124,46 @@ impl PlanningScreen {
         self.mcps.open.as_deref()
     }
 
+    /// Whether to read the list again: always on opening the tab, and on a
+    /// change hint while the tab shows or a list for this project is held.
+    pub(super) fn mcps_should_reload(&self, hint: bool) -> bool {
+        list_should_reload(
+            self.tab == PlanningTab::Mcps,
+            self.project.is_some(),
+            self.project.as_deref() == Some(self.mcps.list.key.as_str())
+                && self.mcps.list.value.is_some(),
+            hint,
+        )
+    }
+
     pub(super) fn load_mcps(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if self.mcps.list.loading {
-            return;
-        }
         if self.mcps.list.key != project {
             self.mcps.list = Loaded {
                 key: project.clone(),
                 ..Default::default()
             };
         }
+        // A read already in flight may predate the write; queue one after it.
+        if !self.mcps.read.start() {
+            return;
+        }
         self.mcps.list.loading = true;
+        let request = project.clone();
         screen::fetch(
             &self.client,
             cx,
-            move |client| client.project_mcps(&project),
-            |this, result, _| {
+            move |client| client.project_mcps(&request),
+            move |this, result, cx| {
                 this.mcps.list.loading = false;
+                let again = this.mcps.read.finish();
+                // An answer for a project no longer selected is dropped; the
+                // queued read is for the one that is.
+                let current = this.mcps.list.key == project;
                 match result {
+                    _ if !current => {}
                     Ok(view) => {
                         // A drawer for a server that is gone closes.
                         if this
@@ -162,6 +184,9 @@ impl PlanningScreen {
                         this.mcps.list.error = None;
                     }
                     Err(error) => this.mcps.list.error = Some(error.to_string()),
+                }
+                if again {
+                    this.load_mcps(cx);
                 }
             },
         );

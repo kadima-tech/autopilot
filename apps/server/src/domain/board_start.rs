@@ -318,6 +318,8 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_optional(db).await?;
     let autonomy = planning_settings_from(&configuration.unwrap_or(Value::Null)).autonomy;
 
+    // The `ticket.ready` record, when the ticket had no workstream to put it on yet.
+    let mut unplaced_delivery: Option<Value> = None;
     if kind == "feature" && !overrides.from_workflow {
         let mut conn = db.acquire().await?;
         let source_node_id = workflow_entry_node_id(&mut conn, &project_id).await?;
@@ -330,7 +332,9 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
             payload["objective"] = json!(objective);
         }
         let event = WorkflowEvent { project_id: project_id.clone(), kind: "ticket.ready".into(), source_node_id, payload };
-        match discovery_gate(&deliver_workflow_event(reach, None, &event).await?) {
+        let delivered = deliver_workflow_event(reach, None, &event).await?;
+        unplaced_delivery = delivered.unplaced.clone();
+        match discovery_gate(&delivered) {
             Gate::Stop(error) => return attempt.refuse(reach, error).await,
             Gate::Pending(message) => return Ok(Outcome { held: true, ..attempt.refuse(reach, message).await? }),
             Gate::Start { repo_id } => {
@@ -479,6 +483,12 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
     };
     let workstream_id = created.get("workstreamId").and_then(Value::as_str).map(str::to_string);
     let requires_approval = created.get("requiresApproval").and_then(Value::as_bool).unwrap_or(create.requires_approval == Some(true));
+    if let (Some(workstream_id), Some(record)) = (&workstream_id, &unplaced_delivery) {
+        let mut conn = db.acquire().await?;
+        if let Err(err) = crate::domain::workflow_dispatch::record_delivery(&mut conn, workstream_id, record).await {
+            eprintln!("[server] could not record the ticket.ready delivery on {workstream_id}: {err:#}");
+        }
+    }
     let approval_id: Option<String> = match (&workstream_id, requires_approval) {
         (Some(workstream_id), true) => {
             sqlx::query_scalar(

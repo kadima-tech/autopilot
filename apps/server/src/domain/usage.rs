@@ -22,6 +22,8 @@ pub struct UsageQuery {
     pub since: Option<DateTime<Utc>>,
     /// Runs recorded at or before this instant.
     pub until: DateTime<Utc>,
+    /// Only this profile's runs: a report never counts another's.
+    pub owner: String,
 }
 
 struct Run {
@@ -197,11 +199,13 @@ pub async fn report(db: &PgPool, query: &UsageQuery) -> sqlx::Result<UsageReport
           where ($1::text is null or w.project_id = $1)
             and ($2::timestamptz is null or coalesce(r.finished_at, r.started_at, r.created_at) >= $2)
             and coalesce(r.finished_at, r.started_at, r.created_at) <= $3
+            and r.owner_profile_id = $4
           order by coalesce(r.finished_at, r.started_at, r.created_at) desc",
     )
     .bind(&query.project_id)
     .bind(query.since)
     .bind(query.until)
+    .bind(&query.owner)
     .fetch_all(db)
     .await?;
     let read: Vec<Run> = rows.iter().map(read).collect::<sqlx::Result<_>>()?;

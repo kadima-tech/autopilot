@@ -572,6 +572,9 @@ const lineRange = z.object({ start: z.number(), end: z.number() });
 /** 1-based, inclusive line numbers. */
 export type LineRange = z.infer<typeof lineRange>;
 
+/** A workflow node an event left or reached, as the project's workflow named it then. */
+const WorkflowNodeRef = z.object({ id: z.string(), title: z.string(), capability: z.string().optional() });
+
 export const EventPayloads = {
   "workstream.created": z.object({
     projectId: Id,
@@ -670,6 +673,22 @@ export const EventPayloads = {
   "step.status": z.object({
     turnId: Id,
     status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    message: z.string().default(""),
+    /**
+     * The turn's agent events are kept on this workstream. Absent on a step
+     * recorded before they were, so its empty activity is told apart.
+     */
+    recordsTurns: z.boolean().optional(),
+  }),
+  /**
+   * A workflow event was sent along the project's links: from which node and
+   * which nodes it reached (none when no link carries it); the message says
+   * so in words.
+   */
+  "workflow.delivered": z.object({
+    event: z.string(),
+    from: WorkflowNodeRef.optional(),
+    reached: z.array(WorkflowNodeRef).default([]),
     message: z.string().default(""),
   }),
   "routing.decided": z.object({
@@ -1078,6 +1097,7 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "discovery.decided": { message: 8_000 },
   "review.automated": { message: 8_000 },
   "step.status": { message: 16_000 },
+  "workflow.delivered": { message: 4_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },
@@ -3389,6 +3409,12 @@ export interface ProjectHarnessPolicy {
    * `autoRouteModels: false`; its saved `harnessModels` choices are kept.
    */
   autoRouteModels: boolean;
+  /**
+   * When the chosen harness (a ticket's, the worker default, the PM's pin or
+   * one named on an action) is not assigned or not online, run on another
+   * allowed harness and record why. On unless `harnessFallback: false`.
+   */
+  harnessFallback: boolean;
 }
 
 /** Where a Jev key comes from: the project's own, the one saved for the whole install, or `JEV_API_KEY`. */
@@ -3476,6 +3502,7 @@ export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPoli
     // Routing is on unless the project explicitly turned it off. An absent
     // key is not the same as "use the harness default", so the default is true.
     autoRouteModels: config.autoRouteModels !== false && config.autoRoute !== false,
+    harnessFallback: config.harnessFallback !== false,
   };
 }
 
@@ -4339,8 +4366,14 @@ export type WorkerHello = {
    * Run ids this process is actually executing. A worker that finished a run
    * while the control plane was down reports none, so its stale lease is
    * resumed at once instead of waiting for the TTL.
+   * Kept for a control plane that does not read `activeLeases`.
    */
   activeRuns?: string[];
+  /**
+   * Lease ids this process is actually executing. Exact where `activeRuns` is
+   * not: an old turn of a run can run beside a newer lease of the same run.
+   */
+  activeLeases?: string[];
   capabilities: {
     adapters: string[];
     models: string[];
@@ -4882,7 +4915,14 @@ export type ControlToWorker =
       planType?: string | null;
       error?: string;
     }
-  | { type: "error"; message: string };
+  | {
+      type: "error";
+      message: string;
+      /** A stale-lease refusal names the lease it refused, so the worker abandons only that turn. */
+      runId?: string;
+      leaseId?: string;
+      epoch?: number;
+    };
 
 /** The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`). */
 export interface AppVersion {

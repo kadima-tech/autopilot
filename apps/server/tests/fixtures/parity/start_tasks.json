@@ -55,10 +55,21 @@
       },
       "type": "task.create"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "\"opencode\" has no account set up. Add one in Settings → Accounts, then try again.",
-      "ok": false
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/no-account-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
     }
   },
   {
@@ -71,10 +82,21 @@
       },
       "type": "task.create"
     },
-    "status": 400,
+    "status": 200,
     "response": {
-      "error": "\"grok\" is not installed on any online runtime (available: claude, codex)",
-      "ok": false
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/missing-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
     }
   },
   {
@@ -970,6 +992,25 @@
         "type": "run.queued"
       },
       {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
         "actor_id": "local-user",
         "payload": {
           "message": "Ticket claimed and an agent was started for this card.",
@@ -1161,6 +1202,25 @@
         "type": "run.queued"
       },
       {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
+      },
+      {
         "actor_id": "local-user",
         "payload": {
           "message": "Ticket claimed and an agent was started for this card.",
@@ -1346,6 +1406,25 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
       },
       {
         "actor_id": "local-user",
@@ -1534,6 +1613,25 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
       },
       {
         "actor_id": "local-user",
@@ -3037,6 +3135,25 @@
           "taskId": "<generated>"
         },
         "type": "run.queued"
+      },
+      {
+        "actor_id": "workflow",
+        "payload": {
+          "event": "ticket.ready",
+          "from": {
+            "id": "planning",
+            "title": "Planning"
+          },
+          "message": "Workflow: ticket.ready from Planning reached Engineering",
+          "reached": [
+            {
+              "capability": "engineering",
+              "id": "engineering",
+              "title": "Engineering"
+            }
+          ]
+        },
+        "type": "workflow.delivered"
       },
       {
         "actor_id": "local-user",

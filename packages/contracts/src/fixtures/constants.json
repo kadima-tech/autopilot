@@ -30,6 +30,17 @@
   "AEAD_NONCE_BYTES": 24,
   "AGENT_REPLY_EVENT": "agent.reply",
   "AGENT_THREAD_EVENT": "agent.thread",
+  "AGENT_TURN_TYPES": [
+    "run.progress",
+    "agent.thinking",
+    "tool.call",
+    "file.changed",
+    "git.commit",
+    "test.result",
+    "agent.message",
+    "agent.image",
+    "agent.image.missing"
+  ],
   "APPLICATIONS_MAX": 20,
   "APPLICATION_NAME_MAX": 60,
   "APPROVED_PERMISSIONS": [
@@ -1237,6 +1248,9 @@
     "step.status": {
       "message": 16000
     },
+    "workflow.delivered": {
+      "message": 4000
+    },
     "workstream.created": {
       "goal": 1000000
     },
@@ -1980,7 +1994,8 @@
     "harnessModels",
     "autoRouteModels",
     "billingMode",
-    "autoApproveTools"
+    "autoApproveTools",
+    "harnessFallback"
   ],
   "HEAD_OF_PRODUCT_TOOLS": [
     "status",
@@ -2961,6 +2976,7 @@
   ],
   "PM_REPORT_EVENT": "pm.report",
   "PM_REPORT_RULES": "Status reports: the platform posts a pm.report into this thread when a worker completes, fails, is blocked or needs a decision. Each report says what happened, what it means and whether the user must act. Do not repeat a report that is already in the conversation; refer to it. A report is about one workstream; when its ticket was continued in another workstream (on another harness or model), report on the ticket's chain (tasks[].history and its outcome), not that workstream's run alone. Escalation boundary: on your own you may only keep this thread up to date; file the outcome as a follow-up note; update the project plan; propose a follow-up ticket for approval. Everything else (merging, deploying, approving designs or requests, retrying runs, starting work, changing project state) is escalated to the user: name it as their action and wait, never do it silently or claim it happened. Action proposals keep following the project's autonomy setting; a report never starts, retries, approves or merges anything.",
+  "PROFILE_HEADER": "x-autopilot-profile",
   "PROJECT_MCP_ACCESS_MAX": 20,
   "PROJECT_MCP_ARGS_MAX": 40,
   "PROJECT_MCP_AUTHS": [
@@ -3353,6 +3369,9 @@
     "pg_ls_dir",
     "pg_sleep"
   ],
+  "STEP_NEVER_RAN": "This step never ran: no agent started on it.",
+  "STEP_RAN_QUIETLY": "The agent ran but reported no turns.",
+  "STEP_TURNS_NOT_RECORDED": "No agent turns were recorded: this step ran before node runs kept them.",
   "STREAM_API_NOTIFY_CHANNEL": "autopilot_stream_api",
   "STREAM_HINT_KINDS": [
     "planning",

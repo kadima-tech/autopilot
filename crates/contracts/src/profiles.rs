@@ -10,3 +10,8 @@ pub const DEFAULT_PROFILE_ID: &str = "profile_default";
 
 /// The default profile's name until an operator renames it.
 pub const DEFAULT_PROFILE_NAME: &str = "Default";
+
+/// The request header a client names the profile it acts as with
+/// (`PROFILE_HEADER`). Without it an operator request acts as the default
+/// profile; an unknown or disabled profile is refused.
+pub const PROFILE_HEADER: &str = "x-autopilot-profile";

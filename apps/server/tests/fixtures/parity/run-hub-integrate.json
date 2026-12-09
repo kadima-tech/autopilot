@@ -431,6 +431,27 @@
           },
           "type": "workstream.archived",
           "workstream_id": "ws_local"
+        },
+        {
+          "actor_id": "workflow",
+          "has_sha": false,
+          "payload": {
+            "event": "pr.merged",
+            "from": {
+              "id": "engineering",
+              "title": "Engineering"
+            },
+            "message": "Workflow: pr.merged from Engineering went to the Project Lead, Planning; no link carries it",
+            "reached": [
+              {
+                "capability": "planning",
+                "id": "planning",
+                "title": "Planning"
+              }
+            ]
+          },
+          "type": "workflow.delivered",
+          "workstream_id": "ws_local"
         }
       ],
       "forge": [
@@ -534,6 +555,27 @@
             "reason": "finished: done"
           },
           "type": "workstream.archived",
+          "workstream_id": "ws_local"
+        },
+        {
+          "actor_id": "workflow",
+          "has_sha": false,
+          "payload": {
+            "event": "pr.merged",
+            "from": {
+              "id": "engineering",
+              "title": "Engineering"
+            },
+            "message": "Workflow: pr.merged from Engineering went to the Project Lead, Planning; no link carries it",
+            "reached": [
+              {
+                "capability": "planning",
+                "id": "planning",
+                "title": "Planning"
+              }
+            ]
+          },
+          "type": "workflow.delivered",
           "workstream_id": "ws_local"
         }
       ],
