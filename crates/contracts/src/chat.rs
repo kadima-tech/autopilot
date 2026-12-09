@@ -1004,6 +1004,8 @@ fn workstream_line(row: &ChatEventRow) -> String {
             };
             let model_reason = s(get("modelReason"));
             let reason = if model_reason.is_empty() { reasons } else { model_reason };
+            // Which harness ran and why the chosen one was skipped comes first: never a silent switch.
+            let reason = [s(get("harnessFallback")), reason].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ");
             format!(
                 "Routed to {} / {}{}{}",
                 s(get("adapter")),
@@ -1785,6 +1787,17 @@ mod tests {
             created_at: at.into(),
             turn_id: turn.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn a_harness_fallback_is_stated_in_the_routing_line() {
+        let routed = json!({ "adapter": "claude", "model": "claude/opus", "modelReason": "requested model", "harnessFallback": "Fell back to \"claude\": \"dsh\" is not assigned to this project.", "fallback": true });
+        let rows = vec![row(1, "routing.decided", routed, "2026-11-18T10:00:00Z", None)];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        assert_eq!(
+            entries[0].text.as_deref(),
+            Some("Routed to claude / claude/opus — Fell back to \"claude\": \"dsh\" is not assigned to this project. · requested model · fallback")
+        );
     }
 
     #[test]

@@ -573,7 +573,10 @@ pub fn history_entry(
                 _ => "PM status changed",
             }
             .to_owned(),
-            text_at(payload, "error"),
+            // Why the failure, else why the configured harness was skipped: never a silent switch.
+            Some(text_at(payload, "error"))
+                .filter(|error| !error.is_empty())
+                .unwrap_or_else(|| text_at(payload, "harnessFallback")),
         ),
         "agent.progress" => {
             let message = text_at(payload, "message").trim().to_owned();
@@ -2120,6 +2123,16 @@ mod tests {
                 json!({ "status": "failed", "error": "boom" })
             ),
             Some(("Could not finish responding".into(), "boom".into()))
+        );
+        assert_eq!(
+            line(
+                "turn.status",
+                json!({ "status": "queued", "harnessFallback": "Fell back to \"claude\": dsh is not online." })
+            ),
+            Some((
+                "Waiting for a PM runtime".into(),
+                "Fell back to \"claude\": dsh is not online.".into()
+            ))
         );
         assert_eq!(line("agent.progress", json!({ "message": "Bash" })), None);
         assert_eq!(

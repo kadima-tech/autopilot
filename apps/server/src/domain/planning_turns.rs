@@ -1132,6 +1132,10 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
         Some("agent_reply") => parts.push(AGENT_REPLY_NOTE.into()),
         _ => {}
     }
+    // The PM sees why its configured harness was skipped, as the user does in the history.
+    if let Some(note) = data.get("harnessFallback").and_then(Value::as_str) {
+        parts.push(format!("Harness: {note}"));
+    }
     let objective = parts.join("\n\n");
     let floor = match &session {
         SessionPlan::Resume { through_seq, .. } => *through_seq,

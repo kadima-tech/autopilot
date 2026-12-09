@@ -9197,6 +9197,10 @@
           },
           "autoApproveTools": {
             "type": "boolean"
+          },
+          "harnessFallback": {
+            "type": "boolean",
+            "description": "Run on another allowed harness when the chosen one is unavailable; on unless turned off."
           }
         },
         "x-generated": "typescript"
@@ -17009,6 +17013,14 @@
                 ]
               },
               "autoApproveTools": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "project",
+                  "global"
+                ]
+              },
+              "harnessFallback": {
                 "type": "string",
                 "enum": [
                   "default",

@@ -603,6 +603,9 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
         "reasons": record["reasons"],
         "overridden": record["overridden"],
     });
+    if let Some(note) = &routing.harness_fallback {
+        routed["harnessFallback"] = json!(note);
+    }
     if let Some(route) = &policy_route {
         routed["policyId"] = json!(route.policy_id);
         routed["policyName"] = json!(route.policy_name);
@@ -737,7 +740,8 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
     let adapter = routing.adapter.clone();
     let model = Some(routing.model.clone()).filter(|model| !model.is_empty());
     let preferred_profile = match (&stored, &notice) {
-        (Some(stored), _) => stored.profile_id.clone(),
+        // An account belongs to the harness it was chosen with; a fallback uses the project's for its own.
+        (Some(stored), _) => stored.profile_id.clone().filter(|_| routing.harness_fallback.is_none()),
         (None, Some(_)) => project_harness_account(&policy, &adapter).map(str::to_string),
         (None, None) => previous.as_ref().and_then(|run| run.get("profile_id")).and_then(Value::as_str).map(str::to_string),
     };
@@ -758,6 +762,7 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
         reasons.push("the ticket's saved harness/model choice".into());
     }
     reasons.extend(notice.clone());
+    reasons.extend(routing.harness_fallback.clone());
     if !routing.model_reason.is_empty() {
         reasons.push(routing.model_reason.clone());
     }
@@ -811,6 +816,9 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
             }),
         ),
     ];
+    if let Some(note) = &routing.harness_fallback {
+        events[1].1["harnessFallback"] = json!(note);
+    }
     events.extend(superseded_pause_events(&mut tx, workstream_id).await?);
     if let Some(notice) = &notice {
         events.push(("run.progress", json!({ "runId": run_id, "message": notice })));

@@ -68,6 +68,8 @@ pub fn default_task_worker_view() -> ProjectTaskWorkerChoice {
 pub struct TaskWorkerAvailability {
     pub availability: HarnessAvailability,
     pub accounts: HarnessAccounts,
+    /// The saved harness fallback order, else the harnesses' own: the order automatic choices and fallbacks follow.
+    pub fallback_order: Vec<String>,
 }
 
 /// The one fleet/account snapshot a page of tickets is checked against.
@@ -79,7 +81,8 @@ pub async fn task_worker_availability(db: &PgPool) -> anyhow::Result<TaskWorkerA
         .map(|row| Ok((row.try_get::<Option<String>, _>("name")?.unwrap_or_default(), row.try_get::<Option<Value>, _>("capabilities")?.unwrap_or(Value::Null))))
         .collect::<sqlx::Result<Vec<_>>>()?;
     let accounts = accounts::configured(db).await?;
-    Ok(TaskWorkerAvailability { availability: harness_availability(&runtimes, &accounts), accounts })
+    let fallback_order = crate::domain::app_settings::load_app_settings(db).await?.harness_fallback_order.unwrap_or_else(autopilot_contracts::harnesses::harness_fallback_order);
+    Ok(TaskWorkerAvailability { availability: harness_availability(&runtimes, &accounts), accounts, fallback_order })
 }
 
 /// What an explicit worker choice runs on: the adapter and model, and with the
@@ -101,7 +104,7 @@ pub fn check_worker_choice(
     fleet: &TaskWorkerAvailability,
 ) -> Result<CheckedWorker, String> {
     let resolved =
-        resolve_workstream_harness(policy, Some(adapter), model, &fleet.availability, &[])?;
+        resolve_workstream_harness(policy, Some(adapter), model, &fleet.availability, &fleet.fallback_order)?;
     if resolved.adapter != "scripted" {
         let ran_on = resolved.adapter.as_str();
         let configured = fleet

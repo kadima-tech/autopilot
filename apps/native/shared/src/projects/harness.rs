@@ -309,6 +309,17 @@ pub fn save(
     next.insert("harnessModels".into(), json!(models));
     next.insert("autoRouteModels".into(), json!(draft.auto_route_models));
     next.insert("harnessFallback".into(), json!(draft.harness_fallback));
+    // A worker or PM harness pin the project no longer allows is dropped with its model, as the
+    // default harness is: otherwise every investigation and PM turn keeps asking for it.
+    if let Some(Value::Object(planning)) = next.get_mut("planning") {
+        for (adapter_key, model_key) in [("workerAdapter", "workerModel"), ("adapter", "model")] {
+            let pinned = planning.get(adapter_key).and_then(Value::as_str).map(str::to_owned);
+            if pinned.is_some_and(|pinned| !pinned.is_empty() && pinned != crate::harness::SCRIPTED && !allowed.contains(&pinned)) {
+                planning.remove(adapter_key);
+                planning.remove(model_key);
+            }
+        }
+    }
     next.insert(
         AUTO_APPROVE_TOOLS_KEY.into(),
         json!(draft.auto_approve_tools),
@@ -818,5 +829,13 @@ mod tests {
         assert_eq!(next["harnessFallback"], json!(false));
         assert!(!saved.harness_fallback);
         assert!(!HarnessPolicy::read(&next).harness_fallback);
+    }
+
+    #[test]
+    fn saving_drops_a_planning_pin_the_project_does_not_allow() {
+        let draft = HarnessDraft { allowed: vec!["claude".into()], ..HarnessDraft::default() };
+        let stored = json!({ "planning": { "workerAdapter": "dsh", "workerModel": "x", "adapter": "claude", "model": "opus", "maxWorkers": 2 } });
+        let (next, _) = save(stored.as_object().unwrap(), &draft, &[]);
+        assert_eq!(next["planning"], json!({ "adapter": "claude", "model": "opus", "maxWorkers": 2 }));
     }
 }
