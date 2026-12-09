@@ -19,6 +19,7 @@ use sha1::{Digest, Sha1};
 use sqlx::PgPool;
 
 use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin, NativeStorage, NativeTool, WorkflowCall};
+use super::node_kit::{self, bounded, list_field, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
 use crate::plugin_host::ToolCaller;
@@ -34,11 +35,8 @@ const SCAN_EVENT: &str = "debt.scan_requested";
 
 const ITEMS: &str = "items";
 const CHECKS: &str = "checks";
-const PENDING: &str = "pending";
 const CHECK_LIMIT: usize = 50;
 const DIFF_CHARS: usize = 16_000;
-/// The planning conversations whose user messages are the user's answers.
-const PLANNING_SURFACES: [&str; 2] = ["planning", "breakout"];
 
 const OUTPUT: &str = concat!(
     "Write debt.json and no other file. Its JSON is ",
@@ -112,22 +110,8 @@ pub struct DebtSource {
     pub url: Option<String>,
 }
 
-/// What the Project Lead asked the user, and when the user answered.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DebtProposal {
-    pub kind: String,
-    pub question: String,
-    /// The planning conversation the question was put in.
-    pub conversation_id: String,
-    /// The newest event of that conversation when it was asked; the answer is a later user message.
-    pub asked_after_seq: i64,
-    pub asked_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answered_at: Option<String>,
-}
+/// What the Project Lead asked the user about an item, and when the user answered.
+pub type DebtProposal = UserQuestion;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,13 +152,6 @@ pub struct DebtCheck {
     pub at: String,
 }
 
-/// A trimmed string of 1 to `max` characters, as the agent's schema requires.
-fn bounded(value: &Value, max: usize) -> Option<String> {
-    let text = js::trim(value.as_str()?).to_string();
-    let length = text.encode_utf16().count();
-    (length >= 1 && length <= max).then_some(text)
-}
-
 fn parse_finding(value: &Value) -> Option<DebtFinding> {
     let priority = value.get("priority")?.as_str().filter(|priority| PRIORITIES.contains(priority))?.to_string();
     let origin = match value.get("origin") {
@@ -193,13 +170,7 @@ fn parse_finding(value: &Value) -> Option<DebtFinding> {
 
 /// `DebtOutputSchema`: the agent's `debt.json`, or none when it does not parse.
 pub fn parse_output(value: &Value) -> Option<DebtOutput> {
-    let list = |name: &str, max: usize| -> Option<Vec<Value>> {
-        match value.get(name) {
-            None | Some(Value::Null) => Some(Vec::new()),
-            Some(Value::Array(entries)) if entries.len() <= max => Some(entries.clone()),
-            Some(_) => None,
-        }
-    };
+    let list = |name: &str, max: usize| list_field(value, name, max);
     Some(DebtOutput {
         checked: value.get("checked")?.as_bool()?,
         summary: bounded(value.get("summary")?, 2000)?,
@@ -236,15 +207,11 @@ impl<'a> DebtStore<'a> {
     }
 
     async fn entries<T: for<'de> Deserialize<'de>>(&self, collection: &str, project_id: &str) -> Result<Vec<T>> {
-        let prefix = format!("{project_id}:");
-        Ok(self
-            .0
-            .list(collection)
-            .await?
-            .into_iter()
-            .filter(|(key, _)| key.starts_with(&prefix))
-            .filter_map(|(_, value)| serde_json::from_value(value).ok())
-            .collect())
+        node_kit::project_entries(&self.0, collection, project_id).await
+    }
+
+    fn pending(&self) -> PendingTurns<'a> {
+        PendingTurns(NativeStorage { db: self.0.db, plugin_id: TECH_DEBT_PLUGIN_ID })
     }
 
     /// Every item of a project, most urgent first, then newest; entries that no longer parse are skipped.
@@ -276,57 +243,30 @@ impl<'a> DebtStore<'a> {
 
     /// What a queued turn needs to remember until the worker answers.
     pub async fn remember_turn(&self, project_id: &str, source: &DebtSource) -> Result<()> {
-        self.0.put(PENDING, &format!("{project_id}:{}", source.turn_id), serde_json::to_value(source)?).await
+        self.pending().remember(project_id, &source.turn_id, source).await
     }
 
     pub async fn recall_turn(&self, project_id: &str, turn_id: &str) -> Result<Option<DebtSource>> {
-        Ok(serde_json::from_value(self.0.get(PENDING, &format!("{project_id}:{turn_id}")).await?).ok())
+        self.pending().recall(project_id, turn_id).await
     }
 
     async fn forget_turn(&self, project_id: &str, turn_id: &str) -> Result<()> {
-        self.0.delete(PENDING, &format!("{project_id}:{turn_id}")).await
+        self.pending().forget(project_id, turn_id).await
     }
-}
-
-/// The turn a debt node queues, before the harness is chosen.
-struct DebtTurn {
-    agent: &'static str,
-    project_id: String,
-    workstream_id: Option<String>,
-    task_id: Option<String>,
-    title: String,
-    objective: String,
-    instructions: Vec<String>,
 }
 
 /// Queue one debt turn on the node's own harness, else the project's worker
 /// default, and remember where it came from so its result can be recorded.
 /// A harness that cannot run is an error the caller reports.
-async fn queue_debt_turn(db: &PgPool, turn: DebtTurn, node: Option<&ProjectWorkflowNode>, mut source: DebtSource) -> Result<std::result::Result<String, String>> {
-    let harness = match crate::domain::task_worker::node_turn_harness(db, &turn.project_id, node, "Technical debt").await? {
-        Ok(harness) => harness,
-        Err(error) => return Ok(Err(error)),
-    };
-    let request = json!({
-        "agent": turn.agent,
-        "projectId": turn.project_id,
-        "workstreamId": turn.workstream_id,
-        "projectTaskId": turn.task_id,
-        "title": turn.title,
-        "objective": turn.objective,
-        "instructions": turn.instructions,
-    });
-    let id = match crate::domain::node_turns::enqueue_on_harness(db, request, harness).await {
+async fn queue_debt_turn(db: &PgPool, turn: NodeTurn, node: Option<&ProjectWorkflowNode>, mut source: DebtSource) -> Result<std::result::Result<String, String>> {
+    let project_id = turn.project_id.clone();
+    let id = match node_kit::queue_node_turn(db, turn, node, "Technical debt").await? {
         Ok(id) => id,
         Err(error) => return Ok(Err(error)),
     };
     source.turn_id = id.clone();
-    DebtStore::new(db).remember_turn(&turn.project_id, &source).await?;
+    DebtStore::new(db).remember_turn(&project_id, &source).await?;
     Ok(Ok(id))
-}
-
-fn text(payload: &Value, name: &str) -> Option<String> {
-    payload.get(name).and_then(Value::as_str).map(js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
 /// `pr.merged` reached a project's post-merge debt node: read the code the
@@ -379,7 +319,7 @@ pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: 
     } else {
         format!("Code changes (diff of the merged pull request):\n{diff}")
     });
-    let turn = DebtTurn {
+    let turn = NodeTurn {
         agent: POST_MERGE_AGENT,
         project_id: project_id.to_string(),
         workstream_id: workstream_id.clone(),
@@ -395,17 +335,14 @@ pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: 
 /// Start a codebase scan: one agent that reads the project's repositories on
 /// its own, outside any ticket run. `scope` narrows it to an area.
 pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
-    let repos: Vec<(String, Option<String>, String)> =
-        sqlx::query_as("select name, remote_url, default_branch from repos where project_id = $1 order by sort_order, id").bind(project_id).fetch_all(db).await?;
-    let readable: Vec<_> = repos.into_iter().filter_map(|(name, remote, branch)| remote.filter(|remote| !remote.is_empty()).map(|remote| (name, remote, branch))).collect();
+    let readable = node_kit::project_remotes(db, project_id).await?;
     if readable.is_empty() {
         return Ok(Err("The project has no repository with a remote to scan.".into()));
     }
     let scope = scope.map(js::trim).unwrap_or_default();
-    let mut objective = vec!["Repositories:".to_string()];
-    objective.extend(readable.iter().map(|(name, remote, branch)| format!("- {name}: {remote} (branch {branch})")));
+    let mut objective = node_kit::remotes_objective(&readable);
     objective.push(if scope.is_empty() { "Scope: the whole codebase.".into() } else { format!("Scope: {scope}") });
-    let turn = DebtTurn {
+    let turn = NodeTurn {
         agent: SCANNER_AGENT,
         project_id: project_id.to_string(),
         workstream_id: None,
@@ -492,28 +429,6 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
     Ok(saved)
 }
 
-/// The conversation's newest event, so a later user message is known to be an answer.
-async fn newest_seq(db: &PgPool, conversation_id: &str) -> Result<i64> {
-    let seq: Option<i64> = sqlx::query_scalar("select max(seq)::bigint from events where chat_surface = any($1::text[]) and chat_id = $2")
-        .bind(&PLANNING_SURFACES[..])
-        .bind(conversation_id)
-        .fetch_one(db)
-        .await?;
-    Ok(seq.unwrap_or(0))
-}
-
-async fn answered_since(db: &PgPool, conversation_id: &str, seq: i64) -> Result<bool> {
-    let row: Option<i64> = sqlx::query_scalar(
-        "select seq::bigint from events where chat_surface = any($1::text[]) and chat_id = $2 and type = 'user.message' and seq > $3 limit 1",
-    )
-    .bind(&PLANNING_SURFACES[..])
-    .bind(conversation_id)
-    .bind(seq)
-    .fetch_optional(db)
-    .await?;
-    Ok(row.is_some())
-}
-
 fn describe(item: &DebtItem) -> Value {
     let mut out = json!({
         "id": item.id,
@@ -538,12 +453,6 @@ fn describe(item: &DebtItem) -> Value {
     }
     out
 }
-
-fn refused(error: &str) -> Value {
-    json!({ "ok": false, "error": error })
-}
-
-const NOT_ASKED: &str = "Only the planning conversation can ask the user; a worker run cannot.";
 
 /// Whether the project added either debt node.
 async fn opted_in(db: &PgPool, project_id: &str) -> Result<bool> {
@@ -609,15 +518,8 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
             if kind == "prioritise" && priority.is_none() {
                 return Ok(refused("A prioritise question needs the priority you propose."));
             }
-            let proposal = DebtProposal {
-                question: js::truncate(js::trim(&arg("question").unwrap_or_default()), 1000),
-                conversation_id: conversation_id.to_string(),
-                asked_after_seq: newest_seq(db, conversation_id).await?,
-                asked_at: now.to_string(),
-                priority: priority.filter(|_| kind == "prioritise"),
-                answered_at: None,
-                kind,
-            };
+            let priority = priority.filter(|_| kind == "prioritise");
+            let proposal = node_kit::ask(db, conversation_id, kind, &arg("question").unwrap_or_default(), priority, now).await?;
             store.put_item(&DebtItem { updated_at: now.to_string(), proposal: Some(proposal), ..item }).await?;
             Ok(json!({ "ok": true, "message": "Recorded. Ask the user now and wait for their answer; do not call act until they have replied." }))
         }
@@ -629,14 +531,12 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
             }) else {
                 return Ok(refused("That debt item does not exist."));
             };
-            let Some(proposal) = item.proposal.clone().filter(|proposal| proposal.answered_at.is_none()) else {
-                return Ok(refused("The user has not been asked about this item. Call ask first."));
-            };
-            if proposal.conversation_id != conversation_id || !answered_since(db, conversation_id, proposal.asked_after_seq).await? {
-                return Ok(refused("The user has not answered yet. Put the question to them and wait; nothing was changed."));
+            if let Some(why) = node_kit::unanswered(db, item.proposal.as_ref(), conversation_id).await? {
+                return Ok(refused(why));
             }
+            let Some(proposal) = item.proposal.clone() else { return Ok(refused("The user has not been asked about this. Call ask first.")) };
             let done = DebtProposal { answered_at: Some(now.to_string()), ..proposal.clone() };
-            if arg("answer").map(|answer| js::trim(&answer).to_lowercase()).as_deref() != Some("yes") {
+            if !node_kit::said_yes(arg("answer").as_deref()) {
                 store.put_item(&DebtItem { proposal: Some(done), updated_at: now.to_string(), ..item }).await?;
                 return Ok(json!({ "ok": true, "message": "The user declined. The item is unchanged." }));
             }
