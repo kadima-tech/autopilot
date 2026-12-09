@@ -422,6 +422,13 @@ impl ChatWidgetData {
         )
     }
 
+    /// An approval whose every detail line must be read before deciding
+    /// (`scope.fullDetail`), such as a credential written into a file: the
+    /// card shows its detail in full instead of two clamped lines.
+    pub fn shows_full_detail(&self) -> bool {
+        matches!(self.data.get("scope").and_then(|scope| scope.get("fullDetail")), Some(Value::Bool(true)))
+    }
+
     /// A harness asking before a tool call: the approval that "Always allow"
     /// and "Auto-approve all" apply to.
     pub fn is_tool_approval(&self) -> bool {
@@ -785,6 +792,7 @@ mod tests {
             }
         );
         assert!(write.always_asks());
+        assert!(!write.shows_full_detail(), "a card is clamped unless its scope asks otherwise");
 
         let tool = data(json!({ "action": "tool", "scope": { "rule": "bash:docker ps" } }));
         assert!(tool.offers_auto_approve());

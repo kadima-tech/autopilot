@@ -277,6 +277,9 @@ pub fn audit_action_label(action: &str) -> &'static str {
         "broker.refresh" => "Refreshed subscription token",
         "broker.mint" => "Issued a subscription token",
         "broker.vault.seal" => "Sealed vault key to broker",
+        "credential.file.write" => "Wrote credential into a run's file",
+        "credential.file.decline" => "Declined credential file write",
+        "credential.file.fail" => "Credential file write failed",
         _ => "Settings change",
     }
 }
@@ -315,6 +318,11 @@ pub fn audit_subject(entry: &VaultAuditEntry) -> String {
                 )
             }
         }
+        // A credential file write names the run that asked for it.
+        action if action.starts_with("credential.file.") => match entry.detail.get("runId").and_then(|run| run.as_str()) {
+            Some(run) if !run.is_empty() => format!("{label} · {run}"),
+            _ => label.to_owned(),
+        },
         _ => label.to_owned(),
     }
 }
@@ -500,6 +508,8 @@ mod tests {
     #[test]
     fn audit_rows_name_the_action_and_subject() {
         assert_eq!(audit_action_label("runtime.revoke"), "Revoked runtime");
+        assert_eq!(audit_action_label("credential.file.write"), "Wrote credential into a run's file");
+        assert_eq!(audit_action_label("credential.file.decline"), "Declined credential file write");
         let entry = VaultAuditEntry {
             id: "audit_1".into(),
             action: "vault.rotate".into(),
@@ -515,5 +525,13 @@ mod tests {
         };
         assert!(audit_subject(&entry).contains("2 credentials, 3 devices"));
         assert!(audit_actor(&entry).starts_with("by local-user"));
+        let write = VaultAuditEntry {
+            action: "credential.file.write".into(),
+            subject_kind: crate::harness_credentials::VaultAuditSubjectKind::Credential,
+            subject_label: "CM_IDIN_MERCHANT_TOKEN → secrets/idin.token".into(),
+            detail: serde_json::json!({ "runId": "run_1" }).as_object().unwrap().clone(),
+            ..entry
+        };
+        assert_eq!(audit_subject(&write), "CM_IDIN_MERCHANT_TOKEN → secrets/idin.token · run_1");
     }
 }

@@ -4415,6 +4415,8 @@ export type WorkerHello = {
     investigate?: boolean;
     /** Opens `investigate.exec` grant credentials into the command's environment; older workers must not receive one. */
     investigateLive?: boolean;
+    /** Writes an approved credential into a run's checkout (`credential.file.write`); older workers must not receive one. */
+    credentialFiles?: boolean;
     /** Runs `desktop.exec`: it can start a virtual desktop for a run; older workers must not receive one. */
     desktop?: boolean;
     /** The kinds of virtual desktop it can start; absent with `desktop` means only `macos`, the one kind older workers have. */
@@ -4910,6 +4912,26 @@ export type ControlToWorker =
       /** The operation's arguments: `x`/`y`/`button`/`double` (click), `text` (type), `key`, `command` (exec), `path` (open). */
       args: Record<string, unknown>;
       timeoutMs: number;
+    }
+  | {
+      /**
+       * Write one approved credential into a file of a run's checkout, answered
+       * with `workspace.exec.result`. The value is sealed to this runtime's key;
+       * the worker opens it, writes it at `path` inside the run's worktree
+       * (refusing a path that leaves it or that git tracks), keeps the file out
+       * of commits and pushes, and redacts the value from what the run reports.
+       * The answer names the path and size, never the value. Sent only to a
+       * runtime that advertised `credentialFiles`.
+       */
+      type: "credential.file.write";
+      requestId: string;
+      /** The run whose checkout receives the file; it must be running on this worker. */
+      runId: string;
+      /** The credential's name, for the worker's messages. */
+      credential: string;
+      /** Relative to the run's worktree. */
+      path: string;
+      sealed: SealedBoxEnvelope;
     }
   | {
       /** Delete the kept virtual desktops of workstreams that were merged, archived or discarded. */

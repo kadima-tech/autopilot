@@ -12,6 +12,7 @@ mod catalog;
 mod checkout;
 mod config;
 mod control;
+mod credential_files;
 mod desktop;
 mod detect;
 mod forge_access;

@@ -54,6 +54,7 @@ export const CORE_TOOL_HANDLERS = [
   "workstream.status",
   "desktop",
   "release.report",
+  "credential.file",
 ] as const;
 
 /** Environment variables a tool definition may reference as `env:NAME`. */

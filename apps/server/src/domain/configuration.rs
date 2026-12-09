@@ -242,6 +242,16 @@ pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &s
     Ok(config.map(|config| crate::db::stored_json(&config)).as_ref().and_then(stored_value).map(str::to_string))
 }
 
+/// A named value for a project's work: the project's own value, else the
+/// shared account value, as [`configuration_presence`] reports it.
+pub async fn load_configuration_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
+    if let Some(value) = load_project_value(tx, project_id, key).await? {
+        return Ok(Some(value));
+    }
+    let account: Option<Value> = sqlx::query_scalar("select value from app_settings where key = $1").bind(account_key(key)).fetch_optional(&mut *tx).await?;
+    Ok(account.map(|value| crate::db::stored_json(&value)).as_ref().and_then(stored_value).map(str::to_string))
+}
+
 async fn load_request(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<Option<ConfigurationRequestView>> {
     let row = sqlx::query("select * from configuration_requests where id = $1").bind(request_id).fetch_optional(&mut *tx).await?;
     row.as_ref().map(map_configuration_request).transpose()
