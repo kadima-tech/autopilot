@@ -1664,3 +1664,10 @@ select 'wslink_' || md5(source.id || '>' || w.id), source.project_id, source.id,
  where w.objective like '%This continues workstream `%'
    and source.id <> w.id
 on conflict (from_workstream_id, to_workstream_id, relation) do nothing
+
+-- migration
+-- The worker's `complete` message, stored by the statement that takes it
+-- (`fence_lease_ending`), and whether its pushed commit was integrated. A
+-- control-plane restart before the run is finished then finishes it from
+-- this instead of queuing the run to run again (`lease_fence::recover`).
+alter table leases add column if not exists completion jsonb
