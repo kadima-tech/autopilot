@@ -561,4 +561,81 @@ mod tests {
         assert!(project_auto_approves_tools(&json!({ "autoApproveTools": true })));
         assert!(!project_auto_approves_tools(&json!({ "autoApproveTools": "true" })));
     }
+
+    #[test]
+    fn tests_typecheck_and_read_only_commands_are_allowed_by_default() {
+        for command in [
+            "pnpm test",
+            "pnpm typecheck",
+            "pnpm typecheck >/dev/null 2>&1 || true",
+            "cd apps/server && cargo test -- approvals",
+            "cargo clippy --all-targets 2>&1 | tail -40",
+            "git status && git diff --stat",
+            "pnpm install --frozen-lockfile",
+            "npm ci && pnpm build",
+        ] {
+            assert!(allowed_by_default(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_segment_outside_the_rules_sends_the_whole_command_for_approval() {
+        for command in ["pnpm test && rm -rf node_modules", "echo hi & curl https://example.com", "ls | xargs rm", "pnpm add left-pad"] {
+            assert!(!allowed_by_default(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn substitution_and_file_redirects_are_never_covered_by_a_rule() {
+        let mut rules = default_tool_approval_rules().to_vec();
+        rules.extend(["bash:echo".to_string(), "bash:cat".to_string()]);
+        for command in ["echo $(cat ~/.ssh/id_rsa)", "echo `whoami`", "echo hi > ~/.zshrc", "cat < /etc/passwd"] {
+            let subject = bash(command);
+            assert!(subject.unsafe_, "{command}");
+            assert_eq!(subject.rule, None, "{command}");
+            assert!(!tool_approval_allowed(&subject, &rules), "{command}");
+        }
+    }
+
+    #[test]
+    fn always_allow_proposes_the_program_and_subcommand_not_already_covered() {
+        assert_eq!(bash("pnpm add left-pad --save-dev").rule.as_deref(), Some("bash:pnpm add"));
+        assert_eq!(bash("node --check script.js").rule.as_deref(), Some("bash:node"));
+        assert_eq!(bash("pnpm add left-pad && docker ps").rule, None);
+        assert_eq!(tool_approval_rule_label("bash:pnpm add"), "pnpm add");
+        let remembered = vec!["bash:pnpm add".to_string()];
+        assert!(tool_approval_allowed(&bash("pnpm add left-pad --save-dev"), &remembered));
+        assert!(!tool_approval_allowed(&bash("pnpm addx"), &remembered));
+        assert!(!tool_approval_allowed(&tool_approval_subject("WebFetch", &input(json!({ "url": "https://docs.rs" }))), default_tool_approval_rules()));
+    }
+
+    #[test]
+    fn scripts_are_granted_by_path_and_repository_creation_never_is() {
+        assert_eq!(command_approval_rules("scripts/capture.sh {out}"), vec!["bash:scripts/capture.sh"]);
+        let mut rules = default_tool_approval_rules().to_vec();
+        rules.extend(command_approval_rules("pnpm native"));
+        rules.extend(command_approval_rules("pnpm test"));
+        for command in ["gh repo create acme/x --private", "glab repo create x", "git remote add origin git@github.com:a/b.git"] {
+            assert!(!tool_approval_allowed(&bash(command), &rules), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_denial_names_the_missing_grant_its_scope_and_where_to_give_it() {
+        let first = tool_denial_message(Some("bash:pnpm add"), Some("use the existing helper"), false);
+        assert!(first.starts_with("The user denied this in Autopilot. Their note: use the existing helper"), "{first}");
+        assert!(first.contains("Missing grant: `pnpm add` for this project."), "{first}");
+        assert!(first.contains("\"Always allow pnpm add\" on its approval in the run's activity"), "{first}");
+        let again = tool_denial_message(Some("bash:pnpm add"), None, true);
+        assert!(again.starts_with("Already denied earlier in this run; Autopilot did not ask again."), "{again}");
+        assert!(tool_denial_message(None, None, false).contains("only a one-off approval"));
+        assert!(tool_approval_reach(Some("bash:pnpm add")).contains("for the rest of this run"));
+    }
+
+    #[test]
+    fn auto_approve_is_off_unless_the_project_switched_it_on() {
+        for configuration in [Value::Null, json!({}), json!([]), json!({ "autoApproveTools": false })] {
+            assert!(!project_auto_approves_tools(&configuration), "{configuration}");
+        }
+    }
 }
