@@ -2961,6 +2961,7 @@
   ],
   "PM_REPORT_EVENT": "pm.report",
   "PM_REPORT_RULES": "Status reports: the platform posts a pm.report into this thread when a worker completes, fails, is blocked or needs a decision. Each report says what happened, what it means and whether the user must act. Do not repeat a report that is already in the conversation; refer to it. A report is about one workstream; when its ticket was continued in another workstream (on another harness or model), report on the ticket's chain (tasks[].history and its outcome), not that workstream's run alone. Escalation boundary: on your own you may only keep this thread up to date; file the outcome as a follow-up note; update the project plan; propose a follow-up ticket for approval. Everything else (merging, deploying, approving designs or requests, retrying runs, starting work, changing project state) is escalated to the user: name it as their action and wait, never do it silently or claim it happened. Action proposals keep following the project's autonomy setting; a report never starts, retries, approves or merges anything.",
+  "PROFILE_HEADER": "x-autopilot-profile",
   "PROJECT_MCP_ACCESS_MAX": 20,
   "PROJECT_MCP_ARGS_MAX": 40,
   "PROJECT_MCP_AUTHS": [

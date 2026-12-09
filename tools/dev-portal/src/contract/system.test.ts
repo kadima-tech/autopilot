@@ -25,6 +25,8 @@ test("system and session routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/health")).status, 200);
   assert.deepEqual((await api.call("get", "/api/auth/session")).body, { required: true, authenticated: false, profileId: null });
   assert.deepEqual((await call("get", "/api/auth/session")).body, { required: true, authenticated: true, profileId: "profile_default" });
+  const unknownProfile = await call("get", "/api/auth/session", { headers: { "x-autopilot-profile": "profile_nobody" } });
+  assert.equal(unknownProfile.status, 403);
   assert.equal((await api.call("post", "/api/auth/login", { body: { token: "not-the-token" } })).status, 401);
   const login = await api.call("post", "/api/auth/login", { body: { token: TOKEN } });
   assert.equal(login.status, 200);

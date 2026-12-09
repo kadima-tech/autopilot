@@ -18,7 +18,7 @@ async fn rows(db: &sqlx::PgPool, sql: &str, id: &str) -> sqlx::Result<Vec<Value>
 
 async fn leases(State(state): State<AppState>) -> ApiResult {
     let rows = sqlx::query("select * from leases order by created_at desc limit 50").fetch_all(&state.db).await?;
-    Ok(ok(&rows.iter().map(node_row).collect::<Vec<_>>()))
+    Ok(ok(&crate::profile_scope::own_list(&state.db, &rows.iter().map(node_row).collect::<Vec<_>>()).await?))
 }
 
 async fn run(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {

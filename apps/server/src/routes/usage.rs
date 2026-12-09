@@ -45,7 +45,7 @@ async fn read(State(state): State<AppState>, Query(params): Query<UsageParams>) 
         Some("month") => Some(now - Duration::days(30)),
         _ => None,
     });
-    let report = usage::report(&state.db, &UsageQuery { project_id, since, until: now }).await?;
+    let report = usage::report(&state.db, &UsageQuery { project_id, since, until: now, owner: crate::profile_scope::current() }).await?;
     Ok(ok(&json!({ "usage": report })))
 }
 
