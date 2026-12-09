@@ -127,6 +127,11 @@ pub struct TaskCreate {
     /// Limit the workstream's runs to this computer.
     #[contract(id)]
     pub runtime_id: Option<String>,
+    /// Open a board ticket for this work and start it through the board's
+    /// start, so the project's workflow decides it like any other ticket.
+    /// Ignored when `project_task_id` names one.
+    #[contract(default)]
+    pub ticket: bool,
 }
 
 #[contract]

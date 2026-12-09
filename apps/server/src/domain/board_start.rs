@@ -43,6 +43,10 @@ pub struct Overrides {
     pub from_workflow: bool,
     /// The start replaces the ticket's worker, so it takes no new agent slot.
     pub replaces_worker: bool,
+    /// The caller's own request for the worker (a `task.create` on the
+    /// ticket): its title, harness, risk, approval rule and attachments are
+    /// kept; the repository and objective the start settles replace its own.
+    pub request: Option<TaskCreate>,
 }
 
 impl Overrides {
@@ -53,11 +57,13 @@ impl Overrides {
             objective: text("objective"),
             from_workflow: value.get("fromWorkflow") == Some(&Value::Bool(true)),
             replaces_worker: value.get("replacesWorker") == Some(&Value::Bool(true)),
+            request: None,
         }
     }
 }
 
 /// `ProjectTaskStartOutcome`.
+#[derive(Default)]
 pub struct Outcome {
     pub started: bool,
     pub state: &'static str,
@@ -67,11 +73,16 @@ pub struct Outcome {
     pub workstream_id: Option<String>,
     pub approval_id: Option<String>,
     pub requires_approval: Option<bool>,
+    /// The workflow holds the ticket (a discovery node is judging it): it was
+    /// not refused, and the node starts it when it is ready.
+    pub held: bool,
+    /// What `task.create` answered for the worker it started.
+    pub created: Option<Value>,
 }
 
 impl Outcome {
     fn refused(kind: Option<&'static str>, error: String) -> Outcome {
-        Outcome { started: false, state: "refused", kind, message: None, error: Some(error), workstream_id: None, approval_id: None, requires_approval: None }
+        Outcome { state: "refused", kind, error: Some(error), ..Outcome::default() }
     }
 
     /// `startResultFields`: what a command that started a ticket answers with.
@@ -189,17 +200,74 @@ pub async fn run_command(reach: &Reach<'_>, kind: &str, payload: Option<&Value>,
 
 /// `startProjectTask`: the ticket moves to In Progress and starts through the board's own path.
 pub async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Result<Value, String>> {
+    let Some(outcome) = start_ticket(reach, task_id, actor, trigger, overrides).await? else { return Ok(Err("Unknown planning task".into())) };
+    let mut result = Map::new();
+    result.insert("taskId".into(), json!(task_id));
+    result.extend(outcome.fields());
+    Ok(Ok(Value::Object(result)))
+}
+
+/// [`start_project_task`] with the whole outcome; `None` when the ticket does not exist.
+pub async fn start_ticket(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Option<Outcome>> {
     let status: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
-    let Some(previous) = status else { return Ok(Err("Unknown planning task".into())) };
+    let Some(previous) = status else { return Ok(None) };
     if previous != "in_progress" && previous != "cancelled" {
         sqlx::query("update project_tasks set status = 'in_progress', updated_at = now() where id = $1").bind(task_id).execute(reach.db).await?;
     }
     let outcome = auto_start(reach, task_id, actor, trigger, Some(&previous), overrides).await?;
     board_changed(reach).await?;
-    let mut result = Map::new();
-    result.insert("taskId".into(), json!(task_id));
-    result.extend(outcome.fields());
-    Ok(Ok(Value::Object(result)))
+    Ok(Some(outcome))
+}
+
+/// `task.create` that names a ticket, or asks for one (`ticket`), starts
+/// through the board's start like a drag to In Progress, so the project's
+/// workflow decides it: a discovery node judges it first, and the design
+/// gate and tracker claim apply. Work with no ticket, an investigation, and
+/// a design ticket (which `create_task` refuses) keep the direct start.
+pub async fn create_or_start(reach: &Reach<'_>, input: &TaskCreate, actor: &str) -> Result<Result<Value, String>> {
+    let linked = input.project_task_id.as_deref().filter(|id| !id.is_empty()).map(str::to_string);
+    if input.investigation || reach.hub.is_none() || (linked.is_none() && !input.ticket) {
+        return tasks::create_task(reach, input, actor).await;
+    }
+    let task_id = match linked {
+        Some(task_id) => {
+            let kind: Option<Option<String>> = sqlx::query_scalar("select kind from project_tasks where id = $1 and project_id = $2")
+                .bind(&task_id)
+                .bind(&input.project_id)
+                .fetch_optional(reach.db)
+                .await?;
+            if kind.is_none_or(|kind| kind.as_deref() == Some("design")) {
+                return tasks::create_task(reach, input, actor).await;
+            }
+            task_id
+        }
+        None => {
+            let ticket = json!({ "projectId": input.project_id, "title": input.title, "objective": input.objective, "status": "backlog" });
+            let created = execute_command(reach, "projectTask.create", ticket, actor).await?;
+            match created.pointer("/result/taskId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+                Some(task_id) if created["ok"] == Value::Bool(true) => task_id.to_string(),
+                _ => return Ok(Err(created["error"].as_str().unwrap_or("The ticket could not be created.").to_string())),
+            }
+        }
+    };
+    let overrides = Overrides { repo_id: input.repo_id.clone(), request: Some(input.clone()), ..Overrides::default() };
+    let Some(outcome) = start_ticket(reach, &task_id, actor, "start", overrides).await? else { return Ok(Err("Unknown planning task".into())) };
+    if outcome.held {
+        let message = outcome.error.unwrap_or_default();
+        return Ok(Ok(json!({ "projectTaskId": task_id, "started": false, "startState": "workflow", "startMessage": message })));
+    }
+    if !outcome.started {
+        return Ok(Err(outcome.error.or(outcome.message).filter(|error| !error.is_empty()).unwrap_or_else(|| "The worker could not be started.".into())));
+    }
+    let mut answer = match &outcome.created {
+        Some(Value::Object(created)) => created.clone(),
+        _ => Map::new(),
+    };
+    answer.insert("projectTaskId".into(), json!(task_id));
+    for (key, value) in outcome.fields() {
+        answer.entry(key).or_insert(value);
+    }
+    Ok(Ok(Value::Object(answer)))
 }
 
 pub async fn board_changed(reach: &Reach<'_>) -> Result<()> {
@@ -241,8 +309,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
             message: Some(message.into()),
             error: None,
             workstream_id: Some(active.workstream_id),
-            approval_id: None,
-            requires_approval: None,
+            ..Outcome::default()
         };
         attempt.record(reach, &outcome).await?;
         return Ok(outcome);
@@ -269,6 +336,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         unplaced_delivery = delivered.unplaced.clone();
         match discovery_gate(&delivered) {
             Gate::Stop(error) => return attempt.refuse(reach, error).await,
+            Gate::Pending(message) => return Ok(Outcome { held: true, ..attempt.refuse(reach, message).await? }),
             Gate::Start { repo_id } => {
                 overrides.from_workflow = true;
                 if repo_id.is_some() {
@@ -294,11 +362,15 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
                 state: "already_running",
                 kind: Some(kind),
                 message: Some(message.into()),
-                error: None,
-                workstream_id: None,
-                approval_id: None,
-                requires_approval: None,
+                ..Outcome::default()
             };
+            attempt.record(reach, &outcome).await?;
+            return Ok(outcome);
+        }
+        // A project with its own design node has that node take the ticket; the built-in design loop stays off.
+        let offered = json!({ "taskId": task_id, "projectId": project_id, "actorId": actor, "trigger": trigger, "start": true });
+        if crate::domain::workflow_dispatch::offer_to_own_nodes(reach, &project_id, "design.requested", &offered, &["design", "canvas"]).await?.is_some() {
+            let outcome = Outcome { started: true, state: "started", kind: Some(kind), message: Some("Design was handed to this project's own design node.".into()), ..Outcome::default() };
             attempt.record(reach, &outcome).await?;
             return Ok(outcome);
         }
@@ -316,10 +388,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
             state: "started",
             kind: Some(kind),
             message: Some("Design started. Open Design to review the output.".into()),
-            error: None,
-            workstream_id: None,
-            approval_id: None,
-            requires_approval: None,
+            ..Outcome::default()
         };
         attempt.record(reach, &outcome).await?;
         return Ok(outcome);
@@ -372,32 +441,38 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         }
     }
 
-    let requires_approval = board_start_requires_approval(match autonomy {
-        PlanningAutonomy::Delegate => "delegate",
-        PlanningAutonomy::Board => "board",
-        PlanningAutonomy::Review => "review",
-    });
-    let objective = overrides
-        .objective
-        .as_deref()
-        .map(js::trim)
-        .filter(|objective| !objective.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| js::to_string(row.get("objective").filter(|value| !value.is_null())).unwrap_or_default());
-    let create = TaskCreate {
-        project_id: project_id.clone(),
-        repo_id: overrides.repo_id.clone(),
-        title: js::to_string(row.get("title").filter(|value| !value.is_null())).unwrap_or_default(),
-        objective,
-        risk: Risk::Low,
-        adapter: None,
-        model: None,
-        profile_id: None,
-        requires_approval: Some(requires_approval),
-        attachments: Vec::new(),
-        project_task_id: Some(task_id.to_string()),
-        investigation: false,
-        runtime_id: None,
+    let settled_objective = overrides.objective.as_deref().map(js::trim).filter(|objective| !objective.is_empty()).map(str::to_string);
+    let create = match overrides.request.take() {
+        // The caller chose the worker and its approval rule (a person, or a PM action the user approved).
+        Some(request) => TaskCreate {
+            project_id: project_id.clone(),
+            repo_id: overrides.repo_id.clone().or(request.repo_id.clone()),
+            objective: settled_objective.unwrap_or_else(|| request.objective.clone()),
+            project_task_id: Some(task_id.to_string()),
+            investigation: false,
+            ticket: false,
+            ..request
+        },
+        None => TaskCreate {
+            project_id: project_id.clone(),
+            repo_id: overrides.repo_id.clone(),
+            title: js::to_string(row.get("title").filter(|value| !value.is_null())).unwrap_or_default(),
+            objective: settled_objective.unwrap_or_else(|| js::to_string(row.get("objective").filter(|value| !value.is_null())).unwrap_or_default()),
+            risk: Risk::Low,
+            adapter: None,
+            model: None,
+            profile_id: None,
+            requires_approval: Some(board_start_requires_approval(match autonomy {
+                PlanningAutonomy::Delegate => "delegate",
+                PlanningAutonomy::Board => "board",
+                PlanningAutonomy::Review => "review",
+            })),
+            attachments: Vec::new(),
+            project_task_id: Some(task_id.to_string()),
+            investigation: false,
+            runtime_id: None,
+            ticket: false,
+        },
     };
     let created = match tasks::create_task(reach, &create, actor).await? {
         Ok(created) => created,
@@ -407,6 +482,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         }
     };
     let workstream_id = created.get("workstreamId").and_then(Value::as_str).map(str::to_string);
+    let requires_approval = created.get("requiresApproval").and_then(Value::as_bool).unwrap_or(create.requires_approval == Some(true));
     if let (Some(workstream_id), Some(record)) = (&workstream_id, &unplaced_delivery) {
         let mut conn = db.acquire().await?;
         if let Err(err) = crate::domain::workflow_dispatch::record_delivery(&mut conn, workstream_id, record).await {
@@ -461,6 +537,8 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         workstream_id,
         approval_id,
         requires_approval: Some(requires_approval),
+        created: Some(created),
+        ..Outcome::default()
     };
     attempt.record(reach, &outcome).await?;
     Ok(outcome)

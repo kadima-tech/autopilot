@@ -345,6 +345,7 @@ async fn publish_change_event(
         let provider = provider_of(reach.host, ws, repo, None);
         let paths = changed_paths(reach.host, &provider, &remote_url, number, base.unwrap_or("main"), &branch).await;
         let source_node_id = engineering_node_id(reach.db, &project_id).await?;
+        let kind = if kind == "pr.updated" { crate::domain::workflow_dispatch::project_change_update_event(reach.db, &project_id, source_node_id.as_deref()).await? } else { kind };
         let mut payload = Map::new();
         payload.insert("id".into(), json!(text(ws, "id")));
         payload.insert("workstreamId".into(), json!(text(ws, "id")));
@@ -378,7 +379,8 @@ pub(crate) async fn engineering_node_id(db: &PgPool, project_id: &str) -> sqlx::
             .workflow
             .nodes
             .into_iter()
-            .find(|node| node.agent.as_deref() == Some(agent.as_str()))
+            // A saved node may name only its view; the container it resolves to is what counts.
+            .find(|node| autopilot_contracts::workflow_events::node_agent_ref(node) == Some(agent.as_str()))
             .map(|node| node.id)
     }))
 }

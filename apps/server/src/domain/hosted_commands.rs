@@ -97,7 +97,7 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
         CommandInput::ProjectUpdate(input) => answer(project_repositories::update_project(reach, input, actor_id).await?),
         CommandInput::WorkstreamVerify(input) => crate::domain::workstream_verify::verify(reach, input).await?,
         CommandInput::ForgeRepositoryCreate(input) => answer(project_repositories::create_forge_repository(reach, input).await?),
-        CommandInput::TaskCreate(input) => answer(tasks::create_task(reach, input, actor_id).await?),
+        CommandInput::TaskCreate(input) => answer(Box::pin(crate::domain::board_start::create_or_start(reach, input, actor_id)).await?),
         CommandInput::TaskRetry(input) => answer(tasks::retry_task(reach.db, &input.run_id, actor_id).await?),
         CommandInput::WorkstreamForkTranscript(input) => answer(crate::domain::fork_transcript::fork_transcript(reach, input, actor_id).await?),
         CommandInput::ProjectTaskDecideDiscovery(input) => answer_or_refuse(discovery_decisions::decide(reach, input, actor_id).await),

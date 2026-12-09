@@ -475,6 +475,7 @@ async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor_id: &str, tr
         objective: objective.filter(|objective| !objective.is_empty()).map(str::to_string),
         from_workflow: false,
         replaces_worker: true,
+        request: None,
     };
     match crate::domain::board_start::start_project_task(reach, task_id, actor_id, trigger, overrides).await {
         Ok(Ok(result)) => json!({ "ok": true, "result": result }),
