@@ -457,4 +457,137 @@ mod tests {
         assert_eq!(report.happened, "“Fix login” finished: 2 files changed (+10 −1). Done.");
         assert!(pm_report_rules().starts_with("Status reports:"));
     }
+
+    fn ops(steps: &[PmReportStep]) -> Vec<PmOperation> {
+        steps.iter().map(|step| step.operation).collect()
+    }
+
+    #[test]
+    fn a_completed_run_with_changes_is_informational_and_leaves_merging_with_the_user() {
+        let report = pm_report_for_event(
+            &source(
+                "run.completed",
+                json!({ "runId": "r1", "summary": "Added the step.\nMore detail that stays out.", "diffstat": { "files": 3, "additions": 40, "deletions": 2 } }),
+            ),
+            &subject(),
+        )
+        .unwrap();
+        assert_eq!(report.kind, PmReportKind::Completed);
+        assert_eq!(report.disposition, PmReportDisposition::Informational);
+        assert_eq!(report.user_action, None);
+        assert!(!report.terse);
+        assert_eq!(report.dedupe_key, "run:r1");
+        assert!(report.happened.ends_with("finished: 3 files changed (+40 −2). Added the step."));
+        assert!(!report.text.contains("More detail"));
+        assert_eq!(ops(&report.escalated), vec![PmOperation::ReviewChange, PmOperation::Merge]);
+        assert!(report.title.starts_with("For your information"));
+        let terse = pm_report_for_event(&source("run.completed", json!({ "runId": "r2", "summary": "Looked around." })), &subject()).unwrap();
+        assert_eq!(terse.text.lines().count(), 1);
+        assert!(terse.escalated.is_empty());
+        assert_eq!(ops(&terse.pm_handles), vec![PmOperation::Report]);
+    }
+
+    #[test]
+    fn changed_files_from_the_run_make_a_completion_non_terse() {
+        let subject = PmReportSubject { changed_files: Some(2.0), ..subject() };
+        let report = pm_report_for_event(&source("run.completed", json!({ "runId": "r3" })), &subject).unwrap();
+        assert!(!report.terse);
+        assert!(report.happened.contains("2 files changed"));
+    }
+
+    #[test]
+    fn failures_stalls_and_approvals_are_decisions_for_the_user() {
+        let failed = pm_report_for_event(&source("run.failed", json!({ "runId": "r1", "error": "tests failed\nstack" })), &subject()).unwrap();
+        assert_eq!(failed.kind, PmReportKind::Failed);
+        assert!(failed.title.starts_with("Needs your decision"));
+        assert!(failed.text.contains("Your action: "));
+        let stalled = pm_report_for_event(&source("run.stalled", json!({ "runId": "r1", "reason": "lease expired" })), &subject()).unwrap();
+        assert_eq!(stalled.kind, PmReportKind::Blocked);
+        assert_eq!(stalled.disposition, PmReportDisposition::DecisionRequired);
+        assert_eq!(stalled.dedupe_key, failed.dedupe_key, "one terminal outcome per run");
+        let change = pm_report_for_event(&source("change.failed", json!({ "runId": "r1", "error": "no token" })), &subject()).unwrap();
+        assert_eq!(change.kind, PmReportKind::Failed);
+        assert_eq!(change.dedupe_key, "change-failed:r1");
+        let approval = pm_report_for_event(
+            &source("approval.requested", json!({ "approvalId": "a1", "runId": "r1", "action": "push", "title": "Push to main", "detail": "Force push" })),
+            &subject(),
+        )
+        .unwrap();
+        assert_eq!(approval.kind, PmReportKind::NeedsDecision);
+        assert_eq!(approval.attention_key.as_deref(), Some("approval:a1"));
+        assert_eq!(ops(&approval.escalated), vec![PmOperation::ApproveRequest]);
+    }
+
+    #[test]
+    fn events_that_are_not_reportable_or_lack_an_identity_give_no_report() {
+        assert!(pm_report_for_event(&source("run.cancelled", json!({ "runId": "r1" })), &subject()).is_none());
+        assert!(pm_report_for_event(&source("agent.message", json!({ "runId": "r1", "text": "hi" })), &subject()).is_none());
+        assert_eq!(pm_report_dedupe_key("approval.requested", &Map::new()), None);
+    }
+
+    #[test]
+    fn the_pm_only_reports_files_notes_updates_the_plan_and_proposes() {
+        let mut handled = PM_HANDLED_OPERATIONS.iter().map(|op| op.label()).collect::<Vec<_>>();
+        handled.sort_unstable();
+        assert_eq!(handled.len(), 4);
+        for op in [PmOperation::Merge, PmOperation::Deploy, PmOperation::ApproveDesign, PmOperation::ApproveRequest, PmOperation::RetryRun, PmOperation::StartWork, PmOperation::ChangeProjectState] {
+            assert!(!pm_may_handle(op), "{op:?}");
+        }
+        use PmOperation::*;
+        assert_eq!(apply_escalation_boundary(&[Report, Merge, FileNote, Merge, Deploy]), (vec![Report, FileNote], vec![Merge, Deploy]));
+        let events = [
+            ("run.completed", json!({ "runId": "r", "diffstat": { "files": 1, "additions": 1, "deletions": 0 } })),
+            ("run.completed", json!({ "runId": "r" })),
+            ("run.failed", json!({ "runId": "r", "error": "x" })),
+            ("run.stalled", json!({ "runId": "r" })),
+            ("change.failed", json!({ "runId": "r", "error": "x" })),
+            ("approval.requested", json!({ "approvalId": "a", "action": "x", "title": "x" })),
+        ];
+        for (kind, payload) in events {
+            let report = pm_report_for_event(&source(kind, payload), &subject()).unwrap();
+            assert!(report.pm_handles.iter().all(|step| pm_may_handle(step.operation)), "{kind}");
+            assert!(report.escalated.iter().all(|step| !pm_may_handle(step.operation)), "{kind}");
+            assert_eq!(report.disposition == PmReportDisposition::DecisionRequired, report.user_action.is_some(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_pm_prompt_states_the_report_contract() {
+        use crate::prompt_parts::{compose_prompt, PromptContext, PromptPartId};
+        assert!(compose_prompt(&[PromptPartId::RolePm], &PromptContext::default()).system.contains(pm_report_rules()));
+        assert!(pm_report_rules().contains("never do it silently"));
+    }
+
+    #[test]
+    fn a_visual_completion_carries_its_screenshots_or_says_they_are_missing() {
+        use crate::visual_evidence::{visual_evidence_for, VisualEvidenceStatus};
+        let shot = json!({ "id": "att_1", "name": "after.png", "mimeType": "image/png", "size": 10, "caption": "After" });
+        let attached = visual_evidence_for(&["src/components/Checkout.tsx".into()], 1.0, None);
+        let report = pm_report_for_event(
+            &source(
+                "run.completed",
+                json!({ "runId": "r9", "diffstat": { "files": 1, "additions": 4, "deletions": 1 }, "images": [shot, shot, { "id": "" }], "visualEvidence": attached }),
+            ),
+            &subject(),
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(&report.images).unwrap(), json!([shot]));
+        assert_eq!(report.visual_evidence.as_ref().map(|v| v.status), Some(VisualEvidenceStatus::Attached));
+        assert!(report.happened.contains("1 screenshot"));
+        assert!(report.text.contains("Visual change: 1 screenshot of the result attached."));
+
+        let missing = visual_evidence_for(&["src/styles/app.css".into()], 0.0, Some("no display in the sandbox"));
+        let report = pm_report_for_event(
+            &source("run.completed", json!({ "runId": "r10", "diffstat": { "files": 1, "additions": 2, "deletions": 0 }, "visualEvidence": missing })),
+            &subject(),
+        )
+        .unwrap();
+        assert!(report.images.is_empty());
+        assert_eq!(report.visual_evidence.as_ref().map(|v| v.status), Some(VisualEvidenceStatus::Missing));
+        assert!(report.text.contains("no screenshot was captured (no display in the sandbox)."));
+
+        let plain = pm_report_for_event(&source("run.completed", json!({ "runId": "r11", "diffstat": { "files": 1, "additions": 1, "deletions": 0 } })), &subject()).unwrap();
+        assert_eq!(plain.visual_evidence, None);
+        assert!(!plain.text.contains("screenshot") && !plain.text.contains("Visual"));
+    }
 }

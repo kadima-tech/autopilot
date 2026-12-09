@@ -11,16 +11,16 @@
  * about what "last used", "approved" and "rotation" mean.
  */
 
-import type { RUNTIME_APPROVAL_STATES } from "./runtime-identity";
-import type {
-  CredentialCiphertext,
-  HarnessCredentialKind,
-  VaultView,
-} from "./harness-credentials";
-import type { RecoveryWrap } from "./harness-credentials";
-import type { SealedBoxEnvelope } from "./harness-credentials";
 import type { ComputerView } from "./computers";
+import type {
+CredentialCiphertext,
+HarnessCredentialKind,
+RecoveryWrap,
+SealedBoxEnvelope,
+VaultView,
+} from "./harness-credentials";
 import type { VaultRotationProjectFile } from "./project-vault";
+import type { RUNTIME_APPROVAL_STATES } from "./runtime-identity";
 
 /** Where a client device sits in the approval lifecycle, as a runtime does. */
 export type ClientDeviceApprovalState = (typeof RUNTIME_APPROVAL_STATES)[number];

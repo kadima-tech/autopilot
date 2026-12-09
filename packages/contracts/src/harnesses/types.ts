@@ -14,7 +14,7 @@
  */
 
 import type { BillingMode } from "../credential-broker";
-import type { DesignHarnessNeed, DesignOutputMode } from "../design-review";
+import type { DesignHarnessNeed,DesignOutputMode } from "../design-review";
 import type { HarnessSpec } from "../index";
 
 /** Where the harness keeps its config, for detection and per-run profiles. */

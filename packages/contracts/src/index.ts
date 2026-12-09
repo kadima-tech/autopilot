@@ -1,88 +1,85 @@
-import { HARNESS_DEFINITIONS, type HarnessDefinition } from "./harnesses";
-import type { CiObservation, WorkstreamPresentation } from "./workstream-presentation";
-import type { HarnessSettingKey, HarnessSettingSource, HarnessSettings } from "./harness-settings";
 import { z } from "zod";
-
-export * from "./harness-credentials";
-export * from "./vault-settings";
-export * from "./project-vault";
-export * from "./computers";
-export * from "./harnesses";
-export * from "./harness-settings";
-export * from "./accounts";
-export * from "./profiles";
-export * from "./pr-skill";
-export * from "./follow-ups";
-export * from "./environments";
-import {
-  ENVIRONMENT_KEY_MAX,
-  ENVIRONMENT_NAME_MAX,
-  ENVIRONMENT_REQUIREMENTS_MAX,
-  ENVIRONMENT_URL_MAX,
-  ENVIRONMENT_VERSION_MAX,
-  EnvironmentKind,
-  EnvironmentReleaseFlowSchema,
-  EnvironmentRequirementSchema,
-} from "./environments";
-export * from "./routing";
-export * from "./applications";
-export * from "./tool-approval";
-export * from "./github-access";
-export * from "./access-grants";
-export * from "./investigate";
-export * from "./virtual-desktop";
-import { VisualEvidence } from "./visual-evidence";
-import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
-import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
-export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DiscoveryRecordSchema } from "./discovery";
-import type { ProjectTaskInvestigation } from "./repeat-report";
-import type { VirtualDesktopKind, VirtualDesktopOp, VirtualDesktopViewerOp } from "./virtual-desktop";
-import { Layout, PluginManifest, PluginSource, type PluginProvides, type PluginServerStatus, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
-import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
-export * from "./attachments";
-import {
-  DesignGate,
-  DesignHandoffReference,
-  DesignIntent,
-  DesignOutputMode,
-  DesignReviewStatus,
-  DesignStage,
-} from "./design-review";
-import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
-import { InitiativeOperationSchema } from "./initiatives";
-import { AgentAuthorSchema, AgentThreadRefSchema } from "./agent-threads";
-import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
-import {
-  ProjectMcpCredentialCommand,
-  ProjectMcpOAuthDisconnectCommand,
-  ProjectMcpOAuthStartCommand,
-  ProjectMcpRemoveCommand,
-  ProjectMcpSaveCommand,
-} from "./project-mcps";
+import { AgentAuthorSchema,AgentThreadRefSchema } from "./agent-threads";
+import { APPLICATION_NAME_MAX,applicationIdSchema,type ProjectApplication } from "./applications";
+import { AttachmentRef,Id,ImageOutput,MAX_ATTACHMENTS,type AttachmentData } from "./attachments";
 import type { ChatSurface } from "./chat";
-import type { LeasePurpose } from "./worker-protocol";
-import type { LeaseChat, LeaseGit, LeaseGitForge, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
-import type { RuntimeApprovalState } from "./runtime-identity";
+import { ConfigurationScope,MAX_CONFIGURATION_VALUE } from "./configuration";
 import {
-  LocalCheckoutInput,
-  PROJECT_VAULT_MAX_FILE_BYTES,
-  PROJECT_VAULT_MAX_PATH,
-  type LeaseProjectFile,
-  type RepositoryLocalSource,
-} from "./project-vault";
+DesignGate,
+DesignHandoffReference,
+DesignIntent,
+DesignOutputMode,
+DesignReviewStatus,
+DesignStage,
+} from "./design-review";
+import { DISCOVERY_OPTIONS_MAX,DiscoveryChoiceSchema,DiscoveryDecisionSchema,type ProjectTaskDiscoveryView } from "./discovery";
 import {
-  CredentialCiphertextSchema,
-  type CredentialCiphertext,
-  HarnessCredentialKindSchema,
-  RecoveryWrapSchema,
-  VaultRecipientSchema,
-  type HarnessCredentialKind,
-  type HarnessCredentialProbe,
-  type HarnessCredentialStatus,
-  type LeaseCredential,
-  type SealedBoxEnvelope,
+ENVIRONMENT_KEY_MAX,
+ENVIRONMENT_NAME_MAX,
+ENVIRONMENT_REQUIREMENTS_MAX,
+ENVIRONMENT_URL_MAX,
+ENVIRONMENT_VERSION_MAX,
+EnvironmentKind,
+EnvironmentReleaseFlowSchema,
+EnvironmentRequirementSchema,
+} from "./environments";
+import {
+CredentialCiphertextSchema,
+HarnessCredentialKindSchema,
+RecoveryWrapSchema,
+VaultRecipientSchema,
+type CredentialCiphertext,
+type HarnessCredentialKind,
+type HarnessCredentialProbe,
+type HarnessCredentialStatus,
+type LeaseCredential,
+type SealedBoxEnvelope,
 } from "./harness-credentials";
+import type { HarnessSettingKey,HarnessSettingSource,HarnessSettings } from "./harness-settings";
+import { type HarnessDefinition } from "./harnesses";
+import { InitiativeOperationSchema } from "./initiatives";
+import { DESIGN_DECISION_MAX_REASON,DesignDecisionSchema } from "./planning";
+import {
+ProjectMcpCredentialCommand,
+ProjectMcpOAuthDisconnectCommand,
+ProjectMcpOAuthStartCommand,
+ProjectMcpRemoveCommand,
+ProjectMcpSaveCommand,
+} from "./project-mcps";
+import {
+LocalCheckoutInput,
+PROJECT_VAULT_MAX_FILE_BYTES,
+PROJECT_VAULT_MAX_PATH,
+type LeaseProjectFile,
+type RepositoryLocalSource,
+} from "./project-vault";
+import type { ProjectTaskInvestigation } from "./repeat-report";
+import type { RuntimeApprovalState } from "./runtime-identity";
+import type { VirtualDesktopKind,VirtualDesktopOp,VirtualDesktopViewerOp } from "./virtual-desktop";
+import { VisualEvidence } from "./visual-evidence";
+import type { LeaseChat,LeaseGit,LeaseGitForge,LeasePurpose,WorkspaceDiffStat,WorkspaceTransport } from "./worker-protocol";
+import { Layout,PluginManifest,PluginSource,type PluginProvides,type PluginServerStatus,type WorkerPluginPackage } from "./workspace";
+import type { CiObservation,WorkstreamPresentation } from "./workstream-presentation";
+
+export * from "./access-grants";
+export * from "./accounts";
+export * from "./applications";
+export * from "./attachments";
+export * from "./computers";
+export { DISCOVERY_ACCESS_ACTION,DISCOVERY_CHOICE_ACTION,DiscoveryRecordSchema } from "./discovery";
+export * from "./environments";
+export * from "./github-access";
+export * from "./harness-credentials";
+export * from "./harness-settings";
+export * from "./harnesses";
+export * from "./investigate";
+export * from "./pr-skill";
+export * from "./project-vault";
+export * from "./routing";
+export * from "./tool-approval";
+export * from "./vault-settings";
+export * from "./virtual-desktop";
 
 export const Risk = z.enum(["low", "medium", "high", "critical"]);
 export type Risk = z.infer<typeof Risk>;
@@ -133,23 +130,6 @@ export type ProjectTaskStatus = z.infer<typeof ProjectTaskStatus>;
 export const ProjectTaskKind = z.enum(["feature", "design"]);
 export type ProjectTaskKind = z.infer<typeof ProjectTaskKind>;
 
-export const PROJECT_TASK_KINDS: ProjectTaskKind[] = ["feature", "design"];
-
-export const PROJECT_TASK_KIND_LABELS: Record<ProjectTaskKind, string> = {
-  feature: "Feature",
-  design: "Design",
-};
-
-/** Board columns, in the order they are rendered. */
-export const PROJECT_TASK_STATUSES: ProjectTaskStatus[] = [
-  "backlog",
-  "planned",
-  "in_progress",
-  "in_review",
-  "done",
-  "cancelled",
-];
-
 /**
  * The lifecycle of a rough note.
  *
@@ -166,27 +146,9 @@ export const ProjectNoteStatus = z.enum([
 ]);
 export type ProjectNoteStatus = z.infer<typeof ProjectNoteStatus>;
 
-export const PROJECT_NOTE_STATUSES: ProjectNoteStatus[] = [
-  "raw",
-  "shaping",
-  "promoted",
-  "archived",
-  "dismissed",
-];
-
-export const PROJECT_NOTE_STATUS_LABELS: Record<ProjectNoteStatus, string> = {
-  raw: "Raw",
-  shaping: "Shaping",
-  promoted: "Promoted",
-  archived: "Archived",
-  dismissed: "Dismissed",
-};
-
 /** The title and body limits shared by the editor, the commands and promotion. */
 export const MAX_PROJECT_NOTE_TITLE = 300;
 export const MAX_PROJECT_NOTE_BODY = 30_000;
-/** The list never carries a whole body; this is the plain-text excerpt bound. */
-export const PROJECT_NOTE_EXCERPT_LENGTH = 220;
 
 /**
  * The lifecycle of a globally captured note.
@@ -199,20 +161,6 @@ export const PROJECT_NOTE_EXCERPT_LENGTH = 220;
  */
 export const NoteCaptureStatus = z.enum(["pending", "filed", "needs_project", "failed"]);
 export type NoteCaptureStatus = z.infer<typeof NoteCaptureStatus>;
-
-export const NOTE_CAPTURE_STATUSES: NoteCaptureStatus[] = [
-  "pending",
-  "filed",
-  "needs_project",
-  "failed",
-];
-
-export const NOTE_CAPTURE_STATUS_LABELS: Record<NoteCaptureStatus, string> = {
-  pending: "Routing…",
-  filed: "Filed",
-  needs_project: "Needs a project",
-  failed: "Failed",
-};
 
 /** How a destination was chosen. Recorded on the note and the intake row. */
 export type NoteRoutingBasis = "shorthand" | "content" | "manual";
@@ -290,52 +238,6 @@ export const ProjectStage = z.enum([
   "archived",
 ]);
 export type ProjectStage = z.infer<typeof ProjectStage>;
-
-/** Portfolio order: early ideas first, dormant projects last. */
-export const PROJECT_STAGES: ProjectStage[] = [
-  "concept",
-  "planning",
-  "active",
-  "maintenance",
-  "paused",
-  "archived",
-];
-
-export const PROJECT_STAGE_LABELS: Record<ProjectStage, string> = {
-  concept: "Concept",
-  planning: "Planning",
-  active: "Active",
-  maintenance: "Maintenance",
-  paused: "Paused",
-  archived: "Archived",
-};
-
-/**
- * Move one id inside a complete ordered list.
- *
- * Drag and drop produces a target neighbour rather than a numeric index, so the
- * same tiny operation is needed in the browser (optimistic update) and on the
- * server (validating the order it was sent). Keeping it here is what stops the
- * two from drifting apart.
- */
-export function reorderProjectTaskIds(
-  taskIds: string[],
-  movingId: string,
-  beforeId?: string | null,
-  afterId?: string | null,
-): string[] {
-  const rest = taskIds.filter((id) => id !== movingId);
-  let index = rest.length;
-  if (beforeId) {
-    const at = rest.indexOf(beforeId);
-    if (at >= 0) index = at;
-  } else if (afterId) {
-    const at = rest.indexOf(afterId);
-    if (at >= 0) index = at + 1;
-  }
-  rest.splice(index, 0, movingId);
-  return rest;
-}
 
 /**
  * Providers that can be attached to a project.
@@ -443,109 +345,6 @@ export interface AttachmentMention {
   raw: string;
   start: number;
   end: number;
-}
-
-/**
- * Sticky so an inline renderer can ask "does a mention start here?" without
- * scanning the text again. A fresh expression is created per call because a
- * sticky regex carries `lastIndex` state.
- */
-function attachmentMentionAt(text: string, start: number): AttachmentMention | null {
-  if (text[start] !== "@" || text[start + 1] !== "⟦") return null;
-  const expression = /@⟦([^⟧\n]+)⟧(?:\(attachment:([^)\s]+)\))?/y;
-  expression.lastIndex = start;
-  const match = expression.exec(text);
-  if (!match) return null;
-  return {
-    name: match[1]!.trim(),
-    attachmentId: match[2] ? match[2].trim() : null,
-    raw: match[0],
-    start,
-    end: start + match[0].length,
-  };
-}
-
-/** Read the attachment mentions in a message, in source order. */
-export function parseAttachmentMentions(text: string): AttachmentMention[] {
-  const source = String(text ?? "");
-  const mentions: AttachmentMention[] = [];
-  let index = 0;
-  while (index < source.length) {
-    if (source[index] === "@" && source[index + 1] === "⟦") {
-      const mention = attachmentMentionAt(source, index);
-      if (mention) {
-        mentions.push(mention);
-        index = mention.end;
-        continue;
-      }
-    }
-    index += 1;
-  }
-  return mentions;
-}
-
-/** A mention starting exactly at `start`, or null when the text has none there. */
-export function matchAttachmentMention(text: string, start: number): AttachmentMention | null {
-  return attachmentMentionAt(String(text ?? ""), start);
-}
-
-/** Build the canonical wording, which is also safe to paste back into a prompt. */
-export function formatAttachmentMention(name: string, attachmentId?: string | null): string {
-  const safeName = String(name ?? "")
-    .replace(/[\r\n]+/g, " ")
-    .replace(/⟧/g, "]")
-    .trim() || "image";
-  const safeId = String(attachmentId ?? "")
-    .replace(/[)\s]+/g, "")
-    .trim();
-  return `@⟦${safeName}⟧${safeId ? `(attachment:${safeId})` : ""}`;
-}
-
-/**
- * Remove mentions from a prompt while keeping the surrounding sentence.
- *
- * A caller that resolved an image can drop its mention (the image is rendered
- * from the attachment list, not from text). A caller that could not resolve it
- * can keep the readable `@name` so nothing silently disappears.
- */
-export function stripAttachmentMentions(
-  text: string,
-  replacement: (mention: AttachmentMention) => string = () => "",
-): string {
-  const source = String(text ?? "");
-  const mentions = parseAttachmentMentions(source);
-  if (mentions.length === 0) return source;
-
-  let output = "";
-  let cursor = 0;
-  for (const mention of mentions) {
-    output += source.slice(cursor, mention.start);
-    output += replacement(mention);
-    cursor = mention.end;
-  }
-  output += source.slice(cursor);
-  // Collapse the gap left by a removed marker without touching indentation at
-  // the start of a line: a prompt may contain an indented code block.
-  return output
-    .replace(/([^\n])[ \t]{2,}/g, "$1 ")
-    .replace(/[ \t]+$/gm, "")
-    .trim();
-}
-
-/** Find the attachment a mention points at, by id first and then by name. */
-export function attachmentForMention(
-  mention: AttachmentMention,
-  attachments: AttachmentRef[] | undefined,
-): AttachmentRef | null {
-  if (!attachments?.length) return null;
-  if (mention.attachmentId) {
-    const byId = attachments.find((attachment) => attachment.id === mention.attachmentId);
-    if (byId) return byId;
-  }
-  const exact = attachments.find((attachment) => attachment.name === mention.name);
-  if (exact) return exact;
-  const lower = mention.name.toLowerCase();
-  return attachments.find((attachment) => attachment.name.toLowerCase() === lower) ?? null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1052,143 +851,6 @@ export interface WorkstreamEventPage {
   events: StoredEvent[];
   /** True when events older than `events[0]` still exist. */
   hasMore: boolean;
-}
-
-export function parseEvent(input: { type: string; payload: unknown }): EventInput {
-  const schema = (EventPayloads as Record<string, z.ZodTypeAny>)[input.type];
-  if (!schema) throw new Error(`Unknown event type: ${input.type}`);
-  return { type: input.type, payload: schema.parse(input.payload ?? {}) } as EventInput;
-}
-
-/**
- * How much text each high-volume event field may carry.
- *
- * Agent output is arbitrary: a harness can print a build log, a full file or a
- * multi-megabyte diff in one tool result. Keeping all of it is not useful — the
- * timeline shows a line count for tool output and a collapsed preview for
- * reasoning — and it is the fastest way to turn a long run into gigabytes of
- * database rows, SSE frames and browser heap. The limits are generous enough to
- * preserve what a person (or a follow-up turn) actually reads, while making one
- * pathological event bounded.
- */
-export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
-  "task.created": { objective: 1_000_000 },
-  "project_task.started": { message: 2_000 },
-  "discovery.recorded": { message: 16_000 },
-  "discovery.decided": { message: 8_000 },
-  "review.automated": { message: 8_000 },
-  "step.status": { message: 16_000 },
-  "workstream.created": { goal: 1_000_000 },
-  "user.message": { text: 1_000_000 },
-  "agent.message": { text: 256_000 },
-  "agent.thinking": { text: 32_000 },
-  "tool.call": { output: 64_000 },
-  "run.progress": { message: 8_000 },
-  "run.completed": { summary: 16_000 },
-  "run.cancelled": { reason: 8_000 },
-  "run.failed": { error: 16_000 },
-  "run.stalled": { reason: 8_000 },
-  "run.interrupted": { reason: 8_000, safePoint: 8_000 },
-  "run.resumed": { reason: 8_000, safePoint: 8_000 },
-  "run.paused": { reason: 8_000 },
-  "run.continued": { reason: 8_000 },
-  "approval.requested": { title: 2_000, detail: 16_000 },
-  "test.result": { detail: 8_000 },
-  "change.requested": { body: 64_000 },
-  "change.failed": { error: 16_000 },
-};
-
-/** Deep strings in a tool call's arguments: file contents, patches, prompts. */
-const TOOL_ARGS_TEXT_LIMIT = 8_000;
-const TOOL_ARGS_TOTAL_LIMIT = 64_000;
-
-/**
- * Cap a string while keeping both ends. Harness output usually starts with the
- * command and ends with the failure, so a plain prefix cut hides the reason the
- * turn failed.
- */
-export function capEventText(value: string, max: number): string {
-  if (value.length <= max) return value;
-  const omitted = value.length - max;
-  const head = Math.floor(max * 0.7);
-  const tail = Math.max(0, max - head);
-  return `${value.slice(0, head)}\n… [${omitted} characters truncated] …\n${tail ? value.slice(-tail) : ""}`;
-}
-
-function capDeepStrings(value: unknown, max: number, depth = 0): unknown {
-  if (typeof value === "string") return capEventText(value, max);
-  if (Array.isArray(value)) return value.map((item) => capDeepStrings(item, max, depth + 1));
-  if (value && typeof value === "object" && depth < 6) {
-    const result: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      result[key] = capDeepStrings(item, max, depth + 1);
-    }
-    return result;
-  }
-  return value;
-}
-
-function capToolArgs(value: unknown): unknown {
-  if (!value || typeof value !== "object") return value;
-  // Most tool calls have tiny arguments. If the whole object already fits in a
-  // single string's allowance, every string inside it does too.
-  if (JSON.stringify(value).length <= TOOL_ARGS_TEXT_LIMIT) return value;
-  const capped = capDeepStrings(value, TOOL_ARGS_TEXT_LIMIT) as Record<string, unknown>;
-  // A tool call with thousands of small fields can still be large. Keep the
-  // shape (the UI does not render arguments) but do not carry an unbounded blob.
-  if (JSON.stringify(capped).length <= TOOL_ARGS_TOTAL_LIMIT) return capped;
-  return { truncated: true, keys: Object.keys(capped).slice(0, 20) };
-}
-
-/**
- * Bound an event payload before it is stored, streamed or rendered.
- *
- * Returns the original object when nothing needed cutting, so the common path
- * does not allocate. This is deliberately applied at every boundary (worker,
- * event store, replay) rather than only in the UI: an old database row and a
- * reconnecting client must see the same bounded record.
- */
-export function capEventPayload(
-  type: string,
-  payload: Record<string, unknown>,
-): Record<string, unknown> {
-  const limits = EVENT_TEXT_LIMITS[type];
-  const tool = type === "tool.call";
-  if (!limits && !tool) return payload;
-
-  let changed = false;
-  const next: Record<string, unknown> = { ...payload };
-  for (const [field, max] of Object.entries(limits ?? {})) {
-    const value = next[field];
-    if (typeof value !== "string") continue;
-    const capped = capEventText(value, max);
-    if (capped !== value) {
-      next[field] = capped;
-      changed = true;
-    }
-  }
-  if (tool && next.args !== undefined) {
-    const cappedArgs = capToolArgs(next.args);
-    if (cappedArgs !== next.args) {
-      next.args = cappedArgs;
-      changed = true;
-    }
-  }
-  const edit = tool ? (next.edit as { diff?: unknown } | null | undefined) : undefined;
-  if (edit && typeof edit.diff === "string") {
-    const diff = capEventText(edit.diff, limits!.output!);
-    if (diff !== edit.diff) {
-      next.edit = { ...edit, diff };
-      changed = true;
-    }
-  }
-  return changed ? next : payload;
-}
-
-/** The same bound applied to an already-stored event (for replay and history). */
-export function capStoredEvent(event: StoredEvent): StoredEvent {
-  const payload = capEventPayload(event.type, event.payload);
-  return payload === event.payload ? event : { ...event, payload };
 }
 
 /* ------------------------------------------------------------------ */
@@ -2229,12 +1891,6 @@ export type CommandInput =
       };
     }[CommandType];
 
-export function parseCommand(input: { type: string; payload: unknown }): CommandInput {
-  const schema = (CommandPayloads as Record<string, z.ZodTypeAny>)[input.type];
-  if (!schema) throw new Error(`Unknown command: ${input.type}`);
-  return { type: input.type, payload: schema.parse(input.payload ?? {}) } as CommandInput;
-}
-
 /* ------------------------------------------------------------------ */
 /* Read models                                                         */
 /* ------------------------------------------------------------------ */
@@ -3127,131 +2783,6 @@ export interface ProjectTaskDelivery {
 /** The trackers in effect, by id, with the name each is shown under ("Linear", "GitHub Issues"). */
 export type TrackerLabels = Readonly<Record<string, string>>;
 
-function trackerUsable(integration: ProjectIntegrationView): boolean {
-  const authState =
-    integration.auth?.state ?? (integration.configured ? "connected" : "disconnected");
-  return (
-    integration.enabled &&
-    integration.configured &&
-    authState === "connected" &&
-    integration.status.state !== "error"
-  );
-}
-
-function unavailableReason(label: string, integration: ProjectIntegrationView | undefined): string {
-  if (!integration) {
-    return `No ${label} connection is configured for this project; the Autopilot board is the source of truth.`;
-  }
-  if (!integration.enabled) {
-    return `The ${label} connection is disabled; the Autopilot board is the source of truth.`;
-  }
-  const authState =
-    integration.auth?.state ?? (integration.configured ? "connected" : "disconnected");
-  if (authState === "needs_reauth") {
-    const detail = integration.auth?.message ? ` ${integration.auth.message}` : "";
-    return `${label} needs reauthorization before it can sync tickets.${detail} The Autopilot board is the source of truth until then.`;
-  }
-  if (!integration.configured) {
-    return `The ${label} connection is not configured; the Autopilot board is the source of truth.`;
-  }
-  const detail = integration.status.message ? `: ${integration.status.message}` : "";
-  return `The ${label} connection is not usable${detail}; the Autopilot board is the source of truth.`;
-}
-
-/**
- * Which delivery state wins right now.
- *
- * The platform is deliberately the fallback, not an error: a project with no
- * tracker, a disabled connection or an unusable credential keeps a fully
- * editable local board. Only a task linked to a working tracker hands status
- * ownership to that provider.
- */
-export function projectTaskDelivery(
-  task: { externalSource: string | null },
-  integrations: ProjectIntegrationView[],
-  trackers: TrackerLabels,
-): ProjectTaskDelivery {
-  const label = (provider: string) => trackers[provider] ?? provider;
-  const external = task.externalSource && task.externalSource in trackers ? task.externalSource : null;
-  if (task.externalSource && !external) {
-    return {
-      source: "platform",
-      label: "Platform",
-      provider: null,
-      active: false,
-      reason: `"${task.externalSource}" is not a supported tracker; the Autopilot board is the source of truth.`,
-      needsReauthorization: false,
-    };
-  }
-
-  if (external) {
-    const integration = integrations.find((candidate) => candidate.provider === external);
-    if (integration && trackerUsable(integration)) {
-      return {
-        source: external,
-        label: label(external),
-        provider: external,
-        active: true,
-        reason: null,
-        needsReauthorization: false,
-      };
-    }
-    return {
-      source: "platform",
-      label: "Platform",
-      provider: external,
-      active: false,
-      reason: unavailableReason(label(external), integration),
-      needsReauthorization: integration?.auth?.state === "needs_reauth",
-    };
-  }
-
-  const usable = integrations.filter(trackerUsable);
-  if (usable.length === 1) {
-    return {
-      source: "platform",
-      label: "Platform",
-      provider: usable[0]!.provider,
-      active: false,
-      reason: `No ticket is linked yet; the Autopilot board is the source of truth until ${label(usable[0]!.provider)} adopts this card.`,
-      needsReauthorization: false,
-    };
-  }
-  if (usable.length > 1) {
-    return {
-      source: "platform",
-      label: "Platform",
-      provider: null,
-      active: false,
-      reason:
-        "More than one tracker is configured and this card has no ticket; the Autopilot board is the source of truth.",
-      needsReauthorization: false,
-    };
-  }
-  const broken = integrations.find((candidate) => candidate.auth?.state === "needs_reauth");
-  if (broken) {
-    return {
-      source: "platform",
-      label: "Platform",
-      provider: broken.provider,
-      active: false,
-      reason: unavailableReason(broken.provider, broken),
-      needsReauthorization: true,
-    };
-  }
-  return {
-    source: "platform",
-    label: "Platform",
-    provider: null,
-    active: false,
-    reason:
-      integrations.length > 0
-        ? "The configured tracker connection is not usable; the Autopilot board is the source of truth."
-        : "No issue tracker is configured; the Autopilot board is the source of truth.",
-    needsReauthorization: false,
-  };
-}
-
 /**
  * One repository inside a project.
  *
@@ -3404,106 +2935,6 @@ export interface ProjectRoutingView {
     /** The router's hard budget; a slower Jev call falls back. */
     timeoutMs: number;
   };
-}
-
-function projectConfiguration(configuration: unknown): Record<string, unknown> {
-  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return {};
-  return configuration as Record<string, unknown>;
-}
-
-function stringList(value: unknown): string[] | null {
-  const raw =
-    typeof value === "string"
-      ? value.split(",")
-      : Array.isArray(value)
-        ? value
-        : null;
-  if (raw === null) return null;
-  return Array.from(
-    new Set(
-      raw
-        .filter((entry): entry is string => typeof entry === "string")
-        .map((entry) => entry.trim())
-        .filter(Boolean),
-    ),
-  );
-}
-
-/**
- * Read a per-harness account assignment map.
- *
- * Only string values survive: a malformed entry is ignored rather than
- * disabling the project's whole harness policy. The `accounts` alias keeps a
- * hand-edited config readable; saves write `harnessAccounts`.
- */
-function stringMap(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const result: Record<string, string> = {};
-  for (const [rawKey, rawValue] of Object.entries(value)) {
-    const adapter = rawKey.trim();
-    if (!adapter || typeof rawValue !== "string") continue;
-    const profileId = rawValue.trim();
-    if (profileId) result[adapter] = profileId;
-  }
-  return result;
-}
-
-/**
- * Read the harness policy out of a project's free-form configuration.
- *
- * The old and alternate keys are accepted on read so a project created by an
- * earlier client (or a hand-edited config) still gets the expected assignment;
- * saves always write the canonical `allowedHarnesses`/`defaultHarness` pair and
- * the `harnessAccounts` map.
- */
-export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPolicy {
-  const config = projectConfiguration(configuration);
-  const rawAllowed = config.allowedHarnesses ?? config.harnesses ?? config.allowedAdapters;
-  const rawDefault = config.defaultHarness ?? config.defaultAdapter;
-  const rawAccounts = config.harnessAccounts ?? config.accounts;
-  const rawModels = config.harnessModels ?? config.models;
-  return {
-    allowedHarnesses: stringList(rawAllowed),
-    defaultHarness: typeof rawDefault === "string" && rawDefault.trim() ? rawDefault.trim() : null,
-    harnessAccounts: stringMap(rawAccounts),
-    harnessModels: stringMap(rawModels),
-    // Routing is on unless the project explicitly turned it off. An absent
-    // key is not the same as "use the harness default", so the default is true.
-    autoRouteModels: config.autoRouteModels !== false && config.autoRoute !== false,
-  };
-}
-
-/**
- * Whether a project may run a given adapter.
- *
- * The scripted adapter is the platform's deterministic test double, not an
- * external harness, so it stays available even under an explicit policy. That
- * keeps diagnostics and the repository's own tests usable.
- */
-export function projectAllowsHarness(policy: ProjectHarnessPolicy, adapter: string): boolean {
-  if (adapter === "scripted") return true;
-  return policy.allowedHarnesses === null || policy.allowedHarnesses.includes(adapter);
-}
-
-/**
- * The imported account (profile id) this project pins for an adapter.
- *
- * Null means the project has no per-account assignment and the runner keeps its
- * existing behaviour: the task's own profile when one was chosen, otherwise the
- * ambient config on the machine.
- */
-export function projectHarnessAccount(policy: ProjectHarnessPolicy, adapter: string): string | null {
-  return policy.harnessAccounts?.[adapter] ?? null;
-}
-
-/**
- * The model this project pins for an adapter.
- *
- * `null` means no choice has been saved. The explicit harness-default option is
- * returned as `HARNESS_DEFAULT_MODEL`, so callers can tell the two apart.
- */
-export function projectHarnessModel(policy: ProjectHarnessPolicy, adapter: string): string | null {
-  return normalizeHarnessModel(policy.harnessModels?.[adapter], adapter);
 }
 
 export interface ProjectView {
@@ -3707,52 +3138,6 @@ export interface HarnessSettingField {
   placeholder?: string;
 }
 
-/** Settings every harness accepts, because Autopilot maps them itself. */
-export const COMMON_HARNESS_SETTINGS: HarnessSettingField[] = [
-  {
-    key: "model",
-    label: "Model",
-    type: "text",
-    placeholder: "harness default",
-    help: "Passed as the harness's model flag; empty uses whatever it is configured with.",
-  },
-  {
-    key: "extraArgs",
-    label: "Extra arguments",
-    type: "text",
-    placeholder: "--verbose",
-    help: "Appended verbatim to the harness command. Escape hatch for anything not modelled here.",
-  },
-  {
-    key: "openshell",
-    label: "Run inside OpenShell",
-    type: "boolean",
-    default: false,
-    help: "Run the harness in an NVIDIA OpenShell sandbox. The harness's own sandbox can then be disabled (danger-full-access / bypass) because OpenShell enforces the boundary outside the agent.",
-  },
-  {
-    key: "openshellImage",
-    label: "OpenShell image",
-    type: "text",
-    placeholder: "ghcr.io/you/autopilot-agent:latest",
-    help: "OCI image containing this harness and its tools. OpenShell sandboxes start from an image, so the host's CLI is not available inside.",
-  },
-  {
-    key: "openshellPolicy",
-    label: "OpenShell policy file",
-    type: "text",
-    placeholder: "/path/to/policy.yaml",
-    help: "Use an explicit policy instead of the generated default. The policy controls filesystem and egress access.",
-  },
-  {
-    key: "openshellAllowHosts",
-    label: "Extra allowed hosts",
-    type: "text",
-    placeholder: "api.example.com,registry.example.com",
-    help: "Comma-separated hosts added to the generated policy's network allowlist. Ignored when a policy file is supplied.",
-  },
-];
-
 export interface HarnessSpec {
   id: string;
   name: string;
@@ -3797,13 +3182,6 @@ export interface HarnessSpec {
 }
 
 /**
- * Every harness, in catalog order. Each one is declared in its own module
- * under `harnesses/`; this is the same list typed as the install/settings part.
- */
-/** The harness catalog: the registry itself, as the specs every surface lists. */
-export const HARNESS_CATALOG: HarnessSpec[] = HARNESS_DEFINITIONS;
-
-/**
  * A harness as observed on one machine. `broken` is a real outcome: a binary
  * can be on PATH and still fail to start (half-installed, missing platform
  * payload), and that must be visible rather than silently routed around.
@@ -3841,51 +3219,6 @@ export interface HarnessModelCatalog {
   stale: boolean;
   checkedAt: string | null;
   detail: string | null;
-}
-
-/** The explicit "use whatever this harness is configured with" choice. */
-export const HARNESS_DEFAULT_MODEL = "default";
-
-/** True for an explicit harness-default choice, as opposed to no choice at all. */
-export function isHarnessDefaultModel(value: string | null | undefined): boolean {
-  const raw = (value ?? "").trim();
-  if (!raw) return false;
-  const tail = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
-  return tail === HARNESS_DEFAULT_MODEL || tail === "harness-default";
-}
-
-/**
- * Normalise a stored model for one adapter.
- *
- * Older records use `<adapter>/<model>`; newer ones store the native id. Both
- * resolve to the same thing here, and explicit defaults collapse to the single
- * `HARNESS_DEFAULT_MODEL` sentinel. An empty string means "not chosen", which
- * is not the same as choosing the harness default.
- */
-export function normalizeHarnessModel(
-  value: string | null | undefined,
-  adapter?: string | null,
-): string | null {
-  const raw = (value ?? "").trim();
-  if (!raw) return null;
-  if (isHarnessDefaultModel(raw)) return HARNESS_DEFAULT_MODEL;
-  if (adapter && raw.startsWith(`${adapter}/`)) return raw.slice(adapter.length + 1) || null;
-  return raw;
-}
-
-/** The value stored on a run/lease for a choice made for `adapter`. */
-export function qualifiedHarnessModel(adapter: string, value: string | null | undefined): string {
-  const normalized = normalizeHarnessModel(value, adapter);
-  if (!normalized) return "";
-  return normalized === HARNESS_DEFAULT_MODEL ? `${adapter}/${HARNESS_DEFAULT_MODEL}` : normalized;
-}
-
-/** An empty catalog, used when a runtime old enough to predate discovery reports. */
-export function emptyHarnessModelCatalog(
-  detail = "No model list has been reported for this harness.",
-  status: HarnessModelStatus = "unavailable",
-): HarnessModelCatalog {
-  return { status, models: [], stale: false, checkedAt: null, detail };
 }
 
 export interface DetectedHarness {
@@ -4081,81 +3414,7 @@ export interface ChangeRequestStatus {
   mergeCommitSha: string | null;
 }
 
-/**
- * The one reading of a provider's mergeability that the UI and the merge
- * command both use. Forges disagree on vocabulary (GitHub says `dirty`,
- * GitLab says `cannot_be_merged`); normalising it here keeps them aligned.
- */
-const CONFLICT_MERGE_STATES = new Set(["conflicting", "dirty", "cannot_be_merged", "conflict"]);
-const MERGEABLE_MERGE_STATES = new Set(["mergeable", "clean", "can_be_merged", "unstable", "behind", "has_hooks"]);
-
-export function isConflictingMergeState(state: string | null | undefined): boolean {
-  return CONFLICT_MERGE_STATES.has((state ?? "").toLowerCase());
-}
-
-export function isMergeableMergeState(state: string | null | undefined): boolean {
-  return MERGEABLE_MERGE_STATES.has((state ?? "").toLowerCase());
-}
-
 export type ChangeRequestReadiness = "merged" | "draft" | "conflict" | "blocked" | "ready" | "unknown";
-
-/** A draft is not a reviewable change yet, regardless of mergeability. */
-export function isChangeRequestDraft(change: ChangeRequestStatus | null | undefined): boolean {
-  if (!change) return false;
-  return change.draft === true || (change.mergeableState || "").toLowerCase() === "draft";
-}
-
-/**
- * Readiness is deliberately conservative: only a state the provider explicitly
- * calls mergeable is `ready`. A missing/`unknown` answer is never treated as a
- * green light while the forge recomputes the merge, and a draft is never
- * treated as ready even if the provider says the branch could merge.
- */
-export function changeRequestReadiness(change: ChangeRequestStatus | null | undefined): ChangeRequestReadiness {
-  if (!change) return "unknown";
-  if (change.merged) return "merged";
-  if (isChangeRequestDraft(change)) return "draft";
-  const state = (change.mergeableState || "unknown").toLowerCase();
-  if (isConflictingMergeState(state)) return "conflict";
-  if (change.mergeable === false) return state === "unknown" ? "unknown" : "blocked";
-  if (isMergeableMergeState(state)) return "ready";
-  if (state === "unknown" || state === "") return "unknown";
-  return "blocked";
-}
-
-export function isChangeRequestMergeable(change: ChangeRequestStatus | null | undefined): boolean {
-  return changeRequestReadiness(change) === "ready";
-}
-
-/** Why the merge action is unavailable, or null when it may proceed. */
-export function changeRequestBlocker(
-  change: ChangeRequestStatus | null | undefined,
-  noun = "change request",
-): string | null {
-  if (!change) return null;
-  const readiness = changeRequestReadiness(change);
-  if (readiness === "merged" || readiness === "ready" || readiness === "unknown") return null;
-  if (readiness === "draft") {
-    return `This ${noun} is still a draft on ${change.provider}; mark it ready for review before merging.`;
-  }
-  if (readiness === "conflict") {
-    return `This ${noun} is conflicting on ${change.provider}; resolve the conflict before merging.`;
-  }
-  return `This ${noun} is not mergeable on ${change.provider} (state: ${(change.mergeableState || "blocked").toLowerCase()}).`;
-}
-
-/**
- * The number of a linked PR/MR, preferring the stored number over the URL so a
- * provider link with a locale prefix still resolves.
- */
-export function changeRequestNumber(prNumber: number | null | undefined, prUrl: string | null | undefined): number | null {
-  if (prNumber != null) {
-    const number = Number(prNumber);
-    if (Number.isFinite(number) && number > 0) return number;
-  }
-  const match = /(?:pulls?|merge_requests)\/(\d+)/.exec(String(prUrl ?? ""));
-  return match?.[1] ? Number(match[1]) : null;
-}
 
 
 /**
@@ -4892,9 +4151,7 @@ export * from "./configuration";
 export * from "./initiatives";
 export * from "./memory";
 export * from "./memory-content";
-export * from "./note-text";
 export * from "./stream";
-export * from "./workstream-attention";
 
 export * from "./design-review";
 
@@ -4905,43 +4162,20 @@ export * from "./workstream-presentation";
 export * from "./bug-report";
 export * from "./credential-broker";
 
-export * from "./prompt-parts";
-export * from "./chat";
-export * from "./pm-reports";
 export * from "./agent-threads";
-export * from "./visual-evidence";
-export * from "./worker-protocol";
-export * from "./command-line";
+export * from "./chat";
 export * from "./git-access";
+export * from "./pm-reports";
+export * from "./prompt-parts";
 export * from "./runtime-identity";
 export * from "./tools";
+export * from "./visual-evidence";
+export * from "./worker-protocol";
 
+export * from "./node-harness";
+export * from "./node-turns";
+export * from "./project-workflow";
 export * from "./supervisor";
 export * from "./voice";
-export * from "./workspace";
-export * from "./project-workflow";
 export * from "./workflow-events";
-export * from "./node-turns";
-export * from "./node-harness";
-
-/** How many agents a computer runs at once when nothing says otherwise. */
-export const DEFAULT_AGENTS_PER_COMPUTER = 4;
-/** The most a computer may be set to run at once. */
-export const MAX_AGENTS_PER_COMPUTER = 64;
-
-/**
- * How many agents a computer runs at once: the limit set for it in the app,
- * else what its worker asks for, else the deployment's default, else
- * `DEFAULT_AGENTS_PER_COMPUTER`. There is no limit per account or per
- * harness; adding a computer adds capacity.
- */
-export function agentsPerComputer(setting: unknown, capabilities: unknown, deploymentDefault?: unknown): number {
-  const whole = (value: unknown) => {
-    const number = Number(value);
-    return value !== null && value !== undefined && value !== "" && Number.isFinite(number) && number > 0
-      ? Math.min(Math.floor(number), MAX_AGENTS_PER_COMPUTER)
-      : null;
-  };
-  const advertised = capabilities && typeof capabilities === "object" ? (capabilities as Record<string, unknown>).maxConcurrent : null;
-  return whole(setting) ?? whole(advertised) ?? whole(deploymentDefault) ?? DEFAULT_AGENTS_PER_COMPUTER;
-}
+export * from "./workspace";

@@ -29,9 +29,6 @@ export type ProjectMcpAuth = z.infer<typeof ProjectMcpAuth>;
 export const PROJECT_MCP_STATUSES = ["configured", "missing_credentials", "needs_sign_in", "unavailable"] as const;
 export type ProjectMcpStatus = (typeof PROJECT_MCP_STATUSES)[number];
 
-/** The agent key for the project manager and its breakouts; every other agent is a harness id. */
-export const PROJECT_MCP_PM_AGENT = "pm";
-
 export const PROJECT_MCP_NAME_MAX = 80;
 export const PROJECT_MCP_DESCRIPTION_MAX = 200;
 export const PROJECT_MCP_COMMAND_MAX = 500;
@@ -77,54 +74,6 @@ export const ProjectMcpFieldsSchema = z.object({
   access: z.array(z.string().trim().min(1).max(80)).max(PROJECT_MCP_ACCESS_MAX).default([]),
 });
 export type ProjectMcpFields = z.infer<typeof ProjectMcpFieldsSchema>;
-
-/** Why these fields cannot be saved, or null. */
-export function projectMcpProblem(
-  fields: Pick<ProjectMcpFields, "transport" | "command" | "url" | "credentials"> & { auth?: ProjectMcpAuth },
-): string | null {
-  if (fields.transport === "stdio" && !fields.command?.trim()) return "A stdio MCP server needs the command that starts it.";
-  if (fields.auth === "oauth" && fields.transport !== "http") return "Only an HTTP MCP server can sign in with OAuth.";
-  if (fields.auth === "oauth" && fields.credentials.length > 0) {
-    return "An OAuth MCP server signs in through the browser; it lists no credentials.";
-  }
-  if (fields.transport === "http") {
-    const url = fields.url?.trim() ?? "";
-    if (!/^https?:\/\/\S+$/i.test(url)) return "An HTTP MCP server needs its http:// or https:// URL.";
-  }
-  const seen = new Set<string>();
-  for (const credential of fields.credentials) {
-    if (seen.has(credential.envVar)) return `${credential.envVar} is listed twice.`;
-    seen.add(credential.envVar);
-  }
-  return null;
-}
-
-/** The credential store key for one of a server's credentials. */
-export function projectMcpCredentialKey(mcpId: string, envVar: string): string {
-  return `mcp:${mcpId}:${envVar}`;
-}
-
-/** The credential store key for a server's OAuth tokens and client registration. */
-export function projectMcpOAuthKey(mcpId: string): string {
-  return `mcp:${mcpId}:oauth`;
-}
-
-/** Which agent a run is for this list: the PM for its conversations, else the run's harness. */
-export function projectMcpAgent(purpose: string | null | undefined, adapter: string): string {
-  return purpose === "planning" || purpose === "breakout" ? PROJECT_MCP_PM_AGENT : adapter;
-}
-
-/**
- * A server's state. Missing credentials or a sign-in come first, since
- * nothing can use it until they are given; a server the last run could not
- * reach is unavailable.
- */
-export function projectMcpStatus(input: { missingCredentials: number; needsSignIn?: boolean; lastError: string | null }): ProjectMcpStatus {
-  if (input.missingCredentials > 0) return "missing_credentials";
-  if (input.needsSignIn) return "needs_sign_in";
-  if (input.lastError) return "unavailable";
-  return "configured";
-}
 
 export const ProjectMcpSaveCommand = z.object({
   projectId: Id,

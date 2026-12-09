@@ -9,23 +9,8 @@
  * whole (`wholeMessage`).
  */
 
-import type { ChatRef, ChatStoredEvent } from "./chat";
-import type { NoteCaptureView, StoredEvent, WorkstreamView } from "./index";
-
-export const STREAM_NOTIFY_CHANNEL = "autopilot_stream";
-
-/** Where the plugin host publishes what its plugins announce. */
-export const STREAM_API_NOTIFY_CHANNEL = "autopilot_stream_api";
-
-/** Postgres refuses a payload of 8000 bytes or more. */
-export const STREAM_NOTIFY_MAX_BYTES = 7999;
-
-export const chatPointer = (seq: number) => ({ kind: "chat", seq });
-export const eventPointer = (seq: number) => ({ kind: "event", seq });
-export const workstreamPointer = (workstreamId: string) => ({ kind: "workstream", workstreamId });
-export const noteCapturePointer = (captureId: string) => ({ kind: "note-capture", captureId });
-/** A client message sent whole, when it fits: the listener publishes it as it is, never reading anything back. */
-export const wholeMessage = (message: { kind: string }) => ({ kind: "message", message });
+import type { ChatRef,ChatStoredEvent } from "./chat";
+import type { NoteCaptureView,StoredEvent,WorkstreamView } from "./index";
 
 /** Refresh hints: idempotent, small, and meaningful to an open client as they are. */
 export const STREAM_HINT_KINDS = [
