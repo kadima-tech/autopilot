@@ -361,10 +361,30 @@ pub struct Recovered {
     pub taken: Vec<TakenCompletion>,
 }
 
+/// What a reconnecting worker says it is still running. `leases` (lease
+/// ids) is exact; `runs` (run ids) is all an older worker sends, and it
+/// cannot tell an old turn of a run from a newer lease of the same run.
+#[derive(Clone, Copy, Default)]
+pub struct Running<'a> {
+    pub runs: Option<&'a [String]>,
+    pub leases: Option<&'a [String]>,
+}
+
+impl Running<'_> {
+    /// Whether the worker still runs this lease; unknown counts as yes.
+    fn has(&self, lease_id: &str, run_id: &str) -> bool {
+        match (self.leases, self.runs) {
+            (Some(leases), _) => leases.iter().any(|id| id == lease_id),
+            (None, Some(runs)) => runs.iter().any(|id| id == run_id),
+            (None, None) => true,
+        }
+    }
+}
+
 /// `adopt`: take back the leases a reconnecting worker process is still
-/// running. Only its own incarnation's work, only runs it says it still has,
-/// and only leases that did not run out while it was away.
-pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, active_runs: Option<&[String]>) -> Result<usize> {
+/// running. Only its own incarnation's work, only leases it says it still
+/// runs, and only leases that did not run out while it was away.
+pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, running: Running<'_>) -> Result<usize> {
     let rows = sqlx::query(&format!(
         "select {RUN_COLUMNS}, l.id as lease_id, l.expires_at <= now() as lapsed, l.runtime_incarnation as lease_incarnation
            from leases l join runs r on r.id = l.run_id
@@ -383,7 +403,8 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, act
                 continue;
             }
         }
-        if active_runs.is_some_and(|runs| !runs.contains(&run.identity.id)) {
+        let lease_id: String = row.try_get("lease_id")?;
+        if !running.has(&lease_id, &run.identity.id) {
             interrupt_lease(db, &run.identity, "the worker no longer has this run in flight").await?;
             continue;
         }
@@ -391,7 +412,7 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, act
             interrupt_lease(db, &run.identity, "the lease expired while the worker was away").await?;
             continue;
         }
-        renew_lease(&mut *db.acquire().await?, &row.try_get::<String, _>("lease_id")?).await?;
+        renew_lease(&mut *db.acquire().await?, &lease_id).await?;
         adopted += 1;
     }
     Ok(adopted)

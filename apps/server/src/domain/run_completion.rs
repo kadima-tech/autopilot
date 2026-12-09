@@ -125,7 +125,7 @@ async fn note_forge_auth_failure(reach: &Reach<'_>, project_id: &str, remote_url
         return None;
     }
     let (forge, _) = reach.host.forge_for_remote(remote_url)?;
-    let answer = reach.host.forge_call_with_db(&forge, "gitAuthFailure", json!([{ "projectId": project_id, "remoteUrl": remote_url, "error": error }])).await.ok()?;
+    let answer = reach.host.forge_call(&forge, "gitAuthFailure", json!([{ "projectId": project_id, "remoteUrl": remote_url, "error": error }])).await.ok()?;
     answer.as_str().filter(|message| !message.is_empty()).map(str::to_string)
 }
 

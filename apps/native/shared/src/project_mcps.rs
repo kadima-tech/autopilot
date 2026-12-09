@@ -331,6 +331,13 @@ pub fn access_payload(project_id: &str, server: &ProjectMcp, access: &[String]) 
     body
 }
 
+/// Whether a stream hint may mean the MCP list changed. `project.mcp.*`
+/// writes, including a PM's `save_mcp` and `remove_mcp`, announce `projects`;
+/// a run's report of a server it could not reach announces `board`.
+pub fn is_mcps_hint(kind: &str) -> bool {
+    kind == "projects" || kind == "board"
+}
+
 /// What a command that may wait for approval answered.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -440,6 +447,13 @@ mod tests {
                 label: (*key).to_owned(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_save_or_removal_announcement_reaches_the_mcp_list() {
+        assert!(is_mcps_hint("projects"), "project.mcp.save and remove announce projects");
+        assert!(is_mcps_hint("board"));
+        assert!(!is_mcps_hint("notes"));
     }
 
     #[test]

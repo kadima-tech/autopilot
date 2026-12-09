@@ -1,26 +1,23 @@
-//! The plugin host: this server starts the plugins' server halves as
-//! processes, decides which are in effect, publishes what they provide and
-//! calls them. Port of `PluginRuntime` (`apps/plugin-host/src/plugins/runtime.ts`);
-//! "The plugin host" in docs/server.md is the design.
+//! The plugin host: this server decides which plugins are in effect, calls
+//! them and publishes what they provide. "The plugin host" in docs/server.md
+//! is the design.
 //!
-//! Two kinds of process, one protocol (`process`):
-//!
-//! - **The built-in host**: one Node process running
-//!   `apps/plugin-host/src/plugins/host-process.ts`, where every built-in (trusted)
-//!   plugin's `setup` runs with the trusted host, as it did in the API.
-//! - **One process per installed plugin**: `plugin-process.mjs` under Node's
-//!   permission model with an empty environment, exactly as
-//!   `isolated.ts` started it. Its storage requests are answered here.
+//! - **Built-in plugins** are native Rust compiled into this server
+//!   (`crate::plugins`).
+//! - **Each installed plugin** is a WebAssembly component in an
+//!   `autopilot-plugin-runner` process of its own (`process`), started with an
+//!   empty environment. Its storage and turn requests are answered here, and
+//!   its trackers are synced here (`installed_tracker`).
 
+pub mod installed_tracker;
 pub mod integrations;
 pub mod process;
-pub mod routes;
 pub mod source;
 pub mod storage;
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -32,14 +29,13 @@ use indexmap::IndexMap;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::tools::ToolRole;
 use autopilot_contracts::workspace::{
-    active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PluginServer, PERMISSION_AGENTS_EXTEND,
+    active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PluginServer, PERMISSION_AGENTS_EXTEND, PERMISSION_TASKS_WRITE,
     PERMISSION_WORKER_EXECUTE,
 };
 use futures_util::future::{join_all, FutureExt};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
-use tokio::sync::OnceCell;
 
 use self::process::{CallError, Launch, PluginProcess, Serve};
 use self::source::normalize;
@@ -52,20 +48,11 @@ use crate::plugins::builtin_server_plugins;
 
 const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-/// The built-in host loads every built-in plugin through tsx before it answers.
-const HOST_START_TIMEOUT: Duration = Duration::from_secs(120);
 const DETECT_CACHE: Duration = Duration::from_secs(15);
 const AGENT_INSTRUCTIONS_MAX: usize = 4000;
-const PERMISSION_TASKS_WRITE: &str = "tasks:write";
 
-/// The `plugin_runtime` row holding what each installed plugin in effect
-/// registered, which the TypeScript API's copy reads instead of starting the
-/// plugin a second time (`HostedPlugin`, `apps/plugin-host/src/plugins/hosted.ts`).
-const INSTALLED_ROW: &str = "installed";
-
-/// The built-in plugin host and an installed plugin's process, under the checkout.
-pub const HOST_ENTRY: &str = "apps/plugin-host/src/plugins/host-process.ts";
-pub const PROCESS_ENTRY: &str = "apps/plugin-host/src/plugins/plugin-process.mjs";
+/// Why an installed plugin with a JavaScript server half does not start.
+const JAVASCRIPT_SERVER: &str = "Its server half is JavaScript, which this Autopilot no longer runs: rebuild it as WebAssembly (\"runtime\": \"wasm\", see the plugin guide)";
 
 /// The commands the plugin host runs.
 pub const COMMANDS: &[&str] = &[
@@ -78,16 +65,14 @@ pub const COMMANDS: &[&str] = &[
     "project.integration.sync",
 ];
 
-/// What only the built-in host can pass a tracker method: the database first,
-/// and a `notify` callback on its last (options) argument, whose calls the
-/// answer reports as `{ result, notified }`.
+/// How a tracker method's answer is wanted: with `notify`, as `{ result,
+/// notified }`, saying whether it changed the board.
 #[derive(Default, Clone, Copy)]
 pub struct TrackerCall {
-    pub db: bool,
     pub notify: bool,
 }
 
-/// The tracker whose settings and claim apply to a ticket, as the built-in host names it.
+/// The tracker whose settings and claim apply to a ticket.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTracker {
@@ -96,7 +81,7 @@ pub struct TaskTracker {
     pub ticket_noun: String,
 }
 
-/// A forge as the built-in host describes it, without calling it.
+/// A forge as its plugin describes it, without calling it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forge {
@@ -185,10 +170,9 @@ impl Provider {
     }
 }
 
-/// Which process answers a plugin tool: the built-in host by key, or an installed plugin's own process by its id there.
+/// Who answers a plugin tool: a native built-in, or an installed plugin's own process by its id there.
 #[derive(Clone)]
 enum ToolOwner {
-    Builtin,
     /// A native built-in plugin's tool: the plugin and its own id for it.
     Native { plugin_id: String, tool_id: String },
     Isolated { plugin_id: String, tool_id: String },
@@ -203,8 +187,6 @@ struct Provided {
     /// What it adds to agents' instructions: (role, instructions).
     agents: Vec<(String, String)>,
     owners: Vec<(String, ToolOwner)>,
-    /// An installed plugin's registrations as its `setup` reported them, for the TypeScript API's copy.
-    registrations: Option<Value>,
     trackers: Vec<(String, String)>,
     /// An installed plugin's trackers: the registry key and the plugin's own id for it.
     isolated_trackers: Vec<(String, String, String)>,
@@ -225,7 +207,7 @@ struct Isolated {
     version: String,
     dir: PathBuf,
     entry: String,
-    /// The hosts a WebAssembly plugin may reach (`server.network`); empty for a Node one.
+    /// The hosts it may reach (`server.network`).
     network: Vec<String>,
     process: PluginProcess,
 }
@@ -239,8 +221,8 @@ struct InEffect {
     checks_availability: HashSet<String>,
     /// `agentExtensions`, in plugin order.
     agents: Vec<(String, String)>,
-    /// Installed plugins' trackers by registry key: (plugin id, tracker id).
-    isolated_trackers: HashMap<String, (String, String)>,
+    /// Installed plugins' trackers by registry key: (plugin id, tracker id, label).
+    isolated_trackers: HashMap<String, (String, String, String)>,
     /// Every tracker in effect, by provider, in registration order.
     trackers: Vec<String>,
     /// The workflow handlers in effect: (plugin id, built in, binding), in reload order.
@@ -252,16 +234,11 @@ struct InEffect {
 pub struct PluginHost {
     db: PgPool,
     data_dir: PathBuf,
-    node: PathBuf,
     plugin_runner: PathBuf,
-    repo_root: PathBuf,
-    trusted: PluginProcess,
     isolated: tokio::sync::Mutex<HashMap<String, Arc<Isolated>>>,
     in_effect: std::sync::RwLock<InEffect>,
     reloading: tokio::sync::Mutex<()>,
     detected: std::sync::Mutex<Option<(Instant, Value)>>,
-    permission_flag: OnceCell<Option<String>>,
-    served: std::sync::RwLock<routes::Served>,
     /// The worker hub, when this server holds the sockets; set once at start.
     hub: std::sync::OnceLock<Arc<crate::domain::worker_hub::WorkerHub>>,
 }
@@ -281,52 +258,16 @@ fn message_of(error: impl std::fmt::Display) -> String {
 }
 
 impl PluginHost {
-    pub fn new(config: &Config, db: PgPool, database_url: &str) -> Arc<PluginHost> {
-        let node = config.node.clone();
-        let plugin_runner = config.plugin_runner.clone();
-        let repo_root = config.repo_root.clone();
-        let data_dir = config.data_dir.clone();
-        let config = config.clone();
-        let database_url = database_url.to_string();
-        Arc::new_cyclic(|host: &Weak<PluginHost>| {
-            let command = move || {
-                let mut command = crate::node::typescript_command(&config, HOST_ENTRY)
-                    .ok_or_else(|| "the plugin host needs its checkout".to_string())?;
-                command
-                    .env("DATABASE_URL", &database_url)
-                    .env("DATA_DIR", config.data_dir.display().to_string())
-                    .env("AUTOPILOT_API_URL", &config.public_url)
-                    .env("AUTOPILOT_SERVER_URL", config.local_url())
-                    .process_group(0);
-                Ok(command)
-            };
-            let weak = host.clone();
-            let serve: Serve = Arc::new(move |method, params| {
-                let weak = weak.clone();
-                async move {
-                    let host = weak.upgrade().ok_or("The control plane is stopping")?;
-                    PluginHost::serve_trusted(&host, &method, &params).await
-                }
-                .boxed()
-            });
-            PluginHost {
-                db,
-                data_dir,
-                node: on_path(&node),
-                plugin_runner,
-                repo_root,
-                trusted: PluginProcess::new(
-                    Launch { name: "host".into(), command: Box::new(command), inherit_output: true, announces_ready: true },
-                    serve,
-                ),
-                isolated: Default::default(),
-                in_effect: Default::default(),
-                reloading: Default::default(),
-                detected: Default::default(),
-                permission_flag: OnceCell::new(),
-                served: Default::default(),
-                hub: Default::default(),
-            }
+    pub fn new(config: &Config, db: PgPool) -> Arc<PluginHost> {
+        Arc::new(PluginHost {
+            db,
+            data_dir: config.data_dir.clone(),
+            plugin_runner: config.plugin_runner.clone(),
+            isolated: Default::default(),
+            in_effect: Default::default(),
+            reloading: Default::default(),
+            detected: Default::default(),
+            hub: Default::default(),
         })
     }
 
@@ -344,36 +285,6 @@ impl PluginHost {
     /// The worker hub, owned, for work that outlives one call (a screen still rendering).
     pub fn worker_hub(&self) -> Option<Arc<crate::domain::worker_hub::WorkerHub>> {
         self.hub.get().cloned()
-    }
-
-    fn core(self: &Arc<Self>) -> crate::domain::hosted_commands::Core {
-        crate::domain::hosted_commands::Core {
-            db: self.db.clone(),
-            data_dir: self.data_dir.clone(),
-            host: self.clone(),
-            hub: self.hub.get().cloned(),
-        }
-    }
-
-    /// What the built-in host may ask of this server.
-    async fn serve_trusted(self: &Arc<Self>, method: &str, params: &Value) -> Result<Value, String> {
-        match method {
-            // A plugin handler emitting an event: delivered here, where the built-in containers' handlers run.
-            "workflow.deliver" => {
-                let event = crate::domain::workflow_dispatch::WorkflowEvent::from_value(params);
-                let core = self.core();
-                let delivered = crate::domain::workflow_dispatch::deliver_workflow_event(&core.reach(), None, &event).await.map_err(|err| format!("{err:#}"))?;
-                Ok(delivered.to_value())
-            }
-            "tracker.list" => {
-                let key = params.get("key").and_then(Value::as_str).unwrap_or_default();
-                let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).isolated_trackers.get(key).cloned();
-                let (plugin_id, tracker_id) = owner.ok_or_else(|| format!("No installed plugin provides the tracker \"{key}\""))?;
-                let params = json!({ "id": tracker_id, "projectId": params["projectId"], "config": params.get("config").cloned().unwrap_or(json!({})) });
-                self.isolated_request(&plugin_id, "tracker.list", params).await
-            }
-            other => Err(format!("The plugin host cannot call \"{other}\"")),
-        }
     }
 
     /// A request to an installed plugin's process. One whose process died is
@@ -396,10 +307,6 @@ impl PluginHost {
         let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).tools.get(key).cloned();
         let context = serde_json::to_value(caller).map_err(message_of)?;
         match owner.ok_or("This tool's plugin is not running.")? {
-            ToolOwner::Builtin => self
-                .trusted_call("tool", json!({ "key": key, "input": input, "context": context }))
-                .await
-                .map_err(message_of),
             ToolOwner::Isolated { plugin_id, tool_id } => {
                 self.isolated_request(&plugin_id, "tool", json!({ "id": tool_id, "input": input, "context": context })).await
             }
@@ -410,23 +317,6 @@ impl PluginHost {
         }
     }
 
-    /// `--permission` from Node 23.5, `--experimental-permission` before; none means no isolation.
-    async fn permission_flag(&self) -> Option<String> {
-        self.permission_flag
-            .get_or_init(|| async {
-                let probe = "const f=process.allowedNodeEnvironmentFlags;process.stdout.write(f.has('--permission')?'--permission':f.has('--experimental-permission')?'--experimental-permission':'')";
-                let output = tokio::process::Command::new(&self.node).arg("-e").arg(probe).output().await.ok()?;
-                Some(String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|flag| !flag.is_empty())
-            })
-            .await
-            .clone()
-    }
-
-    fn process_entry(&self) -> PathBuf {
-        let entry = self.repo_root.join(PROCESS_ENTRY);
-        std::fs::canonicalize(&entry).unwrap_or(entry)
-    }
-
     /// The process an installed plugin runs in, reused while it still describes the installed version.
     async fn isolated_for(&self, manifest: &PluginManifest) -> Result<Arc<Isolated>, String> {
         let server = manifest.server.as_ref();
@@ -434,6 +324,9 @@ impl PluginHost {
         let (Some(dir), Some(entry)) = (dir, server.and_then(|server| server.entry.clone())) else {
             return Err("Its source cannot be run by this Autopilot".into());
         };
+        if !server.is_some_and(PluginServer::is_wasm) {
+            return Err(JAVASCRIPT_SERVER.into());
+        }
         let mut isolated = self.isolated.lock().await;
         if let Some(existing) = isolated.get(&manifest.id) {
             let network = server.map(|server| server.network.as_slice()).unwrap_or_default();
@@ -442,29 +335,14 @@ impl PluginHost {
             }
             existing.process.stop().await;
         }
-        let wasm = server.is_some_and(PluginServer::is_wasm);
-        let flag = if wasm { None } else { self.permission_flag().await };
-        let (node, runner, process_entry, db, plugin_id) = (self.node.clone(), self.plugin_runner.clone(), self.process_entry(), self.db.clone(), manifest.id.clone());
+        let (runner, db, plugin_id) = (self.plugin_runner.clone(), self.db.clone(), manifest.id.clone());
         let folder = dir.clone();
         let command = move || {
-            if wasm {
-                // The sandbox is the runner's: it reads only the component setup names, and starts with nothing of ours.
-                let real = std::fs::canonicalize(&folder).map_err(|err| format!("ENOENT: no such file or directory, realpath '{}' ({err})", folder.display()))?;
-                // The folder is only a label, so `ps` shows which plugin a runner runs.
-                let mut command = tokio::process::Command::new(&runner);
-                command.arg(&real).current_dir(&real).env_clear();
-                return Ok(command);
-            }
-            let flag = flag.clone().ok_or("This Node version cannot isolate plugins (it has no permission model)")?;
+            // The sandbox is the runner's: it reads only the component setup names, and starts with nothing of ours.
             let real = std::fs::canonicalize(&folder).map_err(|err| format!("ENOENT: no such file or directory, realpath '{}' ({err})", folder.display()))?;
-            let mut command = tokio::process::Command::new(&node);
-            command
-                .arg(flag)
-                .arg(format!("--allow-fs-read={}", process_entry.display()))
-                .arg(format!("--allow-fs-read={}{}*", real.display(), std::path::MAIN_SEPARATOR))
-                .arg(&process_entry)
-                .current_dir(&real)
-                .env_clear();
+            // The folder is only a label, so `ps` shows which plugin a runner runs.
+            let mut command = tokio::process::Command::new(&runner);
+            command.arg(&real).current_dir(&real).env_clear();
             Ok(command)
         };
         let serve: Serve = Arc::new(move |method, params| {
@@ -565,13 +443,11 @@ impl PluginHost {
         let workflow = bindings(&setup.workflow);
         let turns = turn_agents(&setup.turns);
         let agents: Vec<(String, String)> = setup.agents.iter().map(agent_pair).collect();
-        let registrations = Some(serde_json::to_value(Setup { forges: Vec::new(), ..setup }).map_err(message_of)?);
         Ok(Provided {
             tools,
             checks_availability: Vec::new(),
             agents,
             owners,
-            registrations,
             trackers: isolated_trackers.iter().map(|(key, label, _)| (key.clone(), label.clone())).collect(),
             isolated_trackers,
             forges: Vec::new(),
@@ -582,8 +458,7 @@ impl PluginHost {
         })
     }
 
-    /// A built-in plugin's registrations: a native one's from this server, any
-    /// other's from the built-in host.
+    /// A built-in plugin's registrations, from its native server half.
     async fn setup_builtin(&self, manifest: &PluginManifest) -> Result<Provided, String> {
         let harnesses = builtin_server_plugins()
             .iter()
@@ -632,36 +507,7 @@ impl PluginHost {
                 ..Provided::default()
             });
         }
-        let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
-        let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
-        let tools: Vec<PluginToolEntry> =
-            setup.tools.iter().map(|tool| serde_json::from_value(tool.clone())).collect::<Result<_, _>>().map_err(message_of)?;
-        Ok(Provided {
-            owners: tools.iter().map(|tool| (tool.key.clone(), ToolOwner::Builtin)).collect(),
-            registrations: None,
-            tools,
-            checks_availability: setup
-                .tools
-                .iter()
-                .filter(|tool| tool.get("checksAvailability") == Some(&Value::Bool(true)))
-                .filter_map(|tool| tool.get("key").and_then(Value::as_str).map(str::to_string))
-                .collect(),
-            agents: setup.agents.iter().map(agent_pair).collect(),
-            trackers: setup
-                .trackers
-                .iter()
-                .map(|tracker| {
-                    let text = |name: &str| tracker.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
-                    (text("id"), text("label"))
-                })
-                .collect(),
-            isolated_trackers: Vec::new(),
-            forges: setup.forges.iter().map(|forge| serde_json::from_value(forge.clone())).collect::<Result<_, _>>().map_err(message_of)?,
-            harnesses,
-            workflow: bindings(&setup.workflow),
-            turns: turn_agents(&setup.turns),
-            worker: None,
-        })
+        Err("This built-in plugin has no native server half".into())
     }
 
     /// Run `setup` for every plugin in effect, swap in what they register and
@@ -677,13 +523,10 @@ impl PluginHost {
         let mut checks_availability: HashSet<String> = HashSet::new();
         let mut agents: Vec<(String, String)> = Vec::new();
         let mut owners: HashMap<String, ToolOwner> = HashMap::new();
-        let mut registrations: Map<String, Value> = Map::new();
         let mut trackers: Vec<(String, String)> = Vec::new();
-        let mut isolated_trackers: HashMap<String, (String, String)> = HashMap::new();
+        let mut isolated_trackers: HashMap<String, (String, String, String)> = HashMap::new();
         let mut forges: Vec<Forge> = Vec::new();
         let mut harnesses: Vec<HarnessDefinition> = Vec::new();
-        // The built-ins the plugin host runs; a native one is not among them.
-        let mut builtins_in_effect: Vec<String> = Vec::new();
         let mut workflow: Vec<(String, bool, WorkflowBinding)> = Vec::new();
         let mut turns: Vec<(String, String, bool)> = Vec::new();
         let mut packages: Vec<Value> = Vec::new();
@@ -721,21 +564,15 @@ impl PluginHost {
                     checks_availability.extend(provided.checks_availability);
                     agents.extend(provided.agents);
                     owners.extend(provided.owners);
-                    if let Some(registered) = provided.registrations {
-                        registrations.insert(manifest.id.clone(), registered);
-                    }
                     trackers.extend(provided.trackers);
-                    for (key, _, tracker_id) in provided.isolated_trackers {
-                        isolated_trackers.insert(key, (manifest.id.clone(), tracker_id));
+                    for (key, label, tracker_id) in provided.isolated_trackers {
+                        isolated_trackers.insert(key, (manifest.id.clone(), tracker_id, label));
                     }
                     forges.extend(provided.forges);
                     harnesses.extend(provided.harnesses);
                     workflow.extend(provided.workflow.into_iter().map(|binding| (manifest.id.clone(), plugin.builtin, binding)));
                     turns.extend(provided.turns.into_iter().map(|agent| (agent, manifest.id.clone(), plugin.builtin)));
                     packages.extend(provided.worker);
-                    if plugin.builtin && !manifest.server.as_ref().is_some_and(PluginServer::is_native) {
-                        builtins_in_effect.push(manifest.id.clone());
-                    }
                     status.insert(manifest.id.clone(), json!({ "state": "running" }));
                 }
                 Err(error) => {
@@ -770,11 +607,6 @@ impl PluginHost {
             }
         }
         let forges: Vec<Forge> = forges.into_iter().filter(|forge| forge.id != "local").collect();
-        let isolated_list: Vec<Value> = isolated_trackers
-            .keys()
-            .filter_map(|key| tracker_registry.iter().find(|(provider, _)| provider == key))
-            .map(|(key, label)| json!({ "key": key, "label": label }))
-            .collect();
         *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect {
             forges: forges.clone(),
             tools: owners,
@@ -786,29 +618,6 @@ impl PluginHost {
             workflow,
             turns,
         };
-        let activated = self
-            .trusted
-            .request(
-                "activate",
-                json!({
-                    "plugins": builtins_in_effect,
-                    "isolatedTrackers": isolated_list,
-                    "harnesses": harnesses,
-                    "nativeTrackers": crate::plugins::native::native_tracker_providers(),
-                }),
-                HOST_START_TIMEOUT,
-            )
-            .await;
-        if let Err(error) = &activated {
-            eprintln!("[server] the plugin host could not put the plugins in effect: {error}");
-        }
-        // A restarted host listens on a new port.
-        match self.trusted.request("routes", json!({}), HOST_START_TIMEOUT).await.map(serde_json::from_value::<routes::Served>) {
-            Ok(Ok(served)) => *self.served.write().unwrap_or_else(|p| p.into_inner()) = served,
-            Ok(Err(error)) => eprintln!("[server] the plugin host described its routes oddly: {error}"),
-            Err(error) => eprintln!("[server] the plugin host is not serving the plugins' routes: {error}"),
-        }
-
         let plugins: Map<String, Value> = installed
             .iter()
             .map(|InstalledPlugin { manifest, .. }| {
@@ -828,23 +637,15 @@ impl PluginHost {
             "forges": forges.iter().map(|forge| json!({ "id": forge.id, "label": forge.label, "remoteHostsContaining": forge.remote_hosts_containing })).collect::<Vec<_>>(),
             "plugins": plugins,
         });
-        for (id, provides) in [(INSTALLED_ROW, Value::Object(registrations)), ("current", published)] {
-            sqlx::query(
-                "insert into plugin_runtime (id, provides, updated_at) values ($1, $2::jsonb, now())
-                 on conflict (id) do update set provides = excluded.provides, updated_at = now()",
-            )
-            .bind(id)
-            .bind(&provides)
-            .execute(&self.db)
-            .await?;
-        }
-        if activated.is_ok() {
-            if let Err(error) = self.trusted.request("integrations.publish", json!({}), CALL_TIMEOUT).await {
-                eprintln!("[server] could not publish the integrations' views: {error}");
-            }
-        }
-        if let Err(error) = self.publish_native_views(&json!({})).await {
-            eprintln!("[server] could not publish the native trackers' views: {error:#}");
+        sqlx::query(
+            "insert into plugin_runtime (id, provides, updated_at) values ('current', $1::jsonb, now())
+             on conflict (id) do update set provides = excluded.provides, updated_at = now()",
+        )
+        .bind(&published)
+        .execute(&self.db)
+        .await?;
+        if let Err(error) = self.publish_views(&json!({})).await {
+            eprintln!("[server] could not publish the integrations' views: {error:#}");
         }
         *self.detected.lock().unwrap_or_else(|p| p.into_inner()) = None;
         if let Some(hub) = self.hub.get() {
@@ -853,17 +654,8 @@ impl PluginHost {
         Ok(())
     }
 
-    /// A call to the built-in host. A host that had stopped is started again
-    /// and the plugins are put back in effect first.
-    async fn trusted_call(&self, method: &str, params: Value) -> Result<Value, CallError> {
-        if !self.trusted.running().await {
-            self.reload().await.map_err(|err| CallError::new(format!("{err:#}")))?;
-        }
-        self.trusted.request(method, params, CALL_TIMEOUT).await
-    }
-
     /// Every plugin handler subscribed to `event` on `agent`, in reload order,
-    /// with what each answered. A handler that throws fails the delivery, as in TypeScript.
+    /// with what each answered. A handler that fails fails the delivery.
     pub async fn workflow_event(&self, agent: &str, event: &str, project_id: &str, payload: &Value, delivery: &Value) -> Result<Vec<Value>, CallError> {
         let mut plugins: Vec<(String, bool)> = Vec::new();
         for (plugin, builtin, binding) in &self.in_effect.read().unwrap_or_else(|p| p.into_inner()).workflow {
@@ -881,12 +673,7 @@ impl PluginHost {
                 continue;
             }
             if builtin {
-                let mut params = params.clone();
-                params["pluginId"] = json!(plugin_id);
-                // The built-in host answers once per handler the plugin subscribed.
-                let answers = self.trusted_call("workflow.event", params).await?;
-                results.extend(answers.as_array().cloned().unwrap_or_default());
-                continue;
+                return Err(CallError::new(format!("The built-in plugin {plugin_id} has no native workflow handler")));
             }
             let plugin = self.isolated.lock().await.get(&plugin_id).cloned().ok_or_else(|| CallError::new("The plugin is not running"))?;
             if !plugin.process.running().await {
@@ -924,7 +711,7 @@ impl PluginHost {
         }
         let params = json!({ "agent": agent, "result": result });
         if builtin {
-            return self.trusted_call("turns.result", params).await;
+            return Err(CallError::new(format!("The built-in plugin {plugin_id} has no native turn handler")));
         }
         self.isolated_request(&plugin_id, "turns.result", params).await.map_err(CallError::new)
     }
@@ -940,22 +727,19 @@ impl PluginHost {
         if let Some(native) = external_source.and_then(|source| self.native_tracker_in_effect(source)) {
             return Ok(Some(describe(native)));
         }
-        let answer = self.trusted_call("tracker.forTask", json!({ "externalSource": external_source })).await?;
-        let hosted: Option<TaskTracker> = serde_json::from_value(answer).ok();
-        if external_source.is_some() {
-            return Ok(hosted);
+        let installed = |provider: &str| {
+            let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
+            in_effect.isolated_trackers.get(provider).map(|(_, _, label)| {
+                let tracker = installed_tracker::InstalledTracker { provider, label };
+                TaskTracker { provider: provider.to_string(), label: label.clone(), ticket_noun: tracker.ticket_noun() }
+            })
+        };
+        if let Some(source) = external_source {
+            return Ok(installed(source));
         }
-        // A card from no tracker: the first tracker in registration order that governs such cards, native or not.
+        // A card from no tracker: the first native tracker in registration order that governs such cards.
         let order = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).trackers.clone();
-        for provider in order {
-            if let Some(native) = self.native_tracker_in_effect(&provider).filter(|tracker| tracker.governs_local_cards()) {
-                return Ok(Some(describe(native)));
-            }
-            if hosted.as_ref().is_some_and(|tracker| tracker.provider == provider) {
-                return Ok(hosted);
-            }
-        }
-        Ok(hosted)
+        Ok(order.iter().find_map(|provider| self.native_tracker_in_effect(provider).filter(|tracker| tracker.governs_local_cards()).map(describe)))
     }
 
     /// The native tracker with this provider, while it is in effect.
@@ -982,7 +766,7 @@ impl PluginHost {
                     None => false,
                 }
             } else {
-                self.trusted_call("tool.available", json!({ "key": tool.key, "projectId": project_id })).await.is_ok_and(|answer| answer == Value::Bool(true))
+                false
             };
             let usage = tool.usage.as_str().map(str::to_string);
             out.insert(tool.key.clone(), PluginLeaseTool { usage, available });
@@ -1022,32 +806,18 @@ impl PluginHost {
 
     /// `method` (a dotted path: `ci.runs`) on a forge in effect.
     pub async fn forge_call(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
-        self.dispatch_forge(forge, method, args, false).await
+        self.dispatch_forge(forge, method, args).await
     }
 
-    /// [`Self::forge_call`] with the built-in host's database added to the
-    /// first argument, an options object. A native forge reaches the database itself.
-    pub async fn forge_call_with_db(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
-        self.dispatch_forge(forge, method, args, true).await
-    }
-
-    /// Every forge call: a native forge in effect answers here, any other in the plugin host.
-    async fn dispatch_forge(&self, forge: &str, method: &str, args: Value, db: bool) -> Result<Value, CallError> {
-        if let Some(native) = crate::plugins::native::native_forge(forge) {
-            if !self.forges().iter().any(|entry| entry.id == forge) {
-                return Err(CallError::new(format!("No forge \"{forge}\" is in effect")));
-            }
-            let args = match args {
-                Value::Array(args) => args,
-                _ => Vec::new(),
-            };
-            return native.call(&self.reach(), method, args).await;
-        }
-        let mut params = json!({ "forge": forge, "method": method, "args": args });
-        if db {
-            params["db"] = Value::Bool(true);
-        }
-        self.trusted_call("forge.call", params).await
+    /// Every forge call: a native forge in effect answers it.
+    async fn dispatch_forge(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
+        let native = crate::plugins::native::native_forge(forge).filter(|_| self.forges().iter().any(|entry| entry.id == forge));
+        let native = native.ok_or_else(|| CallError::new(format!("No forge \"{forge}\" is in effect")))?;
+        let args = match args {
+            Value::Array(args) => args,
+            _ => Vec::new(),
+        };
+        native.call(&self.reach(), method, args).await
     }
 
     /// Tell the CI plugin a workstream's branch CI newly read as failed (`setBranchCiFailedListener`).
@@ -1148,29 +918,43 @@ impl PluginHost {
             .collect())
     }
 
-    /// A tracker's method: a native tracker's here, any other on the built-in
-    /// host (which proxies an installed plugin's tracker to its process). With
-    /// `notify` the answer is `{ result, notified }`.
+    /// A tracker's method: a native tracker's, or an installed plugin's synced
+    /// here with the tickets its process lists. With `notify` the answer is
+    /// `{ result, notified }`.
     pub async fn tracker_call(&self, provider: &str, method: &str, args: Vec<Value>, with: TrackerCall) -> Result<Value, CallError> {
-        if let Some(native) = self.native_tracker_in_effect(provider) {
-            let answer = native.call(&self.reach(), method, args).await?;
-            return Ok(if with.notify { json!({ "result": answer.result, "notified": answer.notified }) } else { answer.result });
-        }
-        self.trusted_call("tracker.call", json!({ "provider": provider, "method": method, "args": args, "db": with.db, "notify": with.notify }))
-            .await
+        let answer = if let Some(native) = self.native_tracker_in_effect(provider) {
+            native.call(&self.reach(), method, args).await?
+        } else {
+            let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).isolated_trackers.get(provider).cloned();
+            let (plugin_id, tracker_id, label) = owner.ok_or_else(|| CallError::new(format!("No tracker \"{provider}\" is in effect")))?;
+            let tracker = installed_tracker::InstalledTracker { provider, label: &label };
+            let list = |project_id: String, config: Value| {
+                let params = json!({ "id": tracker_id, "projectId": project_id, "config": config });
+                let plugin_id = plugin_id.clone();
+                async move { self.isolated_request(&plugin_id, "tracker.list", params).await }
+            };
+            let answer = tracker.call(&self.db, method, &args, list).await?;
+            if matches!(method, "syncProject" | "syncAll") {
+                self.publish_views(&json!({ "provider": provider })).await.map_err(|err| CallError::new(format!("{err:#}")))?;
+            }
+            answer
+        };
+        Ok(if with.notify { json!({ "result": answer.result, "notified": answer.notified }) } else { answer.result })
     }
 
     /// `publishIntegrationViews` for the connections `only` names (`{ id }`,
-    /// `{ provider }`), or for all with `{}`: the built-in host publishes its
-    /// trackers' connections, and this server the native trackers'.
+    /// `{ provider }`), or for all with `{}`.
     pub async fn publish_integrations(&self, only: Value) -> Result<(), CallError> {
-        self.trusted_call("integrations.publish", only.clone()).await?;
-        self.publish_native_views(&only).await.map_err(|err| CallError::new(format!("{err:#}")))
+        self.publish_views(&only).await.map_err(|err| CallError::new(format!("{err:#}")))
     }
 
-    async fn publish_native_views(&self, only: &Value) -> Result<()> {
-        let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).trackers.clone();
-        crate::domain::project_integrations::publish_native_views(&self.db, only, &in_effect).await
+    async fn publish_views(&self, only: &Value) -> Result<()> {
+        let (trackers, installed) = {
+            let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
+            (in_effect.trackers.clone(), in_effect.isolated_trackers.keys().cloned().collect::<Vec<_>>())
+        };
+        crate::domain::project_integrations::publish_native_views(&self.db, only, &trackers).await?;
+        crate::domain::project_integrations::publish_installed_views(&self.db, only, &installed).await
     }
 
     /// `providerForRemote`: the forge in effect that owns `remote_url`, as (id, label); `None` for the local mirror.
@@ -1182,21 +966,6 @@ impl PluginHost {
             .collect();
         let id = crate::domain::providers::provider_for_remote(&described, Some(remote_url), None);
         forges.into_iter().find(|forge| forge.id == id).map(|forge| (forge.id, forge.label))
-    }
-
-    /// Where to forward a request one of the built-in plugins' routes serves,
-    /// starting the built-in host again first when it had stopped.
-    pub async fn route_base(&self, method: &str, path: &str) -> Option<String> {
-        if !self.served.read().unwrap_or_else(|p| p.into_inner()).serves(method, path) {
-            return None;
-        }
-        if !self.trusted.running().await {
-            if let Err(error) = self.reload().await {
-                eprintln!("[server] the plugin host did not start again: {error:#}");
-            }
-        }
-        let url = self.served.read().unwrap_or_else(|p| p.into_inner()).url.clone();
-        (!url.is_empty()).then_some(url)
     }
 
     /// Fetch a plugin's source and return its manifest, ready to be stored
@@ -1268,18 +1037,7 @@ impl PluginHost {
         for (_, plugin) in self.isolated.lock().await.drain() {
             plugin.process.stop().await;
         }
-        self.trusted.stop().await;
     }
-}
-
-/// `node` as a path: an installed plugin's process starts with no `PATH` to look it up on.
-fn on_path(program: &Path) -> PathBuf {
-    if program.components().count() > 1 {
-        return program.to_path_buf();
-    }
-    std::env::var_os("PATH")
-        .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join(program)).find(|candidate| candidate.is_file()))
-        .unwrap_or_else(|| program.to_path_buf())
 }
 
 /// `toolEntry` for an installed plugin's tool descriptor.

@@ -27,7 +27,7 @@ async fn shutdown_signal() {
 }
 
 async fn run() -> Result<()> {
-    let config = Arc::new(Config::from_env(config::find_repo_root())?);
+    let config = Arc::new(Config::from_env()?);
     auth::assert_safe_bind(&config.host, &config.auth)?;
 
     println!("[server] starting: open database");
@@ -58,7 +58,7 @@ async fn run() -> Result<()> {
         }
     };
     println!("[server] starting: plugins");
-    let plugin_host = PluginHost::new(&config, database.pool.clone(), &database.url);
+    let plugin_host = PluginHost::new(&config, database.pool.clone());
     let context = RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: plugin_host.clone() };
     let hub = WorkerHub::new(database.pool.clone(), config.auth.clone(), context);
     hub.configure_workspace(&config.data_dir).await;
@@ -73,6 +73,7 @@ async fn run() -> Result<()> {
     if let Some(every) = integration_sync::poll_interval(|name| std::env::var(name).ok()) {
         integration_sync::start_polling(database.pool.clone(), &plugin_host, every);
     }
+    autopilot_server::domain::mcp_oauth::start_renewing(database.pool.clone());
     hub.recover_turns().await;
     if let Err(err) = autopilot_server::domain::checkout_provisioning::clear(&database.pool).await {
         eprintln!("[server] could not end the Verify steps a restart interrupted: {err}");

@@ -14,30 +14,6 @@ ENV PNPM_HOME=/pnpm \
 RUN corepack enable
 WORKDIR /app
 
-# Every package and plugin manifest, gathered rather than listed, so a new
-# plugin cannot ship without its dependencies. A pattern with no match (no
-# built-in plugin is a JavaScript package any more) is skipped.
-FROM base AS manifests
-COPY packages packages
-COPY plugins plugins
-RUN mkdir -p /manifests && for f in packages/*/package.json plugins/*/package.json; do \
-      [ -f "$f" ] || continue; \
-      mkdir -p "/manifests/$(dirname "$f")" && cp "$f" "/manifests/$f"; \
-    done
-
-FROM base AS deps
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/plugin-host/package.json apps/plugin-host/
-COPY --from=manifests /manifests ./
-RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
-    pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
-COPY tsconfig.base.json ./
-COPY packages packages
-COPY plugins plugins
-COPY packages/contracts/src packages/contracts/src
-COPY apps/plugin-host apps/plugin-host
-COPY skills skills
-
 # The Rust binaries: the worker (apps/worker) and the control plane's server
 # (apps/server), built together so both images share one compile. The images
 # have no native app, so the workspace is narrowed to the crates these build
@@ -128,18 +104,15 @@ RUN echo "harness CLIs as of ${HARNESS_CLI_REFRESH}" \
 RUN mkdir -p /home/node/.claude /home/node/.codex /home/node/.config/opencode /home/node/.local/share/opencode \
  && chown -R node:node /home/node
 
-# autopilot-server owns the port and the database, answers the routes ported
-# to Rust and starts the TypeScript API from /app behind it for the rest
-# (docs/server.md).
+# autopilot-server owns the port and the database and answers every route;
+# built-in plugins are compiled into it (docs/server.md).
 FROM os AS api
-COPY --from=deps --chown=root:root /app /app
 COPY --from=rust-build /usr/local/bin/autopilot-server /usr/local/bin/autopilot-server
 # Installed WebAssembly plugins run in it; the server finds it beside itself.
 COPY --from=rust-build /usr/local/bin/autopilot-plugin-runner /usr/local/bin/autopilot-plugin-runner
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT} \
     AUTOPILOT_HOST=0.0.0.0 \
-    AUTOPILOT_REPO_ROOT=/app \
     PORT=3001
 USER node
 EXPOSE 3001

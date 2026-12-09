@@ -19,10 +19,13 @@ java=${JAVA:-java}
 all='TypeOK OneActiveLease StaleWritesRejected CompletedRunNotRerun PlatformNeverEndsARun NoWorkLost HeldLeaseIsRunning'
 
 # check | Mutation | FixKeyByLease | FixRecoverFinished | rules ("all" or a list) | expected
+# Today's code keys the worker's turns by lease (FixKeyByLease, #931) and
+# does not yet finish a taken completion in recover (FixRecoverFinished).
+# The finding-stale/adopt checks put the worker back as it was before #931.
 # The mutations run on the "fixed" model, so the rule they break is theirs alone.
 checks="
 fixed|none|TRUE|TRUE|all|pass
-as-is|none|FALSE|FALSE|all|a finding
+as-is|none|TRUE|FALSE|all|CompletedRunNotRerun
 finding-rerun-after-restart|none|TRUE|FALSE|all|CompletedRunNotRerun
 finding-stale-cancels-new-turn|none|FALSE|TRUE|PlatformNeverEndsARun|PlatformNeverEndsARun
 finding-adopt-by-run-id|none|FALSE|TRUE|HeldLeaseIsRunning|HeldLeaseIsRunning

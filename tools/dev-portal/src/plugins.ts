@@ -1,7 +1,6 @@
 /**
  * The plugin references: the manifest format (the zod schemas in
- * `packages/contracts/src/workspace.ts`), the server host API
- * (`packages/plugin-api/src/index.ts`) and the plugins in this repository.
+ * `packages/contracts/src/workspace.ts`) and the plugins in this repository.
  */
 import ts from "typescript";
 import type { z } from "zod";
@@ -10,6 +9,7 @@ import {
   CONTRIBUTION_KINDS,
   MANIFEST_VERSION,
   PERMISSION_AGENTS_EXTEND,
+  PERMISSION_TASKS_WRITE,
   PERMISSION_WORKER_EXECUTE,
   PLUGIN_MANIFEST_FILE,
   PluginClient,
@@ -22,7 +22,6 @@ import {
   WORKER_PLUGIN_API_VERSION,
   manifestProblem,
 } from "@autopilot/contracts";
-import { PERMISSION_TASKS_WRITE } from "@autopilot/plugin-api";
 import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
 import { folders, exists, read } from "./repo";
@@ -30,9 +29,7 @@ import { fieldRows, toJsonSchema } from "./schema";
 import { flat, jsDoc, parse, propertyName, zodFieldDocs } from "./tsdoc";
 
 export const MANIFEST_SOURCE = "packages/contracts/src/workspace.ts";
-export const HOST_API_SOURCE = "packages/plugin-api/src/index.ts";
 export const MANIFEST_PAGE = "docs/portal/reference/plugin-manifest.md";
-export const HOST_API_PAGE = "docs/portal/reference/plugin-host-api.md";
 
 export interface PluginFolder {
   /** The folder, such as `plugins/linear`. */
@@ -160,106 +157,4 @@ export function renderManifestPage(): string {
     ),
     "",
   ].join("\n");
-}
-
-interface ApiMember {
-  name: string;
-  signature: string;
-  optional: boolean;
-  doc: string;
-}
-
-interface ApiDeclaration {
-  kind: "interface" | "function" | "const";
-  name: string;
-  doc: string;
-  members: ApiMember[];
-  signature: string;
-}
-
-function memberSignature(member: ts.TypeElement): string {
-  if (ts.isMethodSignature(member)) {
-    const params = member.parameters.map((p) => flat(p.getText())).join(", ");
-    return `${propertyName(member.name)}(${params}): ${member.type ? flat(member.type.getText()) : "void"}`;
-  }
-  if (ts.isPropertySignature(member)) {
-    const readonly = member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ? "readonly " : "";
-    return `${readonly}${propertyName(member.name)}${member.questionToken ? "?" : ""}: ${member.type ? flat(member.type.getText()) : "unknown"}`;
-  }
-  return flat(member.getText());
-}
-
-/** The exported interfaces, functions and constants of the plugin API, in source order. */
-export function readHostApi(): ApiDeclaration[] {
-  const source = parse(HOST_API_SOURCE);
-  const declarations: ApiDeclaration[] = [];
-  const exported = (node: ts.Node) =>
-    ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
-  for (const statement of source.statements) {
-    if (!exported(statement)) continue;
-    if (ts.isInterfaceDeclaration(statement)) {
-      declarations.push({
-        kind: "interface",
-        name: statement.name.text,
-        doc: jsDoc(statement),
-        signature: "",
-        members: statement.members.map((member) => ({
-          name: member.name ? propertyName(member.name) : "",
-          signature: memberSignature(member),
-          optional: Boolean((member as ts.PropertySignature).questionToken),
-          doc: jsDoc(member),
-        })),
-      });
-    } else if (ts.isFunctionDeclaration(statement) && statement.name) {
-      const params = statement.parameters.map((p) => flat(p.getText())).join(", ");
-      declarations.push({
-        kind: "function",
-        name: statement.name.text,
-        doc: jsDoc(statement),
-        signature: `${statement.name.text}(${params}): ${statement.type ? flat(statement.type.getText()) : "void"}`,
-        members: [],
-      });
-    } else if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name)) continue;
-        declarations.push({
-          kind: "const",
-          name: declaration.name.text,
-          doc: jsDoc(statement),
-          signature: `${declaration.name.text} = ${flat(declaration.initializer?.getText() ?? "")}`,
-          members: [],
-        });
-      }
-    }
-  }
-  return declarations;
-}
-
-export function renderHostApiPage(): string {
-  const declarations = readHostApi();
-  const lines = [
-    generatedBanner(HOST_API_SOURCE),
-    "",
-    "# Server plugin API",
-    "",
-    `What a built-in JavaScript plugin's server half in the Node plugin host is written against: \`@autopilot/plugin-api\` ([\`${HOST_API_SOURCE}\`](${relativePath(HOST_API_PAGE, HOST_API_SOURCE)})). ` +
-      "An installed plugin's server half is WebAssembly written against the Rust SDK in `crates/plugin-sdk` instead (see the plugin guide).",
-    "",
-  ];
-  const interfaces = declarations.filter((d) => d.kind === "interface");
-  const values = declarations.filter((d) => d.kind !== "interface");
-  for (const declaration of interfaces) {
-    lines.push(`## ${declaration.name}`, "");
-    if (declaration.doc) lines.push(declaration.doc, "");
-    lines.push(
-      table(
-        ["Member", "Description"],
-        declaration.members.map((member) => [code(member.signature), member.doc]),
-      ),
-      "",
-    );
-  }
-  lines.push("## Functions and constants", "");
-  lines.push(table(["Export", "Description"], values.map((value) => [code(value.signature), value.doc])), "");
-  return lines.join("\n");
 }

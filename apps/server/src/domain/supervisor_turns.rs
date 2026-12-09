@@ -265,12 +265,13 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
         Ok(resolved) => Ok(resolved),
         Err(_) => resolve(&configured),
     };
-    let (adapter, model) = match resolved {
-        Ok(resolved) => resolved,
+    let (adapter, model, fell_back) = match resolved {
+        Ok(resolved) => (resolved.adapter, resolved.model, resolved.fell_back),
         Err(error) if input.adapter.is_some() => return Err(refused(StatusCode::BAD_REQUEST, error)),
         Err(_) => return Ok(None),
     };
-    let profile_id = input.profile_id.clone();
+    // An account belongs to the harness it was chosen with; a fallback uses its own.
+    let profile_id = input.profile_id.clone().filter(|_| fell_back.is_none());
     if let Some(profile) = &profile_id {
         if input.adapter.as_deref() != Some(adapter.as_str()) {
             return Err(refused(StatusCode::BAD_REQUEST, "Choose the harness for this account before sending."));
@@ -287,6 +288,9 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
         data.insert("voice".into(), voice.clone());
     }
     data.extend(turn_data.clone());
+    if let Some(note) = &fell_back {
+        data.insert("harnessFallback".into(), json!(note));
+    }
     let mut tx = db.begin().await?;
     let inserted: Option<String> = sqlx::query_scalar(
         "insert into chat_turns(id,surface,chat_id,request_key,adapter,model,profile_id,data)
@@ -315,7 +319,11 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
         route["projectIds"] = json!(ids);
         append(&mut tx, chat_id, Some(&turn_id), "voice.route", route).await?;
     }
-    append(&mut tx, chat_id, Some(&turn_id), "turn.status", json!({ "status": "queued", "projectIds": ids })).await?;
+    let mut queued = json!({ "status": "queued", "projectIds": ids });
+    if let Some(note) = &fell_back {
+        queued["harnessFallback"] = json!(note);
+    }
+    append(&mut tx, chat_id, Some(&turn_id), "turn.status", queued).await?;
     tx.commit().await?;
     Ok(Some(json!({ "turnId": turn_id })))
 }
@@ -545,7 +553,10 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
     let chat_id = text(&turn, "chat_id").unwrap_or_default();
     match kind {
         "complete" => {
-            let visible: Vec<String> = sqlx::query_scalar("select id from projects").fetch_all(db).await?;
+            let visible: Vec<String> = sqlx::query_scalar("select id from projects where owner_profile_id=$1")
+                .bind(supervisor::SUPERVISOR_PROFILE)
+                .fetch_all(db)
+                .await?;
             let scoped = data_of(&turn)["projectIds"].as_array().cloned().unwrap_or_default();
             if scoped.iter().any(|id| !id.as_str().is_some_and(|id| visible.iter().any(|known| known == id))) {
                 finish(hub, &turn_id, "failed", "", Some(ACCESS_CHANGED_ANSWER)).await?;

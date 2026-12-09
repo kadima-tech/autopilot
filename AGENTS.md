@@ -9,11 +9,10 @@ control-plane data adds it there and consumes it from native. The worker is
 Rust (`apps/worker`, the `autopilot-worker` binary). The control plane is
 `apps/server` (`autopilot-server`): every route, the database, the workers'
 sockets, the stream and the plugin host (`docs/server.md`). The TypeScript
-API it replaced is gone. `apps/plugin-host` is the Node side of the plugin
-host: the built-in plugins' process (`src/plugins/host-process.ts`) and the
-TypeScript modules the plugins import. Installed plugins are WebAssembly
-components (Rust SDK in `crates/plugin-sdk`) run by `apps/plugin-runner`. New
-routes go in `apps/server`.
+API it replaced is gone, as is the Node plugin host: built-in plugins are
+native Rust in `apps/server/src/plugins`, and installed plugins are
+WebAssembly components (Rust SDK in `crates/plugin-sdk`) run by
+`apps/plugin-runner`. New routes go in `apps/server`.
 
 ## Code structure: one implementation, reused
 
@@ -31,12 +30,10 @@ routes go in `apps/server`.
   plugin's client half (`apps/native/plugins/linear`, `.../github`),
   contributed into the Projects view's `integrations` slot; the Projects
   crate names no tracker. What connection panels share is in
-  `autopilot_kit::tracker_panel`. `apps/plugin-host` never imports from
-  `plugins/`: it reaches a tracker or forge through its registry
-  (`apps/plugin-host/src/domain/trackers.ts`, `apps/plugin-host/src/domain/providers`), and
-  never branch on a tracker's or forge's name. A plugin may import from
-  `apps/plugin-host`. Tests that need a tracker or forge in effect call
-  `startBuiltinPlugins`.
+  `autopilot_kit::tracker_panel`. The server reaches a tracker or forge
+  through the plugin host's registries (`NativeTracker`, `NativeForge` in
+  `apps/server/src/plugins/native.rs`) and never branches on a tracker's or
+  forge's name.
 - Harnesses are plugins, in two halves. `plugins/harness-*` holds the
   harness's declaration as data (`definition.json`, typed by
   `HarnessDefinition`) and a manifest whose server half is native

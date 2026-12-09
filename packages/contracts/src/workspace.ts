@@ -96,7 +96,7 @@ export const PluginServer = z
   .looseObject({
     /** The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server. */
     entry: z.string().trim().min(1).max(400).optional(),
-    /** Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only. */
+    /** Where it runs: `native`, code compiled into the server, for a built-in plugin only; `wasm`, a WebAssembly component in a runner process; `node` (the default), a JavaScript module, which no longer runs. */
     runtime: PluginServerRuntime.optional(),
     /** The server plugin API version it was written against. */
     api: z.number().int().min(1),
@@ -136,6 +136,9 @@ export const PERMISSION_WORKER_EXECUTE = "worker:execute";
 
 /** What an installed plugin must ask for to add to an agent's instructions. */
 export const PERMISSION_AGENTS_EXTEND = "agents:extend";
+
+/** What an installed plugin must ask for to register a tracker (its tickets become cards). */
+export const PERMISSION_TASKS_WRITE = "tasks:write";
 
 /** What a plugin whose server half sends HTTP requests (`server.network`) must ask for. */
 export const PERMISSION_NETWORK_FETCH = "network:fetch";
