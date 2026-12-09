@@ -728,6 +728,7 @@ mod tests {
         fn outdated(&self, mount_point: &Path) -> bool {
             self.mounted.lock().unwrap().get(mount_point).is_some_and(|container| container.join("old-format").exists())
         }
+        #[cfg(unix)]
         async fn copy_volume(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
             let (from, to) = (from.to_path_buf(), to.to_path_buf());
             tokio::task::spawn_blocking(move || autopilot_worker_kit::tree::copy_tree(&from, &to, &from, false)).await??;
@@ -861,6 +862,7 @@ mod tests {
         assert!(before - after >= 150 << 20, "compaction gave the deleted file's space back: {before} -> {after}");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_outdated_volume_is_rebuilt_without_its_caches_and_swapped_in() {
         let dir = tempfile::tempdir().unwrap();
