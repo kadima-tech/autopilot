@@ -940,6 +940,49 @@ fn payload_value(row: &ChatEventRow) -> Value {
 /// Events the model emits while it works; they fold into one burst.
 pub const WORKSTREAM_ACTIVITY_TYPES: &[&str] = &["run.progress", "agent.thinking", "tool.call", "file.changed", "git.commit", "test.result"];
 
+/// What an agent's turn reports that a workstream transcript shows: its
+/// activity, messages and images. A workflow node's turn keeps exactly these
+/// on its step workstream, so they render as an engineering run's do.
+pub const AGENT_TURN_TYPES: &[&str] = &[
+    "run.progress",
+    "agent.thinking",
+    "tool.call",
+    "file.changed",
+    "git.commit",
+    "test.result",
+    "agent.message",
+    "agent.image",
+    "agent.image.missing",
+];
+
+/// A finished workflow step whose agent reported nothing: no agent started on it.
+pub const STEP_NEVER_RAN: &str = "This step never ran: no agent started on it.";
+/// A finished workflow step whose agent ran and reported nothing.
+pub const STEP_RAN_QUIETLY: &str = "The agent ran but reported no turns.";
+/// A finished workflow step from before node turns were kept on its workstream.
+pub const STEP_TURNS_NOT_RECORDED: &str = "No agent turns were recorded: this step ran before node runs kept them.";
+
+/// What a finished workflow step's transcript says when it shows no agent
+/// turns, and the `step.status` row it follows: that the step never ran, ran
+/// without a word, or ran before its turns were kept. None while it is still
+/// queued or running, when it shows turns, or on a workstream that is not a step.
+pub fn step_turns_note(rows: &[ChatEventRow]) -> Option<(&ChatEventRow, &'static str)> {
+    let status = |row: &ChatEventRow| s(row.payload.get("status"));
+    let statuses: Vec<&ChatEventRow> = rows.iter().filter(|row| row.kind == "step.status").collect();
+    let last = *statuses.last()?;
+    if matches!(status(last).as_str(), "queued" | "running") || rows.iter().any(|row| AGENT_TURN_TYPES.contains(&row.kind.as_str())) {
+        return None;
+    }
+    let note = if !statuses.iter().any(|row| status(row) == "running") {
+        STEP_NEVER_RAN
+    } else if statuses.iter().any(|row| row.payload.get("recordsTurns") == Some(&Value::Bool(true))) {
+        STEP_RAN_QUIETLY
+    } else {
+        STEP_TURNS_NOT_RECORDED
+    };
+    Some((last, note))
+}
+
 /// The entry for one activity event, on every surface that shows the full stream.
 fn activity_entries(row: &ChatEventRow) -> Vec<ChatEntry> {
     let kind = row.kind.as_str();
@@ -957,6 +1000,8 @@ fn activity_entries(row: &ChatEventRow) -> Vec<ChatEntry> {
 pub struct WorkstreamState {
     first_task_seq: Option<i64>,
     answered_turns: HashSet<String>,
+    /// A finished step's note on its missing turns (`step_turns_note`).
+    step_note: Option<ChatEntry>,
 }
 
 /// The first task row is the opening objective, unless a user message came first.
@@ -1021,7 +1066,7 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "investigate.watch.started" => crate::investigate::investigation_watch_label(&s(get("stream")), &s(get("computer"))),
         "investigate.watch.stopped" => crate::investigate::investigation_watch_stopped_label(&s(get("stream")), &s(get("reason"))),
         // Discovery's own account of itself: one text, shared with the ticket.
-        "discovery.recorded" | "discovery.decided" | "review.automated" | "step.status" => {
+        "discovery.recorded" | "discovery.decided" | "review.automated" | "step.status" | "workflow.delivered" => {
             let message = s(get("message"));
             if message.is_empty() { row.kind.clone() } else { message }
         }
@@ -1144,11 +1189,20 @@ impl ChatProjection for WorkstreamProjection {
     }
 
     fn prepare(&self, rows: &[ChatEventRow]) -> WorkstreamState {
-        WorkstreamState { first_task_seq: first_task_prompt_seq(rows), answered_turns: turns_with_agent_answer(rows) }
+        let step_note = step_turns_note(rows).map(|(row, note)| {
+            let mut entry = base(row, ChatRole::System, ChatEntryKind::Text, Some(format!("step-note-{}", row.seq)));
+            entry.text = Some(note.to_string());
+            entry
+        });
+        WorkstreamState { first_task_seq: first_task_prompt_seq(rows), answered_turns: turns_with_agent_answer(rows), step_note }
     }
 
     fn entries(&self, row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEntry> {
         workstream_entries(row, state)
+    }
+
+    fn trailing(&self, state: &WorkstreamState) -> Vec<ChatEntry> {
+        state.step_note.iter().cloned().collect()
     }
 }
 
@@ -1809,6 +1863,60 @@ mod tests {
         let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
         let texts: Vec<_> = entries.iter().map(|entry| (entry.role, entry.text.as_deref())).collect();
         assert_eq!(texts, vec![(ChatRole::System, Some("Discovery · Needs you")), (ChatRole::System, Some("Risk accepted by Ada."))]);
+    }
+
+    #[test]
+    fn a_workflow_step_shows_its_turns_or_says_why_it_has_none() {
+        let at = "2026-12-09T10:00:00Z";
+        let status = |seq: i64, state: &str, recorded: bool| {
+            let mut payload = json!({ "turnId": "nturn_1", "status": state, "message": format!("Review {state}") });
+            if recorded {
+                payload["recordsTurns"] = json!(true);
+            }
+            row(seq, "step.status", payload, at, None)
+        };
+        let texts = |rows: &[ChatEventRow]| -> Vec<String> {
+            chat_entries_from_events(&WorkstreamProjection, rows, false).iter().filter_map(|entry| entry.text.clone()).collect()
+        };
+        // Its turns, as an engineering run's.
+        let ran = vec![
+            status(1, "queued", true),
+            status(2, "running", false),
+            row(3, "tool.call", json!({ "name": "Read", "output": "a" }), at, Some("nturn_1")),
+            row(4, "agent.message", json!({ "text": "Approved." }), at, Some("nturn_1")),
+            status(5, "completed", false),
+        ];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &ran, false);
+        assert!(entries.iter().any(|entry| entry.activity.is_some()));
+        assert_eq!(texts(&ran), vec!["Review queued", "Review running", "Approved.", "Review completed"]);
+        // Still under way: nothing to explain yet.
+        assert_eq!(texts(&[status(1, "queued", true), status(2, "running", false)]), vec!["Review queued", "Review running"]);
+        // Never started, ran quietly, or ran before turns were kept.
+        assert_eq!(texts(&[status(1, "queued", true), status(2, "cancelled", false)]).last().map(String::as_str), Some(STEP_NEVER_RAN));
+        assert_eq!(
+            texts(&[status(1, "queued", true), status(2, "running", false), status(3, "completed", false)]).last().map(String::as_str),
+            Some(STEP_RAN_QUIETLY)
+        );
+        assert_eq!(
+            texts(&[status(1, "queued", false), status(2, "running", false), status(3, "completed", false)]).last().map(String::as_str),
+            Some(STEP_TURNS_NOT_RECORDED)
+        );
+        // An engineering workstream has no step note.
+        assert_eq!(texts(&[row(1, "git.pushed", json!({ "sha": "0123456789" }), at, None)]), vec!["Pushed 0123456 to the forge"]);
+    }
+
+    #[test]
+    fn a_workflow_delivery_reads_as_its_message() {
+        let rows = vec![row(
+            1,
+            "workflow.delivered",
+            json!({ "event": "pr.opened", "from": { "id": "engineering", "title": "Engineering" }, "reached": [], "message": "pr.opened from Engineering reached no node" }),
+            "2026-12-09T10:00:00Z",
+            None,
+        )];
+        let entries = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+        assert_eq!(entries[0].text.as_deref(), Some("pr.opened from Engineering reached no node"));
+        assert_eq!(entries[0].role, ChatRole::System);
     }
 
     #[test]

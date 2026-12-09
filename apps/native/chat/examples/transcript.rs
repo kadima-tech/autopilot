@@ -31,7 +31,10 @@
 //! agent-to-agent thread, and the Head of Product's instruction as a PM's
 //! conversation shows it, labelled with its sender. `streamed` is a Grok
 //! answer streamed word by word, stored as one row per word, projected by
-//! the contracts' chat projection: one message.
+//! the contracts' chat projection: one message. `review-run` is a review
+//! node's step after its run, its agent turns and the workflow event it sent;
+//! `review-run-older` the same run from before node runs kept their turns,
+//! and `review-run-never` a step no agent took.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -668,7 +671,61 @@ fn streamed_model() -> ChatViewModel {
     ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
 }
 
+/// A review node's step workstream as the control plane stores it, through
+/// the contracts' own workstream projection: `review-run` is a run since node
+/// runs keep their agent turns (the event that reached the node, then its
+/// turns); `review-run-older` the same run from before they were kept (only
+/// its status rows); `review-run-never` a step cancelled before an agent took it.
+fn review_run_model(state: &str) -> ChatViewModel {
+    use autopilot_contracts::chat::{chat_entries_from_events, ChatEventRow, WorkstreamProjection, AGENT_TURN_TYPES};
+    const REVIEW_TURN: &str = "nturn_5d1c0a9e42";
+    let row = |seq: i64, kind: &str, payload: Value| ChatEventRow {
+        seq,
+        kind: kind.into(),
+        payload: payload.as_object().cloned().unwrap_or_default(),
+        created_at: ago(60 - seq * 4),
+        turn_id: AGENT_TURN_TYPES.contains(&kind).then(|| REVIEW_TURN.to_owned()),
+    };
+    let status = |seq: i64, status: &str, message: &str| {
+        let mut payload = json!({ "turnId": REVIEW_TURN, "status": status, "message": message });
+        if state == "review-run" {
+            payload["recordsTurns"] = json!(true);
+        }
+        row(seq, "step.status", payload)
+    };
+    let mut rows = vec![status(1, "queued", "Review queued")];
+    if state == "review-run-never" {
+        rows.push(status(2, "cancelled", "Review cancelled"));
+    } else {
+        rows.push(status(2, "running", "Review running"));
+        if state == "review-run" {
+            rows.extend([
+                row(3, "agent.thinking", json!({ "text": "Reading the diff of #12 against the ticket's objective." })),
+                row(4, "tool.call", json!({ "callId": "c1", "name": "Read", "args": { "path": "src/client.rs" }, "output": "fn retry(attempts: u32) -> Result<()> {" })),
+                row(5, "tool.call", json!({ "callId": "c2", "name": "Bash", "args": { "command": "cargo test -p client retry" }, "output": "test retry_is_bounded ... ok" })),
+                row(6, "agent.message", json!({ "text": "Approved: the retry is bounded at three attempts and its test passes." })),
+                row(7, "workflow.delivered", json!({
+                    "event": "work.state_changed",
+                    "from": { "id": "node_review", "title": "Review" },
+                    "reached": [{ "id": "node_pm", "title": "Project Lead" }],
+                    "message": "Workflow: work.state_changed from Review reached Project Lead",
+                })),
+            ]);
+        }
+        rows.push(status(8, "completed", "Review completed"));
+    }
+    let projected = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+    let entries: Vec<ChatEntry> =
+        serde_json::from_value(serde_json::to_value(projected).expect("entries serialize")).expect("entries read back");
+    let ended = if state == "review-run-never" { "cancelled" } else { "completed" };
+    let turn = ChatTurnState { id: REVIEW_TURN.into(), status: ended.into(), adapter: "claude".into(), ..Default::default() };
+    ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
+}
+
 fn model(state: &str) -> ChatViewModel {
+    if state.starts_with("review-run") {
+        return review_run_model(state);
+    }
     if state == "agent-thread" {
         return agent_thread_model();
     }
@@ -920,6 +977,17 @@ fn main() {
                 }
                 if state == "agent-thread" {
                     chat.update(cx, |chat, cx| chat.expand(["atlas".to_owned()], cx));
+                } else if state.starts_with("review-run") {
+                    // Every activity burst open, with its tool calls.
+                    let open: Vec<String> = model(&state)
+                        .entries
+                        .iter()
+                        .flat_map(|entry| {
+                            let inner = entry.activity.iter().flat_map(|activity| activity.entries.iter().map(|inner| inner.key.clone()));
+                            std::iter::once(entry.key.clone()).chain(inner.collect::<Vec<_>>())
+                        })
+                        .collect();
+                    chat.update(cx, |chat, cx| chat.expand(open, cx));
                 } else if !collapsed {
                     let open = [BURST, "bash", "read", "write", "missing", "failed", "running"];
                     chat.update(cx, |chat, cx| {

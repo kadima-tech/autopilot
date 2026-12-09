@@ -21,7 +21,7 @@ use super::review_route::{
     WorkPackage,
 };
 use crate::domain::hosted_commands::Reach;
-use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
+use crate::domain::workflow_dispatch::{deliver_workflow_event_on, WorkflowEvent};
 use crate::plugin_host::Provider;
 
 pub const REVIEW_PLUGIN_ID: &str = "autopilot.review";
@@ -94,6 +94,9 @@ pub struct Emission {
     pub kind: &'static str,
     pub source_node_id: Option<String>,
     pub payload: Value,
+    /// The reviewed workstream, whose timeline records the delivery: the
+    /// decision record and a request for changes name none themselves.
+    pub workstream_id: Option<String>,
 }
 
 /// The worker turn a step for the review agent queues.
@@ -154,6 +157,11 @@ fn automated(action: &str, message: String, round: Option<(i64, i64)>) -> Value 
 
 fn text(payload: &Value, name: &str) -> Option<String> {
     payload.get(name).and_then(Value::as_str).map(js::trim).filter(|text| !text.is_empty()).map(str::to_string)
+}
+
+/// The workstream an event names.
+fn workstream_of(payload: &Value) -> Option<String> {
+    text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"))
 }
 
 fn paths_of(payload: &Value) -> Vec<String> {
@@ -243,7 +251,7 @@ async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, p
     Ok(PreparedTurn {
         title: format!("Review {}", record.package_id),
         objective: ["Linked ticket:".to_string(), ticket_text(payload, linked), String::new(), "Diff:".into(), diff].join("\n"),
-        workstream_id: text(payload, "workstreamId").or_else(|| text(payload, "workstream_id")),
+        workstream_id: workstream_of(payload),
     })
 }
 
@@ -311,7 +319,7 @@ async fn settle(
 ) -> (ReviewDecisionRecord, Vec<Emission>) {
     let mut record = record;
     let mut extra = Vec::new();
-    let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"));
+    let workstream = workstream_of(payload);
     let key = format!("{project_id}:{}", record.package_id);
     let outcome: Result<(), String> = async {
         if let Some(verdict) = verdict {
@@ -331,6 +339,7 @@ async fn settle(
                 extra.push(Emission {
                     kind: "ticket.ready",
                     source_node_id: None,
+                    workstream_id: None,
                     payload: json!({ "id": record.package_id, "paths": paths_of(payload), "title": format!("Address review on {}", record.package_id), "objective": body, "reason": "request_changes" }),
                 });
                 if settings.retrigger {
@@ -388,15 +397,28 @@ async fn read_log(ports: &impl ReviewPorts, key: &str) -> Result<Vec<ReviewDecis
     }
 }
 
+/// Where the review's events leave from: its node, and the reviewed
+/// workstream the event it handles names.
+struct Sender {
+    source_node_id: Option<String>,
+    workstream_id: Option<String>,
+}
+
+impl Sender {
+    fn of(source_node_id: Option<String>, payload: &Value) -> Sender {
+        Sender { source_node_id, workstream_id: workstream_of(payload) }
+    }
+}
+
 /// Append a step to the package's audit log and announce it, with any extra events, from the review node.
-async fn record_step(ports: &impl ReviewPorts, project_id: &str, key: &str, mut log: Vec<ReviewDecisionRecord>, record: ReviewDecisionRecord, extra: Vec<Emission>, source_node_id: Option<String>) -> Result<Value> {
+async fn record_step(ports: &impl ReviewPorts, project_id: &str, key: &str, mut log: Vec<ReviewDecisionRecord>, record: ReviewDecisionRecord, extra: Vec<Emission>, sender: Sender) -> Result<Value> {
     let stored = json!(record);
     log.push(record);
     let keep = log.len().saturating_sub(LOG_LIMIT);
     ports.put(LOG, key, json!(log[keep..])).await?;
-    ports.emit(project_id, Emission { kind: "work.state_changed", source_node_id: source_node_id.clone(), payload: stored.clone() }).await?;
-    for emission in extra {
-        ports.emit(project_id, Emission { source_node_id: source_node_id.clone(), ..emission }).await?;
+    let decision = Emission { kind: "work.state_changed", source_node_id: None, payload: stored.clone(), workstream_id: None };
+    for emission in std::iter::once(decision).chain(extra) {
+        ports.emit(project_id, Emission { source_node_id: sender.source_node_id.clone(), workstream_id: sender.workstream_id.clone(), ..emission }).await?;
     }
     Ok(stored)
 }
@@ -433,7 +455,7 @@ pub async fn review_workflow_event(ports: &impl ReviewPorts, event: &str, projec
     record.event = Some(event.to_string());
     let name = |value: Value| value.as_str().unwrap_or_default().to_string();
     let line = format!("{} {} -> {}{}", record.package_id, name(json!(record.risk)), name(json!(record.state)), if record.merge { " (merged)" } else { "" });
-    let stored = record_step(ports, project_id, &key, log, record, extra, source_node_id).await?;
+    let stored = record_step(ports, project_id, &key, log, record, extra, Sender::of(source_node_id, payload)).await?;
     ports.log(&line);
     Ok(stored)
 }
@@ -468,7 +490,7 @@ pub async fn complete_review_turn(ports: &impl ReviewPorts, result: &Value, now:
         Err(error) => (person_has_it(prior, &error), Vec::new()),
     };
     record.event = Some("review.completed".into());
-    let stored = record_step(ports, &project_id, &key, log, record, extra, source_node_id).await?;
+    let stored = record_step(ports, &project_id, &key, log, record, extra, Sender::of(source_node_id, &payload)).await?;
     ports.delete(PENDING, &pending_key).await?;
     Ok(stored)
 }
@@ -589,14 +611,14 @@ impl ReviewPorts for Live<'_> {
     fn emit<'a>(&'a self, project_id: &'a str, emission: Emission) -> BoxFuture<'a, Result<()>> {
         async move {
             let event = WorkflowEvent { project_id: project_id.to_string(), kind: emission.kind.to_string(), source_node_id: emission.source_node_id, payload: emission.payload };
-            deliver_workflow_event(self.reach, None, &event).await.map(drop)
+            deliver_workflow_event_on(self.reach, &event, emission.workstream_id.as_deref()).await.map(drop)
         }
         .boxed()
     }
 
     fn ticket<'a>(&'a self, project_id: &'a str, payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>> {
         async move {
-            let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"));
+            let workstream = workstream_of(payload);
             let task = text(payload, "taskId");
             let row: Option<TicketRow> = sqlx::query_as(
                 "select t.title, t.objective, w.title, w.objective
@@ -627,7 +649,7 @@ impl ReviewPorts for Live<'_> {
 
     fn ci<'a>(&'a self, payload: &'a Value) -> BoxFuture<'a, Option<PackageCi>> {
         async move {
-            let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"))?;
+            let workstream = workstream_of(payload)?;
             let status = crate::domain::repository_ci::RepositoryCi::new(self.reach.db, self.reach.host).latest_status(&workstream).await.ok().flatten()?;
             match status {
                 "passed" => Some(PackageCi::Green),

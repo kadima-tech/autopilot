@@ -143,7 +143,8 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     .await?;
     sqlx::query("update node_turns set step_workstream_id = $2 where id = $1").bind(turn_id).bind(&id).execute(&mut *tx).await?;
     let message = status_message(kind, "queued", &title, None);
-    append_workstream(&mut tx, &id, &[("step.status", json!({ "turnId": turn_id, "status": "queued", "message": message }))], ACTOR).await?;
+    // From here on its agent events are kept on this workstream (`node_turns::on_event`).
+    append_workstream(&mut tx, &id, &[("step.status", json!({ "turnId": turn_id, "status": "queued", "message": message, "recordsTurns": true }))], ACTOR).await?;
     if let Some(work) = &judged {
         link(&mut tx, work, &id, WorkstreamLinkRelation::Next).await?;
     } else if let Some(ticket) = &ticket {
