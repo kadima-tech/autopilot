@@ -1466,7 +1466,7 @@ mod tests {
     use super::*;
 
     fn node(id: &str, kind: &str, config: Value) -> RoutingNode {
-        RoutingNode { id: id.into(), kind: kind.into(), label: id.into(), config: config_record(&config), position: RoutingPosition { x: 0.0, y: 0.0 } }
+        RoutingNode { id: id.into(), kind: kind.into(), label: id.to_uppercase(), config: config_record(&config), position: RoutingPosition { x: 0.0, y: 0.0 } }
     }
 
     fn edge(id: &str, from: &str, port: &str, to: &str, to_port: &str) -> RoutingEdge {
@@ -1550,5 +1550,227 @@ mod tests {
         let selection = project_routing_selection(&Value::Object(config));
         assert_eq!(selection.policy_id.as_deref(), Some("pol"));
         assert_eq!(project_routing_selection(&json!({ "routing": { "mode": "policy" } })).mode, RoutingSelectionMode::Automatic);
+    }
+
+    fn entry(adapter: &str, status: crate::harness::HarnessModelStatus, models: &[(&str, &str)]) -> RoutingCatalogEntry {
+        RoutingCatalogEntry {
+            adapter: adapter.into(),
+            status,
+            models: models.iter().map(|(id, label)| RoutingCatalogModel { id: (*id).into(), label: Some((*label).into()), default: None }).collect(),
+            detail: None,
+        }
+    }
+
+    fn two_harnesses() -> RoutingCatalog {
+        use crate::harness::HarnessModelStatus::Ok;
+        routing_catalog_from_entries(&[entry("claude", Ok, &[("sonnet", "Claude Sonnet"), ("opus", "Claude Opus")]), entry("codex", Ok, &[("o3", "o3")])])
+    }
+
+    fn sample(risk: &str) -> RoutingSample {
+        routing_sample_from_task(
+            "Refactor the checkout state machine",
+            RoutingSampleTask { title: "Refactor checkout".into(), objective: "Remove the duplicated state".into(), risk: risk.into(), project_id: Some("proj_1".into()), tags: None },
+        )
+    }
+
+    /// Input → condition Match → Jev → model target; No match → fallback.
+    fn branched() -> RoutingPolicy {
+        let mut policy = policy();
+        policy.definition.nodes = vec![
+            node("in", INPUT_CONTEXT, json!({})),
+            node("cond", CONDITION_MATCH, json!({ "attribute": "task.risk", "operator": "equals", "value": "high" })),
+            node("jev", SELECT_JEV, json!({ "eligible": ["claude/opus", "codex/o3"] })),
+            node("target", MODEL_TARGET, json!({})),
+            node("fallback", FALLBACK, json!({ "model": "claude/sonnet" })),
+        ];
+        policy.definition.edges = vec![
+            edge("e1", "in", "next", "cond", "in"),
+            edge("e2", "cond", "match", "jev", "in"),
+            edge("e3", "jev", "selected", "target", "in"),
+            edge("e4", "cond", "no-match", "fallback", "in"),
+            edge("e5", "jev", "none", "fallback", "in"),
+        ];
+        policy
+    }
+
+    fn options(catalog: RoutingCatalog) -> RoutingValidationOptions {
+        RoutingValidationOptions { catalog, ..Default::default() }
+    }
+
+    fn error_codes(definition: &RoutingPolicyDefinition) -> Vec<String> {
+        validate_routing_policy(definition, routing_node_registry(), &options(two_harnesses())).errors.into_iter().map(|issue| issue.code).collect()
+    }
+
+    fn path_ids(run: &RoutingDryRun) -> Vec<&str> {
+        run.path.iter().map(|step| step.node_id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_built_in_registry_has_the_v1_kinds() {
+        let registry = create_routing_registry();
+        let ids: Vec<&str> = registry.all().map(RoutingNodeKind::id).collect();
+        assert_eq!(ids, [INPUT_CONTEXT, CONDITION_MATCH, CONDITION_RISK, SELECT_JEV, MODEL_TARGET, FALLBACK]);
+        let labels: Vec<&str> = registry.get(CONDITION_MATCH).unwrap().descriptor.outputs.iter().map(|port| port.label.as_str()).collect();
+        assert_eq!(labels, ["Match", "No match"]);
+        assert!(registry.get(INPUT_CONTEXT).unwrap().descriptor.inputs.is_empty());
+        assert!(registry.get(MODEL_TARGET).unwrap().descriptor.terminal);
+    }
+
+    struct ProjectGate;
+
+    impl RoutingNodeBehaviour for ProjectGate {
+        fn validate_config(&self, config: &Map<String, Value>) -> Vec<String> {
+            match config.get("projectId").and_then(Value::as_str) {
+                Some(id) if !id.trim().is_empty() => Vec::new(),
+                _ => vec!["A project id is required.".into()],
+            }
+        }
+
+        fn evaluate(&self, input: &RoutingNodeEvaluatorInput) -> RoutingNodeResult {
+            let RoutingValue::Context { context } = input.value else { return RoutingNodeResult::default() };
+            let wanted = input.config.get("projectId").and_then(Value::as_str);
+            let matched = context.task.project_id.as_deref() == wanted;
+            let (port, detail) = if matched { ("match", "Same project.") } else { ("no-match", "Different project.") };
+            RoutingNodeResult { outputs: vec![RoutingOutput { port: port.into(), value: input.value.clone(), detail: detail.into() }], terminal: None }
+        }
+    }
+
+    fn project_gate(id: &str) -> RoutingNodeKind {
+        let port = |id: &str, label: &str| RoutingPort { id: id.into(), label: label.into(), kind: RoutingPortType::Context };
+        RoutingNodeKind {
+            descriptor: RoutingNodeKindDescriptor {
+                id: id.into(),
+                label: "Project gate".into(),
+                description: "Proof that a further kind only needs registration.".into(),
+                category: RoutingNodeCategory::Condition,
+                start: false,
+                terminal: false,
+                inputs: vec![port("in", "Context")],
+                outputs: vec![port("match", "Match"), port("no-match", "No match")],
+                config: vec![RoutingConfigField {
+                    key: "projectId".into(),
+                    label: "Project".into(),
+                    kind: RoutingConfigFieldKind::Text,
+                    placeholder: None,
+                    options: None,
+                    multiple: None,
+                    help: None,
+                    required: Some(true),
+                }],
+            },
+            behaviour: Box::new(ProjectGate),
+        }
+    }
+
+    #[test]
+    fn a_kind_registered_by_the_caller_is_evaluated_with_no_engine_change() {
+        let mut own = create_routing_registry();
+        own.register(project_gate("condition.project")).unwrap();
+        assert_eq!(own.get("condition.project").unwrap().descriptor.label, "Project gate");
+        let mut policy = branched();
+        policy.definition.nodes[1] = node("cond", "condition.project", json!({ "projectId": "proj_1" }));
+        let run = dry_run_routing_policy(&policy, &own, &sample("high"), &options(two_harnesses()));
+        assert!(run.ok, "{:?}", run.errors);
+        assert_eq!(run.qualified_model.as_deref(), Some("claude/opus"));
+        assert_eq!(path_ids(&run), ["in", "cond", "jev", "target"]);
+        assert_eq!(run.path[1].port_label.as_deref(), Some("Match"));
+        let duplicate = own.register(project_gate(INPUT_CONTEXT)).unwrap_err();
+        assert!(duplicate.contains("already registered"), "{duplicate}");
+    }
+
+    #[test]
+    fn a_match_takes_jev_to_the_first_eligible_live_model_and_a_miss_reaches_the_fallback() {
+        let run = dry_run_routing_policy(&branched(), routing_node_registry(), &sample("high"), &options(two_harnesses()));
+        assert!(run.ok, "{:?}", run.errors);
+        assert_eq!((run.adapter.as_deref(), run.model.as_deref(), run.qualified_model.as_deref()), (Some("claude"), Some("opus"), Some("claude/opus")));
+        assert!(!run.unverified);
+        assert_eq!(run.path.iter().map(|step| step.label.as_str()).collect::<Vec<_>>(), ["IN", "COND", "JEV", "TARGET"]);
+        assert!(run.path[1].detail.contains("high"), "{}", run.path[1].detail);
+        assert!(run.path[2].detail.contains("first supported"), "{}", run.path[2].detail);
+        assert_eq!(run.nodes.iter().find(|node| node.node_id == "fallback").unwrap().state, RoutingNodeStateKind::NotTaken);
+        let miss = dry_run_routing_policy(&branched(), routing_node_registry(), &sample("low"), &options(two_harnesses()));
+        assert!(miss.ok, "{:?}", miss.errors);
+        assert_eq!(miss.qualified_model.as_deref(), Some("claude/sonnet"));
+        assert_eq!(path_ids(&miss), ["in", "cond", "fallback"]);
+        assert_eq!(miss.path[1].port_label.as_deref(), Some("No match"));
+    }
+
+    #[test]
+    fn an_unavailable_live_list_keeps_an_eligible_model_as_unverified() {
+        let mut unavailable = entry("claude", crate::harness::HarnessModelStatus::Unavailable, &[]);
+        unavailable.detail = Some(Some("not signed in".into()));
+        let mut policy = branched();
+        policy.definition.nodes[2] = node("jev", SELECT_JEV, json!({ "eligible": ["claude/private-preview"] }));
+        let run = dry_run_routing_policy(&policy, routing_node_registry(), &sample("high"), &options(routing_catalog_from_entries(&[unavailable])));
+        assert!(run.ok, "{:?}", run.errors);
+        assert_eq!(run.qualified_model.as_deref(), Some("claude/private-preview"));
+        assert!(run.unverified);
+        assert!(run.warnings.iter().any(|warning| warning.code == "model-unverified"));
+    }
+
+    #[test]
+    fn validation_rejects_a_port_type_mismatch_with_a_readable_reason() {
+        let mut policy = branched().definition;
+        policy.edges[2] = edge("e3", "jev", "none", "target", "in");
+        let report = validate_routing_policy(&policy, routing_node_registry(), &options(two_harnesses()));
+        assert!(!report.ok);
+        assert!(report.errors.iter().any(|error| error.code == "edge-type"));
+        assert!(report.errors.iter().any(|error| regex::Regex::new(r"(?s)Cannot connect.*context.*model").unwrap().is_match(&error.message)), "{:?}", report.errors);
+    }
+
+    #[test]
+    fn validation_rejects_cycles_unreachable_rules_and_a_missing_fallback() {
+        let mut cycle = branched().definition;
+        cycle.nodes.push(node("cond2", CONDITION_MATCH, json!({ "attribute": "prompt", "operator": "contains", "value": "x" })));
+        cycle.edges.push(edge("e6", "cond", "match", "cond2", "in"));
+        cycle.edges.push(edge("e7", "cond2", "match", "cond2", "in"));
+        assert!(error_codes(&cycle).contains(&"cycle".to_string()));
+        let mut unreachable = branched().definition;
+        unreachable.nodes.push(node("orphan", FALLBACK, json!({ "model": "claude/sonnet" })));
+        assert!(error_codes(&unreachable).contains(&"unreachable".to_string()));
+        let mut no_fallback = branched().definition;
+        no_fallback.nodes.retain(|node| node.id != "fallback");
+        no_fallback.edges.retain(|edge| edge.to_node != "fallback");
+        let report = validate_routing_policy(&no_fallback, routing_node_registry(), &options(two_harnesses()));
+        assert!(report.errors.iter().any(|error| error.code == "fallback-missing"), "{:?}", report.errors);
+        assert!(report.errors.iter().any(|error| error.message.contains("Fallback")), "{:?}", report.errors);
+    }
+
+    #[test]
+    fn validation_rejects_invalid_config_unsupported_models_credentials_fanout_and_loose_outputs() {
+        let mut invalid = branched().definition;
+        invalid.nodes[1] = node("cond", CONDITION_MATCH, json!({ "attribute": "nope", "operator": "contains", "value": "" }));
+        invalid.nodes[4] = node("fallback", FALLBACK, json!({ "model": "claude/retired", "token": "secret" }));
+        let codes = error_codes(&invalid);
+        for code in ["node-config", "model-unsupported", "secret"] {
+            assert!(codes.iter().any(|found| found == code), "{code} in {codes:?}");
+        }
+        let mut twice = branched().definition;
+        twice.nodes.push(node("target2", MODEL_TARGET, json!({})));
+        twice.edges.push(edge("e6", "jev", "selected", "target2", "in"));
+        assert!(error_codes(&twice).contains(&"output-fanout".to_string()));
+        let mut dangling = branched().definition;
+        dangling.edges.retain(|edge| !(edge.from_node == "cond" && edge.from_port == "no-match"));
+        assert!(error_codes(&dangling).contains(&"port-unconnected".to_string()));
+    }
+
+    #[test]
+    fn model_support_tells_live_unavailable_and_removed_models_apart() {
+        let catalog = two_harnesses();
+        assert_eq!(model_support(&catalog, "claude", "opus"), RoutingModelSupport::Supported);
+        assert_eq!(model_support(&catalog, "claude", "retired"), RoutingModelSupport::Unsupported);
+        assert_eq!(model_support(&catalog, "nope", "opus"), RoutingModelSupport::UnknownHarness);
+        let errored = routing_catalog_from_entries(&[entry("claude", crate::harness::HarnessModelStatus::Error, &[])]);
+        assert_eq!(model_support(&errored, "claude", "opus"), RoutingModelSupport::Unverified);
+    }
+
+    #[test]
+    fn the_selection_defaults_to_automatic_and_resetting_writes_automatic() {
+        assert_eq!(project_routing_selection(&json!({})), automatic_routing());
+        let configuration = with_project_routing_selection(
+            &json!({ "conventions": "trunk" }),
+            &RoutingSelection { mode: RoutingSelectionMode::Policy, policy_id: Some("rpol_1".into()), account_id: Some(Some("profile_1".into())) },
+        );
+        assert_eq!(Value::Object(with_project_routing_selection(&Value::Object(configuration), &automatic_routing())), json!({ "conventions": "trunk", "routing": { "mode": "automatic" } }));
     }
 }
