@@ -95,7 +95,7 @@ async fn list_calls(State(state): State<AppState>, Query(query): Query<HashMap<S
     let limit = query.get("limit").filter(|value| !value.is_empty()).map(|value| autopilot_contracts::schema::js_string_to_number(value));
     let calls =
         mcp_access::list_mcp_calls(&state.db, filter("clientId").as_deref(), filter("projectId").as_deref(), limit).await?;
-    Ok(ok(&json!({ "calls": calls })))
+    Ok(ok(&json!({ "calls": crate::profile_scope::own_list(&state.db, &calls).await? })))
 }
 
 pub fn routes() -> Router<AppState> {

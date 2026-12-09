@@ -526,15 +526,21 @@ pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &
 }
 
 /// The normal list leaves archived workstreams out; `archived` reads the archive instead.
-pub async fn list_workstream_views(db: &PgPool, archived: bool) -> sqlx::Result<Vec<Value>> {
-    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.archived = $1 order by w.updated_at desc")).bind(archived).fetch_all(db).await?;
+/// Only `owner`'s workstreams: a list never shows another profile's.
+pub async fn list_workstream_views(db: &PgPool, archived: bool, owner: &str) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.archived = $1 and w.owner_profile_id = $2 order by w.updated_at desc"))
+        .bind(archived)
+        .bind(owner)
+        .fetch_all(db)
+        .await?;
     workstream_views(db, rows).await
 }
 
 /// The project read model: each project with its ordered repositories, its
 /// configuration resolved against the global harness defaults, its routing
-/// and its tracker connections. Every project when `project_ids` is empty.
-pub async fn list_project_views(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Vec<ProjectView>> {
+/// and its tracker connections. Every project when `project_ids` is empty;
+/// with an `owner`, only that profile's.
+pub async fn list_project_views(db: &PgPool, project_ids: &[String], owner: Option<&str>) -> anyhow::Result<Vec<ProjectView>> {
     let harness_defaults = app_settings::load_app_settings(db).await?.harness_defaults;
     let active = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| format!("'{status}'")).collect::<Vec<_>>().join(",");
     let project_rows = sqlx::query(&format!(
@@ -546,8 +552,10 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String]) -> anyhow::
                 (select count(*)::int from workstreams w
                   where w.project_id = p.id and w.archived = false and w.status in ({active})) as active_workstreams
            from projects p
+          where $1::text is null or p.owner_profile_id = $1
           order by p.sort_order asc, p.created_at asc"
     ))
+    .bind(owner)
     .fetch_all(db)
     .await?;
     let rows: Vec<&PgRow> =
@@ -657,16 +665,16 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String]) -> anyhow::
 
 /// One project with its repository collection.
 pub async fn load_project_view(db: &PgPool, id: &str) -> anyhow::Result<Option<ProjectView>> {
-    Ok(list_project_views(db, &[id.to_string()]).await?.into_iter().next())
+    Ok(list_project_views(db, &[id.to_string()], None).await?.into_iter().next())
 }
 
 /// What a client opens with: the event cursor, the projects, the open
-/// workstreams and the computers.
-pub async fn load_snapshot(db: &PgPool) -> anyhow::Result<Value> {
+/// workstreams and the computers, as `owner` sees them.
+pub async fn load_snapshot(db: &PgPool, owner: &str) -> anyhow::Result<Value> {
     crate::plugins::refresh_harness_registry(db).await?;
     let cursor: i32 = sqlx::query_scalar("select coalesce(max(seq), 0)::int from events").fetch_one(db).await?;
-    let projects = list_project_views(db, &[]).await?;
-    let workstreams = list_workstream_views(db, false).await?;
+    let projects = list_project_views(db, &[], Some(owner)).await?;
+    let workstreams = list_workstream_views(db, false, owner).await?;
     let runtimes = crate::domain::runtimes::list(db).await?;
     Ok(json!({ "cursor": cursor, "projects": projects, "workstreams": workstreams, "runtimes": runtimes, "now": iso(chrono::Utc::now()) }))
 }

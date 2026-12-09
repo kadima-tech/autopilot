@@ -68,11 +68,11 @@ let shuttingDown = false;
 let watcher = null;
 const pendingRestarts = new Set();
 
-function start({ name, command, args, cwd, env, onUpdateExit }) {
+function start({ name, command, args, cwd, env, stdin = "ignore", onUpdateExit }) {
   const child = spawn(command ?? nodeBin, args, {
     cwd,
     env: { ...childEnv, ...env },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [stdin, "pipe", "pipe"],
   });
   const prefix = `${COLORS[name] ?? ""}[${name}]${RESET}`;
   const pipe = (stream, isError) => {
@@ -107,13 +107,32 @@ function start({ name, command, args, cwd, env, onUpdateExit }) {
       if (index >= 0) children.splice(index, 1);
       const timer = setTimeout(() => {
         pendingRestarts.delete(timer);
-        if (!shuttingDown && !restarting) start({ name, command, args, cwd, env, onUpdateExit });
+        if (!shuttingDown && !restarting) start({ name, command, args, cwd, env, stdin, onUpdateExit });
       }, 2000);
       pendingRestarts.add(timer);
     }
   });
   children.push(child);
   return child;
+}
+
+/**
+ * Start the worker. It gets a stdin pipe whose write end only this process
+ * holds, and stops when it reaches end-of-file
+ * (AUTOPILOT_WORKER_EXIT_WITH_PARENT). The OS closes the pipe however this
+ * process ends, SIGKILL and launchd kickstarts included, so a restart never
+ * leaves the old worker behind holding its data directory.
+ */
+function startWorker(env, onUpdateExit) {
+  return start({
+    name: "worker",
+    command: workerBinary,
+    args: [],
+    cwd: root,
+    stdin: "pipe",
+    env: { AUTOPILOT_WORKER_EXIT_WITH_PARENT: "1", ...env },
+    onUpdateExit,
+  });
 }
 
 async function waitForHealth(url, timeoutMs = 45000) {
@@ -175,12 +194,8 @@ let failedCommit = null;
 let updateTimer = null;
 
 function startRemoteWorker() {
-  start({
-    name: "worker",
-    command: workerBinary,
-    args: [],
-    cwd: root,
-    env: {
+  startWorker(
+    {
       CONTROL_URL: `${remoteUrl.replace(/^http/, "ws")}/api/worker`,
       RUNTIME_ID: process.env.RUNTIME_ID ?? `rt_${os.hostname().split(".")[0].replace(/[^A-Za-z0-9_-]/g, "-")}`,
       ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
@@ -188,8 +203,8 @@ function startRemoteWorker() {
       ...(autoUpdate ? { AUTOPILOT_WORKER_UPDATE_FILE: updateFile } : {}),
       ...(updateNote ? { AUTOPILOT_WORKER_UPDATE_NOTE: updateNote } : {}),
     },
-    onUpdateExit: autoUpdate ? applyWorkerUpdate : undefined,
-  });
+    autoUpdate ? applyWorkerUpdate : undefined,
+  );
 }
 
 /** The worker exited idle for an update: fast-forward, rebuild and start it again. */
@@ -288,15 +303,9 @@ async function startAll() {
     console.error("[dev] the worker did not build; see cargo's output above");
     return false;
   }
-  start({
-    name: "worker",
-    command: workerBinary,
-    args: [],
-    cwd: root,
-    env: {
-      CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker`,
-      ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
-    },
+  startWorker({
+    CONTROL_URL: `ws://127.0.0.1:${apiPort}/api/worker`,
+    ...(workerToken && !process.env.RUNTIME_TOKEN ? { RUNTIME_TOKEN: workerToken } : {}),
   });
 
   console.log(`[dev] node: ${nodeBin}`);

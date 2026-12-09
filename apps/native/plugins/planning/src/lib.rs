@@ -37,10 +37,11 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
-    notes_should_reload, open_decisions, BreakoutFilter, NoteFilter, PlanningConversation,
+    list_should_reload, open_decisions, BreakoutFilter, NoteFilter, PlanningConversation,
     PlanningDetail, PlanningOverview, PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY,
     AUTONOMY_HINT,
 };
+use autopilot_shared::project_mcps::is_mcps_hint;
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::terminal::TerminalScope;
 use autopilot_ui::markdown::LinkHandler;
@@ -437,14 +438,14 @@ impl PlanningScreen {
                 }
                 // A ticket's status is what its initiative items show.
                 self.load(cx);
-                // A run's report of a server it could not reach, or a PM save.
-                if self.tab == PlanningTab::Mcps {
+                // A PM's save_mcp or remove_mcp, or a run's report of a server.
+                if self.mcps_should_reload(is_mcps_hint(kind)) {
                     self.load_mcps(cx);
                 }
             }
             StreamMessage::Other(kind)
                 if kind == "notes"
-                    && notes_should_reload(
+                    && list_should_reload(
                         self.tab == PlanningTab::Notes,
                         self.project.is_some(),
                         self.project.as_deref() == Some(self.notes.key.as_str())
@@ -570,7 +571,7 @@ impl PlanningScreen {
                 }
             }
             PlanningTab::Notes
-                if notes_should_reload(
+                if list_should_reload(
                     true,
                     self.project.is_some(),
                     self.project.as_deref() == Some(self.notes.key.as_str())
@@ -580,12 +581,7 @@ impl PlanningScreen {
             {
                 self.load_notes(cx);
             }
-            PlanningTab::Mcps
-                if self.project.as_deref() != Some(self.mcps.list.key.as_str())
-                    || self.mcps.list.value.is_none() =>
-            {
-                self.load_mcps(cx);
-            }
+            PlanningTab::Mcps if self.mcps_should_reload(false) => self.load_mcps(cx),
             PlanningTab::Memory
                 if self.project.as_deref() != Some(self.memory.key.as_str())
                     || self.memory.value.is_none() =>

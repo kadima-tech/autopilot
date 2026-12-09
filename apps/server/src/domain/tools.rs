@@ -161,8 +161,9 @@ async fn load_tool_definition_by_key(db: &PgPool, key: &str) -> sqlx::Result<Opt
     sqlx::query("select * from tool_definitions where key = $1").bind(key).fetch_optional(db).await
 }
 
+/// The acting profile's project names, by id.
 pub async fn project_names(db: &PgPool) -> sqlx::Result<HashMap<String, String>> {
-    let rows = sqlx::query("select id, name from projects").fetch_all(db).await?;
+    let rows = sqlx::query("select id, name from projects where owner_profile_id = $1").bind(crate::profile_scope::current()).fetch_all(db).await?;
     Ok(rows.iter().map(|row| (row.get("id"), row.get("name"))).collect())
 }
 
@@ -213,7 +214,12 @@ pub async fn map_tool_definition_view(db: &PgPool, row: &PgRow, context: &ViewCo
         created_at: iso(row.get::<DateTime<Utc>, _>("created_at")),
         updated_at: iso(row.get::<DateTime<Utc>, _>("updated_at")),
         versions: versions.iter().map(map_version).collect::<Result<_>>()?,
-        grants: grants.iter().map(|grant| map_grant(grant, &context.projects)).collect(),
+        // A project grant shows only for the acting profile's projects.
+        grants: grants
+            .iter()
+            .filter(|grant| grant.get::<String, _>("scope_kind") != "project" || context.projects.contains_key(&grant.get::<String, _>("scope_id")))
+            .map(|grant| map_grant(grant, &context.projects))
+            .collect(),
         secret_available,
     })
 }
