@@ -270,6 +270,8 @@ pub enum WorkstreamKind {
     Discovery,
     Review,
     Debt,
+    /// A release the user started: checks, then the project's release runbook.
+    Release,
 }
 
 impl WorkstreamKind {
@@ -297,6 +299,7 @@ impl WorkstreamKind {
             WorkstreamKind::Discovery => "Discovery",
             WorkstreamKind::Review => "Review",
             WorkstreamKind::Debt => "Tech debt",
+            WorkstreamKind::Release => "Release",
         }
     }
 
@@ -1306,7 +1309,7 @@ mod tests {
     #[test]
     fn only_the_engineering_step_writes() {
         assert!(!WorkstreamKind::Work.read_only());
-        for kind in [WorkstreamKind::Investigation, WorkstreamKind::Discovery, WorkstreamKind::Review, WorkstreamKind::Debt] {
+        for kind in [WorkstreamKind::Investigation, WorkstreamKind::Discovery, WorkstreamKind::Review, WorkstreamKind::Debt, WorkstreamKind::Release] {
             assert!(kind.read_only(), "{kind} reads only");
         }
         assert_eq!(WorkstreamKind::from_stored(None), WorkstreamKind::Work);

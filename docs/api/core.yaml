@@ -226,6 +226,7 @@ paths:
                   - chat.harness.select
                   - environment.declare
                   - environment.release
+                  - release.start
                   - chat.pending.update
                   - chat.pending.remove
                   - chat.pending.deliver

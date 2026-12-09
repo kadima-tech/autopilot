@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "tools": [
     {
       "key": "pr.open",
@@ -582,6 +582,53 @@
       "description": "Read the workstream's state as the platform recorded it: whether its commits are on the forge or only on one computer, the pull request and whether it can merge, CI, how the previous run ended and what waits on the user. The same state the app shows.",
       "permission": "workstream:read",
       "parameters": [],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "release.report",
+      "name": "Report a release",
+      "description": "Record one pre-release check, one runbook step or the release's outcome on the release the user started, so they see each result, what blocked it or the step that failed and the state it left. Only a release run holds it.",
+      "permission": "project:release",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "check, step or outcome.",
+          "required": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "The check or runbook step, as the user would recognise it.",
+          "required": false
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "A check or step: passed, failed or skipped. The outcome: released, blocked or failed.",
+          "required": true
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "What was found or done, and where. Required for a failure, a block and the outcome.",
+          "required": false
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "The version released (outcome).",
+          "required": false
+        },
+        {
+          "name": "step",
+          "type": "string",
+          "description": "The runbook step that failed (a failed outcome).",
+          "required": false
+        }
+      ],
       "roles": [
         "engineering"
       ]

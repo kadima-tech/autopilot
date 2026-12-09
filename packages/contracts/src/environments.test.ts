@@ -176,3 +176,10 @@ test("a release flow reads as one line naming its source and branch", async () =
     "Deployment records · production",
   );
 });
+
+test("a release step reads as one line naming its kind, state and detail", async () => {
+  const { releaseStepLine } = await import("./environments");
+  const step = { kind: "check" as const, name: "Tests", state: "failed" as const, detail: " 2 failed in api/ ", at: "2026-12-09T10:00:00Z" };
+  assert.equal(releaseStepLine(step), "Check · Tests: Failed — 2 failed in api/");
+  assert.equal(releaseStepLine({ ...step, detail: null }), "Check · Tests: Failed");
+});

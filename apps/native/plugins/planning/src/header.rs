@@ -39,6 +39,9 @@ impl PlanningScreen {
                     .into_any_element(),
             );
         }
+        // The project's deployments, on every tab: the Release button and each environment's status.
+        actions.extend(self.release_button(cx));
+        let deployments = self.render_deployments(cx);
         let tabs = Tabs::new("planning-tabs")
             .scrollable(self.tabs_scroll.clone())
             .items(
@@ -65,6 +68,7 @@ impl PlanningScreen {
             .flex()
             .flex_col()
             .gap(px(6.))
+            .children(deployments)
             .when_some(breakout.as_ref(), |el, b| {
                 el.child(
                     div()

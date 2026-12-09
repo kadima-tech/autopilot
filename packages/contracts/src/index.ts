@@ -2218,6 +2218,17 @@ export const CommandPayloads = {
     confirmEnvironment: z.string().max(ENVIRONMENT_NAME_MAX),
     confirmVersion: z.string().max(ENVIRONMENT_VERSION_MAX),
   }),
+  /**
+   * Start the release agent: it runs the pre-release checks and, when nothing
+   * blocks, rolls out a release the way the project's release runbook says.
+   * The press is the user's decision to release now; the agent decides
+   * nothing about timing. Refused when the project has no release runbook.
+   */
+  "release.start": z.object({
+    projectId: Id,
+    /** The environment to release to; omitted is the project's production environment. */
+    environmentId: Id.optional(),
+  }),
   "chat.pending.update": z.object({
     ref: ChatRefInput,
     id: Id,
@@ -2470,7 +2481,7 @@ export interface WorkstreamStats {
   stepsTotal: number;
 }
 
-export type WorkstreamKind = "work" | "investigation" | "discovery" | "review" | "debt";
+export type WorkstreamKind = "work" | "investigation" | "discovery" | "review" | "debt" | "release";
 
 /**
  * How one workstream hands control to another: `next` follows the workflow

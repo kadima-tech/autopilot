@@ -67,6 +67,16 @@ export type EnvironmentBlockerKind = z.infer<typeof EnvironmentBlockerKind>;
 export const ReleaseStatus = z.enum(["blocked", "running", "succeeded", "failed"]);
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 
+/**
+ * What one entry of a release's record is: the tracked deployment status read
+ * before or after, a pre-release check, or a step of the runbook.
+ */
+export const ReleaseStepKind = z.enum(["status", "check", "step"]);
+export type ReleaseStepKind = z.infer<typeof ReleaseStepKind>;
+
+export const ReleaseStepState = z.enum(["passed", "failed", "skipped", "info"]);
+export type ReleaseStepState = z.infer<typeof ReleaseStepState>;
+
 /** A check or flag an environment requires before a production release. */
 export const EnvironmentRequirementSchema = z.object({
   key: z.string().trim().min(1).max(ENVIRONMENT_KEY_MAX),
@@ -199,16 +209,32 @@ export interface ReleaseCandidateView {
   features: EnvironmentCandidateFeature[];
 }
 
+/** One entry of a release's record, in the order it happened. */
+export interface ReleaseStep {
+  kind: ReleaseStepKind;
+  name: string;
+  state: ReleaseStepState;
+  detail: string | null;
+  at: string;
+}
+
 export interface ReleaseView {
   id: string;
   environmentId: string;
   environmentName: string;
+  /** Empty until the release agent reports the version it released. */
   version: string;
   commit: string | null;
   status: ReleaseStatus;
   triggeredBy: string;
   message: string;
   blockers: EnvironmentBlocker[];
+  /** The release agent's workstream, when an agent carried this release out. */
+  workstreamId: string | null;
+  /** The status before, each check, each runbook step and the status after. */
+  steps: ReleaseStep[];
+  /** The runbook step a failed release stopped at. */
+  failedStep: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -221,6 +247,8 @@ export interface EnvironmentLedger {
   candidate: ReleaseCandidateView;
   /** Newest first; blocked and failed attempts stay in the record. */
   releases: ReleaseView[];
+  /** Whether the project's playbook has a release runbook, which a release needs. */
+  runbook: boolean;
 }
 
 export const ENVIRONMENT_READ_FROM_LABELS: Record<EnvironmentReadFrom, string> = {
@@ -329,6 +357,21 @@ export function candidateLabel(candidate: ReleaseCandidateView): string {
 }
 
 /** One line for a blocker, used by the native panel and by error messages. */
+const RELEASE_STEP_KIND_LABELS: Record<ReleaseStepKind, string> = { status: "Status", check: "Check", step: "Step" };
+const RELEASE_STEP_STATE_LABELS: Record<ReleaseStepState, string> = {
+  passed: "Passed",
+  failed: "Failed",
+  skipped: "Skipped",
+  info: "Noted",
+};
+
+/** One line for an entry of a release's record: `Check · Tests: Passed — 212 passed`. */
+export function releaseStepLine(step: ReleaseStep): string {
+  const head = `${RELEASE_STEP_KIND_LABELS[step.kind]} · ${step.name}: ${RELEASE_STEP_STATE_LABELS[step.state]}`;
+  const detail = step.detail?.trim();
+  return detail ? `${head} — ${detail}` : head;
+}
+
 export function environmentBlockerLine(blocker: EnvironmentBlocker): string {
   return `${blocker.label}: ${blocker.detail}`;
 }

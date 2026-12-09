@@ -3,15 +3,16 @@
 //! guarded release with a confirmation that names the target and version.
 
 use super::{empty, panel, prose, ProjectsScreen, WriteStatus};
+use autopilot_kit::release;
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, ApiClient, Project};
 use autopilot_shared::api::Repository;
 use autopilot_shared::environments::{
     blocker_kind_label, candidate_label, check_state_label, checked_label, confidence_tone,
     declare_command, detect_command, environment_summary, health_tone, kind_label,
-    provenance_line, read_from_label, release_command, release_flow_line, release_line,
-    release_status_label, release_tone, requirement_keys, CandidateFeature, EnvironmentDraft,
-    EnvironmentState, EnvironmentView, ReleaseCandidate, ReleaseRecord, READ_FROM,
+    provenance_line, read_from_label, release_command, release_flow_line, requirement_keys,
+    CandidateFeature, EnvironmentDraft, EnvironmentState, EnvironmentView, ReleaseCandidate,
+    READ_FROM,
 };
 use autopilot_shared::present::{now_seconds, Tone};
 use autopilot_ui::theme::{color, text, theme};
@@ -335,7 +336,17 @@ impl ProjectsScreen {
                     .releases
                     .iter()
                     .take(8)
-                    .map(|release| release_row(release, now)),
+                    .enumerate()
+                    .map(|(at, release)| {
+                        // The newest release shows what its agent reported.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(release::release_row(release, now))
+                            .when(at == 0 && !release.steps.is_empty(), |el| {
+                                el.child(release::release_steps(release))
+                            })
+                    }),
             ))
         };
 
@@ -525,34 +536,6 @@ fn feature_row(feature: &CandidateFeature) -> AnyElement {
                 .text_size(px(9.5))
                 .text_color(color(base.faint))
                 .child(feature.status.replace('_', " ")),
-        )
-        .into_any_element()
-}
-
-fn release_row(release: &ReleaseRecord, now: i64) -> AnyElement {
-    let base = theme().base;
-    div()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .px(px(7.))
-        .py(px(5.))
-        .rounded(px(6.))
-        .text_size(text::small())
-        .text_color(color(base.dim))
-        .child(StatusDot::new(release_tone(&release.status).into()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(release_line(release, now)),
-        )
-        .child(
-            div()
-                .text_size(px(9.5))
-                .text_color(color(base.faint))
-                .child(release_status_label(&release.status)),
         )
         .into_any_element()
 }

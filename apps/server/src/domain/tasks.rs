@@ -13,7 +13,7 @@ use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
 use autopilot_contracts::routing::{routing_sample_from_task, RoutingTaskContext};
 use autopilot_contracts::stream::StreamHintKind;
-use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_policy, ProjectHarnessPolicy};
+use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_policy, ProjectHarnessPolicy, WorkstreamKind};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -289,6 +289,22 @@ pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str
 
 /// [`create_task`], optionally on the branch (and change request) of the workstream it continues.
 pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, continuing: Option<&Continuing>) -> anyhow::Result<Result<Value, String>> {
+    create_workstream_task(reach, payload, actor_id, continuing, None).await
+}
+
+/// [`create_task`] for a workstream of its own kind (a release), which works
+/// in the repository's checkout like an engineering run but never commits.
+pub async fn create_task_of_kind(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, kind: WorkstreamKind) -> anyhow::Result<Result<Value, String>> {
+    create_workstream_task(reach, payload, actor_id, None, Some(kind)).await
+}
+
+async fn create_workstream_task(
+    reach: &Reach<'_>,
+    payload: &TaskCreate,
+    actor_id: &str,
+    continuing: Option<&Continuing>,
+    kind: Option<WorkstreamKind>,
+) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let project_id = payload.project_id.clone();
     let mut title = payload.title.clone();
@@ -541,7 +557,11 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     .bind(&provider)
     .bind(&external_id)
     .bind(investigation)
-    .bind(if investigation { "investigation" } else { "work" })
+    .bind(match kind {
+        Some(kind) => kind.as_str(),
+        None if investigation => "investigation",
+        None => "work",
+    })
     .bind(payload.runtime_id.as_deref().filter(|id| !id.is_empty()))
     .execute(&mut *tx)
     .await?;

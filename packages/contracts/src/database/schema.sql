@@ -638,6 +638,11 @@ create table if not exists environment_releases (
   confirmation   text not null default '',
   message        text not null default '',
   blockers       jsonb not null default '[]'::jsonb,
+  -- The release agent's workstream, and what it reported: the tracked status
+  -- before and after, each check and each runbook step.
+  workstream_id  text,
+  steps          jsonb not null default '[]'::jsonb,
+  failed_step    text,
   created_at     timestamptz not null default now(),
   started_at     timestamptz,
   finished_at    timestamptz

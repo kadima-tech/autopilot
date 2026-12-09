@@ -17,6 +17,8 @@ const MAX_RECORDED_COMMAND: usize = 2_000;
 const MAX_RECORDED_NOTE: usize = 1_000;
 const FIELDS: &[&str] = &[
     "toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture", "captureFallback", "captureSurface", "captureRoute", "rules",
+    // The release runbook: read only into a release run's brief, never into the playbook prompt.
+    "release",
 ];
 const MAX_FIELD: usize = 20_000;
 

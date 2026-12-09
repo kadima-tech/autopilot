@@ -25,6 +25,9 @@ pub struct EnvironmentLedger {
     pub candidate: Option<ReleaseCandidate>,
     #[serde(deserialize_with = "de::vec")]
     pub releases: Vec<ReleaseRecord>,
+    /// Whether the project's playbook has a release runbook, which a release needs.
+    #[serde(deserialize_with = "de::flag")]
+    pub runbook: bool,
 }
 
 impl EnvironmentLedger {
@@ -258,10 +261,37 @@ pub struct ReleaseRecord {
     pub message: String,
     #[serde(deserialize_with = "de::vec")]
     pub blockers: Vec<EnvironmentBlocker>,
+    /// The release agent's workstream, when an agent carried the release out.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub workstream_id: Option<String>,
+    /// The status before, each check, each runbook step and the status after.
+    #[serde(deserialize_with = "de::vec")]
+    pub steps: Vec<ReleaseStep>,
+    /// The runbook step a failed release stopped at.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub failed_step: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub finished_at: Option<String>,
+}
+
+/// One entry of a release's record.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReleaseStep {
+    /// `status`, `check` or `step`.
+    #[serde(deserialize_with = "de::string")]
+    pub kind: String,
+    #[serde(deserialize_with = "de::string")]
+    pub name: String,
+    /// `passed`, `failed`, `skipped` or `info`.
+    #[serde(deserialize_with = "de::string")]
+    pub state: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub detail: Option<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub at: String,
 }
 
 impl ApiClient {
@@ -467,27 +497,117 @@ pub fn candidate_label(candidate: &ReleaseCandidate) -> String {
         .unwrap_or_else(|| "No merged change is ready".to_owned())
 }
 
-/// The release record's one-line outcome.
+/// The release record's one-line outcome. A release the agent has not
+/// named a version for yet says only where it goes.
 pub fn release_line(release: &ReleaseRecord, now: i64) -> String {
     let when = relative_time(&release.created_at, now);
-    if release.message.is_empty() {
-        format!(
-            "{} · {} to {} · {}",
-            release_status_label(&release.status),
-            release.version,
-            release.environment_name,
-            when
-        )
+    let target = if release.version.is_empty() {
+        format!("to {}", release.environment_name)
     } else {
-        format!(
-            "{} · {} to {} · {} · {}",
-            release_status_label(&release.status),
-            release.version,
-            release.environment_name,
-            release.message,
-            when
-        )
+        format!("{} to {}", release.version, release.environment_name)
+    };
+    let mut parts = vec![release_status_label(&release.status).to_owned(), target];
+    if let Some(step) = release.failed_step.as_deref().filter(|step| !step.is_empty()) {
+        parts.push(format!("stopped at {step}"));
     }
+    if !release.message.is_empty() {
+        parts.push(release.message.clone());
+    }
+    parts.push(when);
+    parts.join(" · ")
+}
+
+/// One line for an entry of a release's record, worded by the contract.
+pub fn release_step_line(step: &ReleaseStep) -> String {
+    use autopilot_contracts::environments as contract;
+    let step = contract::ReleaseStep {
+        kind: contract::ReleaseStepKind::from_wire(&step.kind).unwrap_or(contract::ReleaseStepKind::Step),
+        name: step.name.clone(),
+        state: contract::ReleaseStepState::from_wire(&step.state).unwrap_or(contract::ReleaseStepState::Info),
+        detail: step.detail.clone(),
+        at: step.at.clone(),
+    };
+    contract::release_step_line(&step)
+}
+
+pub fn release_step_tone(step: &ReleaseStep) -> Tone {
+    match step.state.as_str() {
+        "passed" => Tone::Green,
+        "failed" => Tone::Red,
+        _ => Tone::Faint,
+    }
+}
+
+/// One environment's tracked deployment status, as the Planning header shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusChip {
+    /// `Production · a1b2c3d · healthy`, or `Production · status unknown`.
+    pub label: String,
+    pub tone: Tone,
+    /// Why the status reads as it does: the provider's detail, staleness or why it is unknown.
+    pub detail: String,
+}
+
+pub fn status_chip(environment: &EnvironmentView, now: i64) -> StatusChip {
+    let state = &environment.state;
+    if state.source == "unknown" || state.source.is_empty() {
+        return StatusChip {
+            label: format!("{} · status unknown", environment.name),
+            tone: Tone::Faint,
+            detail: state
+                .detail
+                .clone()
+                .unwrap_or_else(|| "Nothing reports this environment's deployments yet.".to_owned()),
+        };
+    }
+    let mut label = format!("{} · {}", environment.name, state_line(state));
+    let mut tone = health_tone(&state.health);
+    let mut detail = vec![checked_label(state, now)];
+    if state.stale {
+        label.push_str(" · stale");
+        tone = Tone::Amber;
+        detail.push("This reading is old; the provider has not reported since.".to_owned());
+    }
+    detail.extend(state.detail.clone().filter(|detail| !detail.is_empty()));
+    StatusChip { label, tone, detail: detail.join(". ") }
+}
+
+/// What the Release button can do for this project now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseAction {
+    /// Start the release agent for this environment.
+    Start { environment_id: String, environment_name: String },
+    /// A release is running; the button waits for it.
+    Running,
+    /// Nothing can start; the sentence says why.
+    Unavailable(String),
+}
+
+pub const NO_RUNBOOK: &str = "No release runbook: add the release steps to the project's playbook (Projects → Playbook → Release runbook) to release from here.";
+pub const NO_PRODUCTION: &str = "No production environment: add one under the project's Environments to release from here.";
+
+pub fn release_action(ledger: &EnvironmentLedger) -> ReleaseAction {
+    if !ledger.runbook {
+        return ReleaseAction::Unavailable(NO_RUNBOOK.to_owned());
+    }
+    if ledger.releases.iter().any(|release| release.status == "running") {
+        return ReleaseAction::Running;
+    }
+    match ledger.production_environment() {
+        Some(env) => ReleaseAction::Start {
+            environment_id: env.id.clone(),
+            environment_name: env.name.clone(),
+        },
+        None => ReleaseAction::Unavailable(NO_PRODUCTION.to_owned()),
+    }
+}
+
+/// The `release.start` command: the release agent for one environment.
+pub fn start_release_command(project_id: &str, environment_id: &str) -> (&'static str, Value) {
+    (
+        "release.start",
+        json!({ "projectId": project_id, "environmentId": environment_id }),
+    )
 }
 
 /// The `/api/commands` body for one production release.
@@ -760,6 +880,75 @@ mod tests {
         );
         assert_eq!(release_tone("failed"), Tone::Red);
         assert_eq!(blocker_kind_label("flag"), "Feature flag");
+    }
+
+    #[test]
+    fn a_release_the_agent_carries_out_reads_its_steps_and_where_it_stopped() {
+        let now = crate::present::parse_iso_seconds("2026-11-13T12:00:00.000Z").unwrap();
+        let release: ReleaseRecord = serde_json::from_value(json!({
+            "id": "rel_2", "environmentName": "Production", "version": "", "status": "failed",
+            "message": "Tag pushed; nothing published", "failedStep": "Publish",
+            "workstreamId": "ws_rel", "createdAt": "2026-11-13T11:58:00.000Z",
+            "steps": [
+                { "kind": "status", "name": "Production before the release", "state": "info", "detail": "Production · a1b2c3d · healthy", "at": "t" },
+                { "kind": "check", "name": "Tests", "state": "passed", "detail": "212 passed", "at": "t" },
+                { "kind": "step", "name": "Publish", "state": "failed", "detail": "403 from npm", "at": "t" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            release_line(&release, now),
+            "Failed · to Production · stopped at Publish · Tag pushed; nothing published · 2m ago"
+        );
+        assert_eq!(release.workstream_id.as_deref(), Some("ws_rel"));
+        assert_eq!(release_step_line(&release.steps[1]), "Check · Tests: Passed — 212 passed");
+        assert_eq!(release_step_tone(&release.steps[2]), Tone::Red);
+        assert_eq!(release_step_line(&release.steps[0]), "Status · Production before the release: Noted — Production · a1b2c3d · healthy");
+    }
+
+    #[test]
+    fn a_status_chip_names_unknown_and_stale_status() {
+        let now = crate::present::parse_iso_seconds("2026-11-13T12:00:00.000Z").unwrap();
+        let chip = status_chip(&environment(json!({})), now);
+        assert_eq!(chip.label, "Production · a1b2c3d · healthy");
+        assert_eq!(chip.tone, Tone::Green);
+        let unknown = status_chip(
+            &environment(json!({ "state": { "health": "unknown", "source": "unknown", "detail": "No state provider is connected for this environment." } })),
+            now,
+        );
+        assert_eq!(unknown.label, "Production · status unknown");
+        assert_eq!(unknown.detail, "No state provider is connected for this environment.");
+        let stale = status_chip(
+            &environment(json!({ "state": { "health": "healthy", "commit": "a1b2c3d4", "source": "last-known", "stale": true, "checkedAt": "2026-11-13T10:00:00.000Z" } })),
+            now,
+        );
+        assert_eq!(stale.label, "Production · a1b2c3d · healthy · stale");
+        assert_eq!(stale.tone, Tone::Amber);
+    }
+
+    #[test]
+    fn the_release_button_needs_a_runbook_and_waits_for_a_running_release() {
+        let mut ledger: EnvironmentLedger = serde_json::from_value(json!({
+            "projectId": "p1",
+            "environments": [{ "id": "env_1", "name": "Production", "kind": "production", "state": { "source": "unknown" } }],
+            "releases": []
+        }))
+        .unwrap();
+        assert_eq!(release_action(&ledger), ReleaseAction::Unavailable(NO_RUNBOOK.to_owned()));
+        ledger.runbook = true;
+        assert_eq!(
+            release_action(&ledger),
+            ReleaseAction::Start { environment_id: "env_1".into(), environment_name: "Production".into() }
+        );
+        ledger.releases.push(ReleaseRecord { status: "running".into(), ..Default::default() });
+        assert_eq!(release_action(&ledger), ReleaseAction::Running);
+        ledger.releases.clear();
+        ledger.environments.clear();
+        assert_eq!(release_action(&ledger), ReleaseAction::Unavailable(NO_PRODUCTION.to_owned()));
+        assert_eq!(
+            start_release_command("p1", "env_1"),
+            ("release.start", json!({ "projectId": "p1", "environmentId": "env_1" }))
+        );
     }
 
     #[test]

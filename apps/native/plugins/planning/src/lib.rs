@@ -9,6 +9,7 @@
 mod board;
 mod breakouts;
 mod conversations;
+mod deployments;
 mod header;
 mod in_flight;
 mod mcps;
@@ -172,6 +173,8 @@ pub struct PlanningScreen {
     terminal: Entity<TerminalPanel>,
     /// The initiatives beside the PM conversation.
     in_flight: Entity<InFlightPanel>,
+    /// Each environment's deployment status and the release button, in the header.
+    deployments: deployments::Deployments,
 }
 
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
@@ -261,8 +264,17 @@ impl PlanningScreen {
             InFlightEvent::Retry => this.load(cx),
         })
         .detach();
+        // Deployments change outside Autopilot too: read the status again now and then.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(deployments::REFRESH).await;
+            if this.update(cx, |this, cx| this.load_deployments(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         Self {
             in_flight,
+            deployments: deployments::Deployments::default(),
             project_record: None,
             verify,
             terminal,
@@ -400,6 +412,7 @@ impl PlanningScreen {
             self.memory_contexts.clear();
             self.load(cx);
             self.load_tab(cx);
+            self.load_deployments(cx);
         }
         cx.notify();
     }
@@ -438,6 +451,10 @@ impl PlanningScreen {
                 }
                 // A ticket's status is what its initiative items show.
                 self.load(cx);
+                // A release started or reported, or an environment changed.
+                if kind == "board" {
+                    self.load_deployments(cx);
+                }
                 // A PM's save_mcp or remove_mcp, or a run's report of a server.
                 if self.mcps_should_reload(is_mcps_hint(kind)) {
                     self.load_mcps(cx);

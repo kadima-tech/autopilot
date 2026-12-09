@@ -56,6 +56,7 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "investigate",
     "workstream.status",
     "desktop",
+    "release.report",
 ];
 
 /// Environment variables a tool definition may reference as `env:NAME`.

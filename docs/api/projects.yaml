@@ -600,6 +600,7 @@ paths:
                   production: null
                   candidate: { version: null, commit: null, source: unknown, detectedAt: null, features: [] }
                   releases: []
+                  runbook: false
         "404":
           description: No project has that id.
           content:

@@ -1144,6 +1144,19 @@ pub struct EnvironmentRelease {
     pub confirm_version: String,
 }
 
+/// Start the release agent: it runs the pre-release checks and, when nothing
+/// blocks, rolls out a release the way the project's release runbook says.
+/// The press is the user's decision to release now; the agent decides nothing
+/// about timing. Refused when the project has no release runbook.
+#[contract]
+pub struct ReleaseStart {
+    #[contract(id)]
+    pub project_id: String,
+    /// The environment to release to; omitted is the project's production environment.
+    #[contract(id)]
+    pub environment_id: Option<String>,
+}
+
 #[contract]
 pub struct ChatPendingUpdate {
     pub r#ref: ChatRefInput,
@@ -1287,6 +1300,7 @@ payloads! {
         "environment.declare" => EnvironmentDeclare(EnvironmentDeclare),
         "environment.detect" => EnvironmentDetect(EnvironmentDetect),
         "environment.release" => EnvironmentRelease(EnvironmentRelease),
+        "release.start" => ReleaseStart(ReleaseStart),
         "chat.pending.update" => ChatPendingUpdate(ChatPendingUpdate),
         "chat.pending.remove" => ChatPendingRemove(ChatPendingRemove),
         "chat.pending.deliver" => ChatPendingDeliver(ChatPendingDeliver),

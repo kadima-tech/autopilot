@@ -66,6 +66,11 @@ async fn repo_switch(State(state): State<AppState>, headers: HeaderMap, JsonBody
     answer(agent_tools::switch_repo(&state.db, &run_token(&headers, &body), &body).await)
 }
 
+async fn release(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(crate::domain::releases::report(&state.db, &state.plugin_host, &run_token(&headers, &body), &body).await)
+}
+
 async fn playbook(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let body = object(body);
     answer(agent_tools::record_playbook(&state.db, &run_token(&headers, &body), &body).await)
@@ -234,6 +239,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/status", post(status))
         .route("/api/agent/tools/repo-switch", post(repo_switch))
         .route("/api/agent/tools/playbook", post(playbook))
+        .route("/api/agent/tools/release", post(release))
         .route("/api/agent/tools/attach-image", post(image))
         .route("/api/agent/tools/image", post(image))
         .route("/api/agent/tools/screenshot", post(image))

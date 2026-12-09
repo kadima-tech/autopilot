@@ -100,6 +100,7 @@ pub mod providers;
 pub mod references;
 pub mod repeat_report;
 pub mod repo_manager;
+pub mod releases;
 pub mod repo_switch;
 pub mod repository_ci;
 pub mod repository_freshness;
