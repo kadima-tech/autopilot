@@ -90,7 +90,8 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
     risk: z.enum(["low", "medium", "high", "critical"]).default("low"),
     /**
      * An explicit worker harness/account/model for this delegation. Omitted
-     * means the ticket's saved choice, then the project's worker default.
+     * means the ticket's saved choice, then the project's worker default;
+     * `model` and `profileId` need `adapter`.
      */
     adapter: z.string().trim().min(1).max(80).optional(),
     model: z.string().trim().min(1).max(160).optional(),

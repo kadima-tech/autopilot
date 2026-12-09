@@ -288,6 +288,18 @@ async fn an_investigation_runs_on_the_harness_and_account_the_pm_names() {
     let recorded: i64 = sqlx::query_scalar("select count(*) from planning_actions where request_key = 'inv-headless'").fetch_one(&db).await.unwrap();
     assert_eq!(recorded, 0, "a refused proposal is not recorded");
 
+    // Delegate follows the same rule: an account without its harness is refused, not dropped.
+    sqlx::query("insert into project_tasks (id, project_id, title, kind, status) values ('ptask_inv', 'proj_inv', 'Fix renders', 'feature', 'backlog')").execute(&db).await.unwrap();
+    let delegate = tool(
+        &server,
+        "action",
+        json!({ "requestKey": "del-headless", "reason": "x", "action": { "kind": "delegate", "taskId": "ptask_inv", "objective": "Fix it", "profileId": "prof_claude" } }),
+    )
+    .await;
+    assert!(delegate.to_string().contains("Name the harness too"), "{delegate}");
+    let recorded: i64 = sqlx::query_scalar("select count(*) from planning_actions where request_key = 'del-headless'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded, 0, "a refused delegation is not recorded");
+
     let started: Vec<String> = sqlx::query_scalar("select title from workstreams where project_id = 'proj_inv' order by title").fetch_all(&db).await.unwrap();
     assert_eq!(started, vec!["Named?".to_string(), "Routed?".to_string()]);
 

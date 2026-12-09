@@ -12959,7 +12959,7 @@
                   },
                   "adapter": {
                     "type": "string",
-                    "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default."
+                    "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default; `model` and `profileId` need `adapter`."
                   },
                   "model": {
                     "type": "string"

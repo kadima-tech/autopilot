@@ -174,7 +174,8 @@ pub struct DelegateAction {
     #[contract(default = Risk::Low)]
     pub risk: Risk,
     /// An explicit worker harness/account/model for this delegation. Omitted
-    /// means the ticket's saved choice, then the project's worker default.
+    /// means the ticket's saved choice, then the project's worker default;
+    /// `model` and `profile_id` need `adapter`.
     #[contract(trim, min = 1, max = 80)]
     pub adapter: Option<String>,
     #[contract(trim, min = 1, max = 160)]
