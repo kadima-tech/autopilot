@@ -5,7 +5,7 @@
 //! written. This is a deterministic filter rather than a prompt instruction,
 //! so neither a worker candidate nor a PM assessment can argue past it.
 //!
-//! `packages/contracts/src/fixtures/memory-content.json` holds the TypeScript
+//! `crates/contracts/data/fixtures/memory-content.json` holds the TypeScript
 //! filter's answer for every rule on each side of it; the tests below hold this
 //! port to every one. Lengths are UTF-16 units and `\d`/`\w` are ASCII, as in
 //! JavaScript.
@@ -206,7 +206,7 @@ pub fn normalize_tags(tags: Option<&Value>) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const VECTORS: &str = include_str!("../../../packages/contracts/src/fixtures/memory-content.json");
+    const VECTORS: &str = include_str!("../data/fixtures/memory-content.json");
 
     #[derive(Deserialize)]
     struct Vectors {

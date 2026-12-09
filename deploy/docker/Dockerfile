@@ -45,7 +45,6 @@ COPY apps/worker apps/worker
 COPY apps/server apps/server
 COPY apps/plugin-runner apps/plugin-runner
 COPY plugins plugins
-COPY packages/contracts/src packages/contracts/src
 RUN sed -i -e '/"apps\/native\//d' Cargo.toml
 # One registry per architecture: both builds unpacking crates into a shared one
 # collide ("failed to unpack package … File exists").

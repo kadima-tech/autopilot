@@ -86,7 +86,7 @@ moves to Rust (the worker already has); then the TypeScript package goes. Rust c
 the crate, never a copy of a contract type or rule.
 
 - A change to a contract changes both in the same commit. TypeScript is the
-  source of the generated fixtures in `packages/contracts/src/fixtures`:
+  source of the generated fixtures in `crates/contracts/data/fixtures`:
   `conformance.json` (every zod schema's verdicts), `constants.json` and
   `prompts.json`, plus `harness-definitions.json` (the built-in harness
   plugins' definitions, as test data). Regenerate them with

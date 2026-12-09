@@ -29,7 +29,7 @@ import type { NoteRefinementSession, PlanningAction, PlanningBreakout, PlanningE
  * durations now also include the in-turn event that ended a burst, so a run
  * that idled before completing reports the real span.
  */
-const fixture = JSON.parse(readFileSync(new URL("./fixtures/workstream-events.json", import.meta.url), "utf8")) as {
+const fixture = JSON.parse(readFileSync(new URL("../../../crates/contracts/data/fixtures/workstream-events.json", import.meta.url), "utf8")) as {
   events: StoredEvent[];
   expected: { idle: unknown[]; live: unknown[] };
 };

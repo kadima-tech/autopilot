@@ -19,7 +19,7 @@ follows the rules in `system` (Claude's system-prompt channel) and ends
 `combined` (Codex, dsh, Grok, OpenCode, Antigravity).
 
 A surface gets the part only when its node container grants it
-(`packages/contracts/src/node-containers.json`), and it grants it only when its
+(`crates/contracts/data/node-containers.json`), and it grants it only when its
 transcript is the native chat, which renders A2UI and sends the user's actions
 back: workstream, planning, breakout, canvas and supervisor. Surfaces where
 A2UI is unavailable do not get it: design (its output is a JSON artifact),

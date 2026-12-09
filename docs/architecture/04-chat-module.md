@@ -193,7 +193,7 @@ derived from the review record (and its legacy fallback), which cannot be
 backfilled.
 
 Parity is tested: the workstream fixture's expected grouping
-(`packages/contracts/src/fixtures/workstream-events.json`) is pinned to the
+(`crates/contracts/data/fixtures/workstream-events.json`) is pinned to the
 former workbench's DetailPane functions. The native app has no projector; it
 shows the entries the server projected.
 
@@ -210,7 +210,7 @@ and `context.file` (reserved, no text yet).
 what is included; the layout is fixed per role so output matches the legacy
 prompts byte for byte. The worker (`apps/worker/src/lease.rs`) builds every
 run's prompt through the Rust port, `prompt_parts::compose_prompt`, and the
-generated `packages/contracts/src/fixtures/prompts.json` pins system, task and
+generated `crates/contracts/data/fixtures/prompts.json` pins system, task and
 combined output for task, conflict-fix, planning, breakout and design runs in
 both languages.
 
@@ -229,7 +229,7 @@ both languages.
 
 ### Turn sources and `chat_turns` (C6, built)
 
-- **`chat_turns`** (`packages/contracts/src/database/schema.sql`): `id, surface, chat_id,
+- **`chat_turns`** (`crates/contracts/data/database/schema.sql`): `id, surface, chat_id,
   request_key, status, adapter, model, profile_id, runtime_id, lease_id,
   token, epoch, expires_at, attempt, progress, summary, error, data jsonb,
   created_at, started_at, finished_at`. `surface` is `planning`, `breakout` or

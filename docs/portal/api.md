@@ -116,7 +116,7 @@ the API has moved to Rust:
   commands and inputs, and its interfaces describe the read models.
 - `crates/contracts` (Rust, `autopilot-contracts`) is the same contract. It is
   held to the TypeScript by generated fixtures in
-  `packages/contracts/src/fixtures` (every schema's verdicts, the constants,
+  `crates/contracts/data/fixtures` (every schema's verdicts, the constants,
   the prompts), so both languages accept and refuse the same input with the
   same messages.
 

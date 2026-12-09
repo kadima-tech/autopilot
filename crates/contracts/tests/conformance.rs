@@ -1,13 +1,13 @@
-//! Replays `packages/contracts/src/fixtures/conformance.json`: every input zod
+//! Replays `crates/contracts/data/fixtures/conformance.json`: every input zod
 //! was given, with zod's exact answer. Each Rust schema must accept, normalise
 //! and reject the same way, with the same issue codes, paths and messages.
 
 use autopilot_contracts::registry::named_schema;
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("../../../packages/contracts/src/fixtures/conformance.json");
+const FIXTURE: &str = include_str!("../data/fixtures/conformance.json");
 /// The built-in plugins' harness definitions, registered as the TypeScript test setup does.
-const DEFINITIONS: &str = include_str!("../../../packages/contracts/src/fixtures/harness-definitions.json");
+const DEFINITIONS: &str = include_str!("../data/fixtures/harness-definitions.json");
 
 /// Expand the fixture's run-length forms (`$str`, `$list`).
 fn decode(value: &Value) -> Value {

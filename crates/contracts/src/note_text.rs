@@ -1,7 +1,7 @@
 //! The text rules of a project note (`note-text.ts`): the one-line excerpt a
 //! list shows and the title a note without one is given.
 //!
-//! `packages/contracts/src/fixtures/note-text.json` holds the TypeScript answer
+//! `crates/contracts/data/fixtures/note-text.json` holds the TypeScript answer
 //! for Markdown, Unicode, long lines and cuts through surrogate pairs; the test
 //! below holds this port to every one. Lengths and cuts are UTF-16 units and
 //! whitespace is ECMAScript's, as in JavaScript.
@@ -144,7 +144,7 @@ mod tests {
     use super::*;
     use serde::Deserialize;
 
-    const VECTORS: &str = include_str!("../../../packages/contracts/src/fixtures/note-text.json");
+    const VECTORS: &str = include_str!("../data/fixtures/note-text.json");
 
     #[derive(Deserialize)]
     struct Vectors {

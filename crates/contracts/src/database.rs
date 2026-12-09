@@ -1,15 +1,15 @@
 //! The database schema both processes apply at boot, compiled in from the
 //! files `@autopilot/contracts/database` reads
-//! (`packages/contracts/src/database`).
+//! (`crates/contracts/data/database`).
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-pub const SCHEMA: &str = include_str!("../../../packages/contracts/src/database/schema.sql");
-const MIGRATIONS_SQL: &str = include_str!("../../../packages/contracts/src/database/migrations.sql");
+pub const SCHEMA: &str = include_str!("../data/database/schema.sql");
+const MIGRATIONS_SQL: &str = include_str!("../data/database/migrations.sql");
 
-const BUILTIN_TOOLS_JSON: &str = include_str!("../../../packages/contracts/src/database/builtin-tools.json");
+const BUILTIN_TOOLS_JSON: &str = include_str!("../data/database/builtin-tools.json");
 
 /// One tool of the catalog every install is seeded with (`BUILTIN_TOOL_SEED`).
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -33,7 +33,7 @@ pub fn builtin_tool_seed() -> &'static BuiltinToolSeed {
     &SEED
 }
 
-const SEED_PROJECT_JSON: &str = include_str!("../../../packages/contracts/src/database/seed-project.json");
+const SEED_PROJECT_JSON: &str = include_str!("../data/database/seed-project.json");
 
 /// The demo project a fresh install starts with (`SEED_PROJECT`).
 #[derive(Debug, Clone, serde::Deserialize)]

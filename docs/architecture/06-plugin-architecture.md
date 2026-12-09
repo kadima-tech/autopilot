@@ -136,7 +136,7 @@ older one supports. Each of these is tested.
 - `packages/contracts/src/workspace.ts`: the manifest and layout schemas and
   `resolveLayout`, which drops whatever a disabled or uninstalled plugin
   provides and falls back to the default views when none is left.
-- `packages/contracts/src/workspace.defaults.json`: the built-in plugins and
+- `crates/contracts/data/workspace.defaults.json`: the built-in plugins and
   the default layout, declared once. The native client reads the same file.
 - Tables `plugins` and `workspace_layouts`. Built-in manifests come from the
   contracts package, so an upgrade changes them without a migration; their

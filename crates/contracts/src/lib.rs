@@ -2,7 +2,7 @@
 //!
 //! One module per TypeScript module, with the same names and the same rules.
 //! Until the API and the worker move to Rust, both implementations exist; the
-//! generated fixtures in `packages/contracts/src/fixtures` (the zod conformance
+//! generated fixtures in `crates/contracts/data/fixtures` (the zod conformance
 //! cases, the exported constants, the composed prompts and the built-in
 //! harness definitions as test data) and the shared test vectors keep them
 //! identical. A change to one side changes the other in the

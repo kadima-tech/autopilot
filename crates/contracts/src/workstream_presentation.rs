@@ -291,7 +291,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const VECTORS: &str = include_str!("../../../packages/contracts/src/fixtures/presentation.json");
+    const VECTORS: &str = include_str!("../data/fixtures/presentation.json");
 
     #[test]
     fn presentation_matches_typescript() {

@@ -13,7 +13,7 @@ use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession,
 use crate::project_workflow::{ProjectWorkflow, ProjectWorkflowNode};
 use crate::prompt_parts::PromptPartId;
 
-const CATALOG_JSON: &str = include_str!("../../../packages/contracts/src/node-containers.json");
+const CATALOG_JSON: &str = include_str!("../data/node-containers.json");
 
 /// Event types the platform itself emits. A plugin event with the same shape is delivered the same way.
 pub const WORKFLOW_EVENT_TYPES: &[&str] = &[
