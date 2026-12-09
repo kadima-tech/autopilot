@@ -1158,14 +1158,14 @@
                 "options": [
                   {
                     "default": false,
-                    "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                    "help": "When a review requests changes and no link from Review to Engineering carries them back, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
                     "id": "retrigger",
                     "kind": "toggle",
                     "title": "Re-run engineering on changes requested"
                   },
                   {
                     "default": 3.0,
-                    "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                    "help": "The most times a review sends changes back to engineering for one workstream, along the link or by re-running it. At the limit it stops and waits for you.",
                     "id": "max-rounds",
                     "kind": "number",
                     "max": 10.0,
@@ -1197,7 +1197,7 @@
                 "workspace": "git-worktree"
               }
             ],
-            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. A project opts in by adding the node. A link from Review to Engineering on work.state_changed sends requested changes back to the workstream that opened the pull request, up to the round limit. Approvals are posted and move the ticket. Re-running engineering without the link, and merging, are off until turned on.",
             "id": "autopilot.review",
             "manifestVersion": 1.0,
             "name": "Review",
@@ -2543,14 +2543,14 @@
                 "options": [
                   {
                     "default": false,
-                    "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                    "help": "When a review requests changes and no link from Review to Engineering carries them back, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
                     "id": "retrigger",
                     "kind": "toggle",
                     "title": "Re-run engineering on changes requested"
                   },
                   {
                     "default": 3.0,
-                    "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                    "help": "The most times a review sends changes back to engineering for one workstream, along the link or by re-running it. At the limit it stops and waits for you.",
                     "id": "max-rounds",
                     "kind": "number",
                     "max": 10.0,
@@ -2582,7 +2582,7 @@
                 "workspace": "git-worktree"
               }
             ],
-            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. A project opts in by adding the node. A link from Review to Engineering on work.state_changed sends requested changes back to the workstream that opened the pull request, up to the round limit. Approvals are posted and move the ticket. Re-running engineering without the link, and merging, are off until turned on.",
             "id": "autopilot.review",
             "manifestVersion": 1.0,
             "name": "Review",
@@ -3936,14 +3936,14 @@
                 "options": [
                   {
                     "default": false,
-                    "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
+                    "help": "When a review requests changes and no link from Review to Engineering carries them back, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself.",
                     "id": "retrigger",
                     "kind": "toggle",
                     "title": "Re-run engineering on changes requested"
                   },
                   {
                     "default": 3.0,
-                    "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you.",
+                    "help": "The most times a review sends changes back to engineering for one workstream, along the link or by re-running it. At the limit it stops and waits for you.",
                     "id": "max-rounds",
                     "kind": "number",
                     "max": 10.0,
@@ -3975,7 +3975,7 @@
                 "workspace": "git-worktree"
               }
             ],
-            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. A project opts in by adding the node. A link from Review to Engineering on work.state_changed sends requested changes back to the workstream that opened the pull request, up to the round limit. Approvals are posted and move the ticket. Re-running engineering without the link, and merging, are off until turned on.",
             "id": "autopilot.review",
             "manifestVersion": 1.0,
             "name": "Review",

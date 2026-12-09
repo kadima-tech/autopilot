@@ -396,6 +396,9 @@ impl<'a> RepositoryCi<'a> {
         if state == "ok" && status == Some("failed") {
             let _ = self.host.branch_ci_failed(workstream_id).await;
         }
+        if state == "ok" && matches!(status, Some("passed" | "failed")) {
+            let _ = self.host.pull_request_ci(workstream_id, status == Some("passed")).await;
+        }
         Ok(())
     }
 

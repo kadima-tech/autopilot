@@ -152,6 +152,11 @@ pub enum ReviewAutomationAction {
     Merge,
     /// An approved change was not merged, and why.
     MergeBlocked,
+    /// A changes-requested review sent its comments back to this workstream
+    /// along the workflow's link from Review to Engineering.
+    Returned,
+    /// The comments did not reach the workstream along that link, and why.
+    ReturnFailed,
 }
 
 /// Where a workflow step's node turn stands.

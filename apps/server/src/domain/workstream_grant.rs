@@ -664,6 +664,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     // A release checks and follows the runbook: it reports on the release, and changes nothing in the repository itself.
     let releasing = text(&project, "kind").as_deref() == Some(WorkstreamKind::Release.as_str());
     let engineering = !investigating && !releasing;
+    // A project whose workflow sends tickets to a Discovery node has that node judge them; the run does not discover itself.
+    crate::plugins::refresh_harness_registry(db).await?;
+    let node_judges = crate::domain::workflow_dispatch::entry_reaches(&configuration, "ticket.ready", "discovery");
     let switchable = !conflict_fix && engineering && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
     let plugin_tools = context.plugin_host.lease_tools(project_id.as_deref().unwrap_or_default()).await;
     let resolved_tools = resolve_lease_tool_grants(
@@ -676,7 +679,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 ("pr.open", open_change_url.clone().filter(|_| !releasing)),
                 ("image.add", Some(image_url.clone())),
                 ("memory.propose", Some(memory_url.clone())),
-                ("discovery.record", engineering.then(|| format!("{base}/api/agent/tools/discovery"))),
+                ("discovery.record", (engineering && !node_judges).then(|| format!("{base}/api/agent/tools/discovery"))),
                 ("playbook.record", engineering.then(|| format!("{base}/api/agent/tools/playbook"))),
                 (crate::domain::releases::REPORT_TOOL, releasing.then(|| format!("{base}/api/agent/tools/release"))),
                 ("repo.switch", switchable.then(|| format!("{base}/api/agent/tools/repo-switch"))),
@@ -809,8 +812,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     } else {
         "none"
     };
-    if has("discovery.record") && investigation_kind != "investigate" {
-        let discovery = prepare_discovery_run(db, project_task_id.as_deref(), &ws_id, &objective).await?;
+    if (has("discovery.record") || (node_judges && !investigating && !question)) && investigation_kind != "investigate" {
+        let discovery = prepare_discovery_run(db, project_task_id.as_deref(), &ws_id, &objective, node_judges).await?;
         objective += &discovery.prompt;
         if let Some(attention) = discovery.attention {
             let mut tx = db.begin().await?;

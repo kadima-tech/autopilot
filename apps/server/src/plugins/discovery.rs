@@ -1,5 +1,6 @@
 //! The discovery plugin (`autopilot.discovery`): what a discovery node does
-//! with `ticket.ready`. Port of `plugins/discovery` (`handle.ts`, `observe.ts`).
+//! with `ticket.ready` (and `design.approved`, an approved design's
+//! implementation ticket). Port of `plugins/discovery` (`handle.ts`, `observe.ts`).
 //!
 //! Installing it does not add a node to any project: a project opts in by
 //! listing `autopilot.discovery/agent` and linking `ticket.ready` to it. The
@@ -521,7 +522,8 @@ impl NativePlugin for DiscoveryPlugin {
     }
 
     fn workflow(&self) -> Vec<NativeBinding> {
-        vec![NativeBinding { agent: DISCOVERY_AGENT.to_string(), event: "ticket.ready" }]
+        // An approved design's implementation ticket is judged like any other package.
+        vec![NativeBinding { agent: DISCOVERY_AGENT.to_string(), event: "ticket.ready" }, NativeBinding { agent: DISCOVERY_AGENT.to_string(), event: "design.approved" }]
     }
 
     fn workflow_event<'a>(&'a self, reach: &'a Reach<'a>, call: WorkflowCall<'a>) -> BoxFuture<'a, Result<Value>> {

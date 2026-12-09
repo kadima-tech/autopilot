@@ -11,10 +11,13 @@
 //! (`workflow.deliver`), so nested events take the same path.
 //!
 //! The built-in Engineering container's `ticket.ready` (a package discovery
-//! judged ready, or a red default branch), the Planning container's
+//! judged ready, or a red default branch) and `design.approved` (the
+//! implementation ticket of an approved design), the Planning container's
 //! `work.state_changed` (a split or a block) and Engineering's `ci.failed`
 //! (`ci_responder.rs`) run here as well, through the board's start
-//! (`board_start`).
+//! (`board_start`). Engineering's `work.state_changed` takes work a later
+//! node sends back to the workstream that produced it (`returnTo`: a review
+//! that requested changes).
 
 use anyhow::Result;
 use autopilot_contracts::project_workflow::{project_workflow, ProjectWorkflow, ProjectWorkflowNode};
@@ -147,6 +150,12 @@ async fn handle_deliveries(reach: &Reach<'_>, conn: &mut PgConnection, event: &W
             if event.kind == TICKET_READY && Some(agent) == builtin_agent("engineering") {
                 delivered.results.push(engineering_ticket_ready(reach, &event.payload).await?);
             }
+            if event.kind == DESIGN_APPROVED && Some(agent) == builtin_agent("engineering") {
+                delivered.results.push(engineering_design_approved(reach, &event.payload).await?);
+            }
+            if event.kind == WORK_STATE_CHANGED && Some(agent) == builtin_agent("engineering") {
+                delivered.results.push(engineering_state_changed(reach, &event.payload).await?);
+            }
             if event.kind == crate::domain::ci_responder::CI_FAILED_EVENT && Some(agent) == builtin_agent("engineering") {
                 delivered.results.push(crate::domain::ci_responder::handle_branch_failed(reach, &event.payload).await?);
             }
@@ -263,6 +272,137 @@ pub async fn record_delivery(conn: &mut PgConnection, workstream_id: &str, recor
 
 const TICKET_READY: &str = "ticket.ready";
 const WORK_STATE_CHANGED: &str = "work.state_changed";
+pub const DESIGN_APPROVED: &str = "design.approved";
+/// The `work.state_changed` field that sends work back to the engineering
+/// workstream that produced it (see [`return_to_engineering`]).
+pub const RETURN_TO: &str = "returnTo";
+
+/// What a node puts under [`RETURN_TO`] on `work.state_changed` to hand
+/// work back to an engineering workstream: the workstream, what it is told
+/// to do, and who sends it.
+pub fn return_to_engineering(workstream_id: &str, message: &str, actor: &str) -> Value {
+    json!({ "workstreamId": workstream_id, "message": message, "actorId": actor })
+}
+
+/// Whether the project links `event` out of `source_node_id` to a node with `capability`.
+pub async fn links_to_capability(db: &sqlx::PgPool, project_id: &str, event: &str, source_node_id: &str, capability: &str) -> Result<bool> {
+    crate::plugins::refresh_harness_registry(db).await?;
+    let mut conn = db.acquire().await?;
+    let view = project_workflow(&configuration(&mut conn, project_id).await?);
+    Ok(workflow_links_to(&view.workflow, event, Some(source_node_id), capability))
+}
+
+/// Whether a link carries `event` out of `source_node_id` (from the entry when none) to a node with
+/// `capability`. An event no link carries goes to the entry with no `from`: that is not a link.
+pub fn workflow_links_to(workflow: &ProjectWorkflow, event: &str, source_node_id: Option<&str>, capability: &str) -> bool {
+    workflow_carries(workflow, event, source_node_id, Some(capability))
+}
+
+/// [`workflow_links_to`] to any node when `capability` is `None`.
+pub fn workflow_carries(workflow: &ProjectWorkflow, event: &str, source_node_id: Option<&str>, capability: Option<&str>) -> bool {
+    let entry = workflow_entry(workflow).map(|node| node.id.as_str());
+    route_workflow_event(workflow, event, source_node_id.or(entry))
+        .iter()
+        .any(|delivery| delivery.from.is_some() && capability.is_none_or(|capability| delivery.capability.as_deref() == Some(capability)))
+}
+
+/// The event a change request's update travels as: `pr.updated`, or `pr.opened` when the project
+/// drew only the line that carries the opening out of Engineering, so a fix pushed after a review
+/// reaches that review again.
+pub fn change_update_event(workflow: &ProjectWorkflow, source_node_id: Option<&str>) -> &'static str {
+    // With no Engineering node found, any line carrying the event counts, as delivery does.
+    let carried = |event: &str| route_workflow_event(workflow, event, source_node_id).iter().any(|delivery| delivery.from.is_some());
+    if !carried("pr.updated") && carried("pr.opened") {
+        "pr.opened"
+    } else {
+        "pr.updated"
+    }
+}
+
+/// [`change_update_event`] for a project.
+pub async fn project_change_update_event(db: &sqlx::PgPool, project_id: &str, source_node_id: Option<&str>) -> Result<&'static str> {
+    crate::plugins::refresh_harness_registry(db).await?;
+    let mut conn = db.acquire().await?;
+    let view = project_workflow(&configuration(&mut conn, project_id).await?);
+    Ok(change_update_event(&view.workflow, source_node_id))
+}
+
+/// Whether `event` from the project's entry reaches a node with `capability`
+/// (a Discovery node judging `ticket.ready`): the project has its own node
+/// for that step, so the built-in fallback for it stays off.
+pub fn entry_reaches(configuration: &Value, event: &str, capability: &str) -> bool {
+    workflow_links_to(&project_workflow(configuration).workflow, event, None, capability)
+}
+
+/// The project's own nodes for a step: the plugin (not built-in) nodes with
+/// one of `capabilities` that `event` from the entry reaches along a link.
+pub fn own_nodes<'a>(workflow: &'a ProjectWorkflow, event: &str, capabilities: &[&str]) -> Vec<WorkflowDelivery<'a>> {
+    let entry = workflow_entry(workflow).map(|node| node.id.as_str());
+    route_workflow_event(workflow, event, entry)
+        .into_iter()
+        .filter(|delivery| delivery.from.is_some())
+        .filter(|delivery| delivery.agent.as_deref().is_some_and(|agent| !builtin_node_containers().iter().any(|container| container.id == agent)))
+        .filter(|delivery| delivery.capability.as_deref().is_some_and(|capability| capabilities.contains(&capability)))
+        .collect()
+}
+
+/// Offer `event` from the entry to the project's own nodes for a step
+/// ([`own_nodes`]) and to nothing else. `None` when the project has no such
+/// node, so the platform's built-in step runs as before.
+pub async fn offer_to_own_nodes(reach: &Reach<'_>, project_id: &str, event: &str, payload: &Value, capabilities: &[&str]) -> Result<Option<Vec<Value>>> {
+    crate::plugins::refresh_harness_registry(reach.db).await?;
+    let mut conn = reach.db.acquire().await?;
+    let view = project_workflow(&configuration(&mut conn, project_id).await?);
+    drop(conn);
+    let own = own_nodes(&view.workflow, event, capabilities);
+    if own.is_empty() {
+        return Ok(None);
+    }
+    let mut answers = Vec::new();
+    for delivery in &own {
+        let Some(agent) = delivery.agent.as_deref() else { continue };
+        let json = delivery_json(delivery, event);
+        answers.extend(reach.host.workflow_event(agent, event, project_id, payload, &json).await.map_err(|err| anyhow::anyhow!(err.message))?);
+    }
+    Ok(Some(answers))
+}
+
+/// Engineering's `work.state_changed`: work sent back to the workstream that
+/// produced it (`returnTo`) arrives there as a message, so the same engineer
+/// picks it up on the same branch. Anything else is left alone. Answers
+/// `{ returned, workstreamId, error? }`.
+async fn engineering_state_changed(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
+    let Some(back) = payload.get(RETURN_TO).filter(|back| back.is_object()) else { return Ok(Value::Null) };
+    let (Some(workstream_id), Some(message)) = (payload_text(back, "workstreamId"), payload_text(back, "message")) else {
+        return Ok(json!({ "returned": false, "error": "The returned work names no workstream or says nothing to do." }));
+    };
+    let actor = payload_text(back, "actorId").unwrap_or("workflow");
+    Ok(match crate::domain::discovery_decisions::message_workstream(reach, workstream_id, message, actor).await? {
+        Ok(()) => {
+            // Control goes back from the review step to the engineering it judged.
+            crate::domain::workstream_steps::link_review_return(reach.db, workstream_id).await?;
+            json!({ "returned": true, "workstreamId": workstream_id })
+        }
+        Err(error) => {
+            let error = if error.is_empty() { "The workstream could not be told.".to_string() } else { error };
+            json!({ "returned": false, "workstreamId": workstream_id, "error": error })
+        }
+    })
+}
+
+/// Engineering's `design.approved`: the approved design's implementation
+/// ticket starts through the board's start. The link the user drew from the
+/// Design or Canvas node carried it here, so it is not offered at the entry
+/// again. Answers the start.
+async fn engineering_design_approved(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
+    let Some(task_id) = payload_text(payload, "taskId") else { return Ok(Value::Null) };
+    let overrides = Overrides { from_workflow: true, ..Overrides::default() };
+    let actor = payload_text(payload, "actorId").unwrap_or("design");
+    Ok(match board_start::start_project_task(reach, task_id, actor, "design_approved", overrides).await? {
+        Ok(started) => started,
+        Err(error) => json!({ "taskId": task_id, "started": false, "startState": "refused", "startError": error }),
+    })
+}
 const CI_RESPONDER_ACTOR: &str = "ci-responder";
 
 /// The built-in Engineering and Planning containers start and split tickets
@@ -413,6 +553,8 @@ const DISCOVERY_VERDICTS: &[&str] = &["ready", "split", "options", "blocked", "n
 pub enum Gate {
     Start { repo_id: Option<String> },
     Stop(String),
+    /// A discovery node has the ticket and starts it when it judges it ready.
+    Pending(String),
     Passthrough,
 }
 
@@ -436,7 +578,7 @@ pub fn discovery_gate(offered: &Delivered) -> Gate {
         (result.get("pending") == Some(&Value::Bool(true))).then(|| trimmed(result.get("headline")).unwrap_or_else(|| "Discovery is inspecting this package.".into()))
     });
     if let Some(pending) = pending {
-        return Gate::Stop(pending);
+        return Gate::Pending(pending);
     }
     let judged = offered.results.iter().find(|result| {
         result.is_object()
@@ -506,13 +648,80 @@ mod tests {
         autopilot_contracts::events::parse_event(DELIVERED_EVENT, Some(&record)).expect("a valid workflow.delivered payload");
     }
 
+    /// The default workflow with the Discovery and Review plugin nodes, linked as `links` says.
+    fn workflow_with(links: &[(&str, &str, &str)]) -> ProjectWorkflow {
+        let mut workflow = autopilot_contracts::project_workflow::default_project_workflow().clone();
+        let node = |id: &str, plugin: &str, order: u32| serde_json::from_value(json!({ "id": id, "title": id, "plugin": plugin, "agent": format!("{plugin}/agent"), "order": order, "lead": false })).expect("a node");
+        workflow.nodes.push(node("discovery", "autopilot.discovery", 4));
+        workflow.nodes.push(node("review", "autopilot.review", 5));
+        for (from, to, trigger) in links {
+            workflow.links.push(serde_json::from_value(json!({ "from": from, "to": to, "trigger": trigger })).expect("a link"));
+        }
+        workflow
+    }
+
+    /// One test, because the plugin containers are process-wide.
+    #[test]
+    fn the_links_a_user_draws_decide_where_tickets_reviews_and_designs_go() {
+        let contribution = |manifest: &str| {
+            let manifest: Value = serde_json::from_str(manifest).expect("a manifest");
+            (manifest["id"].as_str().unwrap().to_string(), manifest["contributes"][0].clone())
+        };
+        autopilot_contracts::workflow_events::set_node_containers(vec![
+            contribution(include_str!("../../../../plugins/discovery/plugin.json")),
+            contribution(include_str!("../../../../plugins/review/plugin.json")),
+        ]);
+
+        // Today's preset: no Discovery node judges tickets, and the review's events reach no engineer.
+        let preset = workflow_with(&[]);
+        assert!(!workflow_links_to(&preset, TICKET_READY, None, "discovery"));
+        assert!(workflow_links_to(&preset, TICKET_READY, None, "engineering"));
+        assert!(!workflow_links_to(&preset, WORK_STATE_CHANGED, Some("review"), "engineering"), "an unlinked event falls to the entry, which is not a link back");
+
+        // A Discovery node on the entry's ticket.ready is the only judge; the run's own discovery turns off.
+        let discovering = workflow_with(&[("planning", "discovery", TICKET_READY), ("discovery", "engineering", TICKET_READY)]);
+        assert!(workflow_links_to(&discovering, TICKET_READY, None, "discovery"));
+        let configuration = json!({ "workflow": serde_json::to_value(&discovering).unwrap() });
+        assert!(entry_reaches(&configuration, TICKET_READY, "discovery"));
+
+        // The line from Review back to Engineering carries the review's work.state_changed to the engineer.
+        let returning = workflow_with(&[("engineering", "review", "pr.opened"), ("review", "engineering", WORK_STATE_CHANGED)]);
+        assert!(workflow_links_to(&returning, WORK_STATE_CHANGED, Some("review"), "engineering"));
+        assert!(workflow_links_to(&returning, "pr.opened", Some("engineering"), "review"));
+        let back = route_workflow_event(&returning, WORK_STATE_CHANGED, Some("review"));
+        assert_eq!(back.iter().map(|delivery| delivery.agent.as_deref()).collect::<Vec<_>>(), vec![builtin_agent("engineering")]);
+
+        // An approved design reaches Engineering, or Discovery when the user put it in between.
+        assert!(workflow_links_to(&preset, DESIGN_APPROVED, Some("design"), "engineering"));
+        let judged = workflow_with(&[("design", "discovery", DESIGN_APPROVED)]);
+        assert!(workflow_links_to(&judged, DESIGN_APPROVED, Some("design"), "discovery"));
+
+        // A fix pushed after a review travels the line the user drew from Engineering to Review.
+        assert_eq!(change_update_event(&returning, Some("engineering")), "pr.opened");
+        let both = workflow_with(&[("engineering", "review", "pr.opened"), ("engineering", "review", "pr.updated")]);
+        assert_eq!(change_update_event(&both, Some("engineering")), "pr.updated");
+        assert_eq!(change_update_event(&preset, Some("engineering")), "pr.updated", "with no line nothing changes");
+        assert_eq!(change_update_event(&returning, None), "pr.opened", "an Engineering node not found by its agent still uses the line");
+
+        // Built-in Design and Canvas are not a project's own design node: the built-in design start stays.
+        assert!(own_nodes(&preset, DESIGN_REQUESTED, &["design", "canvas"]).is_empty());
+        assert_eq!(own_nodes(&discovering, TICKET_READY, &["discovery"]).len(), 1);
+
+        autopilot_contracts::workflow_events::set_node_containers(Vec::new());
+    }
+
+    #[test]
+    fn returned_work_names_the_workstream_and_what_to_do() {
+        assert_eq!(return_to_engineering("ws_1", "Fix it", "review"), json!({ "workstreamId": "ws_1", "message": "Fix it", "actorId": "review" }));
+    }
+
     #[test]
     fn the_gate_reads_discoverys_judgement() {
         let engineering = json!([{ "capability": "engineering" }]);
         assert_eq!(discovery_gate(&offered(engineering.clone(), json!([]))), Gate::Passthrough);
         assert!(matches!(discovery_gate(&offered(json!([]), json!([]))), Gate::Stop(error) if error.contains("no link that carries ticket.ready to an Engineering node")));
         let discovery = json!([{ "capability": "discovery" }]);
-        assert_eq!(discovery_gate(&offered(discovery.clone(), json!([{ "pending": true }]))), Gate::Stop("Discovery is inspecting this package.".into()));
+        assert_eq!(discovery_gate(&offered(discovery.clone(), json!([{ "pending": true }]))), Gate::Pending("Discovery is inspecting this package.".into()));
         assert_eq!(discovery_gate(&offered(discovery.clone(), json!([null]))), Gate::Stop("Discovery received this ticket and did not judge it.".into()));
         assert_eq!(discovery_gate(&offered(discovery.clone(), json!([{ "verdict": "split", "headline": " Split it " }]))), Gate::Stop("Split it".into()));
         let ready = json!([{ "verdict": "ready", "headline": "Go", "repoId": "repo_1", "delivery": { "deliveries": engineering } }]);
