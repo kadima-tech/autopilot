@@ -298,7 +298,7 @@ pub fn parse_report(input: &Map<String, Value>, at: &str) -> std::result::Result
                 _ => return Err(format!("A {kind}'s state is passed, failed or skipped.")),
             };
             if state == ReleaseStepState::Failed && detail.is_none() {
-                return Err(format!("Say what failed and where (\"detail\"); the user sees it on the release."));
+                return Err("Say what failed and where (\"detail\"); the user sees it on the release.".to_owned());
             }
             let kind = if kind == "check" { ReleaseStepKind::Check } else { ReleaseStepKind::Step };
             Ok(Report::Entry(ReleaseStep { kind, name, state, detail, at: at.to_string() }))
