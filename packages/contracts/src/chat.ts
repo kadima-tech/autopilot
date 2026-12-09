@@ -319,7 +319,7 @@ export function chatEntriesFromEvents<State>(
   events: ChatEventRow[],
   options: ChatProjectionOptions = {},
 ): ChatEntry[] {
-  const rows = foldToolCalls([...events].filter((row) => strategy.visible?.(row) ?? true).sort((a, b) => a.seq - b.seq));
+  const rows = foldStreamedMessages(foldToolCalls([...events].filter((row) => strategy.visible?.(row) ?? true).sort((a, b) => a.seq - b.seq)));
   const state = strategy.prepare(rows);
   const anchored = [...(strategy.anchored?.(state) ?? [])].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.key.localeCompare(b.key),
@@ -397,6 +397,45 @@ function foldToolCalls(rows: ChatEventRow[]): ChatEventRow[] {
       if (Number.isFinite(elapsed) && elapsed >= 0) payload.durationMs = elapsed;
     }
     folded[index] = { ...first, payload };
+  }
+  return folded;
+}
+
+/**
+ * Whether an `agent.message` whose text is `nextText` continues `previous`,
+ * the turn's newest `agent.message` payload: it is still streaming
+ * (`partial: true`, which only a streaming harness such as Grok sets) and the
+ * new text extends what it said so far. The control plane then rewrites that
+ * row instead of storing another, and a transcript shows one.
+ */
+export function continuesStreamedMessage(previous: Record<string, unknown>, nextText: string): boolean {
+  if (previous.partial !== true) return false;
+  const said = previous.text;
+  return typeof said === "string" && said !== "" && nextText.startsWith(said);
+}
+
+/**
+ * One row per streamed message: an `agent.message` that continues the turn's
+ * open (partial) one replaces its payload and keeps its place, seq and key,
+ * so rows stored apart still read as the one message that grew.
+ */
+function foldStreamedMessages(rows: ChatEventRow[]): ChatEventRow[] {
+  const open = new Map<string, number>();
+  const folded: ChatEventRow[] = [];
+  for (const row of rows) {
+    if (row.type !== "agent.message") {
+      folded.push(row);
+      continue;
+    }
+    const turn = row.turnId ?? "";
+    const index = open.get(turn);
+    const text = typeof row.payload.text === "string" ? row.payload.text : "";
+    if (index !== undefined && continuesStreamedMessage(folded[index]!.payload, text)) {
+      folded[index] = { ...folded[index]!, payload: row.payload };
+      continue;
+    }
+    open.set(turn, folded.length);
+    folded.push(row);
   }
   return folded;
 }
@@ -755,6 +794,8 @@ function workstreamLine(row: ChatEventRow): string {
     // Discovery's own account of itself: one text, shared with the ticket.
     case "discovery.recorded":
     case "discovery.decided":
+    case "review.automated":
+    case "step.status":
       return str(p.message) || row.type;
     case "workstream.integrated":
       return `Merged into ${str(p.branch)}`;

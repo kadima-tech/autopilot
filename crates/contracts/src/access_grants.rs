@@ -37,6 +37,34 @@ pub fn remaining_setup_steps(steps: &[AccessSetupStep]) -> Vec<&AccessSetupStep>
     steps.iter().filter(|step| !step.done).collect()
 }
 
+/// The exact next step as one sentence, `None` when nothing remains (`nextSetupStepText`).
+pub fn next_setup_step_text(steps: &[AccessSetupStep]) -> Option<String> {
+    remaining_setup_steps(steps).first().map(|step| format!("{}: {}", step.owner, step.text))
+}
+
+/// The fields both access moments show (`accessGrantFields`).
+pub fn access_grant_fields(id: &str, environment: &str, identity: &str, state: &str) -> String {
+    format!("Environment: {environment}\nAgent identity: {identity}\nGrant: {id} · {state}")
+}
+
+/// A stable key for an environment name, so a re-proposal finds the same grant (`accessEnvironmentKey`).
+pub fn access_environment_key(environment: &str) -> String {
+    let mut key = String::new();
+    let mut gap = false;
+    for ch in environment.to_lowercase().chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            if gap && !key.is_empty() {
+                key.push('-');
+            }
+            gap = false;
+            key.push(ch);
+        } else {
+            gap = true;
+        }
+    }
+    crate::js::truncate(&key, 120)
+}
+
 /// One grant as the app reads it, never its ciphertext (`AccessGrantView`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,4 +106,20 @@ pub struct AccessInventoryEntry {
     pub source: Option<String>,
     pub pending_approval_id: Option<String>,
     pub writes: Vec<AccessInventoryWrite>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_steps_and_fields_read_as_the_typescript_helpers() {
+        assert_eq!(access_environment_key("  Acme / Storefront / Production! "), "acme-storefront-production");
+        assert_eq!(access_environment_key("--"), "");
+        assert_eq!(access_environment_key("Ünïcode db"), "n-code-db");
+        let step = |id: &str, done| AccessSetupStep { id: id.into(), owner: "You".into(), text: id.into(), kind: "manual", done };
+        assert_eq!(next_setup_step_text(&[step("a", true), step("b", false)]).as_deref(), Some("You: b"));
+        assert_eq!(next_setup_step_text(&[step("a", true)]), None);
+        assert_eq!(access_grant_fields("gnt_1", "Prod", "bot", "Ready"), "Environment: Prod\nAgent identity: bot\nGrant: gnt_1 · Ready");
+    }
 }

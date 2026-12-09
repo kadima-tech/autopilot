@@ -1,6 +1,6 @@
-//! What the Rust server decides reaches the worker connections the
-//! TypeScript hub holds: a revocation even if its notification was sent
-//! while the bridge was reconnecting, and a vault push after a broker write.
+//! What the operator decides reaches the worker connections: removing a
+//! runtime disconnects its worker as soon as the decision commits, and a
+//! broker write pushes the vault to connected workers.
 
 mod support;
 
@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout};
 
 use serde_json::json;
-use support::{repo_root, start, Database, Server, Side, TOKEN};
+use support::{repo_root, start, Database, Server, TOKEN};
 
 /// An approved worker connected to `server`, waiting for what `expect` names.
 async fn approved_worker(server: &Server, expect: &str) -> (Child, Lines<BufReader<ChildStdout>>) {
@@ -29,25 +29,16 @@ async fn approved_worker(server: &Server, expect: &str) -> (Child, Lines<BufRead
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_revocation_missed_during_reconnect_still_disconnects_the_worker() {
+async fn removing_a_runtime_disconnects_its_worker() {
     let Some(database) = Database::open().await else { return };
     let db = database.pool().await;
     let server = start(&database.data_dir(), &database.url).await;
     let (mut worker, _output) = approved_worker(&server, "revocation").await;
 
-    // Drop the actual LISTEN connection, then commit the operator's decision
-    // during the listener's 500ms reconnect backoff. NOTIFY cannot replay it.
-    let listeners: Vec<bool> = sqlx::query_scalar(
-        "select pg_terminate_backend(pid) from pg_stat_activity where lower(query) = 'listen autopilot_stream'",
-    )
-    .fetch_all(&db)
-    .await
-    .unwrap();
-    assert_eq!(listeners, [true], "the test must interrupt the real stream listener");
-    let (status, body) = server.call(Side::Rust, "POST", "/api/runtimes/rt_control/remove", None).await;
+    let (status, body) = server.call("POST", "/api/runtimes/rt_control/remove", None).await;
     assert_eq!(status, 200, "{body}");
     let status = tokio::time::timeout(Duration::from_secs(10), worker.wait()).await.unwrap().unwrap();
-    assert!(status.success(), "a committed revocation must close the worker even when its notification was missed");
+    assert!(status.success(), "a committed revocation must close the worker");
 
     drop(server);
     db.close().await;
@@ -65,7 +56,7 @@ async fn connecting_a_subscription_account_pushes_the_vault_to_connected_workers
 
     let ciphertext = json!({ "v": 1, "alg": "xchacha20poly1305-ietf", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ciphertext": "Y2lwaGVy" });
     let body = json!({ "harnessId": "codex", "accountId": "acct_push", "ciphertext": ciphertext });
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/broker/accounts", Some(&body)).await;
+    let (status, answer) = server.call("POST", "/api/broker/accounts", Some(&body)).await;
     assert_eq!(status, 200, "{answer}");
     let pushed = tokio::time::timeout(Duration::from_secs(20), output.next_line()).await.unwrap().unwrap();
     assert_eq!(pushed.as_deref(), Some("vault pushed"));

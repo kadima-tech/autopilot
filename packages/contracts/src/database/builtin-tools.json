@@ -1,0 +1,590 @@
+{
+  "version": 13,
+  "tools": [
+    {
+      "key": "pr.open",
+      "name": "Open pull request",
+      "description": "Provide the title and description for the pull request the platform opens when this run finishes.",
+      "permission": "change_request:write",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Concise pull request title.",
+          "required": true
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "What changed and why.",
+          "required": false
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Open as a draft pull request.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "image.add",
+      "name": "Publish image",
+      "description": "Publish a screenshot or image produced by this run to the activity and completed task.",
+      "permission": "run:write",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "File name, e.g. checkout-after.png.",
+          "required": false
+        },
+        {
+          "name": "mimeType",
+          "type": "string",
+          "description": "image/png, image/jpeg, image/gif, image/webp, or image/avif.",
+          "required": false
+        },
+        {
+          "name": "data",
+          "type": "string",
+          "description": "Base64 payload, optionally as a data URL.",
+          "required": true
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "description": "What this image shows, e.g. 'after' or 'mobile checkout'.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "planning.context",
+      "name": "Read project context",
+      "description": "Read the live project snapshot, board, notes and pending actions.",
+      "permission": "planning:read",
+      "parameters": [],
+      "roles": [
+        "pm",
+        "breakout"
+      ]
+    },
+    {
+      "key": "planning.focus",
+      "name": "Focus planning panel",
+      "description": "Point the planning workspace at a ticket, note or workstream.",
+      "permission": "planning:interact",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "object",
+          "description": "The panel target to focus.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm",
+        "breakout"
+      ]
+    },
+    {
+      "key": "planning.action",
+      "name": "Propose planning action",
+      "description": "Propose a board, ticket or note action for the human to approve.",
+      "permission": "planning:write",
+      "parameters": [
+        {
+          "name": "action",
+          "type": "object",
+          "description": "The action proposal.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm",
+        "breakout"
+      ]
+    },
+    {
+      "key": "planning.plan",
+      "name": "Write project plan",
+      "description": "Write or replace the project's shared plan.",
+      "permission": "planning:write",
+      "parameters": [
+        {
+          "name": "body",
+          "type": "string",
+          "description": "The plan body.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm"
+      ]
+    },
+    {
+      "key": "planning.refine",
+      "name": "Refine rough note",
+      "description": "Turn a rough note into a structured ticket proposal.",
+      "permission": "planning:write",
+      "parameters": [
+        {
+          "name": "noteId",
+          "type": "string",
+          "description": "The rough note to refine.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm",
+        "breakout"
+      ]
+    },
+    {
+      "key": "planning.note",
+      "name": "Capture or read project note",
+      "description": "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
+      "permission": "note:write",
+      "parameters": [
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "create (default) or read.",
+          "required": false
+        },
+        {
+          "name": "noteId",
+          "type": "string",
+          "description": "The note to read in full when operation is read.",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short note title.",
+          "required": false
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note body.",
+          "required": true
+        }
+      ],
+      "roles": [
+        "pm",
+        "breakout"
+      ]
+    },
+    {
+      "key": "planning.config",
+      "name": "Request configuration",
+      "description": "Ask the user for one named credential or configuration value in the conversation. The value is entered in a protected reply, written to the existing credential store and never returned to the agent.",
+      "permission": "planning:write",
+      "parameters": [
+        {
+          "name": "requestKey",
+          "type": "string",
+          "description": "Stable storage key for this value.",
+          "required": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "What the value is called.",
+          "required": true
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "What the value is for and what it unblocks.",
+          "required": false
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Where the platform will use it.",
+          "required": false
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "project, or account when the user deliberately shares it.",
+          "required": false
+        },
+        {
+          "name": "secret",
+          "type": "boolean",
+          "description": "Mask the input. True for keys and tokens.",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "True when work is blocked until it is set.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm"
+      ]
+    },
+    {
+      "key": "planning.memory",
+      "name": "Search or write project memory",
+      "description": "Search the project's durable memory (local keyword index, no model tokens), or, from the PM thread only, assess a session and write the durable claims it settled.",
+      "permission": "memory:write",
+      "parameters": [
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "search, or assess (PM only).",
+          "required": true
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Words to search for.",
+          "required": false
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "For assess: what this session settled.",
+          "required": false
+        },
+        {
+          "name": "learnings",
+          "type": "array",
+          "description": "For assess: one tight, durable claim per learning.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm",
+        "breakout"
+      ]
+    },
+    {
+      "key": "planning.initiative",
+      "name": "Keep an initiative's account",
+      "description": "Create and update the project's initiatives: one outcome with its tickets, follow-ups, checks, watched metrics, flags and cleanup items. A phase or item is only completed with linked evidence the control plane verifies (a completed run, a merged PR, passing CI, a worker's completed report or a Done ticket); an unsupported done claim is refused. Ticket status is never written. Only a person signs off.",
+      "permission": "planning:write",
+      "parameters": [
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "create, update, add_item, update_item, remove_item, complete, reopen.",
+          "required": true
+        },
+        {
+          "name": "initiativeId",
+          "type": "string",
+          "description": "The initiative to change (from context.initiatives).",
+          "required": false
+        },
+        {
+          "name": "itemId",
+          "type": "string",
+          "description": "The item to change, complete or reopen.",
+          "required": false
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "implementation, verification, observation or cleanup, to complete or reopen a phase.",
+          "required": false
+        },
+        {
+          "name": "evidence",
+          "type": "array",
+          "description": "For complete: [{kind: run|pr|check|brief|ticket, ref, note}].",
+          "required": false
+        }
+      ],
+      "roles": [
+        "pm"
+      ]
+    },
+    {
+      "key": "planning.ask",
+      "name": "Ask a worker a question",
+      "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+      "permission": "planning:write",
+      "parameters": [
+        {
+          "name": "requestKey",
+          "type": "string",
+          "description": "A stable key; a retry with it returns the same question.",
+          "required": true
+        },
+        {
+          "name": "workstreamId",
+          "type": "string",
+          "description": "The workstream to ask (from context.workstreams).",
+          "required": true
+        },
+        {
+          "name": "question",
+          "type": "string",
+          "description": "One question the worker can answer from its work.",
+          "required": true
+        }
+      ],
+      "roles": [
+        "pm"
+      ]
+    },
+    {
+      "key": "memory.propose",
+      "name": "Propose project learning",
+      "description": "Surface one reusable project learning for the PM to assess. It is a candidate, never a durable memory write.",
+      "permission": "memory:propose",
+      "parameters": [
+        {
+          "name": "statement",
+          "type": "string",
+          "description": "One concise, reusable project claim.",
+          "required": true
+        },
+        {
+          "name": "evidence",
+          "type": "string",
+          "description": "What showed this to be true.",
+          "required": false
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "description": "Optional retrieval tags.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "discovery.record",
+      "name": "Record discovery",
+      "description": "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket, decides a split or chooses among options itself.",
+      "permission": "ticket:discover",
+      "parameters": [
+        {
+          "name": "recommendation",
+          "type": "string",
+          "description": "proceed, split or blocked.",
+          "required": true
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "What was found.",
+          "required": false
+        },
+        {
+          "name": "inspected",
+          "type": "array",
+          "description": "What was inspected.",
+          "required": false
+        },
+        {
+          "name": "couldNotInspect",
+          "type": "array",
+          "description": "What could not be inspected.",
+          "required": false
+        },
+        {
+          "name": "risks",
+          "type": "array",
+          "description": "The risks found.",
+          "required": false
+        },
+        {
+          "name": "missingAccess",
+          "type": "string",
+          "description": "For blocked: exactly what access is missing.",
+          "required": false
+        },
+        {
+          "name": "packages",
+          "type": "array",
+          "description": "For split: at least two {title, risk} work packages.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "playbook.record",
+      "name": "Record a playbook entry",
+      "description": "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. The entry is marked as recorded by this run until the user changes it. The project's rules cannot be recorded this way.",
+      "permission": "project:playbook",
+      "parameters": [
+        {
+          "name": "field",
+          "type": "string",
+          "description": "toolchains, run, runFake, runReal, build, test or capture.",
+          "required": true
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "description": "The command, run without a shell in the checkout. A capture command contains {out}.",
+          "required": true
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Caveats, such as what a capture does not show.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "repo.switch",
+      "name": "Switch repository",
+      "description": "Move the ticket to another repository of the same project when this run's checkout is the wrong one. The run stops, its workstream is closed without a pull request, and the ticket starts again in the chosen repository.",
+      "permission": "workstream:repository",
+      "parameters": [
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "The project repository to move to, by name or id.",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why this checkout is the wrong one.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "investigate",
+      "name": "Investigate a computer or an app on it",
+      "description": "Look where the user's problem happens: list the computers and approved targets, propose a target (a computer, or an app on it with its logs, data folder, process and port) for the user to approve once, then read files and logs, run commands and watch a log while the user reproduces the issue. Runs through the worker on that computer, outside any checkout, under the user's permission rules: reads inside the target never ask, other commands ask unless a rule allows them, and deny rules always win.",
+      "permission": "computer:investigate",
+      "parameters": [
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "targets, request, status, read, run, watch, output or stop.",
+          "required": true
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "description": "The target's name or id.",
+          "required": false
+        },
+        {
+          "name": "computer",
+          "type": "string",
+          "description": "The computer's runtime id or name.",
+          "required": false
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "description": "For run or watch: the shell command.",
+          "required": false
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "For read or watch: the file, folder or local URL.",
+          "required": false
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "For request: what you want to investigate and why.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "desktop",
+      "name": "Drive a virtual desktop",
+      "description": "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
+      "permission": "computer:virtual-desktop",
+      "parameters": [
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "start, status, screenshot, click, type, key, exec, open or stop.",
+          "required": true
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "description": "For click: the x coordinate in the screenshot's pixels.",
+          "required": false
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "description": "For click: the y coordinate in the screenshot's pixels.",
+          "required": false
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "For type: the text to type.",
+          "required": false
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "For key: a key with optional modifiers, such as cmd+q, ctrl+q or return.",
+          "required": false
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "description": "For exec: the shell command to run inside the desktop.",
+          "required": false
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "For open: the app or executable to open, as a path in the run's checkout.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "workstream.status",
+      "name": "Read this work's state",
+      "description": "Read the workstream's state as the platform recorded it: whether its commits are on the forge or only on one computer, the pull request and whether it can merge, CI, how the previous run ended and what waits on the user. The same state the app shows.",
+      "permission": "workstream:read",
+      "parameters": [],
+      "roles": [
+        "engineering"
+      ]
+    }
+  ]
+}

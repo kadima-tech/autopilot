@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { enabledContributions, type WorkspaceConfig } from "./workspace";
+import { SUPERVISOR_ID } from "./supervisor";
 
 /** The voice conversation is this chat on the supervisor surface, beside the Head of Product's. */
 export const VOICE_CHAT_ID = "voice";
@@ -187,3 +188,51 @@ export interface VoiceFocus {
   target: VoiceTarget;
   reason: string;
 }
+
+export const VOICE_TOOLS = ["status", "pending", "show", "instruct_pm", "start_work", "stop_work", "decide"] as const;
+
+/**
+ * The Head of Product's tools: read any project, direct its PM and ask its PM
+ * a question. It never starts, stops or approves anything itself; a PM it
+ * instructs acts within that project's own autonomy and approval rules.
+ */
+export const HEAD_OF_PRODUCT_TOOLS = ["status", "pending", "instruct_pm", "ask_pm"] as const;
+
+/** Every tool a chat on the supervisor surface may hold. */
+export type SupervisorTool = (typeof VOICE_TOOLS)[number] | (typeof HEAD_OF_PRODUCT_TOOLS)[number];
+
+export const SUPERVISOR_TOOL_USAGE: Record<SupervisorTool, string> = {
+  status:
+    'What is going on. No input for the whole portfolio; one project, ticket or workstream by id; or "query" to resolve what the user said (a tracker identifier or part of a title) into candidates: {"query":"COR-4262"} or {"projectId":"<project id>"}',
+  pending:
+    'Everything waiting on the user (approvals, proposed decisions, requested configuration, blocked or failed work), each with the target to show or decide: {} or {"projectId":"<project id>"}',
+  show:
+    'Navigate the app to an item and highlight it, with a few words on why: {"target":{"kind":"task","projectId":"<project id>","taskId":"<ticket id>"},"reason":"The ticket you asked about"}. One of the app\'s views, listed under "views" in your context, is {"kind":"view","screen":"<view id>","tab":"<optional tab id>"}',
+  instruct_pm:
+    'Send an instruction to one project\'s project manager, who acts on it within that project\'s autonomy and approval rules; returns the receipt: {"projectId":"<project id>","text":"Prioritise the login bug this week"}',
+  ask_pm:
+    'Ask one project\'s project manager a question in an agent-to-agent thread, apart from both of your conversations with the user. The PM\'s reply comes back to you in a later turn that starts by itself: {"projectId":"<project id>","question":"What is the brief for the checkout initiative?"}',
+  start_work:
+    'Start work on a ticket. Needs the user\'s spoken confirmation; in a project with several repositories it returns the choices until repoId is given: {"projectId":"<project id>","taskId":"<ticket id or identifier>","confirmationKey":"<only on the confirmed second call>"}',
+  stop_work:
+    'Stop the running work on a workstream. Needs the user\'s spoken confirmation: {"workstreamId":"<workstream id>","confirmationKey":"<only on the confirmed second call>"}',
+  decide:
+    'Approve or reject a pending decision or approval, using its target from pending. Needs the user\'s spoken confirmation: {"target":{"kind":"approval","workstreamId":"<workstream id>","approvalId":"<approval id>"},"decision":"approve","confirmationKey":"<only on the confirmed second call>"}',
+};
+
+/** Which tools each chat on the supervisor surface holds, and the prefix its agent calls them by. */
+export const SUPERVISOR_CHAT_TOOLS: Record<string, { prefix: string; tools: readonly SupervisorTool[] }> = {
+  [VOICE_CHAT_ID]: { prefix: "voice", tools: VOICE_TOOLS },
+  [SUPERVISOR_ID]: { prefix: "supervisor", tools: HEAD_OF_PRODUCT_TOOLS },
+};
+
+/** What a voice turn's agent is told before its context, which follows inline as JSON. */
+export const VOICE_OBJECTIVE =
+  "Answer the latest message in the JSON below. It also holds the conversation so far and the state of every project, so read it before reaching for a tool; use your tools for anything it does not show, and before acting on anything that may have changed.";
+
+export const VOICE_SYSTEM_NOTICE =
+  'This message is a system notice raised by the app, not something the user said. Call voice.show on the item in "about", then ask the user one short question about it. Take no other action.';
+
+/** Beside the candidates the fast tiers matched for a voice turn's agent. */
+export const VOICE_LIKELY_NOTE =
+  "What the user's words most plausibly name, matched before you were asked. A guess: check it with voice.status before acting on it.";

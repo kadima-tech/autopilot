@@ -42,9 +42,11 @@ only the project's. A run may read any of them, for example to follow the
 conventions of a sibling repository: `gh repo clone`, `git clone`, `gh api`
 reads, `gh … view`/`list`/`diff`. It works only in the project's own
 repositories (`repos.remote_url`). Before the table below is consulted,
-`githubRepositoryWrites` names the GitHub repositories a command would change,
-and a command that would change one outside the project is refused, whatever
-auto-approve or an approval says:
+`githubRepositoryWrites` (`github_repository_writes` in Rust) names the GitHub
+repositories a command would change, and the server's tool approval
+(`apps/server/src/domain/tool_approvals.rs`) refuses a command that would
+change one outside the project, whatever auto-approve or an approval says
+(`apps/server/tests/unlinked_repositories.rs`):
 
 - a write through `gh api` (`POST`, `PUT`, `PATCH`, `DELETE`) under
   `repos/<owner>/<name>/…`, such as `contents` (a commit), `git/commits`,
@@ -76,10 +78,11 @@ bypass that record.
 
 | Operation | Why | Instead |
 | --- | --- | --- |
+| `git push` naming `main` or `master` (`origin main`, `HEAD:main`, `+main`, `:main`, also forced or deleting) | A workstream never changes main directly: main changes only through the workstream's pull request, which the user reviews and merges. | Commit on the run's own branch (merging main into it is fine); the platform pushes it and opens the pull request. |
 | `gh pr create`, `gh api POST repos/…/pulls` | The platform opens the workstream's pull request and tracks it from then on. | `autopilot pr open` |
 | `gh pr merge`, `gh api PUT …/pulls/N/merge` | Merging is the user's decision, taken with Merge pull request in Autopilot, which also records it. | Say in the summary that the PR is ready to merge. |
 | `gh pr checkout` | The worktree's branch belongs to the platform. | `gh pr view` / `gh pr diff` |
-| `git push` (plain), `gh api` writes to `git/refs` or `merges` | The platform pushes the run's branch when the run ends and records what it pushed. | Leave the change in the working tree. |
+| `git push` (plain), `gh api` writes to `git/refs` or `merges` | The platform pushes the run's branch when the run ends, leased on the head it fetched, and records what it pushed. A push from the run would make that lease fail and bypass the record. | Commit on the run's branch, or leave the change in the working tree. |
 
 ### Always ask the user (`approval`)
 
@@ -88,7 +91,7 @@ permissions or the account.
 
 | Operation | Why |
 | --- | --- |
-| `git push --force` / `-f` / `--force-with-lease` / `+ref` / `--mirror` | A force push rewrites published history. It covers every branch, not only the default branch, because the table cannot know which branch is the default. |
+| `git push --force` / `-f` / `--force-with-lease` / `+ref` / `--mirror` | A force push rewrites published history. A force push naming `main`/`master` is refused by the entry above; other branches ask, because the table cannot know a project's own base branch. |
 | `git push --delete` / `-d` / `:ref` / `--prune` | Deleting a remote branch or tag is irreversible. |
 | `gh … delete`, `gh … delete-asset` (any group) | Deleting a repository, release, branch, issue, run, cache, label, key or gist is irreversible. |
 | `gh pr close` | Changes the state the platform tracks for its workstream. |
@@ -108,7 +111,7 @@ permissions or the account.
 
 A run gets the project's GitHub token as before: `AUTOPILOT_GITHUB_TOKEN`
 plus a per-command git credential helper (`githubGitEnv` in
-`plugins/github/forge-git-auth.ts`). It now also gets `GH_TOKEN`, set to the
+`apps/server/src/plugins/github/forge.rs`). It now also gets `GH_TOKEN`, set to the
 same value, so `gh` acts as the project's GitHub connection rather than as
 whatever account the machine's `gh` is logged in to. This adds no credential.
 The worker redacts every value of the forge credential from the run's output.
@@ -139,6 +142,33 @@ and the agent needs to do nothing.
 - A token from `GITHUB_TOKEN`, `GH_TOKEN` or the `gh` CLI is used as it is.
   It installs packages only if it has `read:packages`.
 
+## Git on the run's own branch
+
+The workstream branch checked out in a run's worktree is the run's own. A run
+uses standard git on it: add, commit, amend, fetch, pull, merge (including
+merging the latest base into a stale branch, with a real two-parent merge
+commit), rebase, cherry-pick, revert, reset, restore, resolving conflicts and
+moving the branch's head. These are default approval rules
+(`DEFAULT_TOOL_APPROVAL_RULES`), so they never wait for the user.
+
+When the run ends, the platform commits whatever is left uncommitted (a merge
+left staged is committed with both parents) and pushes the branch's head: to
+the forge with `--force-with-lease` on the head it fetched, so a rebase or
+reset of the run's own branch is pushed too, while a branch someone else moved
+meanwhile is not overwritten. A workstream without a forge integrates the run's
+head into its home branch: a fast-forward, or, when the run rewrote its branch,
+the run's head, keeping the replaced head under `refs/autopilot/replaced/`.
+
+What remains with the platform, and why:
+
+| Restriction | Why |
+| --- | --- |
+| No `git push` from a run | The platform pushes the run's branch, leased on the head it fetched, and records what it pushed (above). |
+| No change to main (the base branch) or other branches, and the run stays on its branch | Main changes only through the reviewed pull request; other branches belong to other workstreams; the platform pushes the worktree's `HEAD` as the run's branch. A push naming `main`/`master` is refused with that reason. |
+| No opening, merging or checking out a pull request with `gh`/`glab` | The platform opens and tracks the workstream's pull request (`autopilot pr open`), and merging is the user's decision. |
+| No `git stash` | The stash is one ref shared by every worktree of the repository cache, so runs could take each other's entries. A temporary commit does the same job. |
+| `git checkout`, `git switch`, `git branch`, `git tag`, `git update-ref`, `git worktree` are not default rules | They can move another branch or switch the run off its own; they still run with an approval or auto-approve. |
+
 ## Limits
 
 - Interception reads the commands an agent asks to run. It is a guardrail, not
@@ -146,5 +176,6 @@ and the agent needs to do nothing.
   itself (for example `curl`) is subject only to the ordinary approval rules.
 - Only harnesses that route tool calls through Autopilot are intercepted. The
   others learn the same boundary from the run rules (`AUTOPILOT_RULES`).
-- The run rules still give the local repository to the platform. A run does not
-  commit, fetch, merge or switch branches in its worktree.
+- The table recognises `main` and `master` by name. A project whose base
+  branch has another name is protected by the plain `git push` entry, whose
+  message does not name the base branch.

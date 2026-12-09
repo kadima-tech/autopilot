@@ -456,6 +456,11 @@ pub struct Lease {
     /// This run resolves a merge conflict.
     #[contract(optional)]
     pub conflict_fix: Option<bool>,
+    /// The approval (`commit_limit`) that lets this one run commit more
+    /// files than the per-run limit. Generated directories new to the branch
+    /// are still left out. Absent: the limit applies as usual.
+    #[contract(optional)]
+    pub commit_limit_override: Option<String>,
     #[contract(optional)]
     pub tools: Option<Option<AgentToolAccess>>,
     pub profile: Option<LeaseProfile>,
@@ -473,6 +478,9 @@ pub struct Lease {
     pub mcp: Option<crate::project_mcps::LeaseMcp>,
     #[contract(optional)]
     pub git: Option<LeaseGit>,
+    /// The checkout is for reading only: the worker never commits or pushes it.
+    #[contract(optional)]
+    pub read_only: Option<bool>,
     /// The playbook's command that installs dependencies in a fresh checkout;
     /// without it the worker works one out from the lockfile.
     #[contract(optional)]

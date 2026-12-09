@@ -602,7 +602,7 @@ impl ApiChatSource {
         self.view.entries = self.pages.entries();
         self.view.has_older = self.pages.has_older();
         self.view.locked = self.extras.locked;
-        self.view.pinned = autopilot_shared::investigate::fill_pinned_scopes(&self.extras.pinned, &self.view.entries);
+        self.view.pinned = autopilot_shared::chat::fill_pinned_scopes(&self.extras.pinned, &self.view.entries);
         self.view.open_decisions = self.extras.open_decisions.clone();
         let turn = self.view.turn.as_ref();
         self.view.status = turn.filter(|turn| turn.is_active()).map(|turn| {

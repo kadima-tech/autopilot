@@ -4,7 +4,7 @@
 //! No GPUI here, so all of it is tested.
 //!
 //! The document and its operations are the plugin's contract with its server
-//! half (`plugins/canvas/canvas.ts`); this is the lenient read side of it.
+//! half (`autopilot_contracts::canvas`); this is the lenient read side of it.
 
 use crate::design::Size;
 use autopilot_shared::de;
@@ -13,17 +13,13 @@ use autopilot_shared::viewport::{Rect, ZoomRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A frame's footprint on the canvas: its free-text title over a 4:3 screen.
-/// The server's `FRAME_WIDTH`, `FRAME_HEIGHT` and `FRAME_TAG`
-/// (`plugins/canvas/canvas.ts`) are these, so it can keep frames it places
-/// from landing on each other.
-pub const FRAME_W: f64 = 240.;
-pub const FRAME_H: f64 = 206.;
-/// The free-text title above a frame's screen.
-pub const TAG_H: f64 = 26.;
+/// A frame's footprint on the canvas: its free-text title (`TAG_H`) over a
+/// 4:3 screen. The server places frames with the same geometry, so it can
+/// keep the frames it places from landing on each other.
+pub use autopilot_shared::canvas::{FRAME_HEIGHT as FRAME_H, FRAME_TAG as TAG_H, FRAME_WIDTH as FRAME_W};
 /// The screen a frame stands for is drawn at this logical size, so an HTML
 /// page written for the app's 1280×960 window can be fitted into the frame.
-pub const SCREEN_W: f64 = 1280.;
+pub const SCREEN_W: f64 = autopilot_shared::canvas_design::DESIGN_WIDTH;
 /// Room outlines sit this far outside their frames, with room for the legend on top.
 pub const ROOM_PAD: f64 = 22.;
 pub const ROOM_LEGEND: f64 = 52.;

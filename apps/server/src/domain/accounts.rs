@@ -1,7 +1,7 @@
 //! Every account across harnesses (Settings › Accounts): each harness profile
 //! with the credential it runs with, plus subscriptions connected before
 //! accounts were profiles. The TypeScript API keeps its own reader
-//! (`apps/api/src/domain/accounts.ts`) for choosing an account for a run.
+//! (`apps/plugin-host/src/domain/accounts.ts`) for choosing an account for a run.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -150,4 +150,47 @@ pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String
         }
     }
     Ok(accounts)
+}
+
+/// `rejectedAccounts`: the accounts whose credential a harness last refused.
+pub async fn rejected(db: &PgPool) -> sqlx::Result<BTreeSet<String>> {
+    Ok(sqlx::query_scalar("select id from harness_profiles where credential_rejected_at is not null").fetch_all(db).await?.into_iter().collect())
+}
+
+/// `usableAccount`: the pinned account, unless its credential was refused and another's was not.
+pub fn usable_account(pinned: Option<&str>, configured: &[String], rejected: &BTreeSet<String>) -> Option<String> {
+    match pinned {
+        Some(pinned) if !rejected.contains(pinned) => Some(pinned.to_string()),
+        _ => configured.iter().find(|profile| !rejected.contains(*profile)).cloned().or_else(|| pinned.map(str::to_string)),
+    }
+}
+
+/// `withoutRejected`: the accounts less the refused ones; a harness left with none is left out.
+pub fn without_rejected(accounts: &BTreeMap<String, Vec<String>>, rejected: &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
+    accounts
+        .iter()
+        .filter_map(|(harness, profiles)| {
+            let kept: Vec<String> = profiles.iter().filter(|profile| !rejected.contains(*profile)).cloned().collect();
+            (!kept.is_empty()).then(|| (harness.clone(), kept))
+        })
+        .collect()
+}
+
+/// `isCredentialRejection`: a worker's failure that says the harness refused the lease's credential.
+pub fn is_credential_rejection(error: Option<&str>) -> bool {
+    error.is_some_and(|error| error.to_lowercase().contains("credential rejected:"))
+}
+
+/// `noteCredentialOutcome`: a refused credential marks its account, a completed turn clears the mark.
+pub async fn note_credential_outcome(conn: &mut sqlx::PgConnection, profile_id: Option<&str>, status: &str, error: Option<&str>) -> sqlx::Result<()> {
+    let Some(profile_id) = profile_id else { return Ok(()) };
+    if status == "failed" && is_credential_rejection(error) {
+        sqlx::query("update harness_profiles set credential_rejected_at = now() where id = $1").bind(profile_id).execute(conn).await?;
+    } else if status == "completed" {
+        sqlx::query("update harness_profiles set credential_rejected_at = null where id = $1 and credential_rejected_at is not null")
+            .bind(profile_id)
+            .execute(conn)
+            .await?;
+    }
+    Ok(())
 }

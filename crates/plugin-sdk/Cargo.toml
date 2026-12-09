@@ -1,0 +1,12 @@
+[package]
+name = "autopilot-plugin-sdk"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Write an installed Autopilot plugin in Rust, compiled to a WebAssembly component (wasm32-wasip2)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wit-bindgen = "0.64"
+wasip2 = { version = "1", features = ["std"] }

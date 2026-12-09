@@ -1,0 +1,65 @@
+[
+  {
+    "answer": {
+      "status": 200,
+      "answer": {
+        "ok": true
+      }
+    },
+    "threads": [
+      {
+        "id": "aex_asked",
+        "status": "failed",
+        "answer": null,
+        "error": "Its run was stopped before it answered.",
+        "unanswered": false
+      },
+      {
+        "id": "aex_waiting",
+        "status": "failed",
+        "answer": null,
+        "error": "This workstream is archived; restore it before asking its worker.",
+        "unanswered": true
+      }
+    ],
+    "replies": [
+      {
+        "chat_surface": "planning",
+        "chat_id": "pconv_pm",
+        "type": "agent.reply",
+        "payload": {
+          "ok": false,
+          "from": "Worker: Login fix",
+          "text": "Worker: Login fix could not answer your question \"Is the fix pushed?\": Its run was stopped before it answered.",
+          "threadId": "athread_ws",
+          "exchangeId": "aex_asked",
+          "projectIds": [
+            "proj_pm"
+          ]
+        }
+      },
+      {
+        "chat_surface": "supervisor",
+        "chat_id": "head-of-product",
+        "type": "agent.reply",
+        "payload": {
+          "ok": false,
+          "from": "Worker: Login fix",
+          "text": "Worker: Login fix could not answer your question \"What did you change?\": This workstream is archived; restore it before asking its worker.",
+          "threadId": "athread_ws2",
+          "exchangeId": "aex_waiting",
+          "projectIds": [
+            "proj_pm"
+          ]
+        }
+      }
+    ],
+    "runs": [
+      {
+        "workstream_id": "ws_login",
+        "status": "cancelled"
+      }
+    ],
+    "turns": []
+  }
+]

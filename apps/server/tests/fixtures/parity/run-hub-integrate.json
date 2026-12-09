@@ -1,0 +1,605 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unknown"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_unknown leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "localAdvanced": false,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_norepo"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "No repository linked to this workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_norepo leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "localAdvanced": false,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unlinked"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "This repository has a remote provider but no change request. Open a pull request first, then merge it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_unlinked leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "localAdvanced": false,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_conflict"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "The change request is conflicting on the provider; resolve the conflict before merging.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_conflict leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        }
+      ],
+      "localAdvanced": false,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_draft"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "The change request is still a draft; mark it ready for review before merging.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_draft leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        }
+      ],
+      "localAdvanced": false,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_refused"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "GitLab refused to merge merge request !13: Method Not Allowed",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_refused leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13"
+        },
+        {
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13/merge"
+        }
+      ],
+      "localAdvanced": false,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_local"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "action": "local-fast-forward",
+        "branch": "main",
+        "sha": "5ad905f862b8be2915f45666a911196772592f64"
+      }
+    }
+  },
+  {
+    "step": "workstream.integrate ws_local leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "has_sha": true,
+          "payload": {
+            "branch": "main"
+          },
+          "type": "workstream.integrated",
+          "workstream_id": "ws_local"
+        },
+        {
+          "actor_id": "system",
+          "has_sha": false,
+          "payload": {
+            "reason": "finished: done"
+          },
+          "type": "workstream.archived",
+          "workstream_id": "ws_local"
+        }
+      ],
+      "forge": [
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13"
+        },
+        {
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13/merge"
+        }
+      ],
+      "localAdvanced": true,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "done"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_local"
+      },
+      "type": "workstream.integrate"
+    },
+    "status": 400,
+    "response": {
+      "error": "main did not advance; nothing was integrated.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.integrate ws_local leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "has_sha": true,
+          "payload": {
+            "branch": "main"
+          },
+          "type": "workstream.integrated",
+          "workstream_id": "ws_local"
+        },
+        {
+          "actor_id": "system",
+          "has_sha": false,
+          "payload": {
+            "reason": "finished: done"
+          },
+          "type": "workstream.archived",
+          "workstream_id": "ws_local"
+        }
+      ],
+      "forge": [
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/11"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13"
+        },
+        {
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13"
+        },
+        {
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/13/merge"
+        }
+      ],
+      "localAdvanced": true,
+      "workstreams": [
+        {
+          "id": "ws_conflict",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_draft",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_local",
+          "state": null,
+          "status": "done"
+        },
+        {
+          "id": "ws_norepo",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_refused",
+          "state": null,
+          "status": "backlog"
+        },
+        {
+          "id": "ws_unlinked",
+          "state": null,
+          "status": "backlog"
+        }
+      ]
+    }
+  }
+]

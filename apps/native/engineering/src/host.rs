@@ -493,12 +493,21 @@ impl Render for AppWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(color(theme().base.bg))
+            .bg(color(theme().base.panel))
             .text_color(color(theme().base.text))
             .font_family(UI_FONT)
             .text_size(px(13.))
-            .child(self.render_top_bar(window, cx))
-            .children(self.active_view().map(|view| view.element()))
+            .child(self.render_top_bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_rail(cx))
+                    .child(crate::shell::content_frame(
+                        self.active_view().map(|view| view.element().into_any_element()),
+                    )),
+            )
             .child(self.render_status_bar(window, cx))
             .children(self.render_overlays())
             .child(self.capture.clone())

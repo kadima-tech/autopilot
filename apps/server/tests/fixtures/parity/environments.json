@@ -1,0 +1,3660 @@
+[
+  {
+    "step": "GET /api/projects/proj_none/environments",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_env/environments",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ledger": {
+        "candidate": {
+          "commit": "feed000000000000000000000000000000000000",
+          "detectedAt": "<generated>",
+          "features": [
+            {
+              "id": "ptask_feature",
+              "status": "in_progress",
+              "title": "Faster checkout"
+            }
+          ],
+          "source": "repository",
+          "version": "feed000"
+        },
+        "environments": [
+          {
+            "blockers": [
+              {
+                "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+                "key": "ptask_feature",
+                "kind": "dependent_feature",
+                "label": "Faster checkout is not done"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                "1 published release, the latest v1.3.0.",
+                "A long-lived “production” branch exists next to main.",
+                "Procfile configures Heroku hosting for this repository.",
+                "vercel.json configures Vercel hosting for this repository."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production",
+            "projectId": "proj_env",
+            "protected": true,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": "production",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deployment failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "preview",
+            "name": "Preview",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "preview-pr-12",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 1.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "abc1230000000000000000000000000000000000",
+              "deployedAt": "2026-01-01T10:00:00Z",
+              "detail": null,
+              "flags": [],
+              "health": "healthy",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": "https://pr-12.example.test"
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “staging” is defined but has no deployments yet.",
+                "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+                "A long-lived “staging” branch exists next to main."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "staging",
+            "name": "Staging",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "staging",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 2.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "The repository provider has not reported this environment yet.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          }
+        ],
+        "production": {
+          "blockers": [
+            {
+              "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+              "key": "ptask_feature",
+              "kind": "dependent_feature",
+              "label": "Faster checkout is not done"
+            }
+          ],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production",
+          "projectId": "proj_env",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        "projectId": "proj_env",
+        "releases": []
+      }
+    }
+  },
+  {
+    "step": "forge reads of the first ledger read",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "/repos/acme/app/branches?per_page=100",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/0123456789012345678901234567890123456789",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/c0ffee1111111111111111111111111111111111",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/deadbeef00000000000000000000000000000000",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/ci.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/deploy.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/release.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/staging.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments/10/statuses?per_page=1",
+        2.0
+      ],
+      [
+        "/repos/acme/app/deployments/11/statuses?per_page=1",
+        2.0
+      ],
+      [
+        "/repos/acme/app/deployments/9/statuses?per_page=1",
+        2.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30&environment=preview-pr-12",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30&environment=production",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30&environment=staging",
+        1.0
+      ],
+      [
+        "/repos/acme/app/environments",
+        1.0
+      ],
+      [
+        "/repos/acme/app/releases?per_page=10",
+        1.0
+      ],
+      [
+        "/repos/acme/app/tags?per_page=20",
+        1.0
+      ]
+    ]
+  },
+  {
+    "step": "GET /api/projects/proj_env/environments",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ledger": {
+        "candidate": {
+          "commit": "feed000000000000000000000000000000000000",
+          "detectedAt": "<generated>",
+          "features": [
+            {
+              "id": "ptask_feature",
+              "status": "in_progress",
+              "title": "Faster checkout"
+            }
+          ],
+          "source": "repository",
+          "version": "feed000"
+        },
+        "environments": [
+          {
+            "blockers": [
+              {
+                "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+                "key": "ptask_feature",
+                "kind": "dependent_feature",
+                "label": "Faster checkout is not done"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                "1 published release, the latest v1.3.0.",
+                "A long-lived “production” branch exists next to main.",
+                "Procfile configures Heroku hosting for this repository.",
+                "vercel.json configures Vercel hosting for this repository."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production",
+            "projectId": "proj_env",
+            "protected": true,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": "production",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deployment failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "preview",
+            "name": "Preview",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "preview-pr-12",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 1.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "abc1230000000000000000000000000000000000",
+              "deployedAt": "2026-01-01T10:00:00Z",
+              "detail": null,
+              "flags": [],
+              "health": "healthy",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": "https://pr-12.example.test"
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “staging” is defined but has no deployments yet.",
+                "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+                "A long-lived “staging” branch exists next to main."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "staging",
+            "name": "Staging",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "staging",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 2.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "The repository provider has not reported this environment yet.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          }
+        ],
+        "production": {
+          "blockers": [
+            {
+              "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+              "key": "ptask_feature",
+              "kind": "dependent_feature",
+              "label": "Faster checkout is not done"
+            }
+          ],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production",
+          "projectId": "proj_env",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        "projectId": "proj_env",
+        "releases": []
+      }
+    }
+  },
+  {
+    "step": "forge reads of the second ledger read",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "environments",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+            "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+            "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+            "1 published release, the latest v1.3.0.",
+            "A long-lived “production” branch exists next to main.",
+            "Procfile configures Heroku hosting for this repository.",
+            "vercel.json configures Vercel hosting for this repository."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "production",
+        "name": "Production",
+        "project_id": "proj_env",
+        "protected": true,
+        "provider": "repository",
+        "release_flow": {
+          "branch": "main",
+          "deployment": "production",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": "deploy.yml"
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 0.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "preview",
+        "name": "Preview",
+        "project_id": "proj_env",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": "preview-pr-12",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 1.0,
+        "url": "https://pr-12.example.test"
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “staging” is defined but has no deployments yet.",
+            "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+            "A long-lived “staging” branch exists next to main."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "staging",
+        "name": "Staging",
+        "project_id": "proj_env",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": "staging",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 2.0,
+        "url": null
+      }
+    ]
+  },
+  {
+    "step": "observations",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "checks": [],
+        "commit_sha": "abc1230000000000000000000000000000000000",
+        "deployed_at": "2026-01-01T10:00:00+00:00",
+        "detail": null,
+        "flags": [],
+        "health": "healthy",
+        "name": "Preview",
+        "project_id": "proj_env",
+        "readings": 2.0,
+        "version": null
+      },
+      {
+        "checks": [],
+        "commit_sha": "deadbeef00000000000000000000000000000000",
+        "deployed_at": "2026-01-02T10:00:00+00:00",
+        "detail": "The newest deployment failed; the previous successful one is still live.",
+        "flags": [],
+        "health": "degraded",
+        "name": "Production",
+        "project_id": "proj_env",
+        "readings": 2.0,
+        "version": null
+      }
+    ]
+  },
+  {
+    "step": "GET /api/projects/proj_multi/environments",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ledger": {
+        "candidate": {
+          "commit": null,
+          "detectedAt": null,
+          "features": [],
+          "source": "unknown",
+          "version": null
+        },
+        "environments": [
+          {
+            "blockers": [
+              {
+                "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                "key": "candidate",
+                "kind": "candidate",
+                "label": "No merged change is ready to release"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                "1 published release, the latest v1.3.0.",
+                "A long-lived “production” branch exists next to main.",
+                "Procfile configures Heroku hosting for this repository.",
+                "vercel.json configures Vercel hosting for this repository."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production · app",
+            "projectId": "proj_multi",
+            "protected": true,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": "production",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deployment failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "preview",
+            "name": "Preview · app",
+            "projectId": "proj_multi",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "preview-pr-12",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 1.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "abc1230000000000000000000000000000000000",
+              "deployedAt": "2026-01-01T10:00:00Z",
+              "detail": null,
+              "flags": [],
+              "health": "healthy",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": "https://pr-12.example.test"
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “staging” is defined but has no deployments yet.",
+                "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+                "A long-lived “staging” branch exists next to main."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "staging",
+            "name": "Staging · app",
+            "projectId": "proj_multi",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "staging",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 2.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "The repository provider has not reported this environment yet.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          }
+        ],
+        "production": {
+          "blockers": [
+            {
+              "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+              "key": "candidate",
+              "kind": "candidate",
+              "label": "No merged change is ready to release"
+            }
+          ],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production · app",
+          "projectId": "proj_multi",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_m_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        "projectId": "proj_multi",
+        "releases": []
+      }
+    }
+  },
+  {
+    "step": "forge reads of several repositories",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "/repos/acme/app/branches?per_page=100",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/0123456789012345678901234567890123456789",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/c0ffee1111111111111111111111111111111111",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/deadbeef00000000000000000000000000000000",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/ci.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/deploy.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/release.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/staging.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments/10/statuses?per_page=1",
+        2.0
+      ],
+      [
+        "/repos/acme/app/deployments/11/statuses?per_page=1",
+        2.0
+      ],
+      [
+        "/repos/acme/app/deployments/9/statuses?per_page=1",
+        2.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30&environment=preview-pr-12",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30&environment=production",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30&environment=staging",
+        1.0
+      ],
+      [
+        "/repos/acme/app/environments",
+        1.0
+      ],
+      [
+        "/repos/acme/app/releases?per_page=10",
+        1.0
+      ],
+      [
+        "/repos/acme/app/tags?per_page=20",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/branches?per_page=100",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/contents",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/contents/.github/workflows",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/deployments?per_page=30",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/environments",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/releases?per_page=10",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/tags?per_page=20",
+        1.0
+      ]
+    ]
+  },
+  {
+    "step": "GET /api/projects/proj_multi/environments",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ledger": {
+        "candidate": {
+          "commit": null,
+          "detectedAt": null,
+          "features": [],
+          "source": "unknown",
+          "version": null
+        },
+        "environments": [
+          {
+            "blockers": [
+              {
+                "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                "key": "candidate",
+                "kind": "candidate",
+                "label": "No merged change is ready to release"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                "1 published release, the latest v1.3.0.",
+                "A long-lived “production” branch exists next to main.",
+                "Procfile configures Heroku hosting for this repository.",
+                "vercel.json configures Vercel hosting for this repository."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production · app",
+            "projectId": "proj_multi",
+            "protected": true,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": "production",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deployment failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "preview",
+            "name": "Preview · app",
+            "projectId": "proj_multi",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "preview-pr-12",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 1.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "abc1230000000000000000000000000000000000",
+              "deployedAt": "2026-01-01T10:00:00Z",
+              "detail": null,
+              "flags": [],
+              "health": "healthy",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": "https://pr-12.example.test"
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “staging” is defined but has no deployments yet.",
+                "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+                "A long-lived “staging” branch exists next to main."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "staging",
+            "name": "Staging · app",
+            "projectId": "proj_multi",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "staging",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 2.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "The repository provider has not reported this environment yet.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          }
+        ],
+        "production": {
+          "blockers": [
+            {
+              "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+              "key": "candidate",
+              "kind": "candidate",
+              "label": "No merged change is ready to release"
+            }
+          ],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production · app",
+          "projectId": "proj_multi",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_m_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        "projectId": "proj_multi",
+        "releases": []
+      }
+    }
+  },
+  {
+    "step": "forge reads after a failure",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "/repos/acme/broken/branches?per_page=100",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/contents",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/contents/.github/workflows",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/deployments?per_page=30",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/environments",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/releases?per_page=10",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/tags?per_page=20",
+        1.0
+      ]
+    ]
+  },
+  {
+    "step": "GET /api/projects/proj_empty/environments",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ledger": {
+        "candidate": {
+          "commit": null,
+          "detectedAt": null,
+          "features": [],
+          "source": "unknown",
+          "version": null
+        },
+        "environments": [
+          {
+            "blockers": [
+              {
+                "detail": "No state provider is connected for this environment.",
+                "key": "unknown",
+                "kind": "state",
+                "label": "Deployment state is unknown"
+              },
+              {
+                "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                "key": "candidate",
+                "kind": "candidate",
+                "label": "No merged change is ready to release"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": true,
+            "detection": null,
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production",
+            "projectId": "proj_empty",
+            "protected": true,
+            "provider": "none",
+            "releaseFlow": null,
+            "repositoryId": null,
+            "repositoryName": null,
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "No state provider is connected for this environment.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": true,
+            "detection": null,
+            "id": "<generated>",
+            "kind": "preview",
+            "name": "Preview",
+            "projectId": "proj_empty",
+            "protected": false,
+            "provider": "none",
+            "releaseFlow": null,
+            "repositoryId": null,
+            "repositoryName": null,
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 1.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "No state provider is connected for this environment.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          }
+        ],
+        "production": {
+          "blockers": [
+            {
+              "detail": "No state provider is connected for this environment.",
+              "key": "unknown",
+              "kind": "state",
+              "label": "Deployment state is unknown"
+            },
+            {
+              "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+              "key": "candidate",
+              "kind": "candidate",
+              "label": "No merged change is ready to release"
+            }
+          ],
+          "createdAt": "<generated>",
+          "derived": true,
+          "detection": null,
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production",
+          "projectId": "proj_empty",
+          "protected": true,
+          "provider": "none",
+          "releaseFlow": null,
+          "repositoryId": null,
+          "repositoryName": null,
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": null,
+            "checks": [],
+            "commit": null,
+            "deployedAt": null,
+            "detail": "No state provider is connected for this environment.",
+            "flags": [],
+            "health": "unknown",
+            "source": "unknown",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        "projectId": "proj_empty",
+        "releases": []
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_broken"
+      },
+      "type": "environment.detect"
+    },
+    "status": 400,
+    "response": {
+      "error": "broken: GitHub answered HTTP 500.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_multi"
+      },
+      "type": "environment.detect"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "detected": 3.0,
+        "errors": [
+          "broken: GitHub answered HTTP 500."
+        ],
+        "ledger": {
+          "candidate": {
+            "commit": null,
+            "detectedAt": null,
+            "features": [],
+            "source": "unknown",
+            "version": null
+          },
+          "environments": [
+            {
+              "blockers": [
+                {
+                  "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                  "key": "candidate",
+                  "kind": "candidate",
+                  "label": "No merged change is ready to release"
+                }
+              ],
+              "createdAt": "<generated>",
+              "derived": false,
+              "detection": {
+                "confidence": "high",
+                "detectedAt": "<generated>",
+                "evidence": [
+                  "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                  "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                  "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                  "1 published release, the latest v1.3.0.",
+                  "A long-lived “production” branch exists next to main.",
+                  "Procfile configures Heroku hosting for this repository.",
+                  "vercel.json configures Vercel hosting for this repository."
+                ],
+                "source": "GitHub deployments"
+              },
+              "id": "<generated>",
+              "kind": "production",
+              "name": "Production · app",
+              "projectId": "proj_multi",
+              "protected": true,
+              "provider": "repository",
+              "releaseFlow": {
+                "branch": "main",
+                "deployment": "production",
+                "readFrom": "deployment",
+                "tag": null,
+                "workflow": "deploy.yml"
+              },
+              "repositoryId": "repo_m_app",
+              "repositoryName": "app",
+              "requiredChecks": [],
+              "requiredFlags": [],
+              "sortOrder": 0.0,
+              "state": {
+                "checkedAt": "<generated>",
+                "checks": [],
+                "commit": "deadbeef00000000000000000000000000000000",
+                "deployedAt": "2026-01-02T10:00:00Z",
+                "detail": "The newest deployment failed; the previous successful one is still live.",
+                "flags": [],
+                "health": "degraded",
+                "source": "provider",
+                "stale": false,
+                "version": null
+              },
+              "updatedAt": "<generated>",
+              "url": null
+            },
+            {
+              "blockers": [],
+              "createdAt": "<generated>",
+              "derived": false,
+              "detection": {
+                "confidence": "high",
+                "detectedAt": "<generated>",
+                "evidence": [
+                  "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+                ],
+                "source": "GitHub deployments"
+              },
+              "id": "<generated>",
+              "kind": "preview",
+              "name": "Preview · app",
+              "projectId": "proj_multi",
+              "protected": false,
+              "provider": "repository",
+              "releaseFlow": {
+                "branch": null,
+                "deployment": "preview-pr-12",
+                "readFrom": "deployment",
+                "tag": null,
+                "workflow": null
+              },
+              "repositoryId": "repo_m_app",
+              "repositoryName": "app",
+              "requiredChecks": [],
+              "requiredFlags": [],
+              "sortOrder": 1.0,
+              "state": {
+                "checkedAt": "<generated>",
+                "checks": [],
+                "commit": "abc1230000000000000000000000000000000000",
+                "deployedAt": "2026-01-01T10:00:00Z",
+                "detail": null,
+                "flags": [],
+                "health": "healthy",
+                "source": "provider",
+                "stale": false,
+                "version": null
+              },
+              "updatedAt": "<generated>",
+              "url": "https://pr-12.example.test"
+            },
+            {
+              "blockers": [],
+              "createdAt": "<generated>",
+              "derived": false,
+              "detection": {
+                "confidence": "high",
+                "detectedAt": "<generated>",
+                "evidence": [
+                  "GitHub environment “staging” is defined but has no deployments yet.",
+                  "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+                  "A long-lived “staging” branch exists next to main."
+                ],
+                "source": "GitHub deployments"
+              },
+              "id": "<generated>",
+              "kind": "staging",
+              "name": "Staging · app",
+              "projectId": "proj_multi",
+              "protected": false,
+              "provider": "repository",
+              "releaseFlow": {
+                "branch": null,
+                "deployment": "staging",
+                "readFrom": "deployment",
+                "tag": null,
+                "workflow": null
+              },
+              "repositoryId": "repo_m_app",
+              "repositoryName": "app",
+              "requiredChecks": [],
+              "requiredFlags": [],
+              "sortOrder": 2.0,
+              "state": {
+                "checkedAt": null,
+                "checks": [],
+                "commit": null,
+                "deployedAt": null,
+                "detail": "The repository provider has not reported this environment yet.",
+                "flags": [],
+                "health": "unknown",
+                "source": "unknown",
+                "stale": false,
+                "version": null
+              },
+              "updatedAt": "<generated>",
+              "url": null
+            }
+          ],
+          "production": {
+            "blockers": [
+              {
+                "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                "key": "candidate",
+                "kind": "candidate",
+                "label": "No merged change is ready to release"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                "1 published release, the latest v1.3.0.",
+                "A long-lived “production” branch exists next to main.",
+                "Procfile configures Heroku hosting for this repository.",
+                "vercel.json configures Vercel hosting for this repository."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production · app",
+            "projectId": "proj_multi",
+            "protected": true,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": "production",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_m_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deployment failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          "projectId": "proj_multi",
+          "releases": []
+        }
+      }
+    }
+  },
+  {
+    "step": "forge reads of a forced detection",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "/repos/acme/app/branches?per_page=100",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/0123456789012345678901234567890123456789",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/c0ffee1111111111111111111111111111111111",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/deadbeef00000000000000000000000000000000",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/ci.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/deploy.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/release.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/contents/.github/workflows/staging.yml",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments/10/statuses?per_page=1",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments/11/statuses?per_page=1",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments/9/statuses?per_page=1",
+        1.0
+      ],
+      [
+        "/repos/acme/app/deployments?per_page=30",
+        1.0
+      ],
+      [
+        "/repos/acme/app/environments",
+        1.0
+      ],
+      [
+        "/repos/acme/app/releases?per_page=10",
+        1.0
+      ],
+      [
+        "/repos/acme/app/tags?per_page=20",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/branches?per_page=100",
+        3.0
+      ],
+      [
+        "/repos/acme/broken/contents",
+        3.0
+      ],
+      [
+        "/repos/acme/broken/contents/.github/workflows",
+        3.0
+      ],
+      [
+        "/repos/acme/broken/deployments?per_page=30",
+        3.0
+      ],
+      [
+        "/repos/acme/broken/environments",
+        3.0
+      ],
+      [
+        "/repos/acme/broken/releases?per_page=10",
+        3.0
+      ],
+      [
+        "/repos/acme/broken/tags?per_page=20",
+        3.0
+      ]
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_empty"
+      },
+      "type": "environment.detect"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "detected": 0.0,
+        "errors": [],
+        "ledger": {
+          "candidate": {
+            "commit": null,
+            "detectedAt": null,
+            "features": [],
+            "source": "unknown",
+            "version": null
+          },
+          "environments": [
+            {
+              "blockers": [
+                {
+                  "detail": "No state provider is connected for this environment.",
+                  "key": "unknown",
+                  "kind": "state",
+                  "label": "Deployment state is unknown"
+                },
+                {
+                  "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                  "key": "candidate",
+                  "kind": "candidate",
+                  "label": "No merged change is ready to release"
+                }
+              ],
+              "createdAt": "<generated>",
+              "derived": true,
+              "detection": null,
+              "id": "<generated>",
+              "kind": "production",
+              "name": "Production",
+              "projectId": "proj_empty",
+              "protected": true,
+              "provider": "none",
+              "releaseFlow": null,
+              "repositoryId": null,
+              "repositoryName": null,
+              "requiredChecks": [],
+              "requiredFlags": [],
+              "sortOrder": 0.0,
+              "state": {
+                "checkedAt": null,
+                "checks": [],
+                "commit": null,
+                "deployedAt": null,
+                "detail": "No state provider is connected for this environment.",
+                "flags": [],
+                "health": "unknown",
+                "source": "unknown",
+                "stale": false,
+                "version": null
+              },
+              "updatedAt": "<generated>",
+              "url": null
+            },
+            {
+              "blockers": [],
+              "createdAt": "<generated>",
+              "derived": true,
+              "detection": null,
+              "id": "<generated>",
+              "kind": "preview",
+              "name": "Preview",
+              "projectId": "proj_empty",
+              "protected": false,
+              "provider": "none",
+              "releaseFlow": null,
+              "repositoryId": null,
+              "repositoryName": null,
+              "requiredChecks": [],
+              "requiredFlags": [],
+              "sortOrder": 1.0,
+              "state": {
+                "checkedAt": null,
+                "checks": [],
+                "commit": null,
+                "deployedAt": null,
+                "detail": "No state provider is connected for this environment.",
+                "flags": [],
+                "health": "unknown",
+                "source": "unknown",
+                "stale": false,
+                "version": null
+              },
+              "updatedAt": "<generated>",
+              "url": null
+            }
+          ],
+          "production": {
+            "blockers": [
+              {
+                "detail": "No state provider is connected for this environment.",
+                "key": "unknown",
+                "kind": "state",
+                "label": "Deployment state is unknown"
+              },
+              {
+                "detail": "Merge a change first; the production candidate is the newest unreleased merge.",
+                "key": "candidate",
+                "kind": "candidate",
+                "label": "No merged change is ready to release"
+              }
+            ],
+            "createdAt": "<generated>",
+            "derived": true,
+            "detection": null,
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production",
+            "projectId": "proj_empty",
+            "protected": true,
+            "provider": "none",
+            "releaseFlow": null,
+            "repositoryId": null,
+            "repositoryName": null,
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "No state provider is connected for this environment.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          "projectId": "proj_empty",
+          "releases": []
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_none"
+      },
+      "type": "environment.detect"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "detected": 0.0,
+        "errors": [],
+        "ledger": {
+          "candidate": {
+            "commit": null,
+            "detectedAt": null,
+            "features": [],
+            "source": "unknown",
+            "version": null
+          },
+          "environments": [],
+          "production": null,
+          "projectId": "proj_none",
+          "releases": []
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "Nowhere",
+        "projectId": "proj_none"
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "environmentId": "env_missing",
+        "name": "Gone",
+        "projectId": "proj_env"
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown environment for this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "Elsewhere",
+        "projectId": "proj_env",
+        "repositoryId": "repo_m_app"
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown application for this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "No app",
+        "projectId": "proj_env",
+        "releaseFlow": {
+          "branch": "main",
+          "readFrom": "branch"
+        }
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose the application whose repository the release flow reads from.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "No workflow",
+        "projectId": "proj_env",
+        "releaseFlow": {
+          "readFrom": "workflow",
+          "workflow": "  "
+        },
+        "repositoryId": "repo_app"
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "Name the CI workflow that deploys.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "preview",
+        "name": "Preview",
+        "projectId": "proj_env"
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "An environment with this name already exists on this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "moon",
+        "name": "Bad",
+        "projectId": "proj_env"
+      },
+      "type": "environment.declare"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"production\"|\"staging\"|\"preview\"|\"development\"|\"custom\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "staging",
+        "name": "Deployed by CI",
+        "projectId": "proj_env",
+        "releaseFlow": {
+          "branch": "main",
+          "readFrom": "workflow",
+          "workflow": "deploy.yml"
+        },
+        "repositoryId": "repo_app",
+        "url": " https://ci.example.test "
+      },
+      "type": "environment.declare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "environment": {
+          "blockers": [],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": null,
+          "id": "<generated>",
+          "kind": "staging",
+          "name": "Deployed by CI",
+          "projectId": "proj_env",
+          "protected": false,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": null,
+            "readFrom": "workflow",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 3.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deploy run failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": "https://ci.example.test"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "custom",
+        "name": "Tagged",
+        "projectId": "proj_env",
+        "provider": "none",
+        "releaseFlow": {
+          "readFrom": "tag",
+          "tag": "v*"
+        },
+        "repositoryId": "repo_app"
+      },
+      "type": "environment.declare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "environment": {
+          "blockers": [],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": null,
+          "id": "<generated>",
+          "kind": "custom",
+          "name": "Tagged",
+          "projectId": "proj_env",
+          "protected": false,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": null,
+            "deployment": null,
+            "readFrom": "tag",
+            "tag": "v*",
+            "workflow": null
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 4.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "c0ffee1111111111111111111111111111111111",
+            "deployedAt": "2026-01-03T09:00:00Z",
+            "detail": "Read from the newest release tag v1.3.0. A tag does not say whether the deploy it triggered succeeded.",
+            "flags": [],
+            "health": "unknown",
+            "source": "provider",
+            "stale": false,
+            "version": "v1.3.0"
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "development",
+        "name": "Branch head",
+        "projectId": "proj_env",
+        "protected": true,
+        "provider": "custom-provider",
+        "releaseFlow": {
+          "branch": "staging",
+          "readFrom": "branch"
+        },
+        "repositoryId": "repo_app"
+      },
+      "type": "environment.declare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "environment": {
+          "blockers": [],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": null,
+          "id": "<generated>",
+          "kind": "development",
+          "name": "Branch head",
+          "projectId": "proj_env",
+          "protected": true,
+          "provider": "custom-provider",
+          "releaseFlow": {
+            "branch": "staging",
+            "deployment": null,
+            "readFrom": "branch",
+            "tag": null,
+            "workflow": null
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 5.0,
+          "state": {
+            "checkedAt": null,
+            "checks": [],
+            "commit": null,
+            "deployedAt": null,
+            "detail": "No state provider is connected for this environment.",
+            "flags": [],
+            "health": "unknown",
+            "source": "unknown",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "staging",
+        "name": "Unreachable",
+        "projectId": "proj_multi",
+        "releaseFlow": {
+          "branch": "main",
+          "readFrom": "branch"
+        },
+        "repositoryId": "repo_m_broken"
+      },
+      "type": "environment.declare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "environment": {
+          "blockers": [],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": null,
+          "id": "<generated>",
+          "kind": "staging",
+          "name": "Unreachable",
+          "projectId": "proj_multi",
+          "protected": false,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": null,
+            "readFrom": "branch",
+            "tag": null,
+            "workflow": null
+          },
+          "repositoryId": "repo_m_broken",
+          "repositoryName": "broken",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 3.0,
+          "state": {
+            "checkedAt": null,
+            "checks": [],
+            "commit": null,
+            "deployedAt": null,
+            "detail": "The repository provider could not be reached.",
+            "flags": [],
+            "health": "unknown",
+            "source": "unknown",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "forge reads of the declared flows",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "/repos/acme/app/actions/runs?branch=main&per_page=20",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/0123456789012345678901234567890123456789",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/c0ffee1111111111111111111111111111111111",
+        1.0
+      ],
+      [
+        "/repos/acme/app/commits/deadbeef00000000000000000000000000000000",
+        1.0
+      ],
+      [
+        "/repos/acme/app/tags?per_page=20",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/branches?per_page=100",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/commits/main",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/contents",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/contents/.github/workflows",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/deployments?per_page=30",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/environments",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/releases?per_page=10",
+        1.0
+      ],
+      [
+        "/repos/acme/broken/tags?per_page=20",
+        1.0
+      ]
+    ]
+  },
+  {
+    "step": "forge reads of an unrecorded read",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "environmentId": "<generated>",
+        "kind": "production",
+        "name": "Production",
+        "projectId": "proj_env",
+        "requiredChecks": [
+          {
+            "key": "smoke",
+            "label": "Smoke tests"
+          },
+          {
+            "key": "smoke",
+            "label": "Again"
+          }
+        ],
+        "requiredFlags": [
+          {
+            "key": "new-checkout",
+            "label": "New checkout"
+          }
+        ]
+      },
+      "type": "environment.declare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "environment": {
+          "blockers": [
+            {
+              "detail": "The provider has not reported this check.",
+              "key": "smoke",
+              "kind": "check",
+              "label": "Check Smoke tests has not passed"
+            },
+            {
+              "detail": "The provider has not reported this flag.",
+              "key": "new-checkout",
+              "kind": "flag",
+              "label": "Feature flag New checkout is off"
+            },
+            {
+              "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+              "key": "ptask_feature",
+              "kind": "dependent_feature",
+              "label": "Faster checkout is not done"
+            }
+          ],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production",
+          "projectId": "proj_env",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [
+            {
+              "key": "smoke",
+              "label": "Smoke tests"
+            }
+          ],
+          "requiredFlags": [
+            {
+              "key": "new-checkout",
+              "label": "New checkout"
+            }
+          ],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "environments after declaring",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "derived": true,
+        "detected": null,
+        "detection": null,
+        "kind": "production",
+        "name": "Production",
+        "project_id": "proj_empty",
+        "protected": true,
+        "provider": "none",
+        "release_flow": null,
+        "repository_id": null,
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 0.0,
+        "url": null
+      },
+      {
+        "derived": true,
+        "detected": null,
+        "detection": null,
+        "kind": "preview",
+        "name": "Preview",
+        "project_id": "proj_empty",
+        "protected": false,
+        "provider": "none",
+        "release_flow": null,
+        "repository_id": null,
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 1.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+            "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+            "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+            "1 published release, the latest v1.3.0.",
+            "A long-lived “production” branch exists next to main.",
+            "Procfile configures Heroku hosting for this repository.",
+            "vercel.json configures Vercel hosting for this repository."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "production",
+        "name": "Production",
+        "project_id": "proj_env",
+        "protected": true,
+        "provider": "repository",
+        "release_flow": {
+          "branch": "main",
+          "deployment": "production",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": "deploy.yml"
+        },
+        "repository_id": "repo_app",
+        "required_checks": [
+          {
+            "key": "smoke",
+            "label": "Smoke tests"
+          }
+        ],
+        "required_flags": [
+          {
+            "key": "new-checkout",
+            "label": "New checkout"
+          }
+        ],
+        "sort_order": 0.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "preview",
+        "name": "Preview",
+        "project_id": "proj_env",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": "preview-pr-12",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 1.0,
+        "url": "https://pr-12.example.test"
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “staging” is defined but has no deployments yet.",
+            "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+            "A long-lived “staging” branch exists next to main."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "staging",
+        "name": "Staging",
+        "project_id": "proj_env",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": "staging",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 2.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": null,
+        "detection": null,
+        "kind": "staging",
+        "name": "Deployed by CI",
+        "project_id": "proj_env",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": "main",
+          "deployment": null,
+          "readFrom": "workflow",
+          "tag": null,
+          "workflow": "deploy.yml"
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 3.0,
+        "url": "https://ci.example.test"
+      },
+      {
+        "derived": false,
+        "detected": null,
+        "detection": null,
+        "kind": "custom",
+        "name": "Tagged",
+        "project_id": "proj_env",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": null,
+          "readFrom": "tag",
+          "tag": "v*",
+          "workflow": null
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 4.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": null,
+        "detection": null,
+        "kind": "development",
+        "name": "Branch head",
+        "project_id": "proj_env",
+        "protected": true,
+        "provider": "custom-provider",
+        "release_flow": {
+          "branch": "staging",
+          "deployment": null,
+          "readFrom": "branch",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 5.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+            "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+            "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+            "1 published release, the latest v1.3.0.",
+            "A long-lived “production” branch exists next to main.",
+            "Procfile configures Heroku hosting for this repository.",
+            "vercel.json configures Vercel hosting for this repository."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "production",
+        "name": "Production · app",
+        "project_id": "proj_multi",
+        "protected": true,
+        "provider": "repository",
+        "release_flow": {
+          "branch": "main",
+          "deployment": "production",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": "deploy.yml"
+        },
+        "repository_id": "repo_m_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 0.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "preview",
+        "name": "Preview · app",
+        "project_id": "proj_multi",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": "preview-pr-12",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_m_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 1.0,
+        "url": "https://pr-12.example.test"
+      },
+      {
+        "derived": false,
+        "detected": true,
+        "detection": {
+          "confidence": "high",
+          "evidence": [
+            "GitHub environment “staging” is defined but has no deployments yet.",
+            "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+            "A long-lived “staging” branch exists next to main."
+          ],
+          "source": "GitHub deployments"
+        },
+        "kind": "staging",
+        "name": "Staging · app",
+        "project_id": "proj_multi",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": null,
+          "deployment": "staging",
+          "readFrom": "deployment",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_m_app",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 2.0,
+        "url": null
+      },
+      {
+        "derived": false,
+        "detected": null,
+        "detection": null,
+        "kind": "staging",
+        "name": "Unreachable",
+        "project_id": "proj_multi",
+        "protected": false,
+        "provider": "repository",
+        "release_flow": {
+          "branch": "main",
+          "deployment": null,
+          "readFrom": "branch",
+          "tag": null,
+          "workflow": null
+        },
+        "repository_id": "repo_m_broken",
+        "required_checks": [],
+        "required_flags": [],
+        "sort_order": 3.0,
+        "url": null
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "confirm": true,
+        "confirmEnvironment": "Production",
+        "confirmVersion": "feed000",
+        "environmentId": "env_missing",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown environment for this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "confirm": true,
+        "confirmEnvironment": "Preview",
+        "confirmVersion": "feed000",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only a production environment can be released from this surface.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "confirm": true,
+        "confirmEnvironment": "Production",
+        "confirmVersion": "v9",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "v9"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "The production candidate changed to feed000; review it again before releasing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "commit": "0000000",
+        "confirm": true,
+        "confirmEnvironment": "Production",
+        "confirmVersion": "feed000",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "The production candidate's commit changed; review it again before releasing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "confirm": true,
+        "confirmEnvironment": "production",
+        "confirmVersion": "feed000",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "Type the environment name exactly (Production) to confirm.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "confirm": true,
+        "confirmEnvironment": "Production",
+        "confirmVersion": "feed00",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "Type the version exactly (feed000) to confirm.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "confirm": true,
+        "confirmEnvironment": " Production ",
+        "confirmVersion": "feed000",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "Release blocked: Check Smoke tests has not passed; Feature flag New checkout is off; Faster checkout is not done.",
+      "ok": false,
+      "result": {
+        "blockers": [
+          {
+            "detail": "The provider has not reported this check.",
+            "key": "smoke",
+            "kind": "check",
+            "label": "Check Smoke tests has not passed"
+          },
+          {
+            "detail": "The provider has not reported this flag.",
+            "key": "new-checkout",
+            "kind": "flag",
+            "label": "Feature flag New checkout is off"
+          },
+          {
+            "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+            "key": "ptask_feature",
+            "kind": "dependent_feature",
+            "label": "Faster checkout is not done"
+          }
+        ],
+        "release": {
+          "blockers": [
+            {
+              "detail": "The provider has not reported this check.",
+              "key": "smoke",
+              "kind": "check",
+              "label": "Check Smoke tests has not passed"
+            },
+            {
+              "detail": "The provider has not reported this flag.",
+              "key": "new-checkout",
+              "kind": "flag",
+              "label": "Feature flag New checkout is off"
+            },
+            {
+              "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+              "key": "ptask_feature",
+              "kind": "dependent_feature",
+              "label": "Faster checkout is not done"
+            }
+          ],
+          "commit": "feed000000000000000000000000000000000000",
+          "createdAt": "<generated>",
+          "environmentId": "<generated>",
+          "environmentName": "Production",
+          "finishedAt": "<generated>",
+          "id": "<generated>",
+          "message": "Release blocked: Check Smoke tests has not passed; Feature flag New checkout is off; Faster checkout is not done.",
+          "status": "blocked",
+          "triggeredBy": "local-user",
+          "version": "feed000"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "environmentId": "<generated>",
+        "kind": "production",
+        "name": "Production",
+        "projectId": "proj_env"
+      },
+      "type": "environment.declare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "environment": {
+          "blockers": [],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production",
+          "projectId": "proj_env",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "commit": "feed000000000000000000000000000000000000",
+        "confirm": true,
+        "confirmEnvironment": "Production",
+        "confirmVersion": "feed000",
+        "environmentId": "<generated>",
+        "projectId": "proj_env",
+        "version": "feed000"
+      },
+      "type": "environment.release"
+    },
+    "status": 400,
+    "response": {
+      "error": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+      "ok": false,
+      "result": {
+        "release": {
+          "blockers": [],
+          "commit": "feed000000000000000000000000000000000000",
+          "createdAt": "<generated>",
+          "environmentId": "<generated>",
+          "environmentName": "Production",
+          "finishedAt": "<generated>",
+          "id": "<generated>",
+          "message": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+          "status": "failed",
+          "triggeredBy": "local-user",
+          "version": "feed000"
+        }
+      }
+    }
+  },
+  {
+    "step": "releases",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "blockers": [
+          {
+            "detail": "The provider has not reported this check.",
+            "key": "smoke",
+            "kind": "check",
+            "label": "Check Smoke tests has not passed"
+          },
+          {
+            "detail": "The provider has not reported this flag.",
+            "key": "new-checkout",
+            "kind": "flag",
+            "label": "Feature flag New checkout is off"
+          },
+          {
+            "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+            "key": "ptask_feature",
+            "kind": "dependent_feature",
+            "label": "Faster checkout is not done"
+          }
+        ],
+        "commit_sha": "feed000000000000000000000000000000000000",
+        "confirmation": " Production  / feed000",
+        "environment": "Production",
+        "finished": true,
+        "message": "Release blocked: Check Smoke tests has not passed; Feature flag New checkout is off; Faster checkout is not done.",
+        "project_id": "proj_env",
+        "started": false,
+        "status": "blocked",
+        "triggered_by": "local-user",
+        "version": "feed000"
+      },
+      {
+        "blockers": [],
+        "commit_sha": "feed000000000000000000000000000000000000",
+        "confirmation": "Production / feed000",
+        "environment": "Production",
+        "finished": true,
+        "message": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+        "project_id": "proj_env",
+        "started": true,
+        "status": "failed",
+        "triggered_by": "local-user",
+        "version": "feed000"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/projects/proj_env/environments",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ledger": {
+        "candidate": {
+          "commit": "feed000000000000000000000000000000000000",
+          "detectedAt": "<generated>",
+          "features": [
+            {
+              "id": "ptask_feature",
+              "status": "done",
+              "title": "Faster checkout"
+            }
+          ],
+          "source": "repository",
+          "version": "feed000"
+        },
+        "environments": [
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+                "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+                "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+                "1 published release, the latest v1.3.0.",
+                "A long-lived “production” branch exists next to main.",
+                "Procfile configures Heroku hosting for this repository.",
+                "vercel.json configures Vercel hosting for this repository."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "production",
+            "name": "Production",
+            "projectId": "proj_env",
+            "protected": true,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": "production",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 0.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deployment failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “preview-pr-12” has 1 deployment, the latest on 2026-01-01."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "preview",
+            "name": "Preview",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "preview-pr-12",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 1.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "abc1230000000000000000000000000000000000",
+              "deployedAt": "2026-01-01T10:00:00Z",
+              "detail": null,
+              "flags": [],
+              "health": "healthy",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": "https://pr-12.example.test"
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": {
+              "confidence": "high",
+              "detectedAt": "<generated>",
+              "evidence": [
+                "GitHub environment “staging” is defined but has no deployments yet.",
+                "Workflow “Ship staging” (staging.yml) deploys on every push to staging.",
+                "A long-lived “staging” branch exists next to main."
+              ],
+              "source": "GitHub deployments"
+            },
+            "id": "<generated>",
+            "kind": "staging",
+            "name": "Staging",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": "staging",
+              "readFrom": "deployment",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 2.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "The repository provider has not reported this environment yet.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": null,
+            "id": "<generated>",
+            "kind": "staging",
+            "name": "Deployed by CI",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": "main",
+              "deployment": null,
+              "readFrom": "workflow",
+              "tag": null,
+              "workflow": "deploy.yml"
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 3.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "deadbeef00000000000000000000000000000000",
+              "deployedAt": "2026-01-02T10:00:00Z",
+              "detail": "The newest deploy run failed; the previous successful one is still live.",
+              "flags": [],
+              "health": "degraded",
+              "source": "provider",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": "https://ci.example.test"
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": null,
+            "id": "<generated>",
+            "kind": "custom",
+            "name": "Tagged",
+            "projectId": "proj_env",
+            "protected": false,
+            "provider": "repository",
+            "releaseFlow": {
+              "branch": null,
+              "deployment": null,
+              "readFrom": "tag",
+              "tag": "v*",
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 4.0,
+            "state": {
+              "checkedAt": "<generated>",
+              "checks": [],
+              "commit": "c0ffee1111111111111111111111111111111111",
+              "deployedAt": "2026-01-03T09:00:00Z",
+              "detail": "Read from the newest release tag v1.3.0. A tag does not say whether the deploy it triggered succeeded.",
+              "flags": [],
+              "health": "unknown",
+              "source": "provider",
+              "stale": false,
+              "version": "v1.3.0"
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          },
+          {
+            "blockers": [],
+            "createdAt": "<generated>",
+            "derived": false,
+            "detection": null,
+            "id": "<generated>",
+            "kind": "development",
+            "name": "Branch head",
+            "projectId": "proj_env",
+            "protected": true,
+            "provider": "custom-provider",
+            "releaseFlow": {
+              "branch": "staging",
+              "deployment": null,
+              "readFrom": "branch",
+              "tag": null,
+              "workflow": null
+            },
+            "repositoryId": "repo_app",
+            "repositoryName": "app",
+            "requiredChecks": [],
+            "requiredFlags": [],
+            "sortOrder": 5.0,
+            "state": {
+              "checkedAt": null,
+              "checks": [],
+              "commit": null,
+              "deployedAt": null,
+              "detail": "No state provider is connected for this environment.",
+              "flags": [],
+              "health": "unknown",
+              "source": "unknown",
+              "stale": false,
+              "version": null
+            },
+            "updatedAt": "<generated>",
+            "url": null
+          }
+        ],
+        "production": {
+          "blockers": [],
+          "createdAt": "<generated>",
+          "derived": false,
+          "detection": {
+            "confidence": "high",
+            "detectedAt": "<generated>",
+            "evidence": [
+              "GitHub environment “production” has 2 deployments, the latest on 2026-01-03.",
+              "Workflow “Deploy” (deploy.yml) deploys to the “production” environment.",
+              "Workflow “Release” (release.yml) runs when a tag matching v* is pushed.",
+              "1 published release, the latest v1.3.0.",
+              "A long-lived “production” branch exists next to main.",
+              "Procfile configures Heroku hosting for this repository.",
+              "vercel.json configures Vercel hosting for this repository."
+            ],
+            "source": "GitHub deployments"
+          },
+          "id": "<generated>",
+          "kind": "production",
+          "name": "Production",
+          "projectId": "proj_env",
+          "protected": true,
+          "provider": "repository",
+          "releaseFlow": {
+            "branch": "main",
+            "deployment": "production",
+            "readFrom": "deployment",
+            "tag": null,
+            "workflow": "deploy.yml"
+          },
+          "repositoryId": "repo_app",
+          "repositoryName": "app",
+          "requiredChecks": [],
+          "requiredFlags": [],
+          "sortOrder": 0.0,
+          "state": {
+            "checkedAt": "<generated>",
+            "checks": [],
+            "commit": "deadbeef00000000000000000000000000000000",
+            "deployedAt": "2026-01-02T10:00:00Z",
+            "detail": "The newest deployment failed; the previous successful one is still live.",
+            "flags": [],
+            "health": "degraded",
+            "source": "provider",
+            "stale": false,
+            "version": null
+          },
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        "projectId": "proj_env",
+        "releases": [
+          {
+            "blockers": [],
+            "commit": "feed000000000000000000000000000000000000",
+            "createdAt": "<generated>",
+            "environmentId": "<generated>",
+            "environmentName": "Production",
+            "finishedAt": "<generated>",
+            "id": "<generated>",
+            "message": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+            "status": "failed",
+            "triggeredBy": "local-user",
+            "version": "feed000"
+          },
+          {
+            "blockers": [
+              {
+                "detail": "The provider has not reported this check.",
+                "key": "smoke",
+                "kind": "check",
+                "label": "Check Smoke tests has not passed"
+              },
+              {
+                "detail": "The provider has not reported this flag.",
+                "key": "new-checkout",
+                "kind": "flag",
+                "label": "Feature flag New checkout is off"
+              },
+              {
+                "detail": "The planning ticket is still in_progress, so the feature cannot ship independently.",
+                "key": "ptask_feature",
+                "kind": "dependent_feature",
+                "label": "Faster checkout is not done"
+              }
+            ],
+            "commit": "feed000000000000000000000000000000000000",
+            "createdAt": "<generated>",
+            "environmentId": "<generated>",
+            "environmentName": "Production",
+            "finishedAt": "<generated>",
+            "id": "<generated>",
+            "message": "Release blocked: Check Smoke tests has not passed; Feature flag New checkout is off; Faster checkout is not done.",
+            "status": "blocked",
+            "triggeredBy": "local-user",
+            "version": "feed000"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "observations at the end",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "checks": [],
+        "commit_sha": "deadbeef00000000000000000000000000000000",
+        "deployed_at": "2026-01-02T10:00:00+00:00",
+        "detail": "The newest deploy run failed; the previous successful one is still live.",
+        "flags": [],
+        "health": "degraded",
+        "name": "Deployed by CI",
+        "project_id": "proj_env",
+        "readings": 13.0,
+        "version": null
+      },
+      {
+        "checks": [],
+        "commit_sha": "abc1230000000000000000000000000000000000",
+        "deployed_at": "2026-01-01T10:00:00+00:00",
+        "detail": null,
+        "flags": [],
+        "health": "healthy",
+        "name": "Preview",
+        "project_id": "proj_env",
+        "readings": 15.0,
+        "version": null
+      },
+      {
+        "checks": [],
+        "commit_sha": "deadbeef00000000000000000000000000000000",
+        "deployed_at": "2026-01-02T10:00:00+00:00",
+        "detail": "The newest deployment failed; the previous successful one is still live.",
+        "flags": [],
+        "health": "degraded",
+        "name": "Production",
+        "project_id": "proj_env",
+        "readings": 15.0,
+        "version": null
+      },
+      {
+        "checks": [],
+        "commit_sha": "c0ffee1111111111111111111111111111111111",
+        "deployed_at": "2026-01-03T09:00:00+00:00",
+        "detail": "Read from the newest release tag v1.3.0. A tag does not say whether the deploy it triggered succeeded.",
+        "flags": [],
+        "health": "unknown",
+        "name": "Tagged",
+        "project_id": "proj_env",
+        "readings": 12.0,
+        "version": "v1.3.0"
+      },
+      {
+        "checks": [],
+        "commit_sha": "abc1230000000000000000000000000000000000",
+        "deployed_at": "2026-01-01T10:00:00+00:00",
+        "detail": null,
+        "flags": [],
+        "health": "healthy",
+        "name": "Preview · app",
+        "project_id": "proj_multi",
+        "readings": 4.0,
+        "version": null
+      },
+      {
+        "checks": [],
+        "commit_sha": "deadbeef00000000000000000000000000000000",
+        "deployed_at": "2026-01-02T10:00:00+00:00",
+        "detail": "The newest deployment failed; the previous successful one is still live.",
+        "flags": [],
+        "health": "degraded",
+        "name": "Production · app",
+        "project_id": "proj_multi",
+        "readings": 4.0,
+        "version": null
+      }
+    ]
+  },
+  {
+    "step": "forge reads of the releases",
+    "request": null,
+    "status": 200,
+    "response": []
+  }
+]

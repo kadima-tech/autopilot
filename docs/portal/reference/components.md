@@ -6,11 +6,11 @@ Every crate, package and plugin in the repository, with the description its own 
 
 ## Control plane
 
-The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers the routes ported so far; it supervises the TypeScript API and forwards everything else to it. See [The Rust control plane](../../server.md).
+The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers every route; built-in plugins are compiled into it, installed plugins run as WebAssembly in `apps/plugin-runner`. See [The Rust control plane](../../server.md).
 
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
-| [`apps/api`](../../../apps/api/package.json) | `@autopilot/api` | npm package | The TypeScript control plane (Fastify): the routes and commands not yet ported to apps/server, the event store, the worker hub and the plugin runtime |
+| [`apps/plugin-runner`](../../../apps/plugin-runner/Cargo.toml) | `autopilot-plugin-runner` | Rust crate | Runs one installed Autopilot plugin, compiled to WebAssembly, for the server's plugin host |
 | [`apps/server`](../../../apps/server/Cargo.toml) | `autopilot-server` | Rust crate | The Autopilot control plane in Rust. It owns the port and the database, serves the routes ported so far and forwards the rest to the TypeScript API it supervises until that is gone |
 
 ## Worker
@@ -61,8 +61,8 @@ The wire contract in two languages (`packages/contracts` and `crates/contracts`,
 | [`crates/contracts`](../../../crates/contracts/Cargo.toml) | `autopilot-contracts` | Rust crate | The Rust port of packages/contracts: wire types, validation and shared rules for the API, the worker and the native app |
 | [`crates/contracts/derive`](../../../crates/contracts/derive/Cargo.toml) | `autopilot-contracts-derive` | Rust crate | The #[contract] and #[view] attributes that give contract types their serde shape and zod-compatible schema |
 | [`crates/platform`](../../../crates/platform/Cargo.toml) | `autopilot-platform` | Rust crate | What the native app and the worker need from the operating system: the secure secret store and this machine's identity |
+| [`crates/plugin-sdk`](../../../crates/plugin-sdk/Cargo.toml) | `autopilot-plugin-sdk` | Rust crate | Write an installed Autopilot plugin in Rust, compiled to a WebAssembly component (wasm32-wasip2) |
 | [`packages/contracts`](../../../packages/contracts/package.json) | `@autopilot/contracts` | npm package | The wire contract in TypeScript: zod schemas, read models, shared rules and the generated fixtures the Rust contracts are tested against |
-| [`packages/plugin-api`](../../../packages/plugin-api/package.json) | `@autopilot/plugin-api` | npm package | What a server plugin is written against: PluginHost and its extension points (tools, trackers, harnesses, agents, workflow events, node turns) |
 
 ## Built-in server plugins
 
@@ -83,7 +83,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | [`plugins/harness-grok`](../../../plugins/harness-grok/plugin.json) | `autopilot.harness-grok` | Plugin | Runs Grok Build as a harness. |
 | [`plugins/harness-opencode`](../../../plugins/harness-opencode/plugin.json) | `autopilot.harness-opencode` | Plugin | Runs OpenCode as a harness. |
 | [`plugins/linear`](../../../plugins/linear/plugin.json) | `autopilot.linear` | Plugin | Keeps a project's board in step with a Linear team. |
-| [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. |
+| [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on. |
 | [`plugins/tech-debt`](../../../plugins/tech-debt/plugin.json) | `autopilot.tech-debt` | Plugin | Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge. |
 
 ## Example plugins

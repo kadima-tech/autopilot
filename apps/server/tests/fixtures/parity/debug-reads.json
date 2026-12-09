@@ -103,6 +103,7 @@
         "mode": "work",
         "model": "sonnet",
         "output_tokens": "300",
+        "owner_profile_id": "profile_default",
         "paused_until": null,
         "profile_id": null,
         "repo_switch": null,
@@ -170,6 +171,7 @@
         "mode": "work",
         "model": null,
         "output_tokens": null,
+        "owner_profile_id": "profile_default",
         "paused_until": null,
         "profile_id": null,
         "repo_switch": null,
@@ -314,6 +316,7 @@
           "workstreamId": "ws_review",
           "worktreePath": null
         },
+        "next": [],
         "objective": "Fix the bug",
         "prNumber": 7.0,
         "prProvider": "github",
@@ -327,6 +330,7 @@
           "stopped": false,
           "tone": "amber"
         },
+        "previous": [],
         "projectId": "proj_notes",
         "projectTaskId": null,
         "repoId": "repo_ws",

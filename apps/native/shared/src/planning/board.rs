@@ -207,22 +207,6 @@ impl BoardFilters {
     }
 }
 
-/// `assigneeInitials`: two letters of a single name, else first and last
-/// initials.
-pub fn assignee_initials(name: &str) -> String {
-    let parts: Vec<&str> = name.split_whitespace().collect();
-    match parts.as_slice() {
-        [] => "?".to_owned(),
-        [one] => one.chars().take(2).collect::<String>().to_uppercase(),
-        [first, .., last] => first
-            .chars()
-            .take(1)
-            .chain(last.chars().take(1))
-            .collect::<String>()
-            .to_uppercase(),
-    }
-}
-
 /// The avatar's tooltip.
 pub fn assignee_title(assignee: &TaskAssignee) -> String {
     match &assignee.email {
@@ -1011,10 +995,6 @@ mod tests {
 
     #[test]
     fn initials_and_tooltip_follow_the_web() {
-        assert_eq!(assignee_initials("Ada Lovelace"), "AL");
-        assert_eq!(assignee_initials("  ada  "), "AD");
-        assert_eq!(assignee_initials("Grace Brewster Hopper"), "GH");
-        assert_eq!(assignee_initials(" "), "?");
         assert_eq!(
             assignee_title(&owner("Ada", Some("ada@x.io"), None)),
             "Assigned to Ada <ada@x.io>"

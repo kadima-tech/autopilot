@@ -1,0 +1,2907 @@
+[
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {}
+    },
+    "status": 401,
+    "response": {
+      "error": "Invalid or expired voice tool token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/ask_pm",
+    "request": {
+      "input": {
+        "projectId": "proj_pm",
+        "question": "Why?"
+      }
+    },
+    "status": 404,
+    "response": {
+      "error": "Unknown voice tool ask_pm",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/start_work",
+    "request": {
+      "input": {
+        "projectId": "proj_pm",
+        "taskId": "REL-7"
+      }
+    },
+    "status": 404,
+    "response": {
+      "error": "Unknown voice tool start_work",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {}
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "attentionCount": 0.0,
+        "projects": [
+          {
+            "activeWork": 0.0,
+            "conditions": [
+              "unknown"
+            ],
+            "coverage": "missing",
+            "initiatives": [],
+            "name": "Notes API",
+            "projectId": "proj_notes",
+            "stage": "active",
+            "target": {
+              "kind": "project",
+              "projectId": "proj_notes"
+            },
+            "unresolved": []
+          },
+          {
+            "activeWork": 1.0,
+            "conditions": [
+              "unknown"
+            ],
+            "coverage": "missing",
+            "initiatives": [],
+            "name": "Release",
+            "projectId": "proj_pm",
+            "stage": "active",
+            "target": {
+              "kind": "project",
+              "projectId": "proj_pm"
+            },
+            "unresolved": []
+          }
+        ],
+        "readAt": "<time>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {
+        "projectId": "proj_gone"
+      }
+    },
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {
+        "projectId": "proj_pm"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "activeWork": 1.0,
+          "conditions": [
+            "unknown"
+          ],
+          "coverage": "missing",
+          "initiatives": [],
+          "name": "Release",
+          "projectId": "proj_pm",
+          "stage": "active",
+          "target": {
+            "kind": "project",
+            "projectId": "proj_pm"
+          },
+          "unresolved": []
+        },
+        "tasks": [
+          {
+            "identifier": "REL-7",
+            "status": "planned",
+            "target": {
+              "kind": "task",
+              "projectId": "proj_pm",
+              "taskId": "ptask_login"
+            },
+            "taskId": "ptask_login",
+            "ticketKind": "feature",
+            "title": "Fix the login page"
+          }
+        ],
+        "workstreams": [
+          {
+            "needsYou": [],
+            "run": {
+              "runId": "run_login",
+              "status": "running"
+            },
+            "status": "queued",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            },
+            "taskId": null,
+            "title": "Login fix",
+            "workstreamId": "ws_login"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {
+        "taskId": "rel-7"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "identifier": "REL-7",
+          "projectName": "Release",
+          "status": "planned",
+          "target": {
+            "kind": "task",
+            "projectId": "proj_pm",
+            "taskId": "ptask_login"
+          },
+          "taskId": "ptask_login",
+          "ticketKind": "feature",
+          "title": "Fix the login page"
+        },
+        "workstreams": []
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {
+        "workstreamId": "ws_login"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "workstream": {
+          "needsYou": [],
+          "objective": "",
+          "projectName": "Release",
+          "run": {
+            "runId": "run_login",
+            "status": "running"
+          },
+          "status": "queued",
+          "target": {
+            "kind": "workstream",
+            "projectId": "proj_pm",
+            "workstreamId": "ws_login"
+          },
+          "taskId": null,
+          "title": "Login fix",
+          "workstreamId": "ws_login"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/status",
+    "request": {
+      "input": {
+        "query": "login page"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "candidates": [
+          {
+            "identifier": "REL-7",
+            "kind": "task",
+            "projectName": "Release",
+            "score": 1.0,
+            "status": "planned",
+            "target": {
+              "kind": "task",
+              "projectId": "proj_pm",
+              "taskId": "ptask_login"
+            },
+            "taskId": "ptask_login",
+            "ticketKind": "feature",
+            "title": "Fix the login page"
+          }
+        ],
+        "query": "login page"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/pending",
+    "request": {
+      "input": {}
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "count": 2.0,
+        "items": [
+          {
+            "createdAt": "<time>",
+            "description": "The agent on workstream \"Login fix\" in Release asks to run npm publish.",
+            "kind": "approval",
+            "projectId": "proj_pm",
+            "projectName": "Release",
+            "target": {
+              "approvalId": "apv_tool",
+              "kind": "approval",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          {
+            "createdAt": "<time>",
+            "description": "Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+            "kind": "configuration",
+            "projectId": "proj_pm",
+            "projectName": "Release",
+            "target": {
+              "kind": "settings",
+              "projectId": "proj_pm"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/pending",
+    "request": {
+      "input": {
+        "projectId": "proj_pm"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "count": 2.0,
+        "items": [
+          {
+            "createdAt": "<time>",
+            "description": "The agent on workstream \"Login fix\" in Release asks to run npm publish.",
+            "kind": "approval",
+            "projectId": "proj_pm",
+            "projectName": "Release",
+            "target": {
+              "approvalId": "apv_tool",
+              "kind": "approval",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          {
+            "createdAt": "<time>",
+            "description": "Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+            "kind": "configuration",
+            "projectId": "proj_pm",
+            "projectName": "Release",
+            "target": {
+              "kind": "settings",
+              "projectId": "proj_pm"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/show",
+    "request": {
+      "input": {
+        "reason": "x",
+        "target": {
+          "kind": "task",
+          "taskId": "ptask_login"
+        }
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "A task target requires projectId",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/show",
+    "request": {
+      "input": {
+        "reason": "The work",
+        "target": {
+          "kind": "workstream",
+          "workstreamId": "ws_login"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "shown": true,
+        "target": {
+          "kind": "workstream",
+          "projectId": "proj_pm",
+          "workstreamId": "ws_login"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/stop_work",
+    "request": {
+      "input": {}
+    },
+    "status": 400,
+    "response": {
+      "error": "Name the workstream or the run to stop",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/stop_work",
+    "request": {
+      "input": {
+        "runId": "run_gone"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "say": "Nothing is running there right now.",
+        "status": "nothing_to_stop"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/decide",
+    "request": {
+      "input": {
+        "decision": "approve",
+        "target": {
+          "kind": "project",
+          "projectId": "proj_pm"
+        }
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Only a pending decision or approval can be decided by voice.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/decide",
+    "request": {
+      "input": {
+        "decision": "maybe",
+        "target": {
+          "approvalId": "apv_tool",
+          "kind": "approval",
+          "workstreamId": "ws_login"
+        }
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"approve\"|\"reject\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/start_work",
+    "request": {
+      "input": {
+        "objective": "Fix it",
+        "projectId": "proj_pm",
+        "taskId": "REL-7"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "confirmationKey": "<generated>",
+        "say": "Start work on REL-7, \"Fix the login page\" in Release? This project asks for approval before a worker starts, so it will then wait for that approval.",
+        "status": "confirm"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/start_work",
+    "request": {
+      "input": {
+        "confirmationKey": "<generated>",
+        "objective": "Fix it",
+        "projectId": "proj_pm",
+        "taskId": "REL-7"
+      }
+    },
+    "status": 409,
+    "response": {
+      "error": "Not confirmed: the user has to answer first. Say the question and end your turn.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/start_work",
+    "request": {
+      "input": {
+        "confirmationKey": "<generated>",
+        "projectId": "proj_pm",
+        "taskId": "REL-7"
+      }
+    },
+    "status": 409,
+    "response": {
+      "error": "Not confirmed: this key was issued for a different action. Call again without a key and ask the user about this one.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/start_work",
+    "request": {
+      "input": {
+        "confirmationKey": "<generated>",
+        "projectId": "proj_pm",
+        "taskId": "REL-7"
+      }
+    },
+    "status": 409,
+    "response": {
+      "error": "Not confirmed: unknown confirmation key. Ask the user again.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/instruct_pm",
+    "request": {
+      "input": {
+        "projectId": "proj_pm",
+        "text": "Ship it on Friday."
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/instruct_pm",
+    "request": {
+      "input": {
+        "projectId": "proj_pm",
+        "text": "Ship it on Friday."
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/ask_pm",
+    "request": {
+      "input": {
+        "projectId": "proj_pm",
+        "question": "What is left before the release?"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "duplicate": false,
+        "exchangeId": "<generated>",
+        "note": "Asked. The PM's reply comes back to you in a later turn, which starts by itself; end this turn and tell the user what you asked.",
+        "projectName": "Release",
+        "status": "failed",
+        "target": {
+          "kind": "project",
+          "projectId": "proj_pm"
+        },
+        "threadId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/ask_pm",
+    "request": {
+      "input": {
+        "projectId": "proj_pm",
+        "question": "And after it?"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "duplicate": false,
+        "exchangeId": "<generated>",
+        "note": "Asked. The PM's reply comes back to you in a later turn, which starts by itself; end this turn and tell the user what you asked.",
+        "projectName": "Release",
+        "status": "failed",
+        "target": {
+          "kind": "project",
+          "projectId": "proj_pm"
+        },
+        "threadId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/stop_work",
+    "request": {
+      "input": {
+        "workstreamId": "ws_login"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "confirmationKey": "<generated>",
+        "say": "Stop the running work on workstream \"Login fix\" in Release?",
+        "status": "confirm"
+      }
+    }
+  },
+  {
+    "step": "the rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_tool",
+          "status": "pending"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "The work",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"What is left before the release?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"And after it?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_login",
+          "status": "running"
+        }
+      ],
+      "threads": [
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "What is left before the release?",
+          "status": "failed"
+        },
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "And after it?",
+          "status": "failed"
+        }
+      ],
+      "turns": [
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "db26cb8b99735cc986fe123615ed4cb2a7bad7a03eb93b82a4e7967942b718c0",
+                "input": {
+                  "objective": "Fix it",
+                  "projectId": "proj_pm",
+                  "taskId": "REL-7"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "start_work",
+                "used": false
+              },
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "b5ae2247d01c4f51ac3448932cf4f7d2d429c8385a731fe12bef08a42dd97b8c",
+                "input": {
+                  "workstreamId": "ws_login"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "stop_work",
+                "used": false
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_voice",
+          "status": "running",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "head-of-product",
+          "data": {
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_head",
+          "status": "running",
+          "summary": null,
+          "surface": "supervisor"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "requestKey": "voice-yes",
+      "text": "Okay, yes please."
+    },
+    "status": 200,
+    "response": {
+      "turnId": "<generated>"
+    }
+  },
+  {
+    "step": "the rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_tool",
+          "status": "pending"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "The work",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"What is left before the release?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"And after it?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "voice",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_login"
+          },
+          "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, yes please."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "What you confirmed",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Stopped.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_login",
+          "status": "cancelled"
+        }
+      ],
+      "threads": [
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "What is left before the release?",
+          "status": "failed"
+        },
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "And after it?",
+          "status": "failed"
+        }
+      ],
+      "turns": [
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "db26cb8b99735cc986fe123615ed4cb2a7bad7a03eb93b82a4e7967942b718c0",
+                "input": {
+                  "objective": "Fix it",
+                  "projectId": "proj_pm",
+                  "taskId": "REL-7"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "start_work",
+                "used": false
+              },
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "b5ae2247d01c4f51ac3448932cf4f7d2d429c8385a731fe12bef08a42dd97b8c",
+                "input": {
+                  "workstreamId": "ws_login"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "stop_work",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_voice",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "head-of-product",
+          "data": {
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_head",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:yes:stop_work",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-yes",
+          "status": "completed",
+          "summary": "Stopped.",
+          "surface": "supervisor"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/voice/tools/decide",
+    "request": {
+      "input": {
+        "decision": "approve",
+        "target": {
+          "approvalId": "apv_tool",
+          "kind": "approval",
+          "workstreamId": "ws_login"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "confirmationKey": "<generated>",
+        "say": "The agent on workstream \"Login fix\" in Release asks to run npm publish. Approve it?",
+        "status": "confirm"
+      }
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "requestKey": "voice-no",
+      "text": "No."
+    },
+    "status": 200,
+    "response": {
+      "turnId": "<generated>"
+    }
+  },
+  {
+    "step": "the rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_tool",
+          "status": "pending"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "The work",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"What is left before the release?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"And after it?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "voice",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_login"
+          },
+          "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, yes please."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "What you confirmed",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Stopped.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "No."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, I did not do that.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_login",
+          "status": "cancelled"
+        }
+      ],
+      "threads": [
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "What is left before the release?",
+          "status": "failed"
+        },
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "And after it?",
+          "status": "failed"
+        }
+      ],
+      "turns": [
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "db26cb8b99735cc986fe123615ed4cb2a7bad7a03eb93b82a4e7967942b718c0",
+                "input": {
+                  "objective": "Fix it",
+                  "projectId": "proj_pm",
+                  "taskId": "REL-7"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "start_work",
+                "used": false
+              },
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "b5ae2247d01c4f51ac3448932cf4f7d2d429c8385a731fe12bef08a42dd97b8c",
+                "input": {
+                  "workstreamId": "ws_login"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "stop_work",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_voice",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "head-of-product",
+          "data": {
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_head",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:yes:stop_work",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-yes",
+          "status": "completed",
+          "summary": "Stopped.",
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 12.0,
+                "fingerprint": "6b3ece73712af062233b8189d713434024228bef9bfe52634b1e093715429198",
+                "input": {
+                  "decision": "approve",
+                  "target": {
+                    "approvalId": "apv_tool",
+                    "kind": "approval",
+                    "workstreamId": "ws_login"
+                  }
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "decide",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_decide",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:no:decide",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-no",
+          "status": "completed",
+          "summary": "Okay, I did not do that.",
+          "surface": "supervisor"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "requestKey": "voice-pending",
+      "text": "What is waiting on me?"
+    },
+    "status": 200,
+    "response": {
+      "turnId": "<generated>"
+    }
+  },
+  {
+    "step": "the rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_tool",
+          "status": "pending"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "The work",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"What is left before the release?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"And after it?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "voice",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_login"
+          },
+          "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, yes please."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "What you confirmed",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Stopped.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "No."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, I did not do that.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "What is waiting on me?"
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "What needs you",
+            "target": {
+              "kind": "needs-you"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 1.0
+            }
+          },
+          "type": "agent.message"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_login",
+          "status": "cancelled"
+        }
+      ],
+      "threads": [
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "What is left before the release?",
+          "status": "failed"
+        },
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "And after it?",
+          "status": "failed"
+        }
+      ],
+      "turns": [
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "db26cb8b99735cc986fe123615ed4cb2a7bad7a03eb93b82a4e7967942b718c0",
+                "input": {
+                  "objective": "Fix it",
+                  "projectId": "proj_pm",
+                  "taskId": "REL-7"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "start_work",
+                "used": false
+              },
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "b5ae2247d01c4f51ac3448932cf4f7d2d429c8385a731fe12bef08a42dd97b8c",
+                "input": {
+                  "workstreamId": "ws_login"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "stop_work",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_voice",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "head-of-product",
+          "data": {
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_head",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:yes:stop_work",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-yes",
+          "status": "completed",
+          "summary": "Stopped.",
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 12.0,
+                "fingerprint": "6b3ece73712af062233b8189d713434024228bef9bfe52634b1e093715429198",
+                "input": {
+                  "decision": "approve",
+                  "target": {
+                    "approvalId": "apv_tool",
+                    "kind": "approval",
+                    "workstreamId": "ws_login"
+                  }
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "decide",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_decide",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:no:decide",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-no",
+          "status": "completed",
+          "summary": "Okay, I did not do that.",
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "confidence": 0.9,
+            "intent": "answer:pending",
+            "jev": {
+              "choice": "answer:pending",
+              "confidence": 0.9,
+              "ms": "<generated>",
+              "offered": 50.0,
+              "trimmed": false
+            },
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 1.0,
+            "timings": {
+              "jev": "<generated>",
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-pending",
+          "status": "completed",
+          "summary": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+          "surface": "supervisor"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "requestKey": "voice-agent",
+      "text": "Summarise the week across every project."
+    },
+    "status": 200,
+    "response": {}
+  },
+  {
+    "step": "the rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_tool",
+          "status": "pending"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "The work",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"What is left before the release?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "pconv_pm",
+          "chat_surface": "planning",
+          "payload": {
+            "exchangeId": "<generated>",
+            "projectIds": [
+              "proj_pm"
+            ],
+            "threadId": "<generated>"
+          },
+          "type": "agent.thread"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "head-of-product",
+          "chat_surface": "supervisor",
+          "payload": {
+            "exchangeId": "<generated>",
+            "from": "Release PM",
+            "ok": false,
+            "projectIds": [
+              "proj_pm"
+            ],
+            "text": "Release PM could not answer your question \"And after it?\": No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+            "threadId": "<generated>"
+          },
+          "type": "agent.reply"
+        },
+        {
+          "actor_id": "voice",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_login"
+          },
+          "type": "run.cancelled"
+        },
+        {
+          "actor_id": "system",
+          "chat_id": "ws_login",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, yes please."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "What you confirmed",
+            "target": {
+              "kind": "workstream",
+              "projectId": "proj_pm",
+              "workstreamId": "ws_login"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Stopped.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "No."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Okay, I did not do that.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 0.0
+            }
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "What is waiting on me?"
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "reason": "What needs you",
+            "target": {
+              "kind": "needs-you"
+            }
+          },
+          "type": "ui.focus"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+            "via": {
+              "ms": "<generated>",
+              "tier": 1.0
+            }
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "origin": "user",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "Summarise the week across every project."
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "final": true,
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "text": "No usable supervisor agent is available. Showing the sourced portfolio report instead.\n\n0 project(s) need attention. Read at <time>. These are the latest source reports, not a claim of real-time health.\n\nNotes API — unknown · stage active · 0 active · missing source coverage\n  No PM report yet; health is unknown.\n\nRelease — unknown · stage active · 0 active · missing source coverage\n  No PM report yet; health is unknown.\n\nI consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.\nChoose a project destination to delegate a task or reply to a PM escalation. Portfolio messages request a consolidated report; they do not broadcast instructions."
+          },
+          "type": "agent.message"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "voice",
+          "chat_surface": "supervisor",
+          "payload": {
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "requestKey": "voice-agent",
+            "result": {}
+          },
+          "type": "supervisor.receipt"
+        }
+      ],
+      "runs": [
+        {
+          "id": "run_login",
+          "status": "cancelled"
+        }
+      ],
+      "threads": [
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "What is left before the release?",
+          "status": "failed"
+        },
+        {
+          "answer": null,
+          "answerer_kind": "pm",
+          "asker_chat_id": "head-of-product",
+          "asker_kind": "head_of_product",
+          "error": "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
+          "question": "And after it?",
+          "status": "failed"
+        }
+      ],
+      "turns": [
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "db26cb8b99735cc986fe123615ed4cb2a7bad7a03eb93b82a4e7967942b718c0",
+                "input": {
+                  "objective": "Fix it",
+                  "projectId": "proj_pm",
+                  "taskId": "REL-7"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "start_work",
+                "used": false
+              },
+              {
+                "afterSeq": 1.0,
+                "fingerprint": "b5ae2247d01c4f51ac3448932cf4f7d2d429c8385a731fe12bef08a42dd97b8c",
+                "input": {
+                  "workstreamId": "ws_login"
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "stop_work",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_voice",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "head-of-product",
+          "data": {
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_head",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:yes:stop_work",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-yes",
+          "status": "completed",
+          "summary": "Stopped.",
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "confirmations": [
+              {
+                "afterSeq": 12.0,
+                "fingerprint": "6b3ece73712af062233b8189d713434024228bef9bfe52634b1e093715429198",
+                "input": {
+                  "decision": "approve",
+                  "target": {
+                    "approvalId": "apv_tool",
+                    "kind": "approval",
+                    "workstreamId": "ws_login"
+                  }
+                },
+                "issuedAt": "<time>",
+                "key": "<generated>",
+                "tool": "decide",
+                "used": true
+              }
+            ],
+            "projectIds": [
+              "proj_pm"
+            ]
+          },
+          "error": null,
+          "request_key": "sturn_decide",
+          "status": "completed",
+          "summary": null,
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "intent": "confirm:no:decide",
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 0.0,
+            "timings": {
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-no",
+          "status": "completed",
+          "summary": "Okay, I did not do that.",
+          "surface": "supervisor"
+        },
+        {
+          "chat_id": "voice",
+          "data": {
+            "confidence": 0.9,
+            "intent": "answer:pending",
+            "jev": {
+              "choice": "answer:pending",
+              "confidence": 0.9,
+              "ms": "<generated>",
+              "offered": 50.0,
+              "trimmed": false
+            },
+            "projectIds": [
+              "proj_notes",
+              "proj_pm"
+            ],
+            "tier": 1.0,
+            "timings": {
+              "jev": "<generated>",
+              "total": "<generated>"
+            },
+            "voice": {
+              "origin": "user"
+            }
+          },
+          "error": null,
+          "request_key": "voice-pending",
+          "status": "completed",
+          "summary": "One thing is waiting on you. Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+          "surface": "supervisor"
+        }
+      ]
+    }
+  },
+  {
+    "step": "what Jev was asked",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "model": "typesafe/jev-1.14",
+        "questions": {
+          "intent": {
+            "criteria": {
+              "answer:pending": "Say what is waiting on the user: approvals, proposed decisions, requested settings and blocked or failed work.",
+              "escalate": "Needs reasoning, a longer answer, or none of these fits.",
+              "show:board:proj_notes": "Open the board of Notes API.",
+              "show:board:proj_pm": "Open the board of Release.",
+              "show:head-of-product": "Open the Head of Product, who reports across every project.",
+              "show:needs-you": "Open the list of everything that needs the user.",
+              "show:project:proj_notes": "Open the project Notes API.",
+              "show:project:proj_pm": "Open the project Release.",
+              "show:settings": "Open the app's settings.",
+              "show:settings-section:voice": "Open the voice settings.",
+              "show:settings:proj_pm": "Open this waiting item: Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+              "show:view:design": "Open the Design view (also called designs): design tasks, previews and reviews.",
+              "show:view:design:brief": "Open the Brief tab of the Design view.",
+              "show:view:design:conversation": "Open the Conversation tab of the Design view.",
+              "show:view:design:current": "Open the Current state tab of the Design view.",
+              "show:view:design:history": "Open the History tab of the Design view.",
+              "show:view:design:options": "Open the Options tab of the Design view.",
+              "show:view:design:spec": "Open the Spec tab of the Design view.",
+              "show:view:engineering": "Open the Engineering view (also called work, workstreams): workstreams, their activity, changes and memory.",
+              "show:view:engineering:activity": "Open the Activity tab of the Engineering view.",
+              "show:view:engineering:changes": "Open the Changes tab of the Engineering view.",
+              "show:view:engineering:ci": "Open the CI tab of the Engineering view.",
+              "show:view:engineering:desktop": "Open the Try it tab of the Engineering view.",
+              "show:view:engineering:memory": "Open the Memory tab of the Engineering view.",
+              "show:view:engineering:stages": "Open the Stages tab of the Engineering view.",
+              "show:view:engineering:task": "Open the Run tab of the Engineering view.",
+              "show:view:engineering:terminal": "Open the Terminal tab of the Engineering view.",
+              "show:view:planning": "Open the Planning view (also called plan, pm, project manager): the PM, the board, notes and memory.",
+              "show:view:planning:board": "Open the Board tab of the Planning view.",
+              "show:view:planning:breakouts": "Open the Breakouts tab of the Planning view.",
+              "show:view:planning:conversation": "Open the Conversation tab of the Planning view.",
+              "show:view:planning:mcps": "Open the MCPs tab of the Planning view.",
+              "show:view:planning:memory": "Open the Memory tab of the Planning view.",
+              "show:view:planning:notes": "Open the Notes tab of the Planning view.",
+              "show:view:planning:settings": "Open the Project settings tab of the Planning view.",
+              "show:view:planning:terminal": "Open the Terminal tab of the Planning view.",
+              "show:view:projects": "Open the Projects view (also called project list, portfolio): the Head of Product, the project portfolio and each project's setup.",
+              "show:view:projects:agents": "Open the Agents & tools tab of the Projects view.",
+              "show:view:projects:design": "Open the Design tab of the Projects view.",
+              "show:view:projects:environments": "Open the Environments tab of the Projects view.",
+              "show:view:projects:harnesses": "Open the Harnesses tab of the Projects view.",
+              "show:view:projects:integrations": "Open the Integrations tab of the Projects view.",
+              "show:view:projects:overview": "Open the Overview tab of the Projects view.",
+              "show:view:projects:repositories": "Open the Repositories tab of the Projects view.",
+              "show:view:projects:routing": "Open the Model routing tab of the Projects view.",
+              "show:view:projects:rules": "Open the Rules tab of the Projects view.",
+              "show:view:projects:skills": "Open the Skills tab of the Projects view.",
+              "show:view:projects:vault": "Open the Vault tab of the Projects view.",
+              "tool:instruct_pm:proj_notes": "Send what the user said to the project manager of Notes API, as an instruction to plan, prioritise, create or change tickets.",
+              "tool:instruct_pm:proj_pm": "Send what the user said to the project manager of Release, as an instruction to plan, prioritise, create or change tickets."
+            },
+            "instructions": "The user spoke a command to an app that runs software projects. Choose the one option that does exactly what they asked. Choose \"escalate\" when the command needs reasoning, a longer answer, several steps, or when no option clearly fits. Never guess between similar options.",
+            "type": "choice"
+          }
+        },
+        "state": {
+          "matches": [],
+          "projects": [
+            {
+              "activeWork": 0.0,
+              "conditions": [
+                "unknown"
+              ],
+              "name": "Notes API",
+              "stage": "active"
+            },
+            {
+              "activeWork": 0.0,
+              "conditions": [
+                "unknown"
+              ],
+              "name": "Release",
+              "stage": "active"
+            }
+          ],
+          "query": "What is waiting on me?",
+          "screen": null,
+          "waiting": [
+            "Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken."
+          ]
+        }
+      },
+      {
+        "model": "typesafe/jev-1.14",
+        "questions": {
+          "intent": {
+            "criteria": {
+              "answer:pending": "Say what is waiting on the user: approvals, proposed decisions, requested settings and blocked or failed work.",
+              "escalate": "Needs reasoning, a longer answer, or none of these fits.",
+              "show:board:proj_notes": "Open the board of Notes API.",
+              "show:board:proj_pm": "Open the board of Release.",
+              "show:head-of-product": "Open the Head of Product, who reports across every project.",
+              "show:needs-you": "Open the list of everything that needs the user.",
+              "show:project:proj_notes": "Open the project Notes API.",
+              "show:project:proj_pm": "Open the project Release.",
+              "show:settings": "Open the app's settings.",
+              "show:settings-section:voice": "Open the voice settings.",
+              "show:settings:proj_pm": "Open this waiting item: Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken.",
+              "show:view:design": "Open the Design view (also called designs): design tasks, previews and reviews.",
+              "show:view:design:brief": "Open the Brief tab of the Design view.",
+              "show:view:design:conversation": "Open the Conversation tab of the Design view.",
+              "show:view:design:current": "Open the Current state tab of the Design view.",
+              "show:view:design:history": "Open the History tab of the Design view.",
+              "show:view:design:options": "Open the Options tab of the Design view.",
+              "show:view:design:spec": "Open the Spec tab of the Design view.",
+              "show:view:engineering": "Open the Engineering view (also called work, workstreams): workstreams, their activity, changes and memory.",
+              "show:view:engineering:activity": "Open the Activity tab of the Engineering view.",
+              "show:view:engineering:changes": "Open the Changes tab of the Engineering view.",
+              "show:view:engineering:ci": "Open the CI tab of the Engineering view.",
+              "show:view:engineering:desktop": "Open the Try it tab of the Engineering view.",
+              "show:view:engineering:memory": "Open the Memory tab of the Engineering view.",
+              "show:view:engineering:stages": "Open the Stages tab of the Engineering view.",
+              "show:view:engineering:task": "Open the Run tab of the Engineering view.",
+              "show:view:engineering:terminal": "Open the Terminal tab of the Engineering view.",
+              "show:view:planning": "Open the Planning view (also called plan, pm, project manager): the PM, the board, notes and memory.",
+              "show:view:planning:board": "Open the Board tab of the Planning view.",
+              "show:view:planning:breakouts": "Open the Breakouts tab of the Planning view.",
+              "show:view:planning:conversation": "Open the Conversation tab of the Planning view.",
+              "show:view:planning:mcps": "Open the MCPs tab of the Planning view.",
+              "show:view:planning:memory": "Open the Memory tab of the Planning view.",
+              "show:view:planning:notes": "Open the Notes tab of the Planning view.",
+              "show:view:planning:settings": "Open the Project settings tab of the Planning view.",
+              "show:view:planning:terminal": "Open the Terminal tab of the Planning view.",
+              "show:view:projects": "Open the Projects view (also called project list, portfolio): the Head of Product, the project portfolio and each project's setup.",
+              "show:view:projects:agents": "Open the Agents & tools tab of the Projects view.",
+              "show:view:projects:design": "Open the Design tab of the Projects view.",
+              "show:view:projects:environments": "Open the Environments tab of the Projects view.",
+              "show:view:projects:harnesses": "Open the Harnesses tab of the Projects view.",
+              "show:view:projects:integrations": "Open the Integrations tab of the Projects view.",
+              "show:view:projects:overview": "Open the Overview tab of the Projects view.",
+              "show:view:projects:repositories": "Open the Repositories tab of the Projects view.",
+              "show:view:projects:routing": "Open the Model routing tab of the Projects view.",
+              "show:view:projects:rules": "Open the Rules tab of the Projects view.",
+              "show:view:projects:skills": "Open the Skills tab of the Projects view.",
+              "show:view:projects:vault": "Open the Vault tab of the Projects view.",
+              "tool:instruct_pm:proj_notes": "Send what the user said to the project manager of Notes API, as an instruction to plan, prioritise, create or change tickets.",
+              "tool:instruct_pm:proj_pm": "Send what the user said to the project manager of Release, as an instruction to plan, prioritise, create or change tickets."
+            },
+            "instructions": "The user spoke a command to an app that runs software projects. Choose the one option that does exactly what they asked. Choose \"escalate\" when the command needs reasoning, a longer answer, several steps, or when no option clearly fits. Never guess between similar options.",
+            "type": "choice"
+          }
+        },
+        "state": {
+          "matches": [],
+          "projects": [
+            {
+              "activeWork": 0.0,
+              "conditions": [
+                "unknown"
+              ],
+              "name": "Notes API",
+              "stage": "active"
+            },
+            {
+              "activeWork": 0.0,
+              "conditions": [
+                "unknown"
+              ],
+              "name": "Release",
+              "stage": "active"
+            }
+          ],
+          "query": "Summarise the week across every project.",
+          "screen": null,
+          "waiting": [
+            "Release needs the required setting NPM_TOKEN for publishing the package. It has to be entered in the app, not spoken."
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "step": "GET /api/voice/turns",
+    "request": null,
+    "status": 200,
+    "response": {
+      "turns": [
+        {
+          "agent": null,
+          "confidence": 0.9,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "answer:pending",
+          "jev": {
+            "choice": "answer:pending",
+            "confidence": 0.9,
+            "ms": "<generated>",
+            "offered": 50.0,
+            "trimmed": false
+          },
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "What is waiting on me?",
+          "tier": 1.0,
+          "timings": {
+            "jev": "<generated>",
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "confirm:no:decide",
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "No.",
+          "tier": 0.0,
+          "timings": {
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "sturn_decide",
+          "intent": null,
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "",
+          "tier": null,
+          "timings": null
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "confirm:yes:stop_work",
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "Okay, yes please.",
+          "tier": 0.0,
+          "timings": {
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "sturn_voice",
+          "intent": null,
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "",
+          "tier": null,
+          "timings": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/voice/turns?limit=2",
+    "request": null,
+    "status": 200,
+    "response": {
+      "turns": [
+        {
+          "agent": null,
+          "confidence": 0.9,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "answer:pending",
+          "jev": {
+            "choice": "answer:pending",
+            "confidence": 0.9,
+            "ms": "<generated>",
+            "offered": 50.0,
+            "trimmed": false
+          },
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "What is waiting on me?",
+          "tier": 1.0,
+          "timings": {
+            "jev": "<generated>",
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "confirm:no:decide",
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "No.",
+          "tier": 0.0,
+          "timings": {
+            "total": "<generated>"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/voice/turns?limit=abc",
+    "request": null,
+    "status": 200,
+    "response": {
+      "turns": [
+        {
+          "agent": null,
+          "confidence": 0.9,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "answer:pending",
+          "jev": {
+            "choice": "answer:pending",
+            "confidence": 0.9,
+            "ms": "<generated>",
+            "offered": 50.0,
+            "trimmed": false
+          },
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "What is waiting on me?",
+          "tier": 1.0,
+          "timings": {
+            "jev": "<generated>",
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "confirm:no:decide",
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "No.",
+          "tier": 0.0,
+          "timings": {
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "sturn_decide",
+          "intent": null,
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "",
+          "tier": null,
+          "timings": null
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "confirm:yes:stop_work",
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "Okay, yes please.",
+          "tier": 0.0,
+          "timings": {
+            "total": "<generated>"
+          }
+        },
+        {
+          "agent": null,
+          "confidence": null,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "sturn_voice",
+          "intent": null,
+          "jev": null,
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "",
+          "tier": null,
+          "timings": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/voice/turns?limit=-4",
+    "request": null,
+    "status": 200,
+    "response": {
+      "turns": [
+        {
+          "agent": null,
+          "confidence": 0.9,
+          "createdAt": "<time>",
+          "error": null,
+          "escalated": null,
+          "finishedAt": "<time>",
+          "id": "<generated>",
+          "intent": "answer:pending",
+          "jev": {
+            "choice": "answer:pending",
+            "confidence": 0.9,
+            "ms": "<generated>",
+            "offered": 50.0,
+            "trimmed": false
+          },
+          "origin": "user",
+          "route": null,
+          "status": "completed",
+          "text": "What is waiting on me?",
+          "tier": 1.0,
+          "timings": {
+            "jev": "<generated>",
+            "total": "<generated>"
+          }
+        }
+      ]
+    }
+  }
+]

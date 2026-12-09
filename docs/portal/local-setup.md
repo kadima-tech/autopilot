@@ -26,7 +26,7 @@ them when an update asks it to:
 
 | Process | What it is |
 | --- | --- |
-| `api` | `autopilot-server` (`apps/server`): owns the port and the database and runs the TypeScript API (`apps/api`) behind it for the routes not ported yet. |
+| `api` | `autopilot-server` (`apps/server`): owns the port and the database, answers every route and runs the plugins (built-in ones compiled in, installed ones in `autopilot-plugin-runner`). |
 | `worker` | `autopilot-worker` (`apps/worker`): enrolls this computer, leases work and runs harnesses. |
 
 Then start the client in another terminal:
@@ -60,13 +60,11 @@ curl -s http://127.0.0.1:3001/api/health
 | --- | --- |
 | `PORT`, `DATA_DIR` | Port and data directory, as above. |
 | `DATABASE_URL` | Use this Postgres instead of embedded PGlite. `docker compose up -d postgres` starts one matching the commented example in `.env.example`. |
-| `AUTOPILOT_API=typescript` | Run the TypeScript API alone, over its own older `pgdata`. Only for comparing behaviour with the Rust server. |
 | `AUTOPILOT_API_URL`, `AUTOPILOT_API_TOKEN` | Point `pnpm native` (and a worker) at another control plane, with its operator token. |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | How many runs this machine executes at once (default 4). |
 | `LINEAR_API_KEY`, `GITHUB_OAUTH_CLIENT_ID` | Fallback credentials for the Linear and GitHub Issues integrations. |
 
-The Rust server's own settings (`AUTOPILOT_NODE`, `AUTOPILOT_LEGACY_API_PORT`,
-`AUTOPILOT_DB_RECOVERY`, …) are listed in
+The Rust server's own settings (`AUTOPILOT_PLUGIN_RUNNER`, `AUTOPILOT_DB_RECOVERY`, …) are listed in
 [The Rust control plane](../server.md#settings); running on a server with
 authentication is in [Deployment](../deployment.md).
 
@@ -91,7 +89,7 @@ Run the checks for what you touched; CI (`.github/workflows`) runs them too.
 | --- | --- |
 | TypeScript anywhere | `pnpm typecheck` |
 | The contracts | `pnpm --filter @autopilot/contracts test`, `pnpm contracts:test`; regenerate fixtures with `pnpm --filter @autopilot/contracts fixtures` |
-| The TypeScript API or a built-in plugin | `pnpm test` |
+| The plugin host or a built-in plugin | `pnpm test` |
 | The Rust server | `pnpm server:test`, `pnpm server:clippy` |
 | The worker or a harness crate | `pnpm worker:test`, `pnpm worker:clippy` |
 | The native app | `pnpm native:test`, `pnpm native:clippy`, `pnpm native:build` |

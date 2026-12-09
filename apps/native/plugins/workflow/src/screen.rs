@@ -587,11 +587,6 @@ impl Render for WorkflowScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.maybe_fit();
         let base = theme().base;
-        let title = if self.project_name.is_empty() {
-            "Workflow".to_owned()
-        } else {
-            format!("Workflow · {}", self.project_name)
-        };
         div()
             .size_full()
             .flex()
@@ -600,7 +595,6 @@ impl Render for WorkflowScreen {
             .text_color(color(base.text))
             .font_family(autopilot_ui::theme::UI_FONT)
             .text_size(text::body())
-            .child(self.header(&title))
             .child(self.toolbar(cx))
             .child(self.stage(cx))
             .child(div().flex_none().px(px(16.)).pb(px(10.)).child(hint_text(self.status.clone())))
@@ -608,29 +602,13 @@ impl Render for WorkflowScreen {
 }
 
 impl WorkflowScreen {
-    fn header(&self, title: &str) -> AnyElement {
-        div()
-            .flex_none()
-            .px(px(16.))
-            .pt(px(14.))
-            .pb(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(div().text_size(text::heading()).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
-            .child(hint_text(
-                "The project lead is the entry. Each line carries an action the next node accepts; a dashed line is a response or a report coming back.",
-            ))
-            .into_any_element()
-    }
-
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let zoom = format!("{}%", (self.viewport.zoom * 100.).round() as i32);
         div()
             .flex_none()
-            .px(px(16.))
-            .pb(px(8.))
+            .px(px(20.))
+            .py(px(12.))
             .flex()
             .items_center()
             .gap(px(5.))
@@ -656,6 +634,10 @@ impl WorkflowScreen {
             .child(Button::new("workflow-pan-right", "→").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.pan_step(-48., 0., cx)
             })))
+            .child(div().w(px(1.)).h(px(16.)).bg(color(base.line_soft)))
+            .child(div().flex_1().min_w_0().truncate().child(hint_text(
+                "The project lead is the entry. Each line carries an action the next node accepts; a dashed line is a response or a report coming back.",
+            )))
             .into_any_element()
     }
 

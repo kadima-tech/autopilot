@@ -1,0 +1,250 @@
+[
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "requestKey": "bad",
+      "text": " "
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters"
+    }
+  },
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "requestKey": "bad",
+      "sourceSeq": 4.0,
+      "text": "Proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "An escalation reply needs its originating project"
+    }
+  },
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "requestKey": "hop-1",
+      "text": "How is everything?"
+    },
+    "status": 200,
+    "response": {}
+  },
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "requestKey": "hop-1",
+      "text": "How is everything?"
+    },
+    "status": 200,
+    "response": {
+      "duplicate": true
+    }
+  },
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "projectId": "proj_gone",
+      "requestKey": "hop-2",
+      "text": "Ship it"
+    },
+    "status": 404,
+    "response": {
+      "error": "Project is no longer available"
+    }
+  },
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "projectId": "proj_pm",
+      "requestKey": "hop-3",
+      "sourceSeq": 4.0,
+      "text": "Proceed"
+    },
+    "status": 409,
+    "response": {
+      "error": "This escalation has changed. Refresh its source report before replying."
+    }
+  },
+  {
+    "step": "POST /api/supervisor/messages",
+    "request": {
+      "projectId": "proj_pm",
+      "requestKey": "hop-4",
+      "text": "Ship it on Friday"
+    },
+    "status": 500,
+    "response": {
+      "error": "Delivery could not be confirmed. Retry the original message with its original destination."
+    }
+  },
+  {
+    "step": "POST /api/supervisor/stop",
+    "request": {},
+    "status": 200,
+    "response": {
+      "stopped": false
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "requestKey": "bad",
+      "text": ""
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters"
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "about": {
+        "kind": "approval",
+        "workstreamId": "ws_1"
+      },
+      "requestKey": "bad",
+      "text": "Open it"
+    },
+    "status": 400,
+    "response": {
+      "error": "A approval target requires approvalId"
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "about": {
+        "kind": "project",
+        "projectId": "proj_gone"
+      },
+      "requestKey": "voice-0",
+      "text": "Open it"
+    },
+    "status": 404,
+    "response": {
+      "error": "Project not found"
+    }
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "about": {
+        "kind": "project",
+        "projectId": "proj_pm"
+      },
+      "requestKey": "voice-1",
+      "text": "What is going on?",
+      "view": {
+        "screen": "planning"
+      }
+    },
+    "status": 200,
+    "response": {}
+  },
+  {
+    "step": "POST /api/voice/messages",
+    "request": {
+      "requestKey": "voice-1",
+      "text": "What is going on?"
+    },
+    "status": 200,
+    "response": {
+      "duplicate": true
+    }
+  },
+  {
+    "step": "POST /api/voice/stop",
+    "request": {},
+    "status": 200,
+    "response": {
+      "stopped": false
+    }
+  },
+  {
+    "step": "the chat rows",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "chat_id": "head-of-product",
+        "chat_surface": "supervisor",
+        "payload": {
+          "projectIds": [
+            "proj_notes",
+            "proj_pm"
+          ],
+          "text": "How is everything?"
+        },
+        "type": "user.message"
+      },
+      {
+        "chat_id": "head-of-product",
+        "chat_surface": "supervisor",
+        "payload": {
+          "final": true,
+          "projectIds": [
+            "proj_notes",
+            "proj_pm"
+          ],
+          "text": "No usable supervisor agent is available. Showing the sourced portfolio report instead.\n\n0 project(s) need attention. Read at <time>. These are the latest source reports, not a claim of real-time health.\n\nNotes API — unknown · stage active · 0 active · missing source coverage\n  No PM report yet; health is unknown.\n\nRelease — unknown · stage active · 0 active · missing source coverage\n  No PM report yet; health is unknown.\n\nI consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.\nChoose a project destination to delegate a task or reply to a PM escalation. Portfolio messages request a consolidated report; they do not broadcast instructions."
+        },
+        "type": "agent.message"
+      },
+      {
+        "chat_id": "head-of-product",
+        "chat_surface": "supervisor",
+        "payload": {
+          "projectIds": [
+            "proj_notes",
+            "proj_pm"
+          ],
+          "requestKey": "hop-1",
+          "result": {}
+        },
+        "type": "supervisor.receipt"
+      },
+      {
+        "chat_id": "voice",
+        "chat_surface": "supervisor",
+        "payload": {
+          "origin": "user",
+          "projectIds": [
+            "proj_notes",
+            "proj_pm"
+          ],
+          "text": "What is going on?"
+        },
+        "type": "user.message"
+      },
+      {
+        "chat_id": "voice",
+        "chat_surface": "supervisor",
+        "payload": {
+          "final": true,
+          "projectIds": [
+            "proj_notes",
+            "proj_pm"
+          ],
+          "text": "No usable supervisor agent is available. Showing the sourced portfolio report instead.\n\n0 project(s) need attention. Read at <time>. These are the latest source reports, not a claim of real-time health.\n\nNotes API — unknown · stage active · 0 active · missing source coverage\n  No PM report yet; health is unknown.\n\nRelease — unknown · stage active · 0 active · missing source coverage\n  No PM report yet; health is unknown.\n\nI consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.\nChoose a project destination to delegate a task or reply to a PM escalation. Portfolio messages request a consolidated report; they do not broadcast instructions."
+        },
+        "type": "agent.message"
+      },
+      {
+        "chat_id": "voice",
+        "chat_surface": "supervisor",
+        "payload": {
+          "projectIds": [
+            "proj_notes",
+            "proj_pm"
+          ],
+          "requestKey": "voice-1",
+          "result": {}
+        },
+        "type": "supervisor.receipt"
+      }
+    ]
+  }
+]

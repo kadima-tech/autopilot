@@ -1,7 +1,7 @@
 //! The settings audit ledger (`settings_audit`): every approval, revocation
 //! and rotation is attributable. Rows are only ever appended. The TypeScript
 //! API appends to the same ledger for the writes it still makes
-//! (`apps/api/src/domain/settings-audit.ts`).
+//! (`apps/plugin-host/src/domain/settings-audit.ts`).
 
 use autopilot_contracts::js;
 use serde_json::Value;

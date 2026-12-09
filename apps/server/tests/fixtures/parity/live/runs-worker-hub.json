@@ -1,0 +1,1651 @@
+[
+  {
+    "step": "enrolled pending",
+    "received": [
+      {
+        "approval": {
+          "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+          "keyChanged": false,
+          "state": "pending"
+        },
+        "heartbeatMs": 5000.0,
+        "protocol": 2.0,
+        "runtimeId": "rt_parity",
+        "type": "hello.ok",
+        "workspaceProbe": "<data>/install-id"
+      }
+    ],
+    "rows": [
+      {
+        "approval_state": "pending",
+        "arch": "<host>",
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "fingerprint": null,
+        "host": "localhost",
+        "id": "rt_local",
+        "legacy_unclaimed": false,
+        "machine_id": null,
+        "max_concurrent": null,
+        "name": "local-runtime",
+        "os": "<host>",
+        "public_key": null,
+        "status": "offline"
+      },
+      {
+        "approval_state": "pending",
+        "arch": "x64",
+        "capabilities": {
+          "adapters": [
+            "scripted"
+          ],
+          "harnesses": [],
+          "maxConcurrent": 2.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+        "host": "parity-host",
+        "id": "rt_parity",
+        "legacy_unclaimed": false,
+        "machine_id": "machine-parity",
+        "max_concurrent": null,
+        "name": "Parity worker",
+        "os": "linux",
+        "public_key": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "status": "online"
+      }
+    ]
+  },
+  {
+    "step": "approved",
+    "received": [
+      {
+        "plugins": [],
+        "type": "plugins.update"
+      }
+    ],
+    "rows": [
+      {
+        "approval_state": "pending",
+        "arch": "<host>",
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "fingerprint": null,
+        "host": "localhost",
+        "id": "rt_local",
+        "legacy_unclaimed": false,
+        "machine_id": null,
+        "max_concurrent": null,
+        "name": "local-runtime",
+        "os": "<host>",
+        "public_key": null,
+        "status": "offline"
+      },
+      {
+        "approval_state": "approved",
+        "arch": "x64",
+        "capabilities": {
+          "adapters": [
+            "scripted"
+          ],
+          "harnesses": [],
+          "maxConcurrent": 2.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+        "host": "parity-host",
+        "id": "rt_parity",
+        "legacy_unclaimed": false,
+        "machine_id": "machine-parity",
+        "max_concurrent": null,
+        "name": "Parity worker",
+        "os": "linux",
+        "public_key": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "status": "online"
+      }
+    ]
+  },
+  {
+    "step": "re-registered",
+    "received": [
+      {
+        "approval": {
+          "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+          "keyChanged": false,
+          "state": "approved"
+        },
+        "brokerProfiles": [],
+        "credentials": [],
+        "heartbeatMs": 5000.0,
+        "protocol": 2.0,
+        "runtimeId": "rt_parity",
+        "type": "hello.ok",
+        "vaultKey": null,
+        "workspaceProbe": "<data>/install-id"
+      },
+      {
+        "plugins": [],
+        "type": "plugins.update"
+      }
+    ],
+    "rows": [
+      {
+        "approval_state": "pending",
+        "arch": "<host>",
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "fingerprint": null,
+        "host": "localhost",
+        "id": "rt_local",
+        "legacy_unclaimed": false,
+        "machine_id": null,
+        "max_concurrent": null,
+        "name": "local-runtime",
+        "os": "<host>",
+        "public_key": null,
+        "status": "offline"
+      },
+      {
+        "approval_state": "approved",
+        "arch": "x64",
+        "capabilities": {
+          "adapters": [
+            "scripted"
+          ],
+          "harnesses": [],
+          "maxConcurrent": 2.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+        "host": "parity-host",
+        "id": "rt_parity",
+        "legacy_unclaimed": false,
+        "machine_id": "machine-parity",
+        "max_concurrent": null,
+        "name": "Parity worker",
+        "os": "linux",
+        "public_key": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "status": "online"
+      }
+    ]
+  },
+  {
+    "step": "a second process is refused",
+    "received": [
+      {
+        "message": "runtime rt_parity is already connected from another worker process; give this one its own RUNTIME_ID",
+        "type": "error"
+      }
+    ],
+    "rows": {
+      "close": {
+        "code": 4009.0,
+        "reason": "runtime already connected"
+      },
+      "runtime": [
+        {
+          "approval_state": "pending",
+          "arch": "<host>",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "legacy_unclaimed": false,
+          "machine_id": null,
+          "max_concurrent": null,
+          "name": "local-runtime",
+          "os": "<host>",
+          "public_key": null,
+          "status": "offline"
+        },
+        {
+          "approval_state": "approved",
+          "arch": "x64",
+          "capabilities": {
+            "adapters": [
+              "scripted"
+            ],
+            "harnesses": [],
+            "maxConcurrent": 2.0,
+            "protocol": 2.0,
+            "workspaces": [
+              "shared"
+            ]
+          },
+          "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+          "host": "parity-host",
+          "id": "rt_parity",
+          "legacy_unclaimed": false,
+          "machine_id": "machine-parity",
+          "max_concurrent": null,
+          "name": "Parity worker",
+          "os": "linux",
+          "public_key": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "status": "online"
+        }
+      ]
+    }
+  },
+  {
+    "step": "the first process keeps its connection",
+    "received": [],
+    "rows": null
+  },
+  {
+    "step": "leased",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_done",
+        "task": {
+          "attachments": [],
+          "objective": "\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Task"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "run_done",
+          "branch": "run_done",
+          "path": "",
+          "repoPath": ""
+        },
+        "workstreamId": "ws_run_done"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 0.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": ""
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_done",
+            "epoch": 1.0,
+            "runId": "run_done",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_done",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_done",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "completed",
+    "received": [
+      {
+        "message": "stale lease epoch for run run_done",
+        "type": "error"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 0.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": ""
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_done",
+            "epoch": 1.0,
+            "runId": "run_done",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "working",
+            "runId": "run_done"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "images": [],
+            "runId": "run_done",
+            "summary": "done"
+          },
+          "type": "run.completed"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_done",
+          "runtime_id": "rt_parity",
+          "status": "completed"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_done",
+          "runtime_id": "rt_parity",
+          "status": "completed",
+          "summary": "done"
+        }
+      ]
+    }
+  },
+  {
+    "step": "cancelled",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_stop",
+        "task": {
+          "attachments": [],
+          "objective": "\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Task"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "run_stop",
+          "branch": "run_stop",
+          "path": "",
+          "repoPath": ""
+        },
+        "workstreamId": "ws_run_stop"
+      },
+      {
+        "runId": "run_stop",
+        "type": "cancel"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 0.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": ""
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_stop",
+            "epoch": 1.0,
+            "runId": "run_stop",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_stop"
+          },
+          "type": "run.cancelled"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "reason": "cancelled",
+            "runId": "run_stop"
+          },
+          "type": "run.cancelled"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_stop",
+          "runtime_id": "rt_parity",
+          "status": "completed"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_stop",
+          "runtime_id": "rt_parity",
+          "status": "cancelled",
+          "summary": ""
+        }
+      ]
+    }
+  },
+  {
+    "step": "a heartbeat renews the lease",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_lapse",
+        "task": {
+          "attachments": [],
+          "objective": "\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Task"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "run_lapse",
+          "branch": "run_lapse",
+          "path": "",
+          "repoPath": ""
+        },
+        "workstreamId": "ws_run_lapse"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 0.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": ""
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "a forged fence is refused",
+    "received": [
+      {
+        "message": "stale lease epoch for run run_lapse",
+        "type": "error"
+      },
+      {
+        "message": "stale lease epoch for run run_other",
+        "type": "error"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 0.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": ""
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "an expired lease is interrupted and granted again",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 2.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_lapse",
+        "task": {
+          "attachments": [],
+          "objective": "\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Task"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "run_lapse",
+          "branch": "run_lapse",
+          "path": "",
+          "repoPath": ""
+        },
+        "workstreamId": "ws_run_lapse"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 1.0,
+          "parked_reason": null,
+          "recoveries": 1.0,
+          "safe_point": "the run's start"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "leaseKept": false,
+            "maxRecoveries": 3.0,
+            "reason": "lease expired — worker stopped heartbeating",
+            "recoverable": true,
+            "recoveries": 0.0,
+            "runId": "run_lapse",
+            "safePoint": "the run's start",
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "worktree": ""
+          },
+          "type": "run.interrupted"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 2.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 2.0,
+            "maxRecoveries": 3.0,
+            "reason": "Resumed after an interruption; continuing from the run's start.",
+            "recovery": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "safePoint": "the run's start",
+            "worktree": ""
+          },
+          "type": "run.resumed"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "expired"
+        },
+        {
+          "epoch": 2.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "the expired lease writes nothing",
+    "received": [
+      {
+        "message": "stale lease epoch for run run_lapse",
+        "type": "error"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 1.0,
+          "parked_reason": null,
+          "recoveries": 1.0,
+          "safe_point": "the run's start"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "leaseKept": false,
+            "maxRecoveries": 3.0,
+            "reason": "lease expired — worker stopped heartbeating",
+            "recoverable": true,
+            "recoveries": 0.0,
+            "runId": "run_lapse",
+            "safePoint": "the run's start",
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "worktree": ""
+          },
+          "type": "run.interrupted"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 2.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 2.0,
+            "maxRecoveries": 3.0,
+            "reason": "Resumed after an interruption; continuing from the run's start.",
+            "recovery": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "safePoint": "the run's start",
+            "worktree": ""
+          },
+          "type": "run.resumed"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "expired"
+        },
+        {
+          "epoch": 2.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "the new lease completes",
+    "received": [],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 1.0,
+          "parked_reason": null,
+          "recoveries": 1.0,
+          "safe_point": "the run's start"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "leaseKept": false,
+            "maxRecoveries": 3.0,
+            "reason": "lease expired — worker stopped heartbeating",
+            "recoverable": true,
+            "recoveries": 0.0,
+            "runId": "run_lapse",
+            "safePoint": "the run's start",
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "worktree": ""
+          },
+          "type": "run.interrupted"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 2.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_lapse",
+            "epoch": 2.0,
+            "maxRecoveries": 3.0,
+            "reason": "Resumed after an interruption; continuing from the run's start.",
+            "recovery": 1.0,
+            "runId": "run_lapse",
+            "runtimeId": "rt_parity",
+            "safePoint": "the run's start",
+            "worktree": ""
+          },
+          "type": "run.resumed"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "images": [],
+            "runId": "run_lapse",
+            "summary": "done"
+          },
+          "type": "run.completed"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "expired"
+        },
+        {
+          "epoch": 2.0,
+          "fresh": true,
+          "run_id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "completed"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_lapse",
+          "runtime_id": "rt_parity",
+          "status": "completed",
+          "summary": "done"
+        }
+      ]
+    }
+  },
+  {
+    "step": "leased before a restart",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_restart",
+        "task": {
+          "attachments": [],
+          "objective": "\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Task"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "run_restart",
+          "branch": "run_restart",
+          "path": "",
+          "repoPath": ""
+        },
+        "workstreamId": "ws_run_restart"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 0.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": ""
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "epoch": 1.0,
+            "runId": "run_restart",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "the restart is recorded and the lease kept",
+    "received": [],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 1.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": "the run's start"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "epoch": 1.0,
+            "runId": "run_restart",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "leaseKept": true,
+            "maxRecoveries": 3.0,
+            "reason": "the platform restarted while this run was in flight",
+            "recoverable": true,
+            "recoveries": 0.0,
+            "runId": "run_restart",
+            "safePoint": "the run's start",
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "worktree": ""
+          },
+          "type": "run.interrupted"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "the same worker adopts it after the restart",
+    "received": [
+      {
+        "approval": {
+          "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+          "keyChanged": false,
+          "state": "approved"
+        },
+        "brokerProfiles": [],
+        "credentials": [],
+        "heartbeatMs": 5000.0,
+        "protocol": 2.0,
+        "runtimeId": "rt_parity",
+        "type": "hello.ok",
+        "vaultKey": null,
+        "workspaceProbe": "<data>/install-id"
+      },
+      {
+        "plugins": [],
+        "type": "plugins.update"
+      }
+    ],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 1.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": "the run's start"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "epoch": 1.0,
+            "runId": "run_restart",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "leaseKept": true,
+            "maxRecoveries": 3.0,
+            "reason": "the platform restarted while this run was in flight",
+            "recoverable": true,
+            "recoveries": 0.0,
+            "runId": "run_restart",
+            "safePoint": "the run's start",
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "worktree": ""
+          },
+          "type": "run.interrupted"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "epoch": 1.0,
+            "maxRecoveries": 3.0,
+            "reason": "Resumed on the same worker after an interruption; continuing from the run's start.",
+            "recovery": 0.0,
+            "runId": "run_restart",
+            "runtimeId": "rt_parity",
+            "safePoint": "the run's start",
+            "worktree": ""
+          },
+          "type": "run.resumed"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "active"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "and completes it",
+    "received": [],
+    "rows": {
+      "checkpoint": [
+        {
+          "interruptions": 1.0,
+          "parked_reason": null,
+          "recoveries": 0.0,
+          "safe_point": "the run's start"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "epoch": 1.0,
+            "runId": "run_restart",
+            "runtimeId": "rt_parity",
+            "worktree": ""
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "leaseKept": true,
+            "maxRecoveries": 3.0,
+            "reason": "the platform restarted while this run was in flight",
+            "recoverable": true,
+            "recoveries": 0.0,
+            "runId": "run_restart",
+            "safePoint": "the run's start",
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "worktree": ""
+          },
+          "type": "run.interrupted"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "run_restart",
+            "epoch": 1.0,
+            "maxRecoveries": 3.0,
+            "reason": "Resumed on the same worker after an interruption; continuing from the run's start.",
+            "recovery": 0.0,
+            "runId": "run_restart",
+            "runtimeId": "rt_parity",
+            "safePoint": "the run's start",
+            "worktree": ""
+          },
+          "type": "run.resumed"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "images": [],
+            "runId": "run_restart",
+            "summary": "done"
+          },
+          "type": "run.completed"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "fresh": true,
+          "run_id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "completed"
+        }
+      ],
+      "run": [
+        {
+          "attempt": 1.0,
+          "error": null,
+          "id": "run_restart",
+          "runtime_id": "rt_parity",
+          "status": "completed",
+          "summary": "done"
+        }
+      ]
+    }
+  },
+  {
+    "step": "vault pushed",
+    "received": [
+      {
+        "brokerProfiles": [],
+        "credentials": [],
+        "type": "vault.update",
+        "vaultKey": null
+      }
+    ],
+    "rows": null
+  },
+  {
+    "step": "removed",
+    "received": [],
+    "rows": {
+      "close": {
+        "code": 4004.0,
+        "reason": "runtime removed"
+      },
+      "runtime": [
+        {
+          "approval_state": "pending",
+          "arch": "<host>",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "legacy_unclaimed": false,
+          "machine_id": null,
+          "max_concurrent": null,
+          "name": "local-runtime",
+          "os": "<host>",
+          "public_key": null,
+          "status": "offline"
+        },
+        {
+          "approval_state": "removed",
+          "arch": "x64",
+          "capabilities": {
+            "adapters": [
+              "scripted"
+            ],
+            "harnesses": [],
+            "maxConcurrent": 2.0,
+            "protocol": 2.0,
+            "workspaces": [
+              "shared"
+            ]
+          },
+          "fingerprint": "rtfp-E805-33A1-553B-90EF-3A88",
+          "host": "parity-host",
+          "id": "rt_parity",
+          "legacy_unclaimed": false,
+          "machine_id": "machine-parity",
+          "max_concurrent": null,
+          "name": "Parity worker",
+          "os": "linux",
+          "public_key": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "status": "offline"
+        }
+      ]
+    }
+  }
+]

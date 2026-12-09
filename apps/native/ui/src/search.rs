@@ -79,12 +79,10 @@ impl RenderOnce for SearchField {
         };
         div()
             .id(self.id)
-            .flex_none()
+            .w_full()
             .flex()
             .items_center()
             .gap(px(8.))
-            .mx(px(12.))
-            .mb(px(10.))
             .px(px(8.))
             .py(px(6.))
             .rounded(theme().radius())

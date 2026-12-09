@@ -553,6 +553,42 @@ pub fn approval_ids(approvals: &[ChatEntry]) -> HashSet<String> {
     approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect()
 }
 
+/// Pinned approvals are built from attention items, whose scope carries only
+/// a tool approval's rule. Every card that reads more of its scope (an
+/// investigation's command and parts, discovery's options to choose from, an
+/// access request's own labels) takes it from the transcript's
+/// `approval.requested` entry; what the pinned entry already set wins.
+pub fn fill_pinned_scopes(pinned: &[ChatEntry], entries: &[ChatEntry]) -> Vec<ChatEntry> {
+    pinned
+        .iter()
+        .map(|entry| {
+            let mut entry = entry.clone();
+            let Some(widget) = entry.widget.as_mut().filter(|widget| widget.kind == WidgetKind::Approval) else {
+                return entry;
+            };
+            let id = widget.text("approvalId");
+            if id.is_empty() {
+                return entry;
+            }
+            let requested = entries.iter().rev().find_map(|candidate| {
+                let data = candidate.widget.as_ref()?;
+                (candidate.event_type.as_deref() == Some("approval.requested") && data.text("approvalId") == id)
+                    .then(|| data.data.get("scope"))
+                    .flatten()
+                    .and_then(Value::as_object)
+            });
+            let (Some(requested), Some(data)) = (requested, widget.data.as_object_mut()) else { return entry };
+            let mut scope = requested.clone();
+            if let Some(own) = data.get("scope").and_then(Value::as_object) {
+                let set = own.iter().filter(|(_, value)| !value.is_null() && value.as_str() != Some(""));
+                scope.extend(set.map(|(key, value)| (key.clone(), value.clone())));
+            }
+            data.insert("scope".into(), Value::Object(scope));
+            entry
+        })
+        .collect()
+}
+
 /// Whether an entry is a PM report that asks the user to decide something.
 /// These are the "decision logs" the transcript stacks.
 pub fn is_decision_report(entry: &ChatEntry) -> bool {

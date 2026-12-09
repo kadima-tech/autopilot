@@ -8,7 +8,7 @@
  * by `fixtures/presentation.json`.
  */
 
-import { changeRequestReadiness, type ChangeRequestStatus } from "./index";
+import { changeRequestReadiness, type ChangeRequestReadiness, type ChangeRequestStatus, type PushRefusalKind } from "./index";
 
 export const WORKSTREAM_STATES = [
   "archived",
@@ -26,13 +26,13 @@ export const WORKSTREAM_STATES = [
   "ready_to_merge",
   "in_review",
   "merged",
+  "reported",
 ] as const;
 export type WorkstreamState = (typeof WORKSTREAM_STATES)[number];
 
 export type PresentationTone = "faint" | "normal" | "accent" | "amber" | "red" | "green";
 
-/** Sidebar groups, top to bottom. Attention items also list in `needs_action`, one row each. */
-export const SIDEBAR_GROUPS = ["ready", "needs_action", "running", "backlog", "queued", "recent", "archived"] as const;
+export const SIDEBAR_GROUPS = ["ready", "needs_action", "running", "backlog", "queued", "archived"] as const;
 export type SidebarGroup = (typeof SIDEBAR_GROUPS)[number];
 
 export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; tone: PresentationTone }> = {
@@ -51,6 +51,7 @@ export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; t
   ready_to_merge: { label: "Ready to merge", tone: "green" },
   in_review: { label: "In review", tone: "accent" },
   merged: { label: "Merged", tone: "green" },
+  reported: { label: "Findings reported", tone: "green" },
 };
 
 /** The workstream statuses that are still in play: not finished, not backlog. `in_progress` is the retired name of `running`. */
@@ -77,6 +78,8 @@ export interface PresentationInput {
   ci?: CiObservation | null;
   attentionCount: number;
   latestRunStatus: string | null;
+  /** An investigation: it has no branch or change request, and finishes by reporting its findings. */
+  investigation?: boolean;
 }
 
 export interface WorkstreamPresentation {
@@ -111,17 +114,60 @@ function sidebarGroup(input: PresentationInput): SidebarGroup {
       return "backlog";
     case "queued":
       return "queued";
-    case "done":
-    case "cancelled":
-    case "failed":
-      return "recent";
     default:
       return "needs_action";
   }
 }
 
+export interface AutoArchiveInput {
+  status: string;
+  archived: boolean;
+  /** Someone archived or restored it since it last finished (a merge or an integration after the decision makes it finished again). */
+  archiveDecided: boolean;
+  liveRun: boolean;
+  unpushed: boolean;
+  openChange: boolean;
+  changeClosed: boolean;
+  /** The forge reports its change request merged: the work is finished even before the local mirror has caught up. */
+  changeMerged: boolean;
+  attentionCount: number;
+}
+
+export function autoArchiveReason(input: AutoArchiveInput): string | null {
+  if (input.archived || input.archiveDecided || input.liveRun || input.unpushed) return null;
+  if (input.status === "done") return "finished: done";
+  if (input.changeMerged) return "finished: merged";
+  if (input.openChange || input.attentionCount > 0) return null;
+  if (input.status === "cancelled") return "finished: cancelled";
+  if (input.changeClosed) return "finished: change closed";
+  if (input.status === "failed") return "finished: failed";
+  return null;
+}
+
+/** Whether a forge reading says the change request was merged. */
+export function changeMerged(change: { state?: string | null; merged?: boolean | null } | null): boolean {
+  if (!change) return false;
+  return change.merged === true || (change.state ?? "").toLowerCase() === "merged";
+}
+
+export function linkedChangeFlags(
+  linked: boolean,
+  change: { state?: string | null; merged?: boolean | null } | null,
+): { openChange: boolean; changeClosed: boolean } {
+  if (!change) return { openChange: linked, changeClosed: false };
+  const state = (change.state ?? "").toLowerCase();
+  if (changeMerged(change)) return { openChange: false, changeClosed: false };
+  if (state === "closed" || state === "locked") return { openChange: false, changeClosed: true };
+  if (linked || state.length > 0) return { openChange: true, changeClosed: false };
+  return { openChange: false, changeClosed: false };
+}
+
 function workstreamState(input: PresentationInput): WorkstreamState {
   if (input.archived) return "archived";
+  if (input.investigation) {
+    if (input.status === "done") return "reported";
+    if (input.status === "queued") return "queued";
+  }
   switch (input.status) {
     case "done":
       return "merged";
@@ -162,4 +208,30 @@ export function workstreamPresentation(input: PresentationInput): WorkstreamPres
     needsAction: workstreamNeedsAction(input),
     stopped: !input.archived && (input.latestRunStatus === "failed" || input.latestRunStatus === "stalled"),
   };
+}
+
+/**
+ * A workstream's state as the platform recorded it, built by the Rust server
+ * from its projection (`apps/server/src/domain/workstream_brief.rs`). It is what a
+ * run is briefed with and what `autopilot status` returns, so an agent reads
+ * the same state the header and the sidebar show.
+ */
+export interface WorkstreamStateBrief {
+  workstreamId: string;
+  title: string;
+  branch: string;
+  baseBranch: string;
+  status: string;
+  /** The last event folded into this state. */
+  version: number;
+  presentation: WorkstreamPresentation;
+  /** The newest commit known to be on the forge. */
+  headSha: string | null;
+  /** Commits only one computer holds, and why the forge refused them when it did. */
+  unpushed: { computer: string; sha: string; refused: PushRefusalKind | null; fix: string | null } | null;
+  changeRequest: { url: string; number: number; state: string; readiness: ChangeRequestReadiness } | null;
+  ci: CiObservation | null;
+  /** How the run before this one ended; null on a first run. */
+  previousRun: { id: string; status: "completed" | "failed" | "cancelled"; error: string | null } | null;
+  attentions: Array<{ kind: string; severity: string; title: string }>;
 }

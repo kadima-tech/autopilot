@@ -32,7 +32,7 @@ env:
 # skips the upload, which is slow and is never read by anything but that
 # branch.
 jobs:
-  # Typecheck plus the small suites; the API suite runs beside it in shards.
+  # Typecheck plus the TypeScript suites.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -117,9 +117,9 @@ jobs:
           retention-days: 30
       - run: cargo xwin clippy --locked -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
-  # The Rust control plane (apps/server). Its parity test starts the server,
-  # which starts the TypeScript API behind it, and holds every route the
-  # server owns to the TypeScript answer, so it needs Node and the install.
+  # The Rust control plane (apps/server). Its parity tests start the server,
+  # whose plugin host runs the built-in plugins on Node, and hold every route
+  # to the answers recorded from the TypeScript API, so it needs the install.
   server-rust:
     runs-on: ubuntu-latest
     steps:
@@ -133,6 +133,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          # Installed plugins are WebAssembly components (crates/plugin-sdk).
+          targets: wasm32-wasip2
       # pglite-rs-sys downloads the PGlite engine into ~/.cache/pglite-rs from
       # its build script, and cargo does not rerun that script once target/ is
       # restored. Keep the engine in the same cache entry, so a runner gets
@@ -142,30 +144,15 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: pglite-engine
           cache-directories: ~/.cache/pglite-rs
-      - run: cargo test -p autopilot-server
-      - run: cargo clippy -p autopilot-server --all-targets -- -D warnings
-
-  # The API suite is most of the test time; Node's own sharding splits its
-  # files across runners. Four shards: each runner's install is about 30 s, the
-  # suite about 550 s of work in total.
-  api-tests:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
-    name: api-tests (${{ matrix.shard }})
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @autopilot/api test
+      # The example plugins and the runner's probe, and the runner the server
+      # starts them in: the tests that install them need both, and fail
+      # rather than skip when either is missing.
+      - run: node scripts/wasm-plugins.mjs
+      - run: cargo build -p autopilot-plugin-runner
+      - run: cargo test -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk
         env:
-          TEST_SHARD: ${{ matrix.shard }}
+          AUTOPILOT_REQUIRE_WASM_PLUGINS: "1"
+      - run: cargo clippy -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk --all-targets -- -D warnings
 
   smoke:
     runs-on: ubuntu-latest
@@ -197,7 +184,7 @@ jobs:
   publish:
     # Forks without the registry variables build and test but publish nothing.
     if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
-    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, api-tests, smoke]
+    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read

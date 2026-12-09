@@ -1,6 +1,6 @@
 //! The routes this server owns answer as recorded.
 //!
-//! Each group's requests run in order against one side, over a fresh
+//! Each group's requests run in order, over a fresh
 //! database, and every answer (status and JSON, with generated ids and
 //! timestamps masked) must equal the one in `tests/fixtures/parity/<group>.json`.
 //! The recordings were written from the TypeScript handlers these routes
@@ -8,14 +8,6 @@
 //! have since been deleted, and a route is changed in Rust alone. A
 //! deliberate change is re-recorded with `PARITY_RECORD=rust` and reviewed as
 //! a fixture diff (see `docs/server.md`).
-//!
-//! Two checks still ask both languages, because both still answer: command
-//! types the server forwards, and an idempotency key replayed across them.
-//! Those send `x-autopilot-legacy: 1`, which the server forwards when
-//! `AUTOPILOT_PARITY=1`.
-//!
-//! Needs the checkout's `node_modules` (`pnpm install`); without them it is
-//! skipped with a notice, so `cargo test` works in a Rust-only checkout.
 
 mod support;
 
@@ -23,7 +15,7 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 use support::parity::{command, id_of, normalize, rows_json, Check};
-use support::{start, Database, Server, Side, TOKEN};
+use support::{start, Database, Server, TOKEN};
 
 #[test]
 fn citation_dates_follow_the_row_without_expiring_the_recording() {
@@ -109,8 +101,8 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(access_grants(&server, &db).await);
     failures.extend(project_mcps(&server, &db).await);
     failures.extend(project_mcp_commands(&server, &db).await);
-    forwarded_commands(&server).await;
-    idempotency_across_languages(&server, &db).await;
+    unknown_commands(&server).await;
+    idempotency_replays(&server, &db).await;
     stream(&server, &db).await;
 
     // Auth: a request without the operator token is refused.
@@ -507,7 +499,7 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         .fetch_one(db)
         .await
         .unwrap();
-    let (status, mut answer) = server.call(check.side(), "POST", &rebuild, None).await;
+    let (status, mut answer) = server.call("POST", &rebuild, None).await;
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let state: String = sqlx::query_scalar("select status from memory_index_state where project_id = 'proj_notes'")
@@ -522,10 +514,8 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     // TypeScript counted the unindexed memories after scheduling the rebuild,
     // so its `pending` depended on whether the rebuild already ran; it is not
-    // recorded. Rust answers before the rebuild starts: the count it started from.
-    if check.side() == Side::Rust {
-        assert_eq!(answer["index"]["pending"], json!(unindexed), "{answer}");
-    }
+    // recorded. This server answers before the rebuild starts: the count it started from.
+    assert_eq!(answer["index"]["pending"], json!(unindexed), "{answer}");
     answer["index"].as_object_mut().map(|index| index.remove("pending"));
     check.observe(&format!("POST {rebuild}"), None, (status, answer));
     check.same("POST", "/api/projects/nope/memories/rebuild-index", None).await;
@@ -580,9 +570,7 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
 
     let revision: i32 = sqlx::query_scalar("select revision from memories where id = 'mem_fix'").fetch_one(db).await.unwrap();
     let corrected = server
-        .call(
-            Side::Rust,
-            "PATCH",
+        .call("PATCH",
             "/api/projects/proj_notes/memories/mem_fix",
             Some(&json!({ "expectedRevision": revision, "retire": false, "reason": "Stream check" })),
         )
@@ -599,36 +587,34 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     })
     .await;
 
-    let workflow = server.call(Side::Rust, "GET", "/api/projects/proj_notes/workflow", None).await;
+    let workflow = server.call("GET", "/api/projects/proj_notes/workflow", None).await;
     assert_eq!(workflow.0, 200, "{}", workflow.1);
     let saved = server
-        .call(Side::Rust, "PUT", "/api/projects/proj_notes/workflow", Some(&json!({ "workflow": workflow.1["workflow"] })))
+        .call("PUT", "/api/projects/proj_notes/workflow", Some(&json!({ "workflow": workflow.1["workflow"] })))
         .await;
     assert_eq!(saved.0, 200, "{}", saved.1);
     wait_for("the projects hint", &|message| message == &json!({ "kind": "projects" })).await;
 
     let reset = server
-        .call(Side::Rust, "POST", "/api/commands", Some(&json!({ "type": "layout.reset", "payload": {} })))
+        .call("POST", "/api/commands", Some(&json!({ "type": "layout.reset", "payload": {} })))
         .await;
     assert_eq!(reset.0, 200, "{}", reset.1);
     wait_for("the workspace hint", &|message| message == &json!({ "kind": "workspace" })).await;
 
     for payload in [json!({ "projectId": "proj_notes" }), json!({ "projectId": "proj_notes", "name": "Stream check" })] {
         let kind = if payload.get("name").is_some() { "project.application.save" } else { "project.routing.save" };
-        let saved = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+        let saved = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
         assert_eq!(saved.0, 200, "{}", saved.1);
         wait_for("the projects hint", &|message| message == &json!({ "kind": "projects" })).await;
     }
 
     let created = server
-        .call(Side::Rust, "POST", "/api/commands", Some(&command("projectNote.create", json!({ "projectId": "proj_notes", "title": "Stream check" }))))
+        .call("POST", "/api/commands", Some(&command("projectNote.create", json!({ "projectId": "proj_notes", "title": "Stream check" }))))
         .await;
     assert_eq!(created.0, 200, "{}", created.1);
     wait_for("the notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
     let moved = server
-        .call(
-            Side::Rust,
-            "POST",
+        .call("POST",
             "/api/commands",
             Some(&command("projectNote.transfer", json!({ "projectId": "proj_notes", "noteId": created.1["result"]["noteId"], "targetProjectId": "proj_other" }))),
         )
@@ -645,21 +631,21 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
         sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
     let skipped = server
-        .call(Side::Rust, "POST", "/api/commands", Some(&command("projectTask.skipDesign", json!({ "taskId": "ptask_stream", "reason": "Stream check" }))))
+        .call("POST", "/api/commands", Some(&command("projectTask.skipDesign", json!({ "taskId": "ptask_stream", "reason": "Stream check" }))))
         .await;
     assert_eq!(skipped.0, 200, "{}", skipped.1);
     wait_for("the board hint", &|message| message == &json!({ "kind": "board" })).await;
     wait_for("the projects hint after a skip", &|message| message == &json!({ "kind": "projects" })).await;
     let mcp = command("project.mcp.save", json!({ "projectId": "proj_notes", "name": "Stream", "transport": "stdio", "command": "npx", "credentials": [{ "envVar": "KEY", "label": "Key" }] }));
-    let saved = server.call(Side::Rust, "POST", "/api/commands", Some(&mcp)).await;
+    let saved = server.call("POST", "/api/commands", Some(&mcp)).await;
     assert_eq!(saved.0, 200, "{}", saved.1);
     wait_for("the MCP save's projects hint", &|message| message == &json!({ "kind": "projects" })).await;
     let ask = command("project.mcp.credential", json!({ "projectId": "proj_notes", "mcpId": saved.1["result"]["mcp"]["id"], "envVar": "KEY" }));
-    let asked = server.call(Side::Rust, "POST", "/api/commands", Some(&ask)).await;
+    let asked = server.call("POST", "/api/commands", Some(&ask)).await;
     assert_eq!(asked.0, 200, "{}", asked.1);
     let request = asked.1["result"]["request"].clone();
     let stored = server
-        .call(Side::Rust, "POST", "/api/commands", Some(&command("config.value.save", json!({ "requestId": request["id"], "value": "k", "scope": "project" }))))
+        .call("POST", "/api/commands", Some(&command("config.value.save", json!({ "requestId": request["id"], "value": "k", "scope": "project" }))))
         .await;
     assert_eq!(stored.0, 200, "{}", stored.1);
     let chat = wait_for("the value's config.updated row", &|message| message["kind"] == "chat" && message["event"]["type"] == "config.updated").await;
@@ -692,8 +678,8 @@ async fn commands(server: &Server) -> Vec<String> {
     check.same("POST", "/api/commands", Some(json!({ "type": "app.settings.update" }))).await;
     check.same("GET", "/api/settings", None).await;
 
-    // Layouts, starting from the stored one (`GET /api/workspace` is still TypeScript's).
-    let workspace = server.call(Side::Rust, "GET", "/api/workspace", None).await;
+    // Layouts, starting from the stored one.
+    let workspace = server.call("GET", "/api/workspace", None).await;
     assert_eq!(workspace.0, 200, "{}", workspace.1);
     let layout = workspace.1["layout"].clone();
     let mut renamed = layout.clone();
@@ -713,37 +699,31 @@ async fn commands(server: &Server) -> Vec<String> {
     check.finish()
 }
 
-/// Types this server does not run are forwarded unchanged: through the
-/// server or straight to the TypeScript API, the answer is the same.
-async fn forwarded_commands(server: &Server) {
-    for body in [
-        json!({ "type": "no.such.command", "payload": {} }),
-        command("task.retry", json!({})),
-        command("plugin.enable", json!({ "pluginId": "nope" })),
-        json!({ "payload": {} }),
-        json!("not a command"),
+/// A command type no handler knows, or a body without one, is refused as
+/// `parseCommand` refused it.
+async fn unknown_commands(server: &Server) {
+    for (body, kind) in [
+        (json!({ "type": "no.such.command", "payload": {} }), "no.such.command"),
+        (json!({ "payload": {} }), "undefined"),
+        (json!("not a command"), "undefined"),
     ] {
-        let through = server.call(Side::Rust, "POST", "/api/commands", Some(&body)).await;
-        let direct = server.call(Side::TypeScript, "POST", "/api/commands", Some(&body)).await;
-        assert_eq!(through, direct, "POST /api/commands {body}");
+        let answer = server.call("POST", "/api/commands", Some(&body)).await;
+        assert_eq!(answer, (400, json!({ "ok": false, "error": format!("Unknown command: {kind}") })), "POST /api/commands {body}");
     }
 }
 
-/// An idempotency key recorded by one language replays on the other (both
-/// read and write the same `command_log`), and the replay does not run the
-/// command again.
-async fn idempotency_across_languages(server: &Server, db: &sqlx::PgPool) {
+/// An idempotency key replays the answer it was recorded with, and the
+/// replay does not run the command again.
+async fn idempotency_replays(server: &Server, db: &sqlx::PgPool) {
     let first = command("app.settings.update", json!({ "autoUpdate": true }));
     let second = command("app.settings.update", json!({ "autoUpdate": false }));
-    for (writer, reader, key) in [(Side::TypeScript, Side::Rust, "parity-key-1"), (Side::Rust, Side::TypeScript, "parity-key-2")] {
-        let headers = [("x-idempotency-key", key)];
-        let written = server.call_with(writer, "POST", "/api/commands", Some(&first), &headers).await;
-        let replayed = server.call_with(reader, "POST", "/api/commands", Some(&second), &headers).await;
-        assert_eq!(normalize(&replayed.1, false), normalize(&written.1, false), "replay of {key}");
-        assert_eq!(replayed.0, written.0, "replay of {key}");
-        let stored: Value = sqlx::query_scalar("select value from app_settings where key = 'autoUpdate'").fetch_one(db).await.unwrap();
-        assert_eq!(stored, json!(true), "a replayed command does not run again ({key})");
-    }
+    let headers = [("x-idempotency-key", "parity-key-1")];
+    let written = server.call_with("POST", "/api/commands", Some(&first), &headers).await;
+    let replayed = server.call_with("POST", "/api/commands", Some(&second), &headers).await;
+    assert_eq!(normalize(&replayed.1, false), normalize(&written.1, false), "the replay");
+    assert_eq!(replayed.0, written.0, "the replay");
+    let stored: Value = sqlx::query_scalar("select value from app_settings where key = 'autoUpdate'").fetch_one(db).await.unwrap();
+    assert_eq!(stored, json!(true), "a replayed command does not run again");
 }
 
 /// A project's notes: the collection with each filter, and single notes with

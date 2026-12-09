@@ -8,7 +8,7 @@ use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
-use autopilot_shared::branch::{branch_state, BranchMarks, BranchState, ButtonTone};
+use autopilot_shared::branch::{branch_state, kind_badge, BranchMarks, BranchState, ButtonTone};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
@@ -417,10 +417,17 @@ impl EngineeringScreen {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(ws.title.clone()),
                             )
+                            .children(kind_badge(ws).map(|badge| Pill::new("kind", badge)))
                             .when(ws.archived, |el| el.child(Pill::new("archived", "Archived"))),
                     )
                     .child(self.render_head_actions(ws, cx)),
             )
+            .children(crate::marks::chain_line(ws, |id| self.listed(id), {
+                let this = cx.entity().downgrade();
+                move |id, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.open_listed(id, cx));
+                }
+            }))
             .child(render_usage_line(self.detail.as_ref()))
             .children(self.render_action_status())
             .children(self.render_stopped_banner(ws, cx))

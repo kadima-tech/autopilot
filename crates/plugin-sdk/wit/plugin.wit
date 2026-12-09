@@ -1,0 +1,47 @@
+/// What an installed Autopilot plugin is, as WebAssembly.
+///
+/// A plugin is a component that exports `guest` and may import `host`. Every
+/// value that crosses is JSON text, so a field added later is one a plugin
+/// built before it simply does not read: the interface only grows, as the
+/// plugin API promised before it. A change that cannot be made that way is a
+/// new package version, and a manifest states the one it was built for
+/// (`server.api`).
+///
+/// The sandbox: no files, no environment, no clocks beyond wall time, no
+/// sockets. Outbound HTTP (`wasi:http/outgoing-handler`) reaches only the
+/// hosts the manifest lists in `server.network`.
+package autopilot:plugin@2.0.0;
+
+/// What the control plane offers the plugin while it runs a call.
+interface host {
+    /// One line in the plugin's log.
+    log: func(message: string);
+
+    /// The plugin's own data: JSON values in named collections.
+    storage-get: func(collection: string, key: string) -> result<option<string>, string>;
+    storage-put: func(collection: string, key: string, value: string) -> result<_, string>;
+    storage-delete: func(collection: string, key: string) -> result<_, string>;
+    /// `[{ "key": ..., "value": ... }]`.
+    storage-list: func(collection: string) -> result<string, string>;
+
+    /// Queue an agent turn for one of the plugin's own node containers
+    /// (`NodeTurnRequest`); answers `{ "id": ... }`.
+    enqueue-turn: func(request: string) -> result<string, string>;
+}
+
+/// What the plugin answers.
+interface guest {
+    /// What the plugin registers (`{ tools, trackers, harnesses, agents,
+    /// workflow, turns }`), given `{ "id": ..., "version": ... }`. It only
+    /// registers: it runs again whenever the plugins in effect change.
+    setup: func(plugin: string) -> result<string, string>;
+
+    /// One call: `tool`, `tracker.list`, `workflow.event` or `turns.result`,
+    /// with the same parameters the plugin protocol has always sent.
+    call: func(plugin: string, method: string, params: string) -> result<string, string>;
+}
+
+world plugin {
+    import host;
+    export guest;
+}

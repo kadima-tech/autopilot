@@ -93,14 +93,14 @@ mod tests {
             ws("done", "done", 0),
         ];
         let groups = sidebar_groups(&workstreams, &[], None);
-        let open = |key: GroupKey| key != GroupKey::Recent;
+        let open = |key: GroupKey| key != GroupKey::Archived;
         let rows = navigable(&groups, open);
         let ids: Vec<_> = rows.iter().map(|r| r.workstream_id.as_str()).collect();
-        assert_eq!(ids, ["need", "need", "run"]);
-        assert_eq!(current_row(&rows, None, Some("run")), Some(2));
+        assert_eq!(ids, ["need", "need", "done", "run"]);
+        assert_eq!(current_row(&rows, None, Some("run")), Some(3));
         assert_eq!(current_row(&rows, Some(1), Some("need")), Some(1));
         assert_eq!(current_row(&rows, Some(2), Some("need")), Some(0));
-        assert_eq!(current_row(&rows, None, Some("done")), None);
+        assert_eq!(current_row(&rows, None, Some("done")), Some(2));
         assert_eq!(current_row(&rows, Some(0), None), None);
     }
 }

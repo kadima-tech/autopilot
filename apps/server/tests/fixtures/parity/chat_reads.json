@@ -1,0 +1,1410 @@
+[
+  {
+    "step": "GET /api/chat/workstream/ws_chat",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "eventType": "task.created",
+          "key": "event-1",
+          "kind": "text",
+          "role": "user",
+          "seq": 1.0,
+          "text": "Fix the login loop",
+          "turnId": null
+        },
+        {
+          "activity": {
+            "duration": "3m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.thinking",
+                "key": "event-2",
+                "kind": "thinking",
+                "role": "agent",
+                "seq": 2.0,
+                "text": "Reading the session code",
+                "turnId": "run_chat"
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-3",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 3.0,
+                "turnId": "run_chat",
+                "widget": {
+                  "data": {
+                    "args": {
+                      "command": "cargo test"
+                    },
+                    "command": "cargo test",
+                    "content": "missing",
+                    "intent": "cargo test",
+                    "name": "bash",
+                    "ok": true,
+                    "output": "",
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "run.progress",
+                "key": "event-4",
+                "kind": "widget",
+                "role": "system",
+                "seq": 4.0,
+                "turnId": "run_chat",
+                "widget": {
+                  "data": {
+                    "message": "Running tests"
+                  },
+                  "type": "run.progress"
+                }
+              }
+            ],
+            "events": 3.0,
+            "label": "3 actions",
+            "latest": "Running tests",
+            "live": false,
+            "summary": "3 actions"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:run_chat:2",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 2.0,
+          "turnId": "run_chat"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.message",
+          "key": "event-5",
+          "kind": "text",
+          "role": "agent",
+          "seq": 5.0,
+          "text": "The redirect loops on expiry.",
+          "turnId": "run_chat"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-6",
+          "kind": "text",
+          "role": "user",
+          "seq": 6.0,
+          "text": "What did you change?",
+          "turnId": "run_chat"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.thread",
+          "key": "event-7",
+          "kind": "widget",
+          "role": "system",
+          "seq": 7.0,
+          "turnId": "run_chat",
+          "widget": {
+            "data": {
+              "answerer": {
+                "kind": "workstream",
+                "name": "Worker: Login loop"
+              },
+              "asker": {
+                "kind": "pm",
+                "name": "Chats PM"
+              },
+              "exchangeId": "aex_chat",
+              "messages": [
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "What is the status?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": "Tests pass."
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "And the deploy?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": true,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": ""
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_wait",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "Anything else?"
+                }
+              ],
+              "status": "answered",
+              "threadId": "athr_chat"
+            },
+            "type": "agent.thread"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-11",
+          "kind": "text",
+          "role": "user",
+          "seq": 11.0,
+          "text": "Kept though it is the answer's turn",
+          "turnId": "run_answer"
+        },
+        {
+          "activity": {
+            "duration": "2m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.thinking",
+                "key": "event-12",
+                "kind": "thinking",
+                "role": "agent",
+                "seq": 12.0,
+                "text": "Looking at logout",
+                "turnId": "run_chat2"
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-13",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 13.0,
+                "turnId": "run_chat2",
+                "widget": {
+                  "data": {
+                    "args": {
+                      "path": "src/session.rs"
+                    },
+                    "content": "missing",
+                    "intent": "session.rs",
+                    "name": "read",
+                    "ok": true,
+                    "output": "",
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "file.changed",
+                "key": "event-14",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 14.0,
+                "turnId": "run_chat2",
+                "widget": {
+                  "data": {
+                    "change": "modified",
+                    "path": "src/session.rs"
+                  },
+                  "type": "file.changed"
+                }
+              }
+            ],
+            "events": 3.0,
+            "label": "src/session.rs +0 −0",
+            "latest": "src/session.rs +0 −0",
+            "live": true,
+            "summary": "3 actions · 1 file"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:run_chat2:12",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 12.0,
+          "turnId": "run_chat2"
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [
+        {
+          "attachments": [
+            {
+              "id": "att_x",
+              "name": "a.png"
+            }
+          ],
+          "error": "Could not start",
+          "id": "pmsg_failed",
+          "mode": "steer",
+          "sentAt": "<generated>",
+          "status": "failed",
+          "text": "Retry this",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_queue",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Also check logout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_text",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Third",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "ref": {
+        "id": "ws_chat",
+        "surface": "workstream"
+      },
+      "spec": {
+        "activity": "full",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": false,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the agent",
+            "locked": "This workstream is archived",
+            "running": "Queued for when this turn ends — Cmd/Ctrl+Enter sends now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": true,
+          "allowPerTurnOverride": false,
+          "inheritFromPreviousTurn": true
+        },
+        "prompt": [
+          "rules.worktree",
+          "design.handoff",
+          "tool.pr",
+          "tool.image",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "workstream",
+        "tools": [
+          "pr.open",
+          "image.add",
+          "memory.propose"
+        ],
+        "widgets": [
+          "approval",
+          "run.status",
+          "run.progress",
+          "tool.call",
+          "diff",
+          "file.changed",
+          "git.commit",
+          "test.result",
+          "image",
+          "change",
+          "agent.thread",
+          "error"
+        ],
+        "workspace": "git-worktree"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "run_chat2",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "running"
+      },
+      "version": 7.0
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?limit=2",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "activity": {
+            "duration": "2m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.thinking",
+                "key": "event-12",
+                "kind": "thinking",
+                "role": "agent",
+                "seq": 12.0,
+                "text": "Looking at logout",
+                "turnId": "run_chat2"
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-13",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 13.0,
+                "turnId": "run_chat2",
+                "widget": {
+                  "data": {
+                    "args": {
+                      "path": "src/session.rs"
+                    },
+                    "content": "missing",
+                    "intent": "session.rs",
+                    "name": "read",
+                    "ok": true,
+                    "output": "",
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "file.changed",
+                "key": "event-14",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 14.0,
+                "turnId": "run_chat2",
+                "widget": {
+                  "data": {
+                    "change": "modified",
+                    "path": "src/session.rs"
+                  },
+                  "type": "file.changed"
+                }
+              }
+            ],
+            "events": 3.0,
+            "label": "src/session.rs +0 −0",
+            "latest": "src/session.rs +0 −0",
+            "live": true,
+            "summary": "3 actions · 1 file"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:run_chat2:12",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 12.0,
+          "turnId": "run_chat2"
+        }
+      ],
+      "harness": null,
+      "hasOlder": true,
+      "pending": [
+        {
+          "attachments": [
+            {
+              "id": "att_x",
+              "name": "a.png"
+            }
+          ],
+          "error": "Could not start",
+          "id": "pmsg_failed",
+          "mode": "steer",
+          "sentAt": "<generated>",
+          "status": "failed",
+          "text": "Retry this",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_queue",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Also check logout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_text",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Third",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "ref": {
+        "id": "ws_chat",
+        "surface": "workstream"
+      },
+      "spec": {
+        "activity": "full",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": false,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the agent",
+            "locked": "This workstream is archived",
+            "running": "Queued for when this turn ends — Cmd/Ctrl+Enter sends now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": true,
+          "allowPerTurnOverride": false,
+          "inheritFromPreviousTurn": true
+        },
+        "prompt": [
+          "rules.worktree",
+          "design.handoff",
+          "tool.pr",
+          "tool.image",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "workstream",
+        "tools": [
+          "pr.open",
+          "image.add",
+          "memory.propose"
+        ],
+        "widgets": [
+          "approval",
+          "run.status",
+          "run.progress",
+          "tool.call",
+          "diff",
+          "file.changed",
+          "git.commit",
+          "test.result",
+          "image",
+          "change",
+          "agent.thread",
+          "error"
+        ],
+        "workspace": "git-worktree"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "run_chat2",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "running"
+      },
+      "version": 7.0
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?limit=2&before=12",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-11",
+          "kind": "text",
+          "role": "user",
+          "seq": 11.0,
+          "text": "Kept though it is the answer's turn",
+          "turnId": "run_answer"
+        }
+      ],
+      "harness": null,
+      "hasOlder": true,
+      "pending": [
+        {
+          "attachments": [
+            {
+              "id": "att_x",
+              "name": "a.png"
+            }
+          ],
+          "error": "Could not start",
+          "id": "pmsg_failed",
+          "mode": "steer",
+          "sentAt": "<generated>",
+          "status": "failed",
+          "text": "Retry this",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_queue",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Also check logout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_text",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Third",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "ref": {
+        "id": "ws_chat",
+        "surface": "workstream"
+      },
+      "spec": {
+        "activity": "full",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": false,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the agent",
+            "locked": "This workstream is archived",
+            "running": "Queued for when this turn ends — Cmd/Ctrl+Enter sends now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": true,
+          "allowPerTurnOverride": false,
+          "inheritFromPreviousTurn": true
+        },
+        "prompt": [
+          "rules.worktree",
+          "design.handoff",
+          "tool.pr",
+          "tool.image",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "workstream",
+        "tools": [
+          "pr.open",
+          "image.add",
+          "memory.propose"
+        ],
+        "widgets": [
+          "approval",
+          "run.status",
+          "run.progress",
+          "tool.call",
+          "diff",
+          "file.changed",
+          "git.commit",
+          "test.result",
+          "image",
+          "change",
+          "agent.thread",
+          "error"
+        ],
+        "workspace": "git-worktree"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "run_chat2",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "running"
+      },
+      "version": 7.0
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?before=7",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "eventType": "task.created",
+          "key": "event-1",
+          "kind": "text",
+          "role": "user",
+          "seq": 1.0,
+          "text": "Fix the login loop",
+          "turnId": null
+        },
+        {
+          "activity": {
+            "duration": "3m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.thinking",
+                "key": "event-2",
+                "kind": "thinking",
+                "role": "agent",
+                "seq": 2.0,
+                "text": "Reading the session code",
+                "turnId": "run_chat"
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-3",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 3.0,
+                "turnId": "run_chat",
+                "widget": {
+                  "data": {
+                    "args": {
+                      "command": "cargo test"
+                    },
+                    "command": "cargo test",
+                    "content": "missing",
+                    "intent": "cargo test",
+                    "name": "bash",
+                    "ok": true,
+                    "output": "",
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "run.progress",
+                "key": "event-4",
+                "kind": "widget",
+                "role": "system",
+                "seq": 4.0,
+                "turnId": "run_chat",
+                "widget": {
+                  "data": {
+                    "message": "Running tests"
+                  },
+                  "type": "run.progress"
+                }
+              }
+            ],
+            "events": 3.0,
+            "label": "3 actions",
+            "latest": "Running tests",
+            "live": false,
+            "summary": "3 actions"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:run_chat:2",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 2.0,
+          "turnId": "run_chat"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.message",
+          "key": "event-5",
+          "kind": "text",
+          "role": "agent",
+          "seq": 5.0,
+          "text": "The redirect loops on expiry.",
+          "turnId": "run_chat"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-6",
+          "kind": "text",
+          "role": "user",
+          "seq": 6.0,
+          "text": "What did you change?",
+          "turnId": "run_chat"
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [
+        {
+          "attachments": [
+            {
+              "id": "att_x",
+              "name": "a.png"
+            }
+          ],
+          "error": "Could not start",
+          "id": "pmsg_failed",
+          "mode": "steer",
+          "sentAt": "<generated>",
+          "status": "failed",
+          "text": "Retry this",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_queue",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Also check logout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_text",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Third",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "ref": {
+        "id": "ws_chat",
+        "surface": "workstream"
+      },
+      "spec": {
+        "activity": "full",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": false,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the agent",
+            "locked": "This workstream is archived",
+            "running": "Queued for when this turn ends — Cmd/Ctrl+Enter sends now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": true,
+          "allowPerTurnOverride": false,
+          "inheritFromPreviousTurn": true
+        },
+        "prompt": [
+          "rules.worktree",
+          "design.handoff",
+          "tool.pr",
+          "tool.image",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "workstream",
+        "tools": [
+          "pr.open",
+          "image.add",
+          "memory.propose"
+        ],
+        "widgets": [
+          "approval",
+          "run.status",
+          "run.progress",
+          "tool.call",
+          "diff",
+          "file.changed",
+          "git.commit",
+          "test.result",
+          "image",
+          "change",
+          "agent.thread",
+          "error"
+        ],
+        "workspace": "git-worktree"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "run_chat2",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "running"
+      },
+      "version": 7.0
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_wait",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "ws_wait",
+        "surface": "workstream"
+      },
+      "spec": {
+        "activity": "full",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": false,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the agent",
+            "locked": "This workstream is archived",
+            "running": "Queued for when this turn ends — Cmd/Ctrl+Enter sends now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": true,
+          "allowPerTurnOverride": false,
+          "inheritFromPreviousTurn": true
+        },
+        "prompt": [
+          "rules.worktree",
+          "design.handoff",
+          "tool.pr",
+          "tool.image",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "workstream",
+        "tools": [
+          "pr.open",
+          "image.add",
+          "memory.propose"
+        ],
+        "widgets": [
+          "approval",
+          "run.status",
+          "run.progress",
+          "tool.call",
+          "diff",
+          "file.changed",
+          "git.commit",
+          "test.result",
+          "image",
+          "change",
+          "agent.thread",
+          "error"
+        ],
+        "workspace": "git-worktree"
+      },
+      "turn": {
+        "adapter": "claude",
+        "error": "earlier failure",
+        "id": "run_wait",
+        "model": "",
+        "profileId": null,
+        "status": "queued",
+        "waiting": "No computer offers claude."
+      },
+      "version": 2.0
+    }
+  },
+  {
+    "step": "GET /api/chat/design/dreview_chat",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "brief",
+          "kind": "widget",
+          "role": "user",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "body": "Make the login calmer.",
+              "stage": null,
+              "versionId": null
+            },
+            "type": "design.brief"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "error-dturn_chat",
+          "kind": "widget",
+          "role": "system",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "body": "The Brief run failed. Harness crashed",
+              "stage": "brief",
+              "versionId": null
+            },
+            "type": "error"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-15",
+          "kind": "text",
+          "role": "user",
+          "seq": 15.0,
+          "text": "Make it blue",
+          "turnId": "dturn_chat"
+        },
+        {
+          "activity": {
+            "duration": "4m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.thinking",
+                "key": "event-16",
+                "kind": "thinking",
+                "role": "agent",
+                "seq": 16.0,
+                "text": "Choosing a palette",
+                "turnId": "dturn_chat"
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-17",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 17.0,
+                "turnId": "dturn_chat",
+                "widget": {
+                  "data": {
+                    "args": {
+                      "path": "brief.md"
+                    },
+                    "content": "missing",
+                    "intent": "brief.md",
+                    "name": "write",
+                    "ok": true,
+                    "output": "",
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              }
+            ],
+            "events": 2.0,
+            "label": "2 actions",
+            "latest": "write",
+            "live": false,
+            "summary": "2 actions"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:dturn_chat:16",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 16.0,
+          "turnId": "dturn_chat"
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "stage-dver_chat_brief",
+          "kind": "widget",
+          "role": "agent",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+              "stage": "brief",
+              "versionId": "dver_chat_brief"
+            },
+            "type": "design.stage"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.message",
+          "key": "event-18",
+          "kind": "text",
+          "role": "agent",
+          "seq": 18.0,
+          "text": "Here is a blue brief.",
+          "turnId": "dturn_chat"
+        }
+      ],
+      "harness": {
+        "adapter": "claude",
+        "model": "opus",
+        "profileId": null
+      },
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "dreview_chat",
+        "surface": "design"
+      },
+      "spec": {
+        "activity": "progress-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": false,
+          "placeholder": {
+            "idle": "Reply to the design agent",
+            "locked": "This design is handed off",
+            "running": "The design agent is working…"
+          },
+          "queueWhileRunning": false,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false,
+          "qualify": "design-mode"
+        },
+        "output": {
+          "file": "design-artifact.json",
+          "kind": "json-file",
+          "maxBytes": 3145728.0
+        },
+        "prompt": [
+          "role.design"
+        ],
+        "session": "none",
+        "surface": "design",
+        "tools": [],
+        "widgets": [
+          "design.brief",
+          "design.stage",
+          "design.question",
+          "design.gate",
+          "design.options",
+          "approval",
+          "run.progress",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": {
+        "adapter": "claude",
+        "error": "Harness crashed",
+        "id": "dturn_chat",
+        "model": "opus",
+        "profileId": null,
+        "status": "failed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/chat/design/dreview_chat?before=18&limit=1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "activity": {
+            "duration": "1m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.thinking",
+                "key": "event-16",
+                "kind": "thinking",
+                "role": "agent",
+                "seq": 16.0,
+                "text": "Choosing a palette",
+                "turnId": "dturn_chat"
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-17",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 17.0,
+                "turnId": "dturn_chat",
+                "widget": {
+                  "data": {
+                    "args": {
+                      "path": "brief.md"
+                    },
+                    "content": "missing",
+                    "intent": "brief.md",
+                    "name": "write",
+                    "ok": true,
+                    "output": "",
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              }
+            ],
+            "events": 2.0,
+            "label": "2 actions",
+            "latest": "write",
+            "live": false,
+            "summary": "2 actions"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:dturn_chat:16",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 16.0,
+          "turnId": "dturn_chat"
+        }
+      ],
+      "harness": {
+        "adapter": "claude",
+        "model": "opus",
+        "profileId": null
+      },
+      "hasOlder": true,
+      "pending": [],
+      "ref": {
+        "id": "dreview_chat",
+        "surface": "design"
+      },
+      "spec": {
+        "activity": "progress-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": false,
+          "placeholder": {
+            "idle": "Reply to the design agent",
+            "locked": "This design is handed off",
+            "running": "The design agent is working…"
+          },
+          "queueWhileRunning": false,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false,
+          "qualify": "design-mode"
+        },
+        "output": {
+          "file": "design-artifact.json",
+          "kind": "json-file",
+          "maxBytes": 3145728.0
+        },
+        "prompt": [
+          "role.design"
+        ],
+        "session": "none",
+        "surface": "design",
+        "tools": [],
+        "widgets": [
+          "design.brief",
+          "design.stage",
+          "design.question",
+          "design.gate",
+          "design.options",
+          "approval",
+          "run.progress",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": {
+        "adapter": "claude",
+        "error": "Harness crashed",
+        "id": "dturn_chat",
+        "model": "opus",
+        "profileId": null,
+        "status": "failed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown workstream"
+    }
+  },
+  {
+    "step": "GET /api/chat/design/dreview_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown design review"
+    }
+  },
+  {
+    "step": "GET /api/chat/nope/ws_chat",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown chat surface"
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?limit=0",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Too small: expected number to be >=1"
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?limit=1001",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Too big: expected number to be <=1000"
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?before=abc",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected number, received NaN"
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?before=1.5",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected int, received number"
+    }
+  },
+  {
+    "step": "GET /api/chat/workstream/ws_chat?before=0",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Too small: expected number to be >0"
+    }
+  },
+  {
+    "step": "GET /api/chat/planning/pconv_chat",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [
+        {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_plan",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "For the PM",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "ref": {
+        "id": "pconv_chat",
+        "surface": "planning"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the project manager",
+            "locked": "This conversation records external proposals",
+            "running": "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.pm",
+          "tool.planning.pm",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "planning",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.plan",
+          "planning.refine",
+          "planning.note",
+          "planning.config",
+          "planning.memory",
+          "planning.initiative",
+          "planning.ask"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.refinement",
+          "planning.breakout",
+          "planning.focus",
+          "config.request",
+          "pm.report",
+          "agent.thread",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/breakout/pconv_chat",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Conversation not found"
+    }
+  }
+]

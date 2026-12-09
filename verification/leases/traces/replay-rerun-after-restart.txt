@@ -1,0 +1,6 @@
+completion taken: true
+recover marked 1; run status recovering; finished_at None; events ["run.interrupted"]
+thread 'a_restart_after_the_completion_is_taken_requeues_the_finished_run' (34771775) panicked at apps/server/tests/scratch_lease_replay.rs:36:5:
+assertion `left != right` failed: a run whose completion was taken is queued to run again
+  left: "recovering"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s

@@ -1,0 +1,810 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_ghost",
+        "repoId": "repo_mv"
+      },
+      "type": "project.assignRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_ghost"
+      },
+      "type": "project.assignRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown repository",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_dup_dest"
+      },
+      "type": "project.assignRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "That repository is already part of this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_dup_src"
+      },
+      "type": "project.assignRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository git@github.com:Acme/Web.git is already part of this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_mv"
+      },
+      "type": "project.assignRepository"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "clearedPlanningLinks": 1.0,
+        "movedWorkstreams": 3.0,
+        "project": {
+          "active": true,
+          "activeWorkstreams": 3.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_repo_dest",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Dest",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "web",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_dup_dest",
+              "localSources": [],
+              "name": "web",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/web",
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_idle",
+              "localSources": [],
+              "name": "idle",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 4.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 3.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mv",
+              "localSources": [],
+              "name": "mv",
+              "organization": "acme-co",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme-co/mv.git",
+              "sortOrder": 5.0,
+              "workstreamCount": 3.0
+            }
+          ],
+          "repositoryCount": 3.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "repo-dest",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 1.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_mv",
+        "sourceProjectId": "proj_repo_import",
+        "sourceProjectRemoved": true
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_empty",
+        "repoId": "repo_busy"
+      },
+      "type": "project.assignRepository"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "clearedPlanningLinks": 0.0,
+        "movedWorkstreams": 1.0,
+        "project": {
+          "active": true,
+          "activeWorkstreams": 1.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_repo_empty",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Empty",
+          "openWorkspaces": 0.0,
+          "organization": "x y",
+          "provider": "gitlab",
+          "repoName": "busy",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_busy",
+              "localSources": [],
+              "name": "busy",
+              "organization": "x y",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.com/x%20y/busy",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 1.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "repo-empty",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_repo_empty",
+        "repoId": "repo_busy",
+        "sourceProjectId": "proj_repo_keep",
+        "sourceProjectRemoved": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_ghost",
+        "repoId": "repo_idle"
+      },
+      "type": "project.removeRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_keep",
+        "repoId": "repo_idle"
+      },
+      "type": "project.removeRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository does not belong to this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_empty",
+        "repoId": "repo_busy"
+      },
+      "type": "project.removeRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "This repository is used by 1 workstream; archive or move that work before removing it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_idle"
+      },
+      "type": "project.removeRepository"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 3.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_repo_dest",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Dest",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "web",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_dup_dest",
+              "localSources": [],
+              "name": "web",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/web",
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 3.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mv",
+              "localSources": [],
+              "name": "mv",
+              "organization": "acme-co",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme-co/mv.git",
+              "sortOrder": 5.0,
+              "workstreamCount": 3.0
+            }
+          ],
+          "repositoryCount": 2.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "repo-dest",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 1.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_idle"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "localCheckout": {
+          "machineId": " mach_repo ",
+          "path": "/src/mv"
+        },
+        "projectId": "proj_repo_keep",
+        "repoId": "repo_mv"
+      },
+      "type": "project.repository.linkCheckout"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository does not belong to this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "localCheckout": {
+          "machineId": " mach_repo ",
+          "path": "  /src/mv  "
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_mv"
+      },
+      "type": "project.repository.linkCheckout"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 3.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_repo_dest",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Dest",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "web",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_dup_dest",
+              "localSources": [],
+              "name": "web",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/web",
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 3.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mv",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_repo",
+                  "path": "/src/mv",
+                  "repoId": "repo_mv"
+                }
+              ],
+              "name": "mv",
+              "organization": "acme-co",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme-co/mv.git",
+              "sortOrder": 5.0,
+              "workstreamCount": 3.0
+            }
+          ],
+          "repositoryCount": 2.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "repo-dest",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 1.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_mv"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "localCheckout": {
+          "machineId": " mach_repo ",
+          "path": "/elsewhere/mv"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_mv"
+      },
+      "type": "project.repository.linkCheckout"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 3.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_repo_dest",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Dest",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "web",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_dup_dest",
+              "localSources": [],
+              "name": "web",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/web",
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 3.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mv",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_repo",
+                  "path": "/elsewhere/mv",
+                  "repoId": "repo_mv"
+                }
+              ],
+              "name": "mv",
+              "organization": "acme-co",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme-co/mv.git",
+              "sortOrder": 5.0,
+              "workstreamCount": 3.0
+            }
+          ],
+          "repositoryCount": 2.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "repo-dest",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 1.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_mv"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "localCheckout": {
+          "machineId": " mach_repo ",
+          "path": "/src/web"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_dup_dest"
+      },
+      "type": "project.repository.linkCheckout"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 3.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_repo_dest",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Dest",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "web",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_dup_dest",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_repo",
+                  "path": "/src/web",
+                  "repoId": "repo_dup_dest"
+                }
+              ],
+              "name": "web",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/web",
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 3.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mv",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_repo",
+                  "path": "/elsewhere/mv",
+                  "repoId": "repo_mv"
+                }
+              ],
+              "name": "mv",
+              "organization": "acme-co",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme-co/mv.git",
+              "sortOrder": 5.0,
+              "workstreamCount": 3.0
+            }
+          ],
+          "repositoryCount": 2.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "repo-dest",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 1.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_repo_dest",
+        "repoId": "repo_dup_dest"
+      }
+    }
+  },
+  {
+    "step": "the projects",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "proj_repo_dest",
+        "organization": "acme"
+      },
+      {
+        "id": "proj_repo_empty",
+        "organization": "x y"
+      },
+      {
+        "id": "proj_repo_keep",
+        "organization": null
+      }
+    ]
+  },
+  {
+    "step": "the repositories",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "repo_busy",
+        "project_id": "proj_repo_empty",
+        "sort_order": 0.0
+      },
+      {
+        "id": "repo_dup_dest",
+        "project_id": "proj_repo_dest",
+        "sort_order": 3.0
+      },
+      {
+        "id": "repo_dup_src",
+        "project_id": "proj_repo_keep",
+        "sort_order": 0.0
+      },
+      {
+        "id": "repo_mv",
+        "project_id": "proj_repo_dest",
+        "sort_order": 5.0
+      }
+    ]
+  },
+  {
+    "step": "the workstreams",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "ws_repo_busy",
+        "project_id": "proj_repo_empty",
+        "project_task_id": null
+      },
+      {
+        "id": "ws_repo_cut",
+        "project_id": "proj_repo_dest",
+        "project_task_id": null
+      },
+      {
+        "id": "ws_repo_free",
+        "project_id": "proj_repo_dest",
+        "project_task_id": null
+      },
+      {
+        "id": "ws_repo_kept",
+        "project_id": "proj_repo_dest",
+        "project_task_id": "task_repo_dest"
+      }
+    ]
+  },
+  {
+    "step": "the checkouts",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "machine_id": "mach_repo",
+        "path": "/src/web",
+        "repo_id": "repo_dup_dest"
+      },
+      {
+        "machine_id": "mach_repo",
+        "path": "/elsewhere/mv",
+        "repo_id": "repo_mv"
+      }
+    ]
+  }
+]

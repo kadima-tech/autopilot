@@ -2,11 +2,11 @@
   "manifestVersion": 1,
   "id": "autopilot.review",
   "name": "Review",
-  "version": "1.0.0",
-  "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+  "version": "1.1.0",
+  "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on.",
   "source": { "kind": "builtin" },
   "permissions": [],
-  "server": { "entry": "server.ts", "api": 1 },
+  "server": { "runtime": "native", "api": 1 },
   "contributes": [
     {
       "id": "agent",
@@ -17,9 +17,34 @@
       "emits": ["work.state_changed", "ticket.ready"],
       "harnessChoice": true,
       "prompt": ["role.review"],
-      "workspace": "scratch",
+      "workspace": "git-worktree",
       "leaseSession": true,
-      "output": { "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 }
+      "output": { "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 },
+      "options": [
+        {
+          "id": "retrigger",
+          "title": "Re-run engineering on changes requested",
+          "kind": "toggle",
+          "default": false,
+          "help": "When a review requests changes, start a new engineering run on the same workstream with the review's comments. Off: you start it yourself."
+        },
+        {
+          "id": "max-rounds",
+          "title": "Automatic rounds before asking you",
+          "kind": "number",
+          "default": 3,
+          "min": 1,
+          "max": 10,
+          "help": "The most times engineering is re-run automatically for one workstream. At the limit it stops and waits for you."
+        },
+        {
+          "id": "auto-merge",
+          "title": "Merge on approval",
+          "kind": "toggle",
+          "default": false,
+          "help": "Merge an approved change when its checks are green and it has no conflicts. Off: merging stays your step."
+        }
+      ]
     }
   ]
 }

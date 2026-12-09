@@ -1,0 +1,246 @@
+[
+  {
+    "step": "the node turn is leased",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "intent-only",
+          "output": {
+            "file": "discovery.json",
+            "kind": "json-file",
+            "maxBytes": 65536.0
+          },
+          "promptParts": [
+            "role.discovery"
+          ],
+          "surface": "autopilot.discovery/agent",
+          "toolGrants": [],
+          "workspace": "scratch"
+        },
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "nturn_a",
+        "task": {
+          "objective": "Ticket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
+          "risk": "low",
+          "title": "Discovery: Inspect it"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "",
+          "baseRef": "",
+          "branch": "",
+          "path": "<data>/node-turns/nturn_a",
+          "repoPath": ""
+        },
+        "workstreamId": "ws_node"
+      }
+    ],
+    "rows": {
+      "discovery": [
+        {
+          "failed": null,
+          "id": "ptask_node",
+          "status": null,
+          "summary": null
+        }
+      ],
+      "sessions": [],
+      "turns": [
+        {
+          "epoch": 1.0,
+          "error": null,
+          "finished": false,
+          "id": "nturn_a",
+          "leased": true,
+          "output": null,
+          "runtime_id": "rt_parity",
+          "status": "running",
+          "summary": null,
+          "waiting": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "renewed, its session kept and a stale fence refused",
+    "received": [
+      {
+        "message": "stale lease epoch for run nturn_a",
+        "type": "error"
+      }
+    ],
+    "rows": {
+      "discovery": [
+        {
+          "failed": null,
+          "id": "ptask_node",
+          "status": null,
+          "summary": null
+        }
+      ],
+      "sessions": [
+        {
+          "harness_session_id": "node-session",
+          "node_turn_id": "nturn_a",
+          "resumable": false,
+          "workstream_id": "ws_node"
+        }
+      ],
+      "turns": [
+        {
+          "epoch": 1.0,
+          "error": null,
+          "finished": false,
+          "id": "nturn_a",
+          "leased": true,
+          "output": null,
+          "runtime_id": "rt_parity",
+          "status": "running",
+          "summary": null,
+          "waiting": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "its failure reaches the plugin, which records it on the ticket",
+    "received": [],
+    "rows": {
+      "discovery": [
+        {
+          "failed": "true",
+          "id": "ptask_node",
+          "status": "needs_human",
+          "summary": "The harness crashed."
+        }
+      ],
+      "sessions": [
+        {
+          "harness_session_id": "node-session",
+          "node_turn_id": "nturn_a",
+          "resumable": false,
+          "workstream_id": "ws_node"
+        }
+      ],
+      "turns": [
+        {
+          "epoch": 1.0,
+          "error": "The harness crashed.",
+          "finished": true,
+          "id": "nturn_a",
+          "leased": true,
+          "output": null,
+          "runtime_id": "rt_parity",
+          "status": "failed",
+          "summary": null,
+          "waiting": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "a lapsed lease fails the turn",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "intent-only",
+          "output": {
+            "file": "discovery.json",
+            "kind": "json-file",
+            "maxBytes": 65536.0
+          },
+          "promptParts": [
+            "role.discovery"
+          ],
+          "surface": "autopilot.discovery/agent",
+          "toolGrants": [],
+          "workspace": "scratch"
+        },
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "nturn_b",
+        "task": {
+          "objective": "Ticket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
+          "risk": "low",
+          "title": "Discovery: Inspect it"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "",
+          "baseRef": "",
+          "branch": "",
+          "path": "<data>/node-turns/nturn_b",
+          "repoPath": ""
+        },
+        "workstreamId": "nturn_b"
+      }
+    ],
+    "rows": {
+      "discovery": [
+        {
+          "failed": "true",
+          "id": "ptask_node",
+          "status": "needs_human",
+          "summary": "The lease ran out before the turn finished."
+        }
+      ],
+      "sessions": [
+        {
+          "harness_session_id": "node-session",
+          "node_turn_id": "nturn_a",
+          "resumable": false,
+          "workstream_id": "ws_node"
+        }
+      ],
+      "turns": [
+        {
+          "epoch": 1.0,
+          "error": "The harness crashed.",
+          "finished": true,
+          "id": "nturn_a",
+          "leased": true,
+          "output": null,
+          "runtime_id": "rt_parity",
+          "status": "failed",
+          "summary": null,
+          "waiting": null
+        },
+        {
+          "epoch": 1.0,
+          "error": "The lease ran out before the turn finished.",
+          "finished": true,
+          "id": "nturn_b",
+          "leased": true,
+          "output": null,
+          "runtime_id": "rt_parity",
+          "status": "failed",
+          "summary": null,
+          "waiting": null
+        }
+      ]
+    }
+  }
+]

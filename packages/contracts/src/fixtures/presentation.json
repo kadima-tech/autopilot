@@ -40,7 +40,7 @@
         "state": "merged",
         "label": "Merged",
         "tone": "green",
-        "group": "recent",
+        "group": "needs_action",
         "active": false,
         "needsAction": false,
         "stopped": false
@@ -63,7 +63,7 @@
         "state": "cancelled",
         "label": "Cancelled",
         "tone": "faint",
-        "group": "recent",
+        "group": "needs_action",
         "active": false,
         "needsAction": false,
         "stopped": false
@@ -86,7 +86,7 @@
         "state": "run_failed",
         "label": "Run failed",
         "tone": "red",
-        "group": "recent",
+        "group": "needs_action",
         "active": false,
         "needsAction": false,
         "stopped": true
@@ -771,11 +771,385 @@
         "state": "merged",
         "label": "Merged",
         "tone": "green",
-        "group": "recent",
+        "group": "needs_action",
         "active": false,
         "needsAction": false,
         "stopped": false
       }
+    },
+    {
+      "name": "a finished investigation reported its findings",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "branch": "",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed",
+        "investigation": true
+      },
+      "expected": {
+        "state": "reported",
+        "label": "Findings reported",
+        "tone": "green",
+        "group": "needs_action",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a queued investigation has no branch to wait for",
+      "input": {
+        "status": "queued",
+        "archived": false,
+        "branch": "",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "queued",
+        "investigation": true
+      },
+      "expected": {
+        "state": "queued",
+        "label": "Queued",
+        "tone": "faint",
+        "group": "queued",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a running investigation is working",
+      "input": {
+        "status": "running",
+        "archived": false,
+        "branch": "",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "running",
+        "investigation": true
+      },
+      "expected": {
+        "state": "working",
+        "label": "Working",
+        "tone": "amber",
+        "group": "running",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    }
+  ],
+  "archive": [
+    {
+      "name": "merged work is archived",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": "finished: done"
+    },
+    {
+      "name": "a merged workstream with a stale open reading is still archived",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": true,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": "finished: done"
+    },
+    {
+      "name": "cancelled work with nothing open is archived",
+      "input": {
+        "status": "cancelled",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": "finished: cancelled"
+    },
+    {
+      "name": "a failed workstream with nothing open is archived",
+      "input": {
+        "status": "failed",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": "finished: failed"
+    },
+    {
+      "name": "a closed change request is archived",
+      "input": {
+        "status": "ready_for_review",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": true,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": "finished: change closed"
+    },
+    {
+      "name": "a failed workstream whose change is closed is archived for the change",
+      "input": {
+        "status": "failed",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": true,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": "finished: change closed"
+    },
+    {
+      "name": "an already archived workstream is left alone",
+      "input": {
+        "status": "done",
+        "archived": true,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a restored workstream stays restored",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "archiveDecided": true,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a live run is never archived",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": true,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "unpushed commits are never archived",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": true,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "an open change request is never archived",
+      "input": {
+        "status": "cancelled",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": true,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "unresolved attention is never archived",
+      "input": {
+        "status": "failed",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 1
+      },
+      "expected": null
+    },
+    {
+      "name": "review work stays in the live list",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a merged change request is archived before the mirror catches up",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": "finished: merged"
+    },
+    {
+      "name": "a merged change request is archived despite open attention",
+      "input": {
+        "status": "needs_action",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 1
+      },
+      "expected": "finished: merged"
+    },
+    {
+      "name": "a merged change request with a live run waits for it",
+      "input": {
+        "status": "running",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": true,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a merged change request with unpushed commits is kept",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": true,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a merged change request restored after the merge stays restored",
+      "input": {
+        "status": "ready_to_merge",
+        "archived": false,
+        "archiveDecided": true,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": true,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "running work stays in the live list",
+      "input": {
+        "status": "running",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": true,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "queued work stays in the live list",
+      "input": {
+        "status": "queued",
+        "archived": false,
+        "archiveDecided": false,
+        "liveRun": false,
+        "unpushed": false,
+        "openChange": false,
+        "changeClosed": false,
+        "changeMerged": false,
+        "attentionCount": 0
+      },
+      "expected": null
     }
   ]
 }

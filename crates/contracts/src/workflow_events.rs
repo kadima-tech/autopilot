@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession, ChatWorkspace, ToolGrantId};
+use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession, ChatSpec, ChatSurface, ChatWorkspace, ToolGrantId};
 use crate::project_workflow::{ProjectWorkflow, ProjectWorkflowNode};
 use crate::prompt_parts::PromptPartId;
 
@@ -280,10 +280,36 @@ fn container_for_surface(surface: &str) -> Option<CatalogContainer> {
         .or_else(|| extra_containers().into_iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface))
 }
 
+/// What a chat surface is, from its built-in container (`chatSpecFromContainer`, as `CHAT_SPECS`).
+pub fn chat_spec(surface: ChatSurface) -> &'static ChatSpec {
+    static SPECS: OnceLock<Vec<ChatSpec>> = OnceLock::new();
+    let specs = SPECS.get_or_init(|| {
+        let file: Value = serde_json::from_str(CATALOG_JSON).expect("node-containers.json parses");
+        let containers = file["containers"].as_array().map(Vec::as_slice).unwrap_or_default();
+        containers
+            .iter()
+            .filter(|container| container["surface"].is_string())
+            .map(|container| {
+                let spec: serde_json::Map<String, Value> = ["surface", "harness", "tools", "prompt", "widgets", "composer", "workspace", "session", "output", "activity"]
+                    .into_iter()
+                    .filter_map(|key| container.get(key).map(|value| (key.to_string(), value.clone())))
+                    .collect();
+                serde_json::from_value(Value::Object(spec)).expect("a built-in container is a chat spec")
+            })
+            .collect()
+    });
+    specs.iter().find(|spec| spec.surface == surface).expect("every chat surface has a built-in container")
+}
+
 /// The capability of the container `agent` names (`autopilot.discovery/agent`
 /// is `discovery`), built in or put in effect by a plugin.
 pub fn container_capability(agent: &str) -> Option<String> {
     container_by_id(agent).map(|container| container.capability)
+}
+
+/// The chat surface of the container `agent` names, when it has one (`design`, `canvas`, …).
+pub fn container_surface(agent: &str) -> Option<String> {
+    container_by_id(agent).and_then(|container| container.surface)
 }
 
 /// The capabilities of the containers a workflow's nodes name, once each.
@@ -457,8 +483,16 @@ fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
     catalog().iter().find(|container| container.view.as_deref() == Some(view)).map(|container| container.id.as_str())
 }
 
+/// Whether the container a node names emits `event` (`nodeContainer(node)?.emits.includes(event)`).
+pub fn node_emits(node: &ProjectWorkflowNode, event: &str) -> bool {
+    node_agent(node).and_then(container_by_id).is_some_and(|container| container.emits.iter().any(|emitted| emitted == event))
+}
+
 /// Where an event goes. See `routeWorkflowEvent` in the TypeScript module.
 pub struct WorkflowDelivery<'a> {
+    /// The node it was sent from: the link's other end, or none at the entry.
+    pub from: Option<&'a ProjectWorkflowNode>,
+    pub to: &'a ProjectWorkflowNode,
     pub to_id: &'a str,
     pub agent: Option<String>,
     pub capability: Option<String>,
@@ -468,11 +502,13 @@ pub struct WorkflowDelivery<'a> {
     pub response: bool,
 }
 
-fn delivery_to<'a>(node: &'a ProjectWorkflowNode, response: bool) -> (WorkflowDelivery<'a>, Option<CatalogContainer>) {
+fn delivery_to<'a>(from: Option<&'a ProjectWorkflowNode>, node: &'a ProjectWorkflowNode, response: bool) -> (WorkflowDelivery<'a>, Option<CatalogContainer>) {
     let agent = node_agent(node).map(str::to_string);
     let container = agent.as_deref().and_then(container_by_id);
     let options = container.as_ref().map(|container| node_options(&container.options)).unwrap_or_default();
     let delivery = WorkflowDelivery {
+        from,
+        to: node,
         to_id: node.id.as_str(),
         capability: container.as_ref().map(|container| container.capability.clone()),
         agent,
@@ -492,11 +528,12 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
         let forward = link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(event)
             && source_node_id.is_none_or(|source| source == link.from);
         let back = link.response.as_deref() == Some(event) && source_node_id.is_none_or(|source| source == link.to);
-        for (target, response) in [(forward.then_some(&link.to), false), (back.then_some(&link.from), true)] {
+        for (target, source, response) in [(forward.then_some(&link.to), &link.from, false), (back.then_some(&link.from), &link.to, true)] {
             let Some(target) = target else { continue };
             matched = true;
             let Some(to) = workflow.nodes.iter().find(|node| &node.id == target) else { continue };
-            let (delivery, container) = delivery_to(to, response);
+            let from = workflow.nodes.iter().find(|node| &node.id == source);
+            let (delivery, container) = delivery_to(from, to, response);
             if container.as_ref().is_some_and(|container| !container.subscribes.iter().any(|subscribed| subscribed == event)) {
                 continue;
             }
@@ -506,10 +543,23 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
     if matched {
         return deliveries;
     }
-    let Some(entry) = workflow.entry.as_deref().and_then(|id| workflow.nodes.iter().find(|node| node.id == id)).or_else(|| workflow.nodes.iter().find(|node| node.lead)) else {
+    let Some(entry) = workflow_entry(workflow) else {
         return deliveries;
     };
-    vec![delivery_to(entry, false).0]
+    vec![delivery_to(None, entry, false).0]
+}
+
+/// The entry node (`workflowEntry`): the one `entry` names, else the Project Lead.
+pub fn workflow_entry(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode> {
+    match workflow.entry.as_deref() {
+        Some(id) => workflow.nodes.iter().find(|node| node.id == id),
+        None => workflow.nodes.iter().find(|node| node.lead),
+    }
+}
+
+/// The container a node names: its `agent`, else the built-in container of its view (`nodeAgentRef`).
+pub fn node_agent_ref(node: &ProjectWorkflowNode) -> Option<&str> {
+    node_agent(node)
 }
 
 #[cfg(test)]
@@ -531,6 +581,18 @@ mod tests {
         let workstream = lease_fields("workstream").unwrap();
         assert!(workstream.tools.iter().any(|tool| tool.as_str() == "memory.propose"));
         assert_eq!(workstream.session, Some(crate::chat::ChatSession::HarnessResume));
+    }
+
+    #[test]
+    fn every_chat_surface_has_its_containers_spec() {
+        for surface in ChatSurface::WIRE {
+            let surface = ChatSurface::from_wire(surface).unwrap();
+            assert_eq!(chat_spec(surface).surface, surface);
+        }
+        let design = chat_spec(ChatSurface::Design);
+        assert!(design.composer.harness_picker && !design.composer.queue_while_running);
+        assert_eq!(design.output.as_ref().map(|output| output.file.as_str()), Some("design-artifact.json"));
+        assert!(!chat_spec(ChatSurface::Workstream).harness.allow_per_turn_override);
     }
 
     #[test]

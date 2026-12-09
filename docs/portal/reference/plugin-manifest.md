@@ -9,7 +9,7 @@ The manifest is the one part of a plugin every side reads. An installed plugin k
 | What | Value | Refused when |
 | --- | --- | --- |
 | `manifestVersion` | 1 | a manifest's is higher |
-| `server.api` | 1 | a manifest's is higher |
+| `server.api` | 2 | a manifest's is higher |
 | `worker.api` | 1 | a manifest's is higher |
 
 ## Top-level fields
@@ -51,8 +51,10 @@ Where the code comes from. A kind this build does not know is kept and ignored.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `entry` | string | yes |  | The module inside the source the control plane loads. 1–400 characters. |
+| `entry` | string |  |  | The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server. 1–400 characters. |
+| `runtime` | "node" \| "native" \| "wasm" |  |  | Where it runs: `native`, code compiled into the server, for a built-in plugin only; `wasm`, a WebAssembly component in a runner process; `node` (the default), a JavaScript module, which no longer runs. |
 | `api` | integer | yes |  | The server plugin API version it was written against. At least 1. |
+| `network` | array of string |  | `[]` | The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission. At most 32 items. |
 
 ## `worker`
 
@@ -102,7 +104,7 @@ Other permissions are free-form `<area>:<action>` names shown where the plugin i
 | [Grok](../../../plugins/harness-grok/plugin.json) | `autopilot.harness-grok` | server | — | Runs Grok Build as a harness. |
 | [OpenCode](../../../plugins/harness-opencode/plugin.json) | `autopilot.harness-opencode` | server | — | Runs OpenCode as a harness. |
 | [Linear](../../../plugins/linear/plugin.json) | `autopilot.linear` | server | panel `connection` | Keeps a project's board in step with a Linear team. |
-| [Review](../../../plugins/review/plugin.json) | `autopilot.review` | server | node `agent` | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. |
+| [Review](../../../plugins/review/plugin.json) | `autopilot.review` | server | node `agent` | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on. |
 | [Technical debt](../../../plugins/tech-debt/plugin.json) | `autopilot.tech-debt` | server | node `post-merge`, node `scanner` | Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge. |
 | [Echo harness](../../../examples/plugins/echo-harness/autopilot-plugin.json) | `example.echo-harness` | server, worker | — | An example harness: it writes the task into a note and commits it, without calling a model. (example) |
 | [Hello](../../../examples/plugins/hello/autopilot-plugin.json) | `example.hello` | server, client | view `view` | An example plugin: two tools that keep notes in the plugin's own storage, a line added to the engineering agent's instructions, and a view for the native app. (example) |

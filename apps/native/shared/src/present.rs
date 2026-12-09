@@ -23,7 +23,7 @@ pub use machines::{
     harness_tone, login_command, runtime_approval_detail, runtime_approval_tone,
     runtime_fingerprint, runtime_key_changed_notice, runtimes_online, shell_quote,
 };
-pub use open_projects::{close_guard, tab_layout, CloseGuard, OpenProjects, SwitcherItem};
+pub use open_projects::{close_guard, CloseGuard, OpenProjects, SwitcherItem};
 pub use projects::{filter_projects, organizations, project_filter, ProjectFilters, ProjectScope};
 pub use settings::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
@@ -78,6 +78,22 @@ pub fn plural<N: PartialEq + From<u8>>(count: N) -> &'static str {
 /// `"1 file"`, `"3 files"`.
 pub fn count_noun(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", plural(count))
+}
+
+/// Up to two capitals standing for a name: an assignee's avatar, a project's
+/// tile in the rail. "Ada Lovelace" is "AL", "ada" is "AD", blank is "?".
+pub fn initials(name: &str) -> String {
+    let parts: Vec<&str> = name.split_whitespace().collect();
+    match parts.as_slice() {
+        [] => "?".to_owned(),
+        [one] => one.chars().take(2).collect::<String>().to_uppercase(),
+        [first, .., last] => first
+            .chars()
+            .take(1)
+            .chain(last.chars().take(1))
+            .collect::<String>()
+            .to_uppercase(),
+    }
 }
 
 /// The web's `statusTone`: the dot or chip colour for a workstream status.
@@ -706,6 +722,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn initials_stand_for_a_name() {
+        assert_eq!(initials("Ada Lovelace"), "AL");
+        assert_eq!(initials("  ada  "), "AD");
+        assert_eq!(initials("Grace Brewster Hopper"), "GH");
+        assert_eq!(initials(" "), "?");
+    }
 
     #[test]
     fn parses_iso_timestamps() {

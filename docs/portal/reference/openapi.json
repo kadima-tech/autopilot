@@ -471,9 +471,9 @@
       "AccountKind": {
         "type": "string",
         "enum": [
-          "local",
           "vault",
-          "broker"
+          "broker",
+          "local"
         ],
         "x-generated": "typescript"
       },
@@ -1069,6 +1069,7 @@
           "branch",
           "startedAt"
         ],
+        "description": "The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`).",
         "x-generated": "typescript"
       },
       "AttentionItem": {
@@ -1086,9 +1087,9 @@
           "kind": {
             "type": "string",
             "enum": [
+              "review",
               "approval",
               "failure",
-              "review",
               "clarification"
             ]
           },
@@ -1275,8 +1276,7 @@
           "verifiedAt",
           "message"
         ],
-        "description": "A workstream's CI: the runs of the branch it builds against and of its change request. Never the default branch's.",
-        "x-generated": "typescript"
+        "description": "A workstream's CI (`GET /api/workstreams/:id/ci`, served by the Rust server's `repository_ci.rs`): the runs of the branch it builds against and of its change request. Never the default branch's."
       },
       "BreakoutOpen": {
         "type": "object",
@@ -2148,8 +2148,7 @@
           "frames",
           "pending",
           "updatedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasFrame": {
         "type": "object",
@@ -2253,8 +2252,7 @@
           "image",
           "design",
           "author"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasOp": {
         "anyOf": [
@@ -3042,8 +3040,7 @@
               "node"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasRoom": {
         "type": "object",
@@ -3091,6 +3088,10 @@
               "user",
               "agent"
             ]
+          },
+          "stamp": {
+            "type": "string",
+            "description": "How the Canvas view labels the room, on reads only - \"App\", or the direction's letter among its feature's alternatives."
           }
         },
         "required": [
@@ -3102,8 +3103,7 @@
           "current",
           "merged",
           "author"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasTicket": {
         "type": "object",
@@ -3175,8 +3175,7 @@
           "approved",
           "conversationId"
         ],
-        "description": "A ticket as the Canvas view lists it.",
-        "x-generated": "typescript"
+        "description": "A ticket as the Canvas view lists it."
       },
       "CanvasVersion": {
         "type": "object",
@@ -3217,8 +3216,7 @@
           "at",
           "rooms",
           "frames"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "ChangeRequestReadiness": {
         "type": "string",
@@ -3396,8 +3394,8 @@
             "type": "string",
             "enum": [
               "user",
-              "agent",
-              "system"
+              "system",
+              "agent"
             ]
           },
           "kind": {
@@ -3667,9 +3665,9 @@
           "session": {
             "type": "string",
             "enum": [
-              "none",
               "harness-resume",
-              "transcript-replay"
+              "transcript-replay",
+              "none"
             ]
           },
           "output": {
@@ -3998,8 +3996,7 @@
           "durationSeconds",
           "runId",
           "url"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CiCheckStatus": {
         "type": "string",
@@ -4011,8 +4008,7 @@
           "passed",
           "skipped"
         ],
-        "description": "Continuous-integration state, read through a provider. A forge that can report CI implements `CiSource` on its `RepoProvider` (`ci`). The control plane and every client read it through the registry and never branch on a provider's name, so a new CI system adds an implementation, not a second layout. Everything here is read-only: nothing re-runs, cancels or merges.",
-        "x-generated": "typescript"
+        "description": "Continuous-integration state, read through a provider. A forge that can report CI implements `CiSource` on its `RepoProvider` (`ci`). The control plane and every client read it through the registry and never branch on a provider's name, so a new CI system adds an implementation, not a second layout. Everything here is read-only: nothing re-runs, cancels or merges."
       },
       "CiJob": {
         "type": "object",
@@ -4078,8 +4074,7 @@
           "log",
           "logState"
         ],
-        "description": "One job of a run, with its steps (when the provider has them) and its log.",
-        "x-generated": "typescript"
+        "description": "One job of a run, with its steps (when the provider has them) and its log."
       },
       "CiLogState": {
         "type": "string",
@@ -4089,8 +4084,7 @@
           "denied",
           "expired"
         ],
-        "description": "Whether a job's log is shown, or why not: it expired, reading it is not permitted, or the provider gave none.",
-        "x-generated": "typescript"
+        "description": "Whether a job's log is shown, or why not: it expired, reading it is not permitted, or the provider gave none."
       },
       "CiObservation": {
         "type": "object",
@@ -4147,8 +4141,7 @@
           "label",
           "defaultTarget"
         ],
-        "description": "A provider a repository's CI can be assigned to.",
-        "x-generated": "typescript"
+        "description": "A provider a repository's CI can be assigned to."
       },
       "CiRun": {
         "type": "object",
@@ -4221,8 +4214,7 @@
           "url",
           "trigger"
         ],
-        "description": "One CI run (a workflow run, a pipeline) of a branch or of its change request.",
-        "x-generated": "typescript"
+        "description": "One CI run (a workflow run, a pipeline) of a branch or of its change request."
       },
       "CiRunDetail": {
         "type": "object",
@@ -4240,8 +4232,7 @@
         "required": [
           "run",
           "jobs"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CiScope": {
         "type": "object",
@@ -4268,8 +4259,7 @@
           "status",
           "checks"
         ],
-        "description": "The checks of one commit: the head of a repository's default branch.",
-        "x-generated": "typescript"
+        "description": "The checks of one commit: the head of a repository's default branch."
       },
       "CiState": {
         "type": "string",
@@ -4280,8 +4270,7 @@
           "connection_required",
           "denied"
         ],
-        "description": "Why there are no results, or `ok`. Results are never carried alongside a failure.",
-        "x-generated": "typescript"
+        "description": "Why there are no results, or `ok`. Results are never carried alongside a failure."
       },
       "CiStep": {
         "type": "object",
@@ -4317,8 +4306,7 @@
           "conclusion",
           "startedAt",
           "completedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CommandResult": {
         "type": "object",
@@ -4338,6 +4326,7 @@
         "required": [
           "ok"
         ],
+        "description": "What a command answered (`POST /api/commands`).",
         "x-generated": "typescript"
       },
       "ComposerSpec": {
@@ -4392,8 +4381,8 @@
       "ComputerRole": {
         "type": "string",
         "enum": [
-          "app",
-          "worker"
+          "worker",
+          "app"
         ],
         "description": "What a computer does for this install.",
         "x-generated": "typescript"
@@ -5039,8 +5028,7 @@
           "verifiedAt",
           "message"
         ],
-        "description": "One repository's default-branch CI, for the project that owns it.",
-        "x-generated": "typescript"
+        "description": "One repository's default-branch CI, for the project that owns it (`GET /api/projects/:id/ci`)."
       },
       "DesignAnnotation": {
         "type": "object",
@@ -5156,8 +5144,8 @@
       "DesignArtifactFormat": {
         "type": "string",
         "enum": [
-          "html",
           "image",
+          "html",
           "markdown"
         ],
         "x-generated": "typescript"
@@ -5372,8 +5360,8 @@
           "message",
           "brief",
           "handoff",
-          "stage",
           "question",
+          "stage",
           "gate"
         ],
         "x-generated": "typescript"
@@ -5382,8 +5370,8 @@
         "type": "string",
         "enum": [
           "user",
-          "agent",
-          "system"
+          "system",
+          "agent"
         ],
         "x-generated": "typescript"
       },
@@ -5798,12 +5786,12 @@
             "type": "string",
             "enum": [
               "runtime",
-              "screen",
               "commit",
+              "scope",
+              "screen",
               "component",
               "token",
-              "convention",
-              "scope"
+              "convention"
             ]
           },
           "detail": {
@@ -6056,10 +6044,10 @@
       "DesignHarnessNeed": {
         "type": "string",
         "enum": [
-          "html",
           "image",
           "text",
-          "files"
+          "files",
+          "html"
         ],
         "x-generated": "typescript"
       },
@@ -6145,8 +6133,7 @@
         "required": [
           "type"
         ],
-        "additionalProperties": {},
-        "x-generated": "typescript"
+        "additionalProperties": {}
       },
       "DesignPackModeOffering": {
         "type": "object",
@@ -6933,8 +6920,8 @@
           "stage": {
             "type": "string",
             "enum": [
-              "select",
               "explore",
+              "select",
               "prototype"
             ]
           },
@@ -7238,8 +7225,7 @@
           "radius",
           "minTarget",
           "contrast"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DesignVersionView": {
         "type": "object",
@@ -7478,11 +7464,11 @@
           "url",
           "sha256",
           "asset"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DevBuildAnswer": {
         "type": "object",
+        "description": "Runs on workers never stop for an app update, so nothing here holds an install back.",
         "properties": {
           "release": {
             "anyOf": [
@@ -7497,9 +7483,7 @@
         },
         "required": [
           "release"
-        ],
-        "description": "Runs on workers never stop for an app update, so nothing here holds an install back.",
-        "x-generated": "typescript"
+        ]
       },
       "DevBuildAsset": {
         "type": "object",
@@ -7518,8 +7502,7 @@
           "id",
           "name",
           "size"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DiscoveryDecisionKind": {
         "type": "string",
@@ -8300,8 +8283,7 @@
               "error"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubOAuthStartView": {
         "type": "object",
@@ -8328,8 +8310,7 @@
           "verificationUri",
           "expiresAt",
           "intervalSeconds"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubRepositoryList": {
         "type": "object",
@@ -8348,8 +8329,7 @@
         "required": [
           "repositories",
           "truncated"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "GithubRepositorySummary": {
         "type": "object",
@@ -8397,8 +8377,7 @@
           "description",
           "htmlUrl",
           "pushedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "HarnessAllowanceKind": {
         "type": "string",
@@ -9145,8 +9124,8 @@
             "enum": [
               "number",
               "boolean",
-              "select",
-              "text"
+              "text",
+              "select"
             ]
           },
           "options": {
@@ -9604,8 +9583,8 @@
           "actorKind": {
             "type": "string",
             "enum": [
-              "user",
-              "pm"
+              "pm",
+              "user"
             ]
           },
           "actorName": {
@@ -9645,8 +9624,8 @@
             "type": "string",
             "enum": [
               "check",
-              "brief",
               "user",
+              "brief",
               "run",
               "pr",
               "ticket"
@@ -10173,18 +10152,34 @@
               "server": {
                 "type": "object",
                 "properties": {
-                  "entry": {
-                    "type": "string",
-                    "description": "The module inside the source the control plane loads."
-                  },
                   "api": {
                     "type": "number",
                     "description": "The server plugin API version it was written against."
+                  },
+                  "network": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission."
+                  },
+                  "entry": {
+                    "type": "string",
+                    "description": "The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server."
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "enum": [
+                      "native",
+                      "node",
+                      "wasm"
+                    ],
+                    "description": "Where it runs: `native`, code compiled into the server, for a built-in plugin only; `wasm`, a WebAssembly component in a runner process; `node` (the default), a JavaScript module, which no longer runs."
                   }
                 },
                 "required": [
-                  "entry",
-                  "api"
+                  "api",
+                  "network"
                 ],
                 "additionalProperties": {},
                 "description": "The control-plane half: the module whose default export has `setup(host)`."
@@ -10250,33 +10245,6 @@
           "manifest",
           "enabled",
           "builtin"
-        ],
-        "x-generated": "typescript"
-      },
-      "IntegrationSyncSummary": {
-        "type": "object",
-        "properties": {
-          "integrationId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "integrationId",
-          "projectId",
-          "provider",
-          "errors"
         ],
         "x-generated": "typescript"
       },
@@ -10376,9 +10344,9 @@
       "InvestigationTargetKind": {
         "type": "string",
         "enum": [
-          "app",
           "system",
           "computer",
+          "app",
           "control_plane",
           "login"
         ],
@@ -10928,8 +10896,8 @@
           "kind": {
             "type": "string",
             "enum": [
-              "user",
               "pm",
+              "user",
               "worker",
               "system"
             ]
@@ -12845,8 +12813,7 @@
           "ops",
           "baseRevision",
           "createdAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "PlanningAction": {
         "type": "object",
@@ -13254,6 +13221,38 @@
                 "properties": {
                   "kind": {
                     "type": "string",
+                    "const": "start_investigation"
+                  },
+                  "question": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "description": "Where to look and what is out of bounds; optional."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "A short name for the workstream; derived from the question when omitted."
+                  },
+                  "computer": {
+                    "type": "string",
+                    "description": "The computer (name or id) to run on, when the evidence needs a tool or login only that computer has (a cloud CLI, say). Default: any computer."
+                  },
+                  "runtimeId": {
+                    "type": "string",
+                    "description": "Filled by the control plane from `computer`."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "question"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
                     "const": "decide_discovery"
                   },
                   "taskId": {
@@ -13653,8 +13652,8 @@
             "enum": [
               "breakout",
               "canvas",
-              "agent",
               "pm",
+              "agent",
               "mcp"
             ]
           }
@@ -15393,9 +15392,9 @@
               {
                 "type": "string",
                 "enum": [
-                  "options",
                   "split",
-                  "proceed"
+                  "proceed",
+                  "options"
                 ]
               },
               {
@@ -15700,39 +15699,27 @@
           "id": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "progress": {
-            "type": "object",
-            "properties": {
-              "total": {
-                "type": "number"
+          "investigation": {
+            "anyOf": [
+              {
+                "type": "null"
               },
-              "done": {
-                "type": "number"
-              },
-              "running": {
-                "type": "number"
-              },
-              "needsAction": {
-                "type": "number"
+              {
+                "$ref": "#/components/schemas/ProjectTaskInvestigation"
               }
-            },
-            "required": [
-              "total",
-              "done",
-              "running",
-              "needsAction"
-            ]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "design",
-              "feature"
             ],
-            "description": "Feature (ordinary work) or design (the optional design loop)."
+            "description": "A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket."
+          },
+          "discovery": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
+              }
+            ],
+            "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
           },
           "worker": {
             "allOf": [
@@ -15752,6 +15739,17 @@
               "in_review",
               "planned"
             ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "design",
+              "feature"
+            ],
+            "description": "Feature (ordinary work) or design (the optional design loop)."
           },
           "projectId": {
             "type": "string"
@@ -15815,28 +15813,6 @@
               }
             ],
             "description": "Present while a human has skipped this ticket's design gate. It is not an approval: `designBlock` is null and `designSpec` stays empty."
-          },
-          "discovery": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
-              }
-            ],
-            "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
-          },
-          "investigation": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ProjectTaskInvestigation"
-              }
-            ],
-            "description": "A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket."
           },
           "ignored": {
             "type": "boolean",
@@ -16000,6 +15976,29 @@
             ],
             "description": "Aggregate progress of the sub-tasks; the board status stays manual."
           },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "number"
+              },
+              "done": {
+                "type": "number"
+              },
+              "running": {
+                "type": "number"
+              },
+              "needsAction": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "total",
+              "done",
+              "running",
+              "needsAction"
+            ]
+          },
           "designSpecSummary": {
             "anyOf": [
               {
@@ -16016,11 +16015,12 @@
           "createdAt",
           "design",
           "id",
-          "title",
-          "progress",
-          "kind",
+          "investigation",
+          "discovery",
           "worker",
           "status",
+          "title",
+          "kind",
           "projectId",
           "sortOrder",
           "needsDesign",
@@ -16030,8 +16030,6 @@
           "designTicket",
           "designBlock",
           "designSkip",
-          "discovery",
-          "investigation",
           "ignored",
           "externalSource",
           "externalId",
@@ -16045,6 +16043,7 @@
           "updatedAt",
           "workstreams",
           "stats",
+          "progress",
           "designSpecSummary"
         ],
         "description": "What a board card renders. The objective and the pinned spec body are often kilobytes (imported tickets carry whole descriptions), and a planner can hold thousands of tasks — so they are fetched with the task itself, when one is opened, not with every card.",
@@ -17521,8 +17520,8 @@
             "type": "string",
             "enum": [
               "merged",
-              "split",
               "revised",
+              "split",
               "dropped"
             ]
           },
@@ -17814,9 +17813,9 @@
                 "type": "string",
                 "enum": [
                   "number",
+                  "text",
                   "textarea",
-                  "checkbox",
-                  "text"
+                  "checkbox"
                 ]
               },
               "placeholder": {
@@ -18211,9 +18210,9 @@
         "type": "string",
         "enum": [
           "input",
-          "target",
           "condition",
-          "selector"
+          "selector",
+          "target"
         ],
         "x-generated": "typescript"
       },
@@ -19974,6 +19973,7 @@
         "x-generated": "typescript"
       },
       "StepEvidence": {
+        "description": "What the worker established: a step it never ran is `unverified`, never reported as working.",
         "anyOf": [
           {
             "type": "object",
@@ -19997,8 +19997,8 @@
               "state": {
                 "type": "string",
                 "enum": [
-                  "failed",
-                  "passed"
+                  "passed",
+                  "failed"
                 ]
               },
               "detail": {
@@ -20006,8 +20006,8 @@
               },
               "exitCode": {
                 "type": [
-                  "null",
-                  "number"
+                  "number",
+                  "null"
                 ]
               }
             },
@@ -20017,8 +20017,7 @@
               "exitCode"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "StepGroup": {
         "type": "string",
@@ -20026,25 +20025,22 @@
           "Run",
           "Build",
           "Test"
-        ],
-        "description": "The run, build and test steps a finished task offers, from the project's playbook, each with what the worker itself established: a step the worker never ran is `unverified`, never reported as working.",
-        "x-generated": "typescript"
+        ]
       },
       "StepRunStatus": {
         "type": "string",
         "enum": [
-          "error",
           "running",
-          "failed",
-          "passed",
           "stopping",
-          "stopped"
-        ],
-        "description": "Run a playbook step on this machine, in a workstream's checkout, and keep what it prints so a client can follow it. The command is the playbook's, run without a shell; nothing a client sends is ever executed.",
-        "x-generated": "typescript"
+          "passed",
+          "failed",
+          "stopped",
+          "error"
+        ]
       },
       "StepRunView": {
         "type": "object",
+        "description": "A playbook step running on the control plane's machine, in the workstream's checkout.",
         "properties": {
           "id": {
             "type": "string"
@@ -20066,8 +20062,8 @@
           },
           "exitCode": {
             "type": [
-              "null",
-              "number"
+              "number",
+              "null"
             ]
           },
           "startedAt": {
@@ -20083,8 +20079,7 @@
           "status",
           "exitCode",
           "startedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "StreamMessage": {
         "anyOf": [
@@ -20299,6 +20294,22 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "canvas"
+              },
+              "projectId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "projectId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "ready"
               }
             },
@@ -20307,6 +20318,7 @@
             ]
           }
         ],
+        "description": "What `/api/stream` sends a client (`crates/contracts/src/stream.rs` is the server's side). The docs portal lists these kinds.",
         "x-generated": "typescript"
       },
       "SupervisorDelegation": {
@@ -20971,6 +20983,10 @@
               "null"
             ]
           },
+          "owner_profile_id": {
+            "type": "string",
+            "description": "The profile the run belongs to (`profile_default` for the single-user setup); not `profile_id`, which is the harness account it ran with."
+          },
           "started_at": {
             "type": [
               "string",
@@ -21025,7 +21041,7 @@
             "type": "array",
             "description": "The commits the build is behind, newest first, at most 20.",
             "items": {
-              "$ref": "#/components/schemas/UpdateCommit"
+              "$ref": "#/components/schemas/SystemUpdateCommit"
             }
           },
           "error": {
@@ -21065,6 +21081,27 @@
           "activeRuns",
           "waitingForRun",
           "applied"
+        ]
+      },
+      "SystemUpdateCommit": {
+        "type": "object",
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "description": "The committer date",
+            "ISO 8601 with its offset.": null
+          }
+        },
+        "required": [
+          "sha",
+          "subject",
+          "date"
         ]
       },
       "TerminalView": {
@@ -21170,8 +21207,7 @@
           "approved",
           "pickedAt"
         ],
-        "description": "What is kept beside a ticket's isolated canvas.",
-        "x-generated": "typescript"
+        "description": "What is kept beside a ticket's isolated canvas."
       },
       "ToolApprovalRuleSource": {
         "type": "string",
@@ -21668,25 +21704,32 @@
         ],
         "x-generated": "typescript"
       },
-      "UpdateCommit": {
+      "TrackerSyncSummary": {
         "type": "object",
         "properties": {
-          "sha": {
+          "integrationId": {
             "type": "string"
           },
-          "subject": {
+          "projectId": {
             "type": "string"
           },
-          "date": {
+          "provider": {
             "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "sha",
-          "subject",
-          "date"
+          "integrationId",
+          "projectId",
+          "provider",
+          "errors"
         ],
-        "x-generated": "typescript"
+        "description": "What one tracker connection did in a sync pass. Each tracker adds its own counters."
       },
       "UsageHarnessRow": {
         "type": "object",
@@ -22516,20 +22559,20 @@
         "required": [
           "state"
         ],
-        "description": "A Verify step in progress, as the panel polls it.",
-        "x-generated": "typescript"
+        "description": "A Verify step in progress, as the panel polls it."
       },
       "VerifyStep": {
         "type": "object",
+        "description": "A run, build or test step from the project's playbook, with what the worker itself established about it.",
         "properties": {
           "id": {
             "type": "string",
             "enum": [
-              "test",
               "run",
               "fake",
               "real",
-              "build"
+              "build",
+              "test"
             ]
           },
           "name": {
@@ -22555,8 +22598,8 @@
           },
           "confirm": {
             "type": [
-              "null",
-              "string"
+              "string",
+              "null"
             ],
             "description": "What the confirmation says before a long-running or destructive step starts; null when it needs none."
           },
@@ -22574,8 +22617,7 @@
           "service",
           "confirm",
           "evidence"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "VersionSummary": {
         "type": "object",
@@ -22603,8 +22645,7 @@
           "author",
           "at"
         ],
-        "description": "What a version list entry carries; the frames are read one version at a time.",
-        "x-generated": "typescript"
+        "description": "What a version list entry carries; the frames are read one version at a time."
       },
       "VoiceMessage": {
         "type": "object",
@@ -22770,7 +22811,6 @@
         "enum": [
           "error",
           "approval",
-          "image",
           "planning.focus",
           "planning.action",
           "planning.memory",
@@ -22781,6 +22821,7 @@
           "file.changed",
           "git.commit",
           "test.result",
+          "image",
           "change",
           "planning.refinement",
           "planning.breakout",
@@ -23250,6 +23291,33 @@
         "description": "A page of one workstream's events (`GET /api/workstreams/:id/events`).",
         "x-generated": "typescript"
       },
+      "WorkstreamLink": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string"
+          },
+          "relation": {
+            "$ref": "#/components/schemas/WorkstreamLinkRelation"
+          }
+        },
+        "required": [
+          "workstreamId",
+          "relation"
+        ],
+        "description": "One end of a link between workstreams, as the other side reads it.",
+        "x-generated": "typescript"
+      },
+      "WorkstreamLinkRelation": {
+        "type": "string",
+        "enum": [
+          "next",
+          "continue",
+          "return"
+        ],
+        "description": "How one workstream hands control to another: `next` follows the workflow forward, `continue` carries the same step on in a new workstream, `return` hands control back to an earlier step.",
+        "x-generated": "typescript"
+      },
       "WorkstreamPresentation": {
         "type": "object",
         "properties": {
@@ -23270,7 +23338,8 @@
               "draft",
               "blocked",
               "in_review",
-              "merged"
+              "merged",
+              "reported"
             ]
           },
           "label": {
@@ -23287,8 +23356,7 @@
               "running",
               "needs_action",
               "archived",
-              "ready",
-              "recent"
+              "ready"
             ]
           },
           "active": {
@@ -23718,7 +23786,7 @@
           "previousRun",
           "attentions"
         ],
-        "description": "A workstream's state as the platform recorded it, built from its projection (the workstream view and its projected columns). It is what a run is briefed with and what `autopilot status` returns, so an agent reads the same state the header and the sidebar show.",
+        "description": "A workstream's state as the platform recorded it, built by the Rust server from its projection (`apps/server/src/domain/workstream_brief.rs`). It is what a run is briefed with and what `autopilot status` returns, so an agent reads the same state the header and the sidebar show.",
         "x-generated": "typescript"
       },
       "WorkstreamStats": {
@@ -23909,6 +23977,17 @@
           "baseBranch": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "work",
+              "investigation",
+              "discovery",
+              "review",
+              "debt"
+            ],
+            "description": "The workflow step this workstream is. `work` is engineering and ends in a change request; `investigation` reads and reports findings to the PM that started it (no branch, checkout or change request); `discovery`, `review` and `debt` are a workflow node turn's own workstream and only read. Absent from an older control plane means `work`."
+          },
           "repoId": {
             "type": [
               "null",
@@ -24044,6 +24123,20 @@
               }
             ],
             "description": "How clients show it, decided once (`workstreamPresentation`)."
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamLink"
+            },
+            "description": "The workstreams that handed control to this one, oldest first."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamLink"
+            },
+            "description": "The workstreams this one handed control to, oldest first."
           }
         },
         "required": [
@@ -25470,7 +25563,7 @@
     },
     {
       "name": "Design and canvas",
-      "description": "Design reviews, and the design canvas the user and the design agent edit\ntogether. The canvas routes belong to the built-in `autopilot.canvas`\nplugin (`plugins/canvas/routes.ts`): while it is turned off every one of\nthem answers 404. How the canvas works is in `plugins/canvas/README.md`.\n",
+      "description": "Design reviews, and the design canvas the user and the design agent edit\ntogether. The canvas routes belong to the built-in `autopilot.canvas`\nplugin (`apps/server/src/routes/canvas.rs`): while it is turned off every one of\nthem answers 404. How the canvas works is in `plugins/canvas/README.md`.\n",
       "x-area": "design"
     },
     {
@@ -26068,8 +26161,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       },
       "post": {
         "summary": "Call a run tool by name",
@@ -26214,8 +26307,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/propose": {
@@ -26392,8 +26485,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/read": {
@@ -26521,8 +26614,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write": {
@@ -26634,8 +26727,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write/{id}/authorize": {
@@ -26698,8 +26791,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write/{id}/complete": {
@@ -26774,8 +26867,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write/{id}/status": {
@@ -26869,8 +26962,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/approval": {
@@ -26982,8 +27075,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/approval/{id}": {
@@ -27078,8 +27171,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/attach-image": {
@@ -27108,8 +27201,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/call/{key}": {
@@ -27249,8 +27342,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/plugins/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/plugin_tools.rs"
       }
     },
     "/api/agent/tools/desktop/{op}": {
@@ -27391,8 +27484,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/discovery": {
@@ -27695,8 +27788,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/discovery/status": {
@@ -27809,8 +27902,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/forge-access": {
@@ -27898,8 +27991,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/image": {
@@ -27928,8 +28021,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/investigate/{op}": {
@@ -28042,8 +28135,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/memory": {
@@ -28072,8 +28165,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/memory-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs"
       }
     },
     "/api/agent/tools/memory-candidate": {
@@ -28102,8 +28195,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/memory-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs"
       }
     },
     "/api/agent/tools/open-change": {
@@ -28132,8 +28225,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/open-pr": {
@@ -28162,8 +28255,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/open-pull-request": {
@@ -28192,8 +28285,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/playbook": {
@@ -28313,8 +28406,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/pr": {
@@ -28343,8 +28436,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/repo-switch": {
@@ -28450,8 +28543,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/screenshot": {
@@ -28480,8 +28573,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/status": {
@@ -28594,8 +28687,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/app-releases/assets/{id}": {
@@ -28665,8 +28758,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/app-releases.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -28732,8 +28825,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/app-releases.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -28988,7 +29081,7 @@
     "/api/auth/session": {
       "get": {
         "summary": "Read the session state",
-        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`). It needs no credential, so a client calls it\nfirst to decide whether to ask for the token. With no operator token\nconfigured, every request is authenticated.\n",
+        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`), and the profile those credentials act as\n(`profileId`). It needs no credential, so a client calls it first to\ndecide whether to ask for the token. With no operator token configured,\nevery request is authenticated. The operator token and its session act\nas the default profile, `profile_default`.\n",
         "security": [],
         "responses": {
           "200": {
@@ -29005,16 +29098,25 @@
                     "authenticated": {
                       "type": "boolean",
                       "description": "Whether this request's credentials are accepted."
+                    },
+                    "profileId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The profile this request's credentials act as; null when they are not accepted."
                     }
                   },
                   "required": [
                     "required",
-                    "authenticated"
+                    "authenticated",
+                    "profileId"
                   ]
                 },
                 "example": {
                   "required": true,
-                  "authenticated": false
+                  "authenticated": false,
+                  "profileId": null
                 }
               }
             }
@@ -29505,8 +29607,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs"
       }
     },
     "/api/broker/settings": {
@@ -29742,7 +29844,7 @@
     "/api/bug-reports": {
       "post": {
         "summary": "File a bug report",
-        "description": "Files the report as an issue with the `bug` label in the Autopilot\nrepository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control\nplane's GitHub credential. The body is built from `description` and the\napp's `context`; a screenshot is committed to the repository's\n`bug-report-assets` branch and linked, and `earlierIssues`, with earlier\nreports of the same failing call, are linked with their pull requests.\nWhatever could not be done (the screenshot, the label, reading earlier\nissues) is listed in `warnings` rather than failing the report. With\n`AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the\nanswer carries the body that would have been filed.\n",
+        "description": "Files the report as an issue with the `bug` label in the Autopilot\nrepository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control\nplane's GitHub credential. The body is built from `description` and the\napp's `context`; a screenshot is submitted to the private bug report\nstore (`AUTOPILOT_BUG_REPORT_STORE_URL`) and the issue links the stored\ncopy, which opens only with the store's read key. `earlierIssues`, with\nearlier reports of the same failing call, are linked with their pull\nrequests.\nWhatever could not be done (the screenshot, the label, reading earlier\nissues) is listed in `warnings` rather than failing the report. With\n`AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the\nanswer carries the body that would have been filed.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -29814,8 +29916,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/bug-report-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -30053,8 +30155,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30113,8 +30215,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30227,8 +30329,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30324,8 +30426,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30420,8 +30522,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30603,8 +30705,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30693,8 +30795,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30802,8 +30904,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30929,8 +31031,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31037,8 +31139,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31127,8 +31229,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31242,8 +31344,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31357,8 +31459,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/chat-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/chat.rs",
         "security": [
           {
             "operatorToken": []
@@ -31549,7 +31651,7 @@
     "/api/commands": {
       "post": {
         "summary": "Run a command",
-        "description": "Runs one command, `{ type, payload }`: the path most writes take.\nEach type's payload, what it does and its result are in the\n[command reference](../portal/reference/commands.md). The Rust server\nruns the types it has ported itself and forwards the rest, unchanged,\nto the TypeScript API.\n\nWith an `x-idempotency-key` header, a command that succeeded is\nrecorded under the key, and a later request with the same key gets\nthat stored answer back without running anything, whatever its body.\nA refusal is not recorded, so it can be retried under the same key.\n",
+        "description": "Runs one command, `{ type, payload }`: the path most writes take.\nEach type's payload, what it does and its result are in the\n[command reference](../portal/reference/commands.md).\n\nWith an `x-idempotency-key` header, a command that succeeded is\nrecorded under the key, and a later request with the same key gets\nthat stored answer back without running anything, whatever its body.\nA refusal is not recorded, so it can be retried under the same key.\n",
         "parameters": [
           {
             "name": "x-idempotency-key",
@@ -31821,84 +31923,6 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/debug.rs",
-        "security": [
-          {
-            "operatorToken": []
-          },
-          {
-            "operatorSession": []
-          }
-        ]
-      }
-    },
-    "/api/debug/memory": {
-      "get": {
-        "summary": "Read the API's memory use",
-        "description": "The API process's Node memory usage in bytes, its uptime and the number\nof listeners on the event bus. Every open event stream holds one\nlistener, so a count that keeps climbing while no client is open points\nat a leaked stream.\n",
-        "responses": {
-          "200": {
-            "description": "The figures.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "rss": {
-                      "type": "integer",
-                      "description": "Resident set size."
-                    },
-                    "heapTotal": {
-                      "type": "integer"
-                    },
-                    "heapUsed": {
-                      "type": "integer"
-                    },
-                    "external": {
-                      "type": "integer"
-                    },
-                    "arrayBuffers": {
-                      "type": "integer"
-                    },
-                    "uptimeSeconds": {
-                      "type": "integer"
-                    },
-                    "busListeners": {
-                      "type": "integer",
-                      "description": "Listeners on the event bus."
-                    }
-                  },
-                  "required": [
-                    "rss",
-                    "heapTotal",
-                    "heapUsed",
-                    "external",
-                    "arrayBuffers",
-                    "uptimeSeconds",
-                    "busListeners"
-                  ]
-                },
-                "example": {
-                  "rss": 580694016,
-                  "heapTotal": 90230784,
-                  "heapUsed": 63993112,
-                  "external": 218159827,
-                  "arrayBuffers": 53353598,
-                  "uptimeSeconds": 6,
-                  "busListeners": 2
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized",
-            "x-from-code": true
-          }
-        },
-        "tags": [
-          "System and session"
-        ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
         "security": [
           {
             "operatorToken": []
@@ -32372,8 +32396,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
@@ -32440,8 +32464,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
@@ -32485,8 +32509,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/providers.rs",
         "security": [
           {
             "operatorToken": []
@@ -32572,8 +32596,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/git-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/git.rs"
       },
       "post": {
         "summary": "Fetch from or push to a mirror over git smart HTTP",
@@ -32657,8 +32681,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/git-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/git.rs"
       }
     },
     "/api/harnesses": {
@@ -32862,8 +32886,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/ci-responder/server.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/ci_hook.rs"
       }
     },
     "/api/import/conductor": {
@@ -32902,8 +32926,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/conductor.rs",
         "security": [
           {
             "operatorToken": []
@@ -33020,8 +33044,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -33637,8 +33661,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33880,8 +33904,8 @@
         "tags": [
           "MCP"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/mcp-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs"
       }
     },
     "/api/mcp-oauth/callback": {
@@ -33948,8 +33972,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_mcps.rs"
       }
     },
     "/api/mcp/calls": {
@@ -34660,8 +34684,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -34794,8 +34818,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -34912,8 +34936,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -34976,8 +35000,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35152,8 +35176,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35230,8 +35254,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35415,8 +35439,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35468,8 +35492,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35514,8 +35538,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35651,8 +35675,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs"
       }
     },
     "/api/project-tasks": {
@@ -35780,8 +35804,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_tasks.rs",
         "security": [
           {
             "operatorToken": []
@@ -35920,8 +35944,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_tasks.rs",
         "security": [
           {
             "operatorToken": []
@@ -36157,8 +36181,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -36281,8 +36305,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/environments.rs",
         "security": [
           {
             "operatorToken": []
@@ -36434,7 +36458,7 @@
                           "type": "array",
                           "description": "What each connection that synced did.",
                           "items": {
-                            "$ref": "#/components/schemas/IntegrationSyncSummary"
+                            "$ref": "#/components/schemas/TrackerSyncSummary"
                           }
                         },
                         "errors": {
@@ -36505,8 +36529,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/integrations.rs",
         "security": [
           {
             "operatorToken": []
@@ -36588,8 +36612,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36678,8 +36702,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -36767,8 +36791,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "plugins/github/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/github.rs",
         "security": [
           {
             "operatorToken": []
@@ -38407,8 +38431,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -38523,8 +38547,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -38682,8 +38706,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -38770,8 +38794,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -38857,8 +38881,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/providers.rs",
         "security": [
           {
             "operatorToken": []
@@ -39016,8 +39040,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -39143,8 +39167,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -40245,8 +40269,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/diffs.rs",
         "security": [
           {
             "operatorToken": []
@@ -40657,8 +40681,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workspace.rs",
         "security": [
           {
             "operatorToken": []
@@ -40752,8 +40776,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -40811,8 +40835,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -40874,8 +40898,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stream.rs",
         "security": [
           {
             "operatorToken": []
@@ -40944,8 +40968,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/supervisor-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -41029,8 +41053,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/supervisor-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -41057,8 +41081,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/supervisor-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -41110,8 +41134,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41200,8 +41224,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41255,8 +41279,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41334,8 +41358,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -42125,8 +42149,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/app_update.rs",
         "security": [
           {
             "operatorToken": []
@@ -42449,7 +42473,7 @@
     "/api/version": {
       "get": {
         "summary": "Read the running build",
-        "description": "The commit the API process started from, its branch and when it\nstarted. `sha` falls back to `AUTOPILOT_COMMIT` in a container image\nwithout git, and both are empty when neither is known.\n",
+        "description": "The commit the control plane (`autopilot-server`) started from, its\nbranch and when it started. `sha` falls back to `AUTOPILOT_COMMIT` in a\ncontainer image without git, and both are empty when neither is known.\n",
         "responses": {
           "200": {
             "description": "The running build.",
@@ -42474,8 +42498,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/app_update.rs",
         "security": [
           {
             "operatorToken": []
@@ -42561,8 +42585,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/voice-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -42589,8 +42613,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/voice-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -42762,8 +42786,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/voice-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs"
       }
     },
     "/api/voice/turns": {
@@ -42842,8 +42866,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/voice-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -42918,8 +42942,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/domain/worker-hub.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/worker.rs",
         "x-websocket": true
       }
     },
@@ -42946,8 +42970,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/plugins/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workspace.rs",
         "security": [
           {
             "operatorToken": []
@@ -42961,7 +42985,7 @@
     "/api/workstreams": {
       "get": {
         "summary": "List workstreams",
-        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap.\n",
+        "description": "Every workstream's view, most recently updated first. The normal list\nleaves archived workstreams out; `archived` lists only those instead.\nThe two sets never overlap. Finished work (merged, a closed change\nrequest, or cancelled or failed with nothing left open) is archived\non its own; a merged change request archives its workstream as soon\nas the merge is recorded, before the mirror catches up. A live run,\nan open change request, or commits that have not reached the remote\nstay in the normal list, and restoring a workstream puts it back\nthere until it finishes again.\n",
         "parameters": [
           {
             "name": "archived",
@@ -43121,8 +43145,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/commands.rs",
         "security": [
           {
             "operatorToken": []
@@ -43230,8 +43254,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43322,8 +43346,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43418,8 +43442,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43542,8 +43566,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43599,8 +43623,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43666,8 +43690,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43818,8 +43842,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43888,8 +43912,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43958,8 +43982,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -44064,8 +44088,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/diffs.rs",
         "security": [
           {
             "operatorToken": []
@@ -44208,8 +44232,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -44304,7 +44328,7 @@
           "200": {
             "description": "The stages.",
             "x-unverified": true,
-            "x-unverified-reason": "Served by the Rust server only; the contract tests run the TypeScript API.",
+            "x-unverified-reason": "No contract test calls this route yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -44341,7 +44365,7 @@
           "404": {
             "description": "No workstream has that id.",
             "x-unverified": true,
-            "x-unverified-reason": "Served by the Rust server only; the contract tests run the TypeScript API.",
+            "x-unverified-reason": "No contract test calls this route yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -44440,8 +44464,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workstreams.rs",
         "security": [
           {
             "operatorToken": []
@@ -44504,8 +44528,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -44626,8 +44650,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -44731,8 +44755,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -44830,8 +44854,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -44933,8 +44957,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []

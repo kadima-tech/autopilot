@@ -1,6 +1,6 @@
 //! The PM's initiatives as the Planning "In flight" panel reads them: the
 //! `initiatives` of `GET /api/projects/:id/planning` (`InitiativeView` in
-//! `apps/api/src/domain/initiatives.ts`). The server computes every status,
+//! `apps/server/src/domain/initiatives.rs`). The server computes every status,
 //! label and piece of verified evidence; this module only groups and words
 //! them for the panel.
 

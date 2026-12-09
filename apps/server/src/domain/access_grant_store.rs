@@ -1,5 +1,5 @@
 //! Environment access grants as stored rows and their views. Port of
-//! `apps/api/src/domain/access-grant-store.ts`; no view carries ciphertext.
+//! `apps/plugin-host/src/domain/access-grant-store.ts`; no view carries ciphertext.
 //! `mapGrant` and `loadGrantRow` stay in TypeScript too, for the agent's
 //! access tools and the setup writes that still run there.
 

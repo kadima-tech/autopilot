@@ -14,28 +14,6 @@ ENV PNPM_HOME=/pnpm \
 RUN corepack enable
 WORKDIR /app
 
-# Every package and plugin manifest, gathered rather than listed, so a new
-# plugin cannot ship without its dependencies.
-FROM base AS manifests
-COPY packages packages
-COPY plugins plugins
-RUN for f in packages/*/package.json plugins/*/package.json; do \
-      mkdir -p "/manifests/$(dirname "$f")" && cp "$f" "/manifests/$f"; \
-    done
-
-FROM base AS deps
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/api/package.json apps/api/
-COPY --from=manifests /manifests ./
-RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
-    pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
-COPY tsconfig.base.json ./
-COPY packages packages
-COPY plugins plugins
-COPY packages/contracts/src packages/contracts/src
-COPY apps/api apps/api
-COPY skills skills
-
 # The Rust binaries: the worker (apps/worker) and the control plane's server
 # (apps/server), built together so both images share one compile. The images
 # have no native app, so the workspace is narrowed to the crates these build
@@ -65,6 +43,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY apps/worker apps/worker
 COPY apps/server apps/server
+COPY apps/plugin-runner apps/plugin-runner
 COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
 RUN sed -i -e '/"apps\/native\//d' Cargo.toml
@@ -83,8 +62,8 @@ RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/loc
       env=$(echo "$triple" | tr 'a-z-' 'A-Z_') \
    && export "CARGO_TARGET_${env}_LINKER=$gcc-gcc" "CC_$(echo "$triple" | tr - _)=$gcc-gcc"; \
     fi \
- && cargo build --release -p autopilot-worker -p autopilot-server --target "$triple" \
- && cp "target/$triple/release/autopilot-worker" "target/$triple/release/autopilot-server" /usr/local/bin/
+ && cargo build --release -p autopilot-worker -p autopilot-server -p autopilot-plugin-runner --target "$triple" \
+ && cp "target/$triple/release/autopilot-worker" "target/$triple/release/autopilot-server" "target/$triple/release/autopilot-plugin-runner" /usr/local/bin/
 
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
@@ -125,16 +104,15 @@ RUN echo "harness CLIs as of ${HARNESS_CLI_REFRESH}" \
 RUN mkdir -p /home/node/.claude /home/node/.codex /home/node/.config/opencode /home/node/.local/share/opencode \
  && chown -R node:node /home/node
 
-# autopilot-server owns the port and the database, answers the routes ported
-# to Rust and starts the TypeScript API from /app behind it for the rest
-# (docs/server.md).
+# autopilot-server owns the port and the database and answers every route;
+# built-in plugins are compiled into it (docs/server.md).
 FROM os AS api
-COPY --from=deps --chown=root:root /app /app
 COPY --from=rust-build /usr/local/bin/autopilot-server /usr/local/bin/autopilot-server
+# Installed WebAssembly plugins run in it; the server finds it beside itself.
+COPY --from=rust-build /usr/local/bin/autopilot-plugin-runner /usr/local/bin/autopilot-plugin-runner
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT} \
     AUTOPILOT_HOST=0.0.0.0 \
-    AUTOPILOT_REPO_ROOT=/app \
     PORT=3001
 USER node
 EXPOSE 3001

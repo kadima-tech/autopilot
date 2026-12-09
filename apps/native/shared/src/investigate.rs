@@ -143,33 +143,6 @@ impl InvestigationApproval {
     }
 }
 
-/// Pinned approvals are built from attention items, which carry no scope.
-/// An investigation approval needs its scope (where, the command, its parts,
-/// the prefix), so take it from the transcript's `approval.requested` entry.
-pub fn fill_pinned_scopes(pinned: &[crate::chat::ChatEntry], entries: &[crate::chat::ChatEntry]) -> Vec<crate::chat::ChatEntry> {
-    pinned
-        .iter()
-        .map(|entry| {
-            let mut entry = entry.clone();
-            let Some(widget) = entry.widget.as_mut() else { return entry };
-            if !is_investigation_approval(widget) {
-                return entry;
-            }
-            let id = widget.text("approvalId");
-            let requested = entries.iter().rev().find_map(|candidate| {
-                let data = candidate.widget.as_ref()?;
-                (candidate.event_type.as_deref() == Some("approval.requested") && data.text("approvalId") == id).then_some(data)
-            });
-            if let (Some(requested), Some(data)) = (requested, widget.data.as_object_mut()) {
-                if let Some(scope) = requested.data.get("scope") {
-                    data.insert("scope".into(), scope.clone());
-                }
-            }
-            entry
-        })
-        .collect()
-}
-
 /// The reach choices, in the order the select shows them.
 pub fn reach_options() -> Vec<&'static str> {
     INVESTIGATION_REACHES.iter().map(|reach| reach.label()).collect()
@@ -612,7 +585,7 @@ mod tests {
 
     #[test]
     fn a_pinned_investigation_approval_takes_its_scope_from_the_transcript() {
-        use crate::chat::{ChatEntry, ChatEntryKind};
+        use crate::chat::{fill_pinned_scopes, ChatEntry, ChatEntryKind};
         let pinned = ChatEntry {
             key: "attention:1".into(),
             kind: ChatEntryKind::Widget,

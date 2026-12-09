@@ -17,10 +17,10 @@ renders what the control plane says and changes it only through commands.
                │ SSE:  /api/stream
 ┌──────────────▼────────────────────────────────────────────────┐
 │ Control plane  (one port)                                     │
-│  autopilot-server  apps/server   Rust: ported routes, the DB  │
-│        │ forwards everything else, byte for byte              │
-│  TypeScript API    apps/api      Fastify: commands, events,   │
-│                                  worker hub, plugin runtime   │
+│  autopilot-server  apps/server   Rust: every route, the DB,   │
+│                                  worker hub, stream           │
+│        │ installed plugins' calls over IPC                    │
+│  plugin runner     apps/plugin-runner  WebAssembly plugins    │
 └──────┬─────────────────────────────────────┬──────────────────┘
        │ SQL                                 │ JSON over WebSocket /api/worker
 ┌──────▼──────────────┐              ┌───────▼──────────────────────────┐
@@ -34,12 +34,12 @@ renders what the control plane says and changes it only through commands.
                                      └─────────────────┘
 ```
 
-- **The control plane** is moving from TypeScript to Rust one route group at a
-  time. `autopilot-server` owns the port and the database, answers the routes
-  ported so far and supervises the TypeScript API as a child process on a
-  loopback port, forwarding every other request to it unchanged. Clients
-  cannot tell which side answered. Which routes are where is in the
-  [API reference](../api/openapi.yaml); how the move works is in
+- **The control plane** is `autopilot-server` (Rust): it owns the port and
+  the database and answers every route. The built-in plugins are compiled
+  into it; an installed plugin is a WebAssembly component in an
+  `autopilot-plugin-runner` process it starts (`apps/plugin-runner`) and
+  calls over IPC. Routes are
+  in the [API reference](../api/openapi.yaml); the server is described in
   [The Rust control plane](../server.md).
 - **The worker** connects out to the control plane, so a computer behind NAT
   can be one. It reports which harnesses it finds, takes leases, prepares a
@@ -56,26 +56,26 @@ The path a message in a workstream takes, with the code that handles each
 step:
 
 1. **Command.** The app posts `workstream.message` to `POST /api/commands`.
-   The payload is parsed by its schema in `CommandPayloads`; the Rust server
-   forwards the type to the TypeScript API, where `CommandService` hands it to
-   the `ChatEngine`.
-2. **Record.** `messageWorkstream` appends a `user.message` event. If no run is
-   active, `startContinuation` resolves the harness, model and account (the
+   The payload is parsed by its contract (`board_start::run_command`), which
+   hands it to the chat engine.
+2. **Record.** `workstream_messages::message_workstream` appends a
+   `user.message` event. If no run is active, `tasks::start_continuation`
+   resolves the harness, model and account (the
    project's routing and the harness accounts in effect) and inserts the next
    task and run, emitting `task.created`, `routing.decided` and `run.queued`.
    A risky continuation asks for approval instead.
-3. **Project.** `EventStore` appends events in one transaction;
-   `refreshWorkstream` folds a workstream's events into its read model
+3. **Project.** `store::append_workstream` appends events in one transaction;
+   `projector::refresh_workstream` folds a workstream's events into its read model
    (status, attention) and the change is announced on the stream.
-4. **Lease.** `WorkerHub` wakes on `run.queued`. A turn source
-   (`WorkstreamTurnSource` for workstream runs; planning, design and other
-   chats have their own) claims the oldest runnable run for a worker that
+4. **Lease.** The worker hub (`domain/worker_hub.rs`) wakes on `run.queued`.
+   A turn source (`domain/workstream_turns.rs` for workstream runs; planning,
+   design and other chats have their own) claims the oldest runnable run for a worker that
    offers the right harness, prepares the worktree and sends a fenced lease
    over the worker's WebSocket.
 5. **Run.** The worker's `run_chat_lease` drives the harness through its
    `WorkerHarness` adapter, streams events back, and commits the result in the
    worktree (`finalize_run` in the kit).
-6. **Complete.** `completeRun` records the result, updates the branch, opens or
+6. **Complete.** `run_completion::complete_run` records the result, updates the branch, opens or
    updates the pull request when the project delivers that way, and projects
    the workstream again. Open apps see the new events and status on
    `/api/stream`.
@@ -85,7 +85,7 @@ step:
 | Fact | Owner |
 | --- | --- |
 | What happened (messages, runs, approvals, results) | The `events` table, append-only. Workstream views are rebuilt from it. |
-| Current rows (projects, tickets, runs, leases, accounts) | The database the Rust server owns, shared with the TypeScript API. The schema is still applied by the TypeScript API at start. |
+| Current rows (projects, tickets, runs, leases, accounts) | The database the Rust server owns, which applies the schema at start (`db::apply_schema`). |
 | Repositories and worktrees | The control plane's `DATA_DIR` (mirrors), and each worker's encrypted workspace. |
 | Which plugins are installed and how the app is laid out | The control plane (`plugins` and `workspace_layouts` tables), so every client opens with the same setup. |
 | A window's selection, open tab, scroll | The native app's local state file. Never domain data. |
@@ -108,8 +108,8 @@ through a registry that the plugins in effect fill:
 
 | Extension | Registry | Filled by |
 | --- | --- | --- |
-| Trackers (Linear, GitHub Issues) | `TrackerDriver` list in `apps/api/src/domain/trackers.ts` | Server plugins |
-| Forges (GitHub, GitLab, local) | Providers in `apps/api/src/domain/providers` | Built-in server plugins |
+| Trackers (Linear, GitHub Issues) | `NativeTracker`s (`apps/server/src/plugins/native.rs`) and installed plugins' trackers (`plugin_host::installed_tracker`) | Server plugins |
+| Forges (GitHub, GitLab, local) | `NativeForge`s (`apps/server/src/plugins/native.rs`) | Built-in server plugins |
 | Harnesses | `HARNESS_DEFINITIONS` (`setHarnessDefinitions`) on the control plane; `apps/worker/src/registry.rs` on the worker | Harness plugins, both halves |
 | Agent tools | The tool library (`/api/tools`) | Server plugins and the core's own tools |
 | Views, tabs, commands, widgets, panels | The native plugin registry, arranged by the server-owned layout (`resolveLayout`) | Native plugin crates |

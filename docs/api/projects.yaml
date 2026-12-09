@@ -688,7 +688,7 @@ paths:
                       integrations:
                         type: array
                         description: What each connection that synced did.
-                        items: { $ref: "#/components/schemas/IntegrationSyncSummary" }
+                        items: { $ref: "#/components/schemas/TrackerSyncSummary" }
                       errors: { type: array, items: { type: string }, description: One sentence per connection that could not sync. }
                       project:
                         description: The project after the sync.
@@ -1150,3 +1150,53 @@ components:
       description: The project's id.
       schema: { type: string }
       example: proj_notes
+  schemas:
+    GithubOAuthStartView:
+      type: object
+      properties:
+        flowId: { type: string }
+        userCode: { type: string }
+        verificationUri: { type: string }
+        expiresAt: { type: string }
+        intervalSeconds: { type: number }
+      required: [flowId, userCode, verificationUri, expiresAt, intervalSeconds]
+    GithubOAuthPollView:
+      anyOf:
+        - type: object
+          properties:
+            state: { type: string, const: pending }
+            intervalSeconds: { type: number }
+            expiresAt: { type: string }
+          required: [state, intervalSeconds, expiresAt]
+        - type: object
+          properties:
+            state: { type: string, const: complete }
+            login: { type: ["null", string] }
+            scopes: { type: array, items: { type: string } }
+            integration: { $ref: "#/components/schemas/ProjectIntegrationView" }
+          required: [state, login, scopes, integration]
+        - type: object
+          properties:
+            state: { type: string, const: error }
+            error: { type: string }
+          required: [state, error]
+    GithubRepositoryList:
+      type: object
+      properties:
+        repositories: { type: array, items: { $ref: "#/components/schemas/GithubRepositorySummary" } }
+        truncated: { type: boolean, description: True when the page cap stopped the read before GitHub ran out. }
+      required: [repositories, truncated]
+    GithubRepositorySummary:
+      type: object
+      properties:
+        fullName: { type: string }
+        owner: { type: string }
+        name: { type: string }
+        private: { type: boolean }
+        defaultBranch: { type: ["null", string] }
+        description: { type: ["null", string] }
+        htmlUrl: { type: string }
+        pushedAt: { type: ["null", string] }
+      required: [fullName, owner, name, private, defaultBranch, description, htmlUrl, pushedAt]
+    DefaultBranchCiView: {"type": "object", "properties": {"repositoryId": {"type": "string"}, "branch": {"type": "string"}, "scope": {"anyOf": [{"type": "null"}, {"$ref": "#/components/schemas/CiScope"}]}, "state": {"$ref": "#/components/schemas/CiState"}, "repository": {"type": "string"}, "host": {"type": ["null", "string"], "description": "Where the code is hosted, independent of where CI runs."}, "source": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"provider": {"type": "string"}, "label": {"type": "string"}, "target": {"type": "string"}, "assigned": {"type": "boolean"}}, "required": ["provider", "label", "target", "assigned"]}]}, "verifiedAt": {"type": ["null", "string"], "description": "When the provider last answered; null when it did not."}, "message": {"type": ["null", "string"]}}, "required": ["repositoryId", "branch", "scope", "state", "repository", "host", "source", "verifiedAt", "message"], "description": "One repository's default-branch CI, for the project that owns it (`GET /api/projects/:id/ci`)."}
+    TrackerSyncSummary: {"type": "object", "properties": {"integrationId": {"type": "string"}, "projectId": {"type": "string"}, "provider": {"type": "string"}, "errors": {"type": "array", "items": {"type": "string"}}}, "required": ["integrationId", "projectId", "provider", "errors"], "description": "What one tracker connection did in a sync pass. Each tracker adds its own counters."}

@@ -76,6 +76,28 @@ pub fn to_string(value: Option<&serde_json::Value>) -> Option<String> {
     }
 }
 
+/// `Number(value)` for a JSON value; `None` is `undefined` (NaN).
+pub fn to_number(value: Option<&serde_json::Value>) -> f64 {
+    use serde_json::Value;
+    match value {
+        None => f64::NAN,
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
+        Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
+        Some(Value::String(text)) => {
+            let text = trim(text);
+            if text.is_empty() {
+                0.0
+            } else {
+                text.parse().unwrap_or(f64::NAN)
+            }
+        }
+        Some(Value::Array(items)) if items.is_empty() => 0.0,
+        Some(Value::Array(items)) if items.len() == 1 => to_number(Some(&Value::String(to_string(items.first()).unwrap_or_default()))),
+        Some(_) => f64::NAN,
+    }
+}
+
 /// `Date.parse` for the ISO-8601 forms the control plane writes
 /// (`2026-11-16`, `2026-11-16T09:30:00Z`, `…T09:30:00.123+01:00`): epoch
 /// milliseconds, or `None` where JavaScript would answer NaN. A date-only
@@ -184,6 +206,32 @@ pub fn now_iso() -> String {
 /// Milliseconds since the epoch, like `Date.now()`.
 pub fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+}
+
+/// JavaScript has one number type: a whole float prints without its `.0`.
+fn as_javascript(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(float) if !number.is_i64() && !number.is_u64() && float.fract() == 0.0 && float.abs() < 9_007_199_254_740_992.0 => {
+                Value::from(float as i64)
+            }
+            _ => value.clone(),
+        },
+        Value::Array(items) => Value::Array(items.iter().map(as_javascript).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(key, value)| (key.clone(), as_javascript(value))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `JSON.stringify(value)`.
+pub fn stringify(value: &serde_json::Value) -> String {
+    serde_json::to_string(&as_javascript(value)).unwrap_or_default()
+}
+
+/// `JSON.stringify(value, null, 2)`.
+pub fn stringify_pretty(value: &serde_json::Value) -> String {
+    serde_json::to_string_pretty(&as_javascript(value)).unwrap_or_default()
 }
 
 #[cfg(test)]

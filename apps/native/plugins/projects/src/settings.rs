@@ -61,7 +61,7 @@ impl ProjectsScreen {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(page_header(self.tab))
+            .child(page_scope(self.tab))
             .child(self.render_page(project, window, cx));
 
         if narrow {
@@ -251,39 +251,19 @@ impl ProjectsScreen {
     }
 }
 
-/// A settings page's title, what it changes, and whom a change reaches.
-fn page_header(page: ProjectPage) -> AnyElement {
+/// Whom a change on a settings page reaches, above the page. There is no
+/// title: the page list beside it says which page this is.
+fn page_scope(page: ProjectPage) -> AnyElement {
     let base = theme().base;
     let scope = page.scope();
     div()
         .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(page.label()),
-                )
-                .child(Tag::new(format!("Scope: {}", scope.label()))),
-        )
-        .child(
-            div()
-                .text_size(text::control())
-                .text_color(color(base.dim))
-                .child(page.summary()),
-        )
-        .child(
-            div()
-                .text_size(text::small())
-                .text_color(color(base.faint))
-                .child(scope.explain()),
-        )
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .text_size(text::small())
+        .text_color(color(base.faint))
+        .child(Tag::new(format!("Scope: {}", scope.label())))
+        .child(scope.explain())
         .into_any_element()
 }

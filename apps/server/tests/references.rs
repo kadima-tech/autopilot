@@ -5,10 +5,10 @@
 mod support;
 
 use serde_json::{json, Value};
-use support::{start, Database, Server, Side};
+use support::{start, Database, Server};
 
 async fn get(server: &Server, path: &str) -> (u16, Value) {
-    server.call(Side::Rust, "GET", path, None).await
+    server.call("GET", path, None).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

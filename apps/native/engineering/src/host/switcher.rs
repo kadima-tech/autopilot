@@ -1,4 +1,4 @@
-//! The anchored, searchable project switcher beside the project tabs.
+//! The anchored, searchable project switcher at the end of the project rail.
 //!
 //! It lists every project in the catalog, marks the ones whose tab is already
 //! open, and opens a project on click or Enter. Search is the project filter's
@@ -10,7 +10,7 @@ use autopilot_shared::present::palette::step_active;
 use autopilot_shared::present::{OpenProjects, SwitcherItem};
 use autopilot_ui::text_input::{Down, Up};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{popover, tooltip, Button, InputEvent, Tag, TextInput};
+use autopilot_ui::{popover, tooltip, InputEvent, Tag, TextInput};
 use gpui::{
     actions, div, prelude::*, px, ClickEvent, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, KeyBinding, SharedString, Subscription, Window,
@@ -91,8 +91,7 @@ impl ProjectSwitcher {
         cx.notify();
     }
 
-    /// Show the panel and focus its search field, as the top bar's button and
-    /// the empty strip's "Open a project" action both do.
+    /// Show the panel and focus its search field, as the rail's open tile does.
     pub fn open_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.last_query.clear();
         self.active = 0;
@@ -206,9 +205,11 @@ impl Render for ProjectSwitcher {
                 .into_any_element()
         };
 
-        // A compact label keeps the switcher visible beside a full tab strip;
-        // the empty strip still spells out its own open action.
-        let trigger = Button::new("project-switcher-toggle", "Open")
+        // A rail tile like the projects above it.
+        let trigger = crate::shell::project_rail::tile("project-switcher-toggle", self.expanded, "+")
+            .text_size(px(16.))
+            .font_weight(gpui::FontWeight::NORMAL)
+            .tooltip(tooltip("Open a project"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_panel(window, cx)));
 
         let panel = self.expanded.then(|| {
@@ -247,13 +248,7 @@ impl Render for ProjectSwitcher {
             .capture_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .capture_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &CloseSwitcher, window, cx| this.collapse(window, cx)))
-            .pb(px(4.))
-            .child(
-                div()
-                    .id("project-switcher-trigger")
-                    .tooltip(tooltip("Open a project"))
-                    .child(trigger),
-            )
+            .child(trigger)
             .children(panel.into_iter().flatten())
     }
 }

@@ -6,11 +6,13 @@ The native Rust app in `apps/native` (`pnpm native`) is the only client. The
 TypeScript workbench and the Electron and Tauri shells have been removed. The
 API, worker and contracts remain shared, so a feature that needs new
 control-plane data adds it there and consumes it from native. The worker is
-Rust (`apps/worker`, the `autopilot-worker` binary). The API is moving to
-Rust: `apps/server` (`autopilot-server`) owns the port and the database,
-answers the routes ported so far and forwards the rest to the TypeScript API
-(`apps/api`) it runs behind it. New routes go in `apps/server`; moving one is
-described in `docs/server.md`.
+Rust (`apps/worker`, the `autopilot-worker` binary). The control plane is
+`apps/server` (`autopilot-server`): every route, the database, the workers'
+sockets, the stream and the plugin host (`docs/server.md`). The TypeScript
+API it replaced is gone, as is the Node plugin host: built-in plugins are
+native Rust in `apps/server/src/plugins`, and installed plugins are
+WebAssembly components (Rust SDK in `crates/plugin-sdk`) run by
+`apps/plugin-runner`. New routes go in `apps/server`.
 
 ## Code structure: one implementation, reused
 
@@ -28,15 +30,15 @@ described in `docs/server.md`.
   plugin's client half (`apps/native/plugins/linear`, `.../github`),
   contributed into the Projects view's `integrations` slot; the Projects
   crate names no tracker. What connection panels share is in
-  `autopilot_kit::tracker_panel`. `apps/api` never imports from
-  `plugins/`: it reaches a tracker or forge through its registry
-  (`apps/api/src/domain/trackers.ts`, `apps/api/src/domain/providers`), and
-  never branch on a tracker's or forge's name. A plugin may import from
-  `apps/api`. Tests that need a tracker or forge in effect call
-  `startBuiltinPlugins`.
+  `autopilot_kit::tracker_panel`. The server reaches a tracker or forge
+  through the plugin host's registries (`NativeTracker`, `NativeForge` in
+  `apps/server/src/plugins/native.rs`) and never branches on a tracker's or
+  forge's name.
 - Harnesses are plugins, in two halves. `plugins/harness-*` holds the
-  harness's declaration as data (`definition.json`, typed by `definition.ts`)
-  and `server.ts`, which registers it on the control plane. Its worker half
+  harness's declaration as data (`definition.json`, typed by
+  `HarnessDefinition`) and a manifest whose server half is native
+  (`"server": { "runtime": "native", "api": 1 }`): the Rust server compiles
+  the definition in (`apps/server/build.rs`) and registers it itself. Its worker half
   is a Rust crate, `apps/worker/plugins/harness-*`, that implements
   `WorkerHarness` from `apps/worker/kit` (`autopilot-worker-kit`) and
   `include_str!`s the same `definition.json`; the worker lists the crates in
@@ -107,8 +109,11 @@ the crate, never a copy of a contract type or rule.
 Follow [`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md). The short
 version:
 
-- The platform owns git: do not commit, push, rebase or open a pull request with
-  `gh`/`glab`. The platform commits the worktree and opens the PR.
+- Your workstream branch is yours: use standard git on it (commit, merge the
+  latest base in, rebase, reset, resolve conflicts). The platform keeps only
+  what must go through it: do not push, do not change main or other branches,
+  and do not open a pull request with `gh`/`glab`. The platform commits what
+  you leave, pushes the branch and opens the PR.
 - Start from the latest base. The platform creates each workstream from a fresh
   `origin/<base>` fetch; never start from a stale checkout or the primary
   repository.
@@ -162,13 +167,18 @@ generated from and checked against this code.
   without trying this; if it truly fails, give the real error to
   `autopilot image unavailable`.
   Details: `docs/architecture/03-native-surfaces.md`.
-- Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The parity test
-  starts the server and the TypeScript API, so it needs `pnpm install`. A
+- Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The tests start
+  the server, whose plugin host runs the built-in plugins on Node, so they
+  need `pnpm install`.
+  `server:test` and `contracts:test` use cargo-nextest when it is installed
+  (`brew install cargo-nextest`): it runs the test binaries at once, about
+  two minutes for the server instead of ten (`.config/nextest.toml`). One
+  test file: `cargo nextest run -p autopilot-server --test parity_<area>`. A
   route the server owns exists only in Rust; the parity test holds it to the
   answers recorded in `apps/server/tests/fixtures/parity`. Changing what such
-  a route answers on purpose: re-record (`PARITY_RECORD=rust cargo test -p
-  autopilot-server --test parity`) and review the fixture diff
-  (`docs/server.md`).
+  a route answers on purpose: re-record (`PARITY_RECORD=rust cargo nextest
+  run -p autopilot-server --test parity_<area>`) and review the fixture diff
+  (`docs/server.md`, "Changing a route").
 - Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the

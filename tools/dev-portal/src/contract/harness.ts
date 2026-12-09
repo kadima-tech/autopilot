@@ -4,10 +4,8 @@
  * and fail when an answer is not documented exactly.
  *
  * "The real API" is what the control plane image runs: `autopilot-server`,
- * which answers the routes ported to Rust and starts the TypeScript API behind
- * it for the rest (docs/server.md). So a route that exists only in Rust is
- * checked here too, and a port is held to the same reference as the
- * TypeScript it replaced. `AUTOPILOT_SERVER_BIN` names a built binary;
+ * with its plugin host running the built-in plugins (docs/server.md).
+ * `AUTOPILOT_SERVER_BIN` names a built binary;
  * without it the debug build is built (or found up to date) with cargo.
  *
  * - Every answer's status must be documented for that route, and its body
@@ -77,7 +75,7 @@ function server(): string {
   return serverBinary;
 }
 
-/** Starts the control plane (the Rust server, the TypeScript API behind it) on a free port over a new data directory. */
+/** Starts the control plane on a free port over a new data directory. */
 export async function startApi(env: Record<string, string> = {}): Promise<RunningApi> {
   const binary = server();
   const port = await freePort();
@@ -90,10 +88,9 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
     cwd,
     env: {
       PATH: process.env.PATH ?? "",
-      // The checkout whose TypeScript API the server starts; the working
-      // directory stays the throwaway one above.
+      // The checkout whose plugins the server hosts; the working directory
+      // stays the throwaway one above.
       AUTOPILOT_REPO_ROOT: abs("."),
-      AUTOPILOT_NODE: process.execPath,
       HOME: home,
       PORT: String(port),
       DATA_DIR: dataDir,
@@ -109,7 +106,7 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
   child.stdout!.on("data", (chunk) => (log += chunk));
   child.stderr!.on("data", (chunk) => (log += chunk));
   const base = `http://127.0.0.1:${port}`;
-  // The server starts its database and then the TypeScript API before it listens.
+  // The server starts its database before it listens.
   const deadline = Date.now() + 120_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`The API exited while starting:\n${log}`);

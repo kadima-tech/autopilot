@@ -8,8 +8,13 @@ use anyhow::{Context, Result};
 
 use autopilot_server::config::{self, Config};
 use autopilot_server::db::Database;
-use autopilot_server::legacy::Legacy;
+use autopilot_server::domain::integration_sync;
+use autopilot_server::domain::terminals::TerminalManager;
+use autopilot_server::domain::step_runs::StepRuns;
+use autopilot_server::domain::worker_hub::{RunContext, WorkerHub};
+use autopilot_server::plugin_host::PluginHost;
 use autopilot_server::state::AppState;
+use autopilot_server::stream::StreamHub;
 use autopilot_server::{app, auth, env};
 
 async fn shutdown_signal() {
@@ -22,32 +27,102 @@ async fn shutdown_signal() {
 }
 
 async fn run() -> Result<()> {
-    let config = Arc::new(Config::from_env(config::find_repo_root())?);
+    let config = Arc::new(Config::from_env()?);
     auth::assert_safe_bind(&config.host, &config.auth)?;
 
     println!("[server] starting: open database");
     let database = Database::open(&config).await?;
+    println!("[server] starting: schema");
+    if let Err(err) = prepare_database(&database).await {
+        database.close().await;
+        return Err(err);
+    }
+    autopilot_server::domain::app_update::init(&config.data_dir).await;
+    // The demo project a fresh install starts with.
+    if let Err(err) = autopilot_server::domain::seed::ensure_seed(&database.pool, &config.data_dir).await {
+        eprintln!("[server] could not seed the demo project: {err:#}");
+    }
+    // Before any request is served.
+    autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
+    match autopilot_server::domain::note_capture::recover(&database.pool).await {
+        Ok(0) => {}
+        Ok(resumed) => println!("[server] resumed routing {resumed} note capture(s)"),
+        Err(err) => eprintln!("[server] could not resume the pending note captures: {err}"),
+    }
 
-    println!("[server] starting: TypeScript API");
-    let legacy = match Legacy::start(&config, &database.url).await {
-        Ok(legacy) => legacy,
+    let stream = match StreamHub::listen(&database.url, database.pool.clone()).await {
+        Ok(stream) => stream,
         Err(err) => {
             database.close().await;
-            return Err(err);
+            return Err(err).context("listening for stream announcements");
         }
     };
+    println!("[server] starting: plugins");
+    let plugin_host = PluginHost::new(&config, database.pool.clone());
+    let context = RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: plugin_host.clone() };
+    let hub = WorkerHub::new(database.pool.clone(), config.auth.clone(), context);
+    hub.configure_workspace(&config.data_dir).await;
+    hub.recover_leases().await;
+    tokio::spawn(hub.clone().run_expiry());
+    plugin_host.attach_hub(hub.clone());
+    // Before listening: a client would otherwise see every plugin as not running.
+    if let Err(err) = plugin_host.reload().await {
+        eprintln!("[server] the plugins did not start: {err:#}");
+    }
+    autopilot_server::plugins::ci_responder::poll_loop(plugin_host.clone());
+    if let Some(every) = integration_sync::poll_interval(|name| std::env::var(name).ok()) {
+        integration_sync::start_polling(database.pool.clone(), &plugin_host, every);
+    }
+    hub.recover_turns().await;
+    if let Err(err) = autopilot_server::domain::checkout_provisioning::clear(&database.pool).await {
+        eprintln!("[server] could not end the Verify steps a restart interrupted: {err}");
+    }
+    // Repository preparation runs in memory; restart what the previous process left unfinished.
+    if let Err(err) = autopilot_server::domain::workstream_prepare::prepare_pending(&hub, &database.pool).await {
+        eprintln!("[server] could not resume preparing repositories: {err}");
+    }
+    if let Err(err) = autopilot_server::domain::agent_threads::listen_for_run_ends(&database.url, hub.clone()).await {
+        plugin_host.stop().await;
+        database.close().await;
+        return Err(err).context("listening for the runs agent threads wait on");
+    }
+    let core = autopilot_server::domain::hosted_commands::Core { db: database.pool.clone(), data_dir: config.data_dir.clone(), host: plugin_host.clone(), hub: Some(hub.clone()) };
+    autopilot_server::domain::integration::start_change_sync(core.clone());
+    let cleanup = core.clone();
+    tokio::spawn(async move {
+        match autopilot_server::domain::store::archive_finished_workstreams(&cleanup.db).await {
+            Ok(0) => {}
+            Ok(count) => println!("[server] archived {count} finished workstream(s)"),
+            Err(err) => eprintln!("[server] could not archive finished workstreams: {err:#}"),
+        }
+        match autopilot_server::domain::signals::settle_merged_before_signals(&cleanup.reach()).await {
+            Ok(settled) if settled.is_empty() => {}
+            Ok(settled) => println!("[server] settled the review steps of {} merged workstream(s)", settled.len()),
+            Err(err) => eprintln!("[server] could not settle the review steps of merged workstreams: {err:#}"),
+        }
+    });
+    autopilot_server::domain::signals::start_dispatch(core);
+    tokio::spawn(hub.clone().run_bridge(database.url.clone()));
+    tokio::spawn(hub.clone().run_dispatch());
+    hub.wake();
 
+    let terminals = Arc::new(TerminalManager::default());
+    let step_runs = Arc::new(StepRuns::default());
     let state = AppState {
         config: config.clone(),
         db: database.pool.clone(),
-        legacy: legacy.clone(),
         memory_rebuilds: Default::default(),
+        hub,
+        stream,
+        terminals: terminals.clone(),
+        step_runs: step_runs.clone(),
+        plugin_host: plugin_host.clone(),
     };
     let address = format!("{}:{}", config.host, config.port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
         Ok(listener) => listener,
         Err(err) => {
-            legacy.stop().await;
+            plugin_host.stop().await;
             database.close().await;
             return Err(err).with_context(|| format!("listening on {address}"));
         }
@@ -76,8 +151,24 @@ async fn run() -> Result<()> {
     let _ = stop_tx.send(());
     // Clients hold `/api/stream` open; graceful shutdown would wait for them forever.
     let _ = tokio::time::timeout(Duration::from_secs(3), server).await;
-    legacy.stop().await;
+    terminals.close_all();
+    step_runs.close_all();
+    plugin_host.stop().await;
     database.close().await;
+    Ok(())
+}
+
+/// The schema, before anything reads the database. A database with an older
+/// build's chat tables, which only the TypeScript API moved, is refused
+/// rather than opened half-migrated.
+async fn prepare_database(database: &Database) -> Result<()> {
+    autopilot_server::db::boot_database(&database.pool).await.context("applying the database schema")?;
+    let unmoved = autopilot_server::db::unmoved_chat_tables(&database.pool).await?;
+    anyhow::ensure!(
+        unmoved.is_empty(),
+        "this database still has {} from an older build, which only the TypeScript API moved; start it once with a build from before the TypeScript API was removed",
+        unmoved.join(", ")
+    );
     Ok(())
 }
 

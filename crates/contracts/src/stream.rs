@@ -1,23 +1,29 @@
-//! Messages published through Postgres for whichever process serves
-//! `/api/stream` (`stream.ts`).
+//! Messages published through Postgres for the server's `/api/stream`
+//! (`stream.ts`).
 //!
 //! A writer sends `NOTIFY` on [`STREAM_NOTIFY_CHANNEL`] inside the transaction
 //! that made the change, so a rolled-back write is never announced. Payloads
 //! stay small (Postgres caps them at 8000 bytes): a stored chat or workstream
 //! row travels as a pointer to its `seq`, a refreshed workstream projection as
-//! its id, and a refresh hint as it is. This side builds them;
-//! the TypeScript API, which still serves the stream, reads them.
+//! its id, and a refresh hint as it is. The server listens on this channel
+//! and on [`STREAM_API_NOTIFY_CHANNEL`], where the built-in plugin host
+//! publishes.
 //!
-//! A `runtime-control` message is not for clients: it tells the worker hub,
-//! which holds the runtimes' live connections in the TypeScript API, about a
-//! decision this server made about one of them. A `ticket-access` message
-//! tells its planning service that a project was granted a value.
+//! A `runtime-control` message is not for clients: `cancel-run` and
+//! `release-workspaces` tell the worker hub to reach the workers.
 
 use serde_json::{json, Map, Value};
 
 use crate::contract;
 
 pub const STREAM_NOTIFY_CHANNEL: &str = "autopilot_stream";
+
+/// Where the built-in plugin host publishes what its plugins announce
+/// (`forwardToStream`), whole or as a pointer.
+pub const STREAM_API_NOTIFY_CHANNEL: &str = "autopilot_stream_api";
+
+/// Postgres refuses a payload of 8000 bytes or more.
+pub const STREAM_NOTIFY_MAX_BYTES: usize = 7999;
 
 /// Refresh hints: idempotent, small, and meaningful to an open client as they are.
 #[contract(rename_all = "kebab-case")]
@@ -50,6 +56,16 @@ pub fn workstream_pointer(workstream_id: &str) -> Value {
     json!({ "kind": "workstream", "workstreamId": workstream_id })
 }
 
+/// A note capture that changed, for the listener to publish its view as `kind: "note-capture"`.
+pub fn note_capture_pointer(capture_id: &str) -> Value {
+    json!({ "kind": "note-capture", "captureId": capture_id })
+}
+
+/// A client message sent whole, when it fits: the listener publishes it as it is.
+pub fn whole_message(message: Value) -> Value {
+    json!({ "kind": "message", "message": message })
+}
+
 /// A refresh hint with the fields its kind carries (`{ kind: "planning", projectId, conversationId }`).
 pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     let mut message = Map::new();
@@ -58,40 +74,133 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     Value::Object(message)
 }
 
-/// What the worker hub does about one runtime after this server decided about it.
+/// `{ kind: "chat", surface, id }`: one chat changed without a new row (`ChatEngine.changed`).
+pub fn chat_hint(surface: &str, id: &str) -> Value {
+    json!({ "kind": "chat", "surface": surface, "id": id })
+}
+
+/// What the worker hub tells the workers after a change that committed.
 #[contract(rename_all = "kebab-case")]
 pub enum RuntimeControlAction {
-    /// Trust the open connection.
-    Approved,
-    /// Reread its agent limit.
-    Limit,
-    /// Close it.
-    Disconnect,
-    /// Send every approved connection a fresh copy of the vault (install-wide, no runtime).
-    PushVault,
+    /// Tell the worker holding a cancelled run's lease to stop (names a run, no runtime).
+    CancelRun,
+    /// Remove finished workstreams' checkouts and kept desktops from the workers (names workstreams, no runtime).
+    ReleaseWorkspaces,
 }
 
 pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
 
-/// A runtime decision for the worker hub; `close` is the WebSocket close code and reason of a disconnect.
-pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Option<(u16, &str)>) -> Value {
-    let mut message = json!({ "kind": "runtime-control", "runtimeId": runtime_id, "action": action.as_str() });
-    if let Some((code, reason)) = close {
-        message["code"] = json!(code);
-        message["reason"] = json!(reason);
+/// A run was cancelled: the worker holding its lease is told to stop.
+pub fn cancel_run(run_id: &str) -> Value {
+    json!({ "kind": "runtime-control", "action": RuntimeControlAction::CancelRun.as_str(), "runId": run_id })
+}
+
+/// Finished workstreams: the workers that keep their own checkouts or desktops remove theirs.
+pub fn release_workspaces(workstream_ids: &[String]) -> Value {
+    json!({ "kind": "runtime-control", "action": RuntimeControlAction::ReleaseWorkspaces.as_str(), "workstreamIds": workstream_ids })
+}
+
+/// A notification's payload as the listener reads it (`readBridgedMessage`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BridgedMessage {
+    /// For the worker hub, never for clients; the normalised message.
+    RuntimeControl(Value),
+    /// A stored chat row: read it back by `seq` and publish it.
+    ChatRow(i64),
+    /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
+    EventRow(i64),
+    /// A workstream's projection changed: publish its view as `kind: "workstream"`.
+    WorkstreamView(String),
+    /// A note capture changed: publish its view as `kind: "note-capture"`.
+    NoteCaptureView(String),
+    /// A chat hint, a refresh hint or a whole client message, published as it is.
+    Publish(Value),
+}
+
+/// JavaScript's `Number.isSafeInteger(value) && value > 0`.
+fn seq(value: Option<&Value>) -> Option<i64> {
+    let number = value?.as_f64()?;
+    (number > 0.0 && number.fract() == 0.0 && number <= 9_007_199_254_740_991.0).then_some(number as i64)
+}
+
+fn text<'a>(message: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    message.get(key)?.as_str()
+}
+
+fn id(message: &Map<String, Value>, key: &str) -> Option<String> {
+    text(message, key).filter(|value| !value.is_empty()).map(str::to_string)
+}
+
+/// A notification's payload as a message to act on, or `None` for anything else.
+pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let message = value.as_object()?;
+    match message.get("kind").and_then(Value::as_str) {
+        Some("runtime-control") => {
+            let action = text(message, "action");
+            if action == Some(RuntimeControlAction::CancelRun.as_str()) {
+                return id(message, "runId").map(|run_id| BridgedMessage::RuntimeControl(cancel_run(&run_id)));
+            }
+            if action == Some(RuntimeControlAction::ReleaseWorkspaces.as_str()) {
+                let ids: Vec<String> = message.get("workstreamIds")?.as_array()?.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string).collect();
+                return (!ids.is_empty()).then(|| BridgedMessage::RuntimeControl(release_workspaces(&ids)));
+            }
+            None
+        }
+        Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
+        Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
+        Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
+        Some("message") => {
+            let whole = message.get("message").filter(|whole| whole.get("kind").is_some_and(Value::is_string))?;
+            Some(BridgedMessage::Publish(whole.clone()))
+        }
+        Some("chat") => {
+            if let Some(seq) = seq(message.get("seq")) {
+                return Some(BridgedMessage::ChatRow(seq));
+            }
+            let (surface, id) = (text(message, "surface")?, text(message, "id")?);
+            Some(BridgedMessage::Publish(chat_hint(surface, id)))
+        }
+        Some(kind) if STREAM_HINT_KINDS.contains(&kind) => Some(BridgedMessage::Publish(value.clone())),
+        _ => None,
     }
-    message
 }
 
-/// The vault or a subscription account changed: every approved runtime gets a fresh vault copy.
-pub fn push_vault() -> Value {
-    json!({ "kind": "runtime-control", "action": RuntimeControlAction::PushVault.as_str() })
+/* What `/api/stream` sends a client (`StreamMessage` in `packages/contracts/src/stream.ts`). */
+
+/// A stored workstream row.
+pub fn event_message(event: &crate::events::StoredEvent) -> Value {
+    json!({ "kind": "event", "seq": event.seq as i64, "event": event })
 }
 
-/// A value was granted to this project: the planning service, still in the
-/// TypeScript API, starts the tickets it unblocked (`ticketAccessChanged`).
-pub fn ticket_access(project_id: &str) -> Value {
-    json!({ "kind": "ticket-access", "projectId": project_id })
+/// A stored row of another chat (a `ChatStoredEvent`), with its seq, surface and chat id beside it.
+pub fn chat_message(event: Value) -> Value {
+    json!({ "kind": "chat", "seq": event["seq"], "surface": event["surface"], "id": event["chatId"], "event": event })
+}
+
+/// A workstream's refreshed view.
+pub fn workstream_message(workstream: Value) -> Value {
+    json!({ "kind": "workstream", "workstream": workstream })
+}
+
+/// One note capture's view.
+pub fn note_capture_message(capture: Value) -> Value {
+    json!({ "kind": "note-capture", "capture": capture })
+}
+
+/// What the stream sends once the replay is done.
+pub fn snapshot_message(snapshot: Value) -> Value {
+    json!({ "kind": "snapshot", "snapshot": snapshot })
+}
+
+/// A message's SSE id: the seq of the stored row it carries, which a client resumes after.
+pub fn message_seq(message: &Value) -> Option<i64> {
+    let carries_row = match message["kind"].as_str() {
+        Some("event") => true,
+        Some("chat") => crate::js::truthy(message.get("event")),
+        _ => false,
+    };
+    carries_row.then(|| message["seq"].as_f64()).flatten().map(|seq| seq as i64)
 }
 
 #[cfg(test)]
@@ -110,12 +219,72 @@ mod tests {
             json!({ "kind": "planning", "projectId": "p1", "conversationId": "c1" })
         );
         assert_eq!(StreamHintKind::NoteCaptures.as_str(), "note-captures");
+        assert_eq!(cancel_run("run_1"), json!({ "kind": "runtime-control", "action": "cancel-run", "runId": "run_1" }));
+        assert_eq!(note_capture_pointer("ncap_1"), json!({ "kind": "note-capture", "captureId": "ncap_1" }));
+    }
+
+    #[test]
+    fn the_listener_reads_what_stream_ts_reads() {
+        assert_eq!(read_bridged_message(r#"{"kind":"chat","seq":42}"#), Some(BridgedMessage::ChatRow(42)));
+        assert_eq!(read_bridged_message(r#"{"kind":"event","seq":7}"#), Some(BridgedMessage::EventRow(7)));
+        assert_eq!(read_bridged_message(r#"{"kind":"workstream","workstreamId":"ws_1"}"#), Some(BridgedMessage::WorkstreamView("ws_1".into())));
+        assert_eq!(read_bridged_message(r#"{"kind":"note-capture","captureId":"c1"}"#), Some(BridgedMessage::NoteCaptureView("c1".into())));
         assert_eq!(
-            runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "runtime rejected"))),
-            json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "disconnect", "code": 4003, "reason": "runtime rejected" })
+            read_bridged_message(r#"{"kind":"chat","surface":"planning","id":"pconv_1","extra":1}"#),
+            Some(BridgedMessage::Publish(json!({ "kind": "chat", "surface": "planning", "id": "pconv_1" })))
         );
-        assert_eq!(runtime_control("rt_1", RuntimeControlAction::Approved, None), json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "approved" }));
-        assert_eq!(push_vault(), json!({ "kind": "runtime-control", "action": "push-vault" }));
-        assert_eq!(ticket_access("p1"), json!({ "kind": "ticket-access", "projectId": "p1" }));
+        assert_eq!(
+            read_bridged_message(r#"{"kind":"planning","projectId":"p1","conversationId":"c1"}"#),
+            Some(BridgedMessage::Publish(json!({ "kind": "planning", "projectId": "p1", "conversationId": "c1" })))
+        );
+        assert_eq!(
+            read_bridged_message(&release_workspaces(&["ws_1".into()]).to_string()),
+            Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))
+        );
+        assert_eq!(read_bridged_message(r#"{"kind":"runtime-control","action":"release-workspaces","workstreamIds":[]}"#), None);
+        // The runtime decisions and the vault push the TypeScript API acted on are no longer sent.
+        for retired in [
+            r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r"}"#,
+            r#"{"kind":"runtime-control","action":"push-vault"}"#,
+            r#"{"kind":"ticket-access","projectId":"p1"}"#,
+            r#"{"kind":"plugins-changed"}"#,
+        ] {
+            assert_eq!(read_bridged_message(retired), None, "{retired}");
+        }
+        let workstream = json!({ "kind": "workstream", "workstream": { "id": "ws_1" } });
+        assert_eq!(read_bridged_message(&whole_message(workstream.clone()).to_string()), Some(BridgedMessage::Publish(workstream)));
+        for payload in [
+            "not json",
+            "[]",
+            "null",
+            "{}",
+            r#"{"kind":"event"}"#,
+            r#"{"kind":"workstream"}"#,
+            r#"{"kind":"chat"}"#,
+            r#"{"kind":"chat","seq":0}"#,
+            r#"{"kind":"chat","seq":"42"}"#,
+            r#"{"kind":"event","seq":-1}"#,
+            r#"{"kind":"event","seq":1.5}"#,
+            r#"{"kind":"workstream","workstreamId":""}"#,
+            r#"{"kind":"note-capture","captureId":""}"#,
+            r#"{"kind":"ticket-access","projectId":""}"#,
+            r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"explode"}"#,
+            r#"{"kind":"runtime-control","action":"approved"}"#,
+            r#"{"kind":"workstream","workstream":{}}"#,
+            r#"{"kind":"snapshot"}"#,
+            r#"{"kind":"message"}"#,
+            r#"{"kind":"message","message":[]}"#,
+            r#"{"kind":"message","message":{"seq":1}}"#,
+        ] {
+            assert_eq!(read_bridged_message(payload), None, "{payload}");
+        }
+    }
+
+    #[test]
+    fn a_message_carrying_a_stored_row_has_its_seq_as_the_id() {
+        assert_eq!(message_seq(&json!({ "kind": "event", "seq": 7, "event": {} })), Some(7));
+        assert_eq!(message_seq(&json!({ "kind": "chat", "seq": 8, "surface": "planning", "id": "c", "event": {} })), Some(8));
+        assert_eq!(message_seq(&json!({ "kind": "chat", "surface": "planning", "id": "c" })), None);
+        assert_eq!(message_seq(&json!({ "kind": "workstream", "workstream": {} })), None);
     }
 }

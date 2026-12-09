@@ -178,7 +178,7 @@ the store and out of the transcript. That is the whole rule and the only
 place it is written. `intentActivityEntries(row)` projects both row types for
 the PM, breakout and Head of Product chats.
 
-`agentStreamRows` (`apps/api/src/domain/chat/agent-stream.ts`) decides what
+`agentStreamRows` (`apps/server/src/domain/agent_stream.rs`) decides what
 those chats store for one streamed worker event: the raw event, plus the
 `agent.progress` intent line. The Head of Product stores them as they arrive
 with the turn id; its `agent.message` is still published only at completion,
@@ -216,7 +216,7 @@ both languages.
 
 ## Backend
 
-- `apps/api/src/domain/chat/`: `specs.ts` (`HARNESS_SPECS` and `CHAT_SPECS`),
+- `apps/plugin-host/src/domain/chat/`: `specs.ts` (`HARNESS_SPECS` and `CHAT_SPECS`),
   `harness-resolver.ts` (one `resolveHarness` replacing the three; keeps each
   surface's error wording), `turn-store.ts`, `turn-source.ts`,
   `sources/{workstream,planning,design}.ts`, `engine.ts`,
@@ -229,7 +229,7 @@ both languages.
 
 ### Turn sources and `chat_turns` (C6, built)
 
-- **`chat_turns`** (`apps/api/src/db/schema.ts`): `id, surface, chat_id,
+- **`chat_turns`** (`packages/contracts/src/database/schema.sql`): `id, surface, chat_id,
   request_key, status, adapter, model, profile_id, runtime_id, lease_id,
   token, epoch, expires_at, attempt, progress, summary, error, data jsonb,
   created_at, started_at, finished_at`. `surface` is `planning`, `breakout` or
@@ -291,9 +291,9 @@ source of truth for every status write. The view gives every reader one place
 to ask "what is this chat's turn" without either. Moving `runs` stays possible
 later: the view's column list is the target shape.
 
-#### Migration (`apps/api/src/db/chat-turns-migration.ts`)
+#### Migration (`apps/plugin-host/src/db/chat-turns-migration.ts`)
 
-Runs on every boot after the chat store migration (and in `db:maintenance`).
+Runs on every boot after the chat store migration.
 For each of `planning_turns` and `design_executions` that still exists:
 
 1. Fail any active `chat_turns` row whose chat also has an active legacy turn
@@ -580,7 +580,7 @@ client contract is `docs/voice.md`.
   equals `headSha` and fast-forwards the branch in the API's worktree before
   `completeRun`; a mismatch fails the run with nothing integrated. A plain
   cancel discards pushed work, a steering interrupt keeps it, matching a
-  shared worktree. Covered by `apps/api/src/domain/git-transport.test.ts`
+  shared worktree. Covered by `apps/server/tests/parity_git.rs`
   and `apps/worker/src/workspace.rs`.
 - **Forge workspaces** (additive; `capabilities.forgeWorkspace: true`).
   `claimNext` also receives `forgeWorkspace` and `fleet` (which modes some
@@ -608,8 +608,8 @@ client contract is `docs/voice.md`.
   it, so the next run starts from it on any computer; a worker that is
   shutting down waits for that push and does not report the run cancelled, so
   it resumes. `cancel` still carries `keepWork` for older workers, which drop a
-  cancelled turn's work without it. Covered by `apps/api/src/domain/forge-workspace.test.ts`, which
-  runs with a repository manager that throws on every git call.
+  cancelled turn's work without it. Covered by `apps/server/src/domain/forge_workspace.rs` and
+  `apps/server/tests/parity_forge.rs`.
 - The tool shim is table-driven: each verb and alias names one grant and the
   lease's `toolGrants` give its URL. A verb without a grant is refused locally
   ("not available on this run"). Breakouts are granted context, focus, action,
@@ -624,8 +624,8 @@ client contract is `docs/voice.md`.
   design rows leave `workstream_id` and `run_id` null, so every existing
   workstream reader (projections, boot rebuild, run lookups, Conductor sync)
   is unchanged.
-- `migrateChatStore` (`apps/api/src/db/chat-store-migration.ts`) runs after
-  the schema on every boot and in `db:maintenance`:
+- `migrateChatStore` (`apps/plugin-host/src/db/chat-store-migration.ts`) runs after
+  the schema on every boot:
   - If `planning_events` exists, it is copied into `events` in one
     transaction (surface `breakout` for breakout conversations, otherwise
     `planning`; MCP conversations are `planning`), with explicit seqs after

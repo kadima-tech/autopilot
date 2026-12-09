@@ -92,6 +92,8 @@ pub struct AppServerOptions {
     pub sandbox: String,
     /// Directories outside the worktree the sandboxed run may write to.
     pub writable_roots: Vec<String>,
+    /// Further `-c` overrides, such as the run's MCP servers.
+    pub config: Vec<String>,
     pub prompt: String,
     pub images: Vec<String>,
     pub resume_session_id: Option<String>,
@@ -110,10 +112,11 @@ pub struct AppServerResult {
     pub session_id: Option<String>,
 }
 
-/// How the app-server is started: its sandbox configuration applies to every thread.
-pub fn app_server_args(sandbox: &str, writable_roots: &[String]) -> Vec<String> {
+/// How the app-server is started: its sandbox and other configuration apply to every thread.
+pub fn app_server_args(sandbox: &str, writable_roots: &[String], config: &[String]) -> Vec<String> {
     let mut args = vec!["app-server".to_owned()];
     args.extend(sandbox_config(sandbox, writable_roots));
+    args.extend(config.iter().cloned());
     args.extend(["--listen".to_owned(), "stdio://".to_owned()]);
     args
 }
@@ -149,7 +152,7 @@ fn tail(stderr: &str) -> String {
 impl Connection {
     fn spawn(options: &AppServerOptions) -> anyhow::Result<Self> {
         let mut child = tokio::process::Command::new(&options.binary)
-            .args(app_server_args(&options.sandbox, &options.writable_roots))
+            .args(app_server_args(&options.sandbox, &options.writable_roots, &options.config))
             .current_dir(&options.cwd)
             .env_clear()
             .envs(&options.env)

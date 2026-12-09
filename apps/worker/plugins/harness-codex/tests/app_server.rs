@@ -51,6 +51,7 @@ fn options(binary: PathBuf, calls: Arc<AtomicUsize>, forced: Arc<AtomicUsize>, f
         model: Some("gpt-test".into()),
         sandbox: "workspace-write".into(),
         writable_roots: Vec::new(),
+        config: Vec::new(),
         prompt: "Reply with exactly: hello".into(),
         images: Vec::new(),
         resume_session_id: None,

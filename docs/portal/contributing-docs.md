@@ -23,11 +23,10 @@ request as the code they describe.
 
 | Page | Source |
 | --- | --- |
-| [API reference](../api/openapi.yaml) ([openapi.json](reference/openapi.json)) | The area files in `docs/api`, plus from the code: which routes exist (Fastify registrations in `apps/api/src` and `plugins/*`, axum routes in `apps/server/src`), who may call each (`isPublicRoute`), which process serves it, and every schema the area files name but do not define (the contracts' zod schemas and TypeScript types of that name) |
-| [Commands](reference/commands.md) | `CommandPayloads` in `packages/contracts/src/index.ts` (schemas and their JSDoc) and `PORTED` in `apps/server/src/domain/commands.rs` |
-| [MCP tool reference](reference/mcp-tools.md) | `MCP_TOOLS` in `apps/api/src/domain/mcp.ts` and the scopes in `packages/contracts/src/mcp.ts` |
+| [API reference](../api/openapi.yaml) ([openapi.json](reference/openapi.json)) | The area files in `docs/api`, plus from the code: which routes exist (axum routes in `apps/server/src`, the built-in plugins' Fastify registrations in `plugins/*`), who may call each (`is_public_route` in `apps/server/src/auth.rs`), which process serves it, and every schema the area files name but do not define (the contracts' zod schemas and TypeScript types of that name) |
+| [Commands](reference/commands.md) | `CommandPayloads` in `packages/contracts/src/index.ts` (schemas and their JSDoc) |
+| [MCP tool reference](reference/mcp-tools.md) | `MCP_TOOLS` and the scopes in `packages/contracts/src/mcp.ts` |
 | [Plugin manifest](reference/plugin-manifest.md) | The manifest schemas in `packages/contracts/src/workspace.ts` and every `plugin.json` and example manifest |
-| [Server plugin API](reference/plugin-host-api.md) | `packages/plugin-api/src/index.ts` and its JSDoc |
 | [Components](reference/components.md) | `Cargo.toml`, `pnpm-workspace.yaml`, each component's own `description`, and `docs/portal/areas.json` |
 
 A hand-written page can also hold a generated region, filled in by
@@ -81,8 +80,8 @@ checks run as tests (`pnpm --filter @autopilot/dev-portal test`), which
 
 Written by hand, the reference could still say one thing while the API does
 another. The contract tests in `tools/dev-portal/src/contract`, one per area,
-start the control plane as the image runs it (`autopilot-server`, with the
-TypeScript API behind it for the routes not yet ported to Rust) over a fresh
+start the control plane as the image runs it (`autopilot-server`, with its
+plugin host) over a fresh
 data directory, send it requests, and fail when:
 
 - an answer's status is not documented for that route, or its body does not

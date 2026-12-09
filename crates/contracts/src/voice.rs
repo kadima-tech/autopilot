@@ -286,6 +286,39 @@ impl VoiceVia {
     }
 }
 
+pub const VOICE_TOOLS: &[&str] = &["status", "pending", "show", "instruct_pm", "start_work", "stop_work", "decide"];
+
+/// The Head of Product's tools: it reads any project, directs and asks its
+/// PM, and never starts, stops or approves anything itself.
+pub const HEAD_OF_PRODUCT_TOOLS: &[&str] = &["status", "pending", "instruct_pm", "ask_pm"];
+
+/// `SUPERVISOR_CHAT_TOOLS`: the prefix one chat on the supervisor surface
+/// calls its tools by, and those tools.
+pub fn supervisor_chat_tools(chat_id: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match chat_id {
+        VOICE_CHAT_ID => Some(("voice", VOICE_TOOLS)),
+        crate::supervisor::SUPERVISOR_ID => Some(("supervisor", HEAD_OF_PRODUCT_TOOLS)),
+        _ => None,
+    }
+}
+
+/// `SUPERVISOR_TOOL_USAGE[tool]`: what the agent is told about one of its tools.
+pub fn supervisor_tool_usage(tool: &str) -> &'static str {
+    crate::constants::value("SUPERVISOR_TOOL_USAGE").get(tool).and_then(Value::as_str).unwrap_or_default()
+}
+
+pub fn voice_objective() -> &'static str {
+    crate::constants::text("VOICE_OBJECTIVE")
+}
+
+pub fn voice_system_notice() -> &'static str {
+    crate::constants::text("VOICE_SYSTEM_NOTICE")
+}
+
+pub fn voice_likely_note() -> &'static str {
+    crate::constants::text("VOICE_LIKELY_NOTE")
+}
+
 /// The `ui.focus` chat event: the app navigates to `target` and highlights it.
 #[view]
 pub struct VoiceFocus {

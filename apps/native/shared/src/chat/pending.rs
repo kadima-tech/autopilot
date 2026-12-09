@@ -1,7 +1,7 @@
 //! Queue and steer: messages a chat accepted while a turn was running, a
 //! port of `ChatPendingMessage`/`ChatDelivery` in
 //! `packages/contracts/src/chat.ts`. The server keeps and delivers them
-//! (`apps/api/src/domain/chat/pending.ts`); this module holds the wording
+//! (`apps/server/src/domain/chat_engine.rs`); this module holds the wording
 //! and the command payloads every chat surface shares.
 
 use super::ChatRef;

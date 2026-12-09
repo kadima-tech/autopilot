@@ -87,3 +87,33 @@ export function repositoryNameFromRemote(remoteUrl: string | null | undefined): 
   const parts = cleaned.split(/[\\/:]/).filter(Boolean);
   return parts.at(-1) ?? null;
 }
+
+/** The advisory lock both control-plane processes hold while writing a mirror; `$1` is the mirror's directory name. */
+export const MIRROR_LOCK_KEY = "hashtextextended('autopilot-mirror:' || $1, 0)";
+
+/**
+ * Rejects every ref update except the lease's push ref, and every deletion.
+ *
+ * Git's own `receive.hideRefs` also refuses hidden refs, but the workstream
+ * branch must stay advertised so a push sends only new objects, so the branch
+ * itself is guarded here.
+ */
+export const GIT_PRE_RECEIVE_HOOK = `#!/bin/sh
+# Installed by Autopilot for pushes through /api/git.
+if [ -z "$AUTOPILOT_PUSH_REF" ]; then
+  echo "autopilot: this repository accepts pushes only through a lease" >&2
+  exit 1
+fi
+status=0
+while read -r old new ref; do
+  if [ "$ref" != "$AUTOPILOT_PUSH_REF" ]; then
+    echo "autopilot: this lease may push only $AUTOPILOT_PUSH_REF, not $ref" >&2
+    status=1
+  fi
+  case "$new" in
+    *[!0]*) ;;
+    *) echo "autopilot: deleting $ref is not allowed" >&2; status=1 ;;
+  esac
+done
+exit $status
+`;

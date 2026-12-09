@@ -37,9 +37,9 @@ use autopilot_shared::design::ProjectTask;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::memory::{MemoryDetail, MemorySearchResponse, WorkerMemoryContext};
 use autopilot_shared::planning::{
-    open_decisions, BreakoutFilter, NoteFilter, PlanningConversation, PlanningDetail,
-    PlanningOverview,
-    PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
+    notes_should_reload, open_decisions, BreakoutFilter, NoteFilter, PlanningConversation,
+    PlanningDetail, PlanningOverview, PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY,
+    AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
 use autopilot_shared::terminal::TerminalScope;
@@ -120,6 +120,7 @@ pub struct PlanningScreen {
     history: Loaded<PlanningDetail>,
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
+    notes_read: screen::Coalesced,
     /// The Notes tab's search and status filter; both narrow the loaded list.
     notes_query: Entity<TextInput>,
     notes_filter: NoteFilter,
@@ -290,6 +291,7 @@ impl PlanningScreen {
             history: Loaded::default(),
             history_before: None,
             notes: Loaded::default(),
+            notes_read: screen::Coalesced::default(),
             notes_query,
             notes_filter: NoteFilter::default(),
             notes_selected: BTreeSet::new(),
@@ -440,7 +442,16 @@ impl PlanningScreen {
                     self.load_mcps(cx);
                 }
             }
-            StreamMessage::Other(kind) if kind == "notes" && self.tab == PlanningTab::Notes => {
+            StreamMessage::Other(kind)
+                if kind == "notes"
+                    && notes_should_reload(
+                        self.tab == PlanningTab::Notes,
+                        self.project.is_some(),
+                        self.project.as_deref() == Some(self.notes.key.as_str())
+                            && self.notes.value.is_some(),
+                        true,
+                    ) =>
+            {
                 self.load_notes(cx);
             }
             StreamMessage::Planning { project_id, .. }
@@ -559,8 +570,13 @@ impl PlanningScreen {
                 }
             }
             PlanningTab::Notes
-                if self.project.as_deref() != Some(self.notes.key.as_str())
-                    || self.notes.value.is_none() =>
+                if notes_should_reload(
+                    true,
+                    self.project.is_some(),
+                    self.project.as_deref() == Some(self.notes.key.as_str())
+                        && self.notes.value.is_some(),
+                    false,
+                ) =>
             {
                 self.load_notes(cx);
             }
@@ -659,7 +675,7 @@ impl PlanningScreen {
                 ..Default::default()
             };
         }
-        if self.notes.loading {
+        if !self.notes_read.start() {
             return;
         }
         self.notes.loading = true;
@@ -669,33 +685,33 @@ impl PlanningScreen {
             cx,
             move |client| client.project_notes(&request),
             move |this, result, stage, cx| {
-                if this.notes.key != project {
-                    return;
-                }
-                if stage.refreshing() && this.notes.value.is_some() {
-                    return;
-                }
-                this.notes.refreshing = stage.refreshing();
-                this.notes.loading = stage.refreshing();
-                match result {
-                    Ok(notes) => {
-                        this.notes_selected
-                            .retain(|id| notes.iter().any(|note| &note.id == id));
-                        // Like a notes app, the pane shows a note from the
-                        // start: the newest open one until another is picked.
-                        let first = notes
-                            .iter()
-                            .find(|note| note.is_open())
-                            .map(|note| note.id.clone());
-                        this.notes.value = Some(notes);
-                        if this.note_open.key.is_empty() && !this.note_draft {
-                            if let Some(first) = first {
-                                this.open_note(first, cx);
+                let current = this.notes.key == project;
+                if current && !(stage.refreshing() && this.notes.value.is_some()) {
+                    this.notes.refreshing = stage.refreshing();
+                    this.notes.loading = stage.refreshing();
+                    match result {
+                        Ok(notes) => {
+                            this.notes_selected
+                                .retain(|id| notes.iter().any(|note| &note.id == id));
+                            // Like a notes app, the pane shows a note from the
+                            // start: the newest open one until another is picked.
+                            let first = notes
+                                .iter()
+                                .find(|note| note.is_open())
+                                .map(|note| note.id.clone());
+                            this.notes.value = Some(notes);
+                            if this.note_open.key.is_empty() && !this.note_draft {
+                                if let Some(first) = first {
+                                    this.open_note(first, cx);
+                                }
                             }
+                            this.notes.error = None;
                         }
-                        this.notes.error = None;
+                        Err(error) => this.notes.error = Some(error.to_string()),
                     }
-                    Err(error) => this.notes.error = Some(error.to_string()),
+                }
+                if !stage.refreshing() && this.notes_read.finish() {
+                    this.load_notes(cx);
                 }
             },
         );

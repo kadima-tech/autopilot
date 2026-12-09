@@ -3,10 +3,11 @@
 //! state.
 
 use crate::marks::state_glyph;
-use autopilot_shared::present::palette::{NEW_TASK, SEARCH_PLACEHOLDER};
+use autopilot_shared::present::palette::NEW_TASK;
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_shared::present::{GroupKey, StateMark};
 use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::badge::Tag;
 use autopilot_ui::{
     tooltip, Button, Collapsible, CountTone, DotTone, EmptyNote, Panel, Resizable, SearchField,
     SelectableList, StatusDot,
@@ -26,6 +27,9 @@ pub struct Row {
     pub state: Option<StateMark>,
     /// What the row leaves out, on hover: the state and the full status.
     pub detail: Option<SharedString>,
+    /// What kind of item it is, as a quiet tag before [`Row::sub`] (a
+    /// workstream's workflow step); `None` for the usual kind.
+    pub tag: Option<SharedString>,
 }
 
 pub struct Group {
@@ -49,20 +53,18 @@ pub struct Sidebar {
     pub on_toggle: OnToggle,
     /// Called with the row's index among all navigable rows.
     pub on_select: OnSelect,
-    /// The search box opens the command palette, as on the web.
-    pub on_search: OnPress,
     pub on_new_task: OnPress,
 }
 
-/// The search box and the primary create button above a sidebar's groups
-/// (`.search`, `.sidebar-new-task`).
-pub fn tools(search: SearchField, create: Button) -> AnyElement {
+/// A sidebar's own search box (when it filters the list) and the primary
+/// create button above its groups (`.search`, `.sidebar-new-task`).
+pub fn tools(search: Option<SearchField>, create: Button) -> AnyElement {
     div()
         .flex_none()
         .flex()
         .flex_col()
         .pt(px(12.))
-        .child(search)
+        .children(search.map(|search| div().mx(px(12.)).mb(px(10.)).child(search)))
         .child(
             div()
                 .mx(px(12.))
@@ -203,12 +205,22 @@ fn render_row(ix: usize, row: &Row, selected: bool) -> AnyElement {
                 )
                 .child(
                     div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(text::small())
-                        .text_color(color(if selected { base.dim } else { base.faint }))
-                        .child(row.sub.clone()),
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .children(row.tag.clone().map(Tag::new))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(text::small())
+                                .text_color(color(if selected { base.dim } else { base.faint }))
+                                .child(row.sub.clone()),
+                        ),
                 ),
         )
         .into_any_element()
@@ -220,17 +232,14 @@ impl RenderOnce for Sidebar {
             groups,
             on_toggle,
             on_select,
-            on_search,
             on_new_task,
         } = self;
         let panel = Panel::new()
             .size_full()
             .border_r_1()
+            // Search is in the top navbar, for every view.
             .child(tools(
-                SearchField::new("sidebar-search")
-                    .placeholder(SEARCH_PLACEHOLDER)
-                    .keycap("⌘K")
-                    .on_click(move |_, window, cx| on_search(window, cx)),
+                None,
                 Button::new("sidebar-new-task", format!("+ {NEW_TASK}"))
                     .on_click(move |_, window, cx| on_new_task(window, cx)),
             ))

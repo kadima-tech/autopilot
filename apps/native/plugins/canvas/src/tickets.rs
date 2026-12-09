@@ -3,7 +3,7 @@
 //! canvas, where its design sub-agent's proposals stack in rounds. Each round
 //! is a proposal room, drawn on the same board as the application canvas;
 //! each proposal is a frame in its round. The server half is
-//! `plugins/canvas/tickets.ts`; this is its lenient read side and the wording
+//! `autopilot_contracts::canvas`; this is its lenient read side and the wording
 //! the view shows. No GPUI here, so all of it is tested.
 
 use crate::design::Tokens;

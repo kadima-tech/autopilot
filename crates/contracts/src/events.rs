@@ -26,8 +26,9 @@ pub struct WorkstreamCreated {
     pub goal: String,
     pub branch: String,
     pub base_branch: String,
+    /// Absent for an investigation, which has no repository.
     #[contract(id)]
-    pub repo_id: String,
+    pub repo_id: Option<String>,
 }
 
 #[contract]
@@ -137,6 +138,55 @@ pub struct DiscoveryDecided {
     pub decision: DiscoveryDecisionKind,
     #[contract(default)]
     pub message: String,
+}
+
+/// What the workflow did on its own after a review: the reason, shown in the
+/// timeline so the user can see why it happened.
+#[contract]
+pub enum ReviewAutomationAction {
+    /// A changes-requested review started another engineering round.
+    Retrigger,
+    /// The round limit was reached; a person decides what happens next.
+    RoundLimit,
+    /// An approved change was merged.
+    Merge,
+    /// An approved change was not merged, and why.
+    MergeBlocked,
+}
+
+/// Where a workflow step's node turn stands.
+#[contract]
+pub enum StepState {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// A workflow step workstream's node turn moved on (`discovery`, `review`,
+/// `debt`); the message says how, in words.
+#[contract]
+pub struct StepStatus {
+    #[contract(id)]
+    pub turn_id: String,
+    pub status: StepState,
+    #[contract(default)]
+    pub message: String,
+}
+
+/// The workflow acted on a review's result without a person.
+#[contract]
+pub struct ReviewAutomated {
+    pub action: ReviewAutomationAction,
+    #[contract(default)]
+    pub message: String,
+    /// The automatic round this started, from 1.
+    #[contract(min = 0)]
+    pub round: Option<i64>,
+    /// The most automatic rounds the review node allows.
+    #[contract(min = 0)]
+    pub max_rounds: Option<i64>,
 }
 
 #[contract]
@@ -298,6 +348,7 @@ pub struct AgentMessage {
     pub text: String,
     #[contract(default)]
     pub r#final: bool,
+    pub partial: Option<bool>,
 }
 
 /// A screenshot the agent published while it worked: a reference only.
@@ -753,6 +804,8 @@ payloads! {
         "project_task.started" => ProjectTaskStarted(ProjectTaskStarted),
         "discovery.recorded" => DiscoveryRecorded(DiscoveryRecorded),
         "discovery.decided" => DiscoveryDecided(DiscoveryDecided),
+        "review.automated" => ReviewAutomated(ReviewAutomated),
+        "step.status" => StepStatus(StepStatus),
         "routing.decided" => RoutingDecided(RoutingDecided),
         "approval.requested" => ApprovalRequested(ApprovalRequested),
         "approval.resolved" => ApprovalResolved(ApprovalResolved),
@@ -846,6 +899,8 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("project_task.started", &[("message", 2_000)]),
     ("discovery.recorded", &[("message", 16_000)]),
     ("discovery.decided", &[("message", 8_000)]),
+    ("review.automated", &[("message", 8_000)]),
+    ("step.status", &[("message", 16_000)]),
     ("workstream.created", &[("goal", 1_000_000)]),
     ("user.message", &[("text", 1_000_000)]),
     ("agent.message", &[("text", 256_000)]),

@@ -1,0 +1,2561 @@
+[
+  {
+    "step": "GET /api/import/conductor",
+    "request": null,
+    "status": 200,
+    "response": {
+      "available": false,
+      "candidates": [],
+      "checkedAt": "<generated>",
+      "counts": {
+        "alreadyImported": 0.0,
+        "openProjects": 0.0,
+        "projects": 0.0
+      },
+      "dbPath": null,
+      "detail": "No Conductor database found. Looked in <fixture>/conductor.db, <fixture>/home/Library/Application Support/com.conductor.app/conductor.db, <fixture>/home/Library/Application Support/Conductor/conductor.db.",
+      "organizations": []
+    }
+  },
+  {
+    "step": "GET /api/import/conductor",
+    "request": null,
+    "status": 200,
+    "response": {
+      "available": true,
+      "candidates": [
+        {
+          "alreadyImported": false,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": null,
+          "externalId": "r_app",
+          "hidden": false,
+          "lastActiveAt": "<generated>",
+          "name": "Back Office",
+          "openWorkspaceCount": 3.0,
+          "organization": "kadima-tech",
+          "reason": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "rootPath": "<fixture>/main-checkout",
+          "rootPathExists": true,
+          "slug": "back-office",
+          "workspaceCount": 5.0,
+          "workspaces": [
+            {
+              "archived": false,
+              "baseBranch": "main",
+              "branch": "dev/warsaw",
+              "changes": null,
+              "id": "w_progress",
+              "name": "warsaw",
+              "path": "<fixture>/warsaw",
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": {
+                "adapter": "opencode",
+                "harness": "acp",
+                "id": "s_b",
+                "model": "opencode/openrouter/z-ai/glm-5.2",
+                "sessionId": "ses_123"
+              },
+              "state": "ready",
+              "status": "in-progress",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": false,
+              "baseBranch": "main",
+              "branch": "dev/lima",
+              "changes": null,
+              "id": "w_empty",
+              "name": "lima",
+              "path": "<fixture>/lima",
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": {
+                "adapter": "codex",
+                "harness": "codex",
+                "id": "s_d",
+                "model": null,
+                "sessionId": null
+              },
+              "state": "ready",
+              "status": "in-progress",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": false,
+              "baseBranch": null,
+              "branch": "w_review",
+              "changes": null,
+              "id": "w_review",
+              "name": "oslo",
+              "path": "<fixture>/gone",
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": {
+                "adapter": null,
+                "harness": "cursor",
+                "id": "s_c",
+                "model": "gpt-5",
+                "sessionId": null
+              },
+              "state": "ready",
+              "status": "in-review",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": true,
+              "baseBranch": "main",
+              "branch": "dev/rome",
+              "changes": null,
+              "id": "w_archived",
+              "name": "rome",
+              "path": null,
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": null,
+              "state": "archived",
+              "status": "done",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": true,
+              "baseBranch": "main",
+              "branch": "dev/paris",
+              "changes": null,
+              "id": "w_flag",
+              "name": "paris",
+              "path": null,
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": null,
+              "state": "ready",
+              "status": "done",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "alreadyImported": false,
+          "available": false,
+          "defaultBranch": "development",
+          "existingProjectId": null,
+          "externalId": "r_notes",
+          "hidden": true,
+          "lastActiveAt": "<generated>",
+          "name": "notes",
+          "openWorkspaceCount": 1.0,
+          "organization": null,
+          "reason": "The Conductor checkout is missing and the repository has no remote to clone.",
+          "remoteUrl": null,
+          "rootPath": "<fixture>/missing",
+          "rootPathExists": false,
+          "slug": "notes",
+          "workspaceCount": 1.0,
+          "workspaces": [
+            {
+              "archived": false,
+              "baseBranch": null,
+              "branch": "notes-1",
+              "changes": null,
+              "id": "w_hidden",
+              "name": "notes",
+              "path": null,
+              "remoteUrl": null,
+              "session": null,
+              "state": "ready",
+              "status": "in-progress",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "alreadyImported": false,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": null,
+          "externalId": "r_side",
+          "hidden": false,
+          "lastActiveAt": null,
+          "name": "side",
+          "openWorkspaceCount": 1.0,
+          "organization": "acme",
+          "reason": "The local checkout is missing; the mirror will be cloned from the remote.",
+          "remoteUrl": "git@gitlab.com:acme/side.git",
+          "rootPath": null,
+          "rootPathExists": false,
+          "slug": "side",
+          "workspaceCount": 1.0,
+          "workspaces": [
+            {
+              "archived": false,
+              "baseBranch": null,
+              "branch": "side-branch",
+              "changes": null,
+              "id": "w_side",
+              "name": "side-branch",
+              "path": null,
+              "remoteUrl": "git@gitlab.com:acme/side.git",
+              "session": null,
+              "state": "ready",
+              "status": "canceled",
+              "updatedAt": null
+            }
+          ]
+        },
+        {
+          "alreadyImported": true,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": "proj_existing",
+          "externalId": "r_dup",
+          "hidden": false,
+          "lastActiveAt": null,
+          "name": "existing",
+          "openWorkspaceCount": 0.0,
+          "organization": "acme",
+          "reason": "The local checkout is missing; the mirror will be cloned from the remote.",
+          "remoteUrl": "git@github.com:acme/Existing.git",
+          "rootPath": null,
+          "rootPathExists": false,
+          "slug": "existing",
+          "workspaceCount": 0.0,
+          "workspaces": []
+        },
+        {
+          "alreadyImported": false,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": null,
+          "externalId": "r_same",
+          "hidden": false,
+          "lastActiveAt": null,
+          "name": "Back Office",
+          "openWorkspaceCount": 0.0,
+          "organization": "other-org",
+          "reason": "The local checkout is missing; the mirror will be cloned from the remote.",
+          "remoteUrl": "https://github.com/other-org/back-office",
+          "rootPath": null,
+          "rootPathExists": false,
+          "slug": "back-office",
+          "workspaceCount": 0.0,
+          "workspaces": []
+        }
+      ],
+      "checkedAt": "<generated>",
+      "counts": {
+        "alreadyImported": 1.0,
+        "openProjects": 3.0,
+        "projects": 5.0
+      },
+      "dbPath": "<fixture>/conductor.db",
+      "detail": "Found 5 Conductor repositories (3 with open workspaces).",
+      "organizations": [
+        "acme",
+        "kadima-tech",
+        "other-org"
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "externalIds": [
+          "r_unknown",
+          "r_dup"
+        ]
+      },
+      "type": "project.importConductor"
+    },
+    "status": 400,
+    "response": {
+      "error": "The selected repositories are already imported or unavailable.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "externalIds": [
+          "r_app",
+          "r_notes",
+          "r_dup",
+          "r_unknown"
+        ]
+      },
+      "type": "project.importConductor"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "history": 3.0,
+        "imported": [
+          {
+            "externalId": "r_app",
+            "name": "Back Office",
+            "organization": "kadima-tech",
+            "projectId": "<id>"
+          }
+        ],
+        "messages": 6.0,
+        "projects": [
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "proj_notes",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Notes API",
+            "openWorkspaces": 0.0,
+            "organization": null,
+            "provider": "local",
+            "repoName": "notes-api",
+            "repositories": [
+              {
+                "activeWorkstreams": 0.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "repo_notes",
+                "localSources": [],
+                "name": "notes-api",
+                "organization": null,
+                "provider": "local",
+                "remoteUrl": "<data>/seed/notes-api",
+                "sortOrder": 0.0,
+                "workstreamCount": 0.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "notes-api",
+            "sortOrder": 0.0,
+            "source": null,
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "proj_existing",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Existing",
+            "openWorkspaces": 0.0,
+            "organization": "acme",
+            "provider": "github",
+            "repoName": "existing",
+            "repositories": [
+              {
+                "activeWorkstreams": 0.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "repo_existing",
+                "localSources": [],
+                "name": "existing",
+                "organization": "acme",
+                "provider": "github",
+                "remoteUrl": "https://github.com/acme/existing",
+                "sortOrder": 0.0,
+                "workstreamCount": 0.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "existing",
+            "sortOrder": 0.0,
+            "source": null,
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": false,
+            "id": "proj_taken",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Taken",
+            "openWorkspaces": 0.0,
+            "organization": null,
+            "provider": "local",
+            "repoName": null,
+            "repositories": [],
+            "repositoryCount": 0.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "back-office",
+            "sortOrder": 1.0,
+            "source": null,
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": true,
+            "activeWorkstreams": 3.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "<id>",
+            "integrations": [],
+            "lastActiveAt": "<generated>",
+            "name": "Back Office",
+            "openWorkspaces": 3.0,
+            "organization": "kadima-tech",
+            "provider": "github",
+            "repoName": "Back Office",
+            "repositories": [
+              {
+                "activeWorkstreams": 3.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "<id>",
+                "localSources": [],
+                "name": "Back Office",
+                "organization": "kadima-tech",
+                "provider": "github",
+                "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+                "sortOrder": 0.0,
+                "workstreamCount": 3.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "back-office-kadima-tech",
+            "sortOrder": 2.0,
+            "source": "conductor",
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 5.0,
+            "updatedAt": "<generated>"
+          }
+        ],
+        "skipped": [
+          {
+            "externalId": "r_notes",
+            "name": "notes",
+            "reason": "The Conductor checkout is missing and the repository has no remote to clone."
+          },
+          {
+            "externalId": "r_dup",
+            "name": "existing",
+            "reason": "Already imported"
+          },
+          {
+            "externalId": "r_unknown",
+            "name": "r_unknown",
+            "reason": "Not found in the Conductor catalog"
+          }
+        ],
+        "workstreams": 3.0
+      }
+    }
+  },
+  {
+    "step": "projects",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Existing",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "existing",
+        "sort_order": 0.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Notes API",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "notes-api",
+        "sort_order": 0.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Taken",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "back-office",
+        "sort_order": 1.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": "r_app",
+        "external_source": "conductor",
+        "last_active_at": "2026-11-08T01:00:00+00:00",
+        "name": "Back Office",
+        "open_workspace_count": 3.0,
+        "organization": "kadima-tech",
+        "slug": "back-office-kadima-tech",
+        "sort_order": 2.0,
+        "workspace_count": 5.0
+      }
+    ]
+  },
+  {
+    "step": "repositories",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<id>.git",
+        "name": "Back Office",
+        "remote_url": "https://github.com/kadima-tech/back-office.git",
+        "slug": "back-office-kadima-tech",
+        "source_path": "<fixture>/main-checkout"
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "/tmp/existing",
+        "name": "existing",
+        "remote_url": "https://github.com/acme/existing",
+        "slug": "existing",
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/repo_notes.git",
+        "name": "notes-api",
+        "remote_url": "<data>/seed/notes-api",
+        "slug": "notes-api",
+        "source_path": null
+      }
+    ]
+  },
+  {
+    "step": "workstreams",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "dev/lima",
+        "created_at": "2026-11-07T01:00:00+00:00",
+        "external_id": "w_empty",
+        "external_path": "<fixture>/lima",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": "codex",
+          "harness": "codex",
+          "id": "s_d",
+          "model": null,
+          "sessionId": null
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "running",
+        "title": "lima"
+      },
+      {
+        "base_branch": "main",
+        "branch": "dev/warsaw",
+        "created_at": "2026-11-08T01:00:00+00:00",
+        "external_id": "w_progress",
+        "external_path": "<fixture>/warsaw",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": "opencode",
+          "harness": "acp",
+          "id": "s_b",
+          "model": "opencode/openrouter/z-ai/glm-5.2",
+          "sessionId": "ses_123"
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "running",
+        "title": "warsaw"
+      },
+      {
+        "base_branch": "main",
+        "branch": "w_review",
+        "created_at": "2026-11-06T01:00:00+00:00",
+        "external_id": "w_review",
+        "external_path": "<fixture>/gone",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": null,
+          "harness": "cursor",
+          "id": "s_c",
+          "model": "gpt-5",
+          "sessionId": null
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "ready_for_review",
+        "title": "oslo"
+      }
+    ]
+  },
+  {
+    "step": "events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_progress",
+        "payload": {
+          "adapter": "opencode",
+          "baseBranch": "main",
+          "branch": "dev/warsaw",
+          "harness": "acp",
+          "model": "opencode/openrouter/z-ai/glm-5.2",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": "ses_123",
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_progress",
+          "workspaceName": "warsaw"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-07T00:00:05+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "plain text from an older build"
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:01+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<id>",
+              "mimeType": "image/png",
+              "name": "screen.png",
+              "size": 29.0
+            }
+          ],
+          "text": "Look at this and @gone.png please"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:02+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "Here is the plan."
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:06+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "The model is overloaded."
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:07+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<id>",
+              "mimeType": "image/png",
+              "name": "screen.png",
+              "size": 29.0
+            }
+          ],
+          "text": ""
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_empty",
+        "payload": {
+          "adapter": "codex",
+          "baseBranch": "main",
+          "branch": "dev/lima",
+          "harness": "codex",
+          "model": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_empty",
+          "workspaceName": "lima"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "w_review",
+          "harness": "cursor",
+          "model": "gpt-5",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "ready_for_review",
+          "workspaceId": "w_review",
+          "workspaceName": "oslo"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-06T00:00:01+00:00",
+        "external_id": "w_review",
+        "payload": {
+          "attachments": [],
+          "text": "Review it"
+        },
+        "type": "user.message"
+      }
+    ]
+  },
+  {
+    "step": "attachments",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "external_id": "w_progress",
+        "mime_type": "image/png",
+        "name": "screen.png",
+        "run_id": null,
+        "sha256": "71fde3856a298a052c6edb5155638d8422114e55bf0e28374d90dea8be99ef6c",
+        "size": 29.0,
+        "storage": "file",
+        "task_id": null
+      },
+      {
+        "external_id": "w_progress",
+        "mime_type": "image/png",
+        "name": "screen.png",
+        "run_id": null,
+        "sha256": "71fde3856a298a052c6edb5155638d8422114e55bf0e28374d90dea8be99ef6c",
+        "size": 29.0,
+        "storage": "file",
+        "task_id": null
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "project.importConductor"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "history": 1.0,
+        "imported": [
+          {
+            "externalId": "r_side",
+            "name": "side",
+            "organization": "acme",
+            "projectId": "<id>"
+          },
+          {
+            "externalId": "r_same",
+            "name": "Back Office",
+            "organization": "other-org",
+            "projectId": "<id>"
+          }
+        ],
+        "messages": 0.0,
+        "projects": [
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "proj_notes",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Notes API",
+            "openWorkspaces": 0.0,
+            "organization": null,
+            "provider": "local",
+            "repoName": "notes-api",
+            "repositories": [
+              {
+                "activeWorkstreams": 0.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "repo_notes",
+                "localSources": [],
+                "name": "notes-api",
+                "organization": null,
+                "provider": "local",
+                "remoteUrl": "<data>/seed/notes-api",
+                "sortOrder": 0.0,
+                "workstreamCount": 0.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "notes-api",
+            "sortOrder": 0.0,
+            "source": null,
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "proj_existing",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Existing",
+            "openWorkspaces": 0.0,
+            "organization": "acme",
+            "provider": "github",
+            "repoName": "existing",
+            "repositories": [
+              {
+                "activeWorkstreams": 0.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "repo_existing",
+                "localSources": [],
+                "name": "existing",
+                "organization": "acme",
+                "provider": "github",
+                "remoteUrl": "https://github.com/acme/existing",
+                "sortOrder": 0.0,
+                "workstreamCount": 0.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "existing",
+            "sortOrder": 0.0,
+            "source": null,
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": false,
+            "id": "proj_taken",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Taken",
+            "openWorkspaces": 0.0,
+            "organization": null,
+            "provider": "local",
+            "repoName": null,
+            "repositories": [],
+            "repositoryCount": 0.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "back-office",
+            "sortOrder": 1.0,
+            "source": null,
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": true,
+            "activeWorkstreams": 3.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "<id>",
+            "integrations": [],
+            "lastActiveAt": "<generated>",
+            "name": "Back Office",
+            "openWorkspaces": 3.0,
+            "organization": "kadima-tech",
+            "provider": "github",
+            "repoName": "Back Office",
+            "repositories": [
+              {
+                "activeWorkstreams": 3.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "<id>",
+                "localSources": [],
+                "name": "Back Office",
+                "organization": "kadima-tech",
+                "provider": "github",
+                "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+                "sortOrder": 0.0,
+                "workstreamCount": 3.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "back-office-kadima-tech",
+            "sortOrder": 2.0,
+            "source": "conductor",
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 5.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": true,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "<id>",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "side",
+            "openWorkspaces": 1.0,
+            "organization": "acme",
+            "provider": "gitlab",
+            "repoName": "side",
+            "repositories": [
+              {
+                "activeWorkstreams": 0.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "<id>",
+                "localSources": [],
+                "name": "side",
+                "organization": "acme",
+                "provider": "gitlab",
+                "remoteUrl": "git@gitlab.com:acme/side.git",
+                "sortOrder": 0.0,
+                "workstreamCount": 0.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "side",
+            "sortOrder": 3.0,
+            "source": "conductor",
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 1.0,
+            "updatedAt": "<generated>"
+          },
+          {
+            "active": false,
+            "activeWorkstreams": 0.0,
+            "applications": [],
+            "configuration": {},
+            "configurationSources": {
+              "allowedHarnesses": "default",
+              "autoApproveTools": "default",
+              "autoRouteModels": "default",
+              "billingMode": "default",
+              "defaultHarness": "default",
+              "harnessAccounts": "default",
+              "harnessModels": "default"
+            },
+            "createdAt": "<generated>",
+            "description": "",
+            "effectiveConfiguration": {},
+            "hasRemote": true,
+            "id": "<id>",
+            "integrations": [],
+            "lastActiveAt": null,
+            "name": "Back Office",
+            "openWorkspaces": 0.0,
+            "organization": "other-org",
+            "provider": "github",
+            "repoName": "Back Office",
+            "repositories": [
+              {
+                "activeWorkstreams": 0.0,
+                "defaultBranch": "main",
+                "hasRemote": true,
+                "id": "<id>",
+                "localSources": [],
+                "name": "Back Office",
+                "organization": "other-org",
+                "provider": "github",
+                "remoteUrl": "https://github.com/other-org/back-office",
+                "sortOrder": 0.0,
+                "workstreamCount": 0.0
+              }
+            ],
+            "repositoryCount": 1.0,
+            "routing": {
+              "autoRouteModels": true,
+              "jev": {
+                "configured": false,
+                "endpoint": "https://thejevai.com/v1/systemone",
+                "model": "typesafe/jev-1.14",
+                "source": null,
+                "timeoutMs": 2500.0
+              }
+            },
+            "slug": "back-office-other-org",
+            "sortOrder": 4.0,
+            "source": "conductor",
+            "stage": "active",
+            "taskCount": 0.0,
+            "totalWorkspaces": 0.0,
+            "updatedAt": "<generated>"
+          }
+        ],
+        "skipped": [],
+        "workstreams": 1.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "project.importConductor"
+    },
+    "status": 400,
+    "response": {
+      "error": "No new Conductor repositories are available to import.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/import/conductor",
+    "request": null,
+    "status": 200,
+    "response": {
+      "available": true,
+      "candidates": [
+        {
+          "alreadyImported": true,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": "<id>",
+          "externalId": "r_app",
+          "hidden": false,
+          "lastActiveAt": "<generated>",
+          "name": "Back Office",
+          "openWorkspaceCount": 3.0,
+          "organization": "kadima-tech",
+          "reason": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "rootPath": "<fixture>/main-checkout",
+          "rootPathExists": true,
+          "slug": "back-office",
+          "workspaceCount": 5.0,
+          "workspaces": [
+            {
+              "archived": false,
+              "baseBranch": "main",
+              "branch": "dev/warsaw",
+              "changes": null,
+              "id": "w_progress",
+              "name": "warsaw",
+              "path": "<fixture>/warsaw",
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": {
+                "adapter": "opencode",
+                "harness": "acp",
+                "id": "s_b",
+                "model": "opencode/openrouter/z-ai/glm-5.2",
+                "sessionId": "ses_123"
+              },
+              "state": "ready",
+              "status": "in-progress",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": false,
+              "baseBranch": "main",
+              "branch": "dev/lima",
+              "changes": null,
+              "id": "w_empty",
+              "name": "lima",
+              "path": "<fixture>/lima",
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": {
+                "adapter": "codex",
+                "harness": "codex",
+                "id": "s_d",
+                "model": null,
+                "sessionId": null
+              },
+              "state": "ready",
+              "status": "in-progress",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": false,
+              "baseBranch": null,
+              "branch": "w_review",
+              "changes": null,
+              "id": "w_review",
+              "name": "oslo",
+              "path": "<fixture>/gone",
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": {
+                "adapter": null,
+                "harness": "cursor",
+                "id": "s_c",
+                "model": "gpt-5",
+                "sessionId": null
+              },
+              "state": "ready",
+              "status": "in-review",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": true,
+              "baseBranch": "main",
+              "branch": "dev/rome",
+              "changes": null,
+              "id": "w_archived",
+              "name": "rome",
+              "path": null,
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": null,
+              "state": "archived",
+              "status": "done",
+              "updatedAt": "<generated>"
+            },
+            {
+              "archived": true,
+              "baseBranch": "main",
+              "branch": "dev/paris",
+              "changes": null,
+              "id": "w_flag",
+              "name": "paris",
+              "path": null,
+              "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+              "session": null,
+              "state": "ready",
+              "status": "done",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "alreadyImported": false,
+          "available": false,
+          "defaultBranch": "development",
+          "existingProjectId": null,
+          "externalId": "r_notes",
+          "hidden": true,
+          "lastActiveAt": "<generated>",
+          "name": "notes",
+          "openWorkspaceCount": 1.0,
+          "organization": null,
+          "reason": "The Conductor checkout is missing and the repository has no remote to clone.",
+          "remoteUrl": null,
+          "rootPath": "<fixture>/missing",
+          "rootPathExists": false,
+          "slug": "notes",
+          "workspaceCount": 1.0,
+          "workspaces": [
+            {
+              "archived": false,
+              "baseBranch": null,
+              "branch": "notes-1",
+              "changes": null,
+              "id": "w_hidden",
+              "name": "notes",
+              "path": null,
+              "remoteUrl": null,
+              "session": null,
+              "state": "ready",
+              "status": "in-progress",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "alreadyImported": true,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": "<id>",
+          "externalId": "r_side",
+          "hidden": false,
+          "lastActiveAt": null,
+          "name": "side",
+          "openWorkspaceCount": 1.0,
+          "organization": "acme",
+          "reason": "The local checkout is missing; the mirror will be cloned from the remote.",
+          "remoteUrl": "git@gitlab.com:acme/side.git",
+          "rootPath": null,
+          "rootPathExists": false,
+          "slug": "side",
+          "workspaceCount": 1.0,
+          "workspaces": [
+            {
+              "archived": false,
+              "baseBranch": null,
+              "branch": "side-branch",
+              "changes": null,
+              "id": "w_side",
+              "name": "side-branch",
+              "path": null,
+              "remoteUrl": "git@gitlab.com:acme/side.git",
+              "session": null,
+              "state": "ready",
+              "status": "canceled",
+              "updatedAt": null
+            }
+          ]
+        },
+        {
+          "alreadyImported": true,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": "proj_existing",
+          "externalId": "r_dup",
+          "hidden": false,
+          "lastActiveAt": null,
+          "name": "existing",
+          "openWorkspaceCount": 0.0,
+          "organization": "acme",
+          "reason": "The local checkout is missing; the mirror will be cloned from the remote.",
+          "remoteUrl": "git@github.com:acme/Existing.git",
+          "rootPath": null,
+          "rootPathExists": false,
+          "slug": "existing",
+          "workspaceCount": 0.0,
+          "workspaces": []
+        },
+        {
+          "alreadyImported": true,
+          "available": true,
+          "defaultBranch": "main",
+          "existingProjectId": "<id>",
+          "externalId": "r_same",
+          "hidden": false,
+          "lastActiveAt": null,
+          "name": "Back Office",
+          "openWorkspaceCount": 0.0,
+          "organization": "other-org",
+          "reason": "The local checkout is missing; the mirror will be cloned from the remote.",
+          "remoteUrl": "https://github.com/other-org/back-office",
+          "rootPath": null,
+          "rootPathExists": false,
+          "slug": "back-office",
+          "workspaceCount": 0.0,
+          "workspaces": []
+        }
+      ],
+      "checkedAt": "<generated>",
+      "counts": {
+        "alreadyImported": 4.0,
+        "openProjects": 3.0,
+        "projects": 5.0
+      },
+      "dbPath": "<fixture>/conductor.db",
+      "detail": "Found 5 Conductor repositories (3 with open workspaces).",
+      "organizations": [
+        "acme",
+        "kadima-tech",
+        "other-org"
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectIds": [
+          "proj_existing"
+        ]
+      },
+      "type": "project.syncConductor"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "history": 0.0,
+        "messages": 0.0,
+        "projects": 0.0,
+        "repaired": 0.0,
+        "workstreams": 0.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "project.syncConductor"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "history": 3.0,
+        "messages": 1.0,
+        "projects": 3.0,
+        "repaired": 0.0,
+        "workstreams": 1.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "project.syncConductor"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "history": 0.0,
+        "messages": 0.0,
+        "projects": 3.0,
+        "repaired": 0.0,
+        "workstreams": 0.0
+      }
+    }
+  },
+  {
+    "step": "workstreams after syncing",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "dev/lima",
+        "created_at": "2026-11-07T01:00:00+00:00",
+        "external_id": "w_empty",
+        "external_path": "<fixture>/lima",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": "codex",
+          "harness": "codex",
+          "id": "s_d",
+          "model": null,
+          "sessionId": null
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "running",
+        "title": "lima"
+      },
+      {
+        "base_branch": "main",
+        "branch": "dev/kyiv",
+        "created_at": "2026-11-09T01:00:00+00:00",
+        "external_id": "w_new",
+        "external_path": null,
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": null,
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "backlog",
+        "title": "kyiv"
+      },
+      {
+        "base_branch": "main",
+        "branch": "dev/warsaw",
+        "created_at": "2026-11-08T01:00:00+00:00",
+        "external_id": "w_progress",
+        "external_path": "<fixture>/warsaw",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": "claude",
+          "harness": "claude",
+          "id": "s_a",
+          "model": "sonnet",
+          "sessionId": "claude-1"
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "running",
+        "title": "warsaw"
+      },
+      {
+        "base_branch": "main",
+        "branch": "w_review",
+        "created_at": "2026-11-06T01:00:00+00:00",
+        "external_id": "w_review",
+        "external_path": "<fixture>/gone",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": null,
+          "harness": "cursor",
+          "id": "s_c",
+          "model": "gpt-5",
+          "sessionId": null
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "done",
+        "title": "oslo"
+      },
+      {
+        "base_branch": "main",
+        "branch": "side-branch",
+        "created_at": null,
+        "external_id": "w_side",
+        "external_path": null,
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": null,
+        "objective": "",
+        "project": "side",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "cancelled",
+        "title": "side-branch"
+      }
+    ]
+  },
+  {
+    "step": "events after syncing",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_progress",
+        "payload": {
+          "adapter": "opencode",
+          "baseBranch": "main",
+          "branch": "dev/warsaw",
+          "harness": "acp",
+          "model": "opencode/openrouter/z-ai/glm-5.2",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": "ses_123",
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_progress",
+          "workspaceName": "warsaw"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-07T00:00:05+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "plain text from an older build"
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:01+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<id>",
+              "mimeType": "image/png",
+              "name": "screen.png",
+              "size": 29.0
+            }
+          ],
+          "text": "Look at this and @gone.png please"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:02+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "Here is the plan."
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:06+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "The model is overloaded."
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:07+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<id>",
+              "mimeType": "image/png",
+              "name": "screen.png",
+              "size": 29.0
+            }
+          ],
+          "text": ""
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_empty",
+        "payload": {
+          "adapter": "codex",
+          "baseBranch": "main",
+          "branch": "dev/lima",
+          "harness": "codex",
+          "model": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_empty",
+          "workspaceName": "lima"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "w_review",
+          "harness": "cursor",
+          "model": "gpt-5",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "ready_for_review",
+          "workspaceId": "w_review",
+          "workspaceName": "oslo"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-06T00:00:01+00:00",
+        "external_id": "w_review",
+        "payload": {
+          "attachments": [],
+          "text": "Review it"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_side",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "side-branch",
+          "harness": null,
+          "model": null,
+          "remoteUrl": "git@gitlab.com:acme/side.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "cancelled",
+          "workspaceId": "w_side",
+          "workspaceName": "side-branch"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_side",
+        "payload": {
+          "reason": "finished: cancelled"
+        },
+        "type": "workstream.archived"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_progress",
+        "payload": {
+          "adapter": "claude",
+          "baseBranch": "main",
+          "branch": "dev/warsaw",
+          "harness": "claude",
+          "model": "sonnet",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": "claude-1",
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_progress",
+          "workspaceName": "warsaw"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-09T00:00:00+00:00",
+        "external_id": "w_empty",
+        "payload": {
+          "attachments": [],
+          "text": "Start here"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "w_review",
+          "harness": "cursor",
+          "model": "gpt-5",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "done",
+          "workspaceId": "w_review",
+          "workspaceName": "oslo"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "reason": "finished: done"
+        },
+        "type": "workstream.archived"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_new",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "dev/kyiv",
+          "harness": null,
+          "model": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "backlog",
+          "workspaceId": "w_new",
+          "workspaceName": "kyiv"
+        },
+        "type": "workstream.imported"
+      }
+    ]
+  },
+  {
+    "step": "projects after syncing",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Existing",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "existing",
+        "sort_order": 0.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Notes API",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "notes-api",
+        "sort_order": 0.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Taken",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "back-office",
+        "sort_order": 1.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": "r_app",
+        "external_source": "conductor",
+        "last_active_at": "2026-11-09T02:00:00+00:00",
+        "name": "Back Office",
+        "open_workspace_count": 4.0,
+        "organization": "kadima-tech",
+        "slug": "back-office-kadima-tech",
+        "sort_order": 2.0,
+        "workspace_count": 6.0
+      },
+      {
+        "external_id": "r_side",
+        "external_source": "conductor",
+        "last_active_at": null,
+        "name": "side",
+        "open_workspace_count": 1.0,
+        "organization": "acme",
+        "slug": "side",
+        "sort_order": 3.0,
+        "workspace_count": 1.0
+      },
+      {
+        "external_id": "r_same",
+        "external_source": "conductor",
+        "last_active_at": null,
+        "name": "Back Office",
+        "open_workspace_count": 0.0,
+        "organization": "other-org",
+        "slug": "back-office-other-org",
+        "sort_order": 4.0,
+        "workspace_count": 0.0
+      }
+    ]
+  },
+  {
+    "step": "workstreams after a restart",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "boot-branch",
+        "created_at": "2026-11-10T01:00:00+00:00",
+        "external_id": "w_boot",
+        "external_path": null,
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": null,
+        "objective": "",
+        "project": "side",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "ready_for_review",
+        "title": "boot"
+      },
+      {
+        "base_branch": "main",
+        "branch": "dev/lima",
+        "created_at": "2026-11-07T01:00:00+00:00",
+        "external_id": "w_empty",
+        "external_path": "<fixture>/lima",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": "codex",
+          "harness": "codex",
+          "id": "s_d",
+          "model": null,
+          "sessionId": null
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "running",
+        "title": "lima"
+      },
+      {
+        "base_branch": "main",
+        "branch": "dev/kyiv",
+        "created_at": "2026-11-09T01:00:00+00:00",
+        "external_id": "w_new",
+        "external_path": null,
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": null,
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "backlog",
+        "title": "kyiv"
+      },
+      {
+        "base_branch": "main",
+        "branch": "dev/warsaw",
+        "created_at": "2026-11-08T01:00:00+00:00",
+        "external_id": "w_progress",
+        "external_path": "<fixture>/warsaw",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": "claude",
+          "harness": "claude",
+          "id": "s_a",
+          "model": "sonnet",
+          "sessionId": "claude-1"
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "running",
+        "title": "warsaw"
+      },
+      {
+        "base_branch": "main",
+        "branch": "w_review",
+        "created_at": "2026-11-06T01:00:00+00:00",
+        "external_id": "w_review",
+        "external_path": "<fixture>/gone",
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": {
+          "adapter": null,
+          "harness": "cursor",
+          "id": "s_c",
+          "model": "gpt-5",
+          "sessionId": null
+        },
+        "objective": "",
+        "project": "back-office-kadima-tech",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "done",
+        "title": "oslo"
+      },
+      {
+        "base_branch": "main",
+        "branch": "side-branch",
+        "created_at": null,
+        "external_id": "w_side",
+        "external_path": null,
+        "external_source": "conductor",
+        "has_repo": true,
+        "imported_session": null,
+        "objective": "",
+        "project": "side",
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "cancelled",
+        "title": "side-branch"
+      }
+    ]
+  },
+  {
+    "step": "events after a restart",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_progress",
+        "payload": {
+          "adapter": "opencode",
+          "baseBranch": "main",
+          "branch": "dev/warsaw",
+          "harness": "acp",
+          "model": "opencode/openrouter/z-ai/glm-5.2",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": "ses_123",
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_progress",
+          "workspaceName": "warsaw"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-07T00:00:05+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "plain text from an older build"
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:01+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<id>",
+              "mimeType": "image/png",
+              "name": "screen.png",
+              "size": 29.0
+            }
+          ],
+          "text": "Look at this and @gone.png please"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:02+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "Here is the plan."
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:06+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "final": false,
+          "text": "The model is overloaded."
+        },
+        "type": "agent.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-08T00:00:07+00:00",
+        "external_id": "w_progress",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<id>",
+              "mimeType": "image/png",
+              "name": "screen.png",
+              "size": 29.0
+            }
+          ],
+          "text": ""
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "w_review",
+          "harness": "cursor",
+          "model": "gpt-5",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "ready_for_review",
+          "workspaceId": "w_review",
+          "workspaceName": "oslo"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-06T00:00:01+00:00",
+        "external_id": "w_review",
+        "payload": {
+          "attachments": [],
+          "text": "Review it"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_side",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "side-branch",
+          "harness": null,
+          "model": null,
+          "remoteUrl": "git@gitlab.com:acme/side.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "cancelled",
+          "workspaceId": "w_side",
+          "workspaceName": "side-branch"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_side",
+        "payload": {
+          "reason": "finished: cancelled"
+        },
+        "type": "workstream.archived"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_progress",
+        "payload": {
+          "adapter": "claude",
+          "baseBranch": "main",
+          "branch": "dev/warsaw",
+          "harness": "claude",
+          "model": "sonnet",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": "claude-1",
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_progress",
+          "workspaceName": "warsaw"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "w_review",
+          "harness": "cursor",
+          "model": "gpt-5",
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "done",
+          "workspaceId": "w_review",
+          "workspaceName": "oslo"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system",
+        "created_at": null,
+        "external_id": "w_review",
+        "payload": {
+          "reason": "finished: done"
+        },
+        "type": "workstream.archived"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_new",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "dev/kyiv",
+          "harness": null,
+          "model": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "backlog",
+          "workspaceId": "w_new",
+          "workspaceName": "kyiv"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_empty",
+        "payload": {
+          "adapter": "codex",
+          "baseBranch": "main",
+          "branch": "dev/lima",
+          "harness": "codex",
+          "model": null,
+          "remoteUrl": "https://github.com/kadima-tech/back-office.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "running",
+          "workspaceId": "w_empty",
+          "workspaceName": "lima"
+        },
+        "type": "workstream.imported"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": "2026-11-09T00:00:00+00:00",
+        "external_id": "w_empty",
+        "payload": {
+          "attachments": [],
+          "text": "Start here"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "system:conductor",
+        "created_at": null,
+        "external_id": "w_boot",
+        "payload": {
+          "adapter": null,
+          "baseBranch": "main",
+          "branch": "boot-branch",
+          "harness": null,
+          "model": null,
+          "remoteUrl": "git@gitlab.com:acme/side.git",
+          "sessionId": null,
+          "source": "conductor",
+          "state": "ready",
+          "status": "ready_for_review",
+          "workspaceId": "w_boot",
+          "workspaceName": "boot"
+        },
+        "type": "workstream.imported"
+      }
+    ]
+  },
+  {
+    "step": "projects after a restart",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Existing",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "existing",
+        "sort_order": 0.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Notes API",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "notes-api",
+        "sort_order": 0.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": null,
+        "external_source": null,
+        "last_active_at": null,
+        "name": "Taken",
+        "open_workspace_count": 0.0,
+        "organization": null,
+        "slug": "back-office",
+        "sort_order": 1.0,
+        "workspace_count": 0.0
+      },
+      {
+        "external_id": "r_app",
+        "external_source": "conductor",
+        "last_active_at": "2026-11-09T02:00:00+00:00",
+        "name": "Back Office",
+        "open_workspace_count": 4.0,
+        "organization": "kadima-tech",
+        "slug": "back-office-kadima-tech",
+        "sort_order": 2.0,
+        "workspace_count": 6.0
+      },
+      {
+        "external_id": "r_side",
+        "external_source": "conductor",
+        "last_active_at": "2026-11-10T01:00:00+00:00",
+        "name": "side",
+        "open_workspace_count": 2.0,
+        "organization": "acme",
+        "slug": "side",
+        "sort_order": 3.0,
+        "workspace_count": 2.0
+      },
+      {
+        "external_id": "r_same",
+        "external_source": "conductor",
+        "last_active_at": null,
+        "name": "Back Office",
+        "open_workspace_count": 0.0,
+        "organization": "other-org",
+        "slug": "back-office-other-org",
+        "sort_order": 4.0,
+        "workspace_count": 0.0
+      }
+    ]
+  }
+]

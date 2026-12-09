@@ -19,7 +19,7 @@ services:
   autopilot-api:
     image: ${AUTOPILOT_API_IMAGE:?Set AUTOPILOT_API_IMAGE}
     environment:
-      # Below the container memory limit, so Node collects garbage instead of being OOM-killed.
+      # The TypeScript API's heap; the memory limit below must also fit autopilot-server and git.
       NODE_OPTIONS: ${AUTOPILOT_API_NODE_OPTIONS:---max-old-space-size=384}
       # A Postgres service named `db` on the external `shared` network; see docs/deployment.md.
       DATABASE_URL: postgres://autopilot:${AUTOPILOT_DB_PASSWORD:?Set AUTOPILOT_DB_PASSWORD}@${AUTOPILOT_DB_HOST:-db}:5432/autopilot
@@ -37,6 +37,8 @@ services:
       AUTOPILOT_GIT_EMAIL: ${AUTOPILOT_GIT_EMAIL:-autopilot@localhost}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
+      AUTOPILOT_BUG_REPORT_STORE_URL: ${AUTOPILOT_BUG_REPORT_STORE_URL:-}
+      AUTOPILOT_BUG_REPORT_READ_KEY: ${AUTOPILOT_BUG_REPORT_READ_KEY:-}
       LINEAR_API_KEY: ${LINEAR_API_KEY:-}
       TZ: ${TZ:-UTC}
     ports:
@@ -53,7 +55,7 @@ services:
       replicas: 1
       resources:
         limits:
-          memory: ${AUTOPILOT_API_MEMORY:-512M}
+          memory: ${AUTOPILOT_API_MEMORY:-1G}
       placement:
         constraints:
           - node.labels.autopilot == true
