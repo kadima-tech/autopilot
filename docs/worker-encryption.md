@@ -24,8 +24,8 @@ Deleting files inside a sparsebundle never shrinks it on the host disk; only
 at all. When a worker mounts the volume and finds the sparsebundle has grown
 10 GiB since it was last compacted (`workspace.vault.compacted` records the
 size), it unmounts it, compacts it and mounts it again before taking leases
-(`compact_if_worthwhile` in `apps/worker/src/workspace_vault.rs`). A volume
-another worker already mounted is left alone. gocryptfs needs none: its
+(`compact_if_worthwhile` in `apps/worker/src/workspace_vault.rs`), unless
+the Mac is on battery power, when macOS refuses to compact a disk image. gocryptfs needs none: its
 ciphertext files go when the files do.
 
 The volume is HFS+ because `hdiutil compact` gives back almost nothing from an
@@ -43,9 +43,11 @@ Two workers on one data directory would share this mount, and the first to stop
 would unmount it under the other's running agents. So a worker holds an OS lock
 on `<dataDir>/worker.lock` (`apps/worker/src/instance_lock.rs`) for its whole
 life; a second worker on the same data directory logs why and exits before it
-touches the volume. A worker that finds the volume already mounted (left by a
-worker that crashed, or one too old to take the lock) uses it and leaves it
-mounted when it stops: it only unmounts a volume it mounted itself.
+touches the volume. Holding the lock, a worker that finds the volume already
+mounted knows a worker that stopped left it there: it unmounts it and mounts it
+again as its own, so it compacts it, moves it off APFS and unmounts it when it
+stops. If something still has files open in it, the unmount fails; the worker
+then uses the mount as it is and leaves it mounted when it stops.
 
 Agent runs carry `AUTOPILOT_INSIDE_RUN=1`. A worker started inside a run (an
 agent testing the worker) refuses to fall back to `~/.autopilot/runtimes/<id>`,

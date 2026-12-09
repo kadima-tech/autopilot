@@ -38,6 +38,16 @@ pub fn acquire(data_dir: &Path) -> anyhow::Result<InstanceLock> {
 }
 
 #[cfg(test)]
+impl InstanceLock {
+    /// What a test hands code that needs the lock held, without the OS lock:
+    /// tests that spawn processes meanwhile would briefly share a real one.
+    pub fn held_by_test(data_dir: &Path) -> Self {
+        std::fs::create_dir_all(data_dir).unwrap();
+        InstanceLock { _file: OpenOptions::new().create(true).truncate(false).write(true).open(data_dir.join(LOCK_FILE)).unwrap() }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
