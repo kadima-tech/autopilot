@@ -1,4 +1,4 @@
-//! Ids and image references (`attachments.ts`).
+//! Ids and image references.
 
 use serde_json::Value;
 

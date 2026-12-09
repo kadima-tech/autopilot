@@ -1,4 +1,4 @@
-//! Investigation: the port of `packages/contracts/src/investigate.ts`.
+//! Investigation.
 //!
 //! An agent looks where the user's problem happens: a computer, or an app on
 //! one. Commands follow Claude Code's permission model (allow, ask and deny
@@ -6,8 +6,8 @@
 //! built-in set of read-only commands never ask; compound commands are
 //! checked part by part; modes ask, accept reads and bypass).
 //!
-//! `fixtures/investigate.json` holds inputs with the TypeScript answers, and
-//! the tests below hold this port to them.
+//! `fixtures/investigate.json` holds inputs with their frozen answers, and
+//! the tests below hold this module to them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -1265,5 +1265,87 @@ mod tests {
         assert_eq!(investigation_hook_decision(Some(2)), InvestigationBehavior::Deny);
         assert_eq!(investigation_rule_line(InvestigationRuleLevel::User, Some("rt_1")), "User rule · This computer");
         assert_eq!(investigation_watch_stopped_label("App log", ""), "Watching stopped · App log");
+    }
+
+    /// The check's answer as JSON, from an input built on the approved app's target.
+    fn run(subject: &str, more: Value) -> Value {
+        let mut input = json!({ "op": "run", "subject": subject, "rules": [], "mode": "ask", "scope": ["~/Library/Logs/MyApp"], "cwd": "~/Library/Logs/MyApp" });
+        input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::to_value(check_investigation(&serde_json::from_value(input).unwrap())).unwrap()
+    }
+
+    fn live(subject: &str, more: Value) -> Value {
+        let mut more_live = json!({ "scope": [], "cwd": null, "liveSystem": true });
+        more_live.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        run(subject, more_live)
+    }
+
+    fn allow(pattern: &str) -> Value {
+        json!({ "behavior": "allow", "pattern": pattern })
+    }
+
+    #[test]
+    fn a_dont_ask_again_rule_covers_its_prefix_and_nothing_longer() {
+        let first = run("appctl restart --soft", json!({}));
+        assert_eq!(first["decision"], "ask");
+        assert_eq!(first["prefix"], "Run(appctl restart:*)");
+        let rules = json!({ "rules": [allow("Run(appctl restart:*)")] });
+        assert_eq!(run("appctl restart", rules.clone())["decision"], "allow");
+        assert_eq!(run("appctl restartall", rules)["decision"], "ask");
+    }
+
+    #[test]
+    fn a_compound_command_is_checked_part_by_part() {
+        let check = run("appctl status && appctl restart", json!({ "rules": [allow("Run(appctl status)")] }));
+        assert_eq!(check["decision"], "ask");
+        let parts: Vec<&Value> = check["parts"].as_array().unwrap().iter().map(|part| &part["decision"]).collect();
+        assert_eq!(parts, [&json!("allow"), &json!("ask")]);
+        assert_eq!(check["prefix"], "Run(appctl restart:*)");
+        assert_eq!(run("git status; rm -rf ~", json!({ "rules": [allow("Run(git status)")] }))["decision"], "ask");
+    }
+
+    #[test]
+    fn modes_ask_by_default_and_a_hook_decides_like_a_pre_tool_use_hook() {
+        assert_eq!(project_investigation_mode(&json!({ "investigateMode": "bypass" })), InvestigationMode::Bypass);
+        assert_eq!(project_investigation_mode(&json!({ "investigateMode": "everything" })), InvestigationMode::Ask);
+        assert_eq!(run("cat /etc/hosts", json!({}))["decision"], "ask");
+        assert_eq!(run("cat /etc/hosts", json!({ "mode": "acceptReads" }))["decision"], "allow");
+        assert_eq!(investigation_hook_decision(Some(0)), InvestigationBehavior::Allow);
+        assert_eq!(investigation_hook_decision(Some(1)), InvestigationBehavior::Ask);
+        assert_eq!(run("ls", json!({ "hook": "deny" }))["decision"], "deny");
+        assert_eq!(investigation_rule_line(InvestigationRuleLevel::Project, None), "Project rule · All my computers in this project");
+    }
+
+    #[test]
+    fn a_live_write_always_asks_whatever_the_rules_hook_or_mode() {
+        for command in [r#"psql "$DATABASE_URL" -c "$(cat q.sql)""#, r#"psql "$DATABASE_URL""#, r#"psql "$DATABASE_URL" -c "select * into backup from runs""#] {
+            for more in [json!({}), json!({ "rules": [allow("Run")] }), json!({ "hook": "allow" }), json!({ "mode": "bypass" })] {
+                let check = live(command, more.clone());
+                assert_eq!((check["decision"].as_str(), check["write"].as_bool(), &check["prefix"]), (Some("ask"), Some(true), &Value::Null), "{command} {more}");
+            }
+        }
+        let read = live(r#"psql "$DATABASE_URL" -c '\dt+'"#, json!({}));
+        assert_eq!((read["decision"].as_str(), read["write"].as_bool()), (Some("allow"), Some(false)));
+    }
+
+    #[test]
+    fn a_command_under_one_of_the_users_logins_is_a_live_read_or_write_anywhere() {
+        for command in ["gcloud logging read 'severity>=ERROR' --limit 50", "kubectl get pods -n prod", "aws sts get-caller-identity", "bq query --use_legacy_sql=false 'SELECT count(*) FROM ds.t'", "gh api repos/o/r/actions/runs"] {
+            assert_eq!(run(command, json!({}))["decision"], "allow", "{command}");
+        }
+        for command in ["kubectl delete pod x", "aws s3 rm s3://b/k", "gh api -X POST repos/o/r/issues", "gcloud sql instances patch db --tier x"] {
+            let check = run(command, json!({ "mode": "bypass", "rules": [allow("Run")] }));
+            assert_eq!((check["decision"].as_str(), check["write"].as_bool()), (Some("ask"), Some(true)), "{command}");
+        }
+        assert_eq!(investigation_logins_of("gcloud config list && bq ls | grep x; kubectl get ns; gsutil ls"), ["gcloud", "kubectl"]);
+    }
+
+    #[test]
+    fn sql_only_reads_when_every_statement_does() {
+        assert!(!sql_is_read("set role admin"));
+        assert!(!sql_is_read("do $$ begin delete from t; end $$"));
+        assert!(!sql_is_read("select 'unterminated"));
+        assert!(!sql_is_read(""));
+        assert_eq!(live_command_effect(&["ls".to_string()]), None);
     }
 }

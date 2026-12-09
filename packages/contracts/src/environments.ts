@@ -20,9 +20,6 @@ export const ENVIRONMENT_REQUIREMENTS_MAX = 20;
 export const ENVIRONMENT_VERSION_MAX = 120;
 export const ENVIRONMENT_FLOW_VALUE_MAX = 120;
 
-/** How long a reading stays fresh before the surface calls it stale. */
-export const ENVIRONMENT_STALE_AFTER_MS = 15 * 60 * 1000;
-
 export const EnvironmentKind = z.enum([
   "production",
   "staging",
@@ -31,14 +28,6 @@ export const EnvironmentKind = z.enum([
   "custom",
 ]);
 export type EnvironmentKind = z.infer<typeof EnvironmentKind>;
-
-export const ENVIRONMENT_KINDS: EnvironmentKind[] = [
-  "production",
-  "staging",
-  "preview",
-  "development",
-  "custom",
-];
 
 export const EnvironmentHealth = z.enum(["healthy", "degraded", "down", "unknown"]);
 export type EnvironmentHealth = z.infer<typeof EnvironmentHealth>;
@@ -251,140 +240,11 @@ export interface EnvironmentLedger {
   runbook: boolean;
 }
 
-export const ENVIRONMENT_READ_FROM_LABELS: Record<EnvironmentReadFrom, string> = {
-  deployment: "Deployment records",
-  workflow: "CI workflow",
-  tag: "Release tag",
-  branch: "Branch head",
-};
-
-/** One line saying how an environment's state is read: `Release tag v* on main`. */
-export function releaseFlowLine(flow: EnvironmentReleaseFlow): string {
-  const parts: string[] = [ENVIRONMENT_READ_FROM_LABELS[flow.readFrom]];
-  const subject =
-    flow.readFrom === "deployment"
-      ? flow.deployment
-      : flow.readFrom === "workflow"
-        ? flow.workflow
-        : flow.readFrom === "tag"
-          ? flow.tag
-          : flow.branch;
-  if (subject) parts.push(subject);
-  if (flow.readFrom !== "branch" && flow.branch) parts.push(`on ${flow.branch}`);
-  return parts.join(" · ");
-}
-
-export const ENVIRONMENT_KIND_LABELS: Record<EnvironmentKind, string> = {
-  production: "Production",
-  staging: "Staging",
-  preview: "Preview",
-  development: "Development",
-  custom: "Custom",
-};
-
-export const ENVIRONMENT_HEALTH_LABELS: Record<EnvironmentHealth, string> = {
-  healthy: "Healthy",
-  degraded: "Degraded",
-  down: "Down",
-  unknown: "Unknown",
-};
-
-export const ENVIRONMENT_CHECK_STATE_LABELS: Record<EnvironmentCheckState, string> = {
-  passed: "Passed",
-  failed: "Failed",
-  pending: "Pending",
-  unknown: "Unknown",
-};
-
-export const RELEASE_STATUS_LABELS: Record<ReleaseStatus, string> = {
-  blocked: "Blocked",
-  running: "Releasing",
-  succeeded: "Released",
-  failed: "Failed",
-};
-
-export function environmentKindLabel(kind: EnvironmentKind): string {
-  return ENVIRONMENT_KIND_LABELS[kind];
-}
-
-export function environmentHealthLabel(health: EnvironmentHealth): string {
-  return ENVIRONMENT_HEALTH_LABELS[health];
-}
-
-export function releaseStatusLabel(status: ReleaseStatus): string {
-  return RELEASE_STATUS_LABELS[status];
-}
-
 /** `a1b2c3d` for a full sha, unchanged for an ordinary version string. */
 export function shortCommit(commit: string | null | undefined, length = 7): string | null {
   const value = commit?.trim();
   if (!value) return null;
   return /^[0-9a-f]{7,40}$/i.test(value) ? value.slice(0, length) : value;
-}
-
-export function environmentIsStale(
-  checkedAt: string | null | undefined,
-  now: number,
-  staleAfterMs = ENVIRONMENT_STALE_AFTER_MS,
-): boolean {
-  if (!checkedAt) return false;
-  const at = Date.parse(checkedAt);
-  if (!Number.isFinite(at)) return true;
-  return now - at > staleAfterMs;
-}
-
-/**
- * What a state line can honestly say: deployed identity first, health second.
- * Missing values are named, never guessed.
- */
-export function environmentStateLine(state: EnvironmentStateView): string {
-  const identity = shortCommit(state.commit) ?? state.version ?? "No deployed version";
-  const health =
-    state.source === "unknown"
-      ? "state unknown"
-      : environmentHealthLabel(state.health).toLowerCase();
-  return `${identity} · ${health}`;
-}
-
-/**
- * A production candidate's identity, e.g. `a1b2c3d`, or the reason there is
- * none. The release dialog and the inventory use the same sentence.
- */
-export function candidateLabel(candidate: ReleaseCandidateView): string {
-  if (candidate.version && candidate.commit) return candidate.version;
-  if (candidate.version) return candidate.version;
-  return "No merged change is ready";
-}
-
-/** One line for a blocker, used by the native panel and by error messages. */
-const RELEASE_STEP_KIND_LABELS: Record<ReleaseStepKind, string> = { status: "Status", check: "Check", step: "Step" };
-const RELEASE_STEP_STATE_LABELS: Record<ReleaseStepState, string> = {
-  passed: "Passed",
-  failed: "Failed",
-  skipped: "Skipped",
-  info: "Noted",
-};
-
-/** One line for an entry of a release's record: `Check · Tests: Passed — 212 passed`. */
-export function releaseStepLine(step: ReleaseStep): string {
-  const head = `${RELEASE_STEP_KIND_LABELS[step.kind]} · ${step.name}: ${RELEASE_STEP_STATE_LABELS[step.state]}`;
-  const detail = step.detail?.trim();
-  return detail ? `${head} — ${detail}` : head;
-}
-
-export function environmentBlockerLine(blocker: EnvironmentBlocker): string {
-  return `${blocker.label}: ${blocker.detail}`;
-}
-
-/** The short sentence under an environment's name. */
-export function environmentSummary(environment: EnvironmentView): string {
-  if (environment.state.source === "unknown") {
-    return `${environmentKindLabel(environment.kind)} · state unknown`;
-  }
-  if (environment.state.stale) {
-    return `${environmentKindLabel(environment.kind)} · ${environmentStateLine(environment.state)} · stale`;
-  }
-  return `${environmentKindLabel(environment.kind)} · ${environmentStateLine(environment.state)}`;
 }
 
 /**
@@ -400,32 +260,4 @@ export interface ReleaseConfirmationInput {
   confirmEnvironment: string;
   confirmVersion: string;
   confirmed: boolean;
-}
-
-export function releaseConfirmationIssue(input: ReleaseConfirmationInput): string | null {
-  if (!input.confirmed) return "Confirm the release before sending it.";
-  if (input.confirmEnvironment.trim() !== input.environmentName) {
-    return `Type the environment name exactly (${input.environmentName}) to confirm.`;
-  }
-  if (input.confirmVersion.trim() !== input.version) {
-    return `Type the version exactly (${input.version}) to confirm.`;
-  }
-  return null;
-}
-
-/**
- * Whether a release attempt may proceed. Blockers are returned in a stable
- * order so a snapshot test can compare them without sorting.
- */
-export function releaseBlocked(blockers: EnvironmentBlocker[]): boolean {
-  return blockers.length > 0;
-}
-
-/** Newest first, then by id so two releases in one millisecond stay stable. */
-export function sortReleases<T extends { createdAt: string; id: string }>(releases: T[]): T[] {
-  return [...releases].sort((a, b) =>
-    b.createdAt === a.createdAt
-      ? a.id.localeCompare(b.id)
-      : b.createdAt.localeCompare(a.createdAt),
-  );
 }

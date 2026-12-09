@@ -43,20 +43,20 @@ WebAssembly components (Rust SDK in `crates/plugin-sdk`) run by
   `WorkerHarness` from `apps/worker/kit` (`autopilot-worker-kit`) and
   `include_str!`s the same `definition.json`; the worker lists the crates in
   `apps/worker/src/registry.rs`. Shared code never names a harness; it reads
-  the registry (`HARNESS_DEFINITIONS` and the functions beside it in
-  `packages/contracts/src/harnesses`, `registry::harness` in the worker). A
+  the registry (`harness_definitions` and the functions beside it in
+  `crates/contracts/src/harnesses.rs`, `registry::harness` in the worker). A
   harness crate uses the kit but never another harness crate; anything two
-  of them need moves to the kit. Tests get the built-in harnesses from the
-  preload each package's `test` script names.
+  of them need moves to the kit. Contract tests get the built-in harnesses
+  from the frozen `harness-definitions.json` fixture, and
+  `crates/contracts/tests/harness_names.rs` enforces these naming rules.
 - A view in `apps/native` is a plugin contribution. The host window knows no
   view by type: do not add a per-view field, match or call to it. Views reach
   each other through intents. See `docs/architecture/06-plugin-architecture.md`.
 - When you find two implementations of the same thing, consolidate them into
   one in the same change and delete the other, rather than adding a third.
 - In `apps/native`, pure logic (rules, payloads, wording, parsing) lives in
-  `autopilot-shared` with unit tests; GPUI code only renders it. A port of a
-  `packages/contracts` helper exists once, in `shared`, and keeps the
-  contract's tests.
+  `autopilot-shared` with unit tests; GPUI code only renders it. Contract
+  logic comes from `autopilot-contracts`, never a copy in `shared`.
 
 ## Platform before user
 
@@ -78,29 +78,33 @@ the access needed to reproduce it), and `autopilot pr open --reproduced …`
 adds its before and after output to the pull request. See
 `docs/proposals/agents-investigate-what-the-user-sees.md` §3.4.
 
-## Contracts: TypeScript and Rust
+## Contracts
 
-`packages/contracts` (TypeScript) and `crates/contracts` (Rust,
-`autopilot-contracts`) are the same contract in two languages until the API
-moves to Rust (the worker already has); then the TypeScript package goes. Rust code uses
-the crate, never a copy of a contract type or rule.
+`crates/contracts` (Rust, `autopilot-contracts`) is the wire contract and its
+source of truth. Rust code uses the crate, never a copy of a contract type or
+rule. `packages/contracts` is docs-only: it keeps the TypeScript types and zod
+schemas the docs portal (`tools/dev-portal`) reads, and has no logic or tests.
 
-- A change to a contract changes both in the same commit. TypeScript is the
-  source of the generated fixtures in `crates/contracts/data/fixtures`:
-  `conformance.json` (every zod schema's verdicts), `constants.json` and
-  `prompts.json`, plus `harness-definitions.json` (the built-in harness
-  plugins' definitions, as test data). Regenerate them with
-  `pnpm --filter @autopilot/contracts fixtures`; the TypeScript tests fail when
-  one is stale and the Rust tests fail when the Rust answers differently.
+- A contract change is made in `crates/contracts`. When it changes a shape
+  the docs portal shows (a command payload, a read model, an MCP tool, the
+  plugin manifest), update the matching type or schema in `packages/contracts`
+  in the same commit, then run `pnpm docs:generate`.
+- `crates/contracts/data/fixtures` is frozen test data, recorded from the
+  former TypeScript implementation: `conformance.json` (every schema's
+  verdicts), `constants.json` (long texts and tables, read at runtime),
+  `prompts.json`, `harness-definitions.json` and the per-module answer files.
+  Nothing regenerates them. A deliberate change to a text, table, verdict or
+  prompt edits the fixture by hand in the same commit, and the Rust tests say
+  which entries moved.
 - Validated input is a `#[contract]` struct or enum: field rules
   (`trim`, `min`, `max`, `default`, `nullable`, …) give it a zod-compatible
   schema with zod's own issue messages; a `rest` field keeps unknown keys
   (`z.looseObject`). Read models are `#[view]`.
 - Long texts and tables (prompts, rules, skill packs) are read from the
-  generated constants, and the built-in plugins and layout from
-  `workspace.defaults.json`, so they exist once. Harnesses are plugins on both
-  sides: Rust reads them from `harnesses::set_harness_definitions`, like
-  `setHarnessDefinitions`, and computes nothing from them up front.
+  frozen constants, and the built-in plugins and layout from
+  `workspace.defaults.json`, so they exist once. Harnesses are plugins: the
+  contracts read them from `harnesses::set_harness_definitions` and compute
+  nothing from them up front.
 - In `apps/native`, contract logic comes from `autopilot-contracts`; `shared`
   keeps only presentation and the app's lenient read models.
 
@@ -185,8 +189,8 @@ generated from and checked against this code.
   OS (secure store, machine id) is in `crates/platform`.
 - Docs: `pnpm docs:check`; after changing routes, commands, MCP tools, the
   plugin API or the workspace members, `pnpm docs:generate`
-- Contracts (Rust): `pnpm contracts:test`, `pnpm contracts:clippy`; after a
-  contract change, `pnpm --filter @autopilot/contracts fixtures`
+- Contracts: `pnpm contracts:test`, `pnpm contracts:clippy`; after a change
+  to a shape the docs show, `pnpm docs:generate`
 - Every Rust crate is in the root Cargo workspace (`Cargo.toml`); build output
   is in `target/`.
 - Never commit runtime data (`.data/`, `.data-preview/`, `.data-native/`,

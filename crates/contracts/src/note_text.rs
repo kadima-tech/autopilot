@@ -1,9 +1,9 @@
-//! The text rules of a project note (`note-text.ts`): the one-line excerpt a
+//! The text rules of a project note: the one-line excerpt a
 //! list shows and the title a note without one is given.
 //!
-//! `crates/contracts/data/fixtures/note-text.json` holds the TypeScript answer
+//! `crates/contracts/data/fixtures/note-text.json` holds the frozen answer
 //! for Markdown, Unicode, long lines and cuts through surrogate pairs; the test
-//! below holds this port to every one. Lengths and cuts are UTF-16 units and
+//! below holds this module to every one. Lengths and cuts are UTF-16 units and
 //! whitespace is ECMAScript's, as in JavaScript.
 
 use std::sync::OnceLock;

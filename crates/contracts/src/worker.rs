@@ -1,5 +1,4 @@
-//! The worker wire protocol's messages (the "Worker wire protocol" section of
-//! `index.ts`): what a runtime and the control plane send each other.
+//! The worker wire protocol's messages: what a runtime and the control plane send each other.
 
 use serde_json::{Map, Value};
 

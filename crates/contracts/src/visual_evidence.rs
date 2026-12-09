@@ -1,5 +1,5 @@
 //! Whether a finished run owes the user a screenshot, and whether it delivered
-//! (`visual-evidence.ts`). The API records the decision on `run.completed`;
+//!. The API records the decision on `run.completed`;
 //! the PM report and the task read that record instead of re-deciding.
 
 use regex::Regex;
@@ -212,5 +212,71 @@ mod tests {
         );
         assert_eq!(screenshot_caption(&["", " Checkout ", "", "fixture"]), "Checkout · fixture");
         assert_eq!(screenshot_caption(&[]), "");
+    }
+
+    #[test]
+    fn interface_paths_are_visual_and_docs_tests_lockfiles_and_backend_are_not() {
+        for path in [
+            "apps/web/src/App.tsx",
+            "styles/site.scss",
+            "public/logo.svg",
+            "apps/native/ui/src/theme.rs",
+            "apps/native/chat/src/widgets/images.rs",
+            "src/pages/index.astro",
+            "templates/email.html",
+            "apps/native/plugins/linear/src/backend.rs",
+        ] {
+            assert!(is_visual_path(path), "{path}");
+        }
+        for path in [
+            "README.md",
+            "src/components/__tests__/Button.tsx",
+            "src/components/Button.stories.tsx",
+            "apps/server/src/domain/commands.rs",
+            "packages/contracts/src/index.ts",
+            ".github/workflows/ci.yml",
+            "",
+        ] {
+            assert!(!is_visual_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_visual_change_with_a_screenshot_is_attached_evidence() {
+        let evidence = visual_evidence_for(&["src/components/Nav.tsx".into(), "src/api.ts".into()], 2.0, None);
+        assert_eq!(evidence.status, VisualEvidenceStatus::Attached);
+        assert!(evidence.visual);
+        assert_eq!(evidence.visual_paths, vec!["src/components/Nav.tsx".to_string()]);
+        // A screenshot the agent attached counts even when the paths look backend-only.
+        let backend = visual_evidence_for(&["apps/server/src/domain/commands.rs".into()], 1.0, None);
+        assert_eq!(backend.status, VisualEvidenceStatus::Attached);
+        assert!(backend.visual_paths.is_empty());
+        assert_eq!(visual_evidence_for(&[], 3.0, None).images, 0);
+    }
+
+    #[test]
+    fn missing_evidence_without_a_note_and_non_visual_changes_say_so() {
+        assert_eq!(
+            visual_evidence_for(&["src/App.tsx".into()], 0.0, None).text,
+            "Visual evidence missing: this change affects a user-visible surface, but no screenshot was captured."
+        );
+        let note = visual_evidence_for(&["src/styles/app.css".into()], 0.0, Some("  The app needs a database.  "));
+        assert_eq!(note.capture_note, "The app needs a database.");
+        let none = visual_evidence_for(&["apps/server/src/main.rs".into(), "README.md".into()], 0.0, Some("ignored"));
+        assert_eq!(
+            serde_json::to_value(&none).unwrap(),
+            serde_json::json!({
+                "status": "not_visual", "visual": false, "visualPaths": [], "images": 0, "captureNote": "",
+                "text": "Not a visual change, so no screenshot was expected."
+            })
+        );
+    }
+
+    #[test]
+    fn a_recorded_decision_parses_back_and_junk_is_rejected() {
+        let evidence = visual_evidence_for(&["src/App.vue".into()], 1.0, None);
+        assert_eq!(parse_visual_evidence(&serde_json::to_value(&evidence).unwrap()), Some(evidence));
+        assert_eq!(parse_visual_evidence(&serde_json::json!({ "status": "maybe" })), None);
+        assert_eq!(parse_visual_evidence(&serde_json::Value::Null), None);
     }
 }

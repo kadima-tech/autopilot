@@ -1,6 +1,5 @@
-//! The database schema both processes apply at boot, compiled in from the
-//! files `@autopilot/contracts/database` reads
-//! (`crates/contracts/data/database`).
+//! The database schema both processes apply at boot, compiled in from
+//! `crates/contracts/data/database`.
 
 use std::sync::LazyLock;
 

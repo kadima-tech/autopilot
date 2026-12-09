@@ -64,7 +64,7 @@ one there improves the API, the editor tooltip and the portal at once.
 - **A portal page names something that does not exist**:
   - a repository path in backticks or a relative link (`apps/server/src/proxy.rs`,
     `[Plugin architecture](../architecture/06-plugin-architecture.md)`);
-  - a `pnpm` script (`pnpm worker:test`, `pnpm --filter @autopilot/contracts fixtures`);
+  - a `pnpm` script (`pnpm worker:test`, `pnpm --filter @autopilot/contracts typecheck`);
   - an identifier in backticks that cannot be a plain word (`SCREAMING_CASE`,
     `snake_case`, `camelCase`, `PascalCase`, and their `a.b` and `a::b`
     forms), or a variable assigned at the start of a shell line

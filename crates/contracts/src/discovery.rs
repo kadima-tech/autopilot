@@ -1,8 +1,7 @@
-//! Discovery: the parts of `packages/contracts/src/discovery.ts` Rust reads,
-//! and the record an agent writes with `autopilot discovery record`: its
+//! Discovery: what a ticket's discovery reads as, and the record an agent writes with `autopilot discovery record`: its
 //! schema, the rules that refuse an unverified picture and the words the
 //! ticket, the conversation and the approval card say. `fixtures/discovery.json`
-//! holds the TypeScript answers.
+//! holds the frozen answers the tests replay.
 
 use serde_json::{json, Value};
 
@@ -1000,5 +999,61 @@ mod tests {
             let ticket = &case["ticket"];
             assert_eq!(ticket_is_bug(ticket.get("labels"), ticket.get("objective")), case["bug"].as_bool().unwrap(), "{ticket}");
         }
+    }
+
+    fn plain_option(title: &str) -> DiscoveryOption {
+        DiscoveryOption {
+            title: title.into(),
+            changes: "Marks the migration applied.".into(),
+            manual_steps: vec![],
+            repositories: vec![],
+            size: "small".into(),
+            risk: String::new(),
+            violates: vec![],
+        }
+    }
+
+    #[test]
+    fn constraints_ride_in_the_brief_once_and_a_redelegation_replaces_them() {
+        let said = vec!["No database operations by hand".to_string(), "Keep  the\nAPI stable".to_string()];
+        let brief = with_user_constraints("Unblock deploys.", &said);
+        assert!(brief.starts_with("Unblock deploys.\n\n## Constraints you stated\n"), "{brief}");
+        assert_eq!(user_constraints(&brief), ["No database operations by hand", "Keep the API stable"]);
+        let again = with_user_constraints(&format!("{brief}\n\n## Notes\n\nMore."), &["Only one".to_string()]);
+        assert_eq!(again.matches("## Constraints you stated").count(), 1);
+        assert!(again.contains("## Notes\n\nMore.\n\n## Constraints you stated"), "{again}");
+        assert_eq!(user_constraints(&again), ["Only one"]);
+        assert_eq!(with_user_constraints("Unblock deploys.", &[]), "Unblock deploys.");
+        assert!(user_constraints("No section here").is_empty());
+    }
+
+    #[test]
+    fn an_option_says_what_is_left_by_hand_its_repositories_and_the_constraint_it_breaks() {
+        let mut manual = plain_option("No-op migration plus a runbook");
+        manual.manual_steps = vec!["Run migrate resolve on dev".into()];
+        manual.violates = vec!["No database operations by hand".into()];
+        let text = discovery_option_text(&manual, 0);
+        assert!(text.starts_with("1. No-op migration plus a runbook (Small)"), "{text}");
+        assert!(text.contains("You would still do by hand: Run migrate resolve on dev"), "{text}");
+        assert!(text.contains("Repositories: this repository only"), "{text}");
+        assert!(text.contains("Breaks your constraint: \"No database operations by hand\""), "{text}");
+        let mut clean = plain_option("No-op migration plus a runbook");
+        clean.repositories = vec!["iam-service".into(), "migration-runner".into()];
+        let text = discovery_option_text(&clean, 1);
+        assert!(text.contains("No manual steps") && text.contains("Repositories: iam-service, migration-runner") && !text.contains("Breaks"), "{text}");
+    }
+
+    #[test]
+    fn a_choice_names_an_option_or_is_the_users_own_approach() {
+        let options = [plain_option("No-op migration plus a runbook"), plain_option("Resolve mode")];
+        assert_eq!(discovery_choice_problem(&options, Some(2), None), None);
+        assert!(discovery_choice_problem(&options, Some(3), None).unwrap().contains("no option 3"));
+        assert!(discovery_choice_problem(&options, None, Some("  ")).unwrap().contains("write your own"));
+        assert_eq!(discovery_choice_problem(&options, None, Some("Do it in the deploy job")), None);
+        assert_eq!(
+            serde_json::to_value(discovery_choice(&options, Some(2), Some(""), "u", "t")).unwrap(),
+            json!({ "option": 2, "title": "Resolve mode", "text": "", "decidedBy": "u", "decidedAt": "t" })
+        );
+        assert_eq!(discovery_choice(&options, None, Some("Mine"), "u", "t").title, "Your own approach");
     }
 }

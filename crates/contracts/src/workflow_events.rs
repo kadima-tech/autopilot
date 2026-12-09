@@ -1,7 +1,6 @@
-//! Workflow events and node containers (`workflow-events.ts`).
+//! Workflow events and node containers.
 //!
-//! `node-containers.json` is the built-in containers, the same file the
-//! TypeScript reads. A project's links name event types; this module routes
+//! `node-containers.json` is the built-in containers. A project's links name event types; this module routes
 //! an event along those links and never names a plugin.
 
 use std::sync::{Mutex, OnceLock};
@@ -123,7 +122,7 @@ pub struct NodeChoice {
     pub title: String,
 }
 
-/// One setting a node container declares (`NodeOption` in the TypeScript).
+/// One setting a node container declares.
 /// The value is stored on the workflow node (`config`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeOption {
@@ -488,7 +487,7 @@ pub fn node_emits(node: &ProjectWorkflowNode, event: &str) -> bool {
     node_agent(node).and_then(container_by_id).is_some_and(|container| container.emits.iter().any(|emitted| emitted == event))
 }
 
-/// Where an event goes. See `routeWorkflowEvent` in the TypeScript module.
+/// Where an event goes, from [`route_workflow_event`].
 pub struct WorkflowDelivery<'a> {
     /// The node it was sent from: the link's other end, or none at the entry.
     pub from: Option<&'a ProjectWorkflowNode>,
@@ -657,6 +656,94 @@ mod tests {
         assert_eq!(fields.session, Some(crate::chat::ChatSession::HarnessResume));
         assert_eq!(fields.output.unwrap().file, "verdict.json");
         assert!(crate::worker_protocol::lease_chat_for("example.plugin/agent", &crate::worker_protocol::LeaseChatOptions::default()).is_some());
+        let chat = crate::worker_protocol::lease_chat_for("example.plugin/agent", &crate::worker_protocol::LeaseChatOptions::default()).unwrap();
+        let prompt = crate::prompt_parts::compose_prompt(&chat.prompt_parts, &crate::prompt_parts::PromptContext::default());
+        assert_eq!(prompt.system, crate::prompt_parts::review_rules());
+
+        // Two plugins may offer one capability; the link decides which node gets the event.
+        let review = |title: &str| json!({ "id": "agent", "kind": "node", "title": title, "capability": "review", "subscribes": ["design.approved"] });
+        set_node_containers(vec![("acme.review".into(), review("Review")), ("other.review".into(), review("Other review"))]);
+        let mut workflow = default_project_workflow().clone();
+        let mut node = workflow.nodes.iter().find(|node| node.id == "engineering").unwrap().clone();
+        node.id = "review".into();
+        node.lead = false;
+        node.agent = Some("acme.review/agent".into());
+        node.view = None;
+        workflow.nodes.push(node);
+        workflow.links = vec![crate::parse(&json!({ "from": "design", "to": "review", "trigger": "design.approved" })).unwrap()];
+        let deliveries = route_workflow_event(&workflow, "design.approved", Some("design"));
+        assert_eq!(deliveries.iter().map(|delivery| delivery.agent.as_deref()).collect::<Vec<_>>(), vec![Some("acme.review/agent")]);
+        assert_eq!(deliveries[0].capability.as_deref(), Some("review"));
         set_node_containers(Vec::new());
+    }
+
+    fn workflow_with_links(links: Value) -> ProjectWorkflow {
+        let mut value = serde_json::to_value(default_project_workflow()).unwrap();
+        value["links"] = links;
+        crate::parse(&value).unwrap()
+    }
+
+    fn targets(workflow: &ProjectWorkflow, event: &str, source: Option<&str>) -> Vec<String> {
+        route_workflow_event(workflow, event, source).into_iter().map(|delivery| delivery.to_id.to_string()).collect()
+    }
+
+    #[test]
+    fn the_preset_sends_design_requests_and_directions_along_their_links() {
+        let workflow = default_project_workflow();
+        assert_eq!(workflow_entry(workflow).map(|node| node.id.as_str()), Some("planning"));
+        assert_eq!(targets(workflow, "design.requested", Some("planning")), vec!["design"]);
+        assert_eq!(targets(workflow, "direction.proposed", Some("planning")), vec!["canvas"]);
+        let answered = route_workflow_event(workflow, "work.reported", Some("engineering"));
+        assert_eq!(answered[0].from.map(|node| node.id.as_str()), Some("engineering"));
+    }
+
+    #[test]
+    fn a_saved_workflow_routes_to_its_own_entry_and_gets_no_extra_nodes() {
+        let saved: ProjectWorkflow = crate::parse(&json!({
+            "version": 1, "name": "Lean", "links": [],
+            "nodes": [{ "id": "engineering", "title": "Engineering", "plugin": "autopilot.engineering", "view": "autopilot.engineering/view", "order": 0, "lead": true }]
+        }))
+        .unwrap();
+        assert_eq!(workflow_entry(&saved).map(|node| node.id.as_str()), Some("engineering"));
+        assert_eq!(targets(&saved, "work.reported", None), vec!["engineering"]);
+        assert_eq!(saved.nodes.len(), 1);
+    }
+
+    #[test]
+    fn a_workflow_saved_with_a_separate_return_link_still_routes() {
+        let legacy = workflow_with_links(json!([
+            { "from": "planning", "to": "engineering", "trigger": "ticket.ready" },
+            { "from": "engineering", "to": "planning", "label": "Worker reports", "trigger": "work.reported" }
+        ]));
+        assert_eq!(targets(&legacy, "work.reported", Some("engineering")), vec!["planning"]);
+        let mut bad = serde_json::to_value(default_project_workflow()).unwrap();
+        bad["links"] = json!([{ "from": "planning", "to": "engineering", "response": "Reports" }]);
+        assert!(crate::parse::<ProjectWorkflow>(&bad).is_err());
+        assert_eq!(link_trigger(None, Some("Approved designs")).as_deref(), Some("design.approved"));
+        assert_eq!(link_trigger(Some("ticket.ready"), Some("Approved designs")).as_deref(), Some("ticket.ready"));
+    }
+
+    #[test]
+    fn a_container_that_does_not_subscribe_gets_nothing_and_the_canvas_takes_design_requests() {
+        assert!(route_workflow_event(&workflow_with_links(json!([{ "from": "planning", "to": "canvas", "trigger": "ticket.ready" }])), "ticket.ready", Some("planning")).is_empty());
+        let canvas = builtin_node_containers().iter().find(|container| container.capability == "canvas").unwrap();
+        assert!(canvas.subscribes.iter().any(|event| event == "design.requested"));
+        assert!(canvas.emits.iter().any(|event| event == "design.approved"));
+        let workflow = workflow_with_links(json!([
+            { "from": "planning", "to": "canvas", "trigger": "design.requested" },
+            { "from": "canvas", "to": "engineering", "trigger": "design.approved" }
+        ]));
+        let pairs = |event, source| {
+            route_workflow_event(&workflow, event, Some(source)).into_iter().map(|delivery| (delivery.to_id.to_string(), delivery.capability)).collect::<Vec<_>>()
+        };
+        assert_eq!(pairs("design.requested", "planning"), vec![("canvas".to_string(), Some("canvas".to_string()))]);
+        assert_eq!(pairs("design.approved", "canvas"), vec![("engineering".to_string(), Some("engineering".to_string()))]);
+    }
+
+    #[test]
+    fn a_node_without_saved_values_gets_its_defaults() {
+        let design = builtin_node_containers().iter().find(|container| container.capability == "design").unwrap();
+        let node = default_project_workflow().nodes.iter().find(|node| node.id == "design").unwrap();
+        assert_eq!(node_config(node, &design.options).get("directions"), Some(&json!(4)));
     }
 }

@@ -1,4 +1,4 @@
-//! A run's virtual desktop (`virtual-desktop.ts`): a throwaway sandbox on the
+//! A run's virtual desktop: a throwaway sandbox on the
 //! run's computer where the agent drives the app under test instead of the
 //! user's own screen. Opt-in per project, off by default.
 //!

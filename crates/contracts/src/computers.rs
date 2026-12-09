@@ -1,4 +1,4 @@
-//! Computers: what Settings shows instead of keys (`computers.ts`).
+//! Computers: what Settings shows instead of keys.
 //!
 //! One machine can hold several identities (the app's device key, a worker's
 //! runtime key). Settings groups them by the machine id both report, falling
@@ -330,25 +330,20 @@ mod tests {
 
     #[test]
     fn machine_ids_match_the_contract_vector() {
-        // Same vector as packages/contracts/src/computers.test.ts.
-        assert_eq!(
-            machine_id_from_raw("  ABCDEF12-3456-7890-ABCD-EF1234567890 \n"),
-            machine_id_from_raw("abcdef12-3456-7890-abcd-ef1234567890")
-        );
+        // Same vector as `machine_id_from_raw` in apps/native/shared/src/machine.rs.
+        let raw = "6F1C2A5E-0B9D-4C8E-9F3A-2D7E1B4C5A60";
+        assert_eq!(machine_id_from_raw(raw).as_deref(), Some("mach_822afc3128d4558f09f2"));
+        assert_eq!(machine_id_from_raw(&format!(" {}\n", raw.to_lowercase())).as_deref(), Some("mach_822afc3128d4558f09f2"));
         assert_eq!(machine_id_from_raw("   "), None);
         assert_eq!(short_host_name(Some("Sams-MacBook-Pro-2.home")), Some("sams-macbook-pro-2".into()));
+        assert_eq!(short_host_name(Some("sams-macbook-pro-2.local")), Some("sams-macbook-pro-2".into()));
         assert_eq!(short_host_name(Some("localhost")), None);
+        assert_eq!(short_host_name(None), None);
     }
 
     #[test]
     fn a_harness_signed_in_nowhere_is_offered_a_sign_in_not_an_install() {
-        // Same case as packages/contracts/src/computers.test.ts.
-        let key: VaultDeviceView = serde_json::from_value(serde_json::json!({
-            "kind": "runtime", "id": "rt_mac_studio", "name": "Mac Studio", "host": null, "os": "darwin", "arch": "arm64",
-            "machineId": "mach_b", "publicKey": null, "fingerprint": null, "approvalState": "approved", "approvedBy": null,
-            "approvedAt": null, "removedAt": null, "online": true, "lastSeen": null, "createdAt": "2026-11-15T00:00:00.000Z", "wrapped": false
-        }))
-        .unwrap();
+        let key = key(serde_json::json!({ "id": "rt_mac_studio", "name": "Mac Studio", "machineId": "mach_b", "online": true }));
         let grok = || InstallableHarnessRef { harness_id: "grok".into(), name: "Grok Build".into() };
         let summary = RuntimeHarnessSummary { ready: vec!["Claude Code".into()], installable: vec![grok()], sign_in: Some(vec![grok()]) };
         let computers = group_computers(&[key], &BTreeMap::from([("rt_mac_studio".to_owned(), summary)]));
@@ -364,5 +359,85 @@ mod tests {
         assert_eq!(agents_per_computer(None, Some(&json!({ "maxConcurrent": "3.7" })), None), 3);
         assert_eq!(agents_per_computer(Some(&json!("")), None, Some(&json!(500))), 64);
         assert_eq!(agents_per_computer(Some(&json!(0)), None, None), DEFAULT_AGENTS_PER_COMPUTER);
+    }
+
+    /// A vault key with defaults, overridden by `overrides`.
+    fn key(overrides: serde_json::Value) -> VaultDeviceView {
+        let mut value = serde_json::json!({
+            "kind": "runtime", "id": "rt_x", "name": "x", "host": null, "os": "darwin", "arch": "arm64",
+            "machineId": null, "publicKey": null, "fingerprint": null, "approvalState": "approved", "approvedBy": null,
+            "approvedAt": null, "removedAt": null, "online": false, "lastSeen": null, "createdAt": "2026-11-15T00:00:00.000Z", "wrapped": false
+        });
+        value.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn group(keys: Vec<serde_json::Value>) -> Vec<ComputerView> {
+        group_computers(&keys.into_iter().map(key).collect::<Vec<_>>(), &BTreeMap::new())
+    }
+
+    #[test]
+    fn the_app_and_the_worker_on_one_machine_are_one_computer_named_by_the_person() {
+        use serde_json::json;
+        let keys = [
+            key(json!({ "id": "rt_local", "name": "runtime-sams-macbook-pro-2.home", "host": "sams-macbook-pro-2.home", "machineId": "mach_a", "online": true, "lastSeen": "2026-11-15T10:00:00.000Z" })),
+            key(json!({ "kind": "device", "id": "cdev_1", "name": "Sam's MacBook Pro", "host": "Sams-MacBook-Pro-2.local", "machineId": "mach_a", "approvalState": "pending", "lastSeen": "2026-11-15T11:00:00.000Z" })),
+            key(json!({ "id": "rt_mac_studio", "name": "Mac Studio", "host": "macstudistartor.home", "machineId": "mach_b", "online": true })),
+        ];
+        let summary = |ready: &[&str], installable: Vec<InstallableHarnessRef>| RuntimeHarnessSummary { ready: ready.iter().map(|name| name.to_string()).collect(), installable, sign_in: None };
+        let harnesses = BTreeMap::from([
+            ("rt_local".to_owned(), summary(&["Codex CLI", "Claude Code"], vec![])),
+            ("rt_mac_studio".to_owned(), summary(&["Claude Code"], vec![InstallableHarnessRef { harness_id: "codex".into(), name: "Codex CLI".into() }])),
+        ]);
+        let computers = group_computers(&keys, &harnesses);
+        let shape: Vec<(String, Vec<ComputerRole>, usize)> = computers.iter().map(|computer| (computer.name.clone(), computer.roles.clone(), computer.keys.len())).collect();
+        assert_eq!(shape, vec![("Mac Studio".into(), vec![ComputerRole::Worker], 1), ("Sam's MacBook Pro".into(), vec![ComputerRole::Worker, ComputerRole::App], 2)]);
+        let macbook = &computers[1];
+        assert_eq!(macbook.id, "machine:mach_a");
+        assert_eq!(macbook.approval_state, ClientDeviceApprovalState::Pending, "a key waiting for approval puts the whole computer in front of the user");
+        assert!(macbook.online);
+        assert_eq!(macbook.last_seen.as_deref(), Some("2026-11-15T11:00:00.000Z"));
+        assert_eq!(macbook.harnesses, ["Claude Code", "Codex CLI"]);
+        assert!(macbook.installable.is_empty());
+        assert_eq!(computers[0].installable, [InstallableHarness { harness_id: "codex".into(), name: "Codex CLI".into(), runtime_id: "rt_mac_studio".into() }]);
+        let windows = group(vec![json!({ "id": "rt_pc", "name": "Gaming PC", "os": "win32", "machineId": "mach_w" })]);
+        assert!(windows[0].unavailable.iter().all(|limit| limit.reason.len() > 20));
+        assert!(group(vec![json!({ "os": "darwin" })])[0].unavailable.is_empty());
+    }
+
+    #[test]
+    fn keys_join_by_host_name_without_a_machine_id_and_stay_apart_without_either() {
+        use serde_json::json;
+        let joined = group(vec![
+            json!({ "id": "rt_local", "name": "runtime-sams-macbook-pro-2.home", "host": "sams-macbook-pro-2.home", "machineId": "mach_a" }),
+            json!({ "kind": "device", "id": "cdev_1", "name": "This device", "host": "Sams-MacBook-Pro-2.local" }),
+        ]);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0].id, "machine:mach_a");
+        assert_eq!(joined[0].name, "sams-macbook-pro-2", "generated names fall back to the host");
+        let apart = group(vec![json!({ "kind": "device", "id": "cdev_1", "name": "This device" }), json!({ "kind": "device", "id": "cdev_2", "name": "This device" })]);
+        assert_eq!(apart.iter().map(|computer| computer.id.as_str()).collect::<Vec<_>>(), ["key:device:cdev_1", "key:device:cdev_2"]);
+    }
+
+    #[test]
+    fn a_computer_with_every_key_removed_reads_removed_and_any_approved_key_reads_approved() {
+        use serde_json::json;
+        assert_eq!(group(vec![json!({ "approvalState": "removed" })])[0].approval_state, ClientDeviceApprovalState::Removed);
+        let mixed = group(vec![
+            json!({ "id": "a", "machineId": "m", "approvalState": "removed" }),
+            json!({ "id": "b", "kind": "device", "machineId": "m", "approvalState": "approved" }),
+        ]);
+        assert_eq!(mixed[0].approval_state, ClientDeviceApprovalState::Approved);
+    }
+
+    #[test]
+    fn agents_per_computer_falls_back_to_the_deployment_then_the_default_and_is_capped() {
+        use serde_json::json;
+        assert_eq!(agents_per_computer(None, Some(&json!({})), None), DEFAULT_AGENTS_PER_COMPUTER);
+        assert_eq!(agents_per_computer(None, Some(&json!({})), Some(&json!("6"))), 6, "the deployment's default applies when the worker asks for nothing");
+        assert_eq!(agents_per_computer(None, Some(&json!({ "maxConcurrent": 2 })), Some(&json!("6"))), 2);
+        assert_eq!(agents_per_computer(Some(&json!(12)), Some(&json!({ "maxConcurrent": 2 })), Some(&json!("6"))), 12);
+        assert_eq!(agents_per_computer(Some(&json!(0)), Some(&json!({ "maxConcurrent": 0 })), Some(&json!(""))), DEFAULT_AGENTS_PER_COMPUTER);
+        assert_eq!(agents_per_computer(Some(&json!(10_000)), None, None), MAX_AGENTS_PER_COMPUTER);
     }
 }

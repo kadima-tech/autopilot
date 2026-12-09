@@ -8,7 +8,7 @@ create table if not exists profiles (
 );
 
 -- The database both processes share, applied at every boot before anything
--- reads it (`autopilot_contracts::database`, `@autopilot/contracts/database`).
+-- reads it (`autopilot_contracts::database`).
 --
 -- The execution split (task / run / session) is the load-bearing decision:
 --  - Task   = desired outcome, stable across attempts

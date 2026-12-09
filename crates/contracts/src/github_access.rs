@@ -1,4 +1,4 @@
-//! GitHub access for a worker (`github-access.ts`): allowed by default, with
+//! GitHub access for a worker: allowed by default, with
 //! the intercepted operations of `GITHUB_INTERCEPTS`.
 //!
 //! The table is ordered and the first entry that matches a command decides:
@@ -19,7 +19,7 @@ pub enum GithubInterceptHandling {
     Allow,
 }
 
-/// One intercepted operation; field meanings as in `GithubIntercept` (TypeScript).
+/// One intercepted operation in the table.
 #[view]
 pub struct GithubIntercept {
     pub operation: String,
@@ -281,7 +281,7 @@ pub fn github_approval_reach(found: &GithubInterceptMatch) -> String {
     format!("This GitHub operation always asks ({}) Approve allows this one call; Always allow and auto-approve do not apply.", found.why)
 }
 
-// Repositories outside the project: see the matching section of `github-access.ts`.
+// Repositories outside the project: a run may read them but never change them.
 
 const OWNER_NAME: &str = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?";
 /// `gh` groups and verbs that only read.
@@ -404,6 +404,8 @@ mod tests {
         let extra: Vec<String> = [default_tool_approval_rules(), &["bash:gh".to_string(), "bash:git push".to_string()]].concat();
         for entry in github_intercepts() {
             assert!(!entry.examples.is_empty(), "{}", entry.operation);
+            assert!(entry.why.ends_with('.'), "{}: its reason is a sentence", entry.operation);
+            assert_eq!(entry.handling == GithubInterceptHandling::Platform, entry.instead.is_some(), "{}: only a platform entry says what to do instead", entry.operation);
             for example in &entry.examples {
                 let subject = bash(example);
                 let expected = (entry.handling != GithubInterceptHandling::Allow).then(|| entry.operation.clone());
@@ -470,6 +472,15 @@ mod tests {
         assert_eq!(gh_api_request(&words(&["-XPATCH", "repos/a/b"])), ("PATCH".into(), "repos/a/b".into()));
         assert_eq!(gh_api_request(&words(&["--method=delete", "repos/a/b"])), ("DELETE".into(), "repos/a/b".into()));
         assert_eq!(gh_api_request(&words(&["graphql", "-f", "query=mutation { x }"])), ("MUTATION".into(), "graphql".into()));
+    }
+
+    #[test]
+    fn a_platform_tracked_operation_is_refused_with_the_platform_way_to_do_it() {
+        let create = bash("gh pr create --fill").intercept.unwrap();
+        assert_eq!(create.handling, GithubInterceptHandling::Platform);
+        assert!(github_platform_message(&create).contains("autopilot pr open"));
+        assert_eq!(bash("git push origin HEAD").intercept.map(|found| found.handling), Some(GithubInterceptHandling::Platform));
+        assert_eq!(github_intercept(&[vec!["ls".to_string()]], "ls", false), None);
     }
 
     fn writes(command: &str) -> Vec<String> {
