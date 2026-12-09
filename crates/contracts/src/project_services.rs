@@ -1,0 +1,589 @@
+//! A project's supporting services (a database, first of all), declared in
+//! the regular docker-compose file committed in its repository.
+//!
+//! The file stays a plain compose file: it works unchanged with
+//! `docker compose`, which ignores every `x-` key. What Autopilot needs to
+//! know is kept in that same file, in one extension key on a service:
+//!
+//! ```yaml
+//! services:
+//!   db:
+//!     image: postgres:17-alpine
+//!     environment:
+//!       POSTGRES_PASSWORD: dev
+//!     ports: ["5432:5432"]
+//!     x-autopilot:
+//!       share: true        # one container for every workstream (the default for postgres, mysql and mariadb)
+//!       env: DATABASE_URL  # the variable a run's connection URL is put in (the default)
+//! ```
+//!
+//! A service without the key is listed but not run by Autopilot. A shared
+//! service runs once per project on a runner; each workstream gets its own
+//! assignment in it (a database and a login of its own), so workstreams
+//! running at once never see each other's data. `share: false` gives each
+//! workstream a container of its own instead, for any image.
+//!
+//! This module is pure: it reads the file and says what it declares. The
+//! worker runs the services (`apps/worker/src/services`), the control plane
+//! shows them (`GET /api/projects/{id}/services`). See
+//! `docs/architecture/08-project-services.md`.
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The compose file names, in the order `docker compose` looks for them.
+pub const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+
+/// The service key that holds Autopilot's settings; plain `docker compose` ignores it.
+pub const EXTENSION_KEY: &str = "x-autopilot";
+
+/// The variable a database's connection URL is put in when the service names none.
+pub const DEFAULT_URL_ENV: &str = "DATABASE_URL";
+
+/// How long a service no run uses keeps running before it is stopped, so back-to-back runs reuse it.
+pub const IDLE_STOP_SECONDS: u64 = 60;
+
+/// The host a service the run cannot have is pointed at: `.invalid` never resolves
+/// (RFC 2606), so a tool that reads the variable fails instead of reaching
+/// anything else, such as the user's own database.
+pub const UNAVAILABLE_HOST: &str = "service-unavailable.invalid";
+
+/// A database engine Autopilot can give each workstream its own database in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    Postgres,
+    Mysql,
+}
+
+impl Engine {
+    pub const ALL: [Engine; 2] = [Engine::Postgres, Engine::Mysql];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Engine::Postgres => "postgres",
+            Engine::Mysql => "mysql",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Engine> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "postgres" | "postgresql" => Some(Engine::Postgres),
+            "mysql" | "mariadb" => Some(Engine::Mysql),
+            _ => None,
+        }
+    }
+
+    /// The engine an image runs, from its name: `postgres:17`, `docker.io/library/mariadb`,
+    /// `pgvector/pgvector:pg17`, `postgis/postgis`. `None` for anything else.
+    pub fn from_image(image: &str) -> Option<Engine> {
+        let without_tag = image.rsplit_once('@').map_or(image, |(name, _)| name);
+        let last = without_tag.rsplit('/').next().unwrap_or(without_tag);
+        let name = last.split(':').next().unwrap_or(last).to_ascii_lowercase();
+        match name.as_str() {
+            "postgres" | "postgresql" | "postgis" | "pgvector" | "timescaledb" | "timescaledb-ha" => Some(Engine::Postgres),
+            "mysql" | "mariadb" | "mysql-server" => Some(Engine::Mysql),
+            _ => None,
+        }
+    }
+
+    /// The port the engine listens on in its container.
+    pub fn port(self) -> u16 {
+        match self {
+            Engine::Postgres => 5432,
+            Engine::Mysql => 3306,
+        }
+    }
+
+    /// The URL scheme of a connection to it.
+    pub fn scheme(self) -> &'static str {
+        match self {
+            Engine::Postgres => "postgres",
+            Engine::Mysql => "mysql",
+        }
+    }
+
+    /// A connection URL. Names and passwords are generated from `[a-z0-9_]`, so nothing needs escaping.
+    pub fn url(self, user: &str, password: &str, host: &str, port: u16, database: &str) -> String {
+        format!("{}://{user}:{password}@{host}:{port}/{database}", self.scheme())
+    }
+
+    /// The URL a run gets when the service could not start: it names a host that never resolves.
+    pub fn unavailable_url(self) -> String {
+        format!("{}://unavailable@{UNAVAILABLE_HOST}:{}/unavailable", self.scheme(), self.port())
+    }
+}
+
+/// Autopilot's settings for one service, read from its `x-autopilot` key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceSettings {
+    /// One running container for every workstream, each with its own database in it.
+    pub share: bool,
+    /// The database engine, named by `engine:` or read from the image.
+    pub engine: Option<Engine>,
+    /// The variable a database's connection URL is put in.
+    pub env: String,
+}
+
+/// A named volume a service mounts, or a path from the repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceVolume {
+    pub source: String,
+    pub target: String,
+    /// A compose named volume (Autopilot gives it a name of its own); otherwise a bind mount, which Autopilot does not use.
+    pub named: bool,
+}
+
+/// One service of a compose file, as Autopilot reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposeService {
+    pub name: String,
+    pub image: Option<String>,
+    /// The ports the service listens on inside its container.
+    pub ports: Vec<u16>,
+    /// The environment the file gives it, interpolated.
+    pub environment: IndexMap<String, String>,
+    pub command: Option<Vec<String>>,
+    pub entrypoint: Option<Vec<String>>,
+    pub volumes: Vec<ServiceVolume>,
+    /// Autopilot's settings; `None` when the service has no `x-autopilot` key (Autopilot does not run it).
+    pub settings: Option<ServiceSettings>,
+    /// Why Autopilot cannot run a service whose settings ask it to.
+    pub problem: Option<String>,
+}
+
+impl ComposeService {
+    /// Autopilot runs this service for the project's workstreams.
+    pub fn managed(&self) -> bool {
+        self.settings.is_some() && self.problem.is_none()
+    }
+
+    /// The port a run connects to, inside the container: the first the file publishes, else the engine's.
+    pub fn port(&self) -> Option<u16> {
+        self.ports.first().copied().or_else(|| self.settings.as_ref().and_then(|settings| settings.engine).map(Engine::port))
+    }
+
+    /// The service's name as an environment variable prefix: `my-cache` is `MY_CACHE`.
+    pub fn env_prefix(&self) -> String {
+        env_name(&self.name)
+    }
+}
+
+/// A name as an environment variable: upper case, anything but letters and digits an underscore.
+pub fn env_name(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()
+}
+
+/// The state of a service, as the app shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceState {
+    Starting,
+    Running,
+    #[default]
+    Stopped,
+    Failed,
+    /// Declared in the file without `x-autopilot`: Autopilot does not run it.
+    Unused,
+}
+
+impl ServiceState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServiceState::Starting => "starting",
+            ServiceState::Running => "running",
+            ServiceState::Stopped => "stopped",
+            ServiceState::Failed => "failed",
+            ServiceState::Unused => "unused",
+        }
+    }
+}
+
+/// Read a compose file. `variables` are the values `${NAME}` interpolates
+/// (the `.env` file beside it); `${NAME:-default}` falls back as compose does.
+/// An error names what is wrong with the file itself.
+pub fn parse_compose(text: &str, variables: &IndexMap<String, String>) -> Result<Vec<ComposeService>, String> {
+    let value: Value = serde_yaml::from_str(text).map_err(|error| format!("the compose file is not valid YAML: {error}"))?;
+    let Some(services) = value.get("services") else { return Ok(Vec::new()) };
+    let Some(services) = services.as_object() else { return Err("`services` in the compose file is not a map of services".into()) };
+    Ok(services.iter().map(|(name, service)| read_service(name, service, variables)).collect())
+}
+
+/// The variables of a `.env` file: `NAME=value` lines; `#` comments, `export` and quotes are allowed.
+pub fn parse_dotenv(text: &str) -> IndexMap<String, String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let (name, value) = line.split_once('=')?;
+            let value = value.trim();
+            let value = [('"', '"'), ('\'', '\'')]
+                .iter()
+                .find_map(|(open, close)| value.strip_prefix(*open).and_then(|v| v.strip_suffix(*close)))
+                .unwrap_or_else(|| value.split(" #").next().unwrap_or(value).trim());
+            Some((name.trim().to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// Compose interpolation: `$NAME`, `${NAME}`, `${NAME:-default}`, `${NAME-default}`,
+/// `${NAME:?error}` (empty when unset), and `$$` for a literal `$`.
+pub fn interpolate(text: &str, variables: &IndexMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        if let Some(tail) = after.strip_prefix('$') {
+            out.push('$');
+            rest = tail;
+        } else if let Some(braced) = after.strip_prefix('{') {
+            let Some(end) = braced.find('}') else {
+                out.push_str(&rest[at..]);
+                return out;
+            };
+            out.push_str(&expand(&braced[..end], variables));
+            rest = &braced[end + 1..];
+        } else {
+            let len = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len());
+            if len == 0 {
+                out.push('$');
+            } else {
+                out.push_str(variables.get(&after[..len]).map(String::as_str).unwrap_or_default());
+            }
+            rest = &after[len..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn expand(expression: &str, variables: &IndexMap<String, String>) -> String {
+    let split = expression.find([':', '-', '?', '+']).unwrap_or(expression.len());
+    let (name, operator) = expression.split_at(split);
+    let value = variables.get(name);
+    let set_and_non_empty = value.is_some_and(|value| !value.is_empty());
+    if let Some(default) = operator.strip_prefix(":-") {
+        return if set_and_non_empty { value.cloned().unwrap_or_default() } else { interpolate(default, variables) };
+    }
+    if let Some(default) = operator.strip_prefix('-') {
+        return value.cloned().unwrap_or_else(|| interpolate(default, variables));
+    }
+    if let Some(alternative) = operator.strip_prefix(":+") {
+        return if set_and_non_empty { interpolate(alternative, variables) } else { String::new() };
+    }
+    value.cloned().unwrap_or_default()
+}
+
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+/// A command or entrypoint: a list, or a string split as compose splits it (on white space, honouring quotes).
+fn command(value: Option<&Value>, variables: &IndexMap<String, String>) -> Option<Vec<String>> {
+    match value? {
+        Value::Array(items) => Some(items.iter().filter_map(scalar).map(|item| interpolate(&item, variables)).collect()),
+        Value::String(text) => Some(crate::command_line::split_command_line(&interpolate(text, variables))),
+        _ => None,
+    }
+}
+
+/// `environment` as a map or a `NAME=value` list; a bare `NAME` takes the variable's value.
+fn environment(value: Option<&Value>, variables: &IndexMap<String, String>) -> IndexMap<String, String> {
+    match value {
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(name, value)| (name.clone(), scalar(value).map(|v| interpolate(&v, variables)).unwrap_or_else(|| variables.get(name).cloned().unwrap_or_default())))
+            .collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(scalar)
+            .map(|item| match item.split_once('=') {
+                Some((name, value)) => (name.to_owned(), interpolate(value, variables)),
+                None => (item.clone(), variables.get(&item).cloned().unwrap_or_default()),
+            })
+            .collect(),
+        _ => IndexMap::new(),
+    }
+}
+
+/// The container side of each `ports` entry: `"5432"`, `"5432:5432"`, `"127.0.0.1:5432:5432/tcp"`, `{ target: 5432 }`.
+fn ports(value: Option<&Value>, variables: &IndexMap<String, String>) -> Vec<u16> {
+    let Some(Value::Array(items)) = value else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Value::Object(map) => map.get("target").and_then(scalar),
+            other => scalar(other).map(|text| interpolate(&text, variables)),
+        })
+        .filter_map(|text| {
+            let text = text.split('/').next().unwrap_or_default();
+            let container = text.rsplit(':').next().unwrap_or_default();
+            // A range (`8000-8010`) publishes its first port here.
+            container.split('-').next().unwrap_or_default().trim().parse::<u16>().ok()
+        })
+        .collect()
+}
+
+/// `volumes` entries: `name:/path`, `./dir:/path:ro`, or the long form.
+fn volumes(value: Option<&Value>, variables: &IndexMap<String, String>) -> Vec<ServiceVolume> {
+    let Some(Value::Array(items)) = value else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Value::Object(map) => {
+                let target = map.get("target").and_then(scalar)?;
+                let source = map.get("source").and_then(scalar).unwrap_or_default();
+                let named = map.get("type").and_then(Value::as_str).unwrap_or("volume") == "volume";
+                Some(ServiceVolume { source: interpolate(&source, variables), target: interpolate(&target, variables), named })
+            }
+            other => {
+                let text = interpolate(&scalar(other)?, variables);
+                let mut parts = text.splitn(3, ':');
+                let first = parts.next()?.to_owned();
+                match parts.next() {
+                    // An anonymous volume: only a path in the container.
+                    None => Some(ServiceVolume { source: String::new(), target: first, named: true }),
+                    Some(target) => {
+                        let named = !(first.starts_with('.') || first.starts_with('/') || first.starts_with('~'));
+                        Some(ServiceVolume { source: first, target: target.to_owned(), named })
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
+/// `x-autopilot`: absent or `false` is not run; `true` or a map is run with these settings.
+fn settings(service: &Value, image: Option<&str>) -> Result<Option<ServiceSettings>, String> {
+    let entry = match service.get(EXTENSION_KEY) {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => serde_json::Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(format!("`{EXTENSION_KEY}` must be true, false or a map of settings")),
+    };
+    let engine = match entry.get("engine") {
+        Some(value) => {
+            let named = value.as_str().unwrap_or_default();
+            Some(Engine::parse(named).ok_or_else(|| format!("`{EXTENSION_KEY}.engine` must be postgres or mysql, not `{named}`"))?)
+        }
+        None => image.and_then(Engine::from_image),
+    };
+    let share = match entry.get("share") {
+        None => engine.is_some(),
+        Some(Value::Bool(share)) => *share,
+        Some(_) => return Err(format!("`{EXTENSION_KEY}.share` must be true or false")),
+    };
+    let env = match entry.get("env") {
+        None => DEFAULT_URL_ENV.to_owned(),
+        Some(Value::String(name)) if is_env_name(name) => name.clone(),
+        Some(other) => return Err(format!("`{EXTENSION_KEY}.env` must name an environment variable, such as DATABASE_URL (not {other})")),
+    };
+    if share && engine.is_none() {
+        return Err(format!(
+            "`{EXTENSION_KEY}.share` needs a database Autopilot can give each workstream its own part of (postgres, mysql or mariadb); set `engine:` for a custom image, or `share: false` to give each workstream its own container"
+        ));
+    }
+    Ok(Some(ServiceSettings { share, engine, env }))
+}
+
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn read_service(name: &str, service: &Value, variables: &IndexMap<String, String>) -> ComposeService {
+    let image = service.get("image").and_then(scalar).map(|image| interpolate(&image, variables)).filter(|image| !image.trim().is_empty());
+    let (settings, mut problem) = match settings(service, image.as_deref()) {
+        Ok(settings) => (settings, None),
+        Err(problem) => (Some(ServiceSettings { share: false, engine: None, env: DEFAULT_URL_ENV.into() }), Some(problem)),
+    };
+    if settings.is_some() && problem.is_none() && image.is_none() {
+        problem = Some("Autopilot runs services from an `image`; this one is only built (`build:`), so give it an image to run".into());
+    }
+    let service = ComposeService {
+        name: name.to_owned(),
+        ports: ports(service.get("ports"), variables),
+        environment: environment(service.get("environment"), variables),
+        command: command(service.get("command"), variables),
+        entrypoint: command(service.get("entrypoint"), variables),
+        volumes: volumes(service.get("volumes"), variables),
+        image,
+        settings,
+        problem,
+    };
+    if service.problem.is_none() && service.settings.is_some() && service.port().is_none() {
+        return ComposeService { problem: Some("the service publishes no port, so a run has nothing to connect to; add one under `ports`".into()), ..service };
+    }
+    service
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Vec<ComposeService> {
+        parse_compose(text, &IndexMap::new()).unwrap()
+    }
+
+    #[test]
+    fn only_services_with_the_extension_key_are_run() {
+        let services = read(
+            "services:\n  db:\n    image: postgres:17-alpine\n    ports: ['5432:5432']\n    x-autopilot: {}\n  cache:\n    image: redis:7\n  off:\n    image: mysql:8\n    x-autopilot: false\n",
+        );
+        assert_eq!(services.iter().map(|s| (s.name.as_str(), s.managed())).collect::<Vec<_>>(), [("db", true), ("cache", false), ("off", false)]);
+        let db = &services[0];
+        assert_eq!(db.settings, Some(ServiceSettings { share: true, engine: Some(Engine::Postgres), env: "DATABASE_URL".into() }));
+        assert_eq!(db.port(), Some(5432));
+    }
+
+    #[test]
+    fn a_database_shares_by_default_and_anything_else_gets_a_container_per_workstream() {
+        let services = read(
+            "services:\n  db:\n    image: docker.io/library/mariadb:11\n    x-autopilot: true\n  search:\n    image: getmeili/meilisearch:v1\n    ports: ['7700']\n    x-autopilot:\n      share: false\n  own:\n    image: postgres:16\n    x-autopilot:\n      share: false\n      env: TEST_DB\n",
+        );
+        assert_eq!(services[0].settings.as_ref().map(|s| (s.share, s.engine)), Some((true, Some(Engine::Mysql))));
+        assert_eq!(services[0].port(), Some(3306), "the engine's port when the file publishes none");
+        assert_eq!(services[1].settings.as_ref().map(|s| (s.share, s.engine)), Some((false, None)));
+        assert_eq!(services[2].settings.as_ref().map(|s| (s.share, s.env.as_str())), Some((false, "TEST_DB")));
+    }
+
+    #[test]
+    fn settings_autopilot_cannot_honour_are_a_problem_not_a_guess() {
+        let services = read(
+            "services:\n  cache:\n    image: redis:7\n    ports: ['6379']\n    x-autopilot:\n      share: true\n  built:\n    build: .\n    x-autopilot: { share: false }\n  bad:\n    image: postgres\n    x-autopilot:\n      env: 'not a var'\n  odd:\n    image: x/custom-pg\n    x-autopilot:\n      engine: oracle\n  noport:\n    image: alpine\n    x-autopilot: { share: false }\n",
+        );
+        for service in &services {
+            assert!(!service.managed(), "{} must not run", service.name);
+            assert!(service.settings.is_some(), "{} still asked to run", service.name);
+        }
+        assert!(services[0].problem.as_deref().unwrap().contains("share: false"));
+        assert!(services[1].problem.as_deref().unwrap().contains("image"));
+        assert!(services[2].problem.as_deref().unwrap().contains("environment variable"));
+        assert!(services[3].problem.as_deref().unwrap().contains("oracle"));
+        assert!(services[4].problem.as_deref().unwrap().contains("port"));
+        let custom = read("services:\n  db:\n    image: x/custom-pg\n    x-autopilot:\n      engine: postgres\n");
+        assert_eq!(custom[0].settings.as_ref().and_then(|s| s.engine), Some(Engine::Postgres));
+        assert!(custom[0].managed());
+    }
+
+    #[test]
+    fn engines_are_read_from_the_image_name() {
+        for (image, engine) in [
+            ("postgres", Some(Engine::Postgres)),
+            ("postgres:17-alpine", Some(Engine::Postgres)),
+            ("pgvector/pgvector:pg17", Some(Engine::Postgres)),
+            ("postgis/postgis:16-3.4", Some(Engine::Postgres)),
+            ("mysql:8.4@sha256:abc", Some(Engine::Mysql)),
+            ("registry.local:5000/team/mariadb:11", Some(Engine::Mysql)),
+            ("redis:7", None),
+            ("myorg/postgres-exporter", None),
+        ] {
+            assert_eq!(Engine::from_image(image), engine, "{image}");
+        }
+    }
+
+    #[test]
+    fn environment_ports_volumes_and_commands_take_either_compose_form() {
+        let mut variables = IndexMap::new();
+        variables.insert("PW".to_owned(), "from-env-file".to_owned());
+        let services = parse_compose(
+            r#"
+services:
+  a:
+    image: postgres
+    environment:
+      POSTGRES_PASSWORD: ${PW}
+      POSTGRES_DB: ${DB:-app}
+      PORT: 5432
+    ports:
+      - "127.0.0.1:15432:5432/tcp"
+      - target: 9187
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - type: bind
+        source: ./x
+        target: /x
+    command: postgres -c 'log_statement=all'
+    x-autopilot: {}
+  b:
+    image: mysql
+    environment:
+      - MYSQL_DATABASE=app
+      - PW
+    entrypoint: ["docker-entrypoint.sh", "mysqld"]
+    x-autopilot: {}
+"#,
+            &variables,
+        )
+        .unwrap();
+        let a = &services[0];
+        assert_eq!(a.environment.get("POSTGRES_PASSWORD").map(String::as_str), Some("from-env-file"));
+        assert_eq!(a.environment.get("POSTGRES_DB").map(String::as_str), Some("app"));
+        assert_eq!(a.environment.get("PORT").map(String::as_str), Some("5432"));
+        assert_eq!(a.ports, [5432, 9187]);
+        assert_eq!(a.volumes.iter().map(|v| (v.source.as_str(), v.named)).collect::<Vec<_>>(), [("data", true), ("./init.sql", false), ("./x", false)]);
+        assert_eq!(a.command.as_deref(), Some(&["postgres".to_owned(), "-c".into(), "log_statement=all".into()][..]));
+        let b = &services[1];
+        assert_eq!(b.environment.get("MYSQL_DATABASE").map(String::as_str), Some("app"));
+        assert_eq!(b.environment.get("PW").map(String::as_str), Some("from-env-file"));
+        assert_eq!(b.entrypoint.as_ref().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn interpolation_follows_compose() {
+        let mut variables = IndexMap::new();
+        variables.insert("SET".to_owned(), "yes".to_owned());
+        variables.insert("EMPTY".to_owned(), String::new());
+        for (text, expected) in [
+            ("$SET", "yes"),
+            ("${SET}", "yes"),
+            ("${UNSET}", ""),
+            ("${UNSET:-fallback}", "fallback"),
+            ("${EMPTY:-fallback}", "fallback"),
+            ("${EMPTY-fallback}", ""),
+            ("${UNSET-fallback}", "fallback"),
+            ("${SET:+alt}", "alt"),
+            ("${UNSET:?must be set}", ""),
+            ("$$literal", "$literal"),
+            ("a-$SET-b", "a-yes-b"),
+            ("${UNSET:-${SET}}", "yes"),
+            ("price: 5$", "price: 5$"),
+        ] {
+            assert_eq!(interpolate(text, &variables), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn dotenv_lines() {
+        let vars = parse_dotenv("# comment\nexport A=1\nB = \"two words\"\nC='x' \nD=plain # trailing\n\nnot a line\n");
+        assert_eq!(vars.get("A").map(String::as_str), Some("1"));
+        assert_eq!(vars.get("B").map(String::as_str), Some("two words"));
+        assert_eq!(vars.get("C").map(String::as_str), Some("x"));
+        assert_eq!(vars.get("D").map(String::as_str), Some("plain"));
+        assert_eq!(vars.len(), 4);
+    }
+
+    #[test]
+    fn a_broken_file_says_so() {
+        assert!(parse_compose("services: [", &IndexMap::new()).unwrap_err().contains("not valid YAML"));
+        assert!(parse_compose("services: 3", &IndexMap::new()).unwrap_err().contains("map of services"));
+        assert!(read("name: nothing-here\n").is_empty());
+    }
+
+    #[test]
+    fn urls_and_the_unreachable_fallback() {
+        assert_eq!(Engine::Postgres.url("ws_a", "pw", "127.0.0.1", 55001, "ws_a"), "postgres://ws_a:pw@127.0.0.1:55001/ws_a");
+        assert_eq!(Engine::Mysql.unavailable_url(), "mysql://unavailable@service-unavailable.invalid:3306/unavailable");
+        assert_eq!(env_name("my-cache.v2"), "MY_CACHE_V2");
+    }
+}
