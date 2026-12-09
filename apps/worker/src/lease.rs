@@ -728,7 +728,6 @@ mod tests {
         assert_eq!(scratch_turn(&design, "turn_1"), "turn_1");
     }
     use crate::workspace::testing::{accept_any_token, forge, forge_head, require_token};
-    use crate::workspace::GitTransport;
     use autopilot_contracts::harness_credentials::{create_vault_key, encrypt_harness_credential};
     use autopilot_worker_kit::git::{commit_worktree_changes, git};
 
@@ -809,23 +808,10 @@ mod tests {
     }
 
     fn runtime(root: &Path) -> Runtime {
-        let data_dir = root.join("data");
-        let config = crate::config::Config {
-            control_url: "ws://127.0.0.1:1/api/worker".into(),
-            runtime_id: "rt_test".into(),
-            token: "t".into(),
-            name: None,
-            max_concurrent: 0,
-            data_dir: data_dir.clone(),
-            force_git: true,
-        };
-        let identity = crate::identity::load_or_create_runtime_identity("rt_test", &autopilot_platform::secret_store::MemoryStore::new()).unwrap();
-        let git = GitTransport { data_dir, control_base: "http://127.0.0.1:1".into() };
-        let shared = Arc::new(Shared::new(config, identity, "Mac Studio".into(), None, git));
+        let (shared, outbox) = Shared::for_test(root.join("data"));
+        let shared = Arc::new(shared);
         let vault_key = create_vault_key().unwrap();
         shared.vault.lock().unwrap().key = Some(vault_key.clone());
-        let (sender, outbox) = tokio::sync::mpsc::unbounded_channel();
-        shared.set_outbox(Some(sender));
         Runtime { shared, outbox, vault_key }
     }
 

@@ -32,8 +32,11 @@ fn new_incarnation() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// A turn this process is running, filed under its lease id: after an
+/// outage the same run can be granted again while its old turn still runs.
 pub struct ActiveRun {
     pub cancel: CancellationToken,
+    pub run_id: String,
     pub workstream_id: String,
 }
 
@@ -49,6 +52,7 @@ pub struct Shared {
     /// reconnect follows the new one.
     pub protocol: AtomicI64,
     pub vault: Mutex<VaultKey>,
+    /// The turns in flight, by lease id.
     pub active: Mutex<HashMap<String, ActiveRun>>,
     /// The worker is shutting down: runs push what they have and leave the
     /// control plane to resume them, instead of reporting themselves cancelled.
@@ -108,5 +112,26 @@ impl Shared {
 
     pub fn active_count(&self) -> usize {
         self.active.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    /// A worker for tests: runtime `rt_test`, git transport in `data_dir`, no
+    /// reachable control plane, and an outbox the test reads.
+    #[cfg(test)]
+    pub fn for_test(data_dir: std::path::PathBuf) -> (Self, mpsc::UnboundedReceiver<String>) {
+        let config = Config {
+            control_url: "ws://127.0.0.1:1/api/worker".into(),
+            runtime_id: "rt_test".into(),
+            token: "t".into(),
+            name: None,
+            max_concurrent: 0,
+            data_dir: data_dir.clone(),
+            force_git: true,
+        };
+        let identity = crate::identity::load_or_create_runtime_identity("rt_test", &autopilot_platform::secret_store::MemoryStore::new()).unwrap();
+        let git = GitTransport { data_dir, control_base: "http://127.0.0.1:1".into() };
+        let shared = Self::new(config, identity, "Mac Studio".into(), None, git);
+        let (sender, outbox) = mpsc::unbounded_channel();
+        shared.set_outbox(Some(sender));
+        (shared, outbox)
     }
 }
