@@ -290,3 +290,63 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
     }
     ComposedPrompt { system, task: task.join("\n"), combined: combined.join("\n") }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::ChatSurface;
+    use crate::worker_protocol::{lease_chat, LeaseChatOptions};
+
+    fn composed(parts: &[PromptPartId]) -> ComposedPrompt {
+        let context = PromptContext { task: Some(PromptTask { title: Some("T"), objective: Some("O"), design: None }), ..Default::default() };
+        compose_prompt(parts, &context)
+    }
+
+    #[test]
+    fn the_screenshot_rule_asks_for_a_screen_independent_render_and_names_no_one_project() {
+        let prompt = image_tool_prompt();
+        for wording in [
+            "usually has its screen locked or asleep, and may have no display at all",
+            "Never grab the physical screen (screencapture",
+            "finding or building one for this project's UI stack is part of the work",
+            "commit it with your change",
+            "only at a genuine dead end",
+            "autopilot image unavailable --reason \"What was tried, how it failed, and what the stack lacks\"",
+        ] {
+            assert!(prompt.contains(wording), "{wording}");
+        }
+        assert!(regex::Regex::new(r"A blank image .* is a failed capture to fix, not evidence").unwrap().is_match(prompt));
+        for stack in ["headless browser", "simulator's or emulator's", "render-to-image", "virtual framebuffer"] {
+            assert!(prompt.contains(stack), "{stack}");
+        }
+        // The platform prompt serves every project: nothing of this repository's own capture belongs in it.
+        for own in ["--capture", "pnpm native", "cargo ", "GPUI", "autopilot-ui", "Metal"] {
+            assert!(!prompt.contains(own), "{own}");
+        }
+    }
+
+    #[test]
+    fn chats_that_render_a2ui_are_told_how_on_every_channel_and_others_are_not() {
+        for surface in [ChatSurface::Workstream, ChatSurface::Planning, ChatSurface::Breakout, ChatSurface::Canvas, ChatSurface::Supervisor] {
+            let chat = lease_chat(surface, &LeaseChatOptions::default());
+            assert!(chat.prompt_parts.contains(&PromptPartId::UiA2ui), "{surface:?}");
+            let prompt = composed(&chat.prompt_parts);
+            // Claude reads `system`; single-channel harnesses read `combined`.
+            assert!(prompt.system.ends_with(a2ui_prompt()), "{surface:?} system");
+            assert!(prompt.combined.contains(a2ui_prompt()), "{surface:?} combined");
+            assert!(!prompt.task.contains(a2ui_prompt()), "{surface:?} task does not repeat it");
+        }
+        let conflict_fix = lease_chat(ChatSurface::Workstream, &LeaseChatOptions { conflict_fix: true, ..Default::default() });
+        assert!(conflict_fix.prompt_parts.contains(&PromptPartId::UiA2ui));
+        let without = [
+            lease_chat(ChatSurface::Design, &LeaseChatOptions::default()).prompt_parts,
+            lease_chat(ChatSurface::Supervisor, &LeaseChatOptions { voice: true, ..Default::default() }).prompt_parts,
+            vec![PromptPartId::RoleReview],
+            vec![PromptPartId::RoleDiscovery],
+        ];
+        for parts in without {
+            assert!(!parts.contains(&PromptPartId::UiA2ui), "{parts:?}");
+            assert!(!composed(&parts).combined.contains("A2UI"), "{parts:?}");
+        }
+    }
+}

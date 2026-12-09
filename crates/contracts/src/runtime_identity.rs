@@ -432,4 +432,16 @@ mod tests {
             RuntimeIdentityOutcome::Invalid
         );
     }
+
+    #[test]
+    fn every_transition_says_why_and_every_state_has_a_label() {
+        assert!(runtime_identity_after_hello(None, KEY_A, Some(FINGERPRINT_A)).reason.contains("pending approval"));
+        assert!(runtime_identity_after_hello(Some(&record()), KEY_ZERO, Some(FINGERPRINT_ZERO)).reason.contains("does not inherit"));
+        assert!(runtime_identity_after_hello(None, KEY_A, Some(FINGERPRINT_ZERO)).reason.contains("fingerprint"));
+        let legacy = RuntimeIdentityRecord { public_key: None, fingerprint: None, legacy_unclaimed: true, ..record() };
+        assert!(runtime_identity_after_hello(Some(&legacy), KEY_A, Some(FINGERPRINT_A)).reason.contains("grandfathering"));
+        for state in [RuntimeApprovalState::Pending, RuntimeApprovalState::Approved, RuntimeApprovalState::Rejected, RuntimeApprovalState::Removed] {
+            assert!(!state.label().is_empty(), "{state:?}");
+        }
+    }
 }
