@@ -2,30 +2,24 @@
 //!
 //! Two recorded groups hold the writes that moved with it to their
 //! TypeScript answers (`workstream-unarchive`, `access-grant-setup`). The
-//! projection itself is compared live: the same events are appended to one
-//! workstream through the TypeScript `EventStore` and to another through
-//! `store::append_workstream`, and after every step both must have folded to
-//! the same rows. A Rust append must also wait for the advisory lock a
-//! TypeScript append holds, and reach `/api/stream` as TypeScript's own does.
-//!
-//! Needs the checkout's `node_modules` (`pnpm install`).
+//! projection is a recorded transcript (`live/workstream-projection`): what
+//! every step of each scenario folded to, first recorded when the TypeScript
+//! `EventStore` and `store::append_workstream` folded the same events to the
+//! same rows. A Rust append must also reach `/api/stream` as TypeScript's own did.
 
 mod support;
 
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use autopilot_server::domain::projector::{attention_id, lock_workstream, PROJECTION_EVENT_FILTER};
+use autopilot_server::domain::projector::{attention_id, PROJECTION_EVENT_FILTER};
 use autopilot_server::domain::store::append_workstream;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout};
 
-use support::parity::{command, rows_json, Check};
-use support::{repo_root, start, Database, Server, TOKEN};
+use support::parity::{command, compare_transcript, rows_json, Check};
+use support::{start, Database, Server, TOKEN};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn workstream_event_writes_match_typescript() {
+async fn workstream_event_writes_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
@@ -34,8 +28,7 @@ async fn workstream_event_writes_match_typescript() {
     let mut failures = Vec::new();
     failures.extend(unarchive(&server, &db).await);
     failures.extend(access_grant_setup(&server, &db).await);
-    failures.extend(projection(&database.url, &db).await);
-    lock_is_shared(&database.url, &db).await;
+    projection(&db).await;
     stream(&server, &db).await;
 
     drop(server);
@@ -141,42 +134,6 @@ async fn access_grant_setup(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         (200, rows_json(db, "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit where action like 'access.%' order by created_at, action").await),
     );
     check.finish()
-}
-
-/// The TypeScript `EventStore`, appending what it is sent line by line.
-struct TypeScriptStore {
-    _child: Child,
-    input: ChildStdin,
-    output: Lines<BufReader<ChildStdout>>,
-}
-
-impl TypeScriptStore {
-    async fn open(url: &str) -> TypeScriptStore {
-        let mut child = tokio::process::Command::new("node")
-            .args(["--import", "tsx", "apps/server/tests/support/workstream-events.mjs", url])
-            .current_dir(repo_root())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let input = child.stdin.take().unwrap();
-        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-        let ready = tokio::time::timeout(Duration::from_secs(60), output.next_line()).await.unwrap().unwrap();
-        assert_eq!(ready.as_deref(), Some("ready"));
-        TypeScriptStore { _child: child, input, output }
-    }
-
-    async fn send(&mut self, workstream_id: &str, events: &[Value]) {
-        let line = json!({ "workstreamId": workstream_id, "events": events, "actorId": "worker" }).to_string() + "\n";
-        self.input.write_all(line.as_bytes()).await.unwrap();
-        self.input.flush().await.unwrap();
-    }
-
-    async fn answer(&mut self) -> String {
-        tokio::time::timeout(Duration::from_secs(30), self.output.next_line()).await.unwrap().unwrap().unwrap()
-    }
 }
 
 async fn rust_append(db: &sqlx::PgPool, workstream_id: &str, events: &[Value]) {
@@ -313,52 +270,29 @@ fn scenarios(p: &str) -> Vec<(&'static str, Vec<Vec<Value>>)> {
 }
 
 /// The same events appended through each language fold to the same rows, step by step.
-async fn projection(url: &str, db: &sqlx::PgPool) -> Vec<String> {
-    let mut ts = TypeScriptStore::open(url).await;
-    let mut failures = Vec::new();
-    for ((name, typescript), (_, rust)) in scenarios("alpha").into_iter().zip(scenarios("bravo")) {
-        for p in ["alpha", "bravo"] {
-            let ws = format!("ws_{p}_{name}");
-            seed(db, &[
-                &format!("insert into workstreams (id, project_id, title, branch) values ('{ws}', 'proj_events', 'Projection', '{ws}')"),
-                &format!("insert into tasks (id, workstream_id, title) values ('{p}_t1', '{ws}', 'One'), ('{p}_t2', '{ws}', 'Two') on conflict do nothing"),
-            ])
-            .await;
-            if name == "lifecycle" {
-                for n in 1..=5 {
-                    let task = if n <= 2 { "t1" } else { "t2" };
-                    seed(db, &[&format!("insert into runs (id, task_id, workstream_id, adapter) values ('{p}_r{n}', '{p}_{task}', '{ws}', 'claude')")]).await;
-                }
+/// Each scenario's steps appended with `store::append_workstream`, and what
+/// every step folded to against the recording.
+async fn projection(db: &sqlx::PgPool) {
+    let mut steps = Vec::new();
+    for (name, scenario) in scenarios("alpha") {
+        let ws = format!("ws_alpha_{name}");
+        seed(db, &[
+            &format!("insert into workstreams (id, project_id, title, branch) values ('{ws}', 'proj_events', 'Projection', '{ws}')"),
+            &format!("insert into tasks (id, workstream_id, title) values ('alpha_t1', '{ws}', 'One'), ('alpha_t2', '{ws}', 'Two') on conflict do nothing"),
+        ])
+        .await;
+        if name == "lifecycle" {
+            for n in 1..=5 {
+                let task = if n <= 2 { "t1" } else { "t2" };
+                seed(db, &[&format!("insert into runs (id, task_id, workstream_id, adapter) values ('alpha_r{n}', 'alpha_{task}', '{ws}', 'claude')")]).await;
             }
         }
-        for (step, (ts_events, rust_events)) in typescript.iter().zip(&rust).enumerate() {
-            ts.send(&format!("ws_alpha_{name}"), ts_events).await;
-            let answer = ts.answer().await;
-            assert_eq!(answer, "ok", "{name} step {step}");
-            rust_append(db, &format!("ws_bravo_{name}"), rust_events).await;
-            let expected = projected(db, &format!("ws_alpha_{name}"), "alpha").await;
-            let actual = projected(db, &format!("ws_bravo_{name}"), "bravo").await;
-            if expected != actual {
-                failures.push(format!("projection {name} step {step}\n  typescript {expected}\n  rust       {actual}"));
-            }
+        for (step, events) in scenario.iter().enumerate() {
+            rust_append(db, &ws, events).await;
+            steps.push(json!({ "step": format!("{name} step {step}"), "rows": projected(db, &ws, "alpha").await }));
         }
     }
-    failures
-}
-
-/// A TypeScript append waits while a Rust transaction holds the workstream's lock.
-async fn lock_is_shared(url: &str, db: &sqlx::PgPool) {
-    seed(db, &["insert into workstreams (id, project_id, title, branch) values ('ws_locked', 'proj_events', 'Locked', 'locked')"]).await;
-    let mut ts = TypeScriptStore::open(url).await;
-    let mut tx = db.begin().await.unwrap();
-    lock_workstream(&mut tx, "ws_locked").await.unwrap();
-    ts.send("ws_locked", &[json!({ "type": "workstream.archived", "payload": {} })]).await;
-    assert!(
-        tokio::time::timeout(Duration::from_millis(1500), ts.answer()).await.is_err(),
-        "a TypeScript append went ahead while Rust held the workstream's lock"
-    );
-    tx.commit().await.unwrap();
-    assert_eq!(ts.answer().await, "ok");
+    compare_transcript("workstream-projection", &steps);
 }
 
 /// A Rust append reaches a client holding `/api/stream` as TypeScript's own:

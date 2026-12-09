@@ -19,8 +19,8 @@ renders what the control plane says and changes it only through commands.
 │ Control plane  (one port)                                     │
 │  autopilot-server  apps/server   Rust: every route, the DB,   │
 │                                  worker hub, stream           │
-│        │ plugin calls over IPC                                │
-│  plugin host       apps/plugin-host   Node: the plugins' code │
+│        │ installed plugins' calls over IPC                    │
+│  plugin runner     apps/plugin-runner  WebAssembly plugins    │
 └──────┬─────────────────────────────────────┬──────────────────┘
        │ SQL                                 │ JSON over WebSocket /api/worker
 ┌──────▼──────────────┐              ┌───────▼──────────────────────────┐
@@ -35,8 +35,10 @@ renders what the control plane says and changes it only through commands.
 ```
 
 - **The control plane** is `autopilot-server` (Rust): it owns the port and
-  the database and answers every route. Plugin code runs in its plugin host,
-  Node processes it starts (`apps/plugin-host`) and calls over IPC. Routes are
+  the database and answers every route. The built-in plugins are compiled
+  into it; an installed plugin is a WebAssembly component in an
+  `autopilot-plugin-runner` process it starts (`apps/plugin-runner`) and
+  calls over IPC. Routes are
   in the [API reference](../api/openapi.yaml); the server is described in
   [The Rust control plane](../server.md).
 - **The worker** connects out to the control plane, so a computer behind NAT
@@ -106,8 +108,8 @@ through a registry that the plugins in effect fill:
 
 | Extension | Registry | Filled by |
 | --- | --- | --- |
-| Trackers (Linear, GitHub Issues) | `TrackerDriver` list in `apps/plugin-host/src/domain/trackers.ts` | Server plugins |
-| Forges (GitHub, GitLab, local) | Providers in `apps/plugin-host/src/domain/providers` | Built-in server plugins |
+| Trackers (Linear, GitHub Issues) | `NativeTracker`s (`apps/server/src/plugins/native.rs`) and installed plugins' trackers (`plugin_host::installed_tracker`) | Server plugins |
+| Forges (GitHub, GitLab, local) | `NativeForge`s (`apps/server/src/plugins/native.rs`) | Built-in server plugins |
 | Harnesses | `HARNESS_DEFINITIONS` (`setHarnessDefinitions`) on the control plane; `apps/worker/src/registry.rs` on the worker | Harness plugins, both halves |
 | Agent tools | The tool library (`/api/tools`) | Server plugins and the core's own tools |
 | Views, tabs, commands, widgets, panels | The native plugin registry, arranged by the server-owned layout (`resolveLayout`) | Native plugin crates |

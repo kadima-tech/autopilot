@@ -153,18 +153,17 @@ older one supports. Each of these is tested.
 
 ## Server plugins
 
-`server.runtime` says where a plugin's server half runs. `node`, the
-default, is a module (`server.entry`) the plugin host loads. `native` is code
+`server.runtime` says where a plugin's server half runs. `native` is code
 compiled into the Rust server and has no entry; only a built-in plugin can be
-native (`manifest_problem` refuses one from any other source). The built-in
-plugins are moving to `native` one by one (the harness plugins, the CI
-responder, discovery, technical debt and review so far), and the Node host leaves a native one out (`builtins.ts`).
+native (`manifest_problem` refuses one from any other source), and every
+built-in plugin is. `wasm` is a WebAssembly component (`server.entry`) in a
+runner process. `node`, the old default, is a JavaScript module, which no
+longer runs.
 A native plugin with handlers implements `NativePlugin`
 (`apps/server/src/plugins/native.rs`): the workflow events it subscribes to,
 the node containers whose finished turns it handles, its agent tools and what
-it adds to agents' instructions, which a reload puts in effect, and the
-handlers the plugin host calls instead of the Node host. Its storage is the
-same `plugin_storage` rows a Node plugin's `host.storage` writes
+it adds to agents' instructions, which a reload puts in effect. Its storage is
+the same `plugin_storage` rows an installed plugin's `host.storage` writes
 (`NativeStorage`).
 A plugin step's turn is queued on the harness `node_turn_harness`
 (`domain/task_worker.rs`) picks for its node. Its routes, timers and listeners are the server's own
@@ -195,33 +194,31 @@ restart. The dispatcher hands each one to two kinds of subscriber:
   it listed.
 - **Plugins.** A plugin subscribes to a signal the way it subscribes to a
   workflow event: a handler for the signal's name on one of its node
-  containers (`host.workflow.handle`, `Registrar::workflow`,
-  `NativePlugin::workflow`). It is called for every project whose workflow
+  containers (`Registrar::workflow`, `NativePlugin::workflow`). It is called for every project whose workflow
   has that node, with no link needed, and with `delivery.signal` set.
 
 At boot, finished work an older server left in the live list (a merge it
 observed but did not archive, and a review still waiting on it) is archived
 and cancelled the same way, without telling plugins again.
 
-A Node plugin's `server.entry` module default-exports an object with
-`setup(host)`. `setup` registers what the plugin provides, one method per
-extension point, and is run again whenever the plugins in effect change, so
-everything a disabled plugin provided is gone. The interface is
-`packages/plugin-api`; the host is the Rust server
-(`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`), which
-runs the built-in plugins in one Node process
-(`apps/plugin-host/src/plugins/host-process.ts`). An installed plugin's server
-half is instead a WebAssembly component written against the Rust SDK
+`setup` registers what a plugin provides, one method per extension point, and
+is run again whenever the plugins in effect change, so everything a disabled
+plugin provided is gone. The host is the Rust server
+(`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`). A
+built-in plugin's server half is native Rust compiled into it
+(`apps/server/src/plugins`, `NativePlugin`). An installed plugin's server
+half is a WebAssembly component written against the Rust SDK
 (`crates/plugin-sdk`, the WIT world `autopilot:plugin@2.0.0`), run in a
-process of its own by `autopilot-plugin-runner` (`apps/plugin-runner`).
+process of its own by `autopilot-plugin-runner` (`apps/plugin-runner`). A
+JavaScript server half no longer runs.
 
 **Two trust levels, one interface.**
 
 | | Built-in plugin | Installed plugin |
 |---|---|---|
 | Where its code is | This repository, `plugins/<name>/` | Fetched by the control plane from its source |
-| Where `setup` and its handlers run | In the built-in host, one Node process for all of them | A fresh WebAssembly instance per call, in a runner process of its own |
-| What it can reach | The database, the environment and the network, as the built-in host can | Its own stored data, its log, the host calls below, and HTTP to the hosts its manifest lists |
+| Where `setup` and its handlers run | In the control plane itself, as native Rust | A fresh WebAssembly instance per call, in a runner process of its own |
+| What it can reach | The database, the environment and the network, as the control plane can | Its own stored data, its log, the host calls below, and HTTP to the hosts its manifest lists |
 
 **What an installed plugin cannot do** (enforced by the WebAssembly sandbox
 and how the runner is started, and tested in
@@ -248,21 +245,16 @@ boundary. Uninstalling a plugin deletes its data.
 plane's environment or credential helpers, so it must be readable without
 credentials) and `path` (a folder on the control plane's own disk, for
 developing a plugin). The manifest is read from `autopilot-plugin.json` at
-the source's root. An installed plugin's entry must be plain JavaScript with
-no dependencies outside its folder; `@autopilot/plugin-api` is types only.
+the source's root. An installed plugin's entry is a WebAssembly component
+(`"runtime": "wasm"`) in its folder.
 
 **Built-in plugins.** Each folder under `plugins/` is one: `plugin.json`
-(the manifest), `server.ts` (its `setup`) and its code. Their `setup`
-receives a `TrustedHost` (`apps/plugin-host/src/plugins/trusted.ts`): the plain host
-plus the extension points and core services only trusted code is given
-(the database, the event bus). The control plane's own code does
-not import a plugin; it reaches what a plugin provides through a registry,
-and a built-in plugin turned off is gone from every registry. HTTP routes
-are its separate `routes` export, not part of `setup`: Fastify cannot add a
-route once the server listens, so every built-in plugin's routes are
-registered at start, whether it is on or not, and answer 404 while it is
-off. A plugin turned on later, or one whose `setup` failed at start, still
-has its routes.
+(the manifest, `"runtime": "native"`) and any definitions; the server half
+is Rust in `apps/server/src/plugins`, given what only trusted code is (the
+database, the event store). The control plane's own code reaches what a
+plugin provides through a registry, so a built-in plugin turned off is gone
+from every registry. Its HTTP routes are the server's own and answer 404
+while it is off.
 
 | Plugin | Provides |
 |---|---|
@@ -287,9 +279,10 @@ has its routes.
   service. Everything the control plane does with one (validating a
   connection, syncing, claiming a ticket before work starts, wording a pull
   request's closing line, naming a branch after a ticket) goes through
-  `TrackerDriver` (`apps/plugin-host/src/domain/trackers.ts`), never a tracker's
-  name.
-  - A built-in plugin registers a full `TrackerDriver`, which reads and
+  the tracker registry (`NativeTracker` in `apps/server/src/plugins/native.rs`,
+  an installed plugin's through `plugin_host::installed_tracker`), never a
+  tracker's name.
+  - A built-in plugin provides a full `NativeTracker`, which reads and
     writes the board itself.
   - An installed plugin registers `host.trackers.register({ id, label,
     list })` and must ask for the `tasks:write` permission. It only lists
@@ -356,8 +349,8 @@ served separately as `HarnessView.found`: candidates to set up, never run on.
 **Which harnesses are offered is the control plane's decision.** A worker
 loads every built-in harness plugin it has and reports what it finds. The
 control plane cuts every report down to the harnesses its plugins in effect
-define wherever it reads one (`offeredCapabilities`,
-`apps/plugin-host/src/domain/runtime-capabilities.ts`), so turning a harness plugin
+define wherever it reads one (`offered_capabilities`,
+`apps/server/src/domain/runtime_capabilities.rs`), so turning a harness plugin
 off removes it from the catalog, from routing and from lease dispatch without
 the worker restarting, and turning it on again needs no new report.
 
@@ -389,7 +382,7 @@ of a run). That is what running a harness requires, and it is why the
 approval is separate and explicit. The plugin's server half stays isolated.
 
 Rules that tests enforce (`packages/contracts/src/harnesses.test.ts`): shared
-code (`packages/contracts`, `packages/plugin-api`, `apps/plugin-host`, the worker's
+code (`packages/contracts`, the worker's
 `src` and `kit`, the native app) names no harness, a harness plugin (either
 half) names no other harness, and no other plugin names one.
 

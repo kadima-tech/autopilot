@@ -2,15 +2,14 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 52 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 50 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
-The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers every route; plugin code runs in its plugin host (`apps/plugin-host`), installed plugins as WebAssembly in `apps/plugin-runner`. See [The Rust control plane](../../server.md).
+The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers every route; built-in plugins are compiled into it, installed plugins run as WebAssembly in `apps/plugin-runner`. See [The Rust control plane](../../server.md).
 
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
-| [`apps/plugin-host`](../../../apps/plugin-host/package.json) | `@autopilot/plugin-host` | npm package | The Node side of the Rust server's plugin host: the built-in plugins' process (src/plugins/host-process.ts), each installed plugin's process (src/plugins/plugin-process.mjs), and the TypeScript domain code the plugins call |
 | [`apps/plugin-runner`](../../../apps/plugin-runner/Cargo.toml) | `autopilot-plugin-runner` | Rust crate | Runs one installed Autopilot plugin, compiled to WebAssembly, for the server's plugin host |
 | [`apps/server`](../../../apps/server/Cargo.toml) | `autopilot-server` | Rust crate | The Autopilot control plane in Rust. It owns the port and the database, serves the routes ported so far and forwards the rest to the TypeScript API it supervises until that is gone |
 
@@ -64,7 +63,6 @@ The wire contract in two languages (`packages/contracts` and `crates/contracts`,
 | [`crates/platform`](../../../crates/platform/Cargo.toml) | `autopilot-platform` | Rust crate | What the native app and the worker need from the operating system: the secure secret store and this machine's identity |
 | [`crates/plugin-sdk`](../../../crates/plugin-sdk/Cargo.toml) | `autopilot-plugin-sdk` | Rust crate | Write an installed Autopilot plugin in Rust, compiled to a WebAssembly component (wasm32-wasip2) |
 | [`packages/contracts`](../../../packages/contracts/package.json) | `@autopilot/contracts` | npm package | The wire contract in TypeScript: zod schemas, read models, shared rules and the generated fixtures the Rust contracts are tested against |
-| [`packages/plugin-api`](../../../packages/plugin-api/package.json) | `@autopilot/plugin-api` | npm package | What a server plugin is written against: PluginHost and its extension points (tools, trackers, harnesses, agents, workflow events, node turns) |
 
 ## Built-in server plugins
 

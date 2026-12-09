@@ -32,7 +32,7 @@ env:
 # skips the upload, which is slow and is never read by anything but that
 # branch.
 jobs:
-  # Typecheck plus the small suites; the API suite runs beside it in shards.
+  # Typecheck plus the TypeScript suites.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -154,28 +154,6 @@ jobs:
           AUTOPILOT_REQUIRE_WASM_PLUGINS: "1"
       - run: cargo clippy -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk --all-targets -- -D warnings
 
-  # The API suite is most of the test time; Node's own sharding splits its
-  # files across runners. Four shards: each runner's install is about 30 s, the
-  # suite about 550 s of work in total.
-  api-tests:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
-    name: api-tests (${{ matrix.shard }})
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @autopilot/plugin-host test
-        env:
-          TEST_SHARD: ${{ matrix.shard }}
-
   smoke:
     runs-on: ubuntu-latest
     steps:
@@ -206,7 +184,7 @@ jobs:
   publish:
     # Forks without the registry variables build and test but publish nothing.
     if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
-    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, api-tests, smoke]
+    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
