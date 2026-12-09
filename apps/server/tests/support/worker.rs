@@ -51,6 +51,11 @@ impl Worker {
 
     /// A hello that names the runs the worker is still executing.
     pub async fn hello_running(&mut self, incarnation: &str, active_runs: Option<&[&str]>) {
+        self.hello_listing(incarnation, active_runs, None).await;
+    }
+
+    /// A hello that names the runs and the leases the worker is still executing.
+    pub async fn hello_listing(&mut self, incarnation: &str, active_runs: Option<&[&str]>, active_leases: Option<&[&str]>) {
         let mut hello = json!({
             "type": "hello", "runtimeId": self.runtime, "token": TOKEN, "name": "Parity worker",
             "host": "parity-host", "os": "linux", "arch": "x64", "incarnation": incarnation,
@@ -59,6 +64,9 @@ impl Worker {
         });
         if let Some(runs) = active_runs {
             hello["activeRuns"] = json!(runs);
+        }
+        if let Some(leases) = active_leases {
+            hello["activeLeases"] = json!(leases);
         }
         self.send(hello).await;
     }
@@ -113,10 +121,27 @@ pub async fn admit(server: &Server, worker: &mut Worker) {
     let (status, answer) = server.call("POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(Some("plugins.update")).await;
-    let install_id = std::fs::read_to_string(ok["workspaceProbe"].as_str().expect("a workspace probe path")).unwrap().trim().to_string();
-    worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
+    answer_probe(worker, &ok).await;
     worker.listen(SETTLE).await;
     worker.received.clear();
+}
+
+/// Answer the workspace probe of a `hello.ok`, so the worker takes leases on the shared disk.
+pub async fn answer_probe(worker: &mut Worker, ok: &Value) {
+    let install_id = std::fs::read_to_string(ok["workspaceProbe"].as_str().expect("a workspace probe path")).unwrap().trim().to_string();
+    worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
+}
+
+/// A queued scripted run `id` in its own workstream of project `proj_parity`.
+pub async fn queue_run(db: &PgPool, id: &str) {
+    for statement in [
+        format!("insert into workstreams (id, project_id, title, branch) values ('ws_{id}', 'proj_parity', '{id}', '{id}')"),
+        format!("insert into tasks (id, workstream_id, title) values ('task_{id}', 'ws_{id}', 'Task')"),
+        format!("insert into runs (id, task_id, workstream_id, adapter, status) values ('{id}', 'task_{id}', 'ws_{id}', 'scripted', 'queued')"),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
 }
 
 pub async fn wait_for(db: &PgPool, sql: &str) {

@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.formal-verification",
+  "name": "Formal verification",
+  "version": "1.0.0",
+  "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [],
+  "server": {
+    "runtime": "native",
+    "api": 1
+  },
+  "contributes": [
+    {
+      "id": "after-run",
+      "kind": "node",
+      "title": "Formal models after a run",
+      "capability": "formal.after_run",
+      "subscribes": [
+        "pr.opened",
+        "pr.updated"
+      ],
+      "emits": [],
+      "harnessChoice": true,
+      "prompt": [],
+      "workspace": "git-worktree",
+      "output": {
+        "kind": "json-file",
+        "file": "formal.json",
+        "maxBytes": 65536
+      }
+    },
+    {
+      "id": "scanner",
+      "kind": "node",
+      "title": "Formal model candidate scan",
+      "capability": "formal.scan",
+      "subscribes": [
+        "formal.scan_requested"
+      ],
+      "emits": [],
+      "harnessChoice": true,
+      "prompt": [],
+      "workspace": "scratch",
+      "activity": "intent-only",
+      "output": {
+        "kind": "json-file",
+        "file": "formal.json",
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

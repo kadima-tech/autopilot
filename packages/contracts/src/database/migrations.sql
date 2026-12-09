@@ -1707,3 +1707,10 @@ alter table note_captures add column if not exists owner_profile_id text not nul
 alter table environment_releases add column if not exists workstream_id text;
 alter table environment_releases add column if not exists steps jsonb not null default '[]'::jsonb;
 alter table environment_releases add column if not exists failed_step text
+
+-- migration
+-- The worker's `complete` message, stored by the statement that takes it
+-- (`fence_lease_ending`), and whether its pushed commit was integrated. A
+-- control-plane restart before the run is finished then finishes it from
+-- this instead of queuing the run to run again (`lease_fence::recover`).
+alter table leases add column if not exists completion jsonb

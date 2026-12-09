@@ -155,8 +155,21 @@ async fn canvas_conversation(db: &PgPool, project_id: &str, title: &str) -> Resu
 /// as the contracts parse them, stored under `configuration.planning`, then
 /// the `projects` hint.
 pub async fn save_settings(db: &PgPool, project_id: &str, body: Option<&Value>) -> Result<PlanningSettings> {
-    let settings: PlanningSettings = tool_input::parse(body)?;
+    let mut settings: PlanningSettings = tool_input::parse(body)?;
     require_project(db, project_id).await?;
+    // A worker or PM harness the project does not allow is not kept, as the default harness is not:
+    // every investigation and PM turn would otherwise keep asking for it.
+    let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id=$1").bind(project_id).fetch_one(db).await?;
+    let policy = autopilot_contracts::views::project_harness_policy(&crate::db::stored_json(&configuration.unwrap_or(Value::Null)));
+    let allowed = |adapter: &Option<String>| adapter.as_deref().is_none_or(|adapter| adapter.is_empty() || autopilot_contracts::views::project_allows_harness(&policy, adapter));
+    if !allowed(&settings.worker_adapter) {
+        settings.worker_adapter = None;
+        settings.worker_model = None;
+    }
+    if !allowed(&settings.adapter) {
+        settings.adapter = None;
+        settings.model = None;
+    }
     let mut tx = db.begin().await?;
     sqlx::query("update projects set configuration=jsonb_set(configuration,'{planning}',$2::jsonb),updated_at=now() where id=$1")
         .bind(project_id)

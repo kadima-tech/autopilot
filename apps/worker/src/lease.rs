@@ -808,11 +808,10 @@ mod tests {
     }
 
     fn runtime(root: &Path) -> Runtime {
-        let shared = Arc::new(crate::state::test_shared(root.join("data"), "ws://127.0.0.1:1/api/worker"));
+        let (shared, outbox) = Shared::for_test(root.join("data"));
+        let shared = Arc::new(shared);
         let vault_key = create_vault_key().unwrap();
         shared.vault.lock().unwrap().key = Some(vault_key.clone());
-        let (sender, outbox) = tokio::sync::mpsc::unbounded_channel();
-        shared.set_outbox(Some(sender));
         Runtime { shared, outbox, vault_key }
     }
 

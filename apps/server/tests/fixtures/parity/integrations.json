@@ -164,6 +164,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -376,6 +377,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -633,6 +635,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -920,6 +923,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -1187,6 +1191,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -1407,6 +1412,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -1898,6 +1904,7 @@
             "billingMode": "default",
             "defaultHarness": "default",
             "harnessAccounts": "default",
+            "harnessFallback": "default",
             "harnessModels": "default"
           },
           "createdAt": "<generated>",
@@ -2927,6 +2934,69 @@
                 "id": "autopilot.discovery",
                 "manifestVersion": 1.0,
                 "name": "Discovery",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
                 "permissions": [],
                 "requires": [],
                 "server": {
@@ -4224,6 +4294,69 @@
                 "id": "autopilot.discovery",
                 "manifestVersion": 1.0,
                 "name": "Discovery",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "network": [],
+                  "runtime": "native"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "formal.after_run",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "after-run",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated"
+                    ],
+                    "title": "Formal models after a run",
+                    "workspace": "git-worktree"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "formal.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "formal.scan_requested"
+                    ],
+                    "title": "Formal model candidate scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "id": "autopilot.formal-verification",
+                "manifestVersion": 1.0,
+                "name": "Formal verification",
                 "permissions": [],
                 "requires": [],
                 "server": {

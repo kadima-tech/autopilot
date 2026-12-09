@@ -68,6 +68,8 @@ pub fn default_task_worker_view() -> ProjectTaskWorkerChoice {
 pub struct TaskWorkerAvailability {
     pub availability: HarnessAvailability,
     pub accounts: HarnessAccounts,
+    /// The saved harness fallback order, else the harnesses' own: the order automatic choices and fallbacks follow.
+    pub fallback_order: Vec<String>,
 }
 
 /// The one fleet/account snapshot a page of tickets is checked against.
@@ -79,29 +81,68 @@ pub async fn task_worker_availability(db: &PgPool) -> anyhow::Result<TaskWorkerA
         .map(|row| Ok((row.try_get::<Option<String>, _>("name")?.unwrap_or_default(), row.try_get::<Option<Value>, _>("capabilities")?.unwrap_or(Value::Null))))
         .collect::<sqlx::Result<Vec<_>>>()?;
     let accounts = accounts::configured(db).await?;
-    Ok(TaskWorkerAvailability { availability: harness_availability(&runtimes, &accounts), accounts })
+    let fallback_order = crate::domain::app_settings::load_app_settings(db).await?.harness_fallback_order.unwrap_or_else(autopilot_contracts::harnesses::harness_fallback_order);
+    Ok(TaskWorkerAvailability { availability: harness_availability(&runtimes, &accounts), accounts, fallback_order })
+}
+
+/// What an explicit worker choice runs on: the adapter and model, and with the
+/// project's harness fallback on, why the chosen harness was skipped.
+pub struct CheckedWorker {
+    pub adapter: String,
+    pub model: String,
+    pub fell_back: Option<String>,
 }
 
 /// `checkWorkerChoice`: an explicit choice checked through the run start's
-/// resolver. `Ok` is the adapter and model it runs on; `Err` the sentence
-/// naming the missing piece.
-pub fn check_worker_choice(adapter: &str, model: Option<&str>, profile_id: Option<&str>, policy: &ProjectHarnessPolicy, fleet: &TaskWorkerAvailability) -> Result<(String, String), String> {
-    let resolved = resolve_workstream_harness(policy, Some(adapter), model, &fleet.availability, &[])?;
+/// resolver. `Ok` is what it runs on; `Err` the sentence naming the missing
+/// piece. A fallback runs on the project's account for its own harness.
+pub fn check_worker_choice(
+    adapter: &str,
+    model: Option<&str>,
+    profile_id: Option<&str>,
+    policy: &ProjectHarnessPolicy,
+    fleet: &TaskWorkerAvailability,
+) -> Result<CheckedWorker, String> {
+    let resolved =
+        resolve_workstream_harness(policy, Some(adapter), model, &fleet.availability, &fleet.fallback_order)?;
     if resolved.adapter != "scripted" {
-        let configured = fleet.accounts.get(adapter).map(Vec::as_slice).unwrap_or_default();
+        let ran_on = resolved.adapter.as_str();
+        let configured = fleet
+            .accounts
+            .get(ran_on)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         if configured.is_empty() {
-            return Err(account_required(adapter));
+            return Err(account_required(ran_on));
         }
-        if profile_id.is_some_and(|profile| !configured.iter().any(|id| id == profile)) {
-            return Err(account_not_configured(adapter));
+        if profile_id.is_some_and(|profile| {
+            resolved.fell_back.is_none() && !configured.iter().any(|id| id == profile)
+        }) {
+            return Err(account_not_configured(ran_on));
         }
     }
-    Ok((resolved.adapter, resolved.model))
+    Ok(CheckedWorker {
+        adapter: resolved.adapter,
+        model: resolved.model,
+        fell_back: resolved.fell_back,
+    })
 }
 
 /// Whether an explicit choice can run now; the sentence naming the missing piece when it cannot.
-fn worker_choice_problem(adapter: &str, model: Option<&str>, profile_id: Option<&str>, policy: &ProjectHarnessPolicy, fleet: &TaskWorkerAvailability) -> Option<String> {
-    check_worker_choice(adapter, model, profile_id, policy, fleet).err()
+fn worker_choice_problem(
+    adapter: &str,
+    model: Option<&str>,
+    profile_id: Option<&str>,
+    policy: &ProjectHarnessPolicy,
+    fleet: &TaskWorkerAvailability,
+) -> Option<String> {
+    // The board names what is wrong with the chosen harness itself; with the project's
+    // fallback on, the run still starts, on another harness, and says so then.
+    let own = ProjectHarnessPolicy {
+        harness_fallback: false,
+        ..policy.clone()
+    };
+    check_worker_choice(adapter, model, profile_id, &own, fleet).err()
 }
 
 /// The harness a workflow step's agent turn is queued on.
@@ -109,6 +150,8 @@ pub struct NodeTurnHarness {
     pub adapter: String,
     pub model: Option<String>,
     pub profile_id: Option<String>,
+    /// Why the chosen harness was skipped, when the project's harness fallback ran the step elsewhere.
+    pub fell_back: Option<String>,
 }
 
 /// The step's own choice from the workflow screen, else the
@@ -128,9 +171,19 @@ pub async fn node_turn_harness(db: &PgPool, project_id: &str, node: Option<&auto
             let whose = if choice.source == NodeHarnessSource::Node { format!("{step}'s harness") } else { format!("The project worker default {step} uses") };
             Ok(Err(format!("{whose} cannot run: {error}")))
         }
-        Ok((adapter, model)) => {
-            let profile_id = choice.profile_id.clone().or_else(|| policy.harness_accounts.get(&choice.adapter).cloned());
-            Ok(Ok(NodeTurnHarness { adapter, model: Some(model).filter(|model| !model.is_empty()), profile_id }))
+        Ok(CheckedWorker {
+            adapter,
+            model,
+            fell_back,
+        }) => {
+            let own = choice.profile_id.clone().filter(|_| fell_back.is_none());
+            let profile_id = own.or_else(|| policy.harness_accounts.get(&adapter).cloned());
+            Ok(Ok(NodeTurnHarness {
+                adapter,
+                model: Some(model).filter(|model| !model.is_empty()),
+                profile_id,
+                fell_back,
+            }))
         }
     }
 }

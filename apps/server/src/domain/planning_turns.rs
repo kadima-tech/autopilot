@@ -415,10 +415,14 @@ pub struct Harness {
     pub adapter: String,
     pub model: String,
     pub profile_id: Option<String>,
+    /// Why the chosen or pinned PM harness was skipped, when the project's
+    /// harness fallback ran the turn elsewhere; shown on the queued turn.
+    pub fell_back: Option<String>,
 }
 
-/// `turnHarness`: a per-turn harness wins over the PM settings; an explicitly
-/// chosen one must be usable, never routed elsewhere.
+/// `turnHarness`: a per-turn harness wins over the PM settings; one that
+/// cannot run is refused, or with the project's harness fallback on, the
+/// turn runs on another allowed harness and says why.
 pub async fn turn_harness(db: &PgPool, project_id: &str, adapter: Option<&str>, model: Option<&str>, profile_id: Option<&str>) -> Result<Harness> {
     let configuration: Value = sqlx::query_scalar::<_, Option<Value>>("select configuration from projects where id=$1")
         .bind(project_id)
@@ -437,13 +441,16 @@ pub async fn turn_harness(db: &PgPool, project_id: &str, adapter: Option<&str>, 
     let configured = accounts::configured(db).await?;
     let fallback = load_app_settings(db).await?.harness_fallback_order.unwrap_or_else(harness_fallback_order);
     let request = PlanningHarnessRequest { adapter, model, surface_adapter: settings.adapter.as_deref(), surface_model: settings.model.as_deref() };
-    let (resolved, model) = resolve_planning_harness(&policy, &request, &harness_availability(&runtimes, &configured), &fallback).map_err(refused)?;
+    let resolution = resolve_planning_harness(&policy, &request, &harness_availability(&runtimes, &configured), &fallback).map_err(refused)?;
+    let resolved = resolution.adapter;
+    // An account belongs to the harness it was chosen with; a fallback runs on the project's account for its own.
+    let profile_id = profile_id.filter(|_| resolution.fell_back.is_none());
     if profile_id.is_some() && adapter != Some(resolved.as_str()) {
         return Err(refused("Choose the harness for this account before sending."));
     }
     let account = profile_id.map(str::to_string).or_else(|| project_harness_account(&policy, &resolved).map(str::to_string));
     check_planning_access(db, &policy, &resolved, account.as_deref(), &configured).await?.map_err(refused)?;
-    Ok(Harness { adapter: resolved, model, profile_id: profile_id.map(str::to_string) })
+    Ok(Harness { adapter: resolved, model: resolution.model, profile_id: profile_id.map(str::to_string), fell_back: resolution.fell_back })
 }
 
 /// What starts a queued turn, written in its transaction.
@@ -453,7 +460,10 @@ pub(crate) enum Record<'a> {
 }
 
 /// `queueTurn`: one PM or breakout turn; the existing one for a repeated request key.
-pub(crate) async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conversation, request_key: &str, harness: &Harness, data: Value, record: Record<'_>) -> Result<String> {
+pub(crate) async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conversation, request_key: &str, harness: &Harness, mut data: Value, record: Record<'_>) -> Result<String> {
+    if let (Some(note), Some(data)) = (&harness.fell_back, data.as_object_mut()) {
+        data.insert("harnessFallback".into(), json!(note));
+    }
     let existing: Option<String> =
         sqlx::query_scalar("select id from chat_turns where conversation_id=$1 and request_key=$2").bind(&c.id).bind(request_key).fetch_optional(db).await?;
     if let Some(existing) = existing {
@@ -512,6 +522,9 @@ pub(crate) async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conv
         }
         let mut status = Map::new();
         status.insert("status".into(), json!("queued"));
+        if let Some(note) = &harness.fell_back {
+            status.insert("harnessFallback".into(), json!(note));
+        }
         event_in(&mut tx, surface, &c.id, Some(&turn_id), "turn.status", &status).await?;
         tx.commit().await?;
         Ok(turn_id.clone())
@@ -1118,6 +1131,10 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
         Some("approval") => parts.push(CONTINUATION_NOTE.into()),
         Some("agent_reply") => parts.push(AGENT_REPLY_NOTE.into()),
         _ => {}
+    }
+    // The PM sees why its configured harness was skipped, as the user does in the history.
+    if let Some(note) = data.get("harnessFallback").and_then(Value::as_str) {
+        parts.push(format!("Harness: {note}"));
     }
     let objective = parts.join("\n\n");
     let floor = match &session {
