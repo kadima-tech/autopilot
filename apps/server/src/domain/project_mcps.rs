@@ -15,7 +15,7 @@ use autopilot_contracts::configuration::{ConfigurationRequestView, Configuration
 use autopilot_contracts::harnesses::harness_definitions;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::project_mcps::{
-    project_mcp_credential_key, project_mcp_oauth_key, project_mcp_problem, ProjectMcpStatus, project_mcp_status, ProjectMcpAgentView, ProjectMcpAuth, ProjectMcpCredential,
+    project_mcp_credential_key, project_mcp_problem, ProjectMcpStatus, project_mcp_status, ProjectMcpAgentView, ProjectMcpAuth, ProjectMcpCredential,
     ProjectMcpCredentialView, ProjectMcpFields, ProjectMcpOAuthView, ProjectMcpTransport, ProjectMcpView, ProjectMcpsView,
     PROJECT_MCP_PM_AGENT,
 };
