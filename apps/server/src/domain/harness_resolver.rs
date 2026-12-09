@@ -109,8 +109,9 @@ fn model_invalid(requested: bool, error: &str) -> String {
     format!("{source} cannot be used: {error}. Choose a supported model in the harness settings.")
 }
 
-/// A workstream turn that names its harness: it runs there or is refused,
-/// never routed elsewhere. `Ok` is the adapter it runs on.
+/// A workstream turn that names its harness: it runs there or, with the
+/// project's harness fallback on, on another allowed harness. `Ok` is the
+/// adapter it runs on.
 pub fn resolve_workstream_override(
     policy: &ProjectHarnessPolicy,
     adapter: &str,
@@ -144,6 +145,21 @@ pub struct HarnessResolution {
     pub reason: String,
     pub model_source: ModelSource,
     pub catalog: Option<HarnessModelCatalog>,
+    /// Set when the chosen harness could not run and the project's harness
+    /// fallback picked this one: which harness was skipped and why, in words
+    /// the run and the user see.
+    pub fell_back: Option<String>,
+}
+
+/// What a fallback says: the harness it ran on, and why the chosen one was
+/// skipped. Never silent: every surface records and shows this sentence.
+pub fn harness_fallback_note(ran_on: &str, why: &str) -> String {
+    format!("Fell back to \"{ran_on}\": {}.", why.trim().trim_end_matches('.'))
+}
+
+/// A chosen harness was unavailable and nothing else could take the work.
+fn no_fallback_available(why: &str) -> String {
+    format!("{}. No other allowed harness is available to fall back to.", why.trim().trim_end_matches('.'))
 }
 
 /// `defaultModelFor`: the harness's reported default, else its first live model, else the explicit default.
@@ -178,10 +194,36 @@ fn none_available(policy: &ProjectHarnessPolicy) -> String {
     }
 }
 
+/// Why a named harness cannot run now: not allowed, not online or without an
+/// account. `None` when it can.
+fn unavailable_reason(adapter: &str, policy: &ProjectHarnessPolicy, availability: &HarnessAvailability) -> Option<String> {
+    if availability.ready.contains_key(adapter) && project_allows_harness(policy, adapter) {
+        return None;
+    }
+    if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) {
+        return Some(account_required(adapter));
+    }
+    Some(override_unavailable(adapter, policy, availability))
+}
+
+/// The harness that takes the work without a usable choice: the project
+/// default when it is online and allowed, else the first of `fallback_order`
+/// that is, else any allowed one. `candidates` are the allowed, ready ones.
+fn automatic_choice<'a, T>(policy: &ProjectHarnessPolicy, fallback_order: &[String], candidates: &'a [T], adapter_of: impl Fn(&T) -> &str) -> Option<(&'a T, bool)> {
+    let find = |adapter: &str| candidates.iter().find(|candidate| adapter_of(candidate) == adapter);
+    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
+    if let Some(candidate) = preferred.and_then(find) {
+        return Some((candidate, true));
+    }
+    fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first()).map(|candidate| (candidate, false))
+}
+
 /// `resolveHarness` for a fresh workstream turn: the requested harness (it
-/// runs there or is refused), else the project default when it is online,
-/// else the first of `fallback_order` that is, else any; the scripted double
-/// only for a project that restricts nothing.
+/// runs there; when it cannot, the project's harness fallback routes it as
+/// below with the reason kept, or it is refused with fallback off), else the
+/// project default when it is online, else the first of `fallback_order`
+/// that is, else any; the scripted double only for a project that restricts
+/// nothing and asked for no harness.
 pub fn resolve_workstream_harness(
     policy: &ProjectHarnessPolicy,
     adapter: Option<&str>,
@@ -190,9 +232,8 @@ pub fn resolve_workstream_harness(
     fallback_order: &[String],
 ) -> Result<HarnessResolution, String> {
     let candidates: Vec<(&String, &String)> = availability.ready.iter().filter(|(adapter, _)| project_allows_harness(policy, adapter)).collect();
-    let find = |adapter: &str| candidates.iter().find(|(candidate, _)| candidate.as_str() == adapter).copied();
     let requested = model.filter(|model| !js::trim(model).is_empty());
-    let pick = |(adapter, runtime_name): (&String, &String), source: HarnessSource| -> Result<HarnessResolution, String> {
+    let pick = |(adapter, runtime_name): (&String, &String), source: HarnessSource, requested: Option<&str>| -> Result<HarnessResolution, String> {
         let catalog = catalog_for_adapter(&availability.catalogs, adapter);
         let saved = if requested.is_some() { None } else { project_harness_model(policy, adapter) };
         let chosen = validate_model_choice(adapter, Some(requested.or(saved.as_deref()).unwrap_or_default()), &catalog)
@@ -208,8 +249,10 @@ pub fn resolve_workstream_harness(
             reason: workstream_reason(source, runtime_name, policy),
             model_source,
             catalog: Some(catalog),
+            fell_back: None,
         })
     };
+    let automatic = || automatic_choice(policy, fallback_order, &candidates, |(adapter, _)| adapter.as_str());
 
     if let Some(adapter) = adapter.filter(|adapter| !adapter.is_empty()) {
         if adapter == "scripted" {
@@ -219,23 +262,28 @@ pub fn resolve_workstream_harness(
                 reason: workstream_reason(HarnessSource::ScriptedOverride, "", policy),
                 model_source: if model.is_some_and(|model| !model.is_empty()) { ModelSource::Request } else { ModelSource::Default },
                 catalog: None,
+                fell_back: None,
             });
         }
-        let Some(candidate) = find(adapter) else {
-            if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) {
-                return Err(account_required(adapter));
-            }
-            return Err(override_unavailable(adapter, policy, availability));
+        let Some(why) = unavailable_reason(adapter, policy, availability) else {
+            let candidate = candidates.iter().find(|(candidate, _)| candidate.as_str() == adapter).copied().expect("an available harness is a candidate");
+            return pick(candidate, HarnessSource::Override, requested);
         };
-        return pick(candidate, HarnessSource::Override);
+        if !policy.harness_fallback {
+            return Err(why);
+        }
+        // The requested model and account belong to the skipped harness; the
+        // one that runs uses its own saved model, else its default.
+        let Some((candidate, _)) = automatic() else { return Err(no_fallback_available(&why)) };
+        let mut resolved = pick(*candidate, HarnessSource::Fallback, None)?;
+        let note = harness_fallback_note(&resolved.adapter, &why);
+        resolved.reason = format!("{note} {}", resolved.reason);
+        resolved.fell_back = Some(note);
+        return Ok(resolved);
     }
 
-    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
-    if let Some(candidate) = preferred.and_then(find) {
-        return pick(candidate, HarnessSource::ProjectDefault);
-    }
-    if let Some(candidate) = fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first().copied()) {
-        return pick(candidate, HarnessSource::Fallback);
+    if let Some((candidate, preferred)) = automatic() {
+        return pick(*candidate, if preferred { HarnessSource::ProjectDefault } else { HarnessSource::Fallback }, requested);
     }
     if policy.allowed_harnesses.is_none() {
         return Ok(HarnessResolution {
@@ -244,6 +292,7 @@ pub fn resolve_workstream_harness(
             reason: workstream_reason(HarnessSource::ScriptedFallback, "", policy),
             model_source: ModelSource::Default,
             catalog: None,
+            fell_back: None,
         });
     }
     Err(none_available(policy))
@@ -410,23 +459,35 @@ pub struct PlanningHarnessRequest<'a> {
     pub surface_model: Option<&'a str>,
 }
 
+/// The harness and model a planning turn runs on.
+#[derive(Debug, PartialEq)]
+pub struct PlanningResolution {
+    pub adapter: String,
+    pub model: String,
+    /// Set when the chosen or pinned PM harness could not run and the
+    /// project's harness fallback picked this one ([`harness_fallback_note`]).
+    pub fell_back: Option<String>,
+}
+
 /// `resolveHarness` with the planning spec: the per-turn harness, else the
-/// PM settings' pin (a hard requirement), else the project default, else the
-/// fallback order; never the scripted double. `Ok` is the adapter and model.
+/// PM settings' pin, else the project default, else the fallback order;
+/// never the scripted double. A chosen or pinned harness that cannot run is
+/// refused, or with the project's harness fallback on, routed like an
+/// unpinned turn with the reason kept.
 pub fn resolve_planning_harness(
     policy: &ProjectHarnessPolicy,
     request: &PlanningHarnessRequest<'_>,
     availability: &HarnessAvailability,
     fallback_order: &[String],
-) -> Result<(String, String), String> {
+) -> Result<PlanningResolution, String> {
     let candidates: Vec<&String> = availability.ready.keys().filter(|adapter| project_allows_harness(policy, adapter)).collect();
     let find = |adapter: &str| candidates.iter().find(|candidate| candidate.as_str() == adapter).map(|adapter| adapter.to_string());
     let requested = request.model.filter(|model| !js::trim(model).is_empty());
-    let pick = |adapter: String| -> Result<(String, String), String> {
+    let pick = |adapter: String, requested: Option<&str>, surface_model: Option<&str>| -> Result<PlanningResolution, String> {
         let catalog = catalog_for_adapter(&availability.catalogs, &adapter);
         let saved = match requested {
             Some(_) => None,
-            None => match request.surface_model.filter(|model| !model.is_empty()) {
+            None => match surface_model.filter(|model| !model.is_empty()) {
                 Some(model) if request.surface_adapter.is_none_or(|pinned| pinned.is_empty() || pinned == adapter) => Some(model.to_string()),
                 _ => project_harness_model(policy, &adapter),
             },
@@ -436,30 +497,38 @@ pub fn resolve_planning_harness(
             None => format!("The model saved for this project's PM harness is no longer supported: {error}. Update it in Project manager settings."),
         })?;
         let model = chosen.unwrap_or_else(|| default_model_for(&adapter, &catalog));
-        Ok((adapter, model))
+        Ok(PlanningResolution { adapter, model, fell_back: None })
+    };
+    let automatic = || automatic_choice(policy, fallback_order, &candidates, |adapter| adapter.as_str()).map(|(adapter, _)| adapter.to_string());
+    // A chosen harness that cannot run: refused, or routed elsewhere with the
+    // reason kept. Its model belongs to it, so the fallback uses its own.
+    let unavailable = |why: String| -> Result<PlanningResolution, String> {
+        if !policy.harness_fallback {
+            return Err(why);
+        }
+        let Some(adapter) = automatic() else { return Err(no_fallback_available(&why)) };
+        let mut resolved = pick(adapter, None, None)?;
+        resolved.fell_back = Some(harness_fallback_note(&resolved.adapter, &why));
+        Ok(resolved)
     };
     if let Some(adapter) = request.adapter.filter(|adapter| !adapter.is_empty()) {
         return match find(adapter) {
-            Some(candidate) => pick(candidate),
-            None if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) => Err(account_required(adapter)),
-            None => Err(format!("The chosen PM harness ({adapter}) is not available on an online runtime or is not allowed by this project.")),
+            Some(candidate) => pick(candidate, requested, request.surface_model),
+            None if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) => unavailable(account_required(adapter)),
+            None => unavailable(format!("The chosen PM harness ({adapter}) is not available on an online runtime or is not allowed by this project.")),
         };
     }
     if let Some(pinned) = request.surface_adapter.filter(|adapter| !adapter.is_empty()) {
         return match find(pinned) {
-            Some(candidate) => pick(candidate),
-            None if availability.without_account.contains(pinned) => Err(account_required(pinned)),
-            None => Err(format!("The configured PM harness ({pinned}) is not available on an online runtime.")),
+            Some(candidate) => pick(candidate, requested, request.surface_model),
+            None if availability.without_account.contains(pinned) => unavailable(account_required(pinned)),
+            None => unavailable(format!("The configured PM harness ({pinned}) is not available on an online runtime.")),
         };
     }
-    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
-    if let Some(candidate) = preferred.and_then(find) {
-        return pick(candidate);
+    match automatic() {
+        Some(candidate) => pick(candidate, requested, request.surface_model),
+        None => Err("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.".into()),
     }
-    if let Some(candidate) = fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first().map(|adapter| adapter.to_string())) {
-        return pick(candidate);
-    }
-    Err("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.".into())
 }
 
 /// `checkHarnessAccess` with the planning spec: the account a planning turn
@@ -543,12 +612,9 @@ pub fn resolve_design_harness(
             )),
         };
     }
-    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
-    if let Some(candidate) = preferred.and_then(find) {
-        return pick(candidate, "project-default");
-    }
-    match fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first()) {
-        Some(candidate) => pick(candidate, "fallback"),
+    match automatic_choice(policy, fallback_order, candidates, |candidate| candidate.adapter.as_str()) {
+        Some((candidate, true)) => pick(candidate, "project-default"),
+        Some((candidate, false)) => pick(candidate, "fallback"),
         None => Err("No harness is qualified for this design review.".into()),
     }
 }
