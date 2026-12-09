@@ -14,6 +14,9 @@ pub struct HarnessPolicy {
     pub models: BTreeMap<String, String>,
     /// Routing is on unless the project explicitly turned it off.
     pub auto_route_models: bool,
+    /// Run on another allowed harness when the chosen one is unavailable;
+    /// on unless the project turned it off.
+    pub harness_fallback: bool,
     /// Every tool call is allowed without asking. Off unless explicitly on;
     /// port of `projectAutoApprovesTools` in `packages/contracts`.
     pub auto_approve_tools: bool,
@@ -50,6 +53,7 @@ impl HarnessPolicy {
             accounts: policy.harness_accounts.into_iter().collect(),
             models: policy.harness_models.into_iter().collect(),
             auto_route_models: policy.auto_route_models,
+            harness_fallback: policy.harness_fallback,
             auto_approve_tools: autopilot_contracts::tool_approval::project_auto_approves_tools(
                 &configuration,
             ),

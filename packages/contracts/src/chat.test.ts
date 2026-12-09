@@ -107,6 +107,22 @@ test("a live duration advances with every now and never below one second", () =>
   assert.equal(formatElapsed(at, Date.parse(at) + 3_600_000), "1h 0m");
 });
 
+test("a harness fallback is stated in the routing line", () => {
+  const entries = chatEntriesFromWorkstreamEvents([
+    {
+      seq: 1,
+      type: "routing.decided",
+      createdAt: "2026-11-18T10:00:00Z",
+      turnId: null,
+      payload: { adapter: "claude", model: "claude/opus", modelReason: "requested model", harnessFallback: 'Fell back to "claude": "dsh" is not assigned to this project.', fallback: true },
+    },
+  ]);
+  assert.equal(
+    entries[0]?.text,
+    'Routed to claude / claude/opus — Fell back to "claude": "dsh" is not assigned to this project. · requested model · fallback',
+  );
+});
+
 test("workstream events classify into user, agent, system and widget entries", () => {
   const entries = chatEntriesFromWorkstreamEvents(fixture.events);
   const bySeq = new Map(entries.map((entry) => [entry.seq, entry]));

@@ -3383,6 +3383,12 @@ export interface ProjectHarnessPolicy {
    * `autoRouteModels: false`; its saved `harnessModels` choices are kept.
    */
   autoRouteModels: boolean;
+  /**
+   * When the chosen harness (a ticket's, the worker default, the PM's pin or
+   * one named on an action) is not assigned or not online, run on another
+   * allowed harness and record why. On unless `harnessFallback: false`.
+   */
+  harnessFallback: boolean;
 }
 
 /** Where a Jev key comes from: the project's own, the one saved for the whole install, or `JEV_API_KEY`. */
@@ -3470,6 +3476,7 @@ export function projectHarnessPolicy(configuration: unknown): ProjectHarnessPoli
     // Routing is on unless the project explicitly turned it off. An absent
     // key is not the same as "use the harness default", so the default is true.
     autoRouteModels: config.autoRouteModels !== false && config.autoRoute !== false,
+    harnessFallback: config.harnessFallback !== false,
   };
 }
 

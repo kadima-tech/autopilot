@@ -775,7 +775,8 @@ function workstreamLine(row: ChatEventRow): string {
       const reasons = Array.isArray(p.reasons)
         ? p.reasons.map((reason) => str(reason)).filter(Boolean).join(" · ")
         : "";
-      const reason = str(p.modelReason) || reasons;
+      // Which harness ran and why the chosen one was skipped comes first: never a silent switch.
+      const reason = [str(p.harnessFallback), str(p.modelReason) || reasons].filter(Boolean).join(" · ");
       const fallback = p.fallback === true ? " · fallback" : "";
       return `Routed to ${str(p.adapter)} / ${str(p.model)}${reason ? ` — ${reason}` : ""}${fallback}`;
     }
