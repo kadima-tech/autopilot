@@ -451,6 +451,12 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         }
         "lease" => {
             if let Some(lease) = parse::<Lease>(shared, &kind, message) {
+                if shared.is_stopping() {
+                    // Sent before the control plane saw the socket close; the
+                    // lease ends by the control plane's own recovery rules.
+                    shared.log(&format!("not starting {}: this worker is stopping", lease.run_id));
+                    return;
+                }
                 tokio::spawn(handle_lease(shared.clone(), lease));
             }
         }
@@ -499,33 +505,54 @@ const RECONNECT: Duration = Duration::from_secs(2);
 const RECONNECT_DUPLICATE: Duration = Duration::from_secs(60);
 const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
 
-async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Duration {
+/// How long a closing socket may take to flush and say goodbye.
+const CLOSE_LIMIT: Duration = Duration::from_secs(2);
+
+/// One connection, until it drops or the worker begins stopping. Returns how
+/// long to wait before the next one; `None` when the worker is stopping.
+async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Duration> {
     let url = &shared.config.control_url;
     shared.log(&format!("connecting to {url}"));
-    let socket = match tokio_tungstenite::connect_async(url.as_str()).await {
+    let connected = tokio::select! {
+        connected = tokio_tungstenite::connect_async(url.as_str()) => connected,
+        _ = shared.stopped() => return None,
+    };
+    let socket = match connected {
         Ok((socket, _)) => socket,
         Err(err) => {
             shared.log(&format!("socket error: {err}"));
-            return RECONNECT;
+            return Some(RECONNECT);
         }
     };
     shared.log("connected");
     let (mut write, mut read) = socket.split();
     let (outbox, mut queued) = mpsc::unbounded_channel::<String>();
     shared.set_outbox(Some(outbox));
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         while let Some(text) = queued.recv().await {
             if write.send(Message::Text(text.into())).await.is_err() {
-                break;
+                return;
             }
         }
+        // The outbox was dropped: say goodbye so the control plane drops this
+        // runtime now instead of when the TCP connection times out.
+        let _ = write.close().await;
     });
     {
         let (shared, session) = (shared.clone(), session.clone());
         tokio::spawn(async move { register(&shared, &session, false).await });
     }
-    let mut retry = RECONNECT;
-    while let Some(frame) = read.next().await {
+    let mut retry = Some(RECONNECT);
+    loop {
+        let frame = tokio::select! {
+            frame = read.next() => frame,
+            _ = shared.stopped() => {
+                shared.log("stopping: closing the connection so the control plane leases nothing more here");
+                retry = None;
+                break;
+            }
+        };
+        let Some(frame) = frame else { break };
         match frame {
             Ok(Message::Text(text)) => handle_message(shared, session, text.as_str()),
             Ok(Message::Close(frame)) => {
@@ -535,7 +562,7 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Duration 
                         shared.config.runtime_id,
                         RECONNECT_DUPLICATE.as_secs()
                     ));
-                    retry = RECONNECT_DUPLICATE;
+                    retry = Some(RECONNECT_DUPLICATE);
                 }
                 break;
             }
@@ -547,7 +574,14 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Duration 
         }
     }
     shared.set_outbox(None);
-    writer.abort();
+    if retry.is_none() {
+        // Dropping the outbox lets the writer send what is queued, then the close frame.
+        if tokio::time::timeout(CLOSE_LIMIT, &mut writer).await.is_err() {
+            writer.abort();
+        }
+    } else {
+        writer.abort();
+    }
     retry
 }
 
@@ -576,23 +610,101 @@ async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
     }
 }
 
-/// Stay connected for the life of the process.
+/// Stay connected until the worker begins stopping; then the connection
+/// closes and is not opened again.
 pub async fn run(shared: Arc<Shared>) {
     let session = Arc::new(Session::default());
-    tokio::spawn(rescan(shared.clone(), session.clone()));
-    loop {
-        let retry = connect_once(&shared, &session).await;
+    let rescans = tokio::spawn(rescan(shared.clone(), session.clone()));
+    while let Some(retry) = connect_once(&shared, &session).await {
         if retry == RECONNECT {
             shared.log("disconnected, retrying in 2s");
         }
-        tokio::time::sleep(retry).await;
+        tokio::select! {
+            _ = tokio::time::sleep(retry) => {}
+            _ = shared.stopped() => break,
+        }
     }
+    rescans.abort();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use tokio::net::TcpListener;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    async fn listener() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/api/worker", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    #[tokio::test]
+    async fn a_stopping_worker_closes_its_connection_at_once_and_does_not_reconnect() {
+        let root = tempfile::tempdir().unwrap();
+        let (listener, url) = listener().await;
+        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), &url));
+        let running = tokio::spawn(run(shared.clone()));
+
+        let (stream, _) = tokio::time::timeout(WAIT, listener.accept()).await.expect("the worker did not connect").unwrap();
+        let mut control = tokio_tungstenite::accept_async(stream).await.unwrap();
+        while !shared.connected() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // A run in flight is not waited for: the connection goes first.
+        shared.active.lock().unwrap().insert("run_busy".into(), ActiveRun { cancel: CancellationToken::new(), run_id: "run_busy".into(), workstream_id: "ws_1".into() });
+        shared.begin_stopping();
+        let closed = tokio::time::timeout(WAIT, async {
+            loop {
+                match control.next().await {
+                    None | Some(Ok(Message::Close(_))) | Some(Err(_)) => return,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "the control plane still holds the stopping worker's connection");
+        tokio::time::timeout(WAIT, running).await.expect("the connection loop kept running").unwrap();
+        assert!(!shared.connected());
+        assert!(tokio::time::timeout(Duration::from_secs(3), listener.accept()).await.is_err(), "the stopping worker connected again");
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_stops_while_disconnected_does_not_connect_again() {
+        let root = tempfile::tempdir().unwrap();
+        // Nothing listens: every attempt fails and is retried.
+        let (listener, url) = listener().await;
+        drop(listener);
+        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), &url));
+        let running = tokio::spawn(run(shared.clone()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        shared.begin_stopping();
+        tokio::time::timeout(WAIT, running).await.expect("the worker kept retrying after it began stopping").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_lease_that_arrives_while_stopping_is_not_started() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = Arc::new(crate::state::test_shared(root.path().join("data"), "ws://127.0.0.1:1/api/worker"));
+        let session = Arc::new(Session::default());
+        let lease = json!({
+            "type": "lease",
+            "leaseId": "lease_run_1", "epoch": 1, "runId": "run_1", "workstreamId": "ws_1", "adapter": "scripted", "model": "default",
+            "task": { "title": "Add the feature", "objective": "Do it", "risk": "low" },
+            "profile": null,
+            "workspace": { "path": "", "transport": "git", "branch": "ws/feature", "baseRef": "ws/feature", "baseBranch": "main", "repoPath": "" }
+        });
+        serde_json::from_value::<Lease>(lease.clone()).expect("the test lease must be one the worker would take");
+
+        assert!(shared.begin_stopping());
+        handle_message(&shared, &session, &lease.to_string());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(shared.active_count(), 0, "a stopping worker started a lease");
+        assert!(!shared.begin_stopping(), "a second stop must not run the shutdown again");
+    }
 
     fn lease(lease_id: &str, epoch: i64, run_id: &str) -> Lease {
         serde_json::from_value(json!({

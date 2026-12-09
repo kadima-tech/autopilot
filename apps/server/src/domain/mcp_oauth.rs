@@ -1,8 +1,8 @@
 //! Signing in to a project's MCP server with OAuth: standard MCP
-//! authorization, for any server that offers it. Port of the sign-in half of
-//! `apps/plugin-host/src/domain/mcp-oauth.ts` (`project.mcp.oauth.start` and the
-//! callback); renewing tokens for a run start and the renewal poll stay there
-//! with their callers.
+//! authorization, for any server that offers it, and keeping the sign-in
+//! alive: a token close to expiry is renewed with its refresh token when a run
+//! is leased it and on a poll (`renew_mcp_oauth_tokens`), so a granted
+//! server's tools keep reaching the agents it is granted to.
 //!
 //! 1. Discovery: the server's 401 names its protected-resource metadata
 //!    (RFC 9728), or it is at the well-known path; that names the
@@ -13,6 +13,9 @@
 //! 3. Sign-in: authorization code with PKCE (S256) and the server as the
 //!    `resource` (RFC 8707); the browser returns to the app's loopback
 //!    listener or to this server's callback.
+//! 4. Renewal: the `refresh_token` grant. A refusal that only a new sign-in
+//!    can fix marks the server as needing one; an unreachable authorization
+//!    server leaves the tokens for the next try.
 //!
 //! Tokens and the client registration are one value in the project credential
 //! store (`project_mcp_oauth_key`); they never appear in a view or an error.
@@ -36,6 +39,10 @@ const FLOW_TTL_MS: f64 = 10.0 * 60.0 * 1000.0;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const CLIENT_NAME: &str = "Autopilot";
 const ERROR_MAX: usize = 300;
+/// A token this close to expiry is renewed before a run is given it.
+pub const RENEW_MARGIN_MS: f64 = 5.0 * 60.0 * 1000.0;
+/// Token-endpoint errors that mean the grant is gone and only a new sign-in helps.
+const REAUTHORIZE_ERRORS: [&str; 4] = ["invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope"];
 
 /// The stored tokens and registration are removed, and the server waits for a sign-in.
 pub async fn forget_mcp_oauth(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<()> {
@@ -44,14 +51,20 @@ pub async fn forget_mcp_oauth(tx: &mut PgConnection, project_id: &str, mcp_id: &
         .bind(project_id)
         .execute(&mut *tx)
         .await?;
+    needs_sign_in(tx, project_id, mcp_id, None).await
+}
+
+/// The server needs a new sign-in: its tokens are gone and the tab says why.
+async fn needs_sign_in(tx: &mut PgConnection, project_id: &str, mcp_id: &str, error: Option<&str>) -> sqlx::Result<()> {
     delete_project_value(tx, project_id, &project_mcp_oauth_key(mcp_id)).await?;
     sqlx::query(
         "update project_mcp_servers
-            set oauth_connected = false, oauth_error = null, oauth_expires_at = null, updated_at = now()
+            set oauth_connected = false, oauth_error = $3, oauth_expires_at = null, updated_at = now()
           where id = $1 and project_id = $2",
     )
     .bind(mcp_id)
     .bind(project_id)
+    .bind(error.map(clip))
     .execute(&mut *tx)
     .await?;
     Ok(())
@@ -354,19 +367,23 @@ fn authorization_url(client: &Map<String, Value>, state: &str, challenge: &str) 
     Ok(url.to_string())
 }
 
-/// `exchangeCode`: the authorization code for tokens, or why not.
-async fn exchange_code(client: &Map<String, Value>, code: &str, verifier: &str) -> Result<Map<String, Value>, String> {
+/// Why a token request gave no tokens, and whether only a new sign-in helps.
+#[derive(Debug, PartialEq)]
+struct TokenRefusal {
+    error: String,
+    reauthorize: bool,
+}
+
+/// `tokenRequest`: one grant at the client's token endpoint, authenticated as
+/// the client registered. The answer is the record to store: a renewal that
+/// names no new refresh token keeps `previous_refresh`.
+async fn token_request(client: &Map<String, Value>, params: &[(&str, &str)], previous_refresh: Option<&str>) -> Result<Map<String, Value>, TokenRefusal> {
     let client_id = field(client, "clientId");
     let secret = client.get("clientSecret").and_then(Value::as_str).filter(|secret| !secret.is_empty());
     let posts_secret = field(client, "authMethod") == "client_secret_post";
     let body = {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
-        form.append_pair("grant_type", "authorization_code")
-            .append_pair("code", code)
-            .append_pair("redirect_uri", field(client, "redirectUri"))
-            .append_pair("code_verifier", verifier)
-            .append_pair("client_id", client_id)
-            .append_pair("resource", field(client, "resource"));
+        form.extend_pairs(params).append_pair("client_id", client_id).append_pair("resource", field(client, "resource"));
         if let (Some(secret), true) = (secret, posts_secret) {
             form.append_pair("client_secret", secret);
         }
@@ -381,18 +398,20 @@ async fn exchange_code(client: &Map<String, Value>, code: &str, verifier: &str) 
         request = request.header("authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair)));
     }
     let sent = request.body(body).timeout(REQUEST_TIMEOUT).send().await;
-    let Ok(response) = sent else { return Err("The authorization server did not answer.".into()) };
+    let Ok(response) = sent else { return Err(TokenRefusal { error: "The authorization server did not answer.".into(), reauthorize: false }) };
     let status = response.status();
     let body = read_json(response).await.unwrap_or_default();
     let access_token = text(body.get("access_token")).filter(|_| status.is_success());
     let Some(access_token) = access_token else {
-        let reason = text(body.get("error_description")).or_else(|| text(body.get("error"))).unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-        return Err(clip(&reason));
+        let code = text(body.get("error"));
+        let reason = text(body.get("error_description")).or_else(|| code.clone()).unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+        let reauthorize = code.is_some_and(|code| REAUTHORIZE_ERRORS.contains(&code.as_str())) || status.as_u16() == 401;
+        return Err(TokenRefusal { error: clip(&reason), reauthorize });
     };
     let mut record = Map::new();
     record.insert("client".into(), Value::Object(client.clone()));
     record.insert("accessToken".into(), json!(access_token));
-    if let Some(refresh) = text(body.get("refresh_token")) {
+    if let Some(refresh) = text(body.get("refresh_token")).or_else(|| previous_refresh.map(str::to_string)) {
         record.insert("refreshToken".into(), json!(refresh));
     }
     let expires_in = js::to_number(body.get("expires_in"));
@@ -400,6 +419,148 @@ async fn exchange_code(client: &Map<String, Value>, code: &str, verifier: &str) 
         record.insert("expiresAt".into(), js::number_value(js::now_ms() + expires_in * 1000.0));
     }
     Ok(record)
+}
+
+/// `exchangeCode`: the authorization code for tokens, or why not.
+async fn exchange_code(client: &Map<String, Value>, code: &str, verifier: &str) -> Result<Map<String, Value>, String> {
+    let params = [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", field(client, "redirectUri")), ("code_verifier", verifier)];
+    token_request(client, &params, None).await.map_err(|refused| refused.error)
+}
+
+/// `refreshTokens`: new tokens for a stored record, or why not.
+async fn refresh_tokens(record: &Map<String, Value>) -> Result<Map<String, Value>, TokenRefusal> {
+    let Some(refresh) = record.get("refreshToken").and_then(Value::as_str).filter(|token| !token.is_empty()) else {
+        return Err(TokenRefusal { error: "The sign-in expired and the server gave no way to renew it.".into(), reauthorize: true });
+    };
+    let client = record.get("client").and_then(Value::as_object).cloned().unwrap_or_default();
+    token_request(&client, &[("grant_type", "refresh_token"), ("refresh_token", refresh)], Some(refresh)).await
+}
+
+/// The stored tokens and client registration, when they are complete.
+async fn load_record(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Option<Map<String, Value>>> {
+    let value = load_project_value(tx, project_id, &project_mcp_oauth_key(mcp_id)).await?;
+    let record = value.and_then(|value| serde_json::from_str::<Value>(&value).ok()).and_then(|record| match record {
+        Value::Object(record) => Some(record),
+        _ => None,
+    });
+    Ok(record.filter(|record| js::truthy(record.get("client")) && record.get("accessToken").is_some_and(Value::is_string)))
+}
+
+/// Keep new tokens. A new sign-in also clears the last run's report, which
+/// was about the old one; a renewal keeps it.
+async fn save_record(tx: &mut PgConnection, project_id: &str, mcp_id: &str, record: &Map<String, Value>, signed_in: bool) -> sqlx::Result<()> {
+    store_project_value(tx, project_id, &project_mcp_oauth_key(mcp_id), &Value::Object(record.clone()).to_string(), "oauth").await?;
+    let expires_at = record.get("expiresAt").and_then(Value::as_f64).map(|ms| js::iso_from_ms(ms.trunc()));
+    sqlx::query(
+        "update project_mcp_servers
+            set oauth_connected = true, oauth_error = null, oauth_expires_at = $3::timestamptz, updated_at = now(),
+                last_error = case when $4 then null else last_error end,
+                last_checked_at = case when $4 then null else last_checked_at end
+          where id = $1 and project_id = $2",
+    )
+    .bind(mcp_id)
+    .bind(project_id)
+    .bind(expires_at)
+    .bind(signed_in)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// What a run start gets for one OAuth server.
+#[derive(Debug, PartialEq)]
+pub enum McpAccessToken {
+    /// The stored token, still good.
+    Current(String),
+    /// A token renewed just now.
+    Renewed(String),
+    /// No sign-in, or the server refused to renew it: the server now needs a new one.
+    SignInNeeded,
+    /// The authorization server could not renew an expired token now; the next try may.
+    Unrenewed,
+}
+
+impl McpAccessToken {
+    pub fn token(self) -> Option<String> {
+        match self {
+            McpAccessToken::Current(token) | McpAccessToken::Renewed(token) => Some(token),
+            McpAccessToken::SignInNeeded | McpAccessToken::Unrenewed => None,
+        }
+    }
+
+    /// Whether finding it changed what the MCPs tab shows.
+    pub fn changed(&self) -> bool {
+        matches!(self, McpAccessToken::Renewed(_) | McpAccessToken::SignInNeeded)
+    }
+}
+
+/// `mcpAccessToken`: a valid access token for a run starting now, renewed
+/// first when it is close to expiry. A refused renewal marks the server as
+/// needing a sign-in; an unreachable authorization server leaves the tokens
+/// for the next try.
+pub async fn mcp_access_token(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<McpAccessToken> {
+    let Some(record) = load_record(tx, project_id, mcp_id).await? else { return Ok(McpAccessToken::SignInNeeded) };
+    let token = record.get("accessToken").and_then(Value::as_str).unwrap_or_default().to_string();
+    let Some(expires_at) = record.get("expiresAt").and_then(Value::as_f64) else { return Ok(McpAccessToken::Current(token)) };
+    if expires_at - js::now_ms() > RENEW_MARGIN_MS {
+        return Ok(McpAccessToken::Current(token));
+    }
+    match refresh_tokens(&record).await {
+        Ok(renewed) => {
+            save_record(tx, project_id, mcp_id, &renewed, false).await?;
+            let token = renewed.get("accessToken").and_then(Value::as_str).unwrap_or_default().to_string();
+            Ok(McpAccessToken::Renewed(token))
+        }
+        Err(refused) if refused.reauthorize => {
+            needs_sign_in(tx, project_id, mcp_id, Some(&format!("The sign-in could not be renewed: {} Sign in again.", refused.error))).await?;
+            Ok(McpAccessToken::SignInNeeded)
+        }
+        // Still valid for a little while: use it rather than leave the server out.
+        Err(_) if expires_at > js::now_ms() => Ok(McpAccessToken::Current(token)),
+        Err(_) => Ok(McpAccessToken::Unrenewed),
+    }
+}
+
+/// `renewMcpOAuthTokens`: renew every signed-in server's tokens that are close
+/// to expiry, so a server whose refresh token was revoked shows that it needs
+/// a sign-in before a run finds out. Answers whether any server's state changed.
+pub async fn renew_mcp_oauth_tokens(db: &PgPool) -> sqlx::Result<bool> {
+    let due: Vec<(String, String)> = sqlx::query_as(
+        "select id, project_id from project_mcp_servers
+          where auth = 'oauth' and oauth_connected = true
+            and oauth_expires_at is not null and oauth_expires_at < now() + make_interval(secs => $1::double precision / 1000)",
+    )
+    .bind(RENEW_MARGIN_MS)
+    .fetch_all(db)
+    .await?;
+    let mut changed = false;
+    let mut conn = db.acquire().await?;
+    for (mcp_id, project_id) in due {
+        changed |= mcp_access_token(&mut conn, &project_id, &mcp_id).await?.changed();
+    }
+    Ok(changed)
+}
+
+/// Renew the servers' sign-ins every minute while the server runs, and tell
+/// the clients when a server's state changed.
+pub fn start_renewing(db: PgPool) {
+    const EVERY: Duration = Duration::from_secs(60);
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(EVERY);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            let renewed = async {
+                if renew_mcp_oauth_tokens(&db).await? {
+                    crate::stream::publish_hint(&mut *db.acquire().await?, autopilot_contracts::stream::StreamHintKind::Projects).await?;
+                }
+                anyhow::Ok(())
+            };
+            if let Err(err) = renewed.await {
+                eprintln!("[server] MCP sign-in renewal failed: {err:#}");
+            }
+        }
+    });
 }
 
 /// The redirect URI for a server reached at `api_url`, or `None` for an address that is not http(s).
@@ -559,23 +720,8 @@ pub async fn finish(db: &PgPool, query: &CallbackQuery) -> Result<Result<String,
     Ok(Err(failure))
 }
 
-/// Keep new tokens; a new sign-in also clears the last run's report, which was about the old one.
 async fn save_signed_in(db: &PgPool, project_id: &str, mcp_id: &str, record: &Map<String, Value>) -> sqlx::Result<()> {
-    let mut conn = db.acquire().await?;
-    store_project_value(&mut conn, project_id, &project_mcp_oauth_key(mcp_id), &Value::Object(record.clone()).to_string(), "oauth").await?;
-    let expires_at = record.get("expiresAt").and_then(Value::as_f64).map(|ms| js::iso_from_ms(ms.trunc()));
-    sqlx::query(
-        "update project_mcp_servers
-            set oauth_connected = true, oauth_error = null, oauth_expires_at = $3::timestamptz, updated_at = now(),
-                last_error = null, last_checked_at = null
-          where id = $1 and project_id = $2",
-    )
-    .bind(mcp_id)
-    .bind(project_id)
-    .bind(expires_at)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
+    save_record(&mut *db.acquire().await?, project_id, mcp_id, record, true).await
 }
 
 fn escape_html(value: &str) -> String {

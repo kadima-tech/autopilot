@@ -4,7 +4,7 @@
     "title": "Autopilot control plane API",
     "version": "1",
     "summary": "Projects, workstreams, runs, plugins and settings of one Autopilot control plane.",
-    "description": "One HTTP API on one port serves the native app, workers, agent runs and\nexternal MCP clients. Reads are `GET` routes returning JSON; most writes\nare commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601\nUTC strings.\n\nEvery route and every response here is checked against the code: the\nroute list is read from the code that registers each route, schemas named\nafter a contract type are generated from it, and the contract tests in\n`tools/dev-portal/src/contract` hold the running API to every documented\nresponse. A response marked unverified has no test exercising it yet.\n"
+    "description": "One HTTP API on one port serves the native app, workers, agent runs and\nexternal MCP clients. Reads are `GET` routes returning JSON; most writes\nare commands (`POST /api/commands`). Bodies are JSON and times are ISO 8601\nUTC strings.\n\nEvery operator request acts as one profile: the default profile,\n`profile_default`, or the active profile the `x-autopilot-profile`\nheader names (an unknown or disabled one is refused with 403). A run's,\na PM turn's or the voice agent's token acts as the profile of what it\nbelongs to. One profile never sees another's projects, tickets, notes,\nmemory, workstreams, runs or their artifacts: lists, search, reports,\nthe snapshot and the stream leave them out, and a request naming one of\ntheir ids, in its path, query or body, answers `404 Not found`, as for\nan id nobody has, and changes nothing. The Head of Product and voice\nchats belong to the default profile; other profiles get 403 there.\n\nEvery route and every response here is checked against the code: the\nroute list is read from the code that registers each route, schemas named\nafter a contract type are generated from it, and the contract tests in\n`tools/dev-portal/src/contract` hold the running API to every documented\nresponse. A response marked unverified has no test exercising it yet.\n"
   },
   "servers": [
     {
@@ -1276,8 +1276,7 @@
           "verifiedAt",
           "message"
         ],
-        "description": "A workstream's CI (`GET /api/workstreams/:id/ci`, served by the Rust server's `repository_ci.rs`): the runs of the branch it builds against and of its change request. Never the default branch's.",
-        "x-generated": "typescript"
+        "description": "A workstream's CI (`GET /api/workstreams/:id/ci`, served by the Rust server's `repository_ci.rs`): the runs of the branch it builds against and of its change request. Never the default branch's."
       },
       "BreakoutOpen": {
         "type": "object",
@@ -3997,8 +3996,7 @@
           "durationSeconds",
           "runId",
           "url"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CiCheckStatus": {
         "type": "string",
@@ -4010,8 +4008,7 @@
           "passed",
           "skipped"
         ],
-        "description": "Continuous-integration state, read through a provider. A forge that can report CI implements `CiSource` on its `RepoProvider` (`ci`). The control plane and every client read it through the registry and never branch on a provider's name, so a new CI system adds an implementation, not a second layout. Everything here is read-only: nothing re-runs, cancels or merges.",
-        "x-generated": "typescript"
+        "description": "Continuous-integration state, read through a provider. A forge that can report CI implements `CiSource` on its `RepoProvider` (`ci`). The control plane and every client read it through the registry and never branch on a provider's name, so a new CI system adds an implementation, not a second layout. Everything here is read-only: nothing re-runs, cancels or merges."
       },
       "CiJob": {
         "type": "object",
@@ -4077,8 +4074,7 @@
           "log",
           "logState"
         ],
-        "description": "One job of a run, with its steps (when the provider has them) and its log.",
-        "x-generated": "typescript"
+        "description": "One job of a run, with its steps (when the provider has them) and its log."
       },
       "CiLogState": {
         "type": "string",
@@ -4088,8 +4084,7 @@
           "denied",
           "expired"
         ],
-        "description": "Whether a job's log is shown, or why not: it expired, reading it is not permitted, or the provider gave none.",
-        "x-generated": "typescript"
+        "description": "Whether a job's log is shown, or why not: it expired, reading it is not permitted, or the provider gave none."
       },
       "CiObservation": {
         "type": "object",
@@ -4146,8 +4141,7 @@
           "label",
           "defaultTarget"
         ],
-        "description": "A provider a repository's CI can be assigned to.",
-        "x-generated": "typescript"
+        "description": "A provider a repository's CI can be assigned to."
       },
       "CiRun": {
         "type": "object",
@@ -4220,8 +4214,7 @@
           "url",
           "trigger"
         ],
-        "description": "One CI run (a workflow run, a pipeline) of a branch or of its change request.",
-        "x-generated": "typescript"
+        "description": "One CI run (a workflow run, a pipeline) of a branch or of its change request."
       },
       "CiRunDetail": {
         "type": "object",
@@ -4239,8 +4232,7 @@
         "required": [
           "run",
           "jobs"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CiScope": {
         "type": "object",
@@ -4267,8 +4259,7 @@
           "status",
           "checks"
         ],
-        "description": "The checks of one commit: the head of a repository's default branch.",
-        "x-generated": "typescript"
+        "description": "The checks of one commit: the head of a repository's default branch."
       },
       "CiState": {
         "type": "string",
@@ -4279,8 +4270,7 @@
           "connection_required",
           "denied"
         ],
-        "description": "Why there are no results, or `ok`. Results are never carried alongside a failure.",
-        "x-generated": "typescript"
+        "description": "Why there are no results, or `ok`. Results are never carried alongside a failure."
       },
       "CiStep": {
         "type": "object",
@@ -4316,8 +4306,7 @@
           "conclusion",
           "startedAt",
           "completedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CommandResult": {
         "type": "object",
@@ -5039,8 +5028,7 @@
           "verifiedAt",
           "message"
         ],
-        "description": "One repository's default-branch CI, for the project that owns it (`GET /api/projects/:id/ci`).",
-        "x-generated": "typescript"
+        "description": "One repository's default-branch CI, for the project that owns it (`GET /api/projects/:id/ci`)."
       },
       "DesignAnnotation": {
         "type": "object",
@@ -10186,7 +10174,7 @@
                       "node",
                       "wasm"
                     ],
-                    "description": "Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only."
+                    "description": "Where it runs: `native`, code compiled into the server, for a built-in plugin only; `wasm`, a WebAssembly component in a runner process; `node` (the default), a JavaScript module, which no longer runs."
                   }
                 },
                 "required": [
@@ -20330,6 +20318,7 @@
             ]
           }
         ],
+        "description": "What `/api/stream` sends a client (`crates/contracts/src/stream.rs` is the server's side). The docs portal lists these kinds.",
         "x-generated": "typescript"
       },
       "SupervisorDelegation": {
@@ -21740,8 +21729,7 @@
           "provider",
           "errors"
         ],
-        "description": "What one tracker connection did in a sync pass. Each tracker adds its own counters.",
-        "x-generated": "typescript"
+        "description": "What one tracker connection did in a sync pass. Each tracker adds its own counters."
       },
       "UsageHarnessRow": {
         "type": "object",
@@ -22571,8 +22559,7 @@
         "required": [
           "state"
         ],
-        "description": "A Verify step in progress, as the panel polls it.",
-        "x-generated": "typescript"
+        "description": "A Verify step in progress, as the panel polls it."
       },
       "VerifyStep": {
         "type": "object",
@@ -29094,8 +29081,19 @@
     "/api/auth/session": {
       "get": {
         "summary": "Read the session state",
-        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`), and the profile those credentials act as\n(`profileId`). It needs no credential, so a client calls it first to\ndecide whether to ask for the token. With no operator token configured,\nevery request is authenticated. The operator token and its session act\nas the default profile, `profile_default`.\n",
+        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`), and the profile those credentials act as\n(`profileId`). It needs no credential, so a client calls it first to\ndecide whether to ask for the token. With no operator token configured,\nevery request is authenticated. The operator token and its session act\nas the default profile, `profile_default`, or as the active profile the\n`x-autopilot-profile` header names.\n",
         "security": [],
+        "parameters": [
+          {
+            "name": "x-autopilot-profile",
+            "in": "header",
+            "description": "The profile to act as. It must name an active profile; without it the request acts as `profile_default`.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "profile_default"
+          }
+        ],
         "responses": {
           "200": {
             "description": "The session state.",
@@ -29130,6 +29128,20 @@
                   "required": true,
                   "authenticated": false,
                   "profileId": null
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The header names a profile that does not exist or is disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This profile does not exist or is disabled."
                 }
               }
             }

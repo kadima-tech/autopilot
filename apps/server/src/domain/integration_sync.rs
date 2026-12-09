@@ -73,7 +73,7 @@ pub async fn sync_project(db: &PgPool, host: &PluginHost, project_id: &str, inte
             None => json!({}),
         };
         let answer = host
-            .tracker_call(&provider, "syncProject", vec![json!(project_id), options], TrackerCall { db: true, notify: true })
+            .tracker_call(&provider, "syncProject", vec![json!(project_id), options], TrackerCall { notify: true })
             .await
             .map_err(|err| anyhow::anyhow!(err.message))?;
         result.notified |= answer.get("notified") == Some(&Value::Bool(true));
@@ -93,7 +93,7 @@ pub async fn sync_all(db: &PgPool, host: &PluginHost) -> Result<Vec<String>> {
     let mut errors = Vec::new();
     for tracker in &trackers {
         let synced = host
-            .tracker_call(&tracker.provider, "syncAll", vec![json!({})], TrackerCall { db: true, notify: false })
+            .tracker_call(&tracker.provider, "syncAll", vec![json!({})], TrackerCall { notify: false })
             .await
             .map_err(|err| anyhow::anyhow!(err.message))?;
         integrations += synced.get("integrations").and_then(Value::as_f64).unwrap_or_default();

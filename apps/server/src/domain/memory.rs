@@ -34,9 +34,11 @@ use crate::domain::ids::new_id;
 use crate::domain::store::append_chat;
 use crate::stream;
 
+/// A project sees its own memories and those shared with it, never another
+/// profile's, even through a share.
 const VISIBILITY: &str = "(m.project_id = $1 or exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
-))";
+)) and m.owner_profile_id = (select p.owner_profile_id from projects p where p.id = $1)";
 const SHARED_COLUMNS: &str = "exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
 ) as is_shared";
@@ -499,6 +501,16 @@ pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_projec
     assert_project(db, target_project_id).await?;
     if project_id == target_project_id {
         bail!("A memory is already visible to its project");
+    }
+    let same_profile: bool = sqlx::query_scalar(
+        "select (select owner_profile_id from projects where id=$1) = (select owner_profile_id from projects where id=$2)",
+    )
+    .bind(project_id)
+    .bind(target_project_id)
+    .fetch_one(db)
+    .await?;
+    if !same_profile {
+        bail!("Unknown project");
     }
     let owned: Option<String> = sqlx::query_scalar("select id from memories where id=$1 and project_id=$2")
         .bind(memory_id)

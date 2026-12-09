@@ -8,9 +8,6 @@
 //! have since been deleted, and a route is changed in Rust alone. A
 //! deliberate change is re-recorded with `PARITY_RECORD=rust` and reviewed as
 //! a fixture diff (see `docs/server.md`).
-//!
-//! Needs the checkout's `node_modules` (`pnpm install`); without them it is
-//! skipped with a notice, so `cargo test` works in a Rust-only checkout.
 
 mod support;
 

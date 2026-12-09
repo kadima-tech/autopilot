@@ -171,6 +171,8 @@ pub struct PluginWorker {
 pub const PERMISSION_WORKER_EXECUTE: &str = "worker:execute";
 /// What an installed plugin must ask for to add to an agent's instructions.
 pub const PERMISSION_AGENTS_EXTEND: &str = "agents:extend";
+/// What an installed plugin must ask for to register a tracker (its tickets become cards).
+pub const PERMISSION_TASKS_WRITE: &str = "tasks:write";
 /// What a plugin whose server half sends HTTP requests (`server.network`) must ask for.
 pub const PERMISSION_NETWORK_FETCH: &str = "network:fetch";
 /// Permissions the person installing a plugin must approve by name.

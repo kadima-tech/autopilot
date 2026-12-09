@@ -394,7 +394,7 @@ async fn run_lease_with(
                     (message, report)
                 }
             };
-            if shared.stopping.load(Ordering::SeqCst) {
+            if shared.is_stopping() {
                 // Not a cancellation: the control plane resumes the run, from the branch just pushed.
                 sink.log(&format!("stopped {} as the worker shuts down; its work is on the branch", lease.run_id));
                 heartbeat.abort();
@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(on_forge(head.clone()).await.as_deref(), Some("unfinished"));
         assert_eq!(git(&forge, &["log", "-1", "--format=%s", &head]).await.unwrap(), "Interrupted: Add the feature");
 
-        runtime.shared.stopping.store(true, Ordering::SeqCst);
+        runtime.shared.begin_stopping();
         let cancel = CancellationToken::new();
         let mut stopping = lease(&runtime, "run_2", &url);
         if let Some(LeaseGit::Forge(forge)) = stopping.git.as_mut() {

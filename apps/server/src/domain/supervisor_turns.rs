@@ -545,7 +545,10 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
     let chat_id = text(&turn, "chat_id").unwrap_or_default();
     match kind {
         "complete" => {
-            let visible: Vec<String> = sqlx::query_scalar("select id from projects").fetch_all(db).await?;
+            let visible: Vec<String> = sqlx::query_scalar("select id from projects where owner_profile_id=$1")
+                .bind(supervisor::SUPERVISOR_PROFILE)
+                .fetch_all(db)
+                .await?;
             let scoped = data_of(&turn)["projectIds"].as_array().cloned().unwrap_or_default();
             if scoped.iter().any(|id| !id.as_str().is_some_and(|id| visible.iter().any(|known| known == id))) {
                 finish(hub, &turn_id, "failed", "", Some(ACCESS_CHANGED_ANSWER)).await?;

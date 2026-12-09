@@ -50,8 +50,10 @@ const BACKLOG: usize = 8192;
 /// One message for every open stream.
 #[derive(Clone, Debug)]
 pub enum Outgoing {
-    /// `data` as JSON; `seq` is the SSE id, for a stored row.
-    Message { seq: Option<i64>, data: Arc<str> },
+    /// `data` as JSON; `seq` is the SSE id, for a stored row. `audience`
+    /// is the profiles it is about (`profile_scope::audience`); a stream
+    /// acting as another profile skips it.
+    Message { seq: Option<i64>, data: Arc<str>, audience: Arc<[String]> },
     /// The notification connection dropped, so announcements may be missing:
     /// every stream ends, and its client reconnects and replays from its cursor.
     Reset,
@@ -116,8 +118,16 @@ async fn resolve(db: &PgPool, payload: &str) -> Option<Outgoing> {
         },
         BridgedMessage::Publish(message) => Ok(Some(message)),
     };
+    let message = match message {
+        Ok(Some(message)) => match crate::profile_scope::audience(db, &[&message]).await {
+            Ok(mut audience) => Ok(Some((message, audience.pop().unwrap_or_default()))),
+            Err(err) => Err(err.into()),
+        },
+        Ok(None) => Ok(None),
+        Err(err) => Err(err),
+    };
     match message {
-        Ok(message) => message.map(|message| Outgoing::Message { seq: message_seq(&message), data: message.to_string().into() }),
+        Ok(message) => message.map(|(message, audience)| Outgoing::Message { seq: message_seq(&message), data: message.to_string().into(), audience: audience.into() }),
         Err(err) => {
             eprintln!("[server] stream: could not read back {payload}: {err:#}");
             None

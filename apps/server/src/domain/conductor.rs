@@ -936,8 +936,10 @@ pub async fn load_import_status(db: &PgPool) -> Result<ConductorImportStatus> {
         "select p.id, p.slug, p.organization, p.external_source, p.external_id, r.remote_url
            from projects p
            left join repos r on r.project_id = p.id
+          where p.owner_profile_id = $1
           order by p.created_at asc",
     )
+    .bind(crate::profile_scope::current())
     .fetch_all(db)
     .await?
     .iter()
@@ -1151,8 +1153,9 @@ pub async fn sync_workspaces(db: &PgPool, data_dir: &Path, candidates: Option<Ve
         "select p.id, p.external_id,
                 (select r.id from repos r where r.project_id = p.id order by r.created_at asc limit 1) as repo_id
            from projects p
-          where p.external_source = 'conductor' and p.external_id is not null",
+          where p.external_source = 'conductor' and p.external_id is not null and p.owner_profile_id = $1",
     )
+    .bind(crate::profile_scope::current())
     .fetch_all(db)
     .await?;
     let targets: Vec<(String, String, Option<String>)> = project_rows
@@ -1454,7 +1457,11 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
         }));
     }
     let mut used: HashSet<String> = sqlx::query_scalar::<_, String>("select slug from projects").fetch_all(db).await?.into_iter().collect();
-    let mut sort_order: i32 = sqlx::query_scalar("select (coalesce(max(sort_order), -1) + 1)::int from projects").fetch_one(db).await?;
+    let owner = crate::profile_scope::current();
+    let mut sort_order: i32 = sqlx::query_scalar("select (coalesce(max(sort_order), -1) + 1)::int from projects where owner_profile_id = $1")
+        .bind(&owner)
+        .fetch_one(db)
+        .await?;
     let mut skipped: Vec<Value> = Vec::new();
     let mut planned: Vec<(String, String, &ConductorProjectCandidate, String)> = Vec::new();
     for candidate in &status.candidates {
@@ -1502,8 +1509,8 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
         sqlx::query(
             "insert into projects
                (id, name, slug, organization, sort_order, external_source, external_id,
-                workspace_count, open_workspace_count, last_active_at)
-             values ($1,$2,$3,$4,$5,'conductor',$6,$7,$8,$9::timestamptz)",
+                workspace_count, open_workspace_count, last_active_at, owner_profile_id)
+             values ($1,$2,$3,$4,$5,'conductor',$6,$7,$8,$9::timestamptz,$10)",
         )
         .bind(project_id)
         .bind(&candidate.name)
@@ -1514,6 +1521,7 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
         .bind(candidate.workspace_count as i32)
         .bind(candidate.open_workspace_count as i32)
         .bind(&candidate.last_active_at)
+        .bind(&owner)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -1556,7 +1564,7 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
         "history": synced.history,
         "messages": synced.messages,
         "skipped": skipped,
-        "projects": crate::domain::views::list_project_views(db, &[]).await?,
+        "projects": crate::domain::views::list_project_views(db, &[], Some(&crate::profile_scope::current())).await?,
     })))
 }
 

@@ -314,7 +314,7 @@ async fn status(db: &PgPool, input: &Map<String, Value>) -> Result<Value> {
     let project_ids: Vec<String> = scope.iter().filter_map(|project| project["id"].as_str().map(str::to_string)).collect();
     let tasks = if project_ids.is_empty() { Vec::new() } else { project_tasks::list_project_task_views(db, &project_ids).await? };
     let workstreams: Vec<Value> =
-        views::list_workstream_views(db, false).await?.into_iter().filter(|workstream| workstream["projectId"].as_str().is_some_and(|id| project_ids.iter().any(|known| known == id))).collect();
+        views::list_workstream_views(db, false, supervisor::SUPERVISOR_PROFILE).await?.into_iter().filter(|workstream| workstream["projectId"].as_str().is_some_and(|id| project_ids.iter().any(|known| known == id))).collect();
     let name = |project_id: &Value| scope.iter().find(|project| project["id"] == *project_id).map_or_else(|| json!(""), |project| project["name"].clone());
 
     if let Some(wanted) = field("workstreamId") {
@@ -694,7 +694,10 @@ pub async fn answer(hub: &WorkerHub, input: &Outgoing) -> Result<FastAnswer> {
     if voice["origin"] == "system" {
         return Ok(escalate(started, "system_notice", None, Vec::new()));
     }
-    let projects: Vec<(String, String)> = sqlx::query_as("select id,name from projects order by sort_order,name,id").fetch_all(db).await?;
+    let projects: Vec<(String, String)> = sqlx::query_as("select id,name from projects where owner_profile_id=$1 order by sort_order,name,id")
+        .bind(supervisor::SUPERVISOR_PROFILE)
+        .fetch_all(db)
+        .await?;
     let request = input.request_key.clone().unwrap_or_default();
     let mut turn = ToolTurn { id: new_id("sturn"), chat_id: VOICE_CHAT_ID.into(), request, draft: Some(Draft::default()) };
     let scene = VoiceScene::new(db, &input.text, voice.get("view").cloned(), projects);

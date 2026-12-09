@@ -13,7 +13,7 @@ build on Autopilot, extend it or work on it.
 | Run the stack on your machine and change it | [Local setup](local-setup.md), then [Repository rules](../../AGENTS.md) |
 | Script Autopilot or build a client | [Using the API](api.md), the [API reference](../api/openapi.yaml) and the [commands](reference/commands.md) |
 | Let an external agent read projects, file notes or propose work | [External MCP clients](../mcp.md) and the [MCP tool reference](reference/mcp-tools.md) |
-| Add tools, trackers, harnesses or views | [Plugin development](plugins.md), the [manifest](reference/plugin-manifest.md) and the [server plugin API](reference/plugin-host-api.md) |
+| Add tools, trackers, harnesses or views | [Plugin development](plugins.md), and the [manifest](reference/plugin-manifest.md) |
 | Understand how the pieces fit | [System overview](architecture.md) and the [components](reference/components.md) |
 
 ## The system in one picture
@@ -23,7 +23,7 @@ build on Autopilot, extend it or work on it.
  MCP clients ─────────────── POST /api/mcp ──────────────┤
                                                          ▼
                          control plane: autopilot-server (apps/server, Rust)
-                          └─ runs the plugins in its plugin host (apps/plugin-host, Node)
+                          └─ built-in plugins compiled in; installed ones in apps/plugin-runner (WebAssembly)
                                      │                         │
                               PGlite or Postgres        WebSocket /api/worker
                                                                │
