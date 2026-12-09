@@ -197,6 +197,15 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
     computer: z.string().trim().min(1).max(200).optional(),
     /** Filled by the control plane from `computer`. */
     runtimeId: z.string().min(1).max(120).optional(),
+    /**
+     * An explicit harness, model and account for the investigation, as
+     * delegate takes them from context.harnesses. Omitted means the project's
+     * worker default, then normal routing; `model` and `profileId` need
+     * `adapter`. An unavailable choice fails the action with its reason.
+     */
+    adapter: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+    profileId: z.string().trim().min(1).max(120).optional(),
   }),
   /**
    * Resolve an open discovery on one of the project's tickets: split it into

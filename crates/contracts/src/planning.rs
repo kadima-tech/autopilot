@@ -331,6 +331,15 @@ pub struct StartInvestigationAction {
     /// Filled by the control plane from `computer`.
     #[contract(min = 1, max = 120)]
     pub runtime_id: Option<String>,
+    /// An explicit harness/account/model for the investigation, as delegate
+    /// takes them. Omitted means the project's worker default, then normal
+    /// routing; `model` and `profile_id` need `adapter`.
+    #[contract(trim, min = 1, max = 80)]
+    pub adapter: Option<String>,
+    #[contract(trim, min = 1, max = 160)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 120)]
+    pub profile_id: Option<String>,
 }
 
 /// Resolve an open discovery: split the ticket (as suggested or adjusted) or

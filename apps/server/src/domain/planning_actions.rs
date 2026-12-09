@@ -34,6 +34,8 @@ pub const PENDING_APPROVAL_MESSAGE: &str = "Waiting for human approval; no chang
 pub const TASK_NOT_IN_PROJECT: &str = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
 const AGENT_THREAD_NEEDS_APPROVAL: &str = "This action needs the user's approval under this project's autonomy setting, and nobody sees proposal cards in an agent-to-agent thread, so it was not recorded. Say in your reply what you would do and why; the user can ask you for it in your conversation with them.";
 const STALE_TASK: &str = "This task changed after the proposal. Ask the PM to refresh its plan before applying it.";
+const INVESTIGATION_CHOICE_NEEDS_ADAPTER: &str =
+    "Name the harness too: an investigation's model or account (profileId) needs its adapter from context.harnesses. Leave all three out to use the project's worker default.";
 const LIVE_RUN_STATUSES: &str = "('queued','leased','running','recovering')";
 const STOPPABLE_RUN_STATUSES: &str = "('queued','leased','running','recovering','pending_approval')";
 const RETRYABLE_RUN_STATUSES: [&str; 4] = ["failed", "cancelled", "stalled", "paused"];
@@ -467,6 +469,11 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             None => js::truncate(js::trim(&text(&action, "question")), 80),
         };
         action.insert("title".into(), json!(title));
+        // A model or account means nothing without its harness; refuse rather than drop it.
+        let named = |key: &str| action.get(key).is_some_and(|value| !value.is_null());
+        if !named("adapter") && (named("model") || named("profileId")) {
+            return Err(thrown(INVESTIGATION_CHOICE_NEEDS_ADAPTER));
+        }
         // A named computer becomes the one id the runs are limited to; the card names it.
         action.remove("runtimeId");
         if let Some(computer) = action.get("computer").and_then(Value::as_str).map(str::trim).filter(|computer| !computer.is_empty()).map(str::to_string) {
@@ -816,6 +823,19 @@ fn insert_project_worker(payload: &mut Map<String, Value>, settings: &PlanningSe
     }
 }
 
+/// The harness, model and account an action names (delegate, start_investigation)
+/// as a `task.create` choice. `false` when it names no harness; `task.create`
+/// refuses a choice that is unavailable.
+fn insert_named_worker(payload: &mut Map<String, Value>, action: &Map<String, Value>) -> bool {
+    if !action.get("adapter").is_some_and(|adapter| js::truthy(Some(adapter))) {
+        return false;
+    }
+    payload.insert("adapter".into(), action["adapter"].clone());
+    present(payload, "model", action.get("model"));
+    present(payload, "profileId", action.get("profileId"));
+    true
+}
+
 /// The command an approved action runs, or `None` for creating a repository.
 async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action: &Map<String, Value>, task: Option<&Map<String, Value>>, target: Option<&(Map<String, Value>, String)>) -> Result<Option<(&'static str, Value)>> {
     let project_id = text(a, "project_id");
@@ -849,7 +869,9 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
         }
         "start_investigation" => {
             let mut payload = Map::new();
-            insert_project_worker(&mut payload, &settings(p.db(), &project_id).await?);
+            if !insert_named_worker(&mut payload, action) {
+                insert_project_worker(&mut payload, &settings(p.db(), &project_id).await?);
+            }
             payload.insert("projectId".into(), json!(project_id));
             payload.insert("title".into(), json!(text(action, "title")));
             let repositories: Vec<_> = crate::domain::repo_switch::project_repos(p.db(), &project_id).await?.into_iter().map(|repo| (repo.name, repo.remote_url)).collect();
@@ -969,10 +991,8 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             let task = task.ok_or_else(|| anyhow!("a delegation names its task"))?;
             let settings = settings(p.db(), &project_id).await?;
             let mut payload = Map::new();
-            if action.get("adapter").is_some_and(|adapter| js::truthy(Some(adapter))) {
-                payload.insert("adapter".into(), action["adapter"].clone());
-                present(&mut payload, "model", action.get("model"));
-                present(&mut payload, "profileId", action.get("profileId"));
+            if insert_named_worker(&mut payload, action) {
+                // The PM's explicit choice for this delegation.
             } else if let Some(stored) = stored_task_worker(task) {
                 payload.insert("adapter".into(), json!(stored.adapter));
                 if let Some(model) = stored.model {

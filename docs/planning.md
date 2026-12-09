@@ -158,7 +158,10 @@ cannot carry URLs, scripts, arbitrary routes, or a different project ID.
 A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
 `create_task` (title, objective, backlog/planned status), `update_task` (taskId and
 optional title/objective/status), and `delegate` (taskId, objective, optional repoId
-and risk), and `start_investigation` (question, optional scope and title). An
+and risk), and `start_investigation` (question, optional scope, title, computer,
+and adapter/model/profileId like `delegate`: omitted, it runs on the project's
+worker default, then normal routing; an unavailable harness or account fails the
+action with its reason, and a model or account without an adapter is refused). An
 investigation is a read-only engineer for evidence the PM cannot get itself: it
 runs as a workstream of kind `investigation` with no repository, branch or change
 request (so it cannot commit, push or open a pull request). It may read: it is
