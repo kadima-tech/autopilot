@@ -223,7 +223,7 @@ async fn serve() -> i32 {
         Err(err) => log(&format!("could not open {}: {err}; logging to stdout only", log_path.display())),
     }
     // Held until the process exits, which is how `shut_down` ends.
-    let _instance = match instance_lock::acquire(&config.data_dir) {
+    let instance = match instance_lock::acquire(&config.data_dir) {
         Ok(lock) => lock,
         Err(err) => {
             log(&format!("{err:#}"));
@@ -245,7 +245,7 @@ async fn serve() -> i32 {
         None => tokio::task::spawn_blocking(autopilot_platform::machine::computer_name).await.ok().flatten().unwrap_or_else(control::host_name),
     };
     let opened = match workspace_vault::encryption_mode(std::env::var("AUTOPILOT_WORKSPACE_ENCRYPTION").ok().as_deref()) {
-        Ok(mode) => workspace_vault::open_workspace(&config.data_dir, &identity.secret_key, mode, workspace_vault::platform_driver(), &log).await,
+        Ok(mode) => workspace_vault::open_workspace(&config.data_dir, &identity.secret_key, mode, workspace_vault::platform_driver(), &instance, &log).await,
         Err(err) => Err(err),
     };
     let opened = match opened {

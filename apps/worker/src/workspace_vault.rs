@@ -103,6 +103,10 @@ pub trait VolumeDriver: Send + Sync {
     async fn compact(&self, _container: &Path, _passphrase: &str) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Why compacting cannot happen right now, when it cannot.
+    async fn compaction_blocked(&self) -> Option<&'static str> {
+        None
+    }
     /// The mounted volume was made in a format that cannot give space back,
     /// so it is rebuilt as a fresh one.
     fn outdated(&self, _mount_point: &Path) -> bool {
@@ -210,6 +214,10 @@ impl VolumeDriver for SparsebundleDriver {
 
     async fn compact(&self, container: &Path, passphrase: &str) -> anyhow::Result<()> {
         run("hdiutil", &["compact".to_owned(), "-stdinpass".to_owned(), text(&bundle(container))], Some(passphrase)).await
+    }
+
+    async fn compaction_blocked(&self) -> Option<&'static str> {
+        on_battery().await.then_some("macOS does not compact a disk image on battery power")
     }
 
     fn outdated(&self, mount_point: &Path) -> bool {
@@ -440,6 +448,10 @@ pub async fn migrate_into_volume(data_dir: &Path, root: &Path) -> anyhow::Result
 
 /// Unlock (creating or migrating when needed) the encrypted workspace.
 ///
+/// The instance lock means no other worker uses this data directory, so a
+/// volume found mounted was left by a worker that stopped: it is unmounted and
+/// mounted again as this worker's own, unless something still holds it open.
+///
 /// Fails closed: an existing volume that cannot be unlocked never falls back
 /// to plaintext, and `on` never falls back either. `auto` keeps an existing
 /// plaintext checkout as it is, with a warning that names the opt-in.
@@ -448,6 +460,7 @@ pub async fn open_workspace(
     secret_key: &str,
     mode: EncryptionMode,
     driver: Option<Arc<dyn VolumeDriver>>,
+    _lock: &crate::instance_lock::InstanceLock,
     log: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<OpenWorkspace> {
     let plain = || OpenWorkspace { root: data_dir.to_path_buf(), encrypted: false, driver: None, owns_mount: false };
@@ -488,13 +501,22 @@ pub async fn open_workspace(
     let mount_point = mount_path(data_dir);
     tokio::fs::create_dir_all(data_dir).await?;
 
-    let already_mounted = volume_exists && driver.is_mounted(&mount_point);
+    let mut already_mounted = volume_exists && driver.is_mounted(&mount_point);
+    if already_mounted {
+        match driver.unmount(&mount_point).await {
+            Ok(()) => {
+                log("the encrypted workspace was left mounted by a worker that stopped; this worker mounts it as its own");
+                already_mounted = false;
+            }
+            Err(err) => log(&format!("the encrypted workspace is mounted and still in use, so it stays mounted as it is: {err:#}")),
+        }
+    }
     if volume_exists {
         if driver.mount(&container, &mount_point, &passphrase).await.is_err() {
             if already_mounted {
                 bail!(
-                    "the encrypted workspace is already mounted at {} and this worker's key does not open it; \
-                     stop the worker using it, or unmount it, and start again",
+                    "the encrypted workspace is mounted at {}, still in use, and this worker's key does not open it; \
+                     stop what is using it, or unmount it, and start again",
                     mount_point.display()
                 );
             }
@@ -517,9 +539,7 @@ pub async fn open_workspace(
             migrate_into_volume(data_dir, &mount_point).await?;
         }
     }
-    if already_mounted {
-        log("the encrypted workspace was already mounted; this worker leaves it mounted when it stops");
-    } else {
+    if !already_mounted {
         if driver.outdated(&mount_point) {
             rebuild(driver.as_ref(), data_dir, &passphrase, log).await?;
         }
@@ -538,6 +558,10 @@ async fn compact_if_worthwhile(driver: &dyn VolumeDriver, data_dir: &Path, passp
     if allocated.saturating_sub(compacted_at) < COMPACT_THRESHOLD_BYTES {
         return Ok(());
     }
+    if let Some(reason) = driver.compaction_blocked().await {
+        log(&format!("the encrypted workspace ({} on disk) is compacted at a later start: {reason}", gib(allocated)));
+        return Ok(());
+    }
     if let Err(err) = driver.unmount(&mount_point).await {
         log(&format!("could not unmount the encrypted workspace to compact it: {err:#}"));
         return Ok(());
@@ -554,6 +578,13 @@ async fn compact_if_worthwhile(driver: &dyn VolumeDriver, data_dir: &Path, passp
         Err(err) => log(&format!("could not compact the encrypted workspace: {err:#}")),
     }
     Ok(())
+}
+
+/// `hdiutil compact` refuses to run on battery, since losing power part way
+/// could damage the image.
+async fn on_battery() -> bool {
+    cfg!(target_os = "macos")
+        && command::run("pmset", &["-g", "batt"], CommandOptions::default()).await.is_ok_and(|output| output.contains("'Battery Power'"))
 }
 
 /// How big the ciphertext was right after it was last compacted.
@@ -673,11 +704,12 @@ mod tests {
         mounted: Mutex<HashMap<PathBuf, PathBuf>>,
         allocated: Mutex<u64>,
         compactions: Mutex<Vec<bool>>,
+        busy: Mutex<bool>,
     }
 
     impl FakeDriver {
         fn new(available: bool) -> Arc<Self> {
-            Arc::new(Self { available, mounted: Mutex::default(), allocated: Mutex::default(), compactions: Mutex::default() })
+            Arc::new(Self { available, mounted: Mutex::default(), allocated: Mutex::default(), compactions: Mutex::default(), busy: Mutex::default() })
         }
     }
 
@@ -709,6 +741,9 @@ mod tests {
             self.mounted.lock().unwrap().contains_key(mount_point)
         }
         async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()> {
+            if *self.busy.lock().unwrap() {
+                bail!("resource busy");
+            }
             self.mounted.lock().unwrap().remove(mount_point);
             Ok(())
         }
@@ -741,6 +776,11 @@ mod tests {
 
     fn quiet(_: &str) {}
 
+    /// `open_workspace` as a worker holding the data directory's lock calls it.
+    async fn open(dir: &Path, secret_key: &str, mode: EncryptionMode, driver: Option<Arc<dyn VolumeDriver>>) -> anyhow::Result<OpenWorkspace> {
+        open_workspace(dir, secret_key, mode, driver, &crate::instance_lock::InstanceLock::held_by_test(dir), &quiet).await
+    }
+
     #[test]
     fn the_key_derives_from_the_device_key_deterministically() {
         assert_eq!(derive_passphrase(&key(1)).unwrap(), derive_passphrase(&key(1)).unwrap());
@@ -761,11 +801,11 @@ mod tests {
     async fn a_fresh_worker_is_encrypted_and_reopens_with_the_same_key() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let opened = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         assert!(opened.encrypted);
         assert_eq!(opened.root, dir.path().join("workspace"));
         opened.close().await;
-        let again = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver), &quiet).await.unwrap();
+        let again = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver)).await.unwrap();
         assert!(again.encrypted);
     }
 
@@ -773,12 +813,12 @@ mod tests {
     async fn another_key_cannot_open_it_and_reset_starts_fresh() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap().close().await;
-        let refused = open_workspace(dir.path(), &key(2), EncryptionMode::Auto, Some(driver.clone()), &quiet).await;
+        open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap().close().await;
+        let refused = open(dir.path(), &key(2), EncryptionMode::Auto, Some(driver.clone())).await;
         assert!(refused.err().unwrap().to_string().contains("cannot be unlocked"));
-        let off = open_workspace(dir.path(), &key(2), EncryptionMode::Off, Some(driver.clone()), &quiet).await;
+        let off = open(dir.path(), &key(2), EncryptionMode::Off, Some(driver.clone())).await;
         assert!(off.is_err(), "off never bypasses an existing volume");
-        let reset = open_workspace(dir.path(), &key(2), EncryptionMode::Reset, Some(driver), &quiet).await.unwrap();
+        let reset = open(dir.path(), &key(2), EncryptionMode::Reset, Some(driver)).await.unwrap();
         assert!(reset.encrypted);
     }
 
@@ -788,9 +828,9 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("scratch/planning")).unwrap();
         std::fs::write(dir.path().join("scratch/planning/note.txt"), "kept").unwrap();
         let driver = FakeDriver::new(true);
-        let auto = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let auto = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         assert!(!auto.encrypted);
-        let on = open_workspace(dir.path(), &key(1), EncryptionMode::On, Some(driver), &quiet).await.unwrap();
+        let on = open(dir.path(), &key(1), EncryptionMode::On, Some(driver)).await.unwrap();
         assert!(on.encrypted);
         assert_eq!(std::fs::read_to_string(on.root.join("scratch/planning/note.txt")).unwrap(), "kept");
         assert!(!dir.path().join("scratch").exists(), "the plaintext is gone");
@@ -799,32 +839,62 @@ mod tests {
     #[tokio::test]
     async fn without_a_volume_tool_auto_is_plaintext_and_on_fails() {
         let dir = tempfile::tempdir().unwrap();
-        let auto = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(FakeDriver::new(false)), &quiet).await.unwrap();
+        let auto = open(dir.path(), &key(1), EncryptionMode::Auto, Some(FakeDriver::new(false))).await.unwrap();
         assert!(!auto.encrypted);
-        assert!(open_workspace(dir.path(), &key(1), EncryptionMode::On, Some(FakeDriver::new(false)), &quiet).await.is_err());
-        assert!(!open_workspace(dir.path(), &key(1), EncryptionMode::Off, None, &quiet).await.unwrap().encrypted);
+        assert!(open(dir.path(), &key(1), EncryptionMode::On, Some(FakeDriver::new(false))).await.is_err());
+        assert!(!open(dir.path(), &key(1), EncryptionMode::Off, None).await.unwrap().encrypted);
     }
 
     #[tokio::test]
-    async fn a_worker_that_found_the_volume_mounted_leaves_it_mounted() {
+    async fn a_mount_left_by_a_stopped_worker_is_taken_over_and_compacted() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        let first = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
-        let second = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
-        assert!(second.encrypted);
-        second.close().await;
-        assert!(driver.is_mounted(&first.root), "the first worker's workspace is still mounted");
-        first.close().await;
-        assert!(!driver.is_mounted(&first.root), "the worker that mounted it unmounts it");
+        let stopped = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
+        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
+        let next = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
+        assert_eq!(*driver.compactions.lock().unwrap(), vec![false], "compacted after taking the mount over");
+        next.close().await;
+        assert!(!driver.is_mounted(&stopped.root), "the worker that took it over unmounts it when it stops");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_real_mount_left_behind_is_taken_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = Arc::new(SparsebundleDriver);
+        let passphrase = derive_passphrase(&key(1)).unwrap();
+        driver.create(&container_path(dir.path()), &passphrase).await.unwrap();
+        driver.mount(&container_path(dir.path()), &mount_path(dir.path()), &passphrase).await.unwrap();
+        let opened = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
+        let owns = opened.owns_mount;
+        opened.close().await;
+        assert!(owns, "the worker mounted it again as its own");
+        assert!(!driver.is_mounted(&mount_path(dir.path())), "and unmounted it when it stopped");
     }
 
     #[tokio::test]
-    async fn a_mounted_volume_is_never_reset_by_a_worker_with_another_key() {
+    async fn a_mount_still_in_use_is_left_as_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        let first = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
-        let refused = open_workspace(dir.path(), &key(2), EncryptionMode::Reset, Some(driver.clone()), &quiet).await;
-        assert!(refused.err().unwrap().to_string().contains("already mounted"));
+        let stopped = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
+        *driver.busy.lock().unwrap() = true;
+        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
+        let next = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
+        assert!(next.encrypted);
+        assert!(driver.compactions.lock().unwrap().is_empty());
+        *driver.busy.lock().unwrap() = false;
+        next.close().await;
+        assert!(driver.is_mounted(&stopped.root), "a mount this worker did not make stays mounted");
+    }
+
+    #[tokio::test]
+    async fn a_mount_still_in_use_is_never_reset_by_a_worker_with_another_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let driver = FakeDriver::new(true);
+        let first = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
+        *driver.busy.lock().unwrap() = true;
+        let refused = open(dir.path(), &key(2), EncryptionMode::Reset, Some(driver.clone())).await;
+        assert!(refused.err().unwrap().to_string().contains("still in use"));
         assert!(driver.exists(&container_path(dir.path())), "the volume in use is kept");
         assert!(driver.is_mounted(&first.root));
     }
@@ -833,14 +903,14 @@ mod tests {
     async fn a_volume_that_grew_past_the_threshold_is_compacted_unmounted_and_remounted() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap().close().await;
+        open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap().close().await;
 
         *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES - 1;
-        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap().close().await;
+        open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap().close().await;
         assert!(driver.compactions.lock().unwrap().is_empty(), "a little slack is left alone");
 
         *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
-        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let opened = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         assert_eq!(*driver.compactions.lock().unwrap(), vec![false], "compacted once, while unmounted");
         assert!(driver.is_mounted(&opened.root), "mounted again for the worker");
     }
@@ -848,6 +918,10 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sparsebundle_gives_back_deleted_space_only_when_compacted() {
+        if on_battery().await {
+            eprintln!("skipped: macOS does not compact a disk image on battery");
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let (container, mount_point, passphrase) = (dir.path().join("vault"), dir.path().join("mnt"), "pass");
         let driver = SparsebundleDriver;
@@ -867,7 +941,7 @@ mod tests {
     async fn an_outdated_volume_is_rebuilt_without_its_caches_and_swapped_in() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let opened = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         let home = opened.root.join("worktrees/ws_1/home");
         std::fs::create_dir_all(home.join("target/debug")).unwrap();
         std::fs::write(home.join("target/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
@@ -876,7 +950,7 @@ mod tests {
         opened.close().await;
         std::fs::write(container_path(dir.path()).join("old-format"), "").unwrap();
 
-        let rebuilt = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let rebuilt = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         assert!(driver.is_mounted(&rebuilt.root));
         assert!(!driver.outdated(&rebuilt.root), "the new volume is mounted in the old one's place");
         assert!(!dir.path().join("workspace.vault.old").exists(), "the old ciphertext is gone");
@@ -903,7 +977,7 @@ mod tests {
         std::fs::create_dir_all(mount_path(dir.path()).join("worktrees/w/home/node_modules")).unwrap();
         driver.unmount(&mount_path(dir.path())).await.unwrap();
 
-        let opened = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        let opened = open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         let filesystem = filesystem(&opened.root);
         let head = std::fs::read_to_string(opened.root.join("repos/r.git/HEAD")).ok();
         let cache_kept = opened.root.join("worktrees/w/home/node_modules").exists();
@@ -915,21 +989,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_volume_another_worker_has_mounted_is_not_compacted() {
-        let dir = tempfile::tempdir().unwrap();
-        let driver = FakeDriver::new(true);
-        let first = open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
-        *driver.allocated.lock().unwrap() = COMPACT_THRESHOLD_BYTES;
-        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
-        assert!(driver.compactions.lock().unwrap().is_empty());
-        assert!(driver.is_mounted(&first.root));
-    }
-
-    #[tokio::test]
     async fn a_revoked_devices_workspace_is_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let driver = FakeDriver::new(true);
-        open_workspace(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone()), &quiet).await.unwrap();
+        open(dir.path(), &key(1), EncryptionMode::Auto, Some(driver.clone())).await.unwrap();
         erase_workspace(dir.path(), Some(driver.clone())).await.unwrap();
         assert!(!driver.exists(&container_path(dir.path())));
     }
