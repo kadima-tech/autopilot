@@ -17,7 +17,7 @@
 //! (`board_start`).
 
 use anyhow::Result;
-use autopilot_contracts::project_workflow::project_workflow;
+use autopilot_contracts::project_workflow::{project_workflow, ProjectWorkflow, ProjectWorkflowNode};
 use autopilot_contracts::discovery::DiscoveryPackage;
 use autopilot_contracts::workflow_events::{builtin_node_containers, container_surface, route_workflow_event, workflow_entry, WorkflowDelivery};
 use futures_util::future::BoxFuture;
@@ -55,6 +55,10 @@ impl WorkflowEvent {
 pub struct Delivered {
     pub deliveries: Vec<Value>,
     pub results: Vec<Value>,
+    /// The `workflow.delivered` record, when no workstream timeline could
+    /// take it yet (a ticket not started): the start that opens its
+    /// workstream records it there (`record_delivery`).
+    pub unplaced: Option<Value>,
 }
 
 impl Delivered {
@@ -93,36 +97,141 @@ pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgC
         crate::plugins::refresh_harness_registry(reach.db).await?;
         let view = project_workflow(&configuration(conn, &event.project_id).await?);
         let routed = route_workflow_event(&view.workflow, &event.kind, event.source_node_id.as_deref());
-        let mut delivered = Delivered { deliveries: Vec::new(), results: Vec::new() };
-        for delivery in &routed {
-            let json = delivery_json(delivery, &event.kind);
-            delivered.deliveries.push(json.clone());
-            let Some(agent) = delivery.agent.as_deref() else { continue };
-            if event.kind == DESIGN_REQUESTED && matches!(container_surface(agent).as_deref(), Some("design" | "canvas")) {
-                let directions = delivery.config.get("directions").and_then(Value::as_f64);
-                delivered.results.push(design_tickets::ensure_design_ticket(conn, &event.payload, directions).await?);
-            }
-            if board_starts_here(reach) {
-                if event.kind == TICKET_READY && Some(agent) == builtin_agent("engineering") {
-                    delivered.results.push(engineering_ticket_ready(reach, &event.payload).await?);
-                }
-                if event.kind == crate::domain::ci_responder::CI_FAILED_EVENT && Some(agent) == builtin_agent("engineering") {
-                    delivered.results.push(crate::domain::ci_responder::handle_branch_failed(reach, &event.payload).await?);
-                }
-                if event.kind == WORK_STATE_CHANGED && Some(agent) == builtin_agent("planning") {
-                    delivered.results.push(planning_state_changed(reach, &event.project_id, &event.payload).await?);
+        let mut delivered = Delivered { deliveries: Vec::new(), results: Vec::new(), unplaced: None };
+        let sent_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("select clock_timestamp()").fetch_one(&mut *conn).await?;
+        let handled = handle_deliveries(reach, conn, event, &routed, &mut delivered).await;
+        // Recorded whatever the handlers answered: the event was sent and reached these nodes.
+        let record = delivery_record(&view.workflow, event, &routed);
+        match timeline_of(conn, &event.project_id, &event.payload, sent_at).await {
+            Ok(Some(workstream_id)) => {
+                if let Err(err) = record_delivery(conn, &workstream_id, &record).await {
+                    eprintln!("[server] could not record the {} delivery on {workstream_id}: {err:#}", event.kind);
                 }
             }
-            let answers = reach
-                .host
-                .workflow_event(agent, &event.kind, &event.project_id, &event.payload, &json)
-                .await
-                .map_err(|err| anyhow::anyhow!(err.message))?;
-            delivered.results.extend(answers);
+            Ok(None) => delivered.unplaced = Some(record),
+            Err(err) => eprintln!("[server] could not find where to record the {} delivery: {err:#}", event.kind),
         }
+        handled?;
         Ok(delivered)
     }
     .boxed()
+}
+
+/// Run each delivery's handlers: the built-in containers' here, then the
+/// plugins subscribed to that container and event.
+async fn handle_deliveries(reach: &Reach<'_>, conn: &mut PgConnection, event: &WorkflowEvent, routed: &[WorkflowDelivery<'_>], delivered: &mut Delivered) -> Result<()> {
+    for delivery in routed {
+        let json = delivery_json(delivery, &event.kind);
+        delivered.deliveries.push(json.clone());
+        let Some(agent) = delivery.agent.as_deref() else { continue };
+        if event.kind == DESIGN_REQUESTED && matches!(container_surface(agent).as_deref(), Some("design" | "canvas")) {
+            let directions = delivery.config.get("directions").and_then(Value::as_f64);
+            delivered.results.push(design_tickets::ensure_design_ticket(conn, &event.payload, directions).await?);
+        }
+        if board_starts_here(reach) {
+            if event.kind == TICKET_READY && Some(agent) == builtin_agent("engineering") {
+                delivered.results.push(engineering_ticket_ready(reach, &event.payload).await?);
+            }
+            if event.kind == crate::domain::ci_responder::CI_FAILED_EVENT && Some(agent) == builtin_agent("engineering") {
+                delivered.results.push(crate::domain::ci_responder::handle_branch_failed(reach, &event.payload).await?);
+            }
+            if event.kind == WORK_STATE_CHANGED && Some(agent) == builtin_agent("planning") {
+                delivered.results.push(planning_state_changed(reach, &event.project_id, &event.payload).await?);
+            }
+        }
+        let answers = reach
+            .host
+            .workflow_event(agent, &event.kind, &event.project_id, &event.payload, &json)
+            .await
+            .map_err(|err| anyhow::anyhow!(err.message))?;
+        delivered.results.extend(answers);
+    }
+    Ok(())
+}
+
+const DELIVERED_EVENT: &str = "workflow.delivered";
+const DELIVERED_ACTOR: &str = "workflow";
+
+fn node_ref(node: &ProjectWorkflowNode, capability: Option<&str>) -> Value {
+    let mut value = json!({ "id": node.id, "title": node.title });
+    if let Some(capability) = capability {
+        value["capability"] = json!(capability);
+    }
+    value
+}
+
+/// "A", "A and B", "A, B and C".
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What a delivery says in words: the event, the node it left, and the
+/// nodes it reached, or that no link carries it, so a node that was never
+/// reached is told apart from one that ran quietly.
+/// `fallback` is an event no link carries, which the router hands to the Project Lead.
+fn delivery_message(event: &str, from: Option<&str>, reached: &[&str], fallback: bool) -> String {
+    let from = from.map(|title| format!(" from {title}")).unwrap_or_default();
+    if reached.is_empty() {
+        return format!("Workflow: {event}{from} reached no node; no link carries it");
+    }
+    if fallback {
+        return format!("Workflow: {event}{from} went to the Project Lead, {}; no link carries it", listed(reached));
+    }
+    format!("Workflow: {event}{from} reached {}", listed(reached))
+}
+
+/// The `workflow.delivered` payload for `event` and where it was routed.
+fn delivery_record(workflow: &ProjectWorkflow, event: &WorkflowEvent, routed: &[WorkflowDelivery<'_>]) -> Value {
+    let from = routed
+        .iter()
+        .find_map(|delivery| delivery.from)
+        .or_else(|| event.source_node_id.as_deref().and_then(|id| workflow.nodes.iter().find(|node| node.id == id)));
+    let reached: Vec<&WorkflowDelivery<'_>> = routed.iter().collect();
+    let titles: Vec<&str> = reached.iter().map(|delivery| delivery.to.title.as_str()).collect();
+    // Every delivery of a linked event leaves the link's other end; the Project Lead's fallback leaves none.
+    let fallback = !routed.is_empty() && routed.iter().all(|delivery| delivery.from.is_none());
+    let message = delivery_message(&event.kind, from.map(|node| node.title.as_str()), &titles, fallback);
+    let mut record = json!({
+        "event": event.kind,
+        "reached": reached.iter().map(|delivery| node_ref(delivery.to, delivery.capability.as_deref())).collect::<Vec<_>>(),
+        "message": message,
+    });
+    if let Some(from) = from {
+        record["from"] = node_ref(from, None);
+    }
+    record
+}
+
+/// The workstream whose timeline an event belongs on: the one it names, or
+/// else a workstream of the ticket it names that the delivery itself opened
+/// (a step a node queued for it), so an earlier run's timeline never takes a
+/// later event. None when it names neither, or nothing was opened.
+async fn timeline_of(conn: &mut PgConnection, project_id: &str, payload: &Value, sent_at: chrono::DateTime<chrono::Utc>) -> sqlx::Result<Option<String>> {
+    if let Some(id) = payload_text(payload, "workstreamId") {
+        return sqlx::query_scalar("select id from workstreams where id = $1 and project_id = $2").bind(id).bind(project_id).fetch_optional(conn).await;
+    }
+    let Some(task) = payload_text(payload, "taskId").or_else(|| payload_text(payload, "projectTaskId")) else { return Ok(None) };
+    sqlx::query_scalar(
+        "select w.id from workstreams w
+          where w.project_id = $2
+            and w.created_at >= $3
+            and (w.project_task_id = $1 or exists (select 1 from node_turns n where n.step_workstream_id = w.id and n.project_task_id = $1))
+          order by w.created_at desc, w.id desc limit 1",
+    )
+    .bind(task)
+    .bind(project_id)
+    .bind(sent_at)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Put a `workflow.delivered` record on `workstream_id`'s timeline.
+pub async fn record_delivery(conn: &mut PgConnection, workstream_id: &str, record: &Value) -> Result<()> {
+    crate::domain::store::append_workstream(conn, workstream_id, &[(DELIVERED_EVENT, record.clone())], DELIVERED_ACTOR).await.map(drop)
 }
 
 const TICKET_READY: &str = "ticket.ready";
@@ -325,7 +434,49 @@ mod tests {
     use super::*;
 
     fn offered(deliveries: Value, results: Value) -> Delivered {
-        Delivered { deliveries: deliveries.as_array().cloned().unwrap(), results: results.as_array().cloned().unwrap() }
+        Delivered { deliveries: deliveries.as_array().cloned().unwrap(), results: results.as_array().cloned().unwrap(), unplaced: None }
+    }
+
+    #[test]
+    fn a_delivery_says_where_the_event_went_or_that_it_went_nowhere() {
+        assert_eq!(delivery_message("pr.opened", Some("Engineering"), &["Review"], false), "Workflow: pr.opened from Engineering reached Review");
+        assert_eq!(
+            delivery_message("pr.merged", Some("Engineering"), &["Review", "Tech debt", "Planning"], false),
+            "Workflow: pr.merged from Engineering reached Review, Tech debt and Planning"
+        );
+        assert_eq!(delivery_message("pr.opened", Some("Engineering"), &[], false), "Workflow: pr.opened from Engineering reached no node; no link carries it");
+        assert_eq!(delivery_message("pr.opened", Some("Engineering"), &["Planning"], true), "Workflow: pr.opened from Engineering went to the Project Lead, Planning; no link carries it");
+        assert_eq!(delivery_message("design.requested", None, &["Design"], false), "Workflow: design.requested reached Design");
+    }
+
+    #[test]
+    fn the_record_names_the_nodes_of_the_projects_workflow() {
+        let view = project_workflow(&Value::Null);
+        let engineering = view.workflow.nodes.iter().find(|node| node.agent.as_deref() == builtin_agent("engineering")).expect("the preset has Engineering");
+        let event = |kind: &str, source: Option<&str>| WorkflowEvent { project_id: "proj_1".into(), kind: kind.into(), source_node_id: source.map(str::to_string), payload: json!({}) };
+        // The preset's start reaches Engineering from the Project Lead.
+        let ready = event("ticket.ready", view.workflow.entry.as_deref());
+        let record = delivery_record(&view.workflow, &ready, &route_workflow_event(&view.workflow, "ticket.ready", ready.source_node_id.as_deref()));
+        assert_eq!(record["event"], "ticket.ready");
+        assert_eq!(record["reached"][0]["id"], json!(engineering.id));
+        assert_eq!(record["reached"][0]["capability"], "engineering");
+        assert!(record["from"]["title"].is_string());
+        assert!(record["message"].as_str().unwrap().ends_with(&format!("reached {}", engineering.title)), "{record}");
+        // A pull request with no Review link on the preset falls back to the Project Lead.
+        let opened = event("pr.opened", Some(&engineering.id));
+        let record = delivery_record(&view.workflow, &opened, &route_workflow_event(&view.workflow, "pr.opened", Some(&engineering.id)));
+        assert_eq!(record["reached"][0]["capability"], "planning");
+        assert_eq!(record["from"]["id"], json!(engineering.id));
+        assert!(record["message"].as_str().unwrap().contains("went to the Project Lead"), "{record}");
+        // Without a Project Lead to fall back to, it reaches nobody, and says so.
+        let mut leaderless = view.workflow.clone();
+        leaderless.entry = None;
+        leaderless.nodes.iter_mut().for_each(|node| node.lead = false);
+        let record = delivery_record(&leaderless, &opened, &route_workflow_event(&leaderless, "pr.opened", Some(&engineering.id)));
+        assert_eq!(record["reached"], json!([]));
+        assert_eq!(record["from"]["id"], json!(engineering.id));
+        assert_eq!(record["message"], json!(format!("Workflow: pr.opened from {} reached no node; no link carries it", engineering.title)));
+        autopilot_contracts::events::parse_event(DELIVERED_EVENT, Some(&record)).expect("a valid workflow.delivered payload");
     }
 
     #[test]

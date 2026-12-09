@@ -972,6 +972,25 @@
           "type": "change.opened"
         },
         {
+          "actor_id": "workflow",
+          "payload": {
+            "event": "pr.opened",
+            "from": {
+              "id": "engineering",
+              "title": "Engineering"
+            },
+            "message": "Workflow: pr.opened from Engineering went to the Project Lead, Planning; no link carries it",
+            "reached": [
+              {
+                "capability": "planning",
+                "id": "planning",
+                "title": "Planning"
+              }
+            ]
+          },
+          "type": "workflow.delivered"
+        },
+        {
           "actor_id": "user",
           "payload": {
             "attachments": [],
@@ -2409,6 +2428,25 @@
             "url": "https://gitlab.example.test/acme/app/-/merge_requests/12"
           },
           "type": "change.opened"
+        },
+        {
+          "actor_id": "workflow",
+          "payload": {
+            "event": "pr.opened",
+            "from": {
+              "id": "engineering",
+              "title": "Engineering"
+            },
+            "message": "Workflow: pr.opened from Engineering went to the Project Lead, Planning; no link carries it",
+            "reached": [
+              {
+                "capability": "planning",
+                "id": "planning",
+                "title": "Planning"
+              }
+            ]
+          },
+          "type": "workflow.delivered"
         },
         {
           "actor_id": "user",

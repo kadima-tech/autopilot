@@ -30,6 +30,17 @@
   "AEAD_NONCE_BYTES": 24,
   "AGENT_REPLY_EVENT": "agent.reply",
   "AGENT_THREAD_EVENT": "agent.thread",
+  "AGENT_TURN_TYPES": [
+    "run.progress",
+    "agent.thinking",
+    "tool.call",
+    "file.changed",
+    "git.commit",
+    "test.result",
+    "agent.message",
+    "agent.image",
+    "agent.image.missing"
+  ],
   "APPLICATIONS_MAX": 20,
   "APPLICATION_NAME_MAX": 60,
   "APPROVED_PERMISSIONS": [
@@ -1236,6 +1247,9 @@
     },
     "step.status": {
       "message": 16000
+    },
+    "workflow.delivered": {
+      "message": 4000
     },
     "workstream.created": {
       "goal": 1000000
@@ -3353,6 +3367,9 @@
     "pg_ls_dir",
     "pg_sleep"
   ],
+  "STEP_NEVER_RAN": "This step never ran: no agent started on it.",
+  "STEP_RAN_QUIETLY": "The agent ran but reported no turns.",
+  "STEP_TURNS_NOT_RECORDED": "No agent turns were recorded: this step ran before node runs kept them.",
   "STREAM_API_NOTIFY_CHANNEL": "autopilot_stream_api",
   "STREAM_HINT_KINDS": [
     "planning",

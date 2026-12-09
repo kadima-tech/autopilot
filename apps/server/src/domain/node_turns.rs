@@ -11,11 +11,13 @@ use std::sync::OnceLock;
 
 use autopilot_contracts::js;
 use regex::Regex;
-use serde_json::{json, Value};
+use autopilot_contracts::chat::{ChatSurface, AGENT_TURN_TYPES};
+use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::Fence;
+use crate::domain::store::append_chat;
 use crate::plugin_host::PluginHost;
 
 fn text(input: &Value, name: &str) -> String {
@@ -164,6 +166,8 @@ pub struct NodeTurn {
     pub agent: String,
     pub workstream_id: Option<String>,
     pub runtime_id: Option<String>,
+    /// The step workstream it is listed in (`workstream_steps`), which keeps its agent events.
+    pub step_workstream_id: Option<String>,
 }
 
 fn node_turn(row: &sqlx::postgres::PgRow) -> sqlx::Result<NodeTurn> {
@@ -173,10 +177,11 @@ fn node_turn(row: &sqlx::postgres::PgRow) -> sqlx::Result<NodeTurn> {
         agent: row.try_get("agent")?,
         workstream_id: row.try_get("workstream_id")?,
         runtime_id: row.try_get("runtime_id")?,
+        step_workstream_id: row.try_get("step_workstream_id")?,
     })
 }
 
-const TURN_COLUMNS: &str = "id, project_id, agent, workstream_id, runtime_id";
+const TURN_COLUMNS: &str = "id, project_id, agent, workstream_id, runtime_id, step_workstream_id";
 
 /// The turn a lease message names, when this runtime holds it at that epoch; none means stale.
 pub async fn fence(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<NodeTurn>> {
@@ -200,11 +205,20 @@ pub async fn heartbeat(db: &PgPool, turn: &NodeTurn) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// A turn's event: only the harness session it started is kept, so a later turn on the workstream can resume it.
+/// A turn's event. What the agent reports (`AGENT_TURN_TYPES`) is kept on
+/// its step workstream, through the chat's one writer as an engineering run's
+/// events are, so the Engineering view shows its turns; the harness session it
+/// started is kept so a later turn on the judged workstream can resume it.
 pub async fn on_event(db: &PgPool, turn: &NodeTurn, message: &Value) -> sqlx::Result<()> {
     let event = message.get("event").unwrap_or(&Value::Null);
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+    if let Some(step) = &turn.step_workstream_id {
+        if AGENT_TURN_TYPES.contains(&kind) {
+            keep_on_step(db, turn, step, kind, event.get("payload").unwrap_or(&Value::Null)).await;
+        }
+    }
     let Some(workstream_id) = &turn.workstream_id else { return Ok(()) };
-    if event.get("type").and_then(Value::as_str) != Some("session.started") {
+    if kind != "session.started" {
         return Ok(());
     }
     let payload = event.get("payload").unwrap_or(&Value::Null);
@@ -222,6 +236,27 @@ pub async fn on_event(db: &PgPool, turn: &NodeTurn, message: &Value) -> sqlx::Re
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Append one agent event to the turn's step workstream, under the turn's id
+/// as its run. An event that does not parse, or a write that fails, is logged
+/// and dropped: the transcript never stops the turn.
+async fn keep_on_step(db: &PgPool, turn: &NodeTurn, step: &str, kind: &str, reported: &Value) {
+    let mut payload = Map::new();
+    payload.insert("runId".into(), json!(turn.id));
+    if let Value::Object(fields) = reported {
+        payload.extend(fields.clone());
+    }
+    let kept = async {
+        autopilot_contracts::events::parse_event(kind, Some(&Value::Object(payload.clone()))).map_err(|err| anyhow::anyhow!("{err}"))?;
+        let mut tx = db.begin().await?;
+        append_chat(&mut tx, ChatSurface::Workstream, step, Some(&turn.id), kind, &payload, "worker").await?;
+        tx.commit().await?;
+        anyhow::Ok(())
+    };
+    if let Err(err) = kept.await {
+        eprintln!("[server] could not keep node turn {}'s {kind} on its workstream: {err:#}", turn.id);
+    }
 }
 
 /// How a `complete` message ends the turn: its status, error, summary and output.
@@ -336,6 +371,7 @@ async fn fail_claim(db: &PgPool, host: &PluginHost, turn: &serde_json::Map<Strin
         agent: turn.get("agent").and_then(Value::as_str).unwrap_or_default().to_string(),
         workstream_id: turn.get("workstream_id").and_then(Value::as_str).map(str::to_string),
         runtime_id: turn.get("runtime_id").and_then(Value::as_str).map(str::to_string),
+        step_workstream_id: turn.get("step_workstream_id").and_then(Value::as_str).map(str::to_string),
     };
     finish(db, host, &turn, "failed", Some(error), None, &Value::Null).await.map(drop)
 }

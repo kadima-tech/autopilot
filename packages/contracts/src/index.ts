@@ -572,6 +572,9 @@ const lineRange = z.object({ start: z.number(), end: z.number() });
 /** 1-based, inclusive line numbers. */
 export type LineRange = z.infer<typeof lineRange>;
 
+/** A workflow node an event left or reached, as the project's workflow named it then. */
+const WorkflowNodeRef = z.object({ id: z.string(), title: z.string(), capability: z.string().optional() });
+
 export const EventPayloads = {
   "workstream.created": z.object({
     projectId: Id,
@@ -670,6 +673,22 @@ export const EventPayloads = {
   "step.status": z.object({
     turnId: Id,
     status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    message: z.string().default(""),
+    /**
+     * The turn's agent events are kept on this workstream. Absent on a step
+     * recorded before they were, so its empty activity is told apart.
+     */
+    recordsTurns: z.boolean().optional(),
+  }),
+  /**
+   * A workflow event was sent along the project's links: from which node and
+   * which nodes it reached (none when no link carries it); the message says
+   * so in words.
+   */
+  "workflow.delivered": z.object({
+    event: z.string(),
+    from: WorkflowNodeRef.optional(),
+    reached: z.array(WorkflowNodeRef).default([]),
     message: z.string().default(""),
   }),
   "routing.decided": z.object({
@@ -1078,6 +1097,7 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "discovery.decided": { message: 8_000 },
   "review.automated": { message: 8_000 },
   "step.status": { message: 16_000 },
+  "workflow.delivered": { message: 4_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },

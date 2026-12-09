@@ -9,6 +9,9 @@ import {
   chatEntriesFromWorkstreamEvents,
   continuesStreamedMessage,
   formatElapsed,
+  STEP_NEVER_RAN,
+  STEP_RAN_QUIETLY,
+  STEP_TURNS_NOT_RECORDED,
   toolCallView,
   workstreamProjection,
   type ChatEntry,
@@ -144,6 +147,36 @@ test("discovery's own account reaches the run conversation as one system text", 
     ["system", "text", message],
     ["system", "text", "Risk accepted by Ada."],
   ]);
+});
+
+test("a workflow step shows its turns, or says why it has none", () => {
+  const row = (seq: number, type: string, payload: Record<string, unknown>, runId: string | null = null) =>
+    ({ seq, workstreamId: "ws_review", runId, type, payload, actorId: "workflow", createdAt: "2026-12-09T10:00:00.000Z" }) as StoredEvent;
+  const status = (seq: number, state: string, recordsTurns = false) =>
+    row(seq, "step.status", { turnId: "nturn_1", status: state, message: `Review ${state}`, ...(recordsTurns ? { recordsTurns } : {}) });
+  const texts = (rows: StoredEvent[]) => chatEntriesFromWorkstreamEvents(rows).flatMap((entry) => (entry.text === undefined ? [] : [entry.text]));
+  const ran = [
+    status(1, "queued", true),
+    status(2, "running"),
+    row(3, "tool.call", { name: "Read", output: "a" }, "nturn_1"),
+    row(4, "agent.message", { text: "Approved." }, "nturn_1"),
+    status(5, "completed"),
+  ];
+  assert.ok(chatEntriesFromWorkstreamEvents(ran).some((entry) => entry.activity));
+  assert.deepEqual(texts(ran), ["Review queued", "Review running", "Approved.", "Review completed"]);
+  assert.deepEqual(texts([status(1, "queued", true), status(2, "running")]), ["Review queued", "Review running"]);
+  assert.equal(texts([status(1, "queued", true), status(2, "cancelled")]).at(-1), STEP_NEVER_RAN);
+  assert.equal(texts([status(1, "queued", true), status(2, "running"), status(3, "completed")]).at(-1), STEP_RAN_QUIETLY);
+  assert.equal(texts([status(1, "queued"), status(2, "running"), status(3, "completed")]).at(-1), STEP_TURNS_NOT_RECORDED);
+  assert.deepEqual(texts([row(1, "git.pushed", { sha: "0123456789" })]), ["Pushed 0123456 to the forge"]);
+});
+
+test("a workflow delivery reads as its message", () => {
+  const message = "pr.opened from Engineering reached no node";
+  const entries = chatEntriesFromWorkstreamEvents([
+    { seq: 1, workstreamId: "ws_1", runId: null, type: "workflow.delivered", payload: { event: "pr.opened", from: { id: "engineering", title: "Engineering" }, reached: [], message }, actorId: "workflow", createdAt: "2026-12-09T10:00:00.000Z" },
+  ] as StoredEvent[]);
+  assert.deepEqual(entries.map((entry) => [entry.role, entry.text]), [["system", message]]);
 });
 
 test("a push shows in the conversation; state the header shows does not", () => {
