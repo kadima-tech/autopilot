@@ -38,18 +38,18 @@ The traces from the pilot run are in [`traces/`](traces).
 
 ## The checks
 
-The model has two switches for the proposed fixes of the findings
-(`FixKeyByLease`, `FixRecoverFinished`) and one for a past bug put back
+The model has two switches for the fixes of the findings
+(`FixKeyByLease`, made in #931 and so on in today's code; `FixRecoverFinished`, proposed) and one for a past bug put back
 (`Mutation`). The past bugs run on the *fixed* model, so the rule a mutation
 breaks is broken by that mutation alone.
 
 | Check | What it is | Pilot result |
 |---|---|---|
-| `fixed` | Today's code with both proposed fixes | pass: 25,036,528 states, 47 steps deep, 65 s |
-| `as-is` | Today's code | breaks `CompletedRunNotRerun` in 6 steps |
-| `finding-rerun-after-restart` | Today's `recover`, fixed worker | breaks `CompletedRunNotRerun` in 6 steps |
-| `finding-stale-cancels-new-turn` | Today's worker, fixed `recover` | breaks `PlatformNeverEndsARun` in 14 steps |
-| `finding-adopt-by-run-id` | Today's worker, fixed `recover` | breaks `HeldLeaseIsRunning` in 9 steps |
+| `fixed` | Today's code (both fixes made) | pass: 25,036,528 states, 47 steps deep, 65 s |
+| `as-is` | The code before #931 and #930 | breaks `CompletedRunNotRerun` in 6 steps |
+| `finding-rerun-after-restart` | `recover` before #930, fixed worker | breaks `CompletedRunNotRerun` in 6 steps |
+| `finding-stale-cancels-new-turn` | The worker before #931 (turns keyed by run), fixed `recover` | breaks `PlatformNeverEndsARun` in 14 steps |
+| `finding-adopt-by-run-id` | The worker before #931 (hello lists run ids), fixed `recover` | breaks `HeldLeaseIsRunning` in 9 steps |
 | `M1_disconnect_expires` | 64c55b9f put back | breaks `PlatformNeverEndsARun` in 3 steps |
 | `M2_adopt_any` | 6d7de538 put back | breaks `HeldLeaseIsRunning` in 4 steps |
 | `M3_complete_two_steps` | b1e15ea2 (completion) put back | breaks `HeldLeaseIsRunning` in 5 steps |
@@ -72,7 +72,8 @@ breaks is broken by that mutation alone.
 ## What it covers
 
 Coverage, last confirmed against the code at commit
-**`573587e71722006fcd69fe0352d93002f9c73943`** (the sync commit):
+**`e5388891d1062555a1aaf4a6aeb6c5aa07d517c2`** (#931, the worker keys its
+turns by lease, merged with main):
 
 | Model action | Code |
 |---|---|
@@ -80,13 +81,13 @@ Coverage, last confirmed against the code at commit
 | `ServerTakesMessage` | `apps/server/src/domain/worker_hub.rs` (`fenced`, `run_message`), `lease_fence.rs` (`fence_lease`, `fence_lease_ending`) |
 | `FinishRun` | `worker_hub.rs` `complete_run` → `run_completion.rs` `complete_run` (its run row and end event, after the capture step) |
 | `Lapse`, `Expire` | `lease_fence.rs` `expire` (with the `held` guard), `interrupt_lease` |
-| `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover` |
-| `Connect` | `lease_fence.rs` `adopt` (incarnation, `activeRuns`, lapsed) |
+| `ServerRestart` | `worker_hub.rs` `recover_leases` → `lease_fence.rs` `recover`; a taken completion (stored on its lease by `fence_lease_ending`) is finished again, not requeued (`FixRecoverFinished`, #930) |
+| `Connect` | `lease_fence.rs` `adopt` (incarnation, `activeLeases`, lapsed) |
 | `Disconnect` | `worker_hub.rs` socket close (workstream leases left to the TTL); `lease.rs` `LeaseSink::send` dropping messages |
-| `WorkerTakesLease` | `apps/worker/src/control.rs` `"lease"` → `handle_lease` (`shared.active.insert(run_id, …)`) |
-| `WorkerHearsStale` | `control.rs` `"error"` (`stale lease epoch for run R` cancels `shared.active[R]`) |
+| `WorkerTakesLease` | `apps/worker/src/control.rs` `"lease"` → `handle_lease` (`shared.active.insert(lease_id, …)`) |
+| `WorkerHearsStale` | `control.rs` `"error"` (the error carries the refused `leaseId`; only that lease's turn is cancelled) |
 | `Heartbeat` | `apps/worker/src/lease.rs` heartbeat ticker in `run_lease_with` |
-| `TurnEnds` | `lease.rs` `run_lease_with` (push, then `complete`), `control.rs` `handle_lease` (`active.remove(run_id)`) |
+| `TurnEnds` | `lease.rs` `run_lease_with` (push, then `complete`), `control.rs` `handle_lease` (`active.remove(lease_id)`) |
 | `Shutdown`, `Restart` | `lease.rs` (`shared.stopping`: push, no `complete`), `apps/worker/src/main.rs` shutdown, `state.rs` `incarnation` |
 
 Bounds: 1 run, 2 workers, `MaxRecoveries = 2` (the code has 3), one restart
@@ -125,3 +126,5 @@ against the real code, one step per action, before believing either way:
 if a step cannot happen in the code, the model is wrong. The pilot's two
 replays are in `traces/replay-*.txt`; they were scratch tests that were not
 committed.
+
+#930: `recover` now finishes a run whose completion was taken (the `complete` message is stored on the ended lease), so `FixRecoverFinished` describes the code. `fixed` was rechecked after that change (25,036,528 states, pass) and `finding-rerun-after-restart` still breaks `CompletedRunNotRerun` in 6 steps. The regression test is `apps/server/tests/lease_recovery.rs`. The coverage commit above was not moved.

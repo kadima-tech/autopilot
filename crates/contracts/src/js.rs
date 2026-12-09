@@ -1,6 +1,6 @@
 //! JavaScript semantics the contracts rely on.
 //!
-//! The TypeScript rules measure strings in UTF-16 code units, trim ECMAScript
+//! The wire rules were first written in TypeScript and measure strings in UTF-16 code units, trim ECMAScript
 //! whitespace and parse integers with `parseInt`. Ports call these instead of
 //! Rust's own (different) definitions, so a limit or a cut lands in the same place.
 

@@ -1,5 +1,5 @@
-import type { HarnessModelCatalog } from "./index";
 import { z } from "zod";
+import type { HarnessModelCatalog } from "./index";
 
 /**
  * Design review flow v1.
@@ -12,16 +12,6 @@ import { z } from "zod";
 export const DesignStage = z.enum(["brief", "critique", "directions", "spec", "handoff"]);
 export type DesignStage = z.infer<typeof DesignStage>;
 
-export const DESIGN_STAGES: DesignStage[] = ["brief", "critique", "directions", "spec", "handoff"];
-
-export const DESIGN_STAGE_LABELS: Record<DesignStage, string> = {
-  brief: "Brief",
-  critique: "Critique",
-  directions: "Directions",
-  spec: "Spec",
-  handoff: "Handoff",
-};
-
 /**
  * The three things a reviewer actually thinks about.
  *
@@ -31,20 +21,6 @@ export const DESIGN_STAGE_LABELS: Record<DesignStage, string> = {
  * without inventing a second source of truth.
  */
 export type DesignPhase = "discovery" | "designs" | "handoff";
-
-export const DESIGN_PHASES: DesignPhase[] = ["discovery", "designs", "handoff"];
-
-export const DESIGN_PHASE_LABELS: Record<DesignPhase, string> = {
-  discovery: "Discovery",
-  designs: "Designs",
-  handoff: "Handoff",
-};
-
-export function designPhaseForStage(stage: DesignStage): DesignPhase {
-  if (stage === "handoff") return "handoff";
-  if (stage === "directions" || stage === "spec") return "designs";
-  return "discovery";
-}
 
 export const DesignOutputMode = z.enum(["annotated-spec", "html-prototype", "generated-image"]);
 export type DesignOutputMode = z.infer<typeof DesignOutputMode>;
@@ -60,36 +36,6 @@ export type DesignOutputMode = z.infer<typeof DesignOutputMode>;
 export const DesignIntent = z.enum(["new_feature", "iteration"]);
 export type DesignIntent = z.infer<typeof DesignIntent>;
 
-export const DESIGN_INTENTS: DesignIntent[] = ["new_feature", "iteration"];
-
-export const DESIGN_INTENT_LABELS: Record<DesignIntent, string> = {
-  new_feature: "New feature",
-  iteration: "Iteration",
-};
-
-/**
- * How many directions one iteration asks for.
- *
- * Four is the default, not a rule. The count is chosen per iteration and can
- * change between iterations without starting a new review. The upper bound is
- * deliberately small: this is a comparison set for a human decision, not a
- * generation farm, and the artifact schema caps options at twelve.
- */
-export const DESIGN_DEFAULT_COUNT = 4;
-export const DESIGN_MIN_COUNT = 1;
-export const DESIGN_MAX_COUNT = 8;
-
-export function normalizeDesignCount(value: unknown, fallback = DESIGN_DEFAULT_COUNT): number {
-  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(DESIGN_MAX_COUNT, Math.max(DESIGN_MIN_COUNT, Math.trunc(parsed)));
-}
-
-export function isValidDesignCount(value: unknown): boolean {
-  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
-  return Number.isInteger(parsed) && parsed >= DESIGN_MIN_COUNT && parsed <= DESIGN_MAX_COUNT;
-}
-
 /**
  * The three-stage funnel a design session moves through.
  *
@@ -101,14 +47,6 @@ export function isValidDesignCount(value: unknown): boolean {
  */
 export const DesignSessionStage = z.enum(["explore", "select", "prototype"]);
 export type DesignSessionStage = z.infer<typeof DesignSessionStage>;
-
-export const DESIGN_SESSION_STAGES: DesignSessionStage[] = ["explore", "select", "prototype"];
-
-export const DESIGN_SESSION_STAGE_LABELS: Record<DesignSessionStage, string> = {
-  explore: "Explore",
-  select: "Select",
-  prototype: "Prototype",
-};
 
 /** An explicit carry-forward decision. It is not a gate approval. */
 export const DesignDirectionDecision = z.enum(["keep", "discard"]);
@@ -348,55 +286,11 @@ export interface DesignGateDefinition {
   decision: string;
 }
 
-/**
- * Exactly three human gates. Nothing after a gate is produced until the gate
- * is approved, and handoff has no additional gate.
- */
-export const DESIGN_GATES: DesignGateDefinition[] = [
-  { id: "g1", stage: "brief", label: "G1 · Brief approved", decision: "Approve the brief" },
-  {
-    id: "g2",
-    stage: "directions",
-    label: "G2 · Direction chosen",
-    decision: "Choose one direction",
-  },
-  {
-    id: "g3",
-    stage: "spec",
-    label: "G3 · Spec approved",
-    decision: "Approve and pin the spec",
-  },
-];
-
 export const DesignReviewStatus = z.enum(["in_progress", "approved", "handed_off", "blocked"]);
 export type DesignReviewStatus = z.infer<typeof DesignReviewStatus>;
 
 export type DesignArtifactFormat = "markdown" | "html" | "image";
 export type DesignHarnessNeed = "text" | "files" | "html" | "image";
-
-export const DESIGN_MODE_DEFINITIONS: DesignModeDefinition[] = [
-  {
-    id: "annotated-spec",
-    label: "Annotated low-fi spec",
-    description:
-      "A Markdown specification with wireframe sections, numbered annotations and acceptance criteria. Opens in the review surface and is easy to pin.",
-    needs: ["text"],
-  },
-  {
-    id: "html-prototype",
-    label: "Interactive HTML prototype",
-    description:
-      "A self-contained HTML prototype previewed in a sandboxed frame. Useful for validating the flow and states before implementation.",
-    needs: ["text", "files", "html"],
-  },
-  {
-    id: "generated-image",
-    label: "Generated image",
-    description:
-      "A rendered visual direction. Only offered when a configured harness can actually generate images; otherwise it stays visibly unavailable.",
-    needs: ["image"],
-  },
-];
 
 export interface DesignDirectionVariant {
   id: string;
@@ -606,18 +500,6 @@ export const DesignQuestionsOutputSchema = z.object({
   questions: z.array(DesignQuestionSchema).min(1).max(DESIGN_MAX_QUESTIONS),
 });
 
-/** The questions as readable Markdown, for the transcript and older clients. */
-export function designQuestionsText(questions: readonly DesignQuestion[]): string {
-  return questions
-    .map((question, ix) => {
-      const lines = [`${ix + 1}. ${question.prompt}`];
-      if (question.options?.length) lines.push(`   Options: ${question.options.join(" · ")}`);
-      if (question.assumption?.trim()) lines.push(`   If unanswered: ${question.assumption.trim()}`);
-      return lines.join("\n");
-    })
-    .join("\n");
-}
-
 export type DesignConversationRole = "user" | "agent" | "system";
 export type DesignConversationKind =
   | "brief"
@@ -676,117 +558,6 @@ export interface DesignSkillPack {
   defaultDirections?: number;
   reference: string | null;
 }
-
-const REFERENCE_DESIGN_SKILL_PACKS: DesignSkillPack[] = [
-  {
-    id: "elephant-goldfish",
-    name: "Google Elephant-Goldfish Model",
-    summary:
-      "Frame the whole problem like an elephant, then critique it from a deliberately forgetful, adversarial point of view that cannot coast on the author's assumptions. Covers Brief and Critique; the remaining stages use the built-in prompts.",
-    source: "reference",
-    stages: ["brief", "critique"],
-    modes: ["annotated-spec", "html-prototype"],
-    needs: ["text", "files"],
-    prompts: {
-      brief: `You are running the Brief stage with the Elephant-Goldfish reference pack.
-
-1. Describe the whole problem space (the elephant): users, current behaviour, constraints, and what happens if nothing changes.
-2. State the decision this design must make. Do not jump to a solution.
-3. List explicit non-goals for v1.
-4. Name the risks that a person outside the project would challenge first.
-5. End with the evidence a reviewer should be able to check at G1.
-
-Keep the artifact concrete. Prefer named surfaces, states and constraints over adjectives.`,
-      critique: `You are running the Critique stage with the Elephant-Goldfish reference pack.
-
-Forget the author's framing. Assume the brief is incomplete and that the design can fail in ordinary use.
-
-1. Attack the brief from the user's side: zero state, empty state, error state, long content, slow path, keyboard-only use.
-2. Point out assumptions that are not evidenced.
-3. Name what the brief hides or defers that a reviewer must decide now.
-4. State which direction the evidence actually supports, if any.
-5. Mark findings as blocker / follow-up / answered-by-brief.
-
-Be adversarial about the idea, never about the person. Do not invent requirements that the brief already answers.`,
-    },
-    reference: null,
-  },
-  {
-    id: "design-shotgun",
-    defaultDirections: 4,
-    name: "Design Shotgun",
-    summary:
-      "Generate the requested number of materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts.",
-    source: "reference",
-    stages: ["directions", "critique"],
-    modes: ["annotated-spec", "html-prototype"],
-    needs: ["text", "files"],
-    prompts: {
-      directions: `You are running the Directions stage with the Design Shotgun reference pack.
-
-Produce the number of directions the request asks for (four unless the request says otherwise) that differ in structure, not cosmetics. If the request asks for fewer than four, keep the structural contrast between the ones you keep:
-- one that fits the existing surface with the fewest new concepts;
-- one that changes the interaction model;
-- one that changes who does the work or when the decision is made.
-
-For each direction record: name, one-sentence premise, tradeoffs, best-fit user/situation, and the cheapest test that would falsify it.
-
-Finish with a comparison table and a recommendation. The combination is not three skins of one idea.`,
-      critique: `You are running the Critique stage with the Design Shotgun reference pack.
-
-Compare the proposed directions against the brief instead of reviewing each in isolation.
-
-1. Which direction survives the constraints, and which constraints are actually load-bearing?
-2. Where do the directions accidentally share the same failure?
-3. What feedback would change the recommendation?
-4. Which direction is cheapest to prototype, and which is cheapest to maintain?
-5. Name one thing to remove from the recommended direction before Spec.
-
-Mark each finding blocker / follow-up / answered-by-brief.`,
-    },
-    reference: null,
-  },
-  {
-    id: "image-explorations",
-    name: "Image explorations (reference)",
-    summary:
-      "A reference pack that intentionally requires generated-image output. It is listed in the pack picker so an unrunnable pack is visible as unavailable instead of being hidden or faked.",
-    source: "reference",
-    stages: ["directions", "spec"],
-    modes: ["generated-image"],
-    needs: ["image"],
-    prompts: {
-      directions: "Render three visual directions as images and compare their composition.",
-      spec: "Render the chosen direction as a high-fidelity image with annotations.",
-    },
-    reference: null,
-  },
-];
-
-/** The default composes framing and exploration; another registered pack can replace it. */
-export const DEFAULT_DESIGN_PACK_ID = "discovery-shotgun";
-export const DESIGN_SKILL_PACKS: DesignSkillPack[] = [
-  {
-    id: DEFAULT_DESIGN_PACK_ID,
-    defaultDirections: DESIGN_DEFAULT_COUNT,
-    name: "Elephant–Goldfish + Design Shotgun",
-    summary: "Frame the whole problem, challenge assumptions with fresh eyes, then produce the requested number of materially different visual designs and hand the chosen one to engineering.",
-    source: "reference",
-    stages: ["brief", "critique", "directions", "spec"],
-    modes: ["annotated-spec", "html-prototype"],
-    needs: ["text", "files"],
-    prompts: {
-      brief: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.brief!,
-      critique: REFERENCE_DESIGN_SKILL_PACKS[0]!.prompts.critique!,
-      directions: `${REFERENCE_DESIGN_SKILL_PACKS[1]!.prompts.directions!}
-
-Return the requested number of materially different design options, not that many textual sketches. Each direction must also include an options entry with the same id, a name, a one-sentence summary and a self-contained HTML preview in the html field. The previews must differ in layout and interaction model, not just colour. State the user question each option answers and any open question you could not settle yourself.`,
-      spec: "Formalize the G2-selected design option as the implementation spec. Carry forward the Elephant–Goldfish constraints and critique, the Design Shotgun comparison, and the user's feedback. Include layout, interaction, all states, accessibility, acceptance criteria and explicit changes vs stays for iterations. Produce a self-contained prototype when the output mode is html-prototype.",
-    },
-    reference: null,
-  },
-  ...REFERENCE_DESIGN_SKILL_PACKS,
-];
 
 export interface DesignExecutionView {
   id: string;
@@ -920,44 +691,6 @@ export const DesignArtifactSchema = z.object({
   meta: z.record(z.string(), z.unknown()).optional(),
 });
 
-/**
- * Built-in prompts are the fallback for the whole flow and for any stage a
- * selected pack does not declare. The fixed artifact type is the contract;
- * these prompts describe the thinking that must happen inside it.
- */
-const DESIGN_GROUNDING_PROMPT = `
-
-Current-product grounding is attached to this pass as a grounding pack: a named merged commit, screenshots of the screens in scope, and the components, tokens and conventions those screens use. Read it before proposing anything.
-- Start from the current state. Reuse the named components, tokens and conventions; do not redesign them or invent a parallel system.
-- For every direction or option set impact.reuse, impact.change and impact.add. Every reuse name must appear in the grounding inventory. If impact.add is non-empty, impact.newPatternJustification must explain why the existing patterns are insufficient.
-- Never claim a screenshot, component or token that is not in the grounding pack. If grounding.status is partial or unavailable, say exactly what is missing in the artifact and keep it provisional; do not present invented UI as grounded.`;
-
-export const DESIGN_STAGE_PROMPTS: Record<DesignStage, string> = {
-  brief: `Run the Brief stage.
-
-Produce the fixed Brief artifact: the problem, who it is for, the current behaviour that changes, explicit non-goals for v1, success criteria a reviewer can check, constraints, and open questions.
-
-Do not propose a final direction yet. This artifact is what G1 approves; after approval it is immutable.${DESIGN_GROUNDING_PROMPT}`,
-  critique: `Run the Critique stage.
-
-Produce the fixed Critique artifact: an adversarial read of the approved brief. Cover missing requirements, failure and edge states, evidence gaps, and the questions that must be answered before directions are compared.
-
-Mark each finding blocker / follow-up / answered-by-brief.${DESIGN_GROUNDING_PROMPT}`,
-  directions: `Run the Directions stage.
-
-Produce exactly the number of design directions this request asks for (the requested count is recorded in the request; four when it does not name one). One is valid when it is the honest breadth for the decision. Each direction names its premise, tradeoffs and best-fit situation. Each option must include a self-contained HTML preview in the html field so the reviewer can see the design rather than read about it. Finish with a comparison and a recommendation. The reviewer keeps or discards directions, then picks one at G2.${DESIGN_GROUNDING_PROMPT}`,
-  spec: `Run the Spec stage.
-
-Produce the fixed Spec artifact for the design option the reviewer picked, in the review's chosen output mode. Prefer the selected option's own HTML as the spec body when the output mode is html-prototype. Include the layout/flow, states (empty, loading, error, long content), accessibility and keyboard behaviour, data/API changes, non-goals, and testable acceptance criteria.
-
-The reviewer's pick pins this exact version. Later drafts never replace the pinned version used by handoff.${DESIGN_GROUNDING_PROMPT}`,
-  handoff: `Run the Handoff stage.
-
-Produce the fixed Handoff artifact for the G3-approved pinned spec: the pinned version id, the chosen direction, the scope delivered by the implementation ticket, acceptance criteria, and explicit follow-ups that are out of scope.
-
-Create exactly one engineering planning ticket. Never start a worker or implementation from this flow.${DESIGN_GROUNDING_PROMPT}`,
-};
-
 /* ------------------------------------------------------------------ */
 /* Capability offerings                                                */
 /* ------------------------------------------------------------------ */
@@ -1020,22 +753,4 @@ export interface DesignCapabilityView {
     availableModes: DesignPackModeOffering[];
   };
   generatedAt: string;
-}
-
-/** The reference pack metadata for a registered id, or null. */
-export function designSkillPack(id: string | null | undefined): DesignSkillPack | null {
-  if (!id) return null;
-  return DESIGN_SKILL_PACKS.find((pack) => pack.id === id) ?? null;
-}
-
-export function designModeLabel(mode: DesignOutputMode): string {
-  return DESIGN_MODE_DEFINITIONS.find((entry) => entry.id === mode)?.label ?? mode;
-}
-
-export function designStageIndex(stage: DesignStage): number {
-  return DESIGN_STAGES.indexOf(stage);
-}
-
-export function designGateForStage(stage: DesignStage): DesignGate | null {
-  return DESIGN_GATES.find((gate) => gate.stage === stage)?.id ?? null;
 }

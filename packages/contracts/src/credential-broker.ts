@@ -12,24 +12,8 @@
  * call; the API owns the exchange and the worker owns the two adapters.
  */
 
-import { HARNESS_DEFINITIONS, harnessBrokerMethod, harnessShortName } from "./harnesses";
 import type { HarnessBrokerProvider } from "./harnesses/types";
-
-/** Harnesses with a broker sign-in method (a documented host-supplied-token path). */
-export function subscriptionHarnesses(): string[] {
-  return HARNESS_DEFINITIONS.filter((definition) =>
-    (definition.credentials ?? []).some((method) => method.storage === "broker"),
-  ).map((definition) => definition.id);
-}
 export type SubscriptionHarnessId = string;
-
-export function isSubscriptionHarness(value: unknown): value is SubscriptionHarnessId {
-  return typeof value === "string" && subscriptionHarnesses().includes(value);
-}
-
-export function subscriptionHarnessName(harnessId: SubscriptionHarnessId): string {
-  return harnessShortName(harnessId);
-}
 
 /* ------------------------------------------------------------------ */
 /* Billing                                                             */
@@ -45,57 +29,8 @@ export function subscriptionHarnessName(harnessId: SubscriptionHarnessId): strin
  */
 export type BillingMode = "subscription" | "credits";
 
-export const BILLING_MODES: readonly BillingMode[] = ["subscription", "credits"];
-
-export function isBillingMode(value: unknown): value is BillingMode {
-  return value === "subscription" || value === "credits";
-}
-
-/** Parse a stored setting without guessing: an unknown value is not billing. */
-export function normalizeBillingMode(value: unknown): BillingMode | null {
-  if (typeof value !== "string") return null;
-  const text = value.trim().toLowerCase();
-  return isBillingMode(text) ? text : null;
-}
-
-export function billingModeLabel(mode: BillingMode): string {
-  return mode === "subscription" ? "Subscription usage" : "API credits";
-}
-
-export function billingModeDescription(mode: BillingMode): string {
-  return mode === "subscription"
-    ? "Draws on the subscription account connected to the credential broker."
-    : "Billed per token against the profile's API key.";
-}
-
 /** Where a run's billing choice came from; the label shows this beside the mode. */
 export type BillingSource = "profile" | "project" | "default";
-
-export function billingSourceLabel(source: BillingSource): string {
-  if (source === "profile") return "profile setting";
-  if (source === "project") return "project setting";
-  return "default";
-}
-
-/**
- * Read a profile's explicit choice.
- *
- * Only the canonical key is read: this is a new setting, so there is no legacy
- * spelling to tolerate, and an unknown value must not silently become
- * subscription spend.
- */
-export function profileBillingMode(settings: unknown): BillingMode | null {
-  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return null;
-  const record = settings as Record<string, unknown>;
-  return normalizeBillingMode(record.billingMode ?? record.billing);
-}
-
-/** Read a project's explicit choice, tolerating a hand-edited legacy alias. */
-export function projectBillingMode(configuration: unknown): BillingMode | null {
-  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return null;
-  const record = configuration as Record<string, unknown>;
-  return normalizeBillingMode(record.billingMode ?? record.billing);
-}
 
 /**
  * Live evidence is a recorded test, not an assumption.
@@ -107,64 +42,11 @@ export function projectBillingMode(configuration: unknown): BillingMode | null {
  */
 export type BillingEvidence = "unverified" | "recorded";
 
-export function billingEvidenceLabel(evidence: BillingEvidence): string {
-  return evidence === "recorded"
-    ? "Live billing test recorded"
-    : "Live billing test not recorded — credit-backed until proven";
-}
-
-/** The label a run or harness row shows for a subscription account. */
-export function subscriptionBillingLabel(evidence: BillingEvidence): string {
-  return evidence === "recorded" ? "Subscription usage" : "Subscription usage (unverified)";
-}
-
 /* ------------------------------------------------------------------ */
 /* Accounts                                                            */
 /* ------------------------------------------------------------------ */
 
 export type BrokerAccountStatus = "active" | "needs_reconnect" | "revoked";
-
-export function brokerAccountStatusLabel(status: BrokerAccountStatus): string {
-  switch (status) {
-    case "active":
-      return "Connected";
-    case "needs_reconnect":
-      return "Needs reconnect";
-    case "revoked":
-      return "Revoked";
-  }
-}
-
-/**
- * The one in-app instruction after a refused or failed refresh.
- *
- * It never suggests switching to API credits: moving to credits after a
- * subscription failure is the user's explicit choice, not a fallback.
- */
-export function reconnectInstruction(harnessId: SubscriptionHarnessId): string {
-  const name = subscriptionHarnessName(harnessId);
-  return `Sign in to ${name} again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.`;
-}
-
-/** Why the account needs a reconnect, when the broker knows. Kept free of token text. */
-export function reconnectReasonLabel(code: string | null | undefined): string {
-  switch (code) {
-    case "refresh_token_reused":
-      return "The refresh token was already used (a second refresher spent it).";
-    case "refresh_token_expired":
-      return "The refresh token expired.";
-    case "refresh_token_invalidated":
-      return "The vendor revoked the refresh token.";
-    case "refresh_rejected":
-      return "The vendor refused the refresh.";
-    case "crash_during_refresh":
-      return "Autopilot stopped during a refresh, so the rotated token could not be saved.";
-    case "vault_unavailable":
-      return "The broker could not open the vault key.";
-    default:
-      return "The last refresh did not succeed.";
-  }
-}
 
 /** Metadata Settings shows. Never a refresh token, access token or ciphertext. */
 export interface BrokerAccountView {
@@ -284,51 +166,6 @@ export interface BrokerErrorBody {
   message: string;
 }
 
-/**
- * The broker is down: new runs and refreshes fail, while an in-flight run that
- * already holds a valid token finishes.
- */
-export const BROKER_UNAVAILABLE_MESSAGE =
-  "The credential broker is unavailable, so a subscription token cannot be minted. Runs that already hold a valid token continue; new runs and refreshes wait until the broker is back. Autopilot did not fall back to API credits.";
-
-export function brokerErrorMessage(code: BrokerErrorCode, detail?: string | null): string {
-  switch (code) {
-    case "broker_unavailable":
-      return BROKER_UNAVAILABLE_MESSAGE;
-    case "capability_invalid":
-      return "This run's broker capability is invalid or expired. Start a new run.";
-    case "account_missing":
-      return "No subscription account is connected to the credential broker for this harness.";
-    case "account_revoked":
-      return "The subscription account was revoked. Sign in again and reconnect it in Settings; runs on this account will not retry or switch to API credits.";
-    case "account_needs_reconnect":
-      return detail ?? "The subscription account needs a reconnect before it can mint a token.";
-    case "lease_lost":
-      return "The broker refresh lease was lost, so it stopped instead of racing another refresher.";
-    case "vault_unavailable":
-      return "The broker cannot open the credential vault key. Seal the vault key to the broker in Settings.";
-    case "refresh_failed":
-      return detail ?? "The subscription refresh failed.";
-    case "no_subscription_account":
-      return "This run is set to subscription usage, but no subscription account is connected.";
-  }
-}
-
-/**
- * How long a worker waits for the broker to mint a token unless the harness
- * asks for less. A harness waits about ten seconds for a refresh reply, so
- * the broker call is bounded below that.
- */
-export const BROKER_REFRESH_BUDGET_MS = 8_000;
-
-/** A minted access token is used for at most this long if the vendor omits `expires_in`. */
-export const DEFAULT_ACCESS_TOKEN_TTL_MS = 45 * 60_000;
-/** Refresh a little before the vendor's expiry rather than racing it. */
-export const ACCESS_TOKEN_SAFETY_MARGIN_MS = 60_000;
-
-/** The AAD used when a refresh token is encrypted under the install vault key. */
-export const BROKER_REFRESH_AAD = "autopilot.harness-credential.v1";
-
 /* ------------------------------------------------------------------ */
 /* Public vendor OAuth defaults                                        */
 /* ------------------------------------------------------------------ */
@@ -340,31 +177,3 @@ export const BROKER_REFRESH_AAD = "autopilot.harness-credential.v1";
  * secrets. An account can override them (for a proxy or a disposable test).
  */
 export type BrokerProviderDefaults = HarnessBrokerProvider;
-
-export function brokerProviderDefaults(harnessId: SubscriptionHarnessId): BrokerProviderDefaults | null {
-  return harnessBrokerMethod(harnessId)?.broker ?? null;
-}
-
-/** Vendor error codes that are terminal: the account must reconnect. */
-export const TERMINAL_REFRESH_ERROR_CODES = [
-  "refresh_token_reused",
-  "refresh_token_expired",
-  "refresh_token_invalidated",
-  "invalid_grant",
-] as const;
-
-export function isTerminalRefreshError(code: string | null | undefined): boolean {
-  return typeof code === "string" && (TERMINAL_REFRESH_ERROR_CODES as readonly string[]).includes(code);
-}
-
-/** A stable, non-secret reason code from a vendor response body. */
-export function vendorRefreshErrorCode(body: unknown): string {
-  if (body && typeof body === "object") {
-    const record = body as Record<string, unknown>;
-    const nested = record.error && typeof record.error === "object" ? (record.error as Record<string, unknown>) : null;
-    for (const value of [record.code, record.error, nested?.code, nested?.type]) {
-      if (typeof value === "string" && value.trim()) return value.trim();
-    }
-  }
-  return "refresh_rejected";
-}

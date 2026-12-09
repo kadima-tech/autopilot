@@ -117,84 +117,12 @@ export const InitiativeOperationSchema = z.discriminatedUnion("operation", [
 ]);
 export type InitiativeOperation = z.infer<typeof InitiativeOperationSchema>;
 
-/** Which phase an item belongs to: the phase cannot close while one of its items is open. */
-export function initiativeItemPhase(kind: InitiativeItemKind): InitiativePhase {
-  switch (kind) {
-    case "ticket":
-      return "implementation";
-    case "check":
-      return "verification";
-    case "watch":
-      return "observation";
-    case "flag":
-    case "follow_up":
-    case "cleanup":
-      return "cleanup";
-  }
-}
-
-export const INITIATIVE_PHASE_LABELS: Record<InitiativePhase, string> = {
-  implementation: "Implementation",
-  verification: "Verification",
-  observation: "Observation",
-  cleanup: "Cleanup",
-};
-
-export const INITIATIVE_ITEM_KIND_LABELS: Record<InitiativeItemKind, string> = {
-  ticket: "Ticket",
-  follow_up: "Follow-up",
-  check: "Check",
-  watch: "Watch",
-  flag: "Flag",
-  cleanup: "Cleanup",
-};
-
 /** The one status an initiative reads as at a glance, from its first open phase. */
 export const INITIATIVE_STATUSES = ["in_progress", "needs_check", "watching", "needs_cleanup", "ready", "signed_off"] as const;
 export type InitiativeStatus = (typeof INITIATIVE_STATUSES)[number];
 
-export const INITIATIVE_STATUS_LABELS: Record<InitiativeStatus, string> = {
-  in_progress: "In progress",
-  needs_check: "Needs a check",
-  watching: "Watching",
-  needs_cleanup: "Needs cleanup",
-  ready: "Ready for sign-off",
-  signed_off: "Signed off",
-};
-
-const PHASE_STATUS: Record<InitiativePhase, InitiativeStatus> = {
-  implementation: "in_progress",
-  verification: "needs_check",
-  observation: "watching",
-  cleanup: "needs_cleanup",
-};
-
 /** Colour family a client draws a state in: `attention` waits on someone, `good` is settled. */
 export type InitiativeTone = "info" | "attention" | "good";
-
-export const INITIATIVE_STATUS_TONES: Record<InitiativeStatus, InitiativeTone> = {
-  in_progress: "info",
-  needs_check: "attention",
-  watching: "info",
-  needs_cleanup: "attention",
-  ready: "good",
-  signed_off: "good",
-};
-
-/**
- * Whether a phase still has to be completed. Implementation always does; the
- * others only once something in them is tracked or they were completed.
- */
-export function initiativePhaseRequired(phase: InitiativePhase, itemCount: number, completed: boolean): boolean {
-  return phase === "implementation" || itemCount > 0 || completed;
-}
-
-/** The status of an initiative from its phases in order; the first open required phase decides. */
-export function initiativeStatus(phases: Array<{ phase: InitiativePhase; done: boolean; required: boolean }>, signedOff: boolean): InitiativeStatus {
-  if (signedOff) return "signed_off";
-  const open = INITIATIVE_PHASES.find((phase) => phases.some((entry) => entry.phase === phase && entry.required && !entry.done));
-  return open ? PHASE_STATUS[open] : "ready";
-}
 
 // The initiatives of `GET /api/projects/:id/planning`, as the Rust server
 // builds them (`apps/server/src/domain/initiatives.rs`).

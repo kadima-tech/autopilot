@@ -1,4 +1,4 @@
-//! The project vault (`project-vault.ts`): local configuration files a
+//! The project vault: local configuration files a
 //! checkout needs but its repository does not hold.
 //!
 //! The native app encrypts each file under the install vault key and uploads
@@ -201,9 +201,9 @@ mod tests {
     #[test]
     fn the_typescript_vector_opens_here() {
         let vector: serde_json::Value =
-            serde_json::from_str(include_str!("../../../packages/contracts/src/project-vault.vectors.json")).unwrap();
+            serde_json::from_str(include_str!("../data/project-vault.vectors.json")).unwrap();
         let credentials: serde_json::Value =
-            serde_json::from_str(include_str!("../../../packages/contracts/src/harness-credentials.vectors.json")).unwrap();
+            serde_json::from_str(include_str!("../data/harness-credentials.vectors.json")).unwrap();
         let ciphertext: CredentialCiphertext = serde_json::from_value(vector["ciphertext"].clone()).unwrap();
         let file = ProjectVaultFileRef {
             project_id: vector["file"]["projectId"].as_str().unwrap(),
@@ -219,5 +219,11 @@ mod tests {
     fn an_empty_file_is_refused() {
         let key = create_vault_key().unwrap();
         assert_eq!(encrypt_project_vault_file(&key, &[], FILE).unwrap_err(), "a vault file cannot be empty");
+    }
+
+    #[test]
+    fn a_path_that_is_too_long_or_missing_says_so() {
+        assert_eq!(project_vault_path_error(&"a".repeat(1025)), Some("That path is too long"));
+        assert_eq!(project_vault_path_error(""), Some("A vault file needs a path"));
     }
 }

@@ -1,4 +1,4 @@
-//! The narrow capability surface an external MCP client can be granted (`mcp.ts`).
+//! The narrow capability surface an external MCP client can be granted.
 
 use serde_json::{Map, Value};
 

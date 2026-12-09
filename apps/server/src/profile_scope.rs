@@ -197,7 +197,7 @@ pub async fn names_foreign(db: &PgPool, profile: &str, ids: &[String]) -> sqlx::
 
 /// The profile a client asked to act as, when it names one that may act:
 /// an active profile. `Err` for an unknown or disabled profile.
-pub async fn resolve(db: &PgPool, requested: Option<&str>) -> Result<String, Response> {
+pub async fn resolve(db: &PgPool, requested: Option<&str>) -> Result<String, Box<Response>> {
     let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(DEFAULT_PROFILE_ID.to_owned());
     };
@@ -205,10 +205,10 @@ pub async fn resolve(db: &PgPool, requested: Option<&str>) -> Result<String, Res
         .bind(requested)
         .fetch_optional(db)
         .await
-        .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()))?;
+        .map_err(|err| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string())))?;
     match status.as_deref() {
         Some("active") => Ok(requested.to_owned()),
-        _ => Err(error(StatusCode::FORBIDDEN, "This profile does not exist or is disabled.")),
+        _ => Err(Box::new(error(StatusCode::FORBIDDEN, "This profile does not exist or is disabled."))),
     }
 }
 

@@ -29,7 +29,8 @@ fn bounded_payload(kind: &str, payload: &Value) -> Result<Map<String, Value>> {
 /// Whether an event can change the projection: agent output and step-less progress cannot.
 fn affects_projection(kind: &str, payload: &Map<String, Value>) -> bool {
     match kind {
-        "agent.message" | "agent.image" | "tool.call" | "user.message" => false,
+        // A delivery record may be written inside the caller's transaction while plugin handlers write the same workstream.
+        "agent.message" | "agent.image" | "tool.call" | "user.message" | "workflow.delivered" => false,
         "run.progress" => payload.get("step").is_some_and(Value::is_number) || payload.get("total").is_some_and(Value::is_number),
         _ => true,
     }

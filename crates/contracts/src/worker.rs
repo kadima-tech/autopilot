@@ -1,5 +1,4 @@
-//! The worker wire protocol's messages (the "Worker wire protocol" section of
-//! `index.ts`): what a runtime and the control plane send each other.
+//! The worker wire protocol's messages: what a runtime and the control plane send each other.
 
 use serde_json::{Map, Value};
 
@@ -111,9 +110,15 @@ pub struct WorkerHello {
     /// mistaken for the one that still owns its runs.
     #[contract(optional)]
     pub incarnation: Option<String>,
-    /// Run ids this process is actually executing.
+    /// Run ids this process is actually executing (for a control plane
+    /// that does not read `active_leases`).
     #[contract(optional)]
     pub active_runs: Option<Vec<String>>,
+    /// Lease ids this process is actually executing. Exact where
+    /// `active_runs` is not: an old turn of a run can still be running beside
+    /// a newer lease of the same run.
+    #[contract(optional)]
+    pub active_leases: Option<Vec<String>>,
     pub capabilities: WorkerCapabilities,
 }
 

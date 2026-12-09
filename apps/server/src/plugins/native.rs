@@ -232,7 +232,7 @@ impl NativeStorage<'_> {
     }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin, &super::linear::LinearPlugin, &super::github::GitHubPlugin];
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::formal_verification::FormalVerificationPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin, &super::linear::LinearPlugin, &super::github::GitHubPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {

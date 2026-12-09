@@ -1,4 +1,4 @@
-//! Profiles: who a request acts as (`profiles.ts`).
+//! Profiles: who a request acts as.
 //!
 //! A profile has a stable id that never changes when it is renamed. Every
 //! project, ticket, note, memory, workstream, run, worktree and credential

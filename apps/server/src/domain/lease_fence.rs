@@ -78,15 +78,63 @@ pub async fn fence_lease(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sq
 }
 
 /// `fenceLease` with `end`: the same fence, also completing the lease, so its
-/// git token stops working before the pushed ref is read.
-pub async fn fence_lease_ending(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<Lease>> {
+/// git token stops working before the pushed ref is read. The `complete`
+/// message is stored with it, so a restart before the run is finished
+/// finishes it from this (`recover`) instead of running it again.
+pub async fn fence_lease_ending(db: &PgPool, runtime_id: &str, fence: &Fence<'_>, message: &Value) -> sqlx::Result<Option<Lease>> {
     let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
     let sql = format!(
-        "update leases l set expires_at = now() + interval '{LEASE_TTL}', status = 'completed'
+        "update leases l set expires_at = now() + interval '{LEASE_TTL}', status = 'completed', completion = jsonb_build_object('message', $5::jsonb)
           where l.id = $1 and l.run_id = $2 and l.epoch = $3 and l.runtime_id = $4 and l.status = 'active' and l.expires_at > now()
           returning {RETURNING}"
     );
-    sqlx::query(&sql).bind(lease_id).bind(run_id).bind(epoch).bind(runtime_id).fetch_optional(db).await?.as_ref().map(to_lease).transpose()
+    sqlx::query(&sql)
+        .bind(lease_id)
+        .bind(run_id)
+        .bind(epoch)
+        .bind(runtime_id)
+        .bind(message)
+        .fetch_optional(db)
+        .await?
+        .as_ref()
+        .map(to_lease)
+        .transpose()
+}
+
+/// A completion the control plane took and has not finished yet: the lease
+/// it ended, the worker's `complete` message and, once its pushed commit was
+/// integrated, that step's refusal (`Some(None)` when it succeeded).
+pub struct TakenCompletion {
+    pub lease: Lease,
+    pub message: Value,
+    pub integrated: Option<Option<String>>,
+}
+
+/// Record that a taken completion's pushed commit was integrated, so
+/// finishing it again after a restart does not integrate it twice.
+pub async fn note_integrated(db: &PgPool, lease_id: &str, refused: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query("update leases set completion = completion || jsonb_build_object('integrated', true, 'refused', $2::text) where id = $1 and completion is not null")
+        .bind(lease_id)
+        .bind(refused)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The run's latest lease, when it ended by taking a completion.
+async fn taken_completion(db: &PgPool, run_id: &str) -> Result<Option<TakenCompletion>> {
+    let row = sqlx::query(&format!("select {RETURNING}, l.status, l.completion from leases l where l.run_id = $1 order by l.epoch desc limit 1"))
+        .bind(run_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    if row.try_get::<String, _>("status")? != "completed" {
+        return Ok(None);
+    }
+    let Some(completion) = row.try_get::<Option<Value>, _>("completion")?.map(|value| crate::db::stored_json(&value)) else { return Ok(None) };
+    let Some(message) = completion.get("message").filter(|message| message.is_object()).cloned() else { return Ok(None) };
+    let integrated = (completion.get("integrated") == Some(&Value::Bool(true))).then(|| completion.get("refused").and_then(Value::as_str).map(str::to_string));
+    Ok(Some(TakenCompletion { lease: to_lease(&row)?, message, integrated }))
 }
 
 async fn renew_lease(conn: &mut PgConnection, lease_id: &str) -> sqlx::Result<()> {
@@ -271,8 +319,10 @@ pub async fn next_expiry(db: &PgPool) -> sqlx::Result<Option<f64>> {
 
 /// `recover`: after a platform restart, give every in-flight run's lease a
 /// fresh TTL so the same worker process can adopt it, and record the
-/// interruption; a run with no active lease is requeued (or parked) now.
-pub async fn recover(db: &PgPool, reason: &str) -> Result<usize> {
+/// interruption; a run with no active lease is requeued (or parked) now,
+/// unless its completion was taken: that run is returned to be finished
+/// from the completion, never run again.
+pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
     let rows = sqlx::query(&format!(
         "select {RUN_COLUMNS}, (select id from leases where run_id = r.id and status = 'active' order by created_at desc limit 1) as lease_id
            from runs r where r.status in ('leased','running')"
@@ -280,10 +330,15 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<usize> {
     .fetch_all(db)
     .await?;
     let mut marked = 0;
+    let mut taken = Vec::new();
     for row in &rows {
         let run = to_run(row)?;
         match row.try_get::<Option<String>, _>("lease_id")? {
             None => {
+                if let Some(completion) = taken_completion(db, &run.identity.id).await? {
+                    taken.push(completion);
+                    continue;
+                }
                 interrupt_lease(db, &run.identity, reason).await?;
             }
             Some(lease_id) => {
@@ -296,13 +351,40 @@ pub async fn recover(db: &PgPool, reason: &str) -> Result<usize> {
     if marked > 0 {
         announce_runtime(db).await?;
     }
-    Ok(marked)
+    Ok(Recovered { marked, taken })
+}
+
+/// What `recover` did: the runs it marked for recovery, and the taken
+/// completions the restart cut short, which are left to be finished.
+pub struct Recovered {
+    pub marked: usize,
+    pub taken: Vec<TakenCompletion>,
+}
+
+/// What a reconnecting worker says it is still running. `leases` (lease
+/// ids) is exact; `runs` (run ids) is all an older worker sends, and it
+/// cannot tell an old turn of a run from a newer lease of the same run.
+#[derive(Clone, Copy, Default)]
+pub struct Running<'a> {
+    pub runs: Option<&'a [String]>,
+    pub leases: Option<&'a [String]>,
+}
+
+impl Running<'_> {
+    /// Whether the worker still runs this lease; unknown counts as yes.
+    fn has(&self, lease_id: &str, run_id: &str) -> bool {
+        match (self.leases, self.runs) {
+            (Some(leases), _) => leases.iter().any(|id| id == lease_id),
+            (None, Some(runs)) => runs.iter().any(|id| id == run_id),
+            (None, None) => true,
+        }
+    }
 }
 
 /// `adopt`: take back the leases a reconnecting worker process is still
-/// running. Only its own incarnation's work, only runs it says it still has,
-/// and only leases that did not run out while it was away.
-pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, active_runs: Option<&[String]>) -> Result<usize> {
+/// running. Only its own incarnation's work, only leases it says it still
+/// runs, and only leases that did not run out while it was away.
+pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, running: Running<'_>) -> Result<usize> {
     let rows = sqlx::query(&format!(
         "select {RUN_COLUMNS}, l.id as lease_id, l.expires_at <= now() as lapsed, l.runtime_incarnation as lease_incarnation
            from leases l join runs r on r.id = l.run_id
@@ -321,7 +403,8 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, act
                 continue;
             }
         }
-        if active_runs.is_some_and(|runs| !runs.contains(&run.identity.id)) {
+        let lease_id: String = row.try_get("lease_id")?;
+        if !running.has(&lease_id, &run.identity.id) {
             interrupt_lease(db, &run.identity, "the worker no longer has this run in flight").await?;
             continue;
         }
@@ -329,7 +412,7 @@ pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, act
             interrupt_lease(db, &run.identity, "the lease expired while the worker was away").await?;
             continue;
         }
-        renew_lease(&mut *db.acquire().await?, &row.try_get::<String, _>("lease_id")?).await?;
+        renew_lease(&mut *db.acquire().await?, &lease_id).await?;
         adopted += 1;
     }
     Ok(adopted)

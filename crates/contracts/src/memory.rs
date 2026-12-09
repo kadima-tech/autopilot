@@ -1,4 +1,4 @@
-//! Durable project memory (`memory.ts`): a small set of durable claims, not a
+//! Durable project memory: a small set of durable claims, not a
 //! transcript. The citation format is shared so it cannot drift.
 
 use serde_json::{Map, Value};

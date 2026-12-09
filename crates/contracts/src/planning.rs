@@ -1,4 +1,4 @@
-//! The PM planning surface (`planning.ts`): settings, focus, proposed actions,
+//! The PM planning surface: settings, focus, proposed actions,
 //! note refinement, breakouts and the context file a PM turn reads.
 
 use std::sync::OnceLock;
@@ -109,7 +109,7 @@ pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &
 }
 
 /// A decision is only meaningful with a reason. Runs when the parsed action
-/// carries `designDecision`, as the TypeScript `superRefine` does.
+/// carries `designDecision`.
 fn validate_design_decision(value: &Value) -> Vec<Issue> {
     let Some(object) = value.as_object() else { return Vec::new() };
     if !object.contains_key("designDecision") {

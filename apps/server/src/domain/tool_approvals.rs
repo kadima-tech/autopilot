@@ -10,11 +10,16 @@
 //! is allowed, and one denied is answered again without a new card. An
 //! intercepted GitHub operation is decided first: a platform-tracked one is
 //! refused, and an approval-gated one always asks, whatever auto-approve and
-//! the rules say. Resolving one is `approval_resolution.rs`'s.
+//! the rules say. Before even that, a command that would change a GitHub
+//! repository outside the project (`github_repository_writes`) is refused: a
+//! run reads any repository its sign-in reaches but works only in the
+//! project's own. Resolving one is `approval_resolution.rs`'s.
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
-use autopilot_contracts::github_access::{github_approval_reach, github_platform_message, GithubInterceptHandling};
+use autopilot_contracts::github_access::{
+    github_approval_reach, github_platform_message, github_repository_writes, github_unlinked_repository_message, unlinked_github_repository, GithubInterceptHandling,
+};
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::tool_approval::{tool_approval_allowed, tool_approval_reach, tool_approval_subject, tool_denial_message};
@@ -141,6 +146,16 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
         _ => Map::new(),
     };
     let subject = tool_approval_subject(&tool, &tool_input);
+
+    let command = tool_input.get("command").and_then(Value::as_str).unwrap_or_default();
+    let writes = github_repository_writes(&subject.segments, command, subject.unsafe_);
+    if !writes.is_empty() {
+        let remotes: Vec<Option<String>> = sqlx::query_scalar("select remote_url from repos where project_id = $1").bind(&requester.project_id).fetch_all(db).await?;
+        let remotes: Vec<Option<&str>> = remotes.iter().map(Option::as_deref).collect();
+        if let Some(unlinked) = unlinked_github_repository(&writes, &remotes) {
+            return Ok(Ok(json!({ "decision": "deny", "message": github_unlinked_repository_message(&unlinked) })));
+        }
+    }
 
     if let Some(intercept) = &subject.intercept {
         match intercept.handling {

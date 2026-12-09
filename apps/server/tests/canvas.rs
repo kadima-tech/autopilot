@@ -165,6 +165,7 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
             "insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'Ticket detail v2', 'feature', 'backlog')",
             "insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog', 'task_f')",
             "insert into design_reviews (id, project_id, project_task_id, design_for_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', 'task_f', '{}', 'Ticket detail', 'b', 'annotated-spec')",
+            "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch, sort_order) values ('repo_p1', 'p1', 'web', '/mirrors/p1.git', 'https://github.com/acme/p1.git', 'main', 0)",
         ],
     )
     .await;
@@ -187,7 +188,8 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
         "links": [{ "from": "planning", "to": "engineering", "trigger": "ticket.ready" }, { "from": "planning", "to": "canvas", "trigger": "design.requested" }],
     });
     let configure = async |workflow: &Value| {
-        sqlx::query("update projects set configuration = $1::jsonb where id = 'p1'").bind(json!({ "workflow": workflow }).to_string()).execute(&db).await.unwrap();
+        let configuration = json!({ "workflow": workflow, "planning": { "workerAdapter": "scripted", "autonomy": "delegate" } });
+        sqlx::query("update projects set configuration = $1::jsonb where id = 'p1'").bind(configuration.to_string()).execute(&db).await.unwrap();
     };
     configure(&workflow).await;
     let (status, refused) = post("approve", json!({})).await;
@@ -210,6 +212,11 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
     let review: String = sqlx::query_scalar("select status from design_reviews where id='dr1'").fetch_one(&db).await.unwrap();
     let ticket: String = sqlx::query_scalar("select status from project_tasks where id='task_d'").fetch_one(&db).await.unwrap();
     assert_eq!((review.as_str(), ticket.as_str()), ("handed_off", "done"));
+    // The approval went along the Canvas → Engineering link as design.approved, which started the implementation ticket.
+    let (status, last): (String, Value) = sqlx::query_as("select status, sync_state->'lastStart' from project_tasks where id='task_f'").fetch_one(&db).await.unwrap();
+    assert_eq!((status.as_str(), last["trigger"].as_str(), last["state"].as_str()), ("in_progress", Some("design_approved"), Some("started")), "{last}");
+    let started: i64 = sqlx::query_scalar("select count(*) from workstreams where project_task_id='task_f'").fetch_one(&db).await.unwrap();
+    assert_eq!(started, 1);
 
     for action in ["choose", "approve", "reset"] {
         assert_eq!(post(action, json!({ "frame": "r1p1" })).await.1["error"], APPROVED_CLOSED, "{action}");

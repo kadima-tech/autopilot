@@ -24,10 +24,10 @@
  * given the plaintext to run the harness.
  */
 
-import { HARNESS_DEFINITIONS } from "./harnesses";
-import { hkdfSync } from "node:crypto";
 import sodium from "libsodium-wrappers";
+import { hkdfSync } from "node:crypto";
 import { z } from "zod";
+import { HARNESS_DEFINITIONS } from "./harnesses";
 import { normalizeRuntimePublicKey } from "./runtime-identity";
 
 /* ------------------------------------------------------------------ */
@@ -78,10 +78,6 @@ export function harnessCredentialSpecs(): HarnessCredentialSpec[] {
   });
 }
 
-export function credentialSpecForHarness(harnessId: unknown): HarnessCredentialSpec | null {
-  return harnessCredentialSpecs().find((spec) => spec.harnessId === harnessId) ?? null;
-}
-
 export function credentialSpecForKind(kind: unknown): HarnessCredentialSpec | null {
   return harnessCredentialSpecs().find((spec) => spec.kind === kind) ?? null;
 }
@@ -109,17 +105,6 @@ export const HarnessCredentialKindSchema = z
  */
 export const REFRESH_TOKEN_REFUSAL =
   "Claude keychain logins and Codex auth.json hold refresh tokens that a headless run cannot renew. Enter CLAUDE_CODE_OAUTH_TOKEN or an API key instead.";
-
-/**
- * A file that is a refresh-token login rather than headless configuration:
- * the id of the (first) harness that declares it in `configLayout.loginFiles`.
- */
-export function refreshTokenLoginFile(filePath: unknown): string | null {
-  if (typeof filePath !== "string") return null;
-  const base = filePath.trim().split(/[\\/]/).pop()?.toLowerCase() ?? "";
-  if (!base) return null;
-  return HARNESS_DEFINITIONS.find((definition) => definition.configLayout?.loginFiles?.includes(base))?.id ?? null;
-}
 
 /**
  * Whether a pasted value is a refresh-token login blob.
@@ -153,11 +138,6 @@ function isRefreshLoginObject(value: unknown): boolean {
   // Codex's auth.json also carries OPENAI_API_KEY beside the OAuth tokens. The
   // file as a whole is still a refresh-token login and must be refused.
   return "access_token" in record || "accessToken" in record;
-}
-
-/** The refusal sentence, or null when `value` is safe to treat as a token. */
-export function refreshTokenRefusal(value: unknown): string | null {
-  return looksLikeRefreshTokenLogin(value) ? REFRESH_TOKEN_REFUSAL : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -249,18 +229,6 @@ function decode(value: unknown, length: number): Uint8Array | null {
   return new Uint8Array(bytes);
 }
 
-function decodeAny(value: unknown): Uint8Array | null {
-  if (typeof value !== "string" || !value) return null;
-  const bytes = Buffer.from(value, "base64url");
-  if (bytes.length === 0) return null;
-  if (bytes.toString("base64url") !== value) return null;
-  return new Uint8Array(bytes);
-}
-
-function hasExactLength(value: unknown, length: number): boolean {
-  return decode(value, length) !== null;
-}
-
 /**
  * An explicit byte option: production passes bytes, test vectors pass the same
  * bytes as canonical base64url (which is how they are stored in JSON).
@@ -305,15 +273,6 @@ export function parseRecoveryKey(value: unknown): Uint8Array | null {
   return new Uint8Array(Buffer.from(body, "hex"));
 }
 
-export function normalizeRecoveryKey(value: unknown): string | null {
-  const raw = parseRecoveryKey(value);
-  return raw ? formatRecoveryKey(raw) : null;
-}
-
-export function isVaultKey(value: unknown): boolean {
-  return hasExactLength(value, VAULT_KEY_BYTES);
-}
-
 /* ------------------------------------------------------------------ */
 /* Sealed box: vault key to an approved runtime                        */
 /* ------------------------------------------------------------------ */
@@ -321,21 +280,6 @@ export function isVaultKey(value: unknown): boolean {
 export interface SealOptions {
   /** Deterministic test vector only; production always generates one. */
   ephemeralSecretKey?: Uint8Array | string;
-}
-
-/**
- * The canonical public key for a raw X25519 secret.
- *
- * The API's broker identity is one of these: the secret comes from outside the
- * database and the native app seals the vault key to the public half.
- */
-export async function sealedBoxPublicKey(secretKey: Uint8Array | string): Promise<string> {
-  await sodium.ready;
-  const secret = optionBytes(secretKey);
-  if (secret.length !== VAULT_KEY_BYTES) {
-    throw new Error("the sealed-box secret key must be 32 bytes");
-  }
-  return `x25519:${encode(sodium.crypto_scalarmult_base(secret))}`;
 }
 
 /**
@@ -402,49 +346,6 @@ export async function sealVaultKeyForRecipient(
   return sealBytesForRecipient(key, recipientPublicKey, options);
 }
 
-/** Open a sealed envelope to its raw bytes. */
-export async function openSealedValue(
-  envelope: SealedBoxEnvelope,
-  recipientSecretKey: Uint8Array | string,
-): Promise<Uint8Array> {
-  await sodium.ready;
-  if (!isSealedBoxEnvelope(envelope)) throw new Error("the sealed box is malformed");
-  const ephemeral = normalizeRuntimePublicKey(envelope.ephemeralPublicKey);
-  if (!ephemeral) throw new Error("the sealed box has an invalid ephemeral key");
-  const ephemeralRaw = new Uint8Array(
-    Buffer.from(ephemeral.slice("x25519:".length), "base64url"),
-  );
-  const secret = optionBytes(recipientSecretKey);
-  if (secret.length !== VAULT_KEY_BYTES) {
-    throw new Error("the recipient secret key must be 32 bytes");
-  }
-  const publicKey = sodium.crypto_scalarmult_base(secret);
-  const nonce = sodium.crypto_generichash(
-    sodium.crypto_box_NONCEBYTES,
-    concat(ephemeralRaw, publicKey),
-    null,
-  );
-  const ciphertext = decodeAny(envelope.ciphertext);
-  if (!ciphertext) throw new Error("the sealed box ciphertext is not base64url");
-  return new Uint8Array(sodium.crypto_box_open_easy(ciphertext, nonce, ephemeralRaw, secret));
-}
-
-/** Open a sealed vault-key envelope; the result is the base64url vault key. */
-export async function openSealedVaultKey(
-  envelope: SealedBoxEnvelope,
-  recipientSecretKey: Uint8Array | string,
-): Promise<string> {
-  return encode(await openSealedValue(envelope, recipientSecretKey));
-}
-
-export function isSealedBoxEnvelope(value: unknown): value is SealedBoxEnvelope {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<SealedBoxEnvelope>;
-  if (candidate.v !== 1 || candidate.alg !== SEALED_BOX_ALGORITHM) return false;
-  if (!normalizeRuntimePublicKey(candidate.ephemeralPublicKey)) return false;
-  return decodeAny(candidate.ciphertext) !== null;
-}
-
 function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
   const out = new Uint8Array(left.length + right.length);
   out.set(left, 0);
@@ -499,40 +400,6 @@ export async function encryptHarnessCredential(
     nonce: encode(nonceRaw),
     ciphertext: encode(ciphertext),
   };
-}
-
-/** Decrypt a credential envelope. #263 consumes this in the runtime. */
-export async function decryptHarnessCredential(
-  vaultKey: string,
-  envelope: CredentialCiphertext,
-  aad: string = CREDENTIAL_AAD,
-): Promise<string> {
-  await sodium.ready;
-  const key = decode(vaultKey, VAULT_KEY_BYTES);
-  if (!key) throw new Error("the vault key is not a 32-byte base64url value");
-  if (!isCredentialCiphertext(envelope)) throw new Error("the credential ciphertext is malformed");
-  const nonce = decode(envelope.nonce, AEAD_NONCE_BYTES);
-  const ciphertext = decodeAny(envelope.ciphertext);
-  if (!nonce || !ciphertext) throw new Error("the credential ciphertext is not base64url");
-  const plaintext = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
-    null,
-    ciphertext,
-    new TextEncoder().encode(aad),
-    nonce,
-    key,
-  );
-  return new TextDecoder().decode(plaintext);
-}
-
-export function isCredentialCiphertext(value: unknown): value is CredentialCiphertext {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<CredentialCiphertext>;
-  return (
-    candidate.v === 1 &&
-    candidate.alg === CREDENTIAL_AEAD_ALGORITHM &&
-    hasExactLength(candidate.nonce, AEAD_NONCE_BYTES) &&
-    decodeAny(candidate.ciphertext) !== null
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -592,45 +459,6 @@ export async function wrapVaultKeyForRecovery(
     nonce: encode(nonceRaw),
     ciphertext: encode(ciphertext),
   };
-}
-
-/** Restore the vault key from the server's recovery wrap and the user's key. */
-export async function restoreVaultKey(
-  recoveryWrap: RecoveryWrap,
-  recoveryKey: string,
-): Promise<string> {
-  await sodium.ready;
-  if (!isRecoveryWrap(recoveryWrap)) throw new Error("the recovery wrap is malformed");
-  const recovery = recoveryKeyBytes(recoveryKey);
-  const salt = decode(recoveryWrap.salt, RECOVERY_SALT_BYTES);
-  const nonce = decode(recoveryWrap.nonce, AEAD_NONCE_BYTES);
-  const ciphertext = decodeAny(recoveryWrap.ciphertext);
-  if (!salt || !nonce || !ciphertext) throw new Error("the recovery wrap is not base64url");
-  try {
-    const kek = recoveryKek(recovery, salt);
-    const opened = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
-      null,
-      ciphertext,
-      new TextEncoder().encode(RECOVERY_AAD),
-      nonce,
-      kek,
-    );
-    return encode(opened);
-  } catch {
-    throw new Error("the recovery key does not open this vault; check the key and try again");
-  }
-}
-
-export function isRecoveryWrap(value: unknown): value is RecoveryWrap {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<RecoveryWrap>;
-  return (
-    candidate.v === 1 &&
-    candidate.alg === RECOVERY_AEAD_ALGORITHM &&
-    hasExactLength(candidate.salt, RECOVERY_SALT_BYTES) &&
-    hasExactLength(candidate.nonce, AEAD_NONCE_BYTES) &&
-    decodeAny(candidate.ciphertext) !== null
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -696,16 +524,3 @@ export interface HarnessCredentialProbe extends LeaseCredential {
 
 /** Where a profile's credential stands for the app's readiness display. */
 export type HarnessCredentialStatus = "none" | "ready" | "unreadable" | "unavailable";
-
-export function harnessCredentialStatusLabel(status: HarnessCredentialStatus): string {
-  switch (status) {
-    case "none":
-      return "No credential";
-    case "ready":
-      return "Credential ready";
-    case "unreadable":
-      return "Credential cannot be decrypted";
-    case "unavailable":
-      return "Credential not checked on a runtime";
-  }
-}

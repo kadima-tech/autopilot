@@ -1,4 +1,4 @@
-//! Voice mode (`voice.ts`): the voice chat on the supervisor surface, what it
+//! Voice mode: the voice chat on the supervisor surface, what it
 //! can point at, and the message the app posts.
 
 use crate::schema::{Issue, PathSegment};

@@ -7717,11 +7717,11 @@
             "type": "string",
             "enum": [
               "check",
+              "release",
               "state",
               "flag",
               "dependent_feature",
-              "candidate",
-              "release"
+              "candidate"
             ]
           },
           "key": {
@@ -7884,6 +7884,10 @@
               "$ref": "#/components/schemas/ReleaseView"
             },
             "description": "Newest first; blocked and failed attempts stay in the record."
+          },
+          "runbook": {
+            "type": "boolean",
+            "description": "Whether the project's playbook has a release runbook, which a release needs."
           }
         },
         "required": [
@@ -7891,7 +7895,8 @@
           "environments",
           "production",
           "candidate",
-          "releases"
+          "releases",
+          "runbook"
         ],
         "x-generated": "typescript"
       },
@@ -9197,6 +9202,10 @@
           },
           "autoApproveTools": {
             "type": "boolean"
+          },
+          "harnessFallback": {
+            "type": "boolean",
+            "description": "Run on another allowed harness when the chosen one is unavailable; on unless turned off."
           }
         },
         "x-generated": "typescript"
@@ -17025,6 +17034,14 @@
                   "project",
                   "global"
                 ]
+              },
+              "harnessFallback": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "project",
+                  "global"
+                ]
               }
             },
             "description": "Where each harness setting in `effectiveConfiguration` came from."
@@ -17611,6 +17628,49 @@
         ],
         "x-generated": "typescript"
       },
+      "ReleaseStep": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "status",
+              "step"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "passed",
+              "skipped",
+              "info"
+            ]
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "state",
+          "detail",
+          "at"
+        ],
+        "description": "One entry of a release's record, in the order it happened.",
+        "x-generated": "typescript"
+      },
       "ReleaseView": {
         "type": "object",
         "properties": {
@@ -17624,7 +17684,8 @@
             "type": "string"
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty until the release agent reports the version it released."
           },
           "commit": {
             "type": [
@@ -17653,6 +17714,27 @@
               "$ref": "#/components/schemas/EnvironmentBlocker"
             }
           },
+          "workstreamId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The release agent's workstream, when an agent carried this release out."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseStep"
+            },
+            "description": "The status before, each check, each runbook step and the status after."
+          },
+          "failedStep": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The runbook step a failed release stopped at."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -17673,6 +17755,9 @@
           "triggeredBy",
           "message",
           "blockers",
+          "workstreamId",
+          "steps",
+          "failedStep",
           "createdAt",
           "finishedAt"
         ],
@@ -23994,7 +24079,8 @@
               "investigation",
               "discovery",
               "review",
-              "debt"
+              "debt",
+              "release"
             ],
             "description": "The workflow step this workstream is. `work` is engineering and ends in a change request; `investigation` reads and reports findings to the PM that started it (no branch, checkout or change request); `discovery`, `review` and `debt` are a workflow node turn's own workstream and only read. Absent from an older control plane means `work`."
           },
@@ -28450,6 +28536,155 @@
         "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
+    "/api/agent/tools/release": {
+      "post": {
+        "summary": "Report on a release",
+        "description": "A release run (started by the user's Release button, `release.start`)\nreports each pre-release check, each step of the project's release\nrunbook and the outcome (`autopilot tool release.report`). Each report\nis added to the release record the environment ledger shows. With the\noutcome the release ends: `released` needs the version, `blocked`\nwhat blocked it and where, `failed` the state it was left in (and\n`step`, the runbook step that failed); the platform then reads the\nenvironment's deployment status again and adds it to the record.\nOnly a release run holds this tool.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "object",
+                    "description": "The report. Sent at the top level instead, it is read the same.",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "check",
+                          "step",
+                          "outcome"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "description": "The check or runbook step (check and step)."
+                      },
+                      "state": {
+                        "type": "string",
+                        "description": "passed, failed or skipped for a check or step; released, blocked or failed for the outcome."
+                      },
+                      "detail": {
+                        "type": "string",
+                        "description": "What was found or done",
+                        "and where. Required for a failure": null,
+                        "a block and the outcome.": null
+                      },
+                      "version": {
+                        "type": "string",
+                        "description": "The version released (a released outcome)."
+                      },
+                      "step": {
+                        "type": "string",
+                        "description": "The runbook step that failed (a failed outcome)."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "state"
+                    ]
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "input": {
+                  "kind": "check",
+                  "name": "Tests",
+                  "state": "passed",
+                  "detail": "212 passed"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded on the release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "releaseId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "succeeded",
+                            "blocked",
+                            "failed"
+                          ],
+                          "description": "The release's status (an outcome only)."
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "releaseId",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "releaseId": "rel_1",
+                    "message": "Recorded on the release: Check · Tests: Passed — 212 passed"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The report is incomplete, the run is not carrying out a release or the release already ended, the tool is not granted to this run, or the run has finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Give the version that was released (\"version\")."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
     "/api/agent/tools/repo-switch": {
       "post": {
         "summary": "Switch the run's ticket to another repository",
@@ -31806,6 +32041,7 @@
                       "chat.harness.select",
                       "environment.declare",
                       "environment.release",
+                      "release.start",
                       "chat.pending.update",
                       "chat.pending.remove",
                       "chat.pending.deliver",
@@ -36298,7 +36534,8 @@
                       "detectedAt": null,
                       "features": []
                     },
-                    "releases": []
+                    "releases": [],
+                    "runbook": false
                   }
                 }
               }

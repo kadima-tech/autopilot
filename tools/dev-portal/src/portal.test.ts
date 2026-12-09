@@ -94,7 +94,7 @@ test("identifiers: a renamed constant or environment variable is caught", () => 
 
 test("scripts: a removed root or package script is caught", () => {
   const markdown = [
-    "Run `pnpm dev`, `pnpm docs:check` and `pnpm --filter @autopilot/contracts fixtures`.",
+    "Run `pnpm dev`, `pnpm docs:check` and `pnpm --filter @autopilot/contracts typecheck`.",
     "```sh",
     "pnpm install",
     "pnpm no-such-script",

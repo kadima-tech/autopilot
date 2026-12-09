@@ -1,4 +1,4 @@
-//! A project's own MCP servers (`project-mcps.ts`): what the MCPs tab and the
+//! A project's own MCP servers: what the MCPs tab and the
 //! PM's `save_mcp` proposal save, and what a run is leased. Credential values
 //! are never part of these types; a lease carries them sealed to the runtime.
 

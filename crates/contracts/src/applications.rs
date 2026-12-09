@@ -1,4 +1,4 @@
-//! A project's applications (`applications.ts`): the products a project
+//! A project's applications: the products a project
 //! contains, project-wide and named by id wherever they appear.
 
 use crate::contract;

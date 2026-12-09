@@ -1,22 +1,6 @@
-import type { ChatSurface, ToolGrantId } from "./chat";
+import type { SealedBoxEnvelope } from "./harness-credentials";
 import type { PromptPartId } from "./prompt-parts";
 import type { LeaseToolGrant } from "./tools";
-import type { SealedBoxEnvelope } from "./harness-credentials";
-import { containerForSurface, leaseTemplate } from "./workflow-events";
-
-/**
- * Worker protocol versions.
- *
- * 1: leases carry `purpose`; worker messages are prefixed by it
- *    (`heartbeat`/`event`/`complete`, `planning.*`, `design.*`).
- * 2: leases also carry `chat` (a `LeaseChat`); worker messages are unprefixed
- *    and name their `surface`.
- *
- * Each side advertises its version: the worker in `hello.capabilities.protocol`,
- * the control plane in `hello.ok.protocol`. Absent means 1. A worker speaks v2
- * only to a control plane that said so, and the control plane accepts both.
- */
-export const WORKER_PROTOCOL_VERSION = 2;
 
 /** The lease purposes protocol v1 knew; a workstream run has none. */
 export type LeasePurpose = "planning" | "breakout" | "design" | "supervisor" | "canvas";
@@ -131,9 +115,6 @@ export interface WorkspaceDiffStat {
   deletions: number;
 }
 
-/** How many changed paths a `complete` message lists at most. */
-export const MAX_REPORTED_CHANGED_PATHS = 500;
-
 /** The repository's forge remote, as a `git` transport worker reaches it. */
 export interface LeaseGitForge {
   /** The forge's clone URL (`https://github.com/owner/name.git`, `git@…`). */
@@ -162,150 +143,4 @@ export interface LeaseToolUrls {
   memoryUrl?: string | null;
 }
 
-const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
-  "pr.open": "openChangeUrl",
-  "image.add": "imageUrl",
-  "planning.context": "planningUrl",
-  "planning.focus": "planningUrl",
-  "planning.action": "planningUrl",
-  "planning.plan": "planningUrl",
-  "planning.refine": "planningUrl",
-  "planning.note": "planningUrl",
-  "planning.config": "planningUrl",
-  "planning.memory": "planningUrl",
-  "planning.initiative": "planningUrl",
-  "planning.ask": "planningUrl",
-  "memory.propose": "memoryUrl",
-};
-
-/**
- * The `chat` block of a lease for one surface or plugin node.
- *
- * The container catalog is the only table. A tool is granted only when the
- * run has an endpoint for it, so a repository without a review remote gets
- * no `pr.open`. `surface` is a built-in chat surface or a node container id.
- */
-export function leaseChat(
-  surface: ChatSurface | (string & {}),
-  options: {
-    conflictFix?: boolean;
-    tools?: LeaseToolUrls | null;
-    /**
-     * Resolved grants from the shared tool library. When supplied they replace
-     * the surface's static defaults, so a revoked grant simply is not in the
-     * list. Each grant keeps the version pinned at lease time.
-     */
-    toolGrants?: LeaseToolGrant[];
-    /** What plugins add to the agent's instructions for this role. */
-    instructions?: string[];
-    /** The supervisor surface's voice chat: the voice role, which works through its tool grants. */
-    voice?: boolean;
-  } = {},
-): LeaseChat {
-  const container = containerForSurface(surface);
-  if (!container) throw new Error(`No node container for "${surface}". A plugin node registers one; it is not a chat surface enum entry.`);
-  const template = leaseTemplate(container);
-  const grantable = template.tools;
-  const promptParts = template.prompt;
-  const lease = {
-    surface: template.surface,
-    workspace: template.workspace,
-    ...(template.contextFile ? { contextFile: template.contextFile } : {}),
-    activity: template.activity,
-    ...(template.output ? { output: template.output } : {}),
-    ...(template.session ? { session: template.session } : {}),
-  };
-  const voice = surface === "supervisor" && options.voice === true;
-  // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
-  const { contextFile, ...inline } = lease;
-  const rest = voice ? inline : lease;
-  const parts: PromptPartId[] =
-    surface === "workstream" && options.conflictFix
-      ? ["rules.worktree", "rules.conflict-fix", ...promptParts.slice(1)]
-      : voice
-        ? ["role.voice"]
-        : [...promptParts];
-  const toolGrants =
-    options.toolGrants ??
-    grantable.flatMap((id) => {
-      const url = options.tools?.[TOOL_URL[id]];
-      return url ? [{ id, url }] : [];
-    });
-  const granted = (id: string) => toolGrants.some((grant) => grant.id === id);
-  // A tool prompt part is only advertised when the run actually holds at least
-  // one of that tool family. The shim would refuse an ungranted verb anyway;
-  // this keeps the prompt from promising it.
-  const visibleParts = options.toolGrants
-    ? parts.filter((part) => {
-        if (part === "tool.pr") return granted("pr.open");
-        if (part === "tool.image") return granted("image.add");
-        if (part === "tool.memory") return granted("memory.propose");
-        if (part === "tool.planning.pm" || part === "tool.planning.breakout") {
-          return toolGrants.some((grant) => grant.id.startsWith("planning."));
-        }
-        return true;
-      })
-    : [...parts];
-  // Candidate learnings are only advertised when the run actually has the
-  // endpoint. Older control planes and offline runtimes keep the old prompt.
-  if (!options.toolGrants && surface === "workstream" && options.tools?.memoryUrl && !visibleParts.includes("tool.memory")) {
-    visibleParts.push("tool.memory");
-  }
-  return { ...rest, promptParts: visibleParts, toolGrants, ...(options.instructions?.length ? { instructions: options.instructions } : {}) };
-}
-
-export function surfaceForPurpose(purpose: LeasePurpose | undefined): ChatSurface {
-  return purpose ?? "workstream";
-}
-
-export function purposeForSurface(surface: ChatSurface): LeasePurpose | undefined {
-  return surface === "workstream" ? undefined : surface;
-}
-
-/** A lease's `chat`, derived from v1 fields when the control plane predates protocol v2. */
-export function chatForLease(lease: {
-  chat?: LeaseChat;
-  purpose?: LeasePurpose;
-  conflictFix?: boolean;
-  tools?: LeaseToolUrls | null;
-}): LeaseChat {
-  return lease.chat ?? leaseChat(surfaceForPurpose(lease.purpose), { conflictFix: lease.conflictFix, tools: lease.tools });
-}
-
 export type LeaseMessageKind = "heartbeat" | "event" | "complete";
-
-// A canvas turn shares the planning turn store, so a v1 message about one is a planning message.
-const LEGACY_PREFIX: Record<ChatSurface, string> = { workstream: "", planning: "planning.", breakout: "planning.", canvas: "planning.", design: "design.", supervisor: "supervisor." };
-
-/** The `type` (and, for v2, `surface`) a worker puts on a lease message for a control plane speaking `protocol`. */
-export function leaseMessageHeader(kind: LeaseMessageKind, surface: string, protocol: number): { type: string; surface?: string } {
-  if (protocol >= 2 || !(surface in LEGACY_PREFIX)) return { type: kind, surface };
-  return { type: `${LEGACY_PREFIX[surface as ChatSurface]}${kind}` };
-}
-
-const BUILTIN_SURFACES = ["workstream", "planning", "breakout", "design", "supervisor", "canvas"];
-
-function agentWire(value: unknown): { surface: ChatSurface | null; agent: string | null } {
-  const wire = String(value ?? "");
-  if (BUILTIN_SURFACES.includes(wire)) return { surface: wire as ChatSurface, agent: wire };
-  if (/^[a-z0-9.-]+\/[a-z0-9.-]+$/.test(wire)) return { surface: null, agent: wire };
-  return { surface: null, agent: null };
-}
-
-/**
- * Read a lease message in either protocol.
- *
- * A v1 prefix fixes the surface family (`planning.*` covers planning and
- * breakout, which share one turn store). A v2 message names its agent: a
- * built-in surface, or a plugin node container id. `surface` is null when
- * the name is not one of the six built-ins; `agent` is null when it is not
- * a container id either.
- */
-export function readLeaseMessage(msg: { type?: unknown; surface?: unknown }): { kind: LeaseMessageKind; surface: ChatSurface | null; agent: string | null; protocol: 1 | 2 } | null {
-  const match = /^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$/.exec(String(msg.type ?? ""));
-  if (!match) return null;
-  const kind = match[2] as LeaseMessageKind;
-  if (match[1]) return { kind, ...agentWire(match[1]), protocol: 1 };
-  if (msg.surface === undefined) return { kind, ...agentWire("workstream"), protocol: 1 };
-  return { kind, ...agentWire(msg.surface), protocol: 2 };
-}

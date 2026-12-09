@@ -1,26 +1,16 @@
 {
   "name": "@autopilot/contracts",
   "version": "0.0.0",
-  "description": "The wire contract in TypeScript: zod schemas, read models, shared rules and the generated fixtures the Rust contracts are tested against",
+  "description": "Docs-only TypeScript types and zod schemas for the wire contract, read by the docs portal. The Rust crate crates/contracts is the source of truth.",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./discovery": "./src/discovery.ts",
-    "./repeat-report": "./src/repeat-report.ts",
-    "./command-payload": "./src/command-payload.ts",
-    "./prompt-parts": "./src/prompt-parts.ts",
-    "./chat": "./src/chat.ts",
-    "./worker-protocol": "./src/worker-protocol.ts",
-    "./database": "./src/database.ts",
-    "./builtin-harnesses": "./src/builtin-harnesses.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --import ./src/test-setup.ts --test src/*.test.ts",
-    "fixtures": "tsx --import ./src/test-setup.ts scripts/fixtures.ts"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "libsodium-wrappers": "^0.8.4",

@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { CommandPayloads, CommandType } from "./index";
+import type { CommandPayloads,CommandType } from "./index";
 
 /** A command's payload after `parseCommand`: defaults applied. */
 export type CommandPayload<T extends CommandType> = z.output<(typeof CommandPayloads)[T]>;

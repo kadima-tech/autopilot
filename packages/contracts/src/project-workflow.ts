@@ -15,11 +15,7 @@
  */
 
 import { z } from "zod";
-import { ContributionRef, LocalId, PluginId } from "./plugin-ids";
-import defaults from "./project-workflow.defaults.json";
-
-/** Where a project's workflow is kept in its configuration. */
-export const PROJECT_WORKFLOW_KEY = "workflow";
+import { ContributionRef,LocalId,PluginId } from "./plugin-ids";
 export const PROJECT_WORKFLOW_MAX_NODES = 32;
 export const PROJECT_WORKFLOW_MAX_LINKS = 128;
 
@@ -171,9 +167,6 @@ export const ProjectWorkflowSchema = z
   });
 export type ProjectWorkflow = z.infer<typeof ProjectWorkflowSchema>;
 
-/** The workflow a project reads until it saves its own. */
-export const DEFAULT_PROJECT_WORKFLOW: ProjectWorkflow = ProjectWorkflowSchema.parse(defaults);
-
 /** Whether a project's workflow is one it saved or the default it falls back to. */
 export type ProjectWorkflowSource = "saved" | "default";
 
@@ -181,42 +174,4 @@ export type ProjectWorkflowSource = "saved" | "default";
 export interface ProjectWorkflowView {
   workflow: ProjectWorkflow;
   source: ProjectWorkflowSource;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  let parsed = value;
-  if (typeof parsed === "string") {
-    try {
-      parsed = JSON.parse(parsed);
-    } catch {
-      return {};
-    }
-  }
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-}
-
-/**
- * The workflow a project's configuration holds. Nothing stored, or a document
- * this build cannot read, is the default. A saved workflow is used as stored:
- * nodes are not added to it.
- */
-export function projectWorkflow(configuration: unknown): ProjectWorkflowView {
-  const stored = asRecord(configuration)[PROJECT_WORKFLOW_KEY];
-  const parsed = stored === undefined ? null : ProjectWorkflowSchema.safeParse(stored);
-  return parsed?.success
-    ? { workflow: parsed.data, source: "saved" }
-    : { workflow: DEFAULT_PROJECT_WORKFLOW, source: "default" };
-}
-
-/**
- * `next` with the workflow `previous` stored. The workflow is written only
- * through its own route, which validates it, so a configuration saved as a
- * whole (`project.update`) can neither drop it nor bypass that check.
- */
-export function keepProjectWorkflow(previous: unknown, next: unknown): Record<string, unknown> {
-  const out = { ...asRecord(next) };
-  const stored = asRecord(previous)[PROJECT_WORKFLOW_KEY];
-  if (stored === undefined) delete out[PROJECT_WORKFLOW_KEY];
-  else out[PROJECT_WORKFLOW_KEY] = stored;
-  return out;
 }
