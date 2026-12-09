@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::{CommandInput, DesignDesignPick, DesignGateDecide, DesignMessageSend, DesignPrototypeRun, DesignReviewStart, DesignStageRun, DesignTicketStart};
-use autopilot_contracts::design_review::{design_skill_pack, design_skill_packs, DesignStage};
+use autopilot_contracts::design_review::{design_skill_pack, design_skill_packs, DesignGate, DesignGateDecision, DesignStage};
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Value};
@@ -17,6 +17,7 @@ use crate::domain::attachments::ImageInput;
 use crate::domain::commands::{done, refused};
 use crate::domain::design_artifacts::mode_label;
 use crate::domain::design_grounding::ensure_design_grounding;
+use crate::domain::design_handoff::{announce_design_approved, ApprovedBy};
 use crate::domain::design_review::load_design_capabilities;
 use crate::domain::design_stage::{
     approved_gate, decide_design_gate, has_active_turn, latest, review_value, row, run_design_stage, text, Execution, GateDecision, Outcome, StageOutcome,
@@ -95,7 +96,13 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
             }
             Err(error) => refused(error),
         },
-        CommandInput::DesignStageRun(input) => stage_answer(db, run_stage(&design, input).await?).await?,
+        CommandInput::DesignStageRun(input) => {
+            let outcome = run_stage(&design, input).await?;
+            if input.stage == DesignStage::Handoff && outcome.is_ok() {
+                announce_design_approved(reach, &input.review_id, ApprovedBy::Design).await;
+            }
+            stage_answer(db, outcome).await?
+        }
         CommandInput::DesignPrototypeRun(input) => stage_answer(db, run_design_prototype(&design, input).await?).await?,
         CommandInput::DesignMessageSend(input) => send_through_chat(hub, input).await?,
         CommandInput::DesignDesignPick(input) => match pick_design_option(&design, input, actor_id).await? {
@@ -105,7 +112,14 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
             }
             Err(error) => refused(error),
         },
-        CommandInput::DesignGateDecide(input) => decide_gate(&design, input, actor_id).await?,
+        CommandInput::DesignGateDecide(input) => {
+            let answer = decide_gate(&design, input, actor_id).await?;
+            // An approved G3 hands the spec off: the implementation ticket starts through the workflow.
+            if input.gate == DesignGate::G3 && input.decision == DesignGateDecision::Approved && answer["ok"] == Value::Bool(true) {
+                announce_design_approved(reach, &input.review_id, ApprovedBy::Design).await;
+            }
+            answer
+        }
         _ => anyhow::bail!("not a design command"),
     })
 }

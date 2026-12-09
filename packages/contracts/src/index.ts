@@ -658,7 +658,7 @@ export const EventPayloads = {
   }),
   /** The workflow acted on a review's result by itself; the message says why. */
   "review.automated": z.object({
-    action: z.enum(["retrigger", "round_limit", "merge", "merge_blocked"]),
+    action: z.enum(["retrigger", "round_limit", "merge", "merge_blocked", "returned", "return_failed"]),
     message: z.string().default(""),
     round: z.number().int().min(0).optional(),
     maxRounds: z.number().int().min(0).optional(),
@@ -1251,6 +1251,12 @@ export const CommandPayloads = {
     investigation: z.boolean().default(false),
     /** Limit the workstream's runs to this computer. */
     runtimeId: Id.optional(),
+    /**
+     * Open a board ticket for this work and start it through the board's
+     * start, so the project's workflow (discovery, design gate, tracker claim)
+     * decides it like any other ticket. Ignored when `projectTaskId` names one.
+     */
+    ticket: z.boolean().default(false),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),

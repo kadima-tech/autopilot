@@ -820,6 +820,11 @@ impl PluginHost {
         native.call(&self.reach(), method, args).await
     }
 
+    /// Tell the workflow a workstream's pull request CI newly read green or red.
+    pub async fn pull_request_ci(&self, workstream_id: &str, passed: bool) -> Result<(), CallError> {
+        crate::plugins::ci_responder::on_pull_request_ci(&self.reach(), workstream_id, passed).await.map_err(|err| CallError::new(format!("{err:#}")))
+    }
+
     /// Tell the CI plugin a workstream's branch CI newly read as failed (`setBranchCiFailedListener`).
     pub async fn branch_ci_failed(&self, workstream_id: &str) -> Result<(), CallError> {
         crate::plugins::ci_responder::on_branch_ci_failed(&self.reach(), workstream_id).await.map_err(|err| CallError::new(format!("{err:#}")))

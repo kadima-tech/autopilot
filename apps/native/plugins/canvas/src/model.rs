@@ -689,7 +689,8 @@ pub fn draft_task_title(summary: &str) -> String {
 
 /// `task.create` for a committed draft: the edits, so the workstream builds
 /// what the user changed on the canvas, on the harness and model the
-/// composer has selected.
+/// composer has selected. It is opened as a board ticket and started through
+/// the project's workflow.
 pub fn draft_task(project_id: &str, summary: &str, harness: RequestFields) -> Value {
     let mut task = json!({
         "projectId": project_id,
@@ -701,6 +702,7 @@ pub fn draft_task(project_id: &str, summary: &str, harness: RequestFields) -> Va
     });
     if let Some(payload) = task.as_object_mut() {
         harness.insert_into(payload);
+        autopilot_shared::projects::new_task::as_board_ticket(payload);
     }
     task
 }
@@ -964,6 +966,7 @@ mod tests {
         assert_eq!(chosen["model"], "claude-work");
         assert_eq!(chosen["profileId"], "acct");
         assert_eq!(task["projectId"], "p1");
+        assert_eq!(task["ticket"], true, "a committed draft starts as a ticket, through the workflow");
         assert_eq!(
             task["title"],
             "Update designed screens: Removed Text from Home"
