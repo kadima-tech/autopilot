@@ -1,4 +1,4 @@
-//! The operator's portfolio (`supervisor.ts`). It consolidates PM reports and
+//! The operator's portfolio. It consolidates PM reports and
 //! routes instructions; it grants no runtime or PM access.
 
 use crate::pm_reports::PmReport;
@@ -209,5 +209,35 @@ mod tests {
         .unwrap();
         let overview = SupervisorOverview { read_at: "now".into(), limits: SUPERVISOR_LIMITS.into(), projects: vec![project], attention_count: 0, delegations: vec![] };
         assert!(supervisor_status_text(&overview).contains("Initiative: Self-serve checkout — Needs a check (Waiting on the staging check)"));
+    }
+
+    #[test]
+    fn conditions_overlap_and_absent_coverage_never_implies_health() {
+        use ProjectCondition as C;
+        assert_eq!(project_conditions(&[], false, false, false, None), vec![C::Unknown]);
+        assert_eq!(project_conditions(&[], true, true, true, None), vec![C::Blocked, C::NeedsDecision, C::AtRisk]);
+    }
+
+    #[test]
+    fn an_escalation_reply_names_its_originating_project() {
+        use serde_json::json;
+        assert!(crate::parse::<SupervisorMessage>(&json!({ "text": "Proceed", "requestKey": "one", "sourceSeq": 7 })).is_err());
+        assert!(crate::parse::<SupervisorMessage>(&json!({ "text": "Proceed", "requestKey": "one", "sourceSeq": 7, "projectId": "project-one" })).is_ok());
+        assert!(crate::parse::<SupervisorMessage>(&json!({ "text": " ", "requestKey": "one" })).is_err());
+    }
+
+    #[test]
+    fn an_empty_portfolio_and_missing_reports_are_honest_about_coverage() {
+        let mut overview = SupervisorOverview { read_at: "now".into(), limits: SUPERVISOR_LIMITS.into(), projects: vec![], attention_count: 0, delegations: vec![] };
+        assert!(supervisor_status_text(&overview).contains("No projects"));
+        assert!(SUPERVISOR_LIMITS.contains("queued instruction is not a completed outcome"));
+        overview.projects.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "one", "name": "One", "stage": "active", "conversationId": null, "conditions": ["unknown"], "reports": [],
+                "activeWork": 1, "sourceAt": null, "coverage": "missing", "initiatives": [], "initiativesSignedOff": 0,
+            }))
+            .unwrap(),
+        );
+        assert!(supervisor_status_text(&overview).contains("health is unknown"));
     }
 }

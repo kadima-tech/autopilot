@@ -1,4 +1,4 @@
-//! The read models the API serves (the "Read models" section of `index.ts`),
+//! The read models the API serves,
 //! with the two rules that are computed from them: which delivery state owns a
 //! ticket, and a project's harness policy.
 
@@ -481,7 +481,7 @@ pub struct ProjectTaskDiscovery {
     pub open: bool,
 }
 
-/// A repeat report's investigation on a ticket (`repeat-report.ts`): why the
+/// A repeat report's investigation on a ticket: why the
 /// earlier fixes didn't hold, written before any code.
 #[view]
 pub struct ProjectTaskInvestigation {

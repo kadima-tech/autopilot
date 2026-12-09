@@ -19,50 +19,6 @@ export const TOOL_ROLES = ["pm", "breakout", "engineering", "design", "integrati
 export const ToolRole = z.enum(TOOL_ROLES);
 export type ToolRole = z.infer<typeof ToolRole>;
 
-export const TOOL_ROLE_LABELS: Record<ToolRole, string> = {
-  pm: "PM",
-  breakout: "Breakout",
-  engineering: "Engineering worker",
-  design: "Design agent",
-  integration: "Integration",
-  canvas: "Canvas agent",
-};
-
-/**
- * Runtime handlers the control plane itself provides. A definition whose key
- * is one of these (or a tool a plugin in effect registers) can be advertised
- * to a run; any other definition is a management-only library entry.
- */
-export const CORE_TOOL_HANDLERS = [
-  "pr.open",
-  "image.add",
-  "planning.context",
-  "planning.focus",
-  "planning.action",
-  "planning.plan",
-  "planning.refine",
-  "planning.note",
-  "planning.config",
-  "planning.memory",
-  "planning.initiative",
-  "planning.ask",
-  "memory.propose",
-  "discovery.record",
-  "playbook.record",
-  "repo.switch",
-  "investigate",
-  "workstream.status",
-  "desktop",
-  "release.report",
-  "credential.file",
-] as const;
-
-/** Environment variables a tool definition may reference as `env:NAME`. */
-export const TOOL_ENV_SECRET_NAMES = ["GITHUB_TOKEN", "GH_TOKEN", "GL_TOKEN", "GITLAB_TOKEN", "LINEAR_API_KEY", "JEV_API_KEY"] as const;
-
-/** Project integration config fields a definition may reference as `integration:provider:field`. */
-export const TOOL_INTEGRATION_SECRET_FIELDS = ["apiKey", "api_key", "token", "accessToken", "webhookSecret", "oauthRefreshToken"] as const;
-
 export const TOOL_SCOPE_KINDS = ["role", "project"] as const;
 export const ToolScopeKind = z.enum(TOOL_SCOPE_KINDS);
 export type ToolScopeKind = z.infer<typeof ToolScopeKind>;
@@ -103,22 +59,6 @@ export const ToolSecretRefSchema = z
     /^(env:[A-Za-z_][A-Za-z0-9_]*|integration:[a-z0-9][a-z0-9_-]*:[A-Za-z_][A-Za-z0-9_]*)$/,
     "Use env:NAME or integration:provider:field",
   );
-
-export function isToolSecretRef(value: string): boolean {
-  return ToolSecretRefSchema.safeParse(value).success;
-}
-
-export function parseToolSecretRef(
-  value: string,
-): { kind: "env"; name: string } | { kind: "integration"; provider: string; field: string } | null {
-  if (!isToolSecretRef(value)) return null;
-  const [kind, second, third] = value.split(":");
-  if (kind === "env" && second) return { kind: "env", name: second };
-  if (kind === "integration" && second && third) {
-    return { kind: "integration", provider: second, field: third };
-  }
-  return null;
-}
 
 export const ToolDefinitionInputSchema = z.object({
   key: z.string().trim().min(1).max(80).regex(TOOL_KEY_PATTERN, "Use lowercase letters, digits, dots, _ or -"),
@@ -238,6 +178,3 @@ export interface LeaseToolGrant {
   /** What the agent is told about a tool a plugin provides; built-in tools have their own prompt parts. */
   usage?: string;
 }
-
-/** A definition conflict or an invalid scope, surfaced as a 400 by the API. */
-export class ToolInputError extends Error {}

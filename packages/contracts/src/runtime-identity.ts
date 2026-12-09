@@ -62,11 +62,6 @@ export function normalizeRuntimePublicKey(value: unknown): string | null {
   return `${RUNTIME_PUBLIC_KEY_PREFIX}${body}`;
 }
 
-/** Whether `value` is one canonical X25519 public key. */
-export function isRuntimePublicKey(value: unknown): boolean {
-  return normalizeRuntimePublicKey(value) !== null;
-}
-
 /**
  * The short fingerprint a human compares between the worker log and the
  * approval screen.
@@ -89,13 +84,6 @@ export function runtimeFingerprint(publicKey: unknown): string | null {
   return `${RUNTIME_FINGERPRINT_PREFIX}-${groups.join("-")}`;
 }
 
-/** Whether two hello fingerprints name the same key. Null keys never match. */
-export function sameRuntimeKey(a: string | null | undefined, b: string | null | undefined): boolean {
-  const left = normalizeRuntimePublicKey(a);
-  const right = normalizeRuntimePublicKey(b);
-  return left !== null && left === right;
-}
-
 /* ------------------------------------------------------------------ */
 /* Approval                                                            */
 /* ------------------------------------------------------------------ */
@@ -113,36 +101,6 @@ export const RUNTIME_APPROVAL_STATES = ["pending", "approved", "rejected", "remo
  *   reconnect must be approved again.
  */
 export type RuntimeApprovalState = (typeof RUNTIME_APPROVAL_STATES)[number];
-
-export function parseRuntimeApprovalState(value: unknown): RuntimeApprovalState | null {
-  return typeof value === "string" && (RUNTIME_APPROVAL_STATES as readonly string[]).includes(value)
-    ? (value as RuntimeApprovalState)
-    : null;
-}
-
-/** Only an approved key may receive leases. */
-export function canRuntimeReceiveLeases(state: RuntimeApprovalState): boolean {
-  return state === "approved";
-}
-
-/** A pending runtime is the one a user still has to decide about. */
-export function runtimeApprovalNeedsDecision(state: RuntimeApprovalState): boolean {
-  return state === "pending";
-}
-
-/** The label the native Runtimes screen and the API error text use. */
-export function runtimeApprovalLabel(state: RuntimeApprovalState): string {
-  switch (state) {
-    case "pending":
-      return "Pending approval";
-    case "approved":
-      return "Approved";
-    case "rejected":
-      return "Rejected";
-    case "removed":
-      return "Removed";
-  }
-}
 
 /** The stored identity half of a runtime row, as the transition reads it. */
 export interface RuntimeIdentityRecord {
@@ -181,127 +139,4 @@ export interface RuntimeIdentityTransition {
   grandfathered: boolean;
   /** One sentence for the API log and for the worker's own log. */
   reason: string;
-}
-
-const INVALID = (reason: string): RuntimeIdentityTransition => ({
-  outcome: "invalid",
-  state: "pending",
-  publicKey: null,
-  fingerprint: null,
-  previousFingerprint: null,
-  keyChanged: false,
-  grandfathered: false,
-  reason,
-});
-
-/**
- * Decide what a hello means for one runtime.
- *
- * Pure so the API, the worker and the tests all read the same rules:
- * - a new id is pending, never enrolled straight into leases;
- * - the same key keeps the recorded state (approved stays approved, pending
- *   stays pending, removed must be approved again, rejected is refused);
- * - a different key is a new device: it returns to pending and never inherits
- *   the old approval;
- * - a pre-key row gets exactly one grandfathering approval onto its first key.
- */
-export function runtimeIdentityAfterHello(
-  existing: RuntimeIdentityRecord | null,
-  presented: { publicKey: unknown; fingerprint?: unknown } | null,
-): RuntimeIdentityTransition {
-  const publicKey = normalizeRuntimePublicKey(presented?.publicKey);
-  if (!publicKey) {
-    return INVALID("the runtime did not present a valid X25519 public key");
-  }
-  const fingerprint = runtimeFingerprint(publicKey);
-  if (!fingerprint) {
-    return INVALID("the runtime's public key could not be fingerprinted");
-  }
-  if (presented?.fingerprint !== undefined && presented.fingerprint !== fingerprint) {
-    return INVALID("the presented fingerprint does not match the public key");
-  }
-  if (!existing) {
-    return {
-      outcome: "enrolled",
-      state: "pending",
-      publicKey,
-      fingerprint,
-      previousFingerprint: null,
-      keyChanged: false,
-      grandfathered: false,
-      reason: `new runtime key ${fingerprint} is pending approval; it receives no leases until a user approves it`,
-    };
-  }
-  if (sameRuntimeKey(existing.publicKey, publicKey)) {
-    switch (existing.approvalState) {
-      case "approved":
-        return {
-          outcome: "approved",
-          state: "approved",
-          publicKey,
-          fingerprint,
-          previousFingerprint: existing.fingerprint,
-          keyChanged: false,
-          grandfathered: false,
-          reason: `runtime key ${fingerprint} is approved`,
-        };
-      case "rejected":
-        return {
-          outcome: "rejected",
-          state: "rejected",
-          publicKey,
-          fingerprint,
-          previousFingerprint: existing.fingerprint,
-          keyChanged: false,
-          grandfathered: false,
-          reason: `runtime key ${fingerprint} was rejected in the app`,
-        };
-      case "removed":
-        return {
-          outcome: "pending",
-          state: "pending",
-          publicKey,
-          fingerprint,
-          previousFingerprint: existing.fingerprint,
-          keyChanged: false,
-          grandfathered: false,
-          reason: `runtime ${fingerprint} was removed; it is pending approval again and receives no leases`,
-        };
-      case "pending":
-        return {
-          outcome: "pending",
-          state: "pending",
-          publicKey,
-          fingerprint,
-          previousFingerprint: existing.fingerprint,
-          keyChanged: false,
-          grandfathered: false,
-          reason: `runtime key ${fingerprint} is pending approval; it receives no leases`,
-        };
-    }
-  }
-  if (existing.publicKey === null && existing.legacyUnclaimed) {
-    return {
-      outcome: "grandfathered",
-      state: "approved",
-      publicKey,
-      fingerprint,
-      previousFingerprint: null,
-      keyChanged: false,
-      grandfathered: true,
-      reason: `existing runtime approved once by upgrade grandfathering onto its first presented key ${fingerprint}`,
-    };
-  }
-  return {
-    outcome: "key-changed",
-    state: "pending",
-    publicKey,
-    fingerprint,
-    previousFingerprint: existing.fingerprint,
-    keyChanged: true,
-    grandfathered: false,
-    reason: existing.fingerprint
-      ? `runtime presented a new key ${fingerprint} (was ${existing.fingerprint}); it is pending and does not inherit the previous approval`
-      : `runtime presented a new key ${fingerprint}; it is pending and does not inherit the previous approval`,
-  };
 }

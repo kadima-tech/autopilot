@@ -1,4 +1,4 @@
-//! Environment inventory and guarded production releases (`environments.ts`).
+//! Environment inventory and guarded production releases.
 //! Missing readings stay `unknown`; old readings stay visible but `stale`.
 
 use crate::{contract, view};
@@ -479,5 +479,90 @@ mod tests {
         assert!(environment_is_stale(Some("2026-11-16T09:40:00Z"), now, ENVIRONMENT_STALE_AFTER_MS));
         assert!(environment_is_stale(Some("garbage"), now, ENVIRONMENT_STALE_AFTER_MS));
         assert!(!environment_is_stale(None, now, ENVIRONMENT_STALE_AFTER_MS));
+    }
+
+    use serde_json::json;
+
+    fn state(overrides: serde_json::Value) -> serde_json::Value {
+        let mut value = json!({
+            "health": "healthy", "version": "1.4.0", "commit": "a1b2c3d4e5f6a7b8", "deployedAt": "2026-11-13T10:00:00.000Z",
+            "checkedAt": "2026-11-13T10:00:00.000Z", "source": "provider", "stale": false, "detail": null, "checks": [], "flags": []
+        });
+        value.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
+        value
+    }
+
+    fn state_line(overrides: serde_json::Value) -> String {
+        environment_state_line(&serde_json::from_value(state(overrides)).unwrap())
+    }
+
+    fn summary(state: serde_json::Value) -> String {
+        let environment: EnvironmentView = serde_json::from_value(json!({
+            "id": "env_p1_production", "projectId": "p1", "name": "Production", "kind": "production", "url": "https://example.test",
+            "provider": "none", "protected": true, "derived": true, "repositoryId": null, "repositoryName": null, "releaseFlow": null,
+            "detection": null, "sortOrder": 0, "requiredChecks": [], "requiredFlags": [], "state": state, "blockers": [],
+            "createdAt": "2026-11-01T00:00:00.000Z", "updatedAt": "2026-11-01T00:00:00.000Z"
+        }))
+        .unwrap();
+        environment_summary(&environment)
+    }
+
+    #[test]
+    fn state_lines_and_summaries_name_identity_and_health_without_inventing_either() {
+        assert_eq!(state_line(json!({})), "a1b2c3d · healthy");
+        assert_eq!(state_line(json!({ "source": "unknown", "health": "unknown", "version": null, "commit": null })), "No deployed version · state unknown");
+        assert_eq!(state_line(json!({ "health": "degraded", "commit": null })), "1.4.0 · degraded");
+        assert_eq!(summary(state(json!({}))), "Production · a1b2c3d · healthy");
+        assert_eq!(summary(state(json!({ "stale": true }))), "Production · a1b2c3d · healthy · stale");
+        assert_eq!(summary(state(json!({ "source": "unknown", "health": "unknown" }))), "Production · state unknown");
+    }
+
+    #[test]
+    fn candidates_and_blockers_read_as_one_line() {
+        let candidate = |value| candidate_label(&serde_json::from_value(value).unwrap());
+        assert_eq!(candidate(json!({ "version": "a1b2c3d", "commit": "a1b2c3d4e5f6", "source": "repository", "detectedAt": null, "features": [] })), "a1b2c3d");
+        assert_eq!(candidate(json!({ "version": null, "commit": null, "source": "unknown", "detectedAt": null, "features": [] })), "No merged change is ready");
+        let blocker: EnvironmentBlocker = serde_json::from_value(json!({
+            "kind": "flag", "key": "new-checkout", "label": "Feature flag new-checkout is off", "detail": "Turn it on in the provider before releasing."
+        }))
+        .unwrap();
+        assert_eq!(environment_blocker_line(&blocker), "Feature flag new-checkout is off: Turn it on in the provider before releasing.");
+    }
+
+    #[test]
+    fn a_release_confirmation_names_the_environment_and_version_the_user_saw() {
+        let base = ReleaseConfirmationInput {
+            environment_name: "Production".into(),
+            version: "a1b2c3d".into(),
+            confirm_environment: "Production".into(),
+            confirm_version: "a1b2c3d".into(),
+            confirmed: true,
+        };
+        let issue = |change: &dyn Fn(&mut ReleaseConfirmationInput)| {
+            let mut input = base.clone();
+            change(&mut input);
+            release_confirmation_issue(&input).map(|issue| issue.to_lowercase())
+        };
+        assert_eq!(issue(&|_| {}), None);
+        assert!(issue(&|input| input.confirmed = false).unwrap().contains("confirm the release"));
+        assert!(issue(&|input| input.confirm_environment = "production".into()).unwrap().contains("environment name"));
+        // Surrounding whitespace is forgiven; a different name is not.
+        assert_eq!(issue(&|input| input.confirm_environment = " Production ".into()), None);
+        assert!(issue(&|input| input.confirm_environment = "Staging".into()).unwrap().contains("environment name"));
+        assert!(issue(&|input| input.confirm_version = "v1.4.0".into()).unwrap().contains("version"));
+    }
+
+    #[test]
+    fn releases_sort_newest_first_with_a_stable_tie_break() {
+        let release = |id: &str, created_at: &str| -> ReleaseView {
+            serde_json::from_value(json!({
+                "id": id, "environmentId": "e", "environmentName": "Production", "version": "v", "commit": null, "status": "succeeded",
+                "triggeredBy": "u", "message": "", "blockers": [], "steps": [], "createdAt": created_at, "finishedAt": null
+            }))
+            .unwrap()
+        };
+        let mut rows = vec![release("rel_b", "2026-11-13T10:00:00.000Z"), release("rel_a", "2026-11-13T10:00:00.000Z"), release("rel_c", "2026-11-13T11:00:00.000Z")];
+        sort_releases(&mut rows);
+        assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["rel_c", "rel_a", "rel_b"]);
     }
 }

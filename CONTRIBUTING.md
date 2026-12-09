@@ -45,9 +45,9 @@ agents alike. The rules you are most likely to meet:
   or UI pattern; extract it into the shared module and reuse it.
 - **The native app is the only client.** New screens and client behaviour go
   in `apps/native`; new API routes go in the Rust server (`apps/server`).
-- **Contracts change in both languages at once.** A change to
-  `packages/contracts` changes `crates/contracts` in the same commit, and the
-  fixtures are regenerated with `pnpm --filter @autopilot/contracts fixtures`.
+- **Contracts live in Rust.** `crates/contracts` is the source of truth;
+  `packages/contracts` keeps only the types the docs portal reads, updated in
+  the same commit when a documented shape changes.
 - **Docs follow the code.** Routes, commands, MCP tools and crates are
   documented where they are declared; run `pnpm docs:generate` and commit what
   it writes. `pnpm docs:check` runs on every pull request.
@@ -59,8 +59,8 @@ Run what your change touches before you open a pull request:
 
 ```sh
 pnpm typecheck
-pnpm test             # contracts, API and plugin suites
-pnpm contracts:test   # Rust contracts against the TypeScript fixtures
+pnpm test             # docs portal and plugin suites
+pnpm contracts:test   # the contracts crate and its frozen fixtures
 pnpm server:test      # the Rust control plane
 pnpm worker:test      # the Rust worker and its harness plugins
 pnpm native:test      # native app logic

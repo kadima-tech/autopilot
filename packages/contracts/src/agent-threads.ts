@@ -59,11 +59,6 @@ export interface AgentThreadView {
   messages: AgentThreadMessage[];
 }
 
-/** The row a main conversation keeps for one exchange: `{ threadId, exchangeId }`, no message. */
-export const AGENT_THREAD_EVENT = "agent.thread";
-/** The reply as the asking agent's next turn reads it; no transcript shows it. */
-export const AGENT_REPLY_EVENT = "agent.reply";
-
 /** The author an agent's message to another agent carries on its stored row (`payload.from`). */
 export interface AgentAuthor {
   kind: "agent";
@@ -82,13 +77,3 @@ export const AgentAuthorSchema = z.object({
 
 /** `payload.agentThread` on an agent's question to a worker: the exchange it opens. */
 export const AgentThreadRefSchema = z.object({ threadId: Id, exchangeId: Id });
-
-/** The agent that wrote a stored message, or null when the user (or the platform) did. */
-export function agentAuthor(payload: unknown): AgentAuthor | null {
-  const from = payload && typeof payload === "object" ? (payload as { from?: unknown }).from : undefined;
-  if (!from || typeof from !== "object") return null;
-  const { kind, role, name } = from as Record<string, unknown>;
-  if (kind !== "agent" || typeof name !== "string" || !name.trim()) return null;
-  if (!(PARTY_KINDS as readonly unknown[]).includes(role)) return null;
-  return { kind: "agent", role: role as AgentPartyKind, name: name.trim() };
-}

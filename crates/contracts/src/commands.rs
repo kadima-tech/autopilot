@@ -1,5 +1,5 @@
-//! Commands (`CommandPayloads` in `index.ts`): every write a client sends to
-//! `/api/commands`, validated exactly as the TypeScript schemas do.
+//! Commands: every write a client sends to `/api/commands`, and the schema
+//! each one is validated against.
 
 use serde_json::{Map, Value};
 
@@ -1333,5 +1333,48 @@ mod tests {
         };
         assert_eq!(cleared.assignee_id, Some(None));
         assert_eq!(cleared.assignee_name, None);
+    }
+
+    #[test]
+    fn the_head_of_product_keeps_a_harness_choice_but_sends_and_stops_only_through_its_own_routes() {
+        let chat = json!({ "surface": "supervisor", "id": crate::supervisor::SUPERVISOR_ID });
+        assert!(parse_command("chat.harness.select", Some(&json!({ "ref": chat, "adapter": "codex", "model": "gpt-5" }))).is_ok());
+        assert!(parse_command("chat.harness.select", Some(&json!({ "ref": chat, "adapter": null }))).is_ok());
+        assert!(parse_command("chat.send", Some(&json!({ "ref": chat, "text": "Hi", "requestKey": "k" }))).is_err());
+        assert!(parse_command("chat.stop", Some(&json!({ "ref": chat }))).is_err());
+    }
+
+    #[test]
+    fn a_repository_input_carries_the_checkout_it_came_from_and_one_without_still_parses() {
+        let parsed: RepositoryInput = crate::parse(&json!({ "remoteUrl": "git@github.com:acme/app.git", "localCheckout": { "path": " /Users/me/app ", "machineId": "m-1" } })).unwrap();
+        assert_eq!(serde_json::to_value(parsed.local_checkout).unwrap(), json!({ "path": "/Users/me/app", "machineId": "m-1" }));
+        assert!(crate::parse::<RepositoryInput>(&json!({ "remoteUrl": "/Users/me/app" })).unwrap().local_checkout.is_none());
+        assert!(crate::parse::<RepositoryInput>(&json!({ "localCheckout": { "path": "/x" } })).is_err());
+    }
+
+    #[test]
+    fn the_vault_save_command_carries_ciphertext_and_metadata_only_and_an_old_rotation_parses() {
+        let vector: Value = serde_json::from_str(include_str!("../data/project-vault.vectors.json")).unwrap();
+        let credentials: Value = serde_json::from_str(include_str!("../data/harness-credentials.vectors.json")).unwrap();
+        let save = json!({ "projectId": "proj_1", "repoId": "repo_1", "path": ".env", "ciphertext": vector["ciphertext"], "size": 27, "sha256": "a".repeat(64), "mode": 0o600 });
+        let with = |field: &str, value: Value| {
+            let mut payload = save.clone();
+            payload[field] = value;
+            parse_command("project.vault.file.save", Some(&payload))
+        };
+        assert!(parse_command("project.vault.file.save", Some(&save)).is_ok());
+        assert!(with("size", json!(256 * 1024 + 1)).is_err());
+        assert!(with("mode", json!(0o1000)).is_err());
+        let mut full = save.clone();
+        full["sourceMachineId"] = json!("m-1");
+        let CommandInput::ProjectVaultFileSave(parsed) = parse_command("project.vault.file.save", Some(&full)).unwrap() else { panic!("project.vault.file.save") };
+        let mut fields: Vec<String> = serde_json::to_value(parsed).unwrap().as_object().unwrap().keys().cloned().collect();
+        fields.sort();
+        assert_eq!(fields, ["ciphertext", "mode", "path", "projectId", "repoId", "sha256", "size", "sourceMachineId"], "ciphertext and metadata only");
+        let rotate = json!({ "recoveryWrap": credentials["recovery"]["wrap"], "recipients": [], "credentials": [] });
+        assert!(parse_command("harness.vault.rotate", Some(&rotate)).is_ok());
+        let mut with_files = rotate.clone();
+        with_files["projectFiles"] = json!([{ "id": "pvf_1", "ciphertext": vector["ciphertext"] }]);
+        assert!(parse_command("harness.vault.rotate", Some(&with_files)).is_ok());
     }
 }

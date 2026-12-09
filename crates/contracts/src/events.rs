@@ -1,4 +1,4 @@
-//! Events (`EventPayloads` and friends in `index.ts`): the workstream event
+//! Events: the workstream event
 //! log's payload schemas, and the caps applied at every boundary so one
 //! pathological event stays bounded.
 

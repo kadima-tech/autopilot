@@ -1,4 +1,4 @@
-//! Harnesses as observed on a machine (the "Harnesses" section of `index.ts`):
+//! Harnesses as observed on a machine:
 //! detection, live model catalogs, subscription usage, instances, profiles.
 
 use serde_json::{Map, Value};

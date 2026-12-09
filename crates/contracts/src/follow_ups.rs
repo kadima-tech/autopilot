@@ -1,4 +1,4 @@
-//! Follow-ups (`follow-ups.ts`): optional recommendations an engineering
+//! Follow-ups: optional recommendations an engineering
 //! stream leaves at sign-off. Never blockers.
 
 pub const FOLLOW_UP_MAX_COUNT: usize = 8;
@@ -31,5 +31,6 @@ mod tests {
         assert_eq!(clean_follow_ups(&["  Share  counters ", "", "Share counters", "Document 429s"]), ["Share counters", "Document 429s"]);
         let many: Vec<String> = (0..FOLLOW_UP_MAX_COUNT + 3).map(|i| format!("item {i}")).collect();
         assert_eq!(clean_follow_ups(&many).len(), FOLLOW_UP_MAX_COUNT);
+        assert_eq!(clean_follow_ups(&["x".repeat(FOLLOW_UP_MAX_LENGTH + 50)])[0].chars().count(), FOLLOW_UP_MAX_LENGTH);
     }
 }

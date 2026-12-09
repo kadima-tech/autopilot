@@ -1,4 +1,4 @@
-//! The core domain vocabulary from `index.ts`: statuses, kinds and stages,
+//! The core domain vocabulary: statuses, kinds and stages,
 //! their labels, and the board's ordering rule.
 
 use crate::{contract, view};

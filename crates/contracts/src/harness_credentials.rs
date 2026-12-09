@@ -1,4 +1,4 @@
-//! Harness credentials (`harness-credentials.ts`).
+//! Harness credentials.
 //!
 //! The scheme is defined once; the API, the worker and the native app all use
 //! this implementation:
@@ -9,8 +9,8 @@
 //! - recovery: HKDF-SHA256(recovery key) -> XChaCha20-Poly1305 over the vault
 //!   key.
 //!
-//! `harness-credentials.vectors.json` is shared with the TypeScript tests, so
-//! both implementations are held to the same bytes.
+//! `harness-credentials.vectors.json` holds frozen vectors, so the bytes on
+//! the wire cannot drift.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -758,7 +758,7 @@ mod tests {
 
     fn vectors() -> Vectors {
         serde_json::from_str(include_str!(
-            "../../../packages/contracts/src/harness-credentials.vectors.json"
+            "../data/harness-credentials.vectors.json"
         ))
         .expect("the shared credential vectors parse")
     }
@@ -896,5 +896,26 @@ mod tests {
         let sealed = seal_bytes_for_recipient(b"hello", &v.recipient_a.public_key, None).unwrap();
         assert_eq!(open_sealed_value(&sealed, &v.recipient_a.secret_key).unwrap(), b"hello");
         assert!(seal_bytes_for_recipient(b"", &v.recipient_a.public_key, None).is_err());
+    }
+
+    #[test]
+    fn every_harness_with_a_headless_credential_has_exactly_one_spec() {
+        crate::harnesses::register_fixture_definitions();
+        let specs = harness_credential_specs();
+        let mut harnesses: Vec<&str> = specs.iter().map(|spec| spec.harness_id.as_str()).collect();
+        harnesses.sort();
+        assert_eq!(harnesses, ["claude", "codex", "dsh", "grok", "opencode"]);
+        for spec in &specs {
+            assert_eq!(credential_spec_for_harness(&spec.harness_id).map(|found| found.env_var), Some(spec.env_var.clone()));
+            assert_eq!(credential_spec_for_kind(&spec.kind).map(|found| found.harness_id), Some(spec.harness_id.clone()));
+            assert!(is_harness_credential_kind(&spec.kind));
+            assert!(!spec.help.is_empty(), "{}", spec.harness_id);
+        }
+        assert_eq!(credential_spec_for_harness("antigravity"), None);
+        assert!(!is_harness_credential_kind("plaintext"));
+        assert!(REFRESH_TOKEN_REFUSAL.contains("CLAUDE_CODE_OAUTH_TOKEN") && REFRESH_TOKEN_REFUSAL.contains("API key"));
+        assert_eq!(refresh_token_refusal("sk-proj-abc"), None);
+        assert_eq!(refresh_token_login_file("/home/u/.claude/.credentials.json").as_deref(), Some("claude"));
+        assert_eq!(refresh_token_login_file("C:\\Users\\u\\.codex\\auth.json").as_deref(), Some("codex"));
     }
 }

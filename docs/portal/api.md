@@ -109,16 +109,13 @@ The Rust server runs every command type; idempotency keys are kept in
 
 ## Contracts
 
-Request and response shapes come from the contracts, in two languages until
-the API has moved to Rust:
+Request and response shapes come from the contracts:
 
-- `packages/contracts` (TypeScript, zod) is the source. Its schemas validate
-  commands and inputs, and its interfaces describe the read models.
-- `crates/contracts` (Rust, `autopilot-contracts`) is the same contract. It is
-  held to the TypeScript by generated fixtures in
-  `packages/contracts/src/fixtures` (every schema's verdicts, the constants,
-  the prompts), so both languages accept and refuse the same input with the
-  same messages.
+- `crates/contracts` (Rust, `autopilot-contracts`) is the source. Its
+  schemas validate commands and inputs with zod's messages, held to recorded
+  verdicts by the frozen fixtures in `crates/contracts/data/fixtures`.
+- `packages/contracts` (TypeScript, zod) is docs-only: these reference pages
+  are generated from its types and schemas.
 
 A Rust client or tool should depend on `autopilot-contracts` rather than copy a
 type; the native app does.

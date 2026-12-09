@@ -1,4 +1,4 @@
-//! Repository providers and change requests (`index.ts`): the one reading of a
+//! Repository providers and change requests: the one reading of a
 //! forge's mergeability that the UI and the merge command both use.
 
 use std::sync::OnceLock;

@@ -6,10 +6,10 @@ rule for this: `bash:gh` and `bash:git ls-remote` are default rules. Autopilot
 intercepts only the operations listed below.
 
 The authoritative list is `GITHUB_INTERCEPTS` in
-`packages/contracts/src/github-access.ts`. Each entry there carries its reason
+`crates/contracts/data/fixtures/constants.json`, read by
+`crates/contracts/src/github_access.rs`. Each entry carries its reason
 (`why`) and the commands it matches (`examples`), and those examples are the
-table's own tests in TypeScript and in Rust (`crates/contracts/src/github_access.rs`
-reads the same table from `constants.json`). This page explains the model and
+table's own tests. This page explains the model and
 summarises the list. When the two differ, the table is right.
 
 ## How a call is decided

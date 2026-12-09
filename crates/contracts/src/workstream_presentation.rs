@@ -1,8 +1,8 @@
-//! How a workstream is presented (`workstream-presentation.ts`): the state its
+//! How a workstream is presented: the state its
 //! header and sidebar row show, its sidebar group, whether it is active or
 //! needs the user, and whether the "This run stopped." banner shows.
-//! `fixtures/presentation.json` holds inputs with the TypeScript answers, and
-//! the tests below hold this port to them.
+//! `fixtures/presentation.json` holds inputs with their frozen answers, and
+//! the tests below hold this module to them.
 
 use crate::change_request::{change_request_readiness, ChangeRequestReadiness, ChangeRequestStatus};
 
@@ -291,7 +291,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const VECTORS: &str = include_str!("../../../packages/contracts/src/fixtures/presentation.json");
+    const VECTORS: &str = include_str!("../data/fixtures/presentation.json");
 
     #[test]
     fn presentation_matches_typescript() {

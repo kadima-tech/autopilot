@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
-import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema, UserConstraintsSchema } from "./discovery";
-import { APPLICATION_NAME_MAX, applicationIdSchema } from "./applications";
-import { PROJECT_MCP_NAME_MAX, ProjectMcpFieldsSchema } from "./project-mcps";
+import { APPLICATION_NAME_MAX,applicationIdSchema } from "./applications";
+import { DISCOVERY_PACKAGES_MAX,DiscoveryPackageSchema,UserConstraintsSchema } from "./discovery";
+import type { ProjectNoteStatus,ProjectNoteTicketLink } from "./index";
+import { PROJECT_MCP_NAME_MAX,ProjectMcpFieldsSchema } from "./project-mcps";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -39,29 +39,7 @@ export type PlanningFocus = z.infer<typeof PlanningFocusSchema>;
  */
 export const DesignDecisionSchema = z.enum(["required", "not_required"]);
 export type DesignDecision = z.infer<typeof DesignDecisionSchema>;
-export const DESIGN_DECISION_HEADING = "## Design decision";
 export const DESIGN_DECISION_MAX_REASON = 2000;
-
-/** The human-readable decision recorded on the feature ticket. */
-export function designDecisionNote(decision: DesignDecision, reason: string): string {
-  const verdict = decision === "required" ? "Required" : "Not required";
-  return [DESIGN_DECISION_HEADING, "", `${verdict} — ${reason.trim()}`].join("\n");
-}
-
-/**
- * Put the latest design decision on a ticket objective without duplicating an
- * older one. The reserved section is always written last, so replacing the tail
- * is enough and human-written objective text above it is preserved.
- */
-export function withDesignDecision(
-  objective: string,
-  decision: DesignDecision,
-  reason: string,
-): string {
-  const base = objective.replace(/(?:^|\n\n)## Design decision\n[\s\S]*$/, "").trim();
-  const note = designDecisionNote(decision, reason);
-  return base ? `${base}\n\n${note}` : note;
-}
 
 /** A decision is only meaningful with a reason; older proposals had neither. */
 function validateDesignDecision(
@@ -282,29 +260,6 @@ export const RefineNoteProposalSchema = z.object({
     .max(DESIGN_DECISION_MAX_REASON),
 });
 export type RefineNoteProposalInput = z.infer<typeof RefineNoteProposalSchema>;
-
-/** The ticket objective carries the high-level proposal; never implementation steps. */
-export function refinementTicketObjective(input: {
-  outcome: string;
-  boundaries: string;
-  acceptanceCriteria: string;
-  designDecision?: DesignDecision;
-  designReason?: string;
-}): string {
-  const objective = [
-    "## Outcome",
-    input.outcome.trim(),
-    "",
-    "## Boundaries",
-    input.boundaries.trim(),
-    "",
-    "## Acceptance criteria",
-    input.acceptanceCriteria.trim(),
-  ].join("\n");
-  return input.designDecision && input.designReason
-    ? withDesignDecision(objective, input.designDecision, input.designReason)
-    : objective;
-}
 /** Who originated a planning surface. MCP conversations are visible approval surfaces, not a second PM. */
 /** `canvas` is the design canvas's own agent: a project conversation outside the PM's threads. */
 /** `agent` is where the PM answers another agent's questions (agent-threads.ts); it is never listed. */
@@ -419,44 +374,4 @@ export interface NoteRefinementSession {
   notes: NoteRefinementItem[];
   createdAt: string;
   updatedAt: string;
-}
-
-/**
- * Harness file readers cap a single line (Claude Code and DSH both cut at
- * 2,000 characters) and replace the rest with a truncation marker. A PM
- * snapshot is mostly JSON, so one long plan body or message would hide every
- * field after it and make the PM fetch live context instead of planning.
- */
-export const PLANNING_CONTEXT_MAX_LINE_LENGTH = 2_000;
-
-/**
- * Break lines longer than `max` while preserving every character.
- *
- * A snapshot is read as text rather than parsed back into JSON, so wrapping is
- * safe. Breaking near whitespace keeps JSON keys and prose readable; a value
- * with no break point (a long URL or token) is split at the limit.
- */
-export function wrapPlanningContext(text: string, max = PLANNING_CONTEXT_MAX_LINE_LENGTH): string {
-  const width = Math.max(2, Math.floor(max));
-  return text
-    .split("\n")
-    .flatMap((line) => {
-      if (line.length <= width) return [line];
-      const lines: string[] = [];
-      let rest = line;
-      while (rest.length > width) {
-        const space = rest.lastIndexOf(" ", width - 1);
-        let cut = space > width / 2 ? space + 1 : width;
-        // Do not split a surrogate pair: the file is UTF-8, so half a pair
-        // would be written as a replacement character and lose content.
-        const before = rest.charCodeAt(cut - 1);
-        const after = rest.charCodeAt(cut);
-        if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) cut -= 1;
-        lines.push(rest.slice(0, cut));
-        rest = rest.slice(cut);
-      }
-      lines.push(rest);
-      return lines;
-    })
-    .join("\n");
 }

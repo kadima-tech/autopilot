@@ -1,4 +1,4 @@
-//! Every exported TypeScript constant (`packages/contracts/src/fixtures/constants.json`)
+//! Every frozen constant (`crates/contracts/data/fixtures/constants.json`)
 //! has a Rust value that serialises to the same JSON. Tables Rust reads from
 //! the fixture are decoded into their Rust types and serialised again, so a
 //! field the Rust type drops or renames fails here.

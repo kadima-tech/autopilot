@@ -1,4 +1,4 @@
-//! Worker protocol versions and the lease's `chat` block (`worker-protocol.ts`).
+//! Worker protocol versions and the lease's `chat` block.
 //!
 //! v1 leases carry `purpose` and worker messages are prefixed by it; v2 leases
 //! also carry `chat` and messages are unprefixed, naming their `surface`. Each
@@ -432,5 +432,106 @@ mod tests {
         assert_eq!(read_lease_message(Some(&json!("event")), Some(&json!("nope"))).unwrap().surface, None);
         assert_eq!(read_lease_message(Some(&json!("event")), Some(&json!("nope"))).unwrap().agent, None);
         assert!(read_lease_message(Some(&json!("hello")), None).is_none());
+    }
+
+    fn grant_ids(chat: &LeaseChat) -> Vec<&str> {
+        chat.tool_grants.iter().map(|grant| grant.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_workstream_lease_grants_only_the_tools_it_has_an_endpoint_for() {
+        let tools = LeaseToolUrls { open_change_url: Some(None), image_url: Some(Some("http://api/image".into())), ..Default::default() };
+        let chat = lease_chat(ChatSurface::Workstream, &LeaseChatOptions { tools: Some(&tools), ..Default::default() });
+        assert_eq!(serde_json::to_value(&chat.tool_grants).unwrap(), json!([{ "id": "image.add", "url": "http://api/image" }]));
+        assert_eq!(chat.workspace, ChatWorkspace::GitWorktree);
+        assert_eq!(chat.context_file, None);
+        assert_eq!(chat.output, None);
+        let design = lease_chat(ChatSurface::Design, &LeaseChatOptions { conflict_fix: true, ..Default::default() });
+        assert_eq!(design.prompt_parts, vec![PromptPartId::RoleDesign]);
+    }
+
+    #[test]
+    fn a_breakout_refines_but_does_not_plan_or_configure_and_the_pm_does_both() {
+        let tools = LeaseToolUrls { open_change_url: Some(None), image_url: Some(Some(String::new())), planning_url: Some(Some("http://api/planning/tools".into())), ..Default::default() };
+        let options = LeaseChatOptions { tools: Some(&tools), ..Default::default() };
+        let planning = lease_chat(ChatSurface::Planning, &options);
+        assert_eq!(
+            grant_ids(&planning),
+            vec!["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"]
+        );
+        assert_eq!(
+            grant_ids(&lease_chat(ChatSurface::Breakout, &options)),
+            vec!["planning.context", "planning.focus", "planning.action", "planning.refine", "planning.note", "planning.memory"]
+        );
+        assert_eq!(planning.context_file.map(|file| file.file).as_deref(), Some("project-context.txt"));
+    }
+
+    #[test]
+    fn shared_library_grants_replace_the_defaults_and_keep_their_version() {
+        let tools = LeaseToolUrls { open_change_url: Some(Some("http://api/pr".into())), image_url: Some(Some("http://api/image".into())), ..Default::default() };
+        let grant = LeaseToolGrant { id: "image.add".into(), url: "http://api/image".into(), version: Some(4), usage: None };
+        let chat = lease_chat(ChatSurface::Workstream, &LeaseChatOptions { tools: Some(&tools), tool_grants: Some(vec![grant.clone()]), ..Default::default() });
+        assert_eq!(chat.tool_grants, vec![grant]);
+        // The prompt advertises only the granted verb.
+        assert!(chat.prompt_parts.contains(&PromptPartId::ToolImage));
+        assert!(!chat.prompt_parts.contains(&PromptPartId::ToolPr));
+    }
+
+    #[test]
+    fn design_and_supervisor_leases_declare_their_files_and_have_no_tools() {
+        let design = lease_chat(ChatSurface::Design, &LeaseChatOptions::default());
+        assert!(design.tool_grants.is_empty());
+        assert_eq!(design.context_file.map(|file| file.file).as_deref(), Some("design-context.txt"));
+        assert_eq!(serde_json::to_value(&design.output).unwrap(), json!({ "kind": "json-file", "file": "design-artifact.json", "maxBytes": 3 * 1024 * 1024 }));
+        let tools = LeaseToolUrls {
+            open_change_url: Some(Some("http://api/pr".into())),
+            image_url: Some(Some("http://api/image".into())),
+            planning_url: Some(Some("http://api/planning/tools".into())),
+            ..Default::default()
+        };
+        let supervisor = lease_chat(ChatSurface::Supervisor, &LeaseChatOptions { tools: Some(&tools), ..Default::default() });
+        assert!(supervisor.tool_grants.is_empty());
+        assert_eq!(supervisor.prompt_parts, vec![PromptPartId::RoleSupervisor, PromptPartId::UiA2ui]);
+        assert_eq!(supervisor.workspace, ChatWorkspace::Scratch);
+        assert_eq!(supervisor.context_file.map(|file| file.file).as_deref(), Some("portfolio-context.txt"));
+    }
+
+    #[test]
+    fn a_v1_lease_without_chat_derives_what_a_v2_control_plane_sends() {
+        let tools = LeaseToolUrls { open_change_url: Some(Some("http://api/pr".into())), image_url: Some(Some("http://api/image".into())), ..Default::default() };
+        assert_eq!(
+            chat_for_lease(None, None, true, Some(&tools)),
+            lease_chat(ChatSurface::Workstream, &LeaseChatOptions { tools: Some(&tools), conflict_fix: true, ..Default::default() })
+        );
+        assert_eq!(
+            chat_for_lease(None, Some(LeasePurpose::Breakout), false, Some(&tools)),
+            lease_chat(ChatSurface::Breakout, &LeaseChatOptions { tools: Some(&tools), ..Default::default() })
+        );
+        let sent = lease_chat(ChatSurface::Planning, &LeaseChatOptions::default());
+        assert_eq!(chat_for_lease(Some(&sent), Some(LeasePurpose::Design), false, None), sent);
+    }
+
+    #[test]
+    fn lease_message_headers_and_reads_cover_every_surface() {
+        let header = |kind, surface, protocol| serde_json::to_value(lease_message_header(kind, surface, protocol)).unwrap();
+        assert_eq!(header(LeaseMessageKind::Complete, "design", 1), json!({ "type": "design.complete" }));
+        assert_eq!(header(LeaseMessageKind::Heartbeat, "workstream", 1), json!({ "type": "heartbeat" }));
+        assert_eq!(header(LeaseMessageKind::Event, "breakout", 2), json!({ "type": "event", "surface": "breakout" }));
+        let read = |kind: serde_json::Value, surface: Option<serde_json::Value>| {
+            let message = read_lease_message(Some(&kind), surface.as_ref()).unwrap();
+            (message.kind, message.surface, message.agent, message.protocol)
+        };
+        assert_eq!(read(json!("heartbeat"), None), (LeaseMessageKind::Heartbeat, Some(ChatSurface::Workstream), Some("workstream".into()), 1));
+        assert_eq!(read(json!("planning.event"), None), (LeaseMessageKind::Event, Some(ChatSurface::Planning), Some("planning".into()), 1));
+        assert_eq!(read(json!("complete"), Some(json!("design"))), (LeaseMessageKind::Complete, Some(ChatSurface::Design), Some("design".into()), 2));
+        assert_eq!(read(json!("complete"), Some(json!("supervisor"))), (LeaseMessageKind::Complete, Some(ChatSurface::Supervisor), Some("supervisor".into()), 2));
+        assert!(read_lease_message(Some(&json!("planning.hello")), None).is_none());
+    }
+
+    #[test]
+    fn the_voice_lease_swaps_the_supervisor_role_for_the_voice_role_with_its_context_inline() {
+        let chat = lease_chat(ChatSurface::Supervisor, &LeaseChatOptions { voice: true, ..Default::default() });
+        assert_eq!(chat.prompt_parts, vec![PromptPartId::RoleVoice]);
+        assert_eq!(chat.context_file, None, "the context is inline in the objective");
     }
 }

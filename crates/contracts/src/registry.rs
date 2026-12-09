@@ -1,6 +1,6 @@
-//! The TypeScript names of every schema, for the conformance fixture: each
-//! exported zod schema, each command payload and each event payload maps to
-//! its Rust schema here.
+//! The wire names of every schema, for the conformance fixture: each named
+//! schema, each command payload and each event payload maps to its Rust
+//! schema here.
 
 use crate::schema::{Contract, Schema};
 
@@ -195,10 +195,10 @@ fn value<T: serde::Serialize>(value: T) -> serde_json::Value {
 
 macro_rules! constants {
     ($($name:literal => $value:expr),* $(,)?) => {
-        /// Every exported TypeScript constant's Rust value, by name.
+        /// Every frozen constant's Rust value, by name.
         pub const CONSTANT_NAMES: &[&str] = &[$($name),*];
 
-        /// The Rust value of one exported TypeScript constant, as JSON.
+        /// The Rust value of one frozen constant, as JSON.
         pub fn constant(name: &str) -> Option<serde_json::Value> {
             match name {
                 $($name => Some(value($value)),)*

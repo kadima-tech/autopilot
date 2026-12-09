@@ -1,4 +1,4 @@
-//! Shared tool management (`tools.ts`).
+//! Shared tool management.
 //!
 //! A tool is defined once in the install-wide library, then granted to an agent
 //! role or a project; every grant pins the version it was made against.

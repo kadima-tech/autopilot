@@ -1,5 +1,5 @@
-//! Replays `packages/contracts/src/fixtures/prompts.json`: each run's lease
-//! `chat` block and composed prompt must be byte-identical to the TypeScript.
+//! Replays `crates/contracts/data/fixtures/prompts.json`: each run's lease
+//! `chat` block and composed prompt must be byte-identical to the frozen one.
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::DesignHandoffReference;
@@ -8,7 +8,7 @@ use autopilot_contracts::tools::LeaseToolGrant;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions, LeaseToolUrls};
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("../../../packages/contracts/src/fixtures/prompts.json");
+const FIXTURE: &str = include_str!("../data/fixtures/prompts.json");
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)

@@ -3,7 +3,7 @@
 //! A contract type is written once, as a Rust struct or enum. The attribute
 //! gives it its serde shape (camelCase fields, the TypeScript optional/null
 //! rules) and, for `#[contract]`, a zod-compatible [`Schema`] that validates and
-//! normalises untrusted JSON exactly like `packages/contracts` does. Nothing
+//! normalises untrusted JSON exactly as zod did when the contract was TypeScript. Nothing
 //! else declares the fields a second time.
 //!
 //! Field rules (`#[contract(...)]` on a field):

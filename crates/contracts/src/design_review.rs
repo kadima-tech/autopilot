@@ -1,4 +1,4 @@
-//! Design review flow v1 (`design-review.ts`).
+//! Design review flow v1.
 //!
 //! A control-plane record attached to a project and, optionally, one planning
 //! ticket. It never changes ticket status; completing a review only creates the
