@@ -12,7 +12,7 @@ use autopilot_worker_kit::git::finalize_run;
 use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env};
 use autopilot_worker_kit::homes::session_home;
 use autopilot_worker_kit::json::str_of;
-use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, ModelProbe};
+use autopilot_worker_kit::models::{clean_lines, cli_model_catalog, dedupe, from_id, strip_bullet, LiveProbe, ModelProbe};
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{credential_env, harness_exit, run_harness, setting, HarnessExit, HarnessRun};
 use autopilot_worker_kit::tool_calls::{edit_from_diff, worktree_path, ToolCallRef, ToolCallResult, ToolCalls};
@@ -69,7 +69,8 @@ impl Stream {
 
 fn run_model(ctx: &AdapterContext) -> anyhow::Result<(String, Option<local::LocalModel>)> {
     let base = setting(ctx, "baseUrl");
-    let chosen = ctx.model.trim();
+    let chosen = local::native_model(&ctx.model);
+    let chosen = if autopilot_contracts::harness::is_harness_default_model(Some(chosen)) { "" } else { chosen };
     let requested = if chosen.contains('/') || (!chosen.is_empty() && base.is_some()) {
         chosen.to_owned()
     } else {
@@ -83,6 +84,9 @@ fn run_model(ctx: &AdapterContext) -> anyhow::Result<(String, Option<local::Loca
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("opencode", "opencode");
     let (model, server) = run_model(ctx)?;
+    if let Some(item) = server.as_ref() {
+        local::preflight(&LiveProbe, item).await.map_err(anyhow::Error::msg)?;
+    }
     // Workstream-scoped: OpenCode keeps sessions in XDG_DATA_HOME, so a per-run directory would make the next `--session` unresolvable.
     let home = session_home(ctx, "opencode-home").await?;
     for dir in ["data", "cache", "state"] {
@@ -289,5 +293,18 @@ mod tests {
         let (model, server) = run_model(&ctx).unwrap();
         assert_eq!(model, "ollama/qwen4:35b");
         assert_eq!(server.unwrap().base_url, "http://mac.local:11434/v1");
+    }
+
+    #[test]
+    fn the_model_stored_on_a_lease_starts_the_same_run_as_the_native_id() {
+        let mut ctx = autopilot_worker_kit::testing::context(std::path::Path::new("/repo"));
+        ctx.model = "opencode/ollama/qwen4:35b-a3b-nvfp4".into();
+        let (model, server) = run_model(&ctx).unwrap();
+        assert_eq!(model, "ollama/qwen4:35b-a3b-nvfp4");
+        assert!(server.is_some());
+        ctx.model = "opencode/big-pickle".into();
+        assert_eq!(run_model(&ctx).unwrap().0, "opencode/big-pickle");
+        ctx.model = "opencode/default".into();
+        assert!(run_model(&ctx).unwrap().1.is_none());
     }
 }
