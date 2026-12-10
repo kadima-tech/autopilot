@@ -75,7 +75,17 @@ impl EngineeringScreen {
         }
     }
 
+    /// Linked steps are often archived; resolve their names without opening the archive group.
+    fn load_archive_for_links(&mut self, ws: &Workstream, cx: &mut Context<Self>) {
+        if self.archived.is_none() && !(ws.previous.is_empty() && ws.next.is_empty()) {
+            self.load_archived(cx);
+        }
+    }
+
     fn upsert(&mut self, workstream: Workstream, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(workstream.id.as_str()) {
+            self.load_archive_for_links(&workstream, cx);
+        }
         let before = self.selected_status();
         let selected = self.selected.as_deref() == Some(workstream.id.as_str());
         let archive_changed = self
@@ -144,6 +154,9 @@ impl EngineeringScreen {
             }
         }
         let missing = !self.workstreams.iter().any(|ws| ws.id == id);
+        if let Some(ws) = self.workstreams.iter().find(|ws| ws.id == id).cloned() {
+            self.load_archive_for_links(&ws, cx);
+        }
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
         self.viewer = None;
