@@ -1,11 +1,3 @@
-//! The native sidebar's status groups, a port of the former workbench
-//! `Sidebar`.
-//!
-//! The web groups the visible workstreams by status, lists one "needs action"
-//! row per attention item (not per workstream), and keeps archived work in a
-//! separate, lazily loaded list. This module computes those groups, their
-//! labels and counts, so a native sidebar renders the same lists.
-
 use crate::api::{Attention, Workstream};
 use crate::present::plural;
 
@@ -20,7 +12,6 @@ pub enum GroupKey {
 }
 
 impl GroupKey {
-    /// Display order, top to bottom. Review & Merge leads.
     pub const ORDER: [GroupKey; 6] = [
         GroupKey::Ready,
         GroupKey::NeedsAction,
@@ -30,7 +21,7 @@ impl GroupKey {
         GroupKey::Archived,
     ];
 
-    /// The web's `GroupKey` string, for persisted open/closed state.
+    /// Persisted open/closed state is keyed by this.
     pub fn key(self) -> &'static str {
         match self {
             GroupKey::Ready => "ready",
@@ -46,7 +37,6 @@ impl GroupKey {
         Self::ORDER.into_iter().find(|group| group.key() == key)
     }
 
-    /// `GROUP_LABEL`.
     pub fn label(self) -> &'static str {
         match self {
             GroupKey::NeedsAction => "Needs Action",
@@ -58,7 +48,6 @@ impl GroupKey {
         }
     }
 
-    /// What an open, empty group says.
     pub fn empty_note(self) -> &'static str {
         match self {
             GroupKey::Ready => "Nothing ready to review or merge.",
@@ -70,7 +59,6 @@ impl GroupKey {
         }
     }
 
-    /// Whether the group starts open (the web store's initial `groups`).
     pub fn open_by_default(self) -> bool {
         matches!(
             self,
@@ -78,19 +66,16 @@ impl GroupKey {
         )
     }
 
-    /// The count badge uses the attention tint for this group only.
     pub fn is_attention(self) -> bool {
         self == GroupKey::NeedsAction
     }
 
-    /// Whether a workstream's row lists here; Needs Action and Archived build their own rows.
     fn holds(self, ws: &Workstream) -> bool {
         !matches!(self, GroupKey::NeedsAction | GroupKey::Archived) && crate::branch::presentation(ws).group.as_str() == self.key()
     }
 }
 
-/// One sidebar row. Needs Action rows carry the attention item they stand
-/// for; a workstream with two items has two rows.
+/// A workstream with two attention items has two Needs Action rows.
 #[derive(Debug, Clone, Copy)]
 pub struct SidebarRow<'a> {
     pub workstream: &'a Workstream,
@@ -98,8 +83,6 @@ pub struct SidebarRow<'a> {
 }
 
 impl SidebarRow<'_> {
-    /// The row title: "Approve execution" for an approval, else the item's
-    /// own title, else the workstream's.
     pub fn title(&self) -> &str {
         match self.attention {
             Some(item) if item.kind == "approval" => "Approve execution",
@@ -110,8 +93,7 @@ impl SidebarRow<'_> {
 }
 
 impl SidebarRow<'_> {
-    /// The row's second line in group `key`, as `Sidebar.tsx` writes it.
-    /// `project` names a project id.
+    /// `project` maps a project id to its name.
     pub fn sub(&self, key: GroupKey, project: impl Fn(&str) -> String) -> String {
         let ws = self.workstream;
         let model = || {
@@ -166,17 +148,12 @@ impl SidebarGroup<'_> {
         self.key.label()
     }
 
-    /// The badge count; the web hides a zero badge.
     pub fn count(&self) -> usize {
         self.rows.len()
     }
 }
 
-/// Every group in [`GroupKey::ORDER`], each listing rows in the order given.
-///
-/// `workstreams` are the visible ones (see [`super::project_filter`]).
-/// `archived` is the separately loaded archive; it is filtered to `project`
-/// here, as the web does, because the archive is not project-scoped on load.
+/// The archive is not project-scoped on load, so it is filtered to `project` here.
 pub fn sidebar_groups<'a>(
     workstreams: &'a [Workstream],
     archived: &'a [Workstream],
@@ -260,7 +237,6 @@ mod tests {
         group.rows.iter().map(|r| r.workstream.id.clone()).collect()
     }
 
-    // The former workbench test: "Review & Merge is the first sidebar group".
     #[test]
     fn review_and_merge_is_the_first_group_above_needs_action() {
         let groups = sidebar_groups(&[], &[], None);
@@ -320,7 +296,6 @@ mod tests {
         );
         assert_eq!(ids(needs), ["a", "a", "b"]);
         assert!(needs.key.is_attention());
-        // The running workstream with an attention item is still running.
         assert_eq!(ids(group(&groups, GroupKey::Running)), ["b"]);
     }
 

@@ -1,10 +1,6 @@
-//! Harness and runtime presentation shared by the surfaces that still show
-//! them: login commands, runtime status and runtime approval.
-
 use crate::api::Runtime;
 use crate::present::{plural, Tone};
 
-/// A harness's dot from its install status, as the usage popover colours it.
 pub fn harness_tone(status: &str) -> Tone {
     match status {
         "ready" => Tone::Green,
@@ -13,10 +9,8 @@ pub fn harness_tone(status: &str) -> Tone {
     }
 }
 
-/// `harnessLoginCommand`: scoped to the instance's config directory when
-/// it has one; `None` when the harness has no known login command.
+/// Scoped to the instance's config directory when it has one.
 pub fn login_command(harness: &crate::api::Harness, config_path: Option<&str>) -> Option<String> {
-    // The harness declares its own login command and the variable that scopes it.
     let login = harness.definition.as_ref()?.local_login.as_ref()?;
     let (command, env) = (login.command.as_str(), login.home_env.as_str());
     Some(match config_path {
@@ -25,7 +19,6 @@ pub fn login_command(harness: &crate::api::Harness, config_path: Option<&str>) -
     })
 }
 
-/// Quote a path for a POSIX shell, leaving ordinary paths untouched.
 pub fn shell_quote(value: &str) -> String {
     let plain = !value.is_empty()
         && value
@@ -38,14 +31,11 @@ pub fn shell_quote(value: &str) -> String {
     }
 }
 
-/// `N runtime(s) online`, the status bar's wording.
 pub fn runtimes_online(runtimes: &[Runtime]) -> String {
     let online = runtimes.iter().filter(|r| r.is_online()).count();
     format!("{online} runtime{} online", plural(online))
 }
 
-/// The fingerprint as the approval screen shows it; an explicit absence is
-/// better than an empty cell for a runtime that has not presented a key.
 pub fn runtime_fingerprint(runtime: &Runtime) -> &str {
     runtime
         .fingerprint
@@ -54,8 +44,6 @@ pub fn runtime_fingerprint(runtime: &Runtime) -> &str {
         .unwrap_or("No key presented")
 }
 
-/// The approval tone: pending needs the user, rejected/removed are red, and an
-/// approved runtime is live.
 pub fn runtime_approval_tone(runtime: &Runtime) -> Tone {
     match runtime.approval() {
         crate::runtime_identity::RuntimeApprovalState::Pending => Tone::Amber,
@@ -65,7 +53,6 @@ pub fn runtime_approval_tone(runtime: &Runtime) -> Tone {
     }
 }
 
-/// The approval state's one-line explanation, including who and when.
 pub fn runtime_approval_detail(runtime: &Runtime) -> String {
     use crate::runtime_identity::RuntimeApprovalState;
     match runtime.approval() {
@@ -88,7 +75,6 @@ pub fn runtime_approval_detail(runtime: &Runtime) -> String {
     }
 }
 
-/// The visible notice when a known id came back with a different key.
 pub fn runtime_key_changed_notice(runtime: &Runtime) -> Option<String> {
     runtime.key_changed_at.as_ref().map(|at| {
         format!(

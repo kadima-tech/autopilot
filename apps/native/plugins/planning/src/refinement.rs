@@ -1,11 +1,3 @@
-//! The refinement session's own surface: the session's notes along the top,
-//! the conversation in the middle and, beside it, the selected note with
-//! every draft ticket it produced. It arranges the shipped session, note and
-//! draft records and decides through the chat's own approval path; the
-//! controls that change a draft put the request in the composer for the
-//! project manager, so nothing is created or changed until the user sends it
-//! and approves the draft.
-
 use super::{Chat, PlanningScreen};
 use autopilot_chat::{decide_key, ChatSource};
 use autopilot_kit::cards::{self, card, hint, row, title};
@@ -20,7 +12,6 @@ use autopilot_ui::{Button, Resizable, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString, Window};
 
 impl PlanningScreen {
-    /// The refinement session the open breakout holds, when it is one.
     pub(super) fn refinement_session(&self, cx: &gpui::App) -> Option<(RefinementSession, Chat)> {
         let (_, chat) = self.thread.as_ref()?;
         let source = chat.read(cx).source().read(cx);
@@ -28,7 +19,6 @@ impl PlanningScreen {
         Some((session, chat.clone()))
     }
 
-    /// Session header, note strip, then the conversation beside the drafts.
     pub(super) fn render_refinement(
         &self,
         session: RefinementSession,
@@ -128,7 +118,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// The source note, its drafts and what can be done with them.
     fn render_note_drafts(
         &self,
         session: &RefinementSession,
@@ -318,7 +307,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// Approve or reject one draft through the chat's own decision path.
     fn decision_button(
         &self,
         target: &str,
@@ -341,8 +329,6 @@ impl PlanningScreen {
         if primary { button.primary() } else { button }.into_any_element()
     }
 
-    /// A control that puts its request for the project manager in the
-    /// composer; sending it is the user's act.
     #[allow(clippy::too_many_arguments)]
     fn request_button(
         &self,

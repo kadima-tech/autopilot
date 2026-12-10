@@ -1,6 +1,4 @@
-//! The global capture tray: `GET /api/note-captures` and
-//! `GET /api/note-captures/:id`. The only note list not scoped to a project:
-//! it holds intake records, and a filed one points at its project note.
+//! The only note list not scoped to a project: it holds intake records.
 
 use axum::extract::{Path, State};
 use axum::routing::get;

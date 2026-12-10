@@ -1,11 +1,3 @@
-//! What needs attention across workstreams, for the Dock badge, the menu-bar
-//! item and notifications.
-//!
-//! The control plane derives attention items from the event log and sends
-//! them on every workstream. This module flattens them and compares
-//! consecutive sets, so "notify only for new items, never on launch" is
-//! testable without a window.
-
 use crate::api::Workstream;
 use crate::present::short;
 use std::collections::{BTreeMap, HashSet};
@@ -92,8 +84,7 @@ pub fn collect<'a>(workstreams: impl IntoIterator<Item = &'a Workstream>) -> Vec
     records
 }
 
-/// The attention set over time. The first update is a baseline: what already
-/// needed attention at launch is not news.
+/// The first update is a baseline: what already needed attention at launch is not news.
 #[derive(Debug, Default)]
 pub struct Tracker {
     previous: Option<Vec<AttentionRecord>>,
@@ -135,7 +126,6 @@ pub struct NotificationCopy {
     pub title: String,
     pub subtitle: String,
     pub body: String,
-    /// The workstream a click opens.
     pub workstream_id: String,
 }
 

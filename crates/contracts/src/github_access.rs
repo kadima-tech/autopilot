@@ -1,9 +1,4 @@
-//! GitHub access for a worker: allowed by default, with
-//! the intercepted operations of `GITHUB_INTERCEPTS`.
-//!
-//! The table is ordered and the first entry that matches a command decides:
-//! `platform` (refused; the platform does and records it), `approval` (always
-//! asks the user) or `allow` (a carve-out). See `docs/github-access.md`.
+//! GitHub access for a worker: allowed by default, except the intercepted operations; see `docs/github-access.md`.
 
 use std::sync::OnceLock;
 
@@ -42,7 +37,7 @@ pub struct GithubInterceptMatch {
     pub instead: Option<String>,
 }
 
-/// The intercepted GitHub operations, in the order they are checked.
+/// Ordered: the first matching entry decides `platform` (refused), `approval` (always asks) or `allow` (a carve-out).
 pub fn github_intercepts() -> &'static [GithubIntercept] {
     constant_table!("GITHUB_INTERCEPTS", Vec<GithubIntercept>)
 }
@@ -90,13 +85,13 @@ fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// One command as the table reads it, and the repository `gh`'s `--repo` named (`ReadCommand`).
+/// One command as the table reads it, and the repository `gh`'s `--repo` named.
 struct ReadCommand {
     words: Vec<String>,
     repo: Option<String>,
 }
 
-/// The commands a segment runs, as the table reads them (`commandsOf`).
+/// The commands a segment runs, as the table reads them.
 fn commands_of(words: &[String], depth: usize) -> Vec<ReadCommand> {
     let p = patterns();
     let mut rest = words;
@@ -150,7 +145,7 @@ fn commands_of(words: &[String], depth: usize) -> Vec<ReadCommand> {
     vec![ReadCommand { words: out, repo: None }]
 }
 
-/// Every command a shell command runs; with a substitution, also each `gh`/`git` run of words in it (`commandsIn`).
+/// Every command a shell command runs; with a substitution, also each `gh`/`git` run of words in it.
 fn commands_in(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Vec<ReadCommand> {
     let mut commands: Vec<ReadCommand> = segments.iter().flat_map(|segment| commands_of(segment, 0)).collect();
     if unsafe_ {
@@ -281,7 +276,6 @@ pub fn github_approval_reach(found: &GithubInterceptMatch) -> String {
     format!("This GitHub operation always asks ({}) Approve allows this one call; Always allow and auto-approve do not apply.", found.why)
 }
 
-// Repositories outside the project: a run may read them but never change them.
 
 const OWNER_NAME: &str = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?";
 /// `gh` groups and verbs that only read.
@@ -324,7 +318,7 @@ fn github_repository_of_option(value: &str) -> Option<String> {
     owner_name(&repository_patterns().gh_repo_option, value).or_else(|| github_repository_of_remote(Some(value)))
 }
 
-/// The repositories one command changes, as far as it names them (`repositoryWritesOf`).
+/// The repositories one command changes, as far as it names them.
 fn repository_writes_of(command: &ReadCommand) -> Vec<String> {
     let words = &command.words;
     let program = words.first().map(String::as_str);
@@ -361,7 +355,7 @@ fn repository_writes_of(command: &ReadCommand) -> Vec<String> {
     named
 }
 
-/// The GitHub repositories (`owner/name`, lower case) a shell command would change (`githubRepositoryWrites`).
+/// The GitHub repositories (`owner/name`, lower case) a shell command would change.
 pub fn github_repository_writes(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Vec<String> {
     let mut writes: Vec<String> = Vec::new();
     for repository in commands_in(segments, command, unsafe_).iter().flat_map(repository_writes_of) {

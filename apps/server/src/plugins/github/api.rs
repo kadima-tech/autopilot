@@ -1,8 +1,3 @@
-//! How this plugin reaches GitHub: one request shape for the REST API, the
-//! OAuth endpoints and downloads, behind [`Http`] so the tests answer for
-//! GitHub; the REST request every client shares (`githubApiRequest`), and the
-//! rules that keep a credential out of every message.
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::js;
@@ -13,13 +8,11 @@ use serde_json::{json, Value};
 pub const GITHUB_API_URL: &str = "https://api.github.com";
 pub const API_VERSION: &str = "2022-11-28";
 
-/// `GITHUB_REST_API`: the REST API the forge reads, `AUTOPILOT_GITHUB_API_URL` (a test's stub) or GitHub's.
 pub fn rest_api() -> String {
     let configured = std::env::var("AUTOPILOT_GITHUB_API_URL").ok().map(|url| url.trim().to_string()).filter(|url| !url.is_empty());
     configured.unwrap_or_else(|| GITHUB_API_URL.to_string()).trim_end_matches('/').to_string()
 }
 
-/// One request to GitHub.
 #[derive(Debug, Clone)]
 pub struct Request {
     pub method: &'static str,
@@ -33,7 +26,7 @@ impl Request {
         Request { method, url: url.into(), headers: Vec::new(), body: None }
     }
 
-    /// Set a header (lower-case name), replacing one already set.
+    /// Lower-case name; replaces one already set.
     pub fn header(mut self, name: &'static str, value: impl Into<String>) -> Request {
         self.headers.retain(|(key, _)| *key != name);
         self.headers.push((name, value.into()));
@@ -44,13 +37,11 @@ impl Request {
         self.header("authorization", format!("Bearer {token}"))
     }
 
-    /// A JSON body, with its content type.
     pub fn json(mut self, body: &Value) -> Request {
         self.body = Some(body.to_string());
         self.header("content-type", "application/json")
     }
 
-    /// A form body (`URLSearchParams`), with its content type.
     pub fn form(mut self, values: &[(&str, &str)]) -> Request {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         for (name, value) in values {
@@ -60,18 +51,16 @@ impl Request {
         self.header("content-type", "application/x-www-form-urlencoded")
     }
 
-    /// The value of a header, by lower-case name.
     pub fn header_value(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(key, _)| *key == name).map(|(_, value)| value.as_str())
     }
 
-    /// The JSON body, or null.
     pub fn body_json(&self) -> Value {
         self.body.as_deref().and_then(|body| serde_json::from_str(body).ok()).unwrap_or(Value::Null)
     }
 }
 
-/// GitHub's answer: its status, body and headers (lower-case names).
+/// Header names are lower-case.
 #[derive(Debug, Clone, Default)]
 pub struct Reply {
     pub status: u16,
@@ -88,12 +77,12 @@ impl Reply {
         (200..300).contains(&self.status)
     }
 
-    /// `res.json().catch(() => ({}))`.
+    /// `{}` when the body is not JSON.
     pub fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|_| json!({}))
     }
 
-    /// `readPayload`: the body as JSON, `{}` when empty, `{ message }` when it is not JSON.
+    /// `{}` when empty, `{ message }` when it is not JSON.
     pub fn payload(&self) -> Value {
         if self.body.is_empty() {
             return json!({});
@@ -106,9 +95,7 @@ impl Reply {
     }
 }
 
-/// How requests reach GitHub; the tests answer for it.
 pub trait Http: Sync {
-    /// GitHub's reply, or why it could not be reached.
     fn send<'a>(&'a self, request: Request) -> BoxFuture<'a, Result<Reply, String>>;
 }
 
@@ -119,7 +106,7 @@ impl Http for LiveHttp {
         Box::pin(async move {
             let method = reqwest::Method::from_bytes(request.method.as_bytes()).map_err(|err| err.to_string())?;
             let mut builder = crate::http::client().request(method, &request.url);
-            // GitHub refuses a request without a user agent; fetch sent its own.
+            // GitHub refuses a request without a user agent.
             if request.header_value("user-agent").is_none() {
                 builder = builder.header("user-agent", "autopilot");
             }
@@ -139,18 +126,15 @@ impl Http for LiveHttp {
 
 static SECRET_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9._-]+)\b").unwrap());
 
-/// `redactGithubSecrets`: never put a credential into a user-visible message,
-/// even if GitHub (or a proxy in front of it) echoes one back.
+/// Even if GitHub (or a proxy in front of it) echoes a credential back.
 pub fn redact_secrets(value: &str) -> String {
     SECRET_TOKEN.replace_all(value, "[redacted]").into_owned()
 }
 
-/// `AUTH_FAILURE_PATTERN`: words GitHub uses for a credential it no longer accepts.
 pub static AUTH_FAILURE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)bad credentials|rejected the credential|\b401\b|unauthorized|token (?:has )?(?:expired|been revoked)|resource not accessible|insufficient (?:scope|permission)|saml|sso").unwrap()
 });
 
-/// `githubReauthorizationMessage`: a secret-free, actionable message for a rejected credential.
 pub fn reauthorization_message(detail: Option<&str>) -> String {
     static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let clean = redact_secrets(js::trim(detail.unwrap_or_default()));
@@ -159,8 +143,7 @@ pub fn reauthorization_message(detail: Option<&str>) -> String {
     format!("GitHub rejected the saved credential{reason}. Reconnect GitHub to authorize this project again.")
 }
 
-/// A failure talking to GitHub; `auth` when only a reconnect (or refresh)
-/// fixes it (`GithubAuthError`, `isGithubAuthError`).
+/// `auth` when only a reconnect (or refresh) fixes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GithubError {
     pub message: String,
@@ -187,7 +170,6 @@ impl std::error::Error for GithubError {}
 
 pub const NO_CREDENTIAL: &str = "GitHub Issues has no credential: connect the project with GitHub OAuth, or set GITHUB_TOKEN.";
 
-/// The reasons GitHub lists beside a validation failure's generic message.
 fn error_reasons(payload: &Value) -> Vec<String> {
     payload
         .get("errors")
@@ -202,16 +184,12 @@ fn error_reasons(payload: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A token and the API it is for (`Pick<GithubConfig, "token" | "apiBaseUrl">`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Credential {
     pub token: String,
     pub api_base_url: String,
 }
 
-/// `githubApiRequest`: one authenticated request against the GitHub REST API,
-/// GitHub's refusal named as a rate limit, a credential to reconnect, or the
-/// reason it gave.
 pub async fn api_request(http: &dyn Http, credential: &Credential, path: &str, method: &'static str, body: Option<&Value>) -> Result<Value, GithubError> {
     if credential.token.is_empty() {
         return Err(GithubError::new(NO_CREDENTIAL));
@@ -234,8 +212,7 @@ pub async fn api_request(http: &dyn Http, credential: &Credential, path: &str, m
         let when = reply.header("x-ratelimit-reset").map_or_else(|| "later".to_string(), |reset| js::iso_from_ms(js::parse_int(reset) * 1000.0));
         return Err(GithubError::new(format!("GitHub API rate limit reached; retry after {when}")));
     }
-    // A rejected credential, a revoked authorization or a missing scope is not a sync bug:
-    // only the project owner can repair it by reconnecting.
+    // A rejected credential, revoked authorization or missing scope only the project owner can repair.
     let scope_hint = reply.header("x-accepted-oauth-scopes").is_some_and(|hint| !hint.is_empty());
     if reply.status == 401 || (reply.status == 403 && (scope_hint || AUTH_FAILURE.is_match(&detail))) {
         return Err(GithubError::auth(reauthorization_message(Some(&detail))));

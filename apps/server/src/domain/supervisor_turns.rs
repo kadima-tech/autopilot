@@ -1,15 +1,3 @@
-//! The supervisor surface's turns: the Head of Product's and the voice
-//! agent's. Sending (the request key is the chat engine's, `chat_engine.rs`),
-//! queuing a turn, answering without an agent, routing an instruction to a
-//! PM, the grant, the lease messages, the completion, a stop, expiry,
-//! recovery at boot and the turn that reads a PM's reply. Port of
-//! `SupervisorService` (`enqueue`, `existing`, `delegate`, `stop`) and
-//! `SupervisorAgent` (`apps/api/src/domain/supervisor.ts`,
-//! `supervisor-agent.ts`).
-//!
-//! A voice message's fast tiers and the tools a turn granted here calls are
-//! `voice_tools.rs`.
-
 use anyhow::{anyhow, Result};
 use autopilot_contracts::agent_threads::AGENT_REPLY_EVENT;
 use autopilot_contracts::chat::ChatSurface;
@@ -46,14 +34,13 @@ const EXPIRED: &str = "Supervisor runtime stopped heartbeating. Ask again.";
 const NO_AGENT: &str = "No usable supervisor agent is available. Showing the sourced portfolio report instead.";
 const ACCESS_CHANGED_QUEUED: &str = "Project access changed while this question was queued. Ask again.";
 const ACCESS_CHANGED_ANSWER: &str = "Project access changed while this answer was prepared. Ask again for a current report.";
-/// `HEAD_OF_PRODUCT_REQUEST_PREFIX`: what makes an instruction to a PM the Head of Product's.
+/// What makes an instruction to a PM the Head of Product's.
 const HEAD_OF_PRODUCT_REQUEST_PREFIX: &str = "supervisor:";
 
 fn refused(status: StatusCode, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ChatError::new(status, message))
 }
 
-/// `supervisorBusyMessage`.
 fn still_responding(voice: bool) -> String {
     format!("{} is still responding. Wait or stop this turn before sending.", if voice { "The voice agent" } else { "The Head of Product" })
 }
@@ -72,7 +59,7 @@ async fn append(tx: &mut PgConnection, chat_id: &str, turn_id: Option<&str>, kin
     Ok(())
 }
 
-/// `SupervisorAgent.event`: a row in the turn's chat, scoped to the projects the turn reads.
+/// Scoped to the projects the turn reads.
 async fn event(db: &PgPool, turn_id: &str, kind: &str, mut payload: Value) -> Result<()> {
     let turn = turn_store::row(db, "select chat_id, data from chat_turns where id=$1 and surface='supervisor'", turn_id).await?;
     let chat_id = turn.as_ref().and_then(|turn| text(turn, "chat_id")).unwrap_or_else(|| SUPERVISOR_ID.to_string());
@@ -84,9 +71,7 @@ async fn event(db: &PgPool, turn_id: &str, kind: &str, mut payload: Value) -> Re
     Ok(())
 }
 
-/* Sending */
 
-/// `SupervisorService.existing`: what a request key already produced.
 pub async fn existing(db: &PgPool, chat_id: &str, request_key: &str) -> Result<Option<Value>> {
     let turn: Option<String> = sqlx::query_scalar("select id from chat_turns where surface='supervisor' and chat_id=$1 and request_key=$2")
         .bind(chat_id)
@@ -107,9 +92,7 @@ pub async fn existing(db: &PgPool, chat_id: &str, request_key: &str) -> Result<O
     Ok(receipt.map(|payload| stored_json(&payload)).and_then(|payload| payload.get("result").cloned()).filter(|result| !result.is_null()))
 }
 
-/// `SupervisorService.enqueue`: a voice message's fast tiers first, then the
-/// agent's turn; without an agent, or for an instruction to one project's
-/// PM, the answer is written here at once.
+/// Without an agent, or for an instruction to one project's PM, the answer is written here at once.
 pub async fn enqueue(hub: &WorkerHub, chat_id: &str, input: &Outgoing) -> Result<Value> {
     let db = hub.db();
     let mut escalated = Map::new();
@@ -161,7 +144,6 @@ pub async fn enqueue(hub: &WorkerHub, chat_id: &str, input: &Outgoing) -> Result
     Ok(result)
 }
 
-/// `supervisorStatusText` over the overview read here.
 fn status_text(overview: &Value) -> String {
     let mut typed = overview.clone();
     typed["delegations"] = json!([]);
@@ -171,17 +153,13 @@ fn status_text(overview: &Value) -> String {
     }
 }
 
-/// An instruction routed to one project's PM: the project's name, the PM
-/// engine's answer, and the `supervisor.delegated` receipt to record.
 pub struct Delegated {
     pub project_name: String,
     pub result: Value,
     pub payload: Value,
 }
 
-/// `SupervisorService.delegate`: queue an instruction for one project's PM
-/// under a key derived from the request's, so a retry after a crash never
-/// queues a second turn.
+/// The key derives from the request's, so a retry after a crash never queues a second turn.
 pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key: &str, source_seq: Option<i64>, overview: Option<&Value>) -> Result<Delegated> {
     let db = hub.db();
     let read;
@@ -224,7 +202,7 @@ pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key
         (None, None) => agent_threads::ensure_pm_conversation(db, project_id).await?,
     };
     let outgoing = Outgoing { text: message, request_key: Some(pm_key), ..Outgoing::default() };
-    // The PM service's own refusals were plain errors in TypeScript: only the engine's 404 and 409 keep their status here.
+    // Only the engine's 404 and 409 keep their status; other refusals are plain errors.
     let result = Box::pin(chat_engine::send_message(hub, ChatSurface::Planning, &conversation_id, outgoing)).await.map_err(|err| {
         match err.downcast_ref::<ChatError>() {
             Some(refusal) if refusal.status == StatusCode::BAD_REQUEST => anyhow!(refusal.message.clone()),
@@ -240,9 +218,7 @@ pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key
     Ok(Delegated { project_name: project["name"].as_str().unwrap_or_default().to_string(), result, payload })
 }
 
-/// `SupervisorAgent.enqueue`: the agent's turn for a message, on the harness
-/// the composer chose or the planning routing; `None` when no agent can
-/// take it, so the caller answers from the sourced report instead.
+/// `None` when no agent can take it, so the caller answers from the sourced report instead.
 async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, overview: &Value, turn_data: Map<String, Value>) -> Result<Option<Value>> {
     let db = hub.db();
     let voice = chat_id == VOICE_CHAT_ID;
@@ -328,8 +304,7 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
     Ok(Some(json!({ "turnId": turn_id })))
 }
 
-/// `continueWithReplies`: a Head of Product turn for the PMs' replies it has
-/// not read, on the harness of its latest turn, unless one is running.
+/// On the harness of its latest turn, unless one is running.
 pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()> {
     if chat_id != SUPERVISOR_ID {
         return Ok(());
@@ -365,11 +340,8 @@ pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()>
     Ok(())
 }
 
-/* The grant */
 
-/// `SupervisorAgent.claimNext`: lease the oldest queued supervisor turn
-/// this runtime runs. A turn whose account cannot travel here waits for
-/// another runtime; one that cannot run at all fails.
+/// A turn whose account cannot travel here waits for another runtime; one that cannot run at all fails.
 pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
     let db = hub.db();
     let capabilities: Option<Value> = sqlx::query_scalar::<_, Option<Value>>("select capabilities from runtimes where id=$1")
@@ -457,8 +429,6 @@ struct Granted<'a> {
     grants: Vec<Value>,
 }
 
-/// The rest of `claimNext` once the turn is claimed: the portfolio and the
-/// conversation as they are now, and the lease frame.
 async fn lease(hub: &WorkerHub, granted: &Granted<'_>, profile: Option<Value>, credential: Value, billing: Value, broker: Option<Value>) -> Result<Value> {
     let db = hub.db();
     let context = hub.run_context();
@@ -529,7 +499,6 @@ async fn lease(hub: &WorkerHub, granted: &Granted<'_>, profile: Option<Value>, c
     Ok(lease)
 }
 
-/// `headOfProductMessage`: the latest message, for the prompt beside the context file.
 fn head_of_product_message(transcript: &[voice::Said]) -> Option<String> {
     let latest = transcript.last()?;
     let text = latest.text.as_deref().filter(|text| !text.is_empty())?;
@@ -542,9 +511,8 @@ fn head_of_product_message(transcript: &[voice::Said]) -> Option<String> {
     }
 }
 
-/* A worker's lease messages */
 
-/// `onHeartbeat`, `onEvent` and `onComplete`, fenced first.
+/// Fenced first.
 pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Value) -> Result<Handled> {
     let db = hub.db();
     let fenced = turn_store::fence_turn(&mut *db.acquire().await?, SUPERVISOR, runtime_id, &Fence::of(message)).await?;
@@ -586,11 +554,8 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
     }
 }
 
-/* Ending a turn */
 
-/// `SupervisorAgent.finish`: end a turn, say what it answered (or, for a
-/// voice turn the user can fix, why it failed), and start the turn for a
-/// PM's reply that arrived meanwhile.
+/// Also starts the turn for a PM's reply that arrived meanwhile.
 pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<()> {
     let db = hub.db();
     let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };
@@ -637,7 +602,6 @@ pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str,
     Ok(())
 }
 
-/// `SupervisorAgent.cancel`: stop a chat's turn; the turn and the runtime that held it.
 pub async fn cancel(hub: &WorkerHub, turn_id: &str) -> Result<Option<(String, Option<String>)>> {
     let runtime: Option<Option<String>> =
         sqlx::query_scalar("select runtime_id from chat_turns where id=$1 and surface='supervisor' and status in ('queued','running')").bind(turn_id).fetch_optional(hub.db()).await?;
@@ -646,7 +610,6 @@ pub async fn cancel(hub: &WorkerHub, turn_id: &str) -> Result<Option<(String, Op
     Ok(Some((turn_id.to_string(), runtime)))
 }
 
-/// At boot: end the turns no worker can still be running (`recover`).
 pub async fn recover(hub: &WorkerHub) -> Result<usize> {
     let running = turn_store::running_turns(hub.db(), SUPERVISOR).await?;
     for turn in &running {
@@ -655,7 +618,6 @@ pub async fn recover(hub: &WorkerHub) -> Result<usize> {
     Ok(running.len())
 }
 
-/// End the turns whose lease ran out (`expire`): each runtime that freed a slot, and its chat.
 pub async fn expire(hub: &WorkerHub) -> Result<Vec<(String, String)>> {
     let mut ended = Vec::new();
     for turn in turn_store::expired_turns(hub.db(), SUPERVISOR).await? {

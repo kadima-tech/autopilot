@@ -1,13 +1,3 @@
-//! The status bar's harness and usage inspector.
-//!
-//! Pressing the combined harness/allowance control opens an anchored popover,
-//! not a modal. It carries one row for every detected harness ×
-//! account/credential instance (an account several runtimes report appears once
-//! through the shared-usage grouping) with its plan and a labelled bar and
-//! percentage per window, or the money left for a credit account. Recorded
-//! run usage lives on the workstream that spent it; the status bar keeps only
-//! the active instance's visual meters.
-
 use crate::shell::status_bar::HarnessSegment;
 use autopilot_shared::api::Harness;
 use autopilot_shared::harness::instances::{allowance_meters, stale_sentence, AllowanceMeter};
@@ -19,7 +9,6 @@ use autopilot_ui::{popover, Button, DotTone, EmptyNote, Meter, StatusDot, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, ElementId, EventEmitter, Window};
 
 pub enum UsageEvent {
-    /// Re-read harness detection and every account's allowance.
     Refresh,
 }
 
@@ -38,8 +27,6 @@ impl UsagePanel {
         }
     }
 
-    /// Give the panel the detected harnesses. Recorded run usage belongs to the
-    /// workstream, so the popover has no project scope or period to track.
     pub fn set_context(&mut self, harnesses: Vec<Harness>, cx: &mut Context<Self>) {
         let changed = harness_signature(&self.harnesses) != harness_signature(&harnesses);
         self.harnesses = harnesses;
@@ -48,7 +35,6 @@ impl UsagePanel {
         }
     }
 
-    /// Show the anchored allowance panel.
     pub fn open(&mut self, cx: &mut Context<Self>) {
         if self.open {
             return;
@@ -65,7 +51,6 @@ impl UsagePanel {
         cx.notify();
     }
 
-    /// Open or close from the combined control.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.close(cx);
@@ -74,8 +59,7 @@ impl UsagePanel {
         }
     }
 
-    /// Re-render an open panel after a refresh; the data arrives from the
-    /// workspace, not a fetch of its own.
+    /// The data arrives from the workspace, not a fetch of its own.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         cx.notify();
     }
@@ -239,7 +223,6 @@ impl UsagePanel {
 }
 
 impl UsagePanel {
-    /// The anchored allowance panel, rendered above the combined control.
     pub fn popover(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<[AnyElement; 2]> {
         if !self.open {
             return None;
@@ -327,8 +310,6 @@ impl UsagePanel {
     }
 }
 
-/// One window in the popover: a labelled bar and its percentage, or the
-/// balance line for a credit-metered account.
 fn popover_meter(meter: AllowanceMeter) -> AnyElement {
     let base = theme().base;
     match meter.percent {
@@ -364,8 +345,6 @@ fn popover_meter(meter: AllowanceMeter) -> AnyElement {
     }
 }
 
-/// The status bar's harness readout, labelled by harness and model title, with
-/// the active instance's windows in the same control.
 pub fn harness_segment(harnesses: &[Harness], active: &ActiveHarness) -> HarnessSegment {
     let status = active.status(harnesses);
     let allowance = active.allowance(harnesses, now_seconds());

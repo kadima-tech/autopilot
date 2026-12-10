@@ -1,11 +1,4 @@
-//! Run a playbook step on this machine, in a workstream's checkout, and keep
-//! what it prints so a client can follow it. The command is the playbook's,
-//! run without a shell; nothing a client sends is ever executed. Port of
-//! `apps/api/src/domain/step-runs.ts`; the runs live in this process, so this
-//! server alone answers for them.
-//!
-//! Offsets and the buffer's cap count UTF-16 units, as the TypeScript string
-//! did, so a client's `after` lands on the same character.
+//! Playbook steps run without a shell on this machine; offsets and the buffer cap count UTF-16 units so a client's `after` lands on the same character.
 
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -78,8 +71,7 @@ pub struct StepRuns {
     runs: Mutex<IndexMap<String, Run>>,
 }
 
-/// Node's `StringDecoder("utf8")`: a sequence split across chunks waits for its
-/// rest; an invalid one reads as U+FFFD.
+/// A sequence split across chunks waits for its rest; an invalid one reads as U+FFFD.
 #[derive(Default)]
 struct Utf8Stream {
     pending: Vec<u8>,
@@ -121,7 +113,7 @@ impl Utf8Stream {
     }
 }
 
-/// How Node names a spawn failure: `spawn <file> <ERRNO>`.
+/// Worded `spawn <file> <ERRNO>`.
 fn spawn_error(program: &str, err: &std::io::Error) -> String {
     let code = match err.raw_os_error() {
         Some(libc::ENOENT) => "ENOENT".to_string(),
@@ -213,7 +205,7 @@ impl StepRuns {
             .env("NO_COLOR", "1")
             .process_group(0);
         let spawned = command.spawn();
-        // Node reports a failed spawn after `start` answered, so the answer still says `running`.
+        // A failed spawn is reported after `start` answered, so the answer still says `running`.
         let view = run.view();
         let mut child = match spawned {
             Ok(child) => child,
@@ -244,7 +236,7 @@ impl StepRuns {
         view
     }
 
-    /// Copy one pipe into the run's buffer; answers what its decoder still held.
+    /// Answers what its decoder still held.
     fn pump<R: AsyncRead + Unpin + Send + 'static>(self: Arc<Self>, id: String, mut pipe: R) -> tokio::task::JoinHandle<String> {
         tokio::spawn(async move {
             let mut decoder = Utf8Stream::default();
@@ -317,7 +309,6 @@ impl StepRuns {
         Some(run.view())
     }
 
-    /// Stop every running step, as the server stops.
     pub fn close_all(self: &Arc<Self>) {
         let ids: Vec<String> = self.runs().keys().cloned().collect();
         for id in ids {

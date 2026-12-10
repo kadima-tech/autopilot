@@ -1,16 +1,4 @@
-//! A workstream's Stages tab, rendered from fixtures: the latest result with
-//! the earlier stages below it, or one stage's log. Nothing is fetched; the
-//! live tab reads `GET /api/workstreams/:id/stages`.
-//!
-//!   cargo run -p autopilot-kit --example stages_tab [-- --state latest] [--capture out.png]
-//!
-//! `--state` is one of latest (default: Review passed after Discovery and
-//! Implementation), discovery (Discovery's log, its findings and resulting
-//! tickets), review (the Review log), running (Implementation running, Review
-//! pending), split (a Discovery split waiting on you), debt (the technical
-//! debt check after the merge, open), loading.
-//! `--width` sets the window width (default 1000). `--capture-hidden`
-//! captures without ever showing the window.
+//! cargo run -p autopilot-kit --example stages_tab [-- --state latest|discovery|review|running|split|debt|loading] [--width 1000] [--capture out.png] [--capture-hidden]
 
 use autopilot_kit::stages_panel::StagesPanel;
 use autopilot_shared::api::ApiClient;
@@ -107,8 +95,6 @@ fn review(state: &str) -> Value {
     })
 }
 
-/// The technical debt check that follows the merge. It is only on show once
-/// the work has merged, so the other states leave it out.
 fn tech_debt() -> Value {
     json!({
         "kind": "tech_debt", "title": "Technical debt", "state": "complete", "stateLabel": "Complete",

@@ -1,8 +1,4 @@
-//! Where things sit on the routing canvas and what a pointer is over, so the
-//! canvas edits a policy the way the workflow canvas edits a workflow: drag
-//! from an output to connect, click a line to select it, drop a line on empty
-//! canvas to add a node there. Pure geometry; the graph rules stay in
-//! [`Policy::connect`] and the control plane.
+//! Pure geometry; the graph rules stay in [`Policy::connect`] and the control plane.
 
 use crate::projects::workflow_editor::port_curve;
 use crate::routing::{kind_of, Edge, Node, NodeKind, Policy, Position};
@@ -13,10 +9,8 @@ pub const NODE_H: f64 = 132.;
 const PORT_REACH: f64 = 9.;
 const LINE_REACH: f64 = 6.;
 
-/// What is under a point of the canvas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hit {
-    /// An output port of a node, which a drag starts a connection from.
     OutPort {
         node: String,
         port: String,
@@ -35,14 +29,12 @@ impl Hit {
     }
 }
 
-/// A port's place on its node's side, spread evenly down the card.
 fn port_point(node: &Node, index: usize, count: usize, output: bool) -> (f64, f64) {
     let x = node.position.x + if output { NODE_W } else { 0. };
     let y = node.position.y + NODE_H * (index + 1) as f64 / (count.max(1) + 1) as f64;
     (x, y)
 }
 
-/// The place of an output (or input) port of `node`, when its kind declares it.
 pub fn port_position(
     kinds: &[NodeKind],
     node: &Node,
@@ -55,15 +47,12 @@ pub fn port_position(
     Some(port_point(node, index, ports.len(), output))
 }
 
-/// A connection's line from its output to its input, drawn like the workflow
-/// canvas draws its links.
 pub fn edge_path(policy: &Policy, kinds: &[NodeKind], edge: &Edge) -> Option<Vec<(f64, f64)>> {
     let from = port_position(kinds, policy.node(&edge.from_node)?, &edge.from_port, true)?;
     let to = port_position(kinds, policy.node(&edge.to_node)?, &edge.to_port, false)?;
     Some(port_curve(from, to))
 }
 
-/// The line a drag from an output draws while it is held.
 pub fn pending_path(
     policy: &Policy,
     kinds: &[NodeKind],
@@ -126,8 +115,7 @@ pub fn hit(policy: &Policy, kinds: &[NodeKind], x: f64, y: f64) -> Hit {
     Hit::Canvas
 }
 
-/// The input a line dropped on `to` should land on: the first one that takes
-/// what the output carries, else the first, so the refusal names the mismatch.
+/// Falls back to the first input so the refusal names the mismatch.
 pub fn drop_input(
     policy: &Policy,
     kinds: &[NodeKind],
@@ -144,7 +132,6 @@ pub fn drop_input(
         .map(|input| input.id.clone())
 }
 
-/// Where a node added at a pointer goes: centred on it.
 pub fn node_origin(x: f64, y: f64) -> Position {
     Position {
         x: x - NODE_W / 2.,
@@ -198,7 +185,6 @@ mod tests {
     #[test]
     fn an_output_port_wins_over_the_card_it_sits_on() {
         let (policy, kinds) = (policy(), kinds());
-        // The start node has one output, halfway down its right edge.
         assert_eq!(
             hit(&policy, &kinds, NODE_W - 2., NODE_H / 2.),
             Hit::OutPort {
@@ -207,7 +193,6 @@ mod tests {
             }
         );
         assert_eq!(hit(&policy, &kinds, 40., 40.), Hit::Node("rnode_1".into()));
-        // Two outputs split the right edge in thirds.
         assert_eq!(
             hit(&policy, &kinds, 400. + NODE_W, NODE_H * 2. / 3.),
             Hit::OutPort {

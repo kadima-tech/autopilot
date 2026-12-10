@@ -1,17 +1,4 @@
-//! Workstreams as a chain shaped like the workflow they follow.
-//!
-//! Every step of the work is a workstream: engineering (`work`), an
-//! investigation, and each workflow node turn (`discovery`, `review`, `debt`)
-//! in a workstream of its own, its *step workstream*. The turn still runs
-//! exactly as before (`node_turns`); its step workstream is where it is listed,
-//! opened, filtered and archived like any other work, and its `step.status`
-//! events fold into the step's status (`projector`).
-//!
-//! `workstream_links` records each hand-off of control between them:
-//! `next` forward along the workflow (Discovery → Engineering → Review),
-//! `continue` when a step carries on in a new workstream (a fork), and
-//! `return` when control goes back (a review sending the work back to
-//! engineering). The workstream view reads both ends (`previous`, `next`).
+//! Every step of the work (engineering, an investigation, each node turn) is a workstream; `workstream_links` records the hand-offs.
 
 use anyhow::Result;
 use autopilot_contracts::stream::workstream_pointer;
@@ -25,11 +12,9 @@ use crate::domain::ids::new_id;
 use crate::domain::store::append_workstream;
 use crate::stream::publish;
 
-/// The actor a step's own events are recorded under.
 const ACTOR: &str = "workflow";
 
-/// Record that `from` handed control to `to`, once per relation, and tell
-/// clients that both ends changed.
+/// Once per relation; tells clients that both ends changed.
 pub async fn link(tx: &mut PgConnection, from: &str, to: &str, relation: WorkstreamLinkRelation) -> Result<()> {
     if from == to {
         return Ok(());
@@ -53,7 +38,6 @@ pub async fn link(tx: &mut PgConnection, from: &str, to: &str, relation: Workstr
     Ok(())
 }
 
-/// The links touching `ids`, as each workstream's `(previous, next)` ends.
 pub async fn links_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, (Vec<Value>, Vec<Value>)>> {
     let mut ends: HashMap<String, (Vec<Value>, Vec<Value>)> = HashMap::new();
     if ids.is_empty() {
@@ -79,7 +63,6 @@ pub async fn links_of(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<Strin
     Ok(ends)
 }
 
-/// What a step's status event says, in words.
 fn status_message(kind: WorkstreamKind, status: &str, title: &str, detail: Option<&str>) -> String {
     let label = kind.label();
     let detail = detail.map(str::trim).filter(|text| !text.is_empty());
@@ -94,9 +77,7 @@ fn status_message(kind: WorkstreamKind, status: &str, title: &str, detail: Optio
     }
 }
 
-/// Give a just-queued node turn its own step workstream, when its container's
-/// capability is a workflow step, and link it into the chain. A failure here
-/// never stops the turn: it is logged and the turn runs as it always has.
+/// A failure here never stops the turn: it is logged and the turn runs as it always has.
 pub async fn open_step(db: &PgPool, turn_id: &str) {
     if let Err(err) = try_open_step(db, turn_id).await {
         eprintln!("[server] could not list node turn {turn_id} as a workstream: {err:#}");
@@ -118,7 +99,6 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     let ticket: Option<String> = row.try_get("project_task_id")?;
     let title: String = row.try_get("title")?;
     let objective: String = row.try_get("objective")?;
-    // A review or debt step reads the branch of the work it judges; discovery has none yet.
     let work: Option<(Option<String>, String, String)> = match &judged {
         Some(id) => sqlx::query_as("select repo_id, branch, base_branch from workstreams where id = $1").bind(id).fetch_optional(db).await?,
         None => None,
@@ -148,7 +128,6 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     if let Some(work) = &judged {
         link(&mut tx, work, &id, WorkstreamLinkRelation::Next).await?;
     } else if let Some(ticket) = &ticket {
-        // Discovery run again on the same ticket carries the earlier one on.
         let earlier: Option<String> = sqlx::query_scalar(
             "select n.step_workstream_id from node_turns n join workstreams w on w.id = n.step_workstream_id
               where n.project_task_id = $1 and n.id <> $2 and w.kind = $3
@@ -167,8 +146,7 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     Ok(Some(id))
 }
 
-/// The turn moved on (`running`, `completed`, `failed`, `cancelled`): its step
-/// workstream says so. Nothing for a turn without one. Never fails the turn.
+/// Nothing for a turn without a step workstream; never fails the turn.
 pub async fn step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option<&str>) {
     if let Err(err) = try_step_moved(db, turn_id, status, detail).await {
         eprintln!("[server] could not record node turn {turn_id} on its workstream: {err:#}");
@@ -190,9 +168,7 @@ async fn try_step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option
     Ok(())
 }
 
-/// An engineering workstream started on `ticket`: the ticket's latest
-/// discovery step hands control to it, unless that discovery already handed
-/// it to earlier engineering (a fork links itself as `continue`).
+/// Skipped when that discovery already handed control to earlier engineering (a fork links itself as `continue`).
 pub async fn link_engineering_start(tx: &mut PgConnection, ticket: &str, workstream_id: &str) -> Result<()> {
     let discovery: Option<String> = sqlx::query_scalar(
         "select w.id from node_turns n join workstreams w on w.id = n.step_workstream_id
@@ -209,8 +185,6 @@ pub async fn link_engineering_start(tx: &mut PgConnection, ticket: &str, workstr
     Ok(())
 }
 
-/// A review sent the work back to engineering: control returns from the
-/// latest review step on `workstream_id` to it.
 pub async fn link_review_return(db: &PgPool, workstream_id: &str) -> Result<()> {
     let review: Option<String> = sqlx::query_scalar(
         "select w.id from node_turns n join workstreams w on w.id = n.step_workstream_id

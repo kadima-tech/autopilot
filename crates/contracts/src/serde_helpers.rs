@@ -1,11 +1,6 @@
 //! Serde helpers the `#[contract]` attribute refers to.
 
-/// `Option<Option<T>>` for a `.nullable().optional()` field whose two absences
-/// mean different things: omitted leaves a value alone, `null` clears it.
-///
-/// Serde reads a missing field as the outer `None` (through `#[serde(default)]`)
-/// and `null` as `Some(None)`; this module keeps `null` from collapsing into the
-/// outer `None`.
+/// `Option<Option<T>>` for a `.nullable().optional()` field: omitted leaves a value alone, `null` clears it.
 pub mod double_option {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -21,9 +16,7 @@ pub mod double_option {
     }
 }
 
-/// Serialise a float the way `JSON.stringify` writes a JavaScript number:
-/// `2`, not `2.0`. `#[contract]` and `#[view]` apply it to every `f64` field so
-/// an integral `z.number()` value round-trips byte-for-byte.
+/// Write a float as `JSON.stringify` does (`2`, not `2.0`) so integral numbers round-trip byte-for-byte.
 pub fn js_number<S: serde::Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
     if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
         serializer.serialize_i64(*value as i64)

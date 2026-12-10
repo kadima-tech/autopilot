@@ -1,14 +1,5 @@
-//! The memory write-path boundary.
-//!
-//! Memory is a small set of durable claims. Transcripts, ticket text,
-//! repository contents, code and secrets are refused before any row is
-//! written. This is a deterministic filter rather than a prompt instruction,
-//! so neither a worker candidate nor a PM assessment can argue past it.
-//!
-//! `crates/contracts/data/fixtures/memory-content.json` holds the frozen
-//! answer for every rule on each side of it; the tests below hold this module
-//! to every one. Lengths are UTF-16 units and `\d`/`\w` are ASCII, as in
-//! JavaScript.
+//! The memory write-path boundary: transcripts, ticket text, repository contents, code and secrets
+//! are refused before any row is written. Lengths are UTF-16 units and `\d`/`\w` are ASCII.
 
 use std::sync::OnceLock;
 
@@ -113,8 +104,7 @@ fn has_control_character(text: &str) -> bool {
     text.chars().any(|c| matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}'))
 }
 
-/// A long mixed token with no word breaks is much more likely a credential
-/// than prose; prose keeps spaces and punctuation.
+/// A long mixed token with no word breaks is more likely a credential than prose.
 fn looks_high_entropy(token: &str) -> bool {
     let length = js::length(token);
     if !(32..=200).contains(&length) {

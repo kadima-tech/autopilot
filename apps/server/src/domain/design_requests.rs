@@ -1,6 +1,3 @@
-//! Creating a feature's design ticket through the workflow: `ensureDesignTicket`,
-//! `requestDesignTicket`, `reenableDesignGate` and `clearDesignTicket` of `design-tickets.ts`.
-
 use autopilot_contracts::design_review::{design_skill_pack, normalize_design_count, DEFAULT_DESIGN_PACK_ID, DESIGN_DEFAULT_COUNT};
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
@@ -15,7 +12,7 @@ use crate::domain::ids::new_id;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
 use crate::stream;
 
-/// `normalizeDesignContext`: the five fields, lists without empty entries.
+/// The five fields, lists without empty entries.
 pub fn normalize_design_context(value: Option<&Value>) -> Value {
     let raw = value.map(crate::db::stored_json).unwrap_or(Value::Null);
     let text = |key: &str| raw.get(key).and_then(Value::as_str).map(|text| js::trim(text).to_string()).unwrap_or_default();
@@ -47,7 +44,7 @@ fn filled<'a>(value: &'a Value, fallback: &'a str) -> &'a str {
     value.as_str().filter(|text| !text.is_empty()).unwrap_or(fallback)
 }
 
-/// `buildDesignBrief`: the design ticket's brief before any stage has run.
+/// Before any stage has run.
 fn build_design_brief(title: &str, objective: &str, intent: &str, context: &Value) -> String {
     let idea = match js::trim(objective) {
         "" => title.to_string(),
@@ -101,7 +98,7 @@ async fn review_for_design_ticket(conn: &mut PgConnection, design_id: &str) -> s
     row_of(conn, "select * from design_reviews where project_task_id = $1 order by updated_at desc limit 1", design_id).await
 }
 
-/// `designWorkStarted`: a review past its brief, or one with versions, gate decisions or turns.
+/// A review past its brief, or one with versions, gate decisions or turns.
 pub async fn design_work_started(conn: &mut PgConnection, design_id: &str) -> sqlx::Result<bool> {
     let Some(review) = review_for_design_ticket(conn, design_id).await? else { return Ok(false) };
     if js_text(review.get("status")) != "in_progress" || js_text(review.get("stage")) != "brief" {
@@ -117,7 +114,7 @@ pub async fn design_work_started(conn: &mut PgConnection, design_id: &str) -> sq
     .await
 }
 
-/// The first value neither absent nor null (`a ?? b ?? c`).
+/// The first value neither absent nor null.
 fn first<'a>(values: &[Option<&'a Value>]) -> Option<&'a Value> {
     values.iter().flatten().copied().find(|value| !value.is_null())
 }
@@ -162,11 +159,7 @@ async fn insert_review(conn: &mut PgConnection, review: Review<'_>) -> sqlx::Res
     Ok(())
 }
 
-/// `ensureDesignTicket`, the built-in Design and Canvas containers' handler
-/// for `design.requested`: exactly one design ticket and one review for a
-/// feature, written on `conn` (the caller's transaction when it has one).
-/// `default_count` is the design node's `directions` option. It answers as
-/// the TypeScript handler did: `{ ok, error }` or `{ ok, designTaskId, reviewId, created }`.
+/// At most one design ticket and review per feature; answers `{ ok, error }` or `{ ok, designTaskId, reviewId, created }`.
 pub async fn ensure_design_ticket(conn: &mut PgConnection, input: &Value, default_count: Option<f64>) -> anyhow::Result<Value> {
     let feature_id = js_text(input.get("featureTaskId"));
     let Some(feature) = row_of(conn, "select * from project_tasks where id = $1", &feature_id).await? else {
@@ -295,8 +288,7 @@ pub async fn ensure_design_ticket(conn: &mut PgConnection, input: &Value, defaul
     Ok(json!({ "ok": true, "designTaskId": design_id, "reviewId": review_id, "created": true }))
 }
 
-/// `requestDesignTicket`: the answer of the handler that made the design
-/// ticket, else a refusal when no node receives `design.requested`.
+/// A refusal when no node receives `design.requested`.
 pub async fn request_design_ticket(reach: &Reach<'_>, conn: Option<&mut PgConnection>, project_id: &str, input: Value) -> anyhow::Result<Result<(), String>> {
     let event = WorkflowEvent { project_id: project_id.to_string(), kind: "design.requested".into(), source_node_id: None, payload: input };
     let delivered = deliver_workflow_event(reach, conn, &event).await?;
@@ -313,8 +305,7 @@ pub async fn request_design_ticket(reach: &Reach<'_>, conn: Option<&mut PgConnec
     Ok(Ok(()))
 }
 
-/// `reenableDesignGate`: the skip is dropped and exactly one design ticket is
-/// linked; a refused design request puts the skip back.
+/// A refused design request puts the skip back.
 pub async fn reenable_design_gate(reach: &Reach<'_>, task_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(task_id).fetch_optional(db).await? else {
@@ -345,8 +336,7 @@ pub async fn reenable_design_gate(reach: &Reach<'_>, task_id: &str) -> anyhow::R
     Ok(Ok(json!({ "taskId": task_id })))
 }
 
-/// `clearDesignTicket`: a feature no longer needs design, so its design ticket
-/// and review go, unless design work has started on them.
+/// Unless design work has started on them.
 pub async fn clear_design_ticket(conn: &mut PgConnection, feature_id: &str) -> anyhow::Result<Result<(), String>> {
     const CLEAR: &str = "update project_tasks set needs_design = false, design_skipped_at = null, design_skipped_by = null, design_skip_reason = null, updated_at = now() where id = $1";
     if row_of(conn, "select * from project_tasks where id = $1", feature_id).await?.is_none() {

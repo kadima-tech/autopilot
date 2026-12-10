@@ -1,7 +1,4 @@
-//! Every account across harnesses (Settings › Accounts): each harness profile
-//! with the credential it runs with, plus subscriptions connected before
-//! accounts were profiles. The TypeScript API keeps its own reader
-//! (`apps/plugin-host/src/domain/accounts.ts`) for choosing an account for a run.
+//! Every account across harnesses (Settings › Accounts), including subscriptions connected before accounts were profiles.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -129,13 +126,12 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<AccountView>> {
     Ok(out)
 }
 
-/// The harnesses that have at least one configured account: a credential
-/// stored through the harness, in working order.
+/// A credential stored through the harness, in working order.
 pub async fn harnesses_with_accounts(db: &PgPool) -> sqlx::Result<BTreeSet<String>> {
     Ok(configured(db).await?.into_keys().collect())
 }
 
-/// The configured accounts of each harness, oldest first, one whose credential was refused last.
+/// Oldest first, one whose credential was refused last.
 pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String>>> {
     let order: Vec<String> =
         sqlx::query_scalar("select id from harness_profiles order by (credential_rejected_at is not null), created_at asc, id asc").fetch_all(db).await?;
@@ -152,12 +148,11 @@ pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String
     Ok(accounts)
 }
 
-/// `rejectedAccounts`: the accounts whose credential a harness last refused.
 pub async fn rejected(db: &PgPool) -> sqlx::Result<BTreeSet<String>> {
     Ok(sqlx::query_scalar("select id from harness_profiles where credential_rejected_at is not null").fetch_all(db).await?.into_iter().collect())
 }
 
-/// `usableAccount`: the pinned account, unless its credential was refused and another's was not.
+/// The pinned account, unless its credential was refused and another's was not.
 pub fn usable_account(pinned: Option<&str>, configured: &[String], rejected: &BTreeSet<String>) -> Option<String> {
     match pinned {
         Some(pinned) if !rejected.contains(pinned) => Some(pinned.to_string()),
@@ -165,7 +160,7 @@ pub fn usable_account(pinned: Option<&str>, configured: &[String], rejected: &BT
     }
 }
 
-/// `withoutRejected`: the accounts less the refused ones; a harness left with none is left out.
+/// A harness left with no accounts is left out.
 pub fn without_rejected(accounts: &BTreeMap<String, Vec<String>>, rejected: &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
     accounts
         .iter()
@@ -176,12 +171,12 @@ pub fn without_rejected(accounts: &BTreeMap<String, Vec<String>>, rejected: &BTr
         .collect()
 }
 
-/// `isCredentialRejection`: a worker's failure that says the harness refused the lease's credential.
+/// A worker's failure that says the harness refused the lease's credential.
 pub fn is_credential_rejection(error: Option<&str>) -> bool {
     error.is_some_and(|error| error.to_lowercase().contains("credential rejected:"))
 }
 
-/// `noteCredentialOutcome`: a refused credential marks its account, a completed turn clears the mark.
+/// A refused credential marks its account, a completed turn clears the mark.
 pub async fn note_credential_outcome(conn: &mut sqlx::PgConnection, profile_id: Option<&str>, status: &str, error: Option<&str>) -> sqlx::Result<()> {
     let Some(profile_id) = profile_id else { return Ok(()) };
     if status == "failed" && is_credential_rejection(error) {

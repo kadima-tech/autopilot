@@ -1,27 +1,4 @@
-//! Signals: what the user did, told to whatever cares.
-//!
-//! A user action (a change request merged or closed, a ticket moved, a design
-//! approved) is recorded as a *signal* in the same transaction, or right after,
-//! the action is written: a row in `signals`, so it survives a restart and is
-//! delivered once. The dispatcher ([`start_dispatch`]) delivers each one in
-//! order to two kinds of subscriber:
-//!
-//! - **Workstream types.** Every workstream the action touches is told,
-//!   with its role: the workstream it happened to (the *subject*), or a step
-//!   workstream judging it (*attached*, such as a review of its change). Each
-//!   kind's answer is in one table, [`reaction`]: archive, cancel, keep
-//!   working, or ignore it. Running work and unmerged work are left alone
-//!   unless the table says otherwise for that kind.
-//! - **Plugins.** A plugin subscribes to a signal as it subscribes to a
-//!   workflow event: it handles the signal's name (`signal.pr.merged`) on one
-//!   of its node containers. The signal goes to every container subscribed
-//!   to it that is a node in the signal's project, through the plugin host,
-//!   whether or not a workflow link points there.
-//!
-//! A merged change request's own workstream does not wait for the
-//! dispatcher: the projector archives it in the transaction that records the
-//! merge (`projector::finish_archive_reason` asks [`reaction`]), so it never
-//! shows in Needs Action in between.
+//! User actions recorded as `signals` rows, delivered once, in order, to the workstream types they touch ([`reaction`]) and to subscribed plugin containers.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -35,16 +12,11 @@ use tokio::sync::Notify;
 use crate::domain::hosted_commands::{Core, Reach};
 use crate::domain::store::archive_if_finished;
 
-/// What the user did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalKind {
-    /// A workstream's change request was merged, here or on the forge.
     PrMerged,
-    /// A workstream's change request was closed without being merged.
     PrClosed,
-    /// A ticket moved to another column.
     TicketMoved,
-    /// A design proposal was approved and handed to engineering.
     DesignApproved,
 }
 
@@ -66,39 +38,29 @@ impl SignalKind {
     }
 }
 
-/// How a workstream stands to the signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// The action happened to this workstream (its change request merged).
     Subject,
-    /// A step workstream whose node turn judges the subject (its review).
+    /// A step workstream whose node turn judges the subject, such as its review.
     Attached,
 }
 
-/// What a workstream type does with a signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
-    /// It is finished: archive it, unless a run is live, commits are
-    /// unpushed or someone restored it after it finished.
+    /// Archive unless a run is live, commits are unpushed or someone restored it after it finished.
     Archive,
-    /// Its work no longer has a point: cancel its turn, which archives it.
+    /// Cancel its turn, which archives it.
     Cancel,
-    /// Keep working: the signal is a reason to go on, not to stop.
     Continue,
-    /// Nothing to do.
     Ignore,
 }
 
-/// Each workstream type's answer to each signal. Anything not named here is
-/// left alone, so running and unmerged work is never stopped by a signal its
-/// type does not claim.
+/// Anything not named here is ignored, so a signal never stops work its type does not claim.
 pub fn reaction(kind: WorkstreamKind, role: Role, signal: SignalKind) -> Reaction {
     use Reaction::*;
     use SignalKind::*;
     match (kind, role, signal) {
-        // Merged or closed work is finished.
         (WorkstreamKind::Work | WorkstreamKind::Investigation, Role::Subject, PrMerged | PrClosed) => Archive,
-        // A merged or closed change request needs no review.
         (WorkstreamKind::Review, Role::Attached, PrMerged | PrClosed) => Cancel,
         // Tech debt is found after a merge: the merge is what it works on.
         (WorkstreamKind::Debt, Role::Attached, PrMerged) => Continue,
@@ -106,7 +68,6 @@ pub fn reaction(kind: WorkstreamKind, role: Role, signal: SignalKind) -> Reactio
     }
 }
 
-/// One signal to record.
 pub struct Signal {
     pub kind: SignalKind,
     pub project_id: Option<String>,
@@ -121,8 +82,7 @@ fn wake() -> &'static Notify {
     WAKE.get_or_init(Notify::new)
 }
 
-/// Record `signal` in `tx`'s transaction; it is delivered once that commits.
-/// The project is the workstream's or the ticket's when the signal names none.
+/// Delivered once `tx` commits; the project defaults to the workstream's or the ticket's.
 pub async fn record(tx: &mut PgConnection, signal: &Signal) -> sqlx::Result<i64> {
     let seq: i64 = sqlx::query_scalar(
         "insert into signals (kind, project_id, workstream_id, task_id, payload, actor_id)
@@ -143,14 +103,13 @@ pub async fn record(tx: &mut PgConnection, signal: &Signal) -> sqlx::Result<i64>
     Ok(seq)
 }
 
-/// [`record`] on its own connection, for an action already committed.
+/// For an action already committed.
 pub async fn record_now(db: &PgPool, signal: &Signal) -> sqlx::Result<i64> {
     let mut conn = db.acquire().await?;
     record(&mut conn, signal).await
 }
 
-/// The change-request signal a new forge reading means, given the one stored
-/// before: merged or closed, once, on the reading that first says so.
+/// Merged or closed, once, on the reading that first says so.
 pub fn change_signal(before: Option<&Value>, after: Option<&Value>) -> Option<SignalKind> {
     let state = |reading: Option<&Value>| -> (bool, bool) {
         let Some(reading) = reading else { return (false, false) };
@@ -170,7 +129,6 @@ pub fn change_signal(before: Option<&Value>, after: Option<&Value>) -> Option<Si
     }
 }
 
-/// The signals waiting for delivery, oldest first, at most `limit`.
 async fn pending(db: &PgPool, limit: i64) -> sqlx::Result<Vec<(i64, String, Option<String>, Option<String>, Option<String>, Value, String)>> {
     sqlx::query_as("select seq, kind, project_id, workstream_id, task_id, payload, actor_id from signals where delivered_at is null order by seq asc limit $1")
         .bind(limit)
@@ -178,22 +136,15 @@ async fn pending(db: &PgPool, limit: i64) -> sqlx::Result<Vec<(i64, String, Opti
         .await
 }
 
-/// What one delivery did, for the log and the tests.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Delivery {
-    /// Workstreams archived because their type said so.
     pub archived: Vec<String>,
-    /// Node turns cancelled because their type said so.
     pub cancelled: Vec<String>,
-    /// Workstreams whose type keeps working on the signal.
     pub continued: Vec<String>,
-    /// The plugin containers the signal was delivered to.
     pub plugins: Vec<String>,
 }
 
-/// Deliver every pending signal, in order; each is marked delivered even when
-/// a subscriber failed (the failure is logged), so one bad handler cannot
-/// hold the rest back. What each delivery did, in order.
+/// Each signal is marked delivered even when a subscriber failed, so one bad handler cannot hold the rest back.
 pub async fn deliver_pending(reach: &Reach<'_>) -> Result<Vec<Delivery>> {
     let mut done = Vec::new();
     loop {
@@ -216,7 +167,6 @@ pub async fn deliver_pending(reach: &Reach<'_>) -> Result<Vec<Delivery>> {
     }
 }
 
-/// Deliver one signal to the workstream types it touches and to the plugins subscribed to it.
 async fn deliver(reach: &Reach<'_>, signal: &Signal) -> Result<Delivery> {
     let mut delivery = match &signal.workstream_id {
         Some(subject) => react(reach, subject, signal.kind).await?,
@@ -228,7 +178,6 @@ async fn deliver(reach: &Reach<'_>, signal: &Signal) -> Result<Delivery> {
     Ok(delivery)
 }
 
-/// Apply each touched workstream type's [`reaction`] to `signal` on `subject`.
 async fn react(reach: &Reach<'_>, subject: &str, signal: SignalKind) -> Result<Delivery> {
     let mut delivery = Delivery::default();
     for (id, kind, role) in touched(reach.db, subject).await? {
@@ -253,11 +202,7 @@ async fn react(reach: &Reach<'_>, subject: &str, signal: SignalKind) -> Result<D
     Ok(delivery)
 }
 
-/// The one-off cleanup of what finished before signals existed: every
-/// workstream type reacts, as a merge signal would have made it, to work
-/// whose change request is already merged but still has a review step
-/// waiting or running on it. Plugins are not told again. Run at boot after
-/// `store::archive_finished_workstreams`; the merged workstreams it settled.
+/// One-off boot cleanup after `store::archive_finished_workstreams`: merged work whose review step still waits reacts as a merge signal would have made it; plugins are not told.
 pub async fn settle_merged_before_signals(reach: &Reach<'_>) -> Result<Vec<String>> {
     let subjects: Vec<String> = sqlx::query_scalar(
         "select distinct n.workstream_id from node_turns n
@@ -283,7 +228,6 @@ fn cancel_reason(kind: SignalKind) -> &'static str {
     }
 }
 
-/// The subject and the step workstreams whose node turns judge it, with each one's kind.
 async fn touched(db: &PgPool, subject: &str) -> sqlx::Result<Vec<(String, WorkstreamKind, Role)>> {
     let mut found = Vec::new();
     let kind: Option<Option<String>> = sqlx::query_scalar("select kind from workstreams where id = $1").bind(subject).fetch_optional(db).await?;
@@ -304,8 +248,7 @@ async fn touched(db: &PgPool, subject: &str) -> sqlx::Result<Vec<(String, Workst
     Ok(found)
 }
 
-/// Hand the signal to every plugin container subscribed to it that is a node
-/// of the project. A handler that fails is logged; the others still run.
+/// A failing handler is logged; the others still run.
 async fn deliver_to_plugins(reach: &Reach<'_>, project_id: &str, signal: &Signal) -> Vec<String> {
     let event = signal.kind.as_str();
     let agents = reach.host.subscribed_agents(event);
@@ -351,8 +294,7 @@ fn dispatch_interval() -> Duration {
     Duration::from_millis(ms)
 }
 
-/// Deliver signals as they are recorded, and on a timer for any a crash or
-/// another process left behind.
+/// Also polls on a timer for signals a crash or another process left behind.
 pub fn start_dispatch(core: Core) {
     tokio::spawn(async move {
         loop {

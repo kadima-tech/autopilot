@@ -1,4 +1,3 @@
-//! Antigravity on the worker (the Gemini CLI successor, binary `agy`).
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
@@ -41,13 +40,11 @@ impl WorkerHarness for Antigravity {
     }
 }
 
-/// The plugin `autopilot.harness-antigravity`.
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-antigravity", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Antigravity)] }
 }
 
-/// `agy models` has evolved between releases: accept a bulleted list and the
-/// bare-id form, refusing prose headings.
+/// `agy models` output has changed between releases: accept a bulleted list and bare ids.
 pub fn parse_antigravity_models(text: &str) -> Vec<HarnessModel> {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.:/@+-]*$").unwrap());
     static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z ]+:$").unwrap());
@@ -73,14 +70,12 @@ pub fn parse_antigravity_models(text: &str) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-/// Where Antigravity's JSON lines keep each piece.
 const SHAPE: LooseShape = LooseShape {
     reasoning: &["/text", "/content", "/message/text"],
     text: &["/text", "/content", "/message/text"],
     tool_trigger: &["/tool"],
 };
 
-/// What the stream gathered for the run.
 pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
@@ -93,17 +88,13 @@ impl Stream {
     }
 }
 
-/// Print mode writes the answer as text rather than a JSON stream, so unknown
-/// lines are assistant text and only JSON lines are interpreted.
-/// `--dangerously-skip-permissions` is always passed: Autopilot's gate has
-/// already decided, and an unattended run has nobody to answer a prompt.
+/// Print mode writes the answer as plain text, so only JSON lines are interpreted.
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("antigravity", "agy");
     let mode = setting(ctx, "mode").unwrap_or_else(|| "accept-edits".into());
     let effort = setting(ctx, "effort").unwrap_or_else(|| "medium".into());
     let model = harness_model(ctx, "antigravity");
-    // agy creates a log directory under the home on startup, which dies on a
-    // read-only home; the run's state dir removes that failure mode.
+    // agy creates a log directory under its home on startup and dies on a read-only one.
     let home = session_home(ctx, "agy-home").await?;
     let mut args: Vec<String> = vec![
         "-p".into(),
@@ -136,7 +127,6 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Antigravity finished without file changes.").await
 }
 
-/// Maps one `agy -p` output line to events: plain text, or a JSON event.
 pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     {
         let Ok(event) = serde_json::from_str::<Value>(line) else {

@@ -1,9 +1,3 @@
-//! Wording and small rules for the Settings screen.
-//!
-//! The screen renders; this module decides how a credential, device or audit
-//! row reads. Keeping it here means the credential list, the revoke warning and
-//! the rotation offer are testable without a window.
-
 use crate::harness_credentials::{
     ComputerView, HarnessCredentialView, VaultAuditEntry, VaultDeviceView,
 };
@@ -11,7 +5,6 @@ use crate::present::{plural, relative_time};
 use autopilot_contracts::computers::os_label;
 use crate::runtime_identity::RuntimeApprovalState;
 
-/// `work, personal`; an empty list never renders a dangling separator.
 pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileRef]) -> String {
     if profiles.is_empty() {
         "No profile".to_owned()
@@ -24,7 +17,6 @@ pub fn profiles_label(profiles: &[crate::harness_credentials::CredentialProfileR
     }
 }
 
-/// `Used by work` / `Used by work and 2 other profiles`.
 pub fn credential_profiles_line(
     profiles: &[crate::harness_credentials::CredentialProfileRef],
 ) -> String {
@@ -51,18 +43,15 @@ pub fn credential_created_line(credential: &HarnessCredentialView, now: i64) -> 
     format!("Created {}", relative_time(&credential.created_at, now))
 }
 
-/// The one write-only sentence beside every replace action.
 pub const WRITE_ONLY_HINT: &str =
     "A stored value can never be read back. Replacing it re-encrypts it once; the next lease on every approved device uses the new value, while runs already in flight finish on the old one.";
 
-/// The confirmation before a credential value is replaced.
 pub fn replace_credential_hint(profile: &str, env_var: &str) -> String {
     format!(
         "Replacing the value for {profile} re-encrypts it once and delivers it to every approved device from its next lease. {env_var} already handed to an in-flight run stays with that run."
     )
 }
 
-/// `Runtime` or `Client device`, the two device kinds Settings lists.
 pub fn device_kind_label(device: &VaultDeviceView) -> &'static str {
     if device.kind == crate::harness_credentials::VaultRecipientKind::Device {
         "Client device"
@@ -75,8 +64,6 @@ pub fn device_approval_label(device: &VaultDeviceView) -> &'static str {
     device.approval_state.label()
 }
 
-/// `macOS · arm64 · seen 3m ago`, omitting absent fields rather than printing
-/// "unknown" three times.
 pub fn device_detail(device: &VaultDeviceView, now: i64) -> String {
     let mut parts = Vec::new();
     if let Some(os) = os_label(device.os.as_deref()) {
@@ -110,7 +97,6 @@ pub fn device_fingerprint(device: &VaultDeviceView) -> &str {
         .unwrap_or("No key presented")
 }
 
-/// `Approved by local-user 3m ago` / `Pending approval`.
 pub fn device_approval_line(device: &VaultDeviceView, now: i64) -> String {
     let state = device.approval_state;
     match state {
@@ -127,7 +113,6 @@ pub fn device_approval_line(device: &VaultDeviceView, now: i64) -> String {
     }
 }
 
-/// Whether the screen should show the wrapped / not-wrapped badge.
 pub fn device_vault_label(device: &VaultDeviceView) -> String {
     if device.wrapped {
         "Vault key wrapped".to_owned()
@@ -140,7 +125,6 @@ pub fn device_vault_label(device: &VaultDeviceView) -> String {
     }
 }
 
-/// "App and worker", "Worker" or "App": what this computer does for the install.
 pub fn computer_roles_label(computer: &ComputerView) -> &'static str {
     let worker = computer
         .roles
@@ -155,7 +139,6 @@ pub fn computer_roles_label(computer: &ComputerView) -> &'static str {
     }
 }
 
-/// `macOS · arm64 · online`, or `seen 3m ago` for the newest key.
 pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
     let mut parts: Vec<String> = [
         os_label(computer.os.as_deref()),
@@ -178,9 +161,7 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
     parts.join(" · ")
 }
 
-/// Which build a worker runs and, when it cannot follow main, why; from its
-/// capabilities (`commit`, `updateNote`). A worker that reports neither
-/// predates version reporting or runs outside `pnpm dev`.
+/// A worker that reports neither `commit` nor `updateNote` predates version reporting or runs outside `pnpm dev`.
 pub fn worker_version_line(capabilities: &serde_json::Map<String, serde_json::Value>) -> String {
     let text = |key: &str| capabilities.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty());
     let version = match text("commit") {
@@ -193,7 +174,6 @@ pub fn worker_version_line(capabilities: &serde_json::Map<String, serde_json::Va
     }
 }
 
-/// What work this computer can take, in one sentence.
 pub fn computer_work_line(computer: &ComputerView) -> String {
     if !computer
         .roles
@@ -211,12 +191,8 @@ pub fn computer_work_line(computer: &ComputerView) -> String {
     format!("Takes work with {}.", computer.harnesses.join(", "))
 }
 
-/// Above the harnesses a computer has installed but cannot run yet: no sign-in
-/// there and no account covers them. One account serves every computer.
 pub const COMPUTER_SIGN_IN_HEADING: &str = "Installed, not signed in:";
 
-/// `Not available on Windows`, above the features this computer's OS lacks;
-/// `None` when it lacks nothing.
 pub fn computer_unavailable_heading(computer: &ComputerView) -> Option<String> {
     if computer.unavailable.is_empty() {
         return None;
@@ -227,7 +203,6 @@ pub fn computer_unavailable_heading(computer: &ComputerView) -> Option<String> {
     })
 }
 
-/// The approval state, only when it needs saying (approved computers show none).
 pub fn computer_state_label(computer: &ComputerView) -> Option<&'static str> {
     match computer.approval_state {
         RuntimeApprovalState::Approved => None,
@@ -237,15 +212,13 @@ pub fn computer_state_label(computer: &ComputerView) -> Option<&'static str> {
     }
 }
 
-/// The warning after a device is revoked: deletion stops new leases and new
-/// copies, but a value the device already held is still on that device.
+/// Revoking stops new leases and copies; a value the device already held stays on it.
 pub fn revoke_warning(device_name: &str) -> String {
     format!(
         "{device_name} is revoked: its wrapped vault key is deleted and it receives no new leases or credentials. Rotate the vault key to re-wrap it for the remaining devices. A revoked device may still hold credentials it fetched before revocation until you replace those credentials too."
     )
 }
 
-/// The offer shown after a revocation, and before a manual rotation.
 pub fn rotate_vault_offer(remaining_devices: usize, credentials: usize) -> String {
     format!(
         "Rotate the vault key to re-encrypt {credentials} credential{} and re-wrap the new key for {remaining_devices} remaining device{}. The revoked device cannot decrypt anything stored or rotated after this; rotate the credential values too to retire what it already held.",
@@ -254,7 +227,6 @@ pub fn rotate_vault_offer(remaining_devices: usize, credentials: usize) -> Strin
     )
 }
 
-/// The audit row's action wording.
 pub fn audit_action_label(action: &str) -> &'static str {
     match action {
         "runtime.approve" => "Approved runtime",
@@ -284,7 +256,6 @@ pub fn audit_action_label(action: &str) -> &'static str {
     }
 }
 
-/// `Approved runtime · MacBook` and, for a vault rotation, its counts.
 pub fn audit_subject(entry: &VaultAuditEntry) -> String {
     let label = if entry.subject_label.is_empty() {
         &entry.subject_id
@@ -318,7 +289,6 @@ pub fn audit_subject(entry: &VaultAuditEntry) -> String {
                 )
             }
         }
-        // A credential file write names the run that asked for it.
         action if action.starts_with("credential.file.") => match entry.detail.get("runId").and_then(|run| run.as_str()) {
             Some(run) if !run.is_empty() => format!("{label} · {run}"),
             _ => label.to_owned(),

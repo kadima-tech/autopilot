@@ -1,8 +1,4 @@
-//! The worker computers: the list, the operator's approve, reject and remove
-//! decisions, and how many agents each runs at once. Each answers with the
-//! list as it now stands. The worker hub is told directly after the decision
-//! commits: approving trusts the open connection, rejecting or removing
-//! closes it.
+//! The worker hub is told after the decision commits: approving trusts the open connection, rejecting or removing closes it.
 
 use autopilot_contracts::computers::MAX_AGENTS_PER_COMPUTER;
 use autopilot_contracts::schema::js_to_number;
@@ -47,7 +43,7 @@ async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiRes
     decide(&state, &id, Decision::Remove).await
 }
 
-/// `maxConcurrent` as the route reads it: absent or null is "follow the worker", otherwise a whole number in range.
+/// Absent or null is "follow the worker", otherwise a whole number in range.
 fn requested_limit(body: &Value) -> Result<Option<i64>, ApiError> {
     let given = body.get("maxConcurrent").filter(|value| !value.is_null());
     let Some(given) = given else { return Ok(None) };

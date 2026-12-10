@@ -1,13 +1,4 @@
-//! A workstream's checkout prepared on demand for one `workspace.exec`.
-//!
-//! The control plane sends a `checkout` when this runtime is not the one that
-//! holds the workstream's checkout. It is a checkout lease: a lease's own git
-//! block (a read-only token for the control plane's git endpoint, or the forge
-//! credential sealed to this runtime with no way to renew it), valid for
-//! `ttlMs` and only for this request. The checkout is made by the same code a
-//! lease uses (`prepare_git_worktree`), the credential is held in memory for
-//! the fetch only and never reaches the command, and nothing runs unless the
-//! checkout holds exactly the branch tip the control plane recorded.
+//! The credential is held in memory for the fetch only, and nothing runs unless the checkout holds exactly the recorded branch tip.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,7 +11,7 @@ use autopilot_worker_kit::git::git;
 use crate::forge_access::ForgeCredential;
 use crate::workspace::{lease_forge, plural, prepare_git_worktree, GitTransport};
 
-/// Why a checkout was not prepared, in the words the reviewer sees.
+/// In the words the reviewer sees.
 #[derive(Debug, PartialEq)]
 pub struct CheckoutRefusal {
     pub state: ExecCheckout,
@@ -42,7 +33,6 @@ fn branch_of(git: &LeaseGit) -> &str {
     }
 }
 
-/// Where the branch was fetched from, for the reviewer.
 fn source_of(git: &LeaseGit) -> &'static str {
     match git {
         LeaseGit::Forge(_) => "the forge",
@@ -50,8 +40,7 @@ fn source_of(git: &LeaseGit) -> &'static str {
     }
 }
 
-/// What preparing failed with: a refused forge credential is named as such,
-/// anything else is an error.
+/// A refused forge credential is named as such; anything else is an error.
 fn classify(err: &anyhow::Error) -> CheckoutRefusal {
     let text = format!("{err:#}");
     if text.contains("forge refused") {
@@ -60,7 +49,6 @@ fn classify(err: &anyhow::Error) -> CheckoutRefusal {
     refuse(ExecCheckout::Error, format!("Could not prepare a checkout: {text}"))
 }
 
-/// Prepare the workstream's checkout at the recorded tip and return its path.
 pub async fn prepare(
     config: &GitTransport,
     workstream_id: &str,
@@ -182,7 +170,7 @@ mod tests {
         }
     }
 
-    /// Push `file` to `agent/w` from a clone elsewhere, as a run on another computer did; returns the new tip.
+    /// Returns the new tip.
     async fn push_from_elsewhere(root: &Path, remote: &Path, file: &str) -> String {
         let elsewhere = root.join("elsewhere");
         if !elsewhere.exists() {
@@ -233,8 +221,7 @@ mod tests {
         // No credential is left in the checkout's configuration.
         assert!(git(&path, &["config", "--list"]).await.unwrap().lines().all(|line| !line.contains("fresh")));
 
-        // Someone pushed after Autopilot recorded the tip: what the forge has
-        // now is not the work under review, so nothing runs.
+        // What the forge has now is not the work under review, so nothing runs.
         push_from_elsewhere(root.path(), &remote, "later.txt").await;
         let refused = prepare(&config, "ws_1", &checkout, &identity.secret_key, &|_| {}).await.unwrap_err();
         assert_eq!(refused.state, ExecCheckout::Stale, "{refused:?}");

@@ -1,8 +1,3 @@
-//! Reordering projects (`ProjectTabs.tsx`): drag a portfolio card onto
-//! another card of the same stage, or press ⌥← / ⌥→ on a project page. Both
-//! post `project.reorder` with the full order; nothing moves until the
-//! refreshed snapshot arrives.
-
 use super::ProjectsScreen;
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, Project};
@@ -23,7 +18,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// What a dragged card carries, and the preview under the pointer.
 #[derive(Debug, Clone)]
 pub struct ProjectDrag {
     id: String,
@@ -61,7 +55,6 @@ impl Render for ProjectDrag {
 }
 
 impl ProjectsScreen {
-    /// Make a portfolio card draggable and a drop target for its stage.
     pub(super) fn reorderable(
         &self,
         card: Stateful<Div>,
@@ -114,7 +107,6 @@ impl ProjectsScreen {
         self.projects.iter().map(|p| p.id.clone()).collect()
     }
 
-    /// Move a project one place left (`-1`) or right (`1`).
     pub(super) fn move_project(&mut self, id: String, direction: isize, cx: &mut Context<Self>) {
         let ids = self.order();
         if let Some(next) = form::step(&ids, &ids, &id, direction) {

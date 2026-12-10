@@ -1,15 +1,3 @@
-//! Design tickets in the Canvas view. On the application canvas the open
-//! tickets are listed in the inspector to pick up (for the selected view),
-//! and the views they are about glow with what waits there. Opening one shows
-//! its isolated canvas instead of the application canvas: a banner saying the
-//! application canvas is unchanged, the rounds of proposals on the same board
-//! as the application canvas (pan, zoom, Fit and the HUD work the same; each
-//! proposal's next step is under it: choose it, then approve it, which pins
-//! it for engineering), and the ticket's design sub-agent's
-//! composer docked under them, as the application canvas docks its agent's.
-//! The board keeps the application canvas's view while a ticket is open and
-//! returns to it on the way back. Wording and rules are in `tickets`.
-
 use super::agent::dock;
 use super::inspector::{heading, muted, section};
 use super::model::CanvasTab;
@@ -29,38 +17,27 @@ use serde_json::json;
 
 const BAR_H: f32 = 46.;
 
-/// The design ticket open on its isolated canvas.
 pub(crate) struct OpenTicket {
     pub id: String,
     pub page: Option<TicketPage>,
-    /// The ticket's design sub-agent, once its conversation is open.
     pub agent: Option<AgentChat>,
     reads: Coalesced,
-    /// Asking whether to reset the proposals to zero.
     confirm_reset: bool,
-    /// The reset is on its way.
     resetting: bool,
-    /// The chosen proposal's approval is on its way.
     approving: bool,
-    /// Why the last approval failed, until it is retried or succeeds.
     approve_error: Option<String>,
-    /// The application canvas's view (and whether it was fitted), restored
-    /// when the ticket closes.
     app_view: (Viewport, bool),
 }
 
 impl CanvasScreen {
-    /// Reopen the ticket the window had open, once the canvas lists it.
     pub fn reopen_ticket(&mut self, id: Option<String>) {
         self.reopen = id;
     }
 
-    /// The ticket open on its isolated canvas, for the window to remember.
     pub fn open_ticket_id(&self) -> Option<String> {
         self.ticket.as_ref().map(|ticket| ticket.id.clone())
     }
 
-    /// After a canvas read: reopen the remembered ticket if it is still open.
     pub(super) fn reopen_listed(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.reopen.take() else {
             return;
@@ -81,7 +58,6 @@ impl CanvasScreen {
             .unwrap_or_default()
     }
 
-    /// The selected frame when it is a view of the app room: what a ticket is picked up for.
     fn selected_view(&self) -> Option<(String, String)> {
         let canvas = self.canvas()?;
         let frame = self.selected_frame()?;
@@ -91,8 +67,6 @@ impl CanvasScreen {
             .map(|_| (frame.id.clone(), frame.name.clone()))
     }
 
-    /// Pick a ticket up (for `view` when given) and open its isolated canvas
-    /// with its design sub-agent. The first pick-up asks the agent for round 1.
     pub(super) fn open_ticket(&mut self, id: String, view: Option<String>, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -111,16 +85,14 @@ impl CanvasScreen {
             ..ticket.clone()
         });
         let title = ticket.title.clone();
-        // The board fits the isolated canvas once it is read, keeping the
-        // application canvas's view for the way back.
+        // Keeps the application canvas's view for the way back.
         let app_view = match self.ticket.take() {
             Some(open) => open.app_view,
             None => (self.viewport, self.fitted),
         };
         self.fitted = false;
         self.drag = None;
-        // The isolated board is smaller (its header and banner): fit to its
-        // own bounds once painted, not the application board's.
+        // The isolated board is smaller (header and banner): fit to its own bounds once painted.
         self.bounds.set(None);
         self.ticket = Some(OpenTicket {
             id: id.clone(),
@@ -163,7 +135,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Pair the open ticket with its design sub-agent's chat.
     fn pair_agent(
         &mut self,
         id: &str,
@@ -189,13 +160,10 @@ impl CanvasScreen {
         if let Some(ticket) = self.ticket.as_mut() {
             ticket.agent = Some(agent);
         }
-        // Like the application canvas: the whole conversation on the Agent
-        // tab, only the composer under the rounds on the Canvas tab.
         self.show_transcript(cx);
         cx.notify();
     }
 
-    /// Read the open ticket's isolated canvas.
     pub(super) fn load_ticket(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(ticket)) = (self.project.clone(), self.ticket.as_mut()) else {
             return;
@@ -245,8 +213,7 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Move a proposal on the isolated canvas: the user's own edit there,
-    /// which never reaches the application canvas.
+    /// Never reaches the application canvas.
     pub(super) fn move_on_ticket(
         &mut self,
         ops: Vec<serde_json::Value>,
@@ -275,12 +242,10 @@ impl CanvasScreen {
         );
     }
 
-    /// Whether the open ticket's approval is on its way.
     pub(super) fn approving(&self) -> bool {
         self.ticket.as_ref().is_some_and(|open| open.approving)
     }
 
-    /// Choose a proposal; approving it is the next step.
     fn choose(&mut self, frame: String, cx: &mut Context<Self>) {
         let (Some(project), Some(ticket)) = (self.project.clone(), self.ticket.as_ref()) else {
             return;
@@ -303,11 +268,7 @@ impl CanvasScreen {
         );
     }
 
-    /// Approve the chosen proposal: the server pins it as the design ticket's
-    /// spec on its feature ticket, for engineering. When it cannot (the
-    /// workflow has nowhere to send it, the design gate refuses it), the
-    /// reason stays over the canvas with a way to try again, and the choice
-    /// is kept.
+    /// The server pins it as the design ticket's spec on its feature ticket; on refusal the reason stays with a retry and the choice is kept.
     fn approve(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(open)) = (self.project.clone(), self.ticket.as_mut()) else {
             return;
@@ -342,7 +303,6 @@ impl CanvasScreen {
         );
     }
 
-    /// Ask (or stop asking) whether to reset the open ticket's proposals.
     fn ask_reset(&mut self, asking: bool, cx: &mut Context<Self>) {
         if let Some(ticket) = self.ticket.as_mut() {
             ticket.confirm_reset = asking;
@@ -350,9 +310,7 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Reset the open ticket's proposals to zero: the server stops its
-    /// sub-agent, gives it a fresh conversation and empties the isolated
-    /// canvas; the new conversation is then asked for round 1 from the brief.
+    /// The server stops the sub-agent, gives it a fresh conversation and empties the isolated canvas.
     fn reset_ticket(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(open)) = (self.project.clone(), self.ticket.as_mut()) else {
             return;
@@ -409,9 +367,6 @@ impl CanvasScreen {
         );
     }
 
-    /// Over the isolated canvas: the reset question while it is asked, else
-    /// why the last approval failed (to try again), else that the approved
-    /// proposal is committed, else that the application canvas is unchanged.
     fn render_ticket_banner(&self, ticket: &Ticket, cx: &mut Context<Self>) -> AnyElement {
         let open = self.ticket.as_ref();
         if !open.is_some_and(|open| open.confirm_reset) {
@@ -466,9 +421,6 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    /* The application canvas ---------------------------------------------- */
-
-    /// The header chip on the application canvas.
     pub(super) fn render_tickets_chip(&self) -> Option<AnyElement> {
         let label = tickets::chip(&self.tickets())?;
         Some(
@@ -479,7 +431,6 @@ impl CanvasScreen {
         )
     }
 
-    /// The inspector's list of open design tickets, each to pick up or open.
     pub(super) fn render_tickets_section(&self, cx: &mut Context<Self>) -> Div {
         let open = self.tickets();
         let selected = self.selected_view();
@@ -533,7 +484,6 @@ impl CanvasScreen {
         list
     }
 
-    /// Under a highlighted view: what waits there; a click opens its ticket.
     /// The board lends the page out while it draws, so it passes the tickets.
     pub(super) fn render_view_label(
         here: &[&Ticket],
@@ -561,9 +511,6 @@ impl CanvasScreen {
         )
     }
 
-    /* The isolated canvas -------------------------------------------------- */
-
-    /// The open ticket's isolated canvas, in place of the application canvas.
     pub(super) fn render_isolated(
         &mut self,
         error: Option<Div>,
@@ -689,7 +636,6 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    /// Where the ticket's sub-agent stands, from its chat.
     fn ticket_progress(&self, cx: &Context<Self>) -> tickets::Progress {
         let Some(agent) = self.ticket.as_ref().and_then(|open| open.agent.as_ref()) else {
             return tickets::progress(false, None, &[]);
@@ -699,7 +645,6 @@ impl CanvasScreen {
         tickets::progress(view.running(), view.status.as_deref(), &view.entries)
     }
 
-    /// The Agent tab: the sub-agent's whole conversation, composer at the bottom.
     fn render_ticket_conversation(&self) -> AnyElement {
         match self.ticket.as_ref().and_then(|open| open.agent.as_ref()) {
             Some(agent) => div()
@@ -717,9 +662,6 @@ impl CanvasScreen {
         }
     }
 
-    /// Under a proposal on the isolated canvas: its place in its round, and
-    /// its next step: choose it, approve it once chosen, or that it is the
-    /// approved one.
     pub(super) fn render_proposal_choice(
         frame: &str,
         slot: Option<tickets::Slot>,
@@ -773,8 +715,6 @@ impl CanvasScreen {
                         ),
                 )
             });
-        // Iteration spawns new proposals: each mode starts a message to the
-        // design agent about this proposal; sending it asks for a new round.
         let iterate = (leads && step != tickets::ChoiceStep::Closed)
             .then(|| proposal_label.unwrap_or_else(|| id.clone()))
             .map(|name| {
@@ -801,9 +741,6 @@ impl CanvasScreen {
         div().child(row).children(iterate).into_any_element()
     }
 
-    /// Start a message to the ticket's design agent in `mode` about a
-    /// proposal; the user finishes and sends it, and the agent answers with
-    /// a new proposal in a new round.
     fn iterate(
         &mut self,
         mode: tickets::IterationMode,
@@ -820,7 +757,6 @@ impl CanvasScreen {
             .update(cx, |chat, cx| chat.set_draft(text, window, cx));
     }
 
-    /// Bring the newest round into view.
     fn show_newest(&mut self, cx: &mut Context<Self>) {
         let rect = self.board_canvas().and_then(|canvas| {
             let newest = tickets::rounds(canvas).pop()?;
@@ -831,8 +767,6 @@ impl CanvasScreen {
         }
     }
 
-    /// The ticket's sub-agent composer, docked under the rounds as the
-    /// application canvas docks its agent's.
     fn render_ticket_dock(&self) -> AnyElement {
         let composer: AnyElement = match self.ticket.as_ref().and_then(|open| open.agent.as_ref()) {
             Some(agent) => agent.chat.clone().into_any_element(),
@@ -845,8 +779,6 @@ impl CanvasScreen {
     }
 }
 
-/// On the canvas, while the sub-agent works: one line of what it did last.
-/// The whole of it is on the Agent tab.
 fn render_log_line(line: String) -> AnyElement {
     let base = theme().base;
     div()

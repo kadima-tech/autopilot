@@ -1,14 +1,4 @@
-//! Per-runtime cryptographic identity.
-//!
-//! On first start the worker generates an X25519 key pair. The private half
-//! is written to the OS secure store and never leaves this process: macOS
-//! Keychain (service `tech.kadima.autopilot.runtime`), libsecret on Linux with
-//! a mode-600 file fallback for a headless box, DPAPI on Windows, or the file
-//! store when `AUTOPILOT_RUNTIME_KEY_STORE=file`. Only the public key and the
-//! contract's fingerprint are ever sent to the control plane.
-//!
-//! The stored value is `v1:` + base64 PKCS#8 DER, the format the TypeScript
-//! worker wrote, so an existing runtime keeps its key and its approval.
+//! The private key stays in the OS secure store (or a mode-600 file); stored as `v1:` + base64 PKCS#8 DER so existing runtimes keep their key and approval.
 
 use std::path::PathBuf;
 
@@ -27,14 +17,12 @@ const PKCS8_X25519_PREFIX: [u8; 16] = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05,
 pub const RUNTIME_STORE: StoreSpec = StoreSpec { service: "tech.kadima.autopilot.runtime", label: "Autopilot runtime identity", noun: "the runtime identity" };
 
 pub struct RuntimeIdentity {
-    /// Canonical `x25519:<base64url>` public key.
+    /// `x25519:<base64url>`.
     pub public_key: String,
-    /// The contract fingerprint, also printed in the worker log.
+    /// Also printed in the worker log.
     pub fingerprint: String,
-    /// Raw 32-byte X25519 secret, base64url, for the sealed-box opens. Never
-    /// serialized into a request, log or database row.
+    /// Raw 32-byte X25519 secret, base64url; never serialized into a request, log or database row.
     pub secret_key: String,
-    /// Which store held the private key.
     pub store: String,
 }
 
@@ -44,7 +32,6 @@ impl std::fmt::Debug for RuntimeIdentity {
     }
 }
 
-/// Where the file fallback and DPAPI blobs live.
 pub fn runtime_identity_dir() -> PathBuf {
     if let Some(dir) = autopilot_worker_kit::env::var("AUTOPILOT_RUNTIME_KEY_DIR") {
         return PathBuf::from(dir);
@@ -57,7 +44,7 @@ pub fn runtime_identity_dir() -> PathBuf {
     config.join("autopilot").join("runtime-identity")
 }
 
-/// The platform store, or the file store the environment forces.
+/// The file store when `AUTOPILOT_RUNTIME_KEY_STORE=file`.
 pub fn runtime_secret_store() -> anyhow::Result<Box<dyn SecretStore>> {
     let forced = autopilot_worker_kit::env::var("AUTOPILOT_RUNTIME_KEY_STORE");
     match forced.as_deref() {
@@ -95,7 +82,6 @@ fn decode_stored(runtime_id: &str, secret: &str, store: &str) -> anyhow::Result<
     identity_from_raw(raw, store).map_err(|_| corrupt())
 }
 
-/// Load the runtime's key pair, generating and storing one on first start.
 pub fn load_or_create_runtime_identity(runtime_id: &str, store: &dyn SecretStore) -> anyhow::Result<RuntimeIdentity> {
     let account = format!("runtime-identity:{runtime_id}");
     let stored = store.read(&account).map_err(|_| anyhow!("could not read the runtime identity from {}", store.detail()))?;
@@ -126,7 +112,7 @@ mod tests {
 
     #[test]
     fn a_key_the_typescript_worker_stored_still_opens() {
-        // PKCS#8 DER of the X25519 private key 0x01 * 32, as Node exported it.
+        // PKCS#8 DER of the X25519 private key 0x01 * 32 in the stored format.
         let store = MemoryStore::new();
         let mut der = PKCS8_X25519_PREFIX.to_vec();
         der.extend_from_slice(&[1u8; 32]);

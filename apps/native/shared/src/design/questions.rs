@@ -1,14 +1,10 @@
-//! Questions a design turn stopped on instead of producing its stage, and the
-//! reply that answers them. The reviewer picks options, writes in their own
-//! words, or both; the reply is an ordinary design message, so the next run
-//! receives it as feedback.
+//! The reply is an ordinary design message, so the next run receives it as feedback.
 
 use crate::chat::{ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, WidgetKind};
 use crate::de;
 use serde::Deserialize;
 use serde_json::json;
 
-/// The widget kind of the answer form pinned above the composer.
 pub const ANSWER_QUESTIONS: &str = "design.answer";
 
 pub const FORM_LABEL: &str = "questions";
@@ -23,7 +19,6 @@ pub const ANSWERED: &str = "Answered";
 pub const OPEN: &str = "Open questions for you";
 pub const PICK_MANY: &str = "Pick all that apply.";
 
-/// What the agent will do if the question is left blank, as the form says it.
 pub fn assumption_line(question: &DesignQuestion) -> Option<String> {
     let assumption = question.assumption.trim();
     (!assumption.is_empty()).then(|| format!("If unanswered: {assumption}"))
@@ -34,7 +29,6 @@ const UNANSWERED: &str = "No answer — go with your stated assumption.";
 /// How much of a question a reply quotes, so a long reply-as-question stays readable.
 const QUOTE_LIMIT: usize = 200;
 
-/// `DesignQuestion` from the contract.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignQuestion {
@@ -67,7 +61,6 @@ impl DesignQuestion {
     }
 }
 
-/// One question's answer as the reviewer is giving it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Answer {
     /// Option indices, ascending.
@@ -76,7 +69,7 @@ pub struct Answer {
 }
 
 impl Answer {
-    /// Pick or unpick option `ix`; a single-choice question keeps at most one.
+    /// A single-choice question keeps at most one.
     pub fn toggle(&mut self, ix: usize, multiple: bool) {
         if let Some(at) = self.picked.iter().position(|picked| *picked == ix) {
             self.picked.remove(at);
@@ -126,7 +119,6 @@ fn quote(prompt: &str) -> String {
     }
 }
 
-/// The reply that answers `questions`, or None while nothing is answered.
 pub fn answer_message(questions: &[DesignQuestion], answers: &[Answer]) -> Option<String> {
     if answers.iter().all(Answer::is_empty) {
         return None;
@@ -148,7 +140,6 @@ pub fn answer_message(questions: &[DesignQuestion], answers: &[Answer]) -> Optio
     Some(format!("{INTRO}\n\n{}", lines.join("\n")))
 }
 
-/// The answer form's pinned entry, for the turn that asked.
 pub fn answer_entry(turn_id: &str) -> ChatEntry {
     ChatEntry {
         key: format!("design-answer:{turn_id}"),

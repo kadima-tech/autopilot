@@ -1,15 +1,10 @@
-//! Presentation of recorded run usage and harness health.
-//!
-//! These are pure data-to-text rules so the status bar, the workstream header
-//! and the tests agree about the wording. A missing number is never rendered
-//! as zero: it is `—` in a compact line and an explicit absence beside it.
+//! A missing number is never rendered as zero: `—` in a compact line, an explicit absence beside it.
 
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
 use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, stale_label, AllowanceMeter};
 use crate::harness::is_harness_default_model;
 use crate::present::{plural, Tone};
 
-/// The three states the status bar distinguishes for a harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessHealth {
     Healthy,
@@ -50,7 +45,6 @@ pub fn report_tone(report: &UsageReport, stale: bool) -> Tone {
     }
 }
 
-/// An account's dot in the usage inspector, from its reported usage.
 pub fn account_tone(usage: &HarnessUsage) -> Tone {
     if usage.needs_sign_in() || usage.stale {
         Tone::Amber
@@ -63,7 +57,6 @@ pub fn account_tone(usage: &HarnessUsage) -> Tone {
     }
 }
 
-/// The harness the current context runs (or will run) with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveHarness {
     /// `None` is automatic routing.
@@ -83,10 +76,7 @@ impl ActiveHarness {
         )
     }
 
-    /// The one instance whose allowance the compact bar shows: the active
-    /// account's own plan and windows, or the harness's first account when the
-    /// exact profile is unknown. `None` while routing is automatic. `now` is
-    /// unix seconds, for the age of a reading that could not be refreshed.
+    /// The active account's instance, else the harness's first; `None` while routing is automatic. `now` is unix seconds.
     pub fn allowance(&self, harnesses: &[Harness], now: i64) -> Option<ActiveAllowance> {
         let adapter = self.adapter.as_deref().map(str::trim)?;
         if adapter.is_empty() {
@@ -107,7 +97,6 @@ impl ActiveHarness {
     }
 }
 
-/// The compact bar's allowance for the active instance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActiveAllowance {
     pub summary: String,
@@ -126,8 +115,7 @@ pub struct HarnessStatusView {
     pub detail: String,
 }
 
-/// The model's display title from the harness's live catalog, falling back to
-/// the short model id.
+/// Falls back to the short model id.
 fn model_title(harness: &Harness, model: Option<&str>) -> Option<String> {
     let raw = model?.trim();
     if raw.is_empty() || is_harness_default_model(raw) {
@@ -147,14 +135,7 @@ fn model_title(harness: &Harness, model: Option<&str>) -> Option<String> {
     model_label(Some(raw))
 }
 
-/// Describe the harness a run in the current context used.
-///
-/// `adapter` is the run's adapter (or the project's default). `None` means
-/// automatic routing, which is healthy while at least one harness is ready.
-/// `profile` is the run's account when it is known (`Some(None)` is the
-/// ambient config); it selects the credential state but never appears in the
-/// label. The label is the harness's own name and, when one is set, the
-/// model's catalog title — never the account's email address.
+/// The label never carries the account's email; automatic routing is healthy while one harness is ready.
 pub fn harness_status(
     harnesses: &[Harness],
     adapter: Option<&str>,
@@ -251,8 +232,7 @@ pub fn harness_status(
                 }),
         };
     }
-    // A credential-ready profile is ready even when no local login exists: the
-    // vault is the account, and the machine does not have to be signed in.
+    // The vault is the account: the machine does not have to be signed in.
     let credential_ready = selected
         .map(|row| row.credential_status.as_deref() == Some("ready"))
         .unwrap_or_else(|| {
@@ -332,7 +312,6 @@ fn trim_zero(text: String) -> String {
     text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
 }
 
-/// Input and output tokens together; `None` when neither was reported.
 pub fn token_count(input: Option<f64>, output: Option<f64>) -> Option<f64> {
     match (input, output) {
         (None, None) => None,
@@ -340,7 +319,7 @@ pub fn token_count(input: Option<f64>, output: Option<f64>) -> Option<f64> {
     }
 }
 
-/// A compact tokens/cost/time line. Every missing value is labelled `—`.
+/// Every missing value is labelled `—`.
 pub fn meters_line(
     input: Option<f64>,
     output: Option<f64>,
@@ -362,7 +341,6 @@ pub fn meters_line(
     format!("{tokens} · {cost} · {duration}")
 }
 
-/// The compact status-bar sentence for one report.
 pub fn usage_summary(report: &UsageReport) -> String {
     if report.totals.runs == 0 {
         return "no recorded runs".to_owned();
@@ -380,7 +358,6 @@ pub fn usage_summary(report: &UsageReport) -> String {
     )
 }
 
-/// What is missing from a report, said plainly for the detail view.
 pub fn missing_note(totals: &UsageTotals) -> Option<String> {
     if totals.runs == 0 {
         return None;
@@ -413,9 +390,7 @@ pub fn missing_note(totals: &UsageTotals) -> Option<String> {
     })
 }
 
-/// One workstream's recorded usage, summed over every run the report holds for
-/// it. The report already comes from persisted runs, so this adds no numbers:
-/// a run that reported nothing stays in `runs` and in `unavailable_runs`.
+/// A run that reported nothing stays in `runs` and in `unavailable_runs`.
 pub fn workstream_usage(report: &UsageReport, workstream_id: &str) -> Option<UsageTotals> {
     let mut totals = UsageTotals::default();
     let mut found = false;
@@ -439,7 +414,7 @@ pub fn workstream_usage(report: &UsageReport, workstream_id: &str) -> Option<Usa
     found.then_some(totals)
 }
 
-/// Add two optional measurements, keeping "not reported" distinct from zero.
+/// Keeps "not reported" distinct from zero.
 fn sum_missing(left: Option<f64>, right: Option<f64>) -> Option<f64> {
     match (left, right) {
         (None, None) => None,
@@ -447,8 +422,7 @@ fn sum_missing(left: Option<f64>, right: Option<f64>) -> Option<f64> {
     }
 }
 
-/// A workstream's usage line: the sum of its runs, or an honest absence. The
-/// runs count always appears, so an unmeasured run is never hidden.
+/// The runs count always appears, so an unmeasured run is never hidden.
 pub fn workstream_usage_line(totals: Option<&UsageTotals>) -> String {
     let Some(totals) = totals.filter(|totals| totals.runs > 0) else {
         return "No runs recorded yet.".to_owned();
@@ -472,12 +446,11 @@ pub fn workstream_usage_line(totals: Option<&UsageTotals>) -> String {
     line
 }
 
-/// Whether that line carries measured numbers rather than an absence.
 pub fn workstream_usage_measured(totals: Option<&UsageTotals>) -> bool {
     totals.is_some_and(|totals| totals.measured_runs > 0)
 }
 
-/// One run's compact line, e.g. `1.2k tok · $0.02 · 1m 4s`.
+/// `1.2k tok · $0.02 · 1m 4s`.
 pub fn run_usage_line(usage: Option<&RunUsage>) -> String {
     match usage {
         Some(usage) => meters_line(
@@ -591,8 +564,7 @@ mod tests {
             profile: Some(Some("prof_work".into())),
             model: Some("claude/opus".into()),
         };
-        // The profile is unknown to this fixture, so the harness's first
-        // account stands in rather than hiding the summary.
+        // The profile is unknown to this fixture, so the harness's first account stands in.
         let allowance = active.allowance(&harnesses, 0).unwrap();
         assert_eq!(allowance.summary, "Max · 5h 42%");
         assert_eq!(allowance.tone, Tone::Green);

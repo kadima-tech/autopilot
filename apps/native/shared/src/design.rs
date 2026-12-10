@@ -1,10 +1,3 @@
-//! Design reviews: the review list (design tickets, grouped as the web's
-//! `DesignWorkspace` groups them), the review record the chat reads its
-//! next step from, and the commands `DesignReview` sends.
-//!
-//! The transcript is `/api/chat/design/:reviewId`, already projected by the
-//! server.
-
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::chat::{
     ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, ComposerPlaceholder, ComposerSpec,
@@ -38,8 +31,6 @@ pub struct DesignTicket {
     pub status: String,
 }
 
-/// A project task (`ProjectTaskSummary`), the fields the design list and the
-/// planning board read.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectTask {
@@ -82,10 +73,8 @@ pub struct ProjectTask {
     /// Present while a human has skipped this ticket's design gate.
     #[serde(deserialize_with = "de::opt")]
     pub design_skip: Option<TaskDesignSkip>,
-    /// The engineering agent's discovery result and the decision on it.
     #[serde(deserialize_with = "de::opt")]
     pub discovery: Option<TaskDiscovery>,
-    /// A repeat report's investigation: why the earlier fixes didn't hold.
     #[serde(deserialize_with = "de::opt")]
     pub investigation: Option<TaskInvestigation>,
     /// An imported ticket the viewer has ignored (display state only).
@@ -97,7 +86,6 @@ pub struct ProjectTask {
     pub stats: TaskStats,
     #[serde(deserialize_with = "de::vec")]
     pub workstreams: Vec<TaskWorkstream>,
-    /// The worker harness/account/model this ticket starts on.
     #[serde(deserialize_with = "de::opt")]
     pub worker: Option<TaskWorkerChoice>,
     /// The approved design spec pinned to this ticket, without its body.
@@ -105,7 +93,6 @@ pub struct ProjectTask {
     pub design_spec_summary: Option<TaskDesignSpecSummary>,
 }
 
-/// A pinned design spec as the board carries it (`ProjectTaskDesignSpecSummary`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDesignSpecSummary {
@@ -117,7 +104,6 @@ pub struct TaskDesignSpecSummary {
     pub version: Option<i64>,
 }
 
-/// The worker harness/account/model a ticket starts on (`ProjectTaskWorkerChoice`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskWorkerChoice {
@@ -139,7 +125,6 @@ pub struct TaskWorkerChoice {
     pub project: TaskWorkerDefault,
 }
 
-/// The project worker default a ticket falls back to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskWorkerDefault {
@@ -198,7 +183,6 @@ pub struct TaskDesignSkip {
     pub skipped_at: String,
 }
 
-/// One proposed work package and the risk it removes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscoveryPackage {
@@ -208,7 +192,6 @@ pub struct DiscoveryPackage {
     pub risk: String,
 }
 
-/// What the user decided on a discovery: who, when, what was recorded.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscoveryDecision {
@@ -225,8 +208,7 @@ pub struct DiscoveryDecision {
     pub packages: Vec<DiscoveryPackage>,
 }
 
-/// Discovery on an engineering ticket. The server owns the wording of its
-/// state (`label`), so the board, the ticket and the conversation agree.
+/// The server owns the wording of its state (`label`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDiscovery {
@@ -251,8 +233,7 @@ pub struct TaskDiscovery {
     pub packages: Vec<DiscoveryPackage>,
     #[serde(deserialize_with = "de::opt")]
     pub decision: Option<DiscoveryDecision>,
-    /// The approaches to choose among, each in the words the workstream's
-    /// choice card shows (`optionCards`).
+    /// The approaches to choose among, in the choice card's words.
     #[serde(deserialize_with = "de::vec")]
     pub option_cards: Vec<ChoiceOption>,
     /// The constraints the user stated, verbatim.
@@ -271,16 +252,13 @@ pub struct TaskDiscovery {
     pub failed: bool,
 }
 
-/// The investigation that runs first on a repeat report: why the earlier
-/// fixes didn't hold, written on the ticket before any code. The server owns
-/// the wording of its state (`label`).
+/// Runs first on a repeat report, before any code; the server owns the wording of `label`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskInvestigation {
     /// `investigating`, `recorded` or `blocked`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-    /// The earlier attempts it answers for ("#573 Capture fails").
     #[serde(deserialize_with = "de::vec")]
     pub earlier: Vec<String>,
     #[serde(deserialize_with = "de::string")]
@@ -335,39 +313,30 @@ pub struct TaskWorkstream {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-    /// Bumped by every run and review event, so it is the ticket's agent and
-    /// review activity.
+    /// Bumped by every run and review event.
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
-    /// Screenshots the last completed run attached.
     #[serde(deserialize_with = "visual_evidence::de_image_outputs")]
     pub result_images: Vec<AttachmentRef>,
-    /// That run's visual-evidence decision, when it recorded one.
     #[serde(deserialize_with = "visual_evidence::de_visual_evidence")]
     pub result_visual_evidence: Option<VisualEvidenceView>,
-    /// The newest run on this workstream, for the harness/model it used.
     #[serde(deserialize_with = "de::opt")]
     pub latest_run: Option<TaskRun>,
-    /// The pull request this workstream opened, when it has one.
     #[serde(deserialize_with = "de::opt_string")]
     pub pr_url: Option<String>,
     #[serde(deserialize_with = "de::opt_number")]
     pub pr_number: Option<i64>,
-    /// The forge's reading of that pull request (merged, draft).
     #[serde(deserialize_with = "de::opt")]
     pub change_request: Option<crate::api::ChangeRequest>,
-    /// The branch's CI as the control plane last observed it.
     #[serde(deserialize_with = "de::opt")]
     pub ci: Option<crate::ci::CiObservation>,
     /// Recommendations the engineer left at sign-off; never blockers.
     #[serde(deserialize_with = "de::vec")]
     pub result_follow_ups: Vec<String>,
-    /// The last completed run's summary of what it delivered.
     #[serde(deserialize_with = "de::opt_string")]
     pub result_summary: Option<String>,
 }
 
-/// The newest run's harness/model, as the task page reads it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskRun {
@@ -377,7 +346,6 @@ pub struct TaskRun {
     pub model: Option<String>,
 }
 
-/// The planning board's columns, as the web's `COLUMNS` names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoardColumn {
     pub status: &'static str,
@@ -418,8 +386,7 @@ pub const BOARD_COLUMNS: [BoardColumn; 6] = [
     },
 ];
 
-/// The board column key for a task status, or `""` when the board has no
-/// column for it.
+/// `""` when the board has no column for `status`.
 pub fn column_status(status: &str) -> &'static str {
     BOARD_COLUMNS
         .iter()
@@ -428,9 +395,7 @@ pub fn column_status(status: &str) -> &'static str {
         .unwrap_or("")
 }
 
-/// Every board column with the project's tasks in it, ordered as the web
-/// orders a column (`sortOrder`, then creation time). Tasks with a status
-/// the board has no column for are left out, as on the web.
+/// Sorted by `sortOrder`, then creation time; statuses without a column are left out.
 pub fn board_columns<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
@@ -453,8 +418,6 @@ pub fn board_columns<'a>(
 }
 
 impl ProjectTask {
-    /// The newest workstream result with something to look at: its
-    /// screenshots, or a warning that a visual change came without one.
     /// Workstreams arrive newest first.
     pub fn result_visuals(&self) -> RunVisuals {
         self.workstreams
@@ -467,7 +430,6 @@ impl ProjectTask {
             .unwrap_or_default()
     }
 
-    /// The row title: the ticket title without its `Design:` prefix.
     pub fn design_title(&self) -> &str {
         self.title
             .strip_prefix("Design:")
@@ -479,18 +441,14 @@ impl ProjectTask {
         self.design.as_ref()?.awaiting_gate.as_deref()
     }
 
-    /// The design run failed and stopped (`design.status == "blocked"`); it
-    /// cannot continue until the user acts.
     pub fn is_blocked(&self) -> bool {
         self.awaiting().is_none() && self.design.as_ref().is_some_and(|d| d.status == "blocked")
     }
 
-    /// Whether the design waits on the user: a gate to decide or a failed run.
     pub fn needs_you(&self) -> bool {
         self.awaiting().is_some() || self.is_blocked()
     }
 
-    /// The card's source tag (`sourceLabel`, or `Platform`).
     pub fn source_label(&self) -> String {
         let platform = self
             .delivery
@@ -514,8 +472,6 @@ impl ProjectTask {
         }
     }
 
-    /// The card's progress line: the design loop state for a design ticket
-    /// (`designLabel`), merged sub-tasks for a feature.
     pub fn progress_label(&self) -> String {
         if self.kind == "design" {
             return match &self.design {
@@ -542,7 +498,6 @@ impl ProjectTask {
         }
     }
 
-    /// The card's foot (`board-card-stats`).
     pub fn stats_label(&self) -> String {
         let stats = &self.stats;
         if stats.files_changed > 0 {
@@ -599,7 +554,6 @@ impl DesignGroup {
         self != DesignGroup::Recent
     }
 
-    /// Port of `designWorkspaceGroup`.
     pub fn of(task: &ProjectTask) -> Self {
         if task.needs_you() {
             DesignGroup::NeedsYou
@@ -613,8 +567,7 @@ impl DesignGroup {
     }
 }
 
-/// Port of `designWorkspaceTasks`: the design tickets in `project` (or every
-/// project), matching `query`, gates first, then in progress, then newest.
+/// Gates first, then in progress, then newest.
 pub fn design_tasks<'a>(
     tasks: &'a [ProjectTask],
     project: Option<&str>,
@@ -654,7 +607,6 @@ pub fn design_tasks<'a>(
     list
 }
 
-/// The list's empty sentence (`DesignWorkspace`), `None` while it has rows.
 pub fn empty_note(loaded: bool, query: &str, empty: bool) -> Option<&'static str> {
     match (loaded, empty) {
         (false, _) => Some("Loading designs…"),
@@ -664,7 +616,6 @@ pub fn empty_note(loaded: bool, query: &str, empty: bool) -> Option<&'static str
     }
 }
 
-/// The non-empty groups, in the web's order.
 pub fn design_groups<'a>(tasks: &[&'a ProjectTask]) -> Vec<(DesignGroup, Vec<&'a ProjectTask>)> {
     DesignGroup::ALL
         .iter()
@@ -682,7 +633,6 @@ pub fn design_groups<'a>(tasks: &[&'a ProjectTask]) -> Vec<(DesignGroup, Vec<&'a
         .collect()
 }
 
-/// Port of `designRowMeta`.
 pub fn row_meta(task: &ProjectTask) -> String {
     let status = match task.awaiting() {
         Some("g2") => "Pick a design".to_owned(),
@@ -698,8 +648,6 @@ pub fn row_meta(task: &ProjectTask) -> String {
     format!("{status} · {stage}")
 }
 
-/// Port of the web's row `statusTone`. The web's default is blue (the
-/// accent); its violet for `in_review` has no dot tone, so it shares the accent.
 pub fn row_tone(task: &ProjectTask) -> Tone {
     if task.needs_you() {
         Tone::Amber
@@ -712,7 +660,6 @@ pub fn row_tone(task: &ProjectTask) -> Tone {
     }
 }
 
-/// `DESIGN_STAGE_LABELS`.
 pub fn stage_label(stage: &str) -> &'static str {
     match stage {
         "brief" => "Brief",
@@ -745,7 +692,6 @@ pub struct DesignVersion {
     pub artifact: DesignArtifact,
 }
 
-/// `DesignArtifact`, the fields the canvas tabs render.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignArtifact {
@@ -787,7 +733,6 @@ pub struct PrototypeLink {
     pub iteration: i64,
 }
 
-/// One visual design option (`DesignVisualOption`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignOption {
@@ -898,7 +843,6 @@ pub struct GroundingPattern {
     pub why_existing_insufficient: String,
 }
 
-/// `DesignGrounding`: the current-product evidence attached to a pass.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignGrounding {
@@ -918,7 +862,6 @@ pub struct DesignGrounding {
     pub conventions: Vec<serde_json::Map<String, Value>>,
 }
 
-/// `DesignCurrentState`, a pass's account of the product it starts from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignCurrentState {
@@ -939,8 +882,7 @@ pub struct DesignCurrentState {
     pub provisional: Option<bool>,
 }
 
-/// What the Current state tab shows: the pass's own account where there is
-/// one, else the grounding pack, merged as the web's `DesignGroundingPanel`.
+/// The pass's own account where there is one, else the grounding pack.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurrentStateView {
     pub provenance: Option<GroundingProvenance>,
@@ -972,8 +914,6 @@ pub struct DesignGateDecision {
     pub created_at: String,
 }
 
-/// The Design screen's tabs: the web's Conversation and History, then the
-/// canvas rail's Options, Brief, Current state and Spec in one strip.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DesignTab {
     #[default]
@@ -1028,7 +968,6 @@ impl DesignTab {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
     }
 
-    /// Where a History row opens, as the web's history row does.
     pub fn for_stage(stage: &str) -> Self {
         match stage {
             "directions" => DesignTab::Options,
@@ -1054,7 +993,6 @@ pub struct DesignExecution {
     pub questions: Vec<questions::DesignQuestion>,
 }
 
-/// One explicit keep/discard decision in a directions iteration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DirectionSelection {
@@ -1075,7 +1013,6 @@ pub struct DirectionSelection {
     pub decided_at: String,
 }
 
-/// What the review can honestly say about its clickable prototype.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Prototype {
@@ -1108,7 +1045,6 @@ pub struct Prototype {
     pub reason: Option<String>,
 }
 
-/// The session funnel and requested/produced count shown above the tabs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignSession {
@@ -1129,7 +1065,6 @@ pub struct DesignSession {
     pub prototype: Option<Prototype>,
 }
 
-/// `DesignReviewView`, the fields the chat's header and next step read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignReview {
@@ -1186,7 +1121,6 @@ impl DesignReview {
             .find(|job| matches!(job.status.as_str(), "queued" | "running"))
     }
 
-    /// The newest turn, when it stopped on questions nobody has answered yet.
     pub fn open_questions(&self) -> Option<&DesignExecution> {
         self.executions
             .last()
@@ -1194,18 +1128,14 @@ impl DesignReview {
             .filter(|_| !self.handed_off())
     }
 
-    /// The options set the canvas shows: the newest directions version.
     pub fn directions(&self) -> Option<&DesignVersion> {
         self.latest("directions")
     }
 
-    /// The pinned spec, else the newest draft.
     pub fn shown_spec(&self) -> Option<&DesignVersion> {
         self.pinned_spec.as_ref().or_else(|| self.latest("spec"))
     }
 
-    /// Whether an option of the current set can still be chosen (`canPick`,
-    /// before the screen's own pending write).
     pub fn can_pick(&self) -> bool {
         self.directions().is_some()
             && self.chosen_direction_id.is_none()
@@ -1213,7 +1143,6 @@ impl DesignReview {
             && self.active().is_none()
     }
 
-    /// The Current state tab's content.
     pub fn current_state(&self) -> CurrentStateView {
         let from_versions = self
             .shown_spec()
@@ -1256,8 +1185,6 @@ impl DesignReview {
         }
     }
 
-    /// The canvas's grounding tag (`Grounded · abc1234`, `Provisional`,
-    /// `No grounding`) and whether it is a warning.
     pub fn grounding_tag(&self) -> (String, bool) {
         match &self.grounding {
             Some(pack) => {
@@ -1276,8 +1203,6 @@ impl DesignReview {
         }
     }
 
-    /// The web's canvas warning, shown while grounding is missing or
-    /// provisional.
     pub fn grounding_warning(&self) -> Option<String> {
         match &self.grounding {
             Some(pack) if !pack.provisional => None,
@@ -1295,7 +1220,6 @@ impl DesignReview {
         }
     }
 
-    /// The newest version of `stage`.
     pub fn latest(&self, stage: &str) -> Option<&DesignVersion> {
         self.versions
             .iter()
@@ -1307,10 +1231,7 @@ impl DesignReview {
             })
     }
 
-    /// The brief the Brief tab shows: the newest brief version the agent
-    /// wrote (a revision after requested changes supersedes the earlier one),
-    /// falling back to the original request until a version exists. Returns
-    /// the text and a key that changes with every new version.
+    /// Returns the text and a key that changes with every new version.
     pub fn current_brief(&self) -> (String, String) {
         match self
             .latest("brief")
@@ -1321,13 +1242,11 @@ impl DesignReview {
         }
     }
 
-    /// The funnel strip's model. A record from an older control plane has no
-    /// session and reads as an unfilled exploration rather than an error.
+    /// A record from an older control plane has no session and reads as an unfilled exploration.
     pub fn session(&self) -> DesignSession {
         self.session.clone().unwrap_or_default()
     }
 
-    /// The prototype the review can honestly show, if any.
     pub fn prototype(&self) -> Prototype {
         self.session().prototype.unwrap_or_default()
     }
@@ -1339,12 +1258,10 @@ impl DesignReview {
             .find(|selection| selection.direction_id == direction_id)
     }
 
-    /// Count edits apply to unstarted work only.
     pub fn can_change_count(&self) -> bool {
         !self.handed_off() && self.active().is_none()
     }
 
-    /// Carry-forward decisions are frozen by G2 and by a run in flight.
     pub fn can_select(&self) -> bool {
         self.directions().is_some()
             && self.chosen_direction_id.is_none()
@@ -1352,8 +1269,6 @@ impl DesignReview {
             && self.active().is_none()
     }
 
-    /// A direction can be prototyped only when it was explicitly kept (or G2
-    /// already chose it), the mode can render one, and nothing is running.
     pub fn can_prototype(&self, direction_id: &str) -> bool {
         if self.handed_off() || self.active().is_some() || self.mode != "html-prototype" {
             return false;
@@ -1366,7 +1281,6 @@ impl DesignReview {
     }
 }
 
-/// The session stage label (`Explore`, `Select`, `Prototype`).
 pub fn session_stage_label(stage: &str) -> &'static str {
     match stage {
         "explore" => "Explore",
@@ -1376,7 +1290,6 @@ pub fn session_stage_label(stage: &str) -> &'static str {
     }
 }
 
-/// The requested/produced pair, as the persistent session strip says it.
 pub fn count_label(review: &DesignReview) -> String {
     let session = review.session();
     let iteration = if session.iteration > 0 {
@@ -1390,7 +1303,6 @@ pub fn count_label(review: &DesignReview) -> String {
     )
 }
 
-/// The carry-forward sentence under the stage rail.
 pub fn carried_forward_label(review: &DesignReview) -> String {
     let carried = review.session().carried_forward;
     if carried.is_empty() {
@@ -1408,7 +1320,6 @@ pub fn carried_forward_label(review: &DesignReview) -> String {
     )
 }
 
-/// One direction's explicit decision, for the option card's tag.
 pub fn selection_label(selection: Option<&DirectionSelection>) -> &'static str {
     match selection.map(|entry| entry.decision.as_str()) {
         Some("keep") => "Kept",
@@ -1435,12 +1346,10 @@ pub fn prototype_tone(state: &str) -> Tone {
     }
 }
 
-/// `design.count.set` for the next-request dialog.
 pub fn count_payload(review_id: &str, count: i64) -> Value {
     json!({ "reviewId": review_id, "count": count })
 }
 
-/// `design.direction.decide` for a keep/discard button.
 pub fn selection_payload(review_id: &str, direction_id: &str, decision: &str) -> Value {
     json!({
         "reviewId": review_id,
@@ -1450,7 +1359,6 @@ pub fn selection_payload(review_id: &str, direction_id: &str, decision: &str) ->
     })
 }
 
-/// `design.prototype.run` for a kept direction.
 pub fn prototype_payload(review_id: &str, direction_id: &str) -> Value {
     json!({
         "reviewId": review_id,
@@ -1459,8 +1367,6 @@ pub fn prototype_payload(review_id: &str, direction_id: &str) -> Value {
     })
 }
 
-/// A port of the canvas's `visualOptions`: a set's options, else its
-/// directions as text options, else the version itself as one option.
 pub fn visual_options(version: &DesignVersion) -> Vec<DesignOption> {
     let artifact = &version.artifact;
     if !artifact.options.is_empty() {
@@ -1499,8 +1405,6 @@ pub fn visual_options(version: &DesignVersion) -> Vec<DesignOption> {
     }]
 }
 
-/// What an option's preview area says where no live HTML preview can show
-/// (written directions, and HTML off macOS).
 pub fn preview_note(option: &DesignOption) -> &'static str {
     if option
         .html
@@ -1519,7 +1423,6 @@ pub fn preview_note(option: &DesignOption) -> &'static str {
     }
 }
 
-/// The Choose button's wording (`CanvasOption`).
 pub fn choose_label(chosen: bool, handed_off: bool) -> &'static str {
     match (handed_off, chosen) {
         (true, true) | (false, true) => "Chosen",
@@ -1528,7 +1431,6 @@ pub fn choose_label(chosen: bool, handed_off: bool) -> &'static str {
     }
 }
 
-/// `design.design.pick`, as the web's `useDesignChat.decide` sends it.
 pub fn pick_command(review_id: &str, option: &DesignOption) -> (&'static str, Value) {
     (
         "design.design.pick",
@@ -1536,12 +1438,10 @@ pub fn pick_command(review_id: &str, option: &DesignOption) -> (&'static str, Va
     )
 }
 
-/// The composer draft Reference starts (`referenceInChat`).
 pub fn reference_draft(option: &DesignOption) -> String {
     format!("About {} ({}): ", option.name, option.id)
 }
 
-/// The web's `DESIGN_COMPOSER`: a harness picker, no queue, interrupt or stop.
 pub fn design_composer() -> ComposerSpec {
     ComposerSpec {
         attachments: true,
@@ -1557,16 +1457,13 @@ pub fn design_composer() -> ComposerSpec {
     }
 }
 
-/// The widget kind of the review's next step, pinned above the composer.
 pub const NEXT_STEP: &str = "design.next";
 
 pub const START: &str = "start";
 pub const APPROVE: &str = "approve";
-/// Switch the screen to its Options tab.
 pub const OPEN_OPTIONS: &str = "open-options";
 
-/// What the user can do next, as the web's `design-next-action` blocks say
-/// it. `target` is what `ChatSource::decide` receives.
+/// `target` is what `ChatSource::decide` receives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextStep {
     pub text: &'static str,
@@ -1628,9 +1525,6 @@ impl NextStep {
     }
 }
 
-/// The `/api/commands` call a next step makes, as `(type, payload)`. The
-/// harness the composer has selected runs the stage this step starts, as it
-/// does for a reply.
 pub fn step_command(
     review: &DesignReview,
     target: &str,
@@ -1657,9 +1551,7 @@ pub fn step_command(
     Some(("design.gate.decide", payload))
 }
 
-/// Adds the chosen harness, account and model to a design command's payload;
-/// a chosen harness carries the default model sentinel, as the web's
-/// `picks()` does. Nothing chosen leaves the payload to routing.
+/// Nothing chosen leaves the payload to routing.
 fn apply_harness(payload: &mut Value, fields: &RequestFields) {
     let harness = fields.adapter.as_deref().map(str::trim).filter(|h| !h.is_empty());
     let model = fields.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
@@ -1675,14 +1567,12 @@ fn apply_harness(payload: &mut Value, fields: &RequestFields) {
     }
 }
 
-/// `design.message.send`'s payload.
 pub fn message_payload(review_id: &str, text: &str, harness: &RequestFields) -> Value {
     let mut payload = json!({ "reviewId": review_id, "text": text.trim() });
     apply_harness(&mut payload, harness);
     payload
 }
 
-/// A design command's payload with what the composer has selected (see [`apply_harness`]).
 pub fn with_selected_harness(mut payload: Value, fields: &RequestFields) -> Value {
     apply_harness(&mut payload, fields);
     payload
@@ -1700,7 +1590,6 @@ impl ApiClient {
             .map(|body| body.tasks)
     }
 
-    /// One ticket's brief: the objective the board's summary leaves out.
     pub fn project_task_brief(&self, id: &str) -> ApiResult<String> {
         #[derive(Deserialize, Default)]
         #[serde(default)]

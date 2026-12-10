@@ -1,6 +1,3 @@
-//! What a built-in screen asks of the host that shows it, and the layout
-//! pieces the screens share.
-
 use autopilot_plugin::{intents, Host, HostRequest, Intent, ViewContext, Workspace};
 use autopilot_shared::api::{ApiClient, ApiResult};
 use autopilot_shared::chat::ChatTurnState;
@@ -15,37 +12,24 @@ use gpui::{
     SharedString, Window,
 };
 
-/// What a built-in screen asks of the host. [`forward`] turns each into the
-/// host request a plugin view sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenEvent {
-    /// Select this project tab (the planning project picker).
     PickProject(String),
-    /// Reuse Planning's existing board for a portfolio drill-down.
     OpenBoard(String),
-    /// Show the Head of Product, which supervises every project (Projects).
     OpenSupervisor,
-    /// Open the originating PM, including when its project is already selected.
     OpenPm {
         project: String,
         conversation: Option<String>,
     },
-    /// Show this project's settings, a tab of its Planning view.
     OpenSettings(String),
-    /// Show this workstream on the Engineering view.
     OpenWorkstream(String),
-    /// The selection changed; the host saves its state.
     Changed,
-    /// Show the view that handles the intent `handles`, scoped to a project,
-    /// or a workstream on the Engineering view.
     Open {
         handles: &'static str,
         project: Option<String>,
         workstream: Option<String>,
     },
-    /// A write succeeded; re-read the snapshot and the machines.
     Refresh,
-    /// Change voice mode (Settings › Voice).
     Voice(autopilot_shared::voice::settings::Command),
 }
 
@@ -102,8 +86,6 @@ impl ScreenEvent {
     }
 }
 
-/// The views a built-in screen sends the user to, each named by an intent the
-/// target handles so the layout decides which view that is.
 pub mod show {
     use autopilot_plugin::intents;
 
@@ -113,14 +95,11 @@ pub mod show {
     pub const PROJECTS: &str = intents::PROJECT_OPEN;
 }
 
-/// Send everything `screen` emits to the host, for as long as it lives.
 pub fn forward<E: EventEmitter<ScreenEvent> + 'static>(screen: &Entity<E>, host: Host, cx: &mut App) {
     cx.subscribe(screen, move |_, event: &ScreenEvent, _| host.request(event.request()))
         .detach();
 }
 
-/// Create a built-in screen for the host: it is kept in step with the app's
-/// data through `sync`, and everything it emits reaches the host.
 pub fn mount<S: EventEmitter<ScreenEvent> + 'static>(
     context: &ViewContext,
     cx: &mut App,
@@ -143,9 +122,7 @@ pub fn mount<S: EventEmitter<ScreenEvent> + 'static>(
     entity
 }
 
-/// Carry out an intent on a screen. The host has just changed the workspace
-/// (the intent's scope) and the screen's observer has not run yet, so the
-/// screen is brought in step first: the intent acts on the project it names.
+/// The screen's observer has not yet seen the host's workspace change, so the screen is synced first.
 pub fn act<S: 'static, R>(
     screen: &Entity<S>,
     workspace: &Entity<Workspace>,
@@ -160,7 +137,6 @@ pub fn act<S: 'static, R>(
     })
 }
 
-/// A chat's last turn as the status bar's harness, when it names one.
 pub fn turn_harness(turn: Option<ChatTurnState>) -> Option<ActiveHarness> {
     let turn = turn.filter(|turn| !turn.adapter.is_empty())?;
     Some(ActiveHarness {
@@ -170,9 +146,7 @@ pub fn turn_harness(turn: Option<ChatTurnState>) -> Option<ActiveHarness> {
     })
 }
 
-/// Whether a stream message is a change hint rather than one of the three
-/// the host has already applied to the workspace (snapshot, workstream,
-/// event), which the hint-driven screens never consumed.
+/// The host has already applied snapshot, workstream and event messages; anything else is a hint.
 pub fn is_hint(message: &StreamMessage) -> bool {
     !matches!(
         message,
@@ -180,9 +154,7 @@ pub fn is_hint(message: &StreamMessage) -> bool {
     )
 }
 
-/// A re-read that keeps one request in flight. A refresh asked for while one
-/// runs is queued rather than dropped or sent alongside, so a burst of change
-/// hints costs at most two requests and the latest state still lands.
+/// A refresh asked for mid-flight is queued, so a burst of hints costs at most two requests.
 #[derive(Debug, Default)]
 pub struct Coalesced {
     busy: bool,
@@ -190,20 +162,17 @@ pub struct Coalesced {
 }
 
 impl Coalesced {
-    /// Whether to send the request now; otherwise one more is queued.
     pub fn start(&mut self) -> bool {
         self.again = self.busy;
         !std::mem::replace(&mut self.busy, true)
     }
 
-    /// The request landed; whether to send the queued one.
     pub fn finish(&mut self) -> bool {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
 }
 
-/// Run `request` off the UI thread and apply its result to the screen.
 pub fn fetch<V: 'static, T: Send + 'static>(
     client: &ApiClient,
     cx: &mut Context<V>,
@@ -224,29 +193,20 @@ pub fn fetch<V: 'static, T: Send + 'static>(
     .detach();
 }
 
-/// Which answer a [`query`] is applying.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
-    /// What the client last read, shown while the request runs. Only applied
-    /// when every read the request makes is held; a view that has nothing
-    /// cached sees only [`Stage::Fresh`] and keeps its loading state.
+    /// Only applied when every read the request makes is cached.
     Cached,
-    /// The request's own answer, success or failure.
     Fresh,
 }
 
 impl Stage {
-    /// The screen is still waiting for fresh content.
     pub fn refreshing(self) -> bool {
         self == Self::Cached
     }
 }
 
-/// [`fetch`] with stale-while-revalidate, for a request made only of reads.
-/// `apply` first gets the cached result (when there is one), then the live
-/// one; unchanged data is applied again as equal, so views replace in place.
-/// The same request runs both times, so it must not write: a write is refused
-/// on the cache-only pass.
+/// The request runs twice (cache-only, then live), so it must not write; a write is refused on the cache pass.
 pub fn query<V: 'static, T: Send + 'static>(
     client: &ApiClient,
     cx: &mut Context<V>,
@@ -280,10 +240,8 @@ pub fn query<V: 'static, T: Send + 'static>(
     .detach();
 }
 
-/// The one "Refreshing…" / "Could not refresh" note under cached content.
 pub use autopilot_chat::timeline::refresh_row;
 
-/// [`fetch`], with the window for moving focus once the result is applied.
 pub fn fetch_in<V: 'static, T: Send + 'static>(
     client: &ApiClient,
     window: &mut Window,
@@ -305,8 +263,6 @@ pub fn fetch_in<V: 'static, T: Send + 'static>(
     .detach();
 }
 
-/// The screen's list column, the sidebar's surface: a fixed head (search and
-/// create) over the scrolling list, resizable as `spec`.
 pub fn list_column(
     spec: PanelSpec,
     head: AnyElement,
@@ -329,9 +285,6 @@ pub fn list_column(
     Resizable::new(spec, Edge::Right, panel)
 }
 
-/// The strip at the top of a view's content: its tabs (or other leading
-/// controls) on the left and its actions on the right, over a hairline. There
-/// is no title: the navbar's tabs and the rail already say where the user is.
 pub fn toolbar(leading: Option<AnyElement>, actions: Vec<AnyElement>) -> Div {
     let base = theme().base;
     div()
@@ -356,10 +309,8 @@ pub fn toolbar(leading: Option<AnyElement>, actions: Vec<AnyElement>) -> Div {
         )
 }
 
-/// The horizontal space between a view's content and its card's edge.
 pub const PAGE_MARGIN: f32 = 24.;
 
-/// A tab's scrolling body between the toolbar and the composer.
 pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
     div()
         .id(id)
@@ -373,8 +324,6 @@ pub fn tab_body(id: &'static str) -> gpui::Stateful<Div> {
         .py(px(18.))
 }
 
-/// A section title with an optional count and hint, as the web's
-/// `task-page-panel-head`.
 pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
     let base = theme().base;
     div()
@@ -397,8 +346,6 @@ pub fn section_head(label: impl Into<SharedString>, hint: Option<&str>) -> Div {
         })
 }
 
-/// A list's search field beside its status switch, as the Notes and
-/// Breakouts tabs show them under their heading.
 pub fn filter_row(search: impl IntoElement, filter: impl IntoElement) -> Div {
     div()
         .flex()
@@ -408,7 +355,6 @@ pub fn filter_row(search: impl IntoElement, filter: impl IntoElement) -> Div {
         .child(div().flex_none().child(filter))
 }
 
-/// A short list header inside the list column ("Conversations").
 pub fn list_note(text_: impl Into<SharedString>) -> AnyElement {
     div()
         .px(px(12.))

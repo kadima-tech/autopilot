@@ -1,11 +1,3 @@
-//! Commands: the writes clients send to `POST /api/commands`. Port of the
-//! matching cases of `CommandService.execute` in
-//! `apps/api/src/domain/commands.ts`; `board_start::run_command` decides
-//! which module runs each type.
-//!
-//! Payloads are parsed by `autopilot_contracts::commands::parse_command`,
-//! which validates every type exactly as the TypeScript schemas do.
-
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::CommandInput;
 use autopilot_contracts::configuration::ConfigurationRequestView;
@@ -24,7 +16,6 @@ use crate::domain::{
 };
 use crate::stream;
 
-/// The writes after which connected workers need a fresh vault copy.
 const PUSHES_VAULT: &[&str] = &["harness.vault.save", "harness.vault.rewrap", "harness.credential.save", "harness.vault.rotate"];
 
 
@@ -32,7 +23,6 @@ pub fn pushes_vault(kind: &str) -> bool {
     PUSHES_VAULT.contains(&kind)
 }
 
-/// `{ ok: true, result }` or `{ ok: false, error }`, as `CommandResult`.
 pub fn done(result: Value) -> Value {
     json!({ "ok": true, "result": result })
 }
@@ -41,7 +31,6 @@ pub fn refused(error: impl Into<String>) -> Value {
     json!({ "ok": false, "error": error.into() })
 }
 
-/// [`done`] or [`refused`] from a command's outcome.
 fn answer(outcome: Result<Value, String>) -> Value {
     match outcome {
         Ok(result) => done(result),
@@ -49,12 +38,11 @@ fn answer(outcome: Result<Value, String>) -> Value {
     }
 }
 
-/// A chat engine outcome as `viaChat` answers it: a refusal keeps only its message.
+/// A refusal keeps only its message.
 fn chat_answer(outcome: Result<Value, chat::ChatError>) -> Value {
     answer(outcome.map_err(|error| error.message))
 }
 
-/// Commit a project MCP write, telling open clients the projects changed when it succeeded.
 async fn commit_projects<T>(mut tx: Transaction<'_, Postgres>, outcome: &Result<T, String>) -> sqlx::Result<()> {
     if outcome.is_ok() {
         stream::publish_hint(&mut tx, StreamHintKind::Projects).await?;
@@ -75,8 +63,6 @@ async fn publish_configuration_update(tx: &mut PgConnection, request: &Configura
     Ok(())
 }
 
-/// `setArchived(id, false)`: show an archived workstream in the normal lists again.
-/// Archiving stays TypeScript: it cancels runs, releases checkouts and closes the change on the forge.
 pub async fn unarchive_workstream(db: &PgPool, workstream_id: &str, actor_id: &str) -> anyhow::Result<Value> {
     let mut tx = db.begin().await?;
     let branch: Option<String> = sqlx::query_scalar("select branch from workstreams where id = $1").bind(workstream_id).fetch_optional(&mut *tx).await?;
@@ -90,15 +76,12 @@ async fn run_workstream(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<Opt
     sqlx::query_scalar("select workstream_id from runs where id = $1").bind(run_id).fetch_optional(tx).await
 }
 
-/// `cancelRun`: record the cancellation and have the worker holding the
-/// run's lease told to stop: the worker hub hears the stream's `cancel-run`
-/// and tells the worker, with whether a steering stop asked it to keep its
-/// work.
+/// The worker hub hears the stream's `cancel-run` and tells the worker holding the lease to stop.
 pub async fn cancel_run_command(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Value> {
     Ok(if cancel_run(db, run_id, actor_id, "cancelled by user").await? { json!({ "ok": true }) } else { refused("Unknown run") })
 }
 
-/// [`cancel_run_command`] with the reason the cancellation records; false for an unknown run.
+/// False for an unknown run.
 pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str) -> anyhow::Result<bool> {
     let mut tx = db.begin().await?;
     let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(false) };
@@ -116,7 +99,6 @@ pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str)
     Ok(true)
 }
 
-/// `messageRun`: a message for a run, recorded on its workstream.
 pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) -> anyhow::Result<Value> {
     let mut tx = db.begin().await?;
     let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(refused("Unknown run")) };
@@ -125,9 +107,7 @@ pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) 
     Ok(json!({ "ok": true }))
 }
 
-/// Run one of the commands no other module owns (`board_start::run_command`
-/// dispatches the rest first). `actor_id` is who a
-/// cancellation is recorded as (the voice agent's stop is `voice`).
+/// `board_start::run_command` dispatches the rest first; the voice agent's stop records `voice` as `actor_id`.
 pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> anyhow::Result<Value> {
     Ok(match command {
         CommandInput::AppSettingsUpdate(input) => match app_settings::save_app_settings(db, input).await? {
@@ -155,7 +135,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> any
         CommandInput::ProjectNoteRestore(input) => {
             answer(project_notes::step(db, &input.project_id, &input.note_id, input.expected_revision, Step::Restore).await?)
         }
-        // Answered without a `result` wrapper, as the TypeScript command did.
+        // Answered without a `result` wrapper.
         CommandInput::ProjectNoteTransfer(input) => match project_notes::transfer(db, input, SETTINGS_ACTOR).await? {
             Ok(moved) => moved,
             Err(error) => refused(error),

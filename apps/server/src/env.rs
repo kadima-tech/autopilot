@@ -1,14 +1,8 @@
-//! The checkout's `.env`, loaded the same way on every launch path.
-//!
-//! Port of `apps/api/src/env.ts`. An exported variable always wins, except an
-//! empty one: that is the shape Finder and launchd leave behind, not a
-//! decision. The TypeScript API this server supervises inherits the result, so
-//! both read the same values.
+//! An exported variable always wins over `.env`, except an empty one (the shape Finder and launchd leave behind).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Parse the `KEY=VALUE` shape the dev supervisor accepts.
 pub fn parse_env_file(contents: &str) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for raw in contents.lines() {
@@ -27,7 +21,7 @@ pub fn parse_env_file(contents: &str) -> BTreeMap<String, String> {
         }
         let mut value = stripped[eq + 1..].trim();
         if (value.starts_with('"') && value.ends_with('"')) || (value.starts_with('\'') && value.ends_with('\'')) {
-            // A lone quote is both the opening and the closing one, as in JavaScript.
+            // A lone quote is both the opening and the closing one.
             value = value.get(1..value.len() - 1).unwrap_or("");
         }
         values.insert(key.to_string(), value.to_string());
@@ -41,7 +35,6 @@ fn valid_key(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The keys of `contents` that `current` does not already decide.
 pub fn values_to_apply(
     contents: &str,
     current: impl Fn(&str) -> Option<String>,
@@ -52,7 +45,6 @@ pub fn values_to_apply(
         .collect()
 }
 
-/// The working directory's `.env` first, then the checkout root's.
 pub fn env_file_candidates(cwd: &Path, repo_root: Option<&Path>) -> Vec<PathBuf> {
     let mut candidates = vec![cwd.join(".env")];
     if let Some(root) = repo_root {
@@ -64,8 +56,7 @@ pub fn env_file_candidates(cwd: &Path, repo_root: Option<&Path>) -> Vec<PathBuf>
     candidates
 }
 
-/// Load every candidate, first file wins per key. Returns the first file that
-/// supplied a value. Call before any other thread starts.
+/// Call before any other thread starts.
 pub fn load_project_env(repo_root: Option<&Path>) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
     let mut first = None;

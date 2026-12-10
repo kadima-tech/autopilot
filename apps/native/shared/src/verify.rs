@@ -1,11 +1,8 @@
-//! What a reviewer can run from a project's playbook before approving work:
-//! the tests, the app (with fake or real data) and a screenshot. The playbook
-//! is `configuration.playbook`; a button shows only when its command is there.
+//! A button shows only when its command is in `configuration.playbook`.
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-/// One operation, as `workstream.verify` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyAction {
     Test,
@@ -24,7 +21,6 @@ impl VerifyAction {
         VerifyAction::Capture,
     ];
 
-    /// The command's `action`.
     pub fn key(self) -> &'static str {
         match self {
             VerifyAction::Test => "test",
@@ -35,7 +31,6 @@ impl VerifyAction {
         }
     }
 
-    /// The playbook field that holds its command.
     pub fn field(self) -> &'static str {
         match self {
             VerifyAction::Test => "test",
@@ -56,7 +51,6 @@ impl VerifyAction {
         }
     }
 
-    /// Shown while it runs.
     pub fn pending(self) -> &'static str {
         match self {
             VerifyAction::Test => "Running the tests…",
@@ -66,7 +60,6 @@ impl VerifyAction {
     }
 }
 
-/// The operations the project's playbook has a command for.
 pub fn available(configuration: &Map<String, Value>) -> Vec<VerifyAction> {
     let playbook = configuration.get("playbook").and_then(Value::as_object);
     VerifyAction::ALL
@@ -80,7 +73,6 @@ pub fn available(configuration: &Map<String, Value>) -> Vec<VerifyAction> {
         .collect()
 }
 
-/// The `workstream.verify` payload.
 pub fn payload(workstream_id: &str, action: VerifyAction, route: Option<&str>) -> Value {
     let mut payload = json!({ "workstreamId": workstream_id, "action": action.key() });
     if let Some(route) = route.map(str::trim).filter(|route| !route.is_empty()) {
@@ -89,7 +81,7 @@ pub fn payload(workstream_id: &str, action: VerifyAction, route: Option<&str>) -
     payload
 }
 
-/// Where a step ran, or why it did not: `workstream.verify`'s `state`.
+/// `workstream.verify`'s `state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VerifyState {
     /// In the checkout the computer that ran the work already had.
@@ -108,7 +100,6 @@ pub enum VerifyState {
     Error,
 }
 
-/// How a state is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     /// The step ran; its own exit says how it went.
@@ -121,7 +112,7 @@ pub enum Tone {
 }
 
 impl VerifyState {
-    /// The wire value; anything unknown (a newer control plane) is an error, never success.
+    /// Anything unknown is an error, never success.
     pub fn parse(value: &str) -> Self {
         match value {
             "existing" => Self::Existing,
@@ -135,12 +126,10 @@ impl VerifyState {
         }
     }
 
-    /// The step ran in a checkout.
     pub fn ran(self) -> bool {
         matches!(self, Self::Existing | Self::Prepared)
     }
 
-    /// The panel's heading for a step that did not run.
     pub fn title(self) -> &'static str {
         match self {
             Self::Existing | Self::Prepared => "",
@@ -163,10 +152,8 @@ impl VerifyState {
     }
 }
 
-/// What a finished operation says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VerifyOutcome {
-    /// The command exited successfully.
     pub ok: bool,
     pub state: VerifyState,
     /// The computer it ran on, or was meant to; empty when none was chosen.
@@ -174,12 +161,10 @@ pub struct VerifyOutcome {
     pub detail: String,
     /// The tail of what the command printed.
     pub output: String,
-    /// Set when a screenshot was kept with the run.
     pub screenshot_kept: bool,
 }
 
 impl VerifyOutcome {
-    /// Where it ran, said once under the result: never a choice of computer.
     pub fn ran_on(&self) -> Option<String> {
         if self.runtime_name.is_empty() {
             return None;
@@ -195,9 +180,7 @@ impl VerifyOutcome {
     }
 }
 
-/// Read a `workstream.verify` result. `ok` is whether the command succeeded;
-/// a control plane from before states says nothing, which is the checkout the
-/// work already had.
+/// A control plane from before states says nothing: the checkout the work already had.
 pub fn outcome(ok: bool, result: Option<&Value>) -> VerifyOutcome {
     let text = |key: &str| {
         result
@@ -224,8 +207,7 @@ pub fn outcome(ok: bool, result: Option<&Value>) -> VerifyOutcome {
     }
 }
 
-/// A `workstream.verify` reply: a result whenever the control plane gave one
-/// (a failed command and a refusal both carry one), else the error to show.
+/// A failed command and a refusal both carry a result.
 pub fn reply(response: crate::api::ApiResult<crate::api::CommandResponse>, fallback: &str) -> Result<VerifyOutcome, String> {
     match response {
         Ok(response) if response.result.is_some() => Ok(outcome(response.ok, response.result.as_ref())),
@@ -235,19 +217,16 @@ pub fn reply(response: crate::api::ApiResult<crate::api::CommandResponse>, fallb
     }
 }
 
-/// `GET /api/workstreams/:id/verify-status`: what a running step is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VerifyProgress {
     /// `idle`, `preparing` or `running`.
     pub state: String,
     pub runtime_name: String,
-    /// The latest progress line.
     pub detail: String,
 }
 
 impl VerifyProgress {
-    /// The line under the running step, or `None` before there is anything to say.
     pub fn line(&self, action: VerifyAction) -> Option<String> {
         let on = if self.runtime_name.is_empty() { String::new() } else { format!(" on {}", self.runtime_name) };
         match self.state.as_str() {
@@ -259,16 +238,10 @@ impl VerifyProgress {
     }
 }
 
-/// How to poll a running step.
 pub fn status_path(workstream_id: &str) -> String {
     format!("/api/workstreams/{workstream_id}/verify-status")
 }
 
-/* ------------------------------------------------------------------ */
-/* A finished task's run, build and test steps                         */
-/* ------------------------------------------------------------------ */
-
-/// What the worker itself established for a step.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StepEvidence {
@@ -278,14 +251,11 @@ pub struct StepEvidence {
 }
 
 impl StepEvidence {
-    /// A step the worker did not run is never shown as working.
     pub fn is_unverified(&self) -> bool {
         self.state != "passed" && self.state != "failed"
     }
 }
 
-/// One step of a finished run: a command, where it runs and what the worker
-/// established about it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VerifyStep {
@@ -302,19 +272,15 @@ pub struct VerifyStep {
     pub evidence: StepEvidence,
 }
 
-/// `GET /api/workstreams/:id/verify-steps`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StepsReply {
     pub steps: Vec<VerifyStep>,
-    /// The checkout on this machine.
     pub checkout: String,
-    /// Why nothing can run here, when that is so.
     pub unavailable: Option<String>,
 }
 
 impl StepsReply {
-    /// A step's working directory on this machine.
     pub fn directory(&self, step: &VerifyStep) -> String {
         match step.directory.as_str() {
             "" | "." => self.checkout.clone(),
@@ -323,20 +289,16 @@ impl StepsReply {
     }
 }
 
-/// The steps panel shows while work waits in review or the merge queue and is
-/// hidden while the agent works on it: a new run hides it and the run's end
-/// shows it again. Showing it only reads the steps; nothing runs.
+/// Hidden while the agent works; showing it only reads the steps, nothing runs.
 pub fn shows_steps(status: &str) -> bool {
     crate::present::awaiting_review(status)
 }
 
-/// The work has just come back from a run (or was first seen) ready for
-/// review: its steps are re-read, since the run may have changed them.
+/// Its steps are re-read, since the run may have changed them.
 pub fn steps_arrived(before: Option<&str>, now: &str) -> bool {
     shows_steps(now) && !before.is_some_and(shows_steps)
 }
 
-/// A local attempt at one step.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StepRun {
@@ -344,19 +306,17 @@ pub struct StepRun {
     pub step_id: String,
     pub command: String,
     pub directory: String,
-    /// `running`, `stopping`, `passed`, `failed`, `stopped` or `error`; the app
-    /// itself adds `unknown` when the output stream was lost before a status came.
+    /// `running`, `stopping`, `passed`, `failed`, `stopped` or `error`; the app adds `unknown` when the stream was lost.
     pub status: String,
     pub exit_code: Option<i64>,
 }
 
 impl StepRun {
-    /// It has not finished: the output is still coming and it can be stopped.
     pub fn is_busy(&self) -> bool {
         matches!(self.status.as_str(), "running" | "stopping")
     }
 
-    /// "Local running", "Local failed · exit 1": what happened here, never the worker's word.
+    /// What happened here, never the worker's word.
     pub fn status_line(&self) -> String {
         let status = match self.status.as_str() {
             "stopping" => "stop requested",
@@ -371,7 +331,6 @@ impl StepRun {
     }
 }
 
-/// `GET /api/step-runs/:id?after=n`: the output since `after`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct StepOutput {
@@ -380,12 +339,10 @@ pub struct StepOutput {
     pub next: usize,
 }
 
-/// A step's output as it arrives.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StepLog {
     pub run: StepRun,
     pub text: String,
-    /// The offset to ask for next.
     pub next: usize,
 }
 
@@ -398,8 +355,7 @@ impl StepLog {
         }
     }
 
-    /// The output stream failed: the run's outcome is not known, and it is not
-    /// shown as anything else.
+    /// The outcome is then unknown and not shown as anything else.
     pub fn lose(&mut self) {
         self.run.status = "unknown".to_owned();
         self.text
@@ -412,14 +368,12 @@ impl StepLog {
         self.run = reply.run;
     }
 
-    /// The last `max` lines, so a long build does not flood the panel.
     pub fn tail(&self, max: usize) -> String {
         let lines: Vec<&str> = self.text.lines().collect();
         lines[lines.len().saturating_sub(max)..].join("\n")
     }
 }
 
-/// How to poll a run's output.
 pub fn output_path(run_id: &str, after: usize) -> String {
     format!("/api/step-runs/{run_id}?after={after}")
 }
@@ -439,8 +393,7 @@ mod tests {
         for status in working.into_iter().chain(["done", "failed", "cancelled"]) {
             assert!(!shows_steps(status), "{status}");
         }
-        // The end of a run brings it back and re-reads the steps; staying in
-        // review or moving on to the merge queue does not.
+        // Staying in review or moving on to the merge queue does not re-read the steps.
         assert!(steps_arrived(Some("running"), "ready_to_merge"));
         assert!(steps_arrived(None, "ready_for_review"));
         assert!(!steps_arrived(Some("ready_for_review"), "ready_to_merge"));

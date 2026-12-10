@@ -1,6 +1,3 @@
-//! The planning chat's widgets: proposal and outcome cards, refinement
-//! sessions, breakout cards and focus links, over the shared chat registry.
-
 use autopilot_chat::widgets::{builtins, detail, tone_line};
 use autopilot_chat::{ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_kit::cards::{self, card, decide, hint, row, title};
@@ -18,7 +15,6 @@ use autopilot_ui::{Pill, Tag};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use serde_json::Value;
 
-/// The Planning chats' own widgets.
 pub fn set() -> WidgetRegistry {
     builtins()
         .with(Action)
@@ -29,8 +25,6 @@ pub fn set() -> WidgetRegistry {
         .with(autopilot_kit::pm_report::Report)
 }
 
-/// `planning.action`: a proposal with Apply / Dismiss while it is pending,
-/// or the one-line record of an outcome.
 struct Action;
 
 impl ChatWidget for Action {
@@ -100,7 +94,6 @@ impl ChatWidget for Action {
                 el.child(cards::dim(text_at(input, "outcome")))
             })
             .when(text_at(input, "kind") == "message_workstream", |el| {
-                // The reply exactly as the worker will receive it.
                 el.child(div().flex().flex_col().gap(px(6.)).children(markdown::render(
                     &text_at(input, "text"),
                     &format!("action-reply-{}", entry.key),
@@ -108,7 +101,6 @@ impl ChatWidget for Action {
                 )))
             })
             .when(text_at(input, "kind") == "decide_discovery", |el| {
-                // The decision and, for a split, the packages it creates.
                 el.child(hint(discovery_action_line(input))).child(
                     div()
                         .flex()
@@ -157,8 +149,6 @@ impl ChatWidget for Action {
     }
 }
 
-/// `planning.refinement`: one card per session, a proposal per note, each
-/// approvable on its own or all at once.
 struct Refinement;
 
 impl ChatWidget for Refinement {
@@ -181,9 +171,7 @@ impl ChatWidget for Refinement {
         }
         .key();
         if working {
-            // The working session lays its notes and drafts out beside the
-            // conversation; the transcript keeps a one-line record, so the
-            // drafts are decided in one place only.
+            // Drafts are decided on the working session's surface only; the transcript keeps a one-line record.
             return row()
                 .py(px(2.))
                 .child(title("Refinement session"))
@@ -266,9 +254,6 @@ impl ChatWidget for Refinement {
                     }
                     .key();
                     let status = text_at(proposal, "status");
-                    // The live draft sits under its title so the discussion and
-                    // the ticket it shapes are read together; a replaced or
-                    // rejected draft keeps its title and history only.
                     let draft = actions
                         .iter()
                         .find(|action| text_at(action, "id") == action_id)
@@ -350,7 +335,6 @@ impl ChatWidget for Refinement {
     }
 }
 
-/// `planning.breakout`: the linked breakout, opened in this screen.
 struct Breakout;
 
 impl ChatWidget for Breakout {
@@ -400,8 +384,6 @@ impl ChatWidget for Breakout {
     }
 }
 
-/// A breakout as the transcript and the Breakouts tab show it; `open` is the
-/// control that switches to it.
 pub fn breakout_card(
     title_: &str,
     problem: &str,
@@ -453,9 +435,6 @@ pub fn breakout_card(
         )))
 }
 
-/// `planning.memory`: the versioned notice for a memory the PM stored, or a
-/// correction to one. The statement is inline and the correction action opens
-/// the plain Memory page at that memory.
 struct Memory;
 
 impl ChatWidget for Memory {
@@ -527,7 +506,6 @@ impl ChatWidget for Memory {
     }
 }
 
-/// `planning.focus`: the PM pointed at an item, with its reason and where it is.
 struct Focus;
 
 impl ChatWidget for Focus {
@@ -615,7 +593,6 @@ impl ChatWidget for Focus {
     }
 }
 
-/// The ticket a proposal will create or update, when it already exists.
 fn proposal_task_link(entry: &ChatEntry, proposal: &Value, ctx: &WidgetCx) -> Option<AnyElement> {
     let task_id = text_at(proposal, "taskId");
     if task_id.is_empty() || !ctx.links.can_open_task() {
@@ -636,8 +613,6 @@ fn proposal_task_link(entry: &ChatEntry, proposal: &Value, ctx: &WidgetCx) -> Op
     )
 }
 
-/// Where a focused item lives in this app. A pending decision is the
-/// proposal card in the conversation; there is no Decisions or Plan tab.
 fn focus_place(panel: &str) -> &'static str {
     match panel {
         "decision" => "approval card in this conversation",

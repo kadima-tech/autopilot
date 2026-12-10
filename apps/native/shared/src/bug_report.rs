@@ -1,7 +1,4 @@
-//! Report a bug from the screen it happened on: the context the report
-//! carries, the wording, and `POST /api/bug-reports`, which files a GitHub
-//! issue with the screenshot. The context mirrors `bugReportContextSchema` in
-//! `packages/contracts/src/bug-report.ts`; its limits are the schema's.
+//! The context's limits are the contract schema's (`bugReportContextSchema`).
 
 use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
 use crate::attachments::base64;
@@ -49,7 +46,7 @@ pub struct Context {
     pub runtime: RuntimeInfo,
     pub environment: Environment,
     pub errors: Vec<ClientError>,
-    /// The computer the user is on; always sent by this client.
+    /// Always sent by this client.
     pub computer: Computer,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failing_call: Option<FailingCall>,
@@ -144,8 +141,7 @@ pub struct Environment {
 }
 
 impl Environment {
-    /// What the web reads from `navigator` and `Intl`, read from the OS, `LANG`,
-    /// `TZ` and `/etc/localtime`; the window supplies its size and scale.
+    /// Read from the OS, `LANG`, `TZ` and `/etc/localtime`; the window supplies its size and scale.
     pub fn detect(app_version: &str, (width, height): (f32, f32), pixel_ratio: f32) -> Self {
         let os = os_name(
             std::env::consts::OS,
@@ -225,7 +221,6 @@ pub struct ClientError {
     pub message: String,
 }
 
-/// `/api/version`: what the control plane is running.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Version {
@@ -243,7 +238,6 @@ pub struct Filed {
     pub issue: Option<Issue>,
     #[serde(default)]
     pub warnings: Vec<String>,
-    /// Earlier reports of the symptom the issue links.
     #[serde(default)]
     pub earlier: Vec<EarlierAttempt>,
     #[serde(default)]
@@ -256,17 +250,14 @@ pub struct Issue {
     pub url: String,
 }
 
-/// What a view has on show when a report is opened. The app has no router,
-/// so each view states its own route.
+/// The app has no router, so each view states its own route.
 #[derive(Debug, Clone, Default)]
 pub struct Shown {
-    /// The view's name in reports (the former web view names for the
-    /// built-in views) and its label.
+    /// The built-in views keep the former web view names in reports.
     pub name: String,
     pub label: String,
     pub route: String,
     pub workstream: Option<Workstream>,
-    /// The ticket on show, and what is loaded of it.
     pub task_id: Option<String>,
     pub task: Option<TaskOnShow>,
     /// The project the view itself has open, ahead of the window's scope.
@@ -274,7 +265,6 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// A view with nothing more specific on show.
     pub fn view(id: &str, label: &str) -> Self {
         Self {
             name: id.to_owned(),
@@ -342,7 +332,6 @@ pub struct TaskOnShow {
     pub project_id: String,
 }
 
-/// What the window showed when the report was opened.
 pub struct Snapshot<'a> {
     pub shown: Shown,
     /// The selected project tab; `None` is All Work.
@@ -358,12 +347,9 @@ pub struct Snapshot<'a> {
     pub errors: Vec<ClientError>,
     pub now: String,
     pub here: Here,
-    /// The call the report starts from, when it starts from an error.
     pub failing_call: Option<FailingCall>,
 }
 
-/// What this computer calls itself: the machine id the app and its workers
-/// both report, the host name, and the device name the app registers with.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Here {
     pub machine_id: Option<String>,
@@ -382,7 +368,6 @@ impl Here {
 }
 
 impl Here {
-    /// Whether `runtime` reports this computer's machine id.
     pub fn same_machine(&self, runtime: &Runtime) -> bool {
         self.machine_id
             .as_deref()
@@ -401,15 +386,11 @@ impl Here {
                 .is_some_and(|h| h.eq_ignore_ascii_case(host))
     }
 
-    /// Whether `runtime` runs on this computer, by machine id or else host.
     pub fn runs(&self, runtime: &Runtime) -> bool {
         self.same_machine(runtime) || self.same_host(runtime)
     }
 }
 
-/// The computer the user is on, with the runtime registered for it: the one
-/// reporting the same machine id, else (for a worker that predates machine
-/// ids) the one on the same host.
 pub fn computer(here: &Here, runtimes: &[Runtime]) -> Computer {
     let runtime = runtimes
         .iter()
@@ -431,8 +412,6 @@ pub fn computer(here: &Here, runtimes: &[Runtime]) -> Computer {
     }
 }
 
-/// Who makes the calls in a chat on `surface`; `None` for a chat this client
-/// does not know.
 pub fn caller_kind(surface: ChatSurface) -> Option<CallerKind> {
     match surface {
         ChatSurface::Workstream => Some(CallerKind::Workstream),
@@ -445,8 +424,7 @@ pub fn caller_kind(surface: ChatSurface) -> Option<CallerKind> {
     }
 }
 
-/// The plugin tool a command calls (`autopilot tool <key> '<json>'`), if it
-/// calls one.
+/// `autopilot tool <key> '<json>'`.
 pub fn plugin_tool_key(command: &str) -> Option<&str> {
     let mut words = command.split_whitespace();
     while let Some(word) = words.next() {
@@ -460,10 +438,6 @@ pub fn plugin_tool_key(command: &str) -> Option<&str> {
     None
 }
 
-/// The failing call a report from this tool call carries: the chat it was
-/// made in, who made it, the tool (a plugin tool's key when the command
-/// called one) and the error as recorded. `None` for a call that did not
-/// fail or a chat this client does not know.
 pub fn failing_call(chat: &ChatRef, call: &ToolCall) -> Option<FailingCall> {
     if call.ok() || call.started() {
         return None;
@@ -493,7 +467,6 @@ pub fn failing_call(chat: &ChatRef, call: &ToolCall) -> Option<FailingCall> {
     })
 }
 
-/// What made the call, in words: "canvas turn".
 pub fn caller_label(kind: CallerKind) -> &'static str {
     match kind {
         CallerKind::Workstream => "workstream run",
@@ -503,7 +476,6 @@ pub fn caller_label(kind: CallerKind) -> &'static str {
     }
 }
 
-/// The title a report from a failing call starts with.
 pub fn failing_call_title(call: &FailingCall) -> String {
     clip(
         &format!("{} failed in a {}", call.tool_id, caller_label(call.caller_kind)),
@@ -511,14 +483,12 @@ pub fn failing_call_title(call: &FailingCall) -> String {
     )
 }
 
-/// The line over a failing call's error in the dialog:
 /// "Failing call · autopilot.canvas.capture · canvas turn".
 pub fn failing_call_line(call: &FailingCall) -> String {
     format!("Failing call · {} · {}", call.tool_id, caller_label(call.caller_kind))
 }
 
-/// Issue numbers from what the user typed: `#573, 583 #590`. Duplicates and
-/// anything that is not a number are dropped; at most [`MAX_EARLIER`].
+/// Duplicates and anything that is not a number are dropped; at most [`MAX_EARLIER`].
 pub fn issue_numbers(text: &str) -> Vec<i64> {
     let mut numbers = Vec::new();
     for word in text.split(|c: char| c == ',' || c.is_whitespace()) {
@@ -532,8 +502,6 @@ pub fn issue_numbers(text: &str) -> Vec<i64> {
     numbers
 }
 
-/// The filed issue's line about earlier reports: "Linked #573 and #583 as
-/// earlier attempts (1 pull request)."
 pub fn earlier_line(earlier: &[EarlierAttempt]) -> Option<String> {
     if earlier.is_empty() {
         return None;
@@ -659,13 +627,12 @@ fn clip(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }
 
-/// The last `max` characters: an error's end says what failed.
+/// An error's end says what failed.
 fn clip_end(value: &str, max: usize) -> String {
     let count = value.chars().count();
     value.chars().skip(count.saturating_sub(max)).collect()
 }
 
-/// The web's `formatBytes`.
 pub fn format_bytes(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
@@ -674,8 +641,7 @@ pub fn format_bytes(bytes: usize) -> String {
     }
 }
 
-/// The details line: "Engineering · Mac Studio · 2 recent errors", with the
-/// failing tool first when the report starts from one.
+/// "Engineering · Mac Studio · 2 recent errors", the failing tool first.
 pub fn summary(context: &Context) -> String {
     let count = context.errors.len();
     let call = context
@@ -720,14 +686,9 @@ pub fn submit(client: &ApiClient, body: Value) -> ApiResult<Filed> {
     serde_json::from_value(value).map_err(|error| crate::api::ApiError::Decode(error.to_string()))
 }
 
-/* ------------------------------------------------------------------ */
-/* Recent errors                                                       */
-/* ------------------------------------------------------------------ */
-
 static ERRORS: Mutex<VecDeque<ClientError>> = Mutex::new(VecDeque::new());
 
-/// Keep an error for the next report (`clientErrors`): the newest
-/// `MAX_ERRORS`, oldest first.
+/// Keeps the newest `MAX_ERRORS`, oldest first.
 pub fn record_error(message: impl Into<String>) {
     let message: String = message.into();
     let message = clip(message.trim(), MAX_MESSAGE);

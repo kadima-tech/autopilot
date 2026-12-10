@@ -1,7 +1,3 @@
-//! Git's own transfer progress (`git fetch --progress`), reworded for the
-//! person watching a run: a first fetch of a large repository takes minutes,
-//! and without this the run shows one unchanging line.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -17,7 +13,7 @@ pub enum Phase {
 pub struct GitProgress {
     pub phase: Phase,
     pub percent: u32,
-    /// As git reports it, in a person's units: `1.2 GB`.
+    /// In a person's units: `1.2 GB`.
     pub received: Option<String>,
     pub rate: Option<String>,
 }
@@ -38,7 +34,7 @@ fn size(value: &str, raw_unit: &str) -> String {
     format!("{} {}", autopilot_contracts::js::number((number * 10.0).round() / 10.0), unit(raw_unit))
 }
 
-/// One line of git's progress output; `None` for anything else on stderr.
+/// `None` for anything else on stderr.
 pub fn parse_git_progress(line: &str) -> Option<GitProgress> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| {
         let size = r"([\d.]+) (bytes|KiB|MiB|GiB)";
@@ -76,8 +72,7 @@ pub fn git_progress_message(progress: &GitProgress, what: &str) -> String {
     }
 }
 
-/// Feed it git's stderr as it arrives; it calls `emit` when the phase changes
-/// and otherwise at most once per [`PROGRESS_INTERVAL_MS`].
+/// Calls `emit` when the phase changes and otherwise at most once per [`PROGRESS_INTERVAL_MS`].
 pub struct ProgressReporter<'a> {
     what: String,
     emit: &'a (dyn Fn(&str) + Sync),
@@ -128,9 +123,7 @@ fn remote_host(url: &str) -> Option<String> {
     reqwest::Url::parse(url).ok()?.host_str().filter(|host| !host.is_empty()).map(str::to_owned)
 }
 
-/// A remote in words: "app from GitHub", "app from git.example.com", or just
-/// "app" for a path. Built from the host and the last path segment only, so a
-/// credential embedded in the URL never reaches a message.
+/// Built from the host and the last path segment only, so a credential in the URL never reaches a message.
 pub fn remote_label(url: &str) -> String {
     let name = autopilot_contracts::git_access::repository_name_from_remote(Some(url)).unwrap_or_else(|| "the repository".into());
     match remote_host(url.trim()) {

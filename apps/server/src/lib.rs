@@ -1,9 +1,3 @@
-//! The Autopilot control plane in Rust.
-//!
-//! It owns the public port and the database, holds the workers' sockets and
-//! serves `/api/stream`, and runs the plugins through the plugin host
-//! (`plugin_host`). See `docs/server.md`.
-
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -27,8 +21,6 @@ use axum::Router;
 
 use crate::state::AppState;
 
-/// The whole HTTP surface: this server's routes, then a built-in plugin's
-/// route, a preflight or a 404 for everything else (`proxy::unrouted`).
 pub fn app(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())

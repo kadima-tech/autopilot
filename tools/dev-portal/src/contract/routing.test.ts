@@ -1,4 +1,3 @@
-// Routing (docs/api/routing.yaml) against the running API.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract } from "./harness";
@@ -27,8 +26,7 @@ test("routing routes answer as documented", async (t) => {
   // With no runtime online the catalog is empty, so a starter policy has no model.
   assert.equal((await api.call("post", "/api/routing/policies", { body: { projectId, name: "Too early" } })).status, 400);
 
-  // The live catalog is what online runtimes report, and a policy can only name a
-  // model in it, so a stand-in worker reports one harness with two models.
+  // A policy can only name a model online runtimes report, so a stand-in worker reports one harness with two models.
   await connectWorker(t, api, {
     approve: false,
     capabilities: {
@@ -44,7 +42,6 @@ test("routing routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/routing/catalog", {})).status, 400);
   assert.equal((await api.call("get", "/api/routing/catalog", { query: { projectId: "nope" } })).status, 404);
 
-  // Validate and dry-run drafts.
   const policy = { name: "Risky work", ...graph("claude/sonnet") };
   const validated = await api.call("post", "/api/routing/policies/validate", { body: { projectId, policy } });
   assert.equal(validated.status, 200);
@@ -57,7 +54,6 @@ test("routing routes answer as documented", async (t) => {
   assert.equal(dryRun.body.qualifiedModel, "claude/opus");
   assert.equal((await api.call("post", "/api/routing/policies/dry-run", { body: { policy } })).status, 400);
 
-  // Create: a full graph, then the flat form with the starter graph.
   const created = await api.call("post", "/api/routing/policies", { body: { projectId, policy } });
   assert.equal(created.status, 200);
   const id: string = created.body.policy.id;
@@ -71,13 +67,11 @@ test("routing routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/routing/policies", {})).status, 400);
   assert.equal((await api.call("get", "/api/routing/policies", { query: { projectId: "nope" } })).status, 404);
 
-  // Update: a new version, and a graph on a harness the catalog does not have.
   const updated = await api.call("put", "/api/routing/policies/{id}", { params: { id }, body: { policy: { name: "Renamed", ...graph("claude/opus") } } });
   assert.equal(updated.status, 200);
   assert.equal(updated.body.policy.version, 2);
   assert.equal((await api.call("put", "/api/routing/policies/{id}", { params: { id }, body: { policy: graph("ghost/x") } })).status, 400);
 
-  // Selection: choose the policy; then it cannot be archived until automatic is chosen again.
   assert.equal((await api.call("put", "/api/routing/selection", { body: { projectId, selection: { mode: "policy", policyId: id } } })).status, 200);
   assert.equal((await api.call("put", "/api/routing/selection", { body: { projectId, selection: { mode: "policy" } } })).status, 400);
   const selection = await api.call("get", "/api/routing/selection", { query: { projectId } });

@@ -1,5 +1,3 @@
-//! Git as the platform uses it: one runner with the platform's identity, and
-//! the commit the platform owns in every adapter.
 
 use std::path::{Path, PathBuf};
 
@@ -17,21 +15,18 @@ const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "agent@localhost"),
 ];
 
-/// `git <args>` in `cwd` with the platform's identity; trimmed stdout.
+/// Trimmed stdout.
 pub async fn git<S: AsRef<str>>(cwd: &Path, args: &[S]) -> Result<String, CommandError> {
     git_with_env(cwd, &[], args).await
 }
 
-/// `git` with extra environment for this one command (a forge credential, say).
 pub async fn git_with_env<S: AsRef<str>>(cwd: &Path, env: &[(String, String)], args: &[S]) -> Result<String, CommandError> {
     let mut vars: Vec<(String, String)> = IDENTITY.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     vars.extend(env.iter().cloned());
     command::run("git", args, CommandOptions { cwd: Some(cwd), env: vars, ..Default::default() }).await
 }
 
-/// `git_with_env` for a command that can run for minutes: stderr (git's
-/// progress) goes to `on_stderr` as it arrives, and a failure carries its
-/// tail. The error names no argument, since one may carry a lease token.
+/// The error names no argument, since one may carry a lease token.
 pub async fn git_streaming<S: AsRef<str>>(
     cwd: &Path,
     env: &[(String, String)],
@@ -82,7 +77,6 @@ pub async fn git_streaming<S: AsRef<str>>(
     }
 }
 
-/// `path` resolved against `base` when it is relative.
 pub fn resolve(base: &Path, path: &str) -> PathBuf {
     let path = Path::new(path);
     if path.is_absolute() {
@@ -92,7 +86,6 @@ pub fn resolve(base: &Path, path: &str) -> PathBuf {
     }
 }
 
-/// Lexically normalise `.` and `..`, as `path.resolve` does.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -107,22 +100,17 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// The run's absolute git dir.
 pub async fn absolute_git_dir(worktree: &Path) -> Result<PathBuf, CommandError> {
     Ok(PathBuf::from(git(worktree, &["rev-parse", "--absolute-git-dir"]).await?))
 }
 
-/// The common git dir every worktree of the repository shares.
 pub async fn common_git_dir(worktree: &Path) -> Result<PathBuf, CommandError> {
     let raw = git(worktree, &["rev-parse", "--git-common-dir"]).await?;
     Ok(resolve(worktree, &raw))
 }
 
-/// The scratch area every worktree keeps out of its commits.
 pub const AUTOPILOT_SCRATCH_PATTERN: &str = ".autopilot/";
 
-/// An exclude pattern matching exactly `path` from the repository root, with
-/// git's pattern characters taken literally.
 pub fn literal_exclude_pattern(path: &str) -> String {
     let mut pattern = String::from("/");
     for ch in path.chars() {
@@ -134,9 +122,7 @@ pub fn literal_exclude_pattern(path: &str) -> String {
     pattern
 }
 
-/// Add `patterns` to the repository's shared `info/exclude`, so neither
-/// `git add -A` nor `git status` picks those paths up in any worktree. `cwd`
-/// is a worktree or the bare repository itself.
+/// `info/exclude` is shared by every worktree of the repository.
 pub async fn exclude_from_commits(cwd: &Path, patterns: &[String]) -> anyhow::Result<()> {
     let exclude = common_git_dir(cwd).await?.join("info").join("exclude");
     let existing = tokio::fs::read_to_string(&exclude).await.unwrap_or_default();
@@ -152,9 +138,7 @@ pub async fn exclude_from_commits(cwd: &Path, patterns: &[String]) -> anyhow::Re
     Ok(())
 }
 
-/// Package-manager caches an agent can create inside the worktree. They are
-/// never part of the change, at any depth, and one of them is tens of
-/// thousands of files.
+/// One of these caches can be tens of thousands of files.
 const DEPENDENCY_CACHE_PATHSPECS: [&str; 5] = [
     ":(glob)**/.cargo/registry/**",
     ":(glob)**/.cargo/git/**",
@@ -163,25 +147,18 @@ const DEPENDENCY_CACHE_PATHSPECS: [&str; 5] = [
     ":(glob)**/.npm/_cacache/**",
 ];
 
-/// Stage every change in the worktree except the `.autopilot/` scratch area.
-///
-/// Git treats an exclude pathspec naming an already-ignored path as a request
-/// to add it and fails, so everything is staged and the scratch directory is
-/// unstaged afterwards: a no-op when it was ignored, still correct when not.
+/// An exclude pathspec naming an already-ignored path makes git fail, so the scratch directory is unstaged afterwards instead.
 pub async fn stage_worktree(worktree: &Path) -> Result<(), CommandError> {
     git(worktree, &["add", "-A", "--", "."]).await?;
     git(worktree, &["rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot"]).await?;
-    // `reset`, not `rm --cached`: a repository that deliberately tracks one of
-    // these keeps it; only the run's additions and edits there are dropped.
+    // `reset`, not `rm --cached`: a repository that deliberately tracks one of these keeps it.
     let mut args: Vec<String> = ["reset", "-q", "--"].map(str::to_owned).to_vec();
     args.extend(DEPENDENCY_CACHE_PATHSPECS.map(str::to_owned));
-    // Files restored from the project vault never enter a commit, even when an agent force-added one.
     args.extend(crate::project_files::recorded_project_files(worktree).await.iter().map(|file| format!(":(literal){}", file.path)));
     git(worktree, &args).await?;
     Ok(())
 }
 
-/// Files one ordinary run may commit; `AUTOPILOT_MAX_COMMIT_FILES` overrides it.
 pub fn max_commit_files() -> usize {
     std::env::var("AUTOPILOT_MAX_COMMIT_FILES")
         .ok()
@@ -200,8 +177,7 @@ async fn staged_paths(worktree: &Path, filter: Option<&str>) -> Result<Vec<Strin
     Ok(git(worktree, &args).await?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
 }
 
-/// Refuse a staged change larger than one run should ever commit. The index
-/// is reset so the worktree is left as the agent wrote it, for inspection.
+/// The index is reset so the worktree is left as the agent wrote it, for inspection.
 pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result<()> {
     let staged = staged_paths(worktree, None).await?;
     if staged.len() <= limit {
@@ -211,16 +187,12 @@ pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result
     bail!(CommitLimitRefusal::for_paths(&staged, limit).message())
 }
 
-/// A generated directory left out of a commit, and how many new files it held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftOut {
     pub directory: String,
     pub files: usize,
 }
 
-/// Unstage every generated directory (`target/`, `.venv/`, …) the branch
-/// does not track yet. A directory the repository deliberately tracks keeps
-/// its changes. Answers what was left out, largest first.
 pub async fn unstage_new_generated_directories(worktree: &Path) -> Result<Vec<LeftOut>, CommandError> {
     let mut found: Vec<LeftOut> = Vec::new();
     for path in staged_paths(worktree, Some("--diff-filter=A")).await? {
@@ -246,7 +218,6 @@ pub async fn unstage_new_generated_directories(worktree: &Path) -> Result<Vec<Le
     Ok(left_out)
 }
 
-/// The run-history line for an override: what it let through and what it still left out.
 fn override_note_text(approval_id: &str, files: usize, left_out: &[LeftOut]) -> String {
     let lead = format!("Committing {files} files: the user approved going over the per-run file limit for this run ({approval_id}).");
     if left_out.is_empty() {
@@ -256,9 +227,7 @@ fn override_note_text(approval_id: &str, files: usize, left_out: &[LeftOut]) -> 
     format!("{lead} Generated directories left out: {dirs}.")
 }
 
-/// The Git directories a harness must be able to write for ordinary git work:
-/// the worktree's own admin dir and the shared object, ref and reflog stores —
-/// never the common root with its hooks and config. Empty for a scratch dir.
+/// Never the common root with its hooks and config.
 pub async fn writable_git_dirs(worktree: &Path) -> Vec<PathBuf> {
     let (Ok(git_dir), Ok(common)) = (absolute_git_dir(worktree).await, common_git_dir(worktree).await) else {
         return Vec::new();
@@ -282,7 +251,6 @@ pub struct UnmergedPath {
     pub theirs: Option<String>,
 }
 
-/// Parse `git ls-files -u` into one entry per conflicted path.
 pub async fn unmerged_paths(worktree: &Path) -> Vec<UnmergedPath> {
     let out = git(worktree, &["ls-files", "-u", "-z"]).await.unwrap_or_default();
     parse_unmerged(&out)
@@ -313,8 +281,7 @@ fn parse_unmerged(out: &str) -> Vec<UnmergedPath> {
     entries
 }
 
-/// A real unresolved conflict has an opening and a closing marker line; a
-/// lone `=======` (a Markdown heading underline) is ordinary content.
+/// A lone `=======` (a Markdown heading underline) is ordinary content.
 pub fn has_conflict_markers(text: &str) -> bool {
     let marker = |ch: char| {
         text.lines().any(|line| {
@@ -365,7 +332,6 @@ pub struct CommittedChange {
     pub subject: String,
     pub files: Vec<FileChange>,
     pub parents: Vec<String>,
-    /// For a commit an override let past the file limit, the run-history line saying so.
     pub override_note: Option<String>,
 }
 
@@ -386,12 +352,7 @@ async fn head_parents(worktree: &Path) -> Result<Vec<String>, CommandError> {
     Ok(git(worktree, &["show", "-s", "--format=%P", "HEAD"]).await?.split(' ').filter(|p| !p.is_empty()).map(str::to_owned).collect())
 }
 
-/// What HEAD itself changed, per file.
-///
-/// A merge's diff against its first parent is everything the merged-in branch
-/// gained, which is not this branch's work. A merge reports only the paths it
-/// had to reconcile (those that differ from every parent), each measured
-/// against the merged-in parent.
+/// A merge reports only the paths it reconciled, each against the merged-in parent; its diff against the first parent is not this branch's work.
 pub async fn head_changes(worktree: &Path, parents: &[String]) -> Result<Vec<FileChange>, CommandError> {
     let Some(merged_in) = parents.get(1) else {
         return Ok(parse_numstat(&git(worktree, &["show", "--numstat", "--format=", "HEAD"]).await?));
@@ -410,21 +371,10 @@ async fn merge_head(worktree: &Path) -> String {
     git(worktree, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.unwrap_or_default()
 }
 
-/// Commit the worktree, preserving merge state when a merge is in progress.
-///
-/// A plain `git commit` while `MERGE_HEAD` exists is a merge commit, so the
-/// branch gets both parents even when the agent only resolved file contents.
-/// A genuinely unresolved conflict is never committed: the merge is aborted
-/// first and the error names every path plus the two sides. `message` is the
-/// whole commit message: a subject line, optionally a body and trailers.
 pub async fn commit_worktree_changes(worktree: &Path, message: &str) -> anyhow::Result<Option<CommittedChange>> {
     commit_worktree_changes_with(worktree, message, None).await
 }
 
-/// [`commit_worktree_changes`], past the per-run file limit when the user
-/// approved it (`limit_override`, the approval's id). Generated directories
-/// the branch does not track yet are still left out, and the commit carries
-/// the note that records the override.
 pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_override: Option<&str>) -> anyhow::Result<Option<CommittedChange>> {
     let merging = merge_head(worktree).await;
     let conflicts = unmerged_paths(worktree).await;
@@ -434,8 +384,6 @@ pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_
             let contents = tokio::fs::read_to_string(worktree.join(&entry.path)).await.unwrap_or_default();
             unresolved |= has_conflict_markers(&contents);
         }
-        // An agent may resolve contents without staging them. Stage only when
-        // no marker remains; otherwise abort rather than commit markers.
         if !unresolved {
             let mut args = vec!["add", "-A", "--"];
             args.extend(conflicts.iter().map(|entry| entry.path.as_str()));
@@ -457,8 +405,6 @@ pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_
     }
 
     stage_worktree(worktree).await?;
-    // A merge legitimately brings in everything the base gained; only the
-    // agent's own commit is bounded.
     let mut override_note = None;
     if merging.is_empty() {
         let limit = max_commit_files();
@@ -478,8 +424,7 @@ pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_
         return Ok(None);
     }
 
-    // The platform's commit must not depend on the repository's own tooling:
-    // a hook or a signing key the runtime lacks would fail a resolved run.
+    // A hook or signing key the runtime lacks must not fail a resolved run.
     git(worktree, &["-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", message]).await?;
     let sha = git(worktree, &["rev-parse", "HEAD"]).await?;
     let parents = head_parents(worktree).await?;
@@ -488,7 +433,7 @@ pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_
     Ok(Some(CommittedChange { sha, subject: committed_subject, files, parents, override_note }))
 }
 
-/// `text.slice(0, max)` in UTF-16 units, as the TypeScript subjects were cut.
+/// `max` counts UTF-16 units.
 fn cut(text: &str, max: usize) -> String {
     autopilot_contracts::js::truncate(text, max)
 }
@@ -499,16 +444,13 @@ fn emit_file_changes(ctx: &AdapterContext, files: &[FileChange]) {
     }
 }
 
-/// Emit `file.changed` for every file HEAD changed.
 pub async fn emit_head_numstat(ctx: &AdapterContext) -> anyhow::Result<usize> {
     let files = head_changes(&ctx.worktree, &head_parents(&ctx.worktree).await?).await?;
     emit_file_changes(ctx, &files);
     Ok(files.len())
 }
 
-/// The commit message the agent left, as git should get it: the first
-/// non-blank line is the subject (cut to 72), the rest is the body, kept as
-/// written so attribution trailers survive. `None` when nothing usable is left.
+/// Body kept as written so attribution trailers survive.
 pub fn commit_message(raw: &str) -> Option<String> {
     let text = raw.replace("\r\n", "\n");
     let mut lines = text.lines().skip_while(|line| line.trim().is_empty());
@@ -519,8 +461,6 @@ pub fn commit_message(raw: &str) -> Option<String> {
     Some(if body.is_empty() { subject } else { format!("{subject}\n\n{body}") })
 }
 
-/// Read and remove the commit message the agent left in the worktree. A
-/// missing, unreadable or blank file is `None`: the caller falls back.
 pub async fn take_commit_message(worktree: &Path) -> Option<String> {
     let path = worktree.join(autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE);
     let raw = tokio::fs::read_to_string(&path).await.ok();
@@ -528,16 +468,11 @@ pub async fn take_commit_message(worktree: &Path) -> Option<String> {
     commit_message(&raw?)
 }
 
-/// Remove a commit message an earlier turn left, so a turn that writes none
-/// falls back instead of reusing it.
 pub async fn clear_commit_message(worktree: &Path) {
     let _ = tokio::fs::remove_file(worktree.join(autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE)).await;
 }
 
-/// Commit whatever the harness produced, and report it as events.
-///
-/// The platform owns the commit in every adapter — that is what keeps a PR a
-/// single clean branch whether or not the harness also manages worktrees.
+/// The platform owns the commit in every adapter, so a PR stays one clean branch whether or not the harness manages worktrees.
 pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usize, fallback_summary: &str) -> anyhow::Result<AdapterResult> {
     if ctx.is_scratch() || ctx.read_only_checkout {
         let summary = if last_text.is_empty() { fallback_summary.to_owned() } else { last_text.to_owned() };
@@ -545,8 +480,7 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
     }
     ctx.step("Committing harness changes", 2, 3);
 
-    // The agent's own message describes the change; the task title is only
-    // the fallback, since a follow-up's title is the user's request.
+    // The task title is only the fallback, since a follow-up's title is the user's request.
     let written = take_commit_message(&ctx.worktree).await;
     let merging = merge_head(&ctx.worktree).await;
     let message = written.unwrap_or_else(|| {
@@ -622,7 +556,6 @@ mod tests {
         dir
     }
 
-    /// `ws` adds a file (and, when `conflicting`, edits the shared line); `main` then gains three files and its own edit to that line.
     async fn diverged(conflicting: bool) -> tempfile::TempDir {
         let dir = repo().await;
         let at = dir.path();
@@ -724,7 +657,6 @@ mod tests {
         }
     }
 
-    /// A worktree with a run's commit message (or none) and one change, run through `finalize_run` as `title`.
     async fn finalized(title: &str, message: Option<&str>) -> String {
         let dir = repo().await;
         let at = dir.path();
@@ -767,7 +699,6 @@ mod tests {
         assert_eq!(take_commit_message(dir.path()).await, None);
     }
 
-    /// `count` new files under `dir`, one more than the default limit allows when `count` is 1001.
     fn many(at: &Path, dir: &str, count: usize) {
         std::fs::create_dir_all(at.join(dir)).unwrap();
         for n in 0..count {

@@ -1,7 +1,3 @@
-//! `pm.report`, the card a project manager's report renders as. Both the
-//! project manager's conversation (Planning) and the Head of Product's
-//! (Projects) show it, so it is here once.
-
 use crate::cards::{self, card, decide, hint, row, title};
 use autopilot_chat::widgets::images::gallery;
 use autopilot_chat::widgets::tone_line;
@@ -15,8 +11,6 @@ use autopilot_ui::theme::{color, theme};
 use autopilot_ui::{Pill, Tag};
 use gpui::{div, prelude::*, AnyElement, App, SharedString, Window};
 
-/// `pm.report`: what a worker's completion, failure, block or decision request
-/// means, and who has to act. A terse report stays one quiet line.
 pub struct Report;
 
 impl ChatWidget for Report {
@@ -73,8 +67,6 @@ impl ChatWidget for Report {
             .when(!report.means.is_empty(), |el| {
                 el.child(cards::dim(report.means.clone()))
             })
-            // The run's screenshots, at the transcript's full gallery size;
-            // each opens the chat's viewer.
             .when(!report.visuals.images.is_empty(), |el| {
                 el.child(gallery(&entry.key, &report.visuals.images, false, ctx, cx))
             })

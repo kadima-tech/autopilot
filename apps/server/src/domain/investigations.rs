@@ -1,10 +1,4 @@
-//! Settings › Access: the investigation targets agents asked for, the rules
-//! that decide what they may run or read, and each project's mode. Every
-//! change is audited. The run brief's section on the tool
-//! (`investigatePrompt`) is here too, and deciding an investigation approval
-//! (`resolve_approval`). The agent's own tool and the watches a run holds
-//! open are `investigate.rs`, since they run commands on a worker through
-//! this server's hub.
+//! Investigation targets, rules and project modes; every change is audited. The agent's tool is `investigate.rs`.
 
 use std::collections::HashMap;
 
@@ -153,8 +147,7 @@ async fn rules(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationRul
         .collect()
 }
 
-/// Every target and rule, the projects' modes and the computers a rule can
-/// name, as `owner` sees them: nothing about another profile's projects.
+/// As `owner` sees them: nothing about another profile's projects.
 pub async fn overview(db: &PgPool, owner: &str) -> sqlx::Result<Value> {
     let target_rows = sqlx::query("select * from investigation_targets where state <> 'revoked' order by created_at desc").fetch_all(db).await?;
     let rule_rows = sqlx::query("select * from investigation_rules order by created_at asc, id asc").fetch_all(db).await?;
@@ -186,7 +179,7 @@ fn list(value: serde_json::Result<Value>) -> Vec<Value> {
     }
 }
 
-/// Appended without failing the change it records, as the TypeScript side did.
+/// Appended without failing the change it records.
 pub(crate) async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
     let _ = settings_audit::record(db, AuditInput { action, subject_kind, subject_id, subject_label: label, actor_id: actor, detail }).await;
 }
@@ -306,8 +299,7 @@ pub async fn set_mode(db: &PgPool, project_id: &str, mode: Option<&Value>, actor
     Ok(Ok(done()))
 }
 
-/// `investigatePrompt`: the brief section that tells an engineering run how to
-/// look where the user's problem happens, offered only when the run holds the tool.
+/// Offered only when the run holds the tool.
 pub fn investigate_prompt() -> String {
     use autopilot_contracts::investigate::{investigation_logins, CONTROL_PLANE_TARGET_NAME, CONTROL_PLANE_VIEWS, INVESTIGATION_CREDENTIAL_ENV, PROPOSE_ACCESS_COMMAND};
     format!(
@@ -345,9 +337,7 @@ Whenever something you need is out of reach (a computer or a file on it, a netwo
     )
 }
 
-/// `Investigations.resolveApproval`: a target's approval records its reach;
-/// a command approved with "don't ask again" becomes the user's rule at that
-/// reach. Answers the rule it stored.
+/// A command approved with "don't ask again" becomes the user's rule at that reach; answers the rule it stored.
 pub async fn resolve_approval(
     db: &PgPool,
     approval: &serde_json::Map<String, Value>,

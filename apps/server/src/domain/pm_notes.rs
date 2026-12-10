@@ -1,6 +1,3 @@
-//! The PM's capture tool: file one or many raw notes, each into the
-//! conversation's project or wherever its `#shorthand` or an explicit
-//! project points. Port of `createPmNotes` in `apps/api/src/domain/pm-notes.ts`.
 //! A retry with the same request key replays the notes it already filed.
 
 use autopilot_contracts::domain::{NoteRouteCandidate, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE};
@@ -151,7 +148,6 @@ async fn store(db: &PgPool, origin_key: &str, title: &str, body: &str, destinati
     Ok((stored, inserted.is_none()))
 }
 
-/// The note's one-line name in the confirmation (`noteLabel`).
 fn label(title: &str, body: &str) -> String {
     let first = match js::trim(title) {
         "" => body.split('\n').map(|line| js::trim(line.strip_suffix('\r').unwrap_or(line))).find(|line| !line.is_empty()).unwrap_or("Note"),
@@ -165,7 +161,6 @@ fn label(title: &str, body: &str) -> String {
     }
 }
 
-/// `createPmNotes`: what was filed and what was not, with the confirmation the PM relays.
 pub async fn create_pm_notes(db: &PgPool, input: PmNotesInput<'_>) -> anyhow::Result<Result<(Value, Vec<String>), String>> {
     let owner: Option<String> =
         sqlx::query_scalar("select owner_profile_id from projects where id = $1").bind(input.conversation_project_id).fetch_optional(db).await?;

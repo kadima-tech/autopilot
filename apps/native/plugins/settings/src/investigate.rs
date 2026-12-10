@@ -1,11 +1,3 @@
-//! Settings › Access: what agents may investigate (design annotation a4).
-//!
-//! The targets users approved (a computer, an app on one, a live system
-//! through a grant, the control plane, or one of their logins) and the
-//! permission rules, each with its reach, which can be changed or revoked;
-//! a rule can be added, and each project's mode chosen. Reading and wording
-//! live in `autopilot_shared::investigate`.
-
 use std::collections::HashMap;
 
 use autopilot_kit::screen;
@@ -26,7 +18,6 @@ pub struct InvestigatePanel {
     error: Option<String>,
     note: Option<String>,
     busy: bool,
-    /// A reach picked on a row and not saved yet, by target or rule id.
     picked: HashMap<String, InvestigationReach>,
     pattern: Entity<TextInput>,
     new_behavior: usize,
@@ -76,7 +67,6 @@ impl InvestigatePanel {
         );
     }
 
-    /// Send one change, then read everything again and say what changed.
     fn change(&mut self, note: &'static str, call: impl FnOnce(ApiClient) -> autopilot_shared::api::ApiResult<()> + Send + 'static, cx: &mut Context<Self>) {
         if self.busy {
             return;

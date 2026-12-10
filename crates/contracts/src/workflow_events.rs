@@ -1,7 +1,4 @@
-//! Workflow events and node containers.
-//!
-//! `node-containers.json` is the built-in containers. A project's links name event types; this module routes
-//! an event along those links and never names a plugin.
+//! Workflow events and node containers: this module routes an event along a project's links and never names a plugin.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -122,8 +119,7 @@ pub struct NodeChoice {
     pub title: String,
 }
 
-/// One setting a node container declares.
-/// The value is stored on the workflow node (`config`).
+/// One setting a node container declares; the value is stored on the workflow node (`config`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeOption {
     pub id: String,
@@ -279,7 +275,7 @@ fn container_for_surface(surface: &str) -> Option<CatalogContainer> {
         .or_else(|| extra_containers().into_iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface))
 }
 
-/// What a chat surface is, from its built-in container (`chatSpecFromContainer`, as `CHAT_SPECS`).
+/// What a chat surface is, from its built-in container.
 pub fn chat_spec(surface: ChatSurface) -> &'static ChatSpec {
     static SPECS: OnceLock<Vec<ChatSpec>> = OnceLock::new();
     let specs = SPECS.get_or_init(|| {
@@ -300,8 +296,7 @@ pub fn chat_spec(surface: ChatSurface) -> &'static ChatSpec {
     specs.iter().find(|spec| spec.surface == surface).expect("every chat surface has a built-in container")
 }
 
-/// The capability of the container `agent` names (`autopilot.discovery/agent`
-/// is `discovery`), built in or put in effect by a plugin.
+/// The capability of the container `agent` names (`autopilot.discovery/agent` is `discovery`), built in or from a plugin.
 pub fn container_capability(agent: &str) -> Option<String> {
     container_by_id(agent).map(|container| container.capability)
 }
@@ -322,9 +317,7 @@ pub fn workflow_capabilities(workflow: &ProjectWorkflow) -> Vec<String> {
     capabilities
 }
 
-/// Replace the plugin containers a lease can address. Built-in ids are ignored.
-/// Each pair is a plugin id and one contribution object, the same JSON
-/// `containerFromContribution` reads.
+/// Replace the plugin containers a lease can address, from (plugin id, contribution) pairs; built-in ids are ignored.
 pub fn set_node_containers(contributions: Vec<(String, Value)>) {
     let mut containers = Vec::new();
     for (plugin_id, contribution) in contributions {
@@ -341,8 +334,7 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// A `kind: "node"` contribution as a container. Unknown prompt parts and tools
-/// are dropped: a plugin cannot make the catalog panic.
+/// A `kind: "node"` contribution as a container; unknown prompt parts and tools are dropped so a plugin cannot make the catalog panic.
 fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<CatalogContainer> {
     if contribution.get("kind").and_then(Value::as_str) != Some("node") {
         return None;
@@ -482,7 +474,7 @@ fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
     catalog().iter().find(|container| container.view.as_deref() == Some(view)).map(|container| container.id.as_str())
 }
 
-/// Whether the container a node names emits `event` (`nodeContainer(node)?.emits.includes(event)`).
+/// Whether the container a node names emits `event`.
 pub fn node_emits(node: &ProjectWorkflowNode, event: &str) -> bool {
     node_agent(node).and_then(container_by_id).is_some_and(|container| container.emits.iter().any(|emitted| emitted == event))
 }
@@ -548,7 +540,7 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
     vec![delivery_to(None, entry, false).0]
 }
 
-/// The entry node (`workflowEntry`): the one `entry` names, else the Project Lead.
+/// The entry node: the one `entry` names, else the Project Lead.
 pub fn workflow_entry(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode> {
     match workflow.entry.as_deref() {
         Some(id) => workflow.nodes.iter().find(|node| node.id == id),
@@ -556,7 +548,7 @@ pub fn workflow_entry(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode
     }
 }
 
-/// The container a node names: its `agent`, else the built-in container of its view (`nodeAgentRef`).
+/// The container a node names: its `agent`, else the built-in container of its view.
 pub fn node_agent_ref(node: &ProjectWorkflowNode) -> Option<&str> {
     node_agent(node)
 }

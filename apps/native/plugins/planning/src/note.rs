@@ -1,11 +1,3 @@
-//! The Notes tab, laid out like a notes app. All controls sit at the top:
-//! the actions (refine or archive the ticked notes, new note), search and
-//! the status filter. Below a separator, the list (a checkbox per note for
-//! multi-select) and the clicked note in one field that fills the pane, its
-//! title the heading on the first line. Edits save on their own shortly
-//! after typing stops, guarded by the revision the note was read at; a new
-//! note is created once it has some text.
-
 use super::tabs::note;
 use super::{Busy, Loaded, PlanningScreen};
 use autopilot_kit::screen::{self, section_head};
@@ -23,12 +15,9 @@ use gpui::prelude::*;
 use gpui::{div, px, AnyElement, ClickEvent, Context, Focusable, FontWeight, SharedString, Window};
 use std::time::Duration;
 
-/// The list pane's width; the open note takes the rest.
-/// How long typing has to pause before an edit is saved.
 const SAVE_AFTER: Duration = Duration::from_millis(600);
 
 impl PlanningScreen {
-    /// Read the note's whole body and show it in the editor pane.
     pub(super) fn open_note(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -36,7 +25,6 @@ impl PlanningScreen {
         if self.note_open.key == id && !self.note_draft {
             return;
         }
-        // An edit still waiting for its pause is saved before the pane moves on.
         self.save_note(cx);
         self.note_draft = false;
         self.note_open = Loaded {
@@ -54,7 +42,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Start a new note in the editor pane; it exists once it is saved.
     fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_note(cx);
         self.note_open = Loaded::default();
@@ -92,18 +79,14 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Read the list again now, even if a read is already counted as running.
     fn reload_notes(&mut self, cx: &mut Context<Self>) {
         self.load_notes(cx);
     }
 
-    /// The editor's title (its first line) and body as typed.
     fn note_fields(&self, cx: &Context<Self>) -> (String, String) {
         split_note_text(self.note_editor.read(cx).text())
     }
 
-    /// A field changed: save once typing pauses. Opening a note fills the
-    /// fields too; that is not an edit, as nothing differs from what is saved.
     pub(super) fn note_edited(&mut self, cx: &mut Context<Self>) {
         let editing = self.note_draft || self.note_open.value.is_some();
         if !editing || self.note_fields(cx) == self.note_sent {
@@ -123,9 +106,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Persist what differs from the last save: update the open note, or
-    /// create the draft once it has text. One save runs at a time; whatever
-    /// was typed meanwhile is saved when it answers.
     fn save_note(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -167,8 +147,6 @@ impl PlanningScreen {
                 match result {
                     Err(error) => this.note_error = Some(error.message()),
                     Ok(saved) => {
-                        // The fields keep what is typed; only the revision and
-                        // the record behind them move on.
                         let created = this.note_draft && this.note_open.value.is_none();
                         if created || this.note_open.key == saved.id {
                             this.note_draft = false;
@@ -195,7 +173,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Archive `ids`. Archiving is undone by restoring, so it asks nothing.
     fn archive_notes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -318,7 +295,6 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         }
-        // The separator between the controls above and the notes below.
         body.child(
             div()
                 .flex_1()
@@ -434,9 +410,6 @@ impl PlanningScreen {
         Resizable::new(panels::PLANNING_NOTES, Edge::Right, list).into_any_element()
     }
 
-    /// The right-hand pane: the open note, the draft, or a prompt to pick one.
-    /// It holds only the note: edits save themselves, and refine and archive
-    /// act on the ticked notes from the controls above.
     fn render_note_pane(&self) -> AnyElement {
         let base = theme().base;
         let pane = div()

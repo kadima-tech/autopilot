@@ -1,5 +1,4 @@
-//! Repository providers and change requests: the one reading of a
-//! forge's mergeability that the UI and the merge command both use.
+//! Repository providers and change requests: the one reading of a forge's mergeability the UI and merge command share.
 
 use std::sync::OnceLock;
 
@@ -78,8 +77,7 @@ fn is_draft_state(draft: bool, mergeable_state: &str) -> bool {
     draft || mergeable_state.to_lowercase() == "draft"
 }
 
-/// Readiness from the four fields it reads, for clients that keep their own
-/// (lenient) copy of a change request.
+/// For clients that keep their own lenient copy of a change request.
 pub fn readiness_of(merged: bool, draft: bool, mergeable: Option<bool>, mergeable_state: &str) -> ChangeRequestReadiness {
     if merged {
         return ChangeRequestReadiness::Merged;

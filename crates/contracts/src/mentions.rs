@@ -1,6 +1,4 @@
-//! The `@⟦name⟧(attachment:id)` mention harnesses write into a prompt
-//!. Offsets are byte offsets into the same text: they index the
-//! string locally and never travel on the wire.
+//! The `@⟦name⟧(attachment:id)` mention harnesses write into a prompt; offsets are local byte offsets.
 
 use std::sync::OnceLock;
 
@@ -73,8 +71,7 @@ pub fn format_attachment_mention(name: &str, attachment_id: Option<&str>) -> Str
     }
 }
 
-/// Remove mentions while keeping the surrounding sentence; `replacement` may
-/// keep a readable stand-in for one that could not be resolved.
+/// Remove mentions, keeping the surrounding sentence; `replacement` supplies each one's stand-in.
 pub fn strip_attachment_mentions(text: &str, replacement: impl Fn(&AttachmentMention) -> String) -> String {
     let mentions = parse_attachment_mentions(text);
     if mentions.is_empty() {

@@ -1,11 +1,9 @@
-//! Install-wide settings. Port of the read half of `apps/plugin-host/src/domain/app-settings.ts`.
-
 use autopilot_contracts::harness_settings::{effective_project_configuration, parse_harness_defaults};
 use autopilot_contracts::views::AppSettings;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Row};
 
-/// A string the TypeScript API stored double-encoded is read as its JSON.
+/// Some stored strings are double-encoded JSON; they are read as their JSON.
 fn parse_value(value: Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -53,16 +51,12 @@ pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
     Ok(settings)
 }
 
-/// The settings as a client reads them: the stored preferences and whether
-/// an install-wide Jev key is available.
 pub async fn app_settings_view(db: &PgPool) -> sqlx::Result<AppSettings> {
     let mut settings = load_app_settings(db).await?;
     settings.jev = Some(crate::domain::jev_routing::install_jev_view(db).await);
     Ok(settings)
 }
 
-/// Validate and store the settings a client changed, then answer with the
-/// settings as a client reads them. Port of `saveAppSettings`.
 pub async fn save_app_settings(
     db: &PgPool,
     input: &autopilot_contracts::commands::AppSettingsUpdate,
@@ -109,9 +103,7 @@ pub async fn save_app_settings(
     Ok(Ok(app_settings_view(db).await?))
 }
 
-/// A project's configuration with its harness settings resolved against the
-/// global defaults. Every surface that reads a project's harness setup goes
-/// through here, so no reader sees the stored overrides alone.
+/// Every surface that reads a project's harness setup goes through here, so none sees the stored overrides alone.
 pub async fn effective_configuration(db: &PgPool, stored: &Value) -> sqlx::Result<Map<String, Value>> {
     let settings = load_app_settings(db).await?;
     Ok(effective_project_configuration(settings.harness_defaults.as_ref(), stored).configuration)

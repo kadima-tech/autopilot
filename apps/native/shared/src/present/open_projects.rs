@@ -1,15 +1,9 @@
-//! The explicit open-project set behind the project rail.
-//!
-//! A tab means "the user opened this project", not "this project exists". The
-//! set is navigation state only: opening or closing a tab never writes to a
-//! project, starts or stops work, or changes what another person sees. The
-//! full catalog stays reachable through the switcher regardless.
+//! Navigation state only: opening or closing a tab never writes to a project or starts or stops work.
 
 use crate::api::{Project, Workstream};
 use crate::present::plural;
 
-/// Statuses with work the user has not finished. A tab that belongs to one of
-/// these must not disappear silently.
+/// A tab in one of these statuses must not disappear silently.
 const IN_FLIGHT: [&str; 5] = [
     "queued",
     "running",
@@ -18,15 +12,12 @@ const IN_FLIGHT: [&str; 5] = [
     "ready_to_merge",
 ];
 
-/// The user's open projects, in tab order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpenProjects {
     ids: Vec<String>,
 }
 
 impl OpenProjects {
-    /// Build a set from persisted ids, dropping duplicates while preserving
-    /// the recorded order.
     pub fn from_ids(ids: impl IntoIterator<Item = String>) -> Self {
         let mut open = Self::default();
         for id in ids {
@@ -47,7 +38,7 @@ impl OpenProjects {
         self.ids.iter().any(|open| open == id)
     }
 
-    /// Open a project at the end of the rail. `true` when the set changed.
+    /// `true` when the set changed.
     pub fn open(&mut self, id: impl Into<String>) -> bool {
         let id = id.into();
         if self.contains(&id) {
@@ -57,17 +48,14 @@ impl OpenProjects {
         true
     }
 
-    /// Close a project's tab. `true` when it was open.
-    ///
-    /// This only edits the set; the project and its work are untouched.
+    /// `true` when it was open.
     pub fn close(&mut self, id: &str) -> bool {
         let before = self.ids.len();
         self.ids.retain(|open| open != id);
         self.ids.len() != before
     }
 
-    /// Drop ids that are no longer in the catalog. `true` when the set
-    /// changed.
+    /// `true` when the set changed.
     pub fn retain_known(&mut self, projects: &[Project]) -> bool {
         let before = self.ids.len();
         self.ids
@@ -75,8 +63,6 @@ impl OpenProjects {
         self.ids.len() != before
     }
 
-    /// The open projects in tab order, skipping ids that are not in the
-    /// catalog.
     pub fn projects<'a>(&self, projects: &'a [Project]) -> Vec<&'a Project> {
         self.ids
             .iter()
@@ -84,9 +70,7 @@ impl OpenProjects {
             .collect()
     }
 
-    /// Every catalog project for the switcher, in catalog order, with its
-    /// open state. `query` narrows the list with the same name, organisation,
-    /// slug and repository matching as the project filter.
+    /// `query` matches the same way as the project filter.
     pub fn switcher<'a>(&self, projects: &'a [Project], query: &str) -> Vec<SwitcherItem<'a>> {
         super::projects::filter_projects(
             projects,
@@ -105,25 +89,20 @@ impl OpenProjects {
     }
 }
 
-/// One row of the project switcher.
 #[derive(Debug, Clone, Copy)]
 pub struct SwitcherItem<'a> {
     pub project: &'a Project,
     pub open: bool,
 }
 
-/// What closing a project's tab would hide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseGuard {
-    /// No running or active work.
     Clear,
-    /// The control plane or the workstream list knows about running work.
     Running {
         workstreams: usize,
         workspaces: usize,
     },
-    /// The project is marked active but the snapshot does not say why, which
-    /// is still enough to warn rather than hide it silently.
+    /// Marked active without a reason in the snapshot, which is still enough to warn.
     Unknown,
 }
 
@@ -132,7 +111,6 @@ impl CloseGuard {
         !matches!(self, CloseGuard::Clear)
     }
 
-    /// The dialog body. It always points at the two ways back to the work.
     pub fn message(&self, project_name: &str) -> String {
         match self {
             CloseGuard::Clear => format!("{project_name} has no running work."),
@@ -165,7 +143,6 @@ impl CloseGuard {
     }
 }
 
-/// Whether closing this project's tab needs a warning.
 pub fn close_guard(project: &Project, workstreams: &[Workstream]) -> CloseGuard {
     let in_flight = workstreams
         .iter()
@@ -181,8 +158,7 @@ pub fn close_guard(project: &Project, workstreams: &[Workstream]) -> CloseGuard 
             workspaces,
         }
     } else if project.active {
-        // The server says the project is active (often an open Conductor
-        // workspace) without a count this snapshot can name.
+        // The server marks the project active (often an open Conductor workspace) without a count.
         CloseGuard::Unknown
     } else {
         CloseGuard::Clear

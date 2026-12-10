@@ -1,6 +1,3 @@
-//! `GET /api/workstreams/:id/diff` and `GET /api/runs/:id/diff`
-//! (`domain/diffs.rs`).
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::get;

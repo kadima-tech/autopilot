@@ -1,10 +1,4 @@
-//! The envelope messages of A2UI v1.0: the agent-to-renderer messages this
-//! renderer parses, and the renderer-to-agent messages it builds.
-//!
-//! Schemas: `agent_to_renderer.json` and `renderer_to_agent.json`. Component
-//! payloads are validated separately against the catalog
-//! ([`catalog::check_component`](super::catalog::check_component)), so one
-//! bad component does not drop the rest of its message.
+//! Components are validated separately against the catalog, so one bad component does not drop the rest of its message.
 
 use super::catalog::{check_call, check_kind, Kind, Violation, BASIC_CATALOG_ID};
 use super::data::escape;
@@ -13,7 +7,6 @@ use serde_json::{json, Map, Value};
 
 pub const VERSION: &str = "1.0";
 
-/// A parsed agent-to-renderer message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     CreateSurface(CreateSurface),
@@ -49,8 +42,7 @@ pub struct CreateSurface {
 }
 
 impl Message {
-    /// Parse and validate one envelope message. The error path is a JSON
-    /// Pointer into the message.
+    /// The error path is a JSON Pointer into the message.
     pub fn parse(value: &Value) -> Result<Self, Violation> {
         let map = value
             .as_object()
@@ -141,7 +133,6 @@ impl Message {
         }
     }
 
-    /// The surface a message is about, when it names one.
     pub fn surface_id(&self) -> Option<&str> {
         match self {
             Self::CreateSurface(c) => Some(&c.surface_id),
@@ -154,7 +145,6 @@ impl Message {
     }
 }
 
-/// The body object of `kind`, with only `allowed` keys.
 fn payload<'a>(body: &'a Value, allowed: &[&str], kind: &str) -> Result<&'a Map<String, Value>, Violation> {
     let map = body
         .as_object()
@@ -172,7 +162,7 @@ fn surface_id(map: &Map<String, Value>, kind: &str) -> Result<String, Violation>
     }
 }
 
-/// The component list (not yet validated against the catalog).
+/// Not yet validated against the catalog.
 fn components(value: Option<&Value>, kind: &str, required: bool) -> Result<Vec<Value>, Violation> {
     match value {
         None if !required => Ok(Vec::new()),
@@ -229,8 +219,6 @@ fn check_metadata(value: &Value) -> Result<(), Violation> {
     }
 }
 
-/// Whether a `callRendererFunction`'s call is well formed, and which
-/// function it names.
 pub fn check_function_call(call: &Map<String, Value>) -> Result<(), Violation> {
     if call.get("catalogId").and_then(Value::as_str) != Some(BASIC_CATALOG_ID) {
         return Err(Violation::new("/catalogId", "unknown catalog"));
@@ -241,8 +229,6 @@ pub fn check_function_call(call: &Map<String, Value>) -> Result<(), Violation> {
     }
     Ok(())
 }
-
-// ---- renderer to agent ---------------------------------------------------------
 
 fn envelope(key: &str, body: Value) -> Value {
     let mut map = Map::new();
@@ -260,7 +246,6 @@ pub fn timestamp(millis: i64) -> String {
     )
 }
 
-/// An `action`: the user used a component that dispatches an event.
 pub fn action(
     name: &str,
     user_message: Option<&str>,
@@ -281,11 +266,8 @@ pub fn action(
     envelope("action", Value::Object(body))
 }
 
-/// Codes whose errors name a path (`VALIDATION_FAILED`, `UNALLOWED_PARENT`,
-/// `UNALLOWED_CHILD`).
 const PATHED: [&str; 3] = ["VALIDATION_FAILED", "UNALLOWED_PARENT", "UNALLOWED_CHILD"];
 
-/// A surface-level `error`. Validation codes carry the failing `path`.
 pub fn surface_error(code: &str, surface_id: &str, path: &str, message: &str) -> Value {
     let mut body = Map::new();
     body.insert("code".into(), json!(code));
@@ -297,7 +279,6 @@ pub fn surface_error(code: &str, surface_id: &str, path: &str, message: &str) ->
     envelope("error", Value::Object(body))
 }
 
-/// An `error` about a function invocation (it names `functionCallId`, not a surface).
 pub fn call_error(code: &str, call_id: &str, message: &str) -> Value {
     envelope(
         "error",
@@ -305,7 +286,6 @@ pub fn call_error(code: &str, call_id: &str, message: &str) -> Value {
     )
 }
 
-/// The `rendererFunctionResponse` to a `callRendererFunction`.
 pub fn function_response(call_id: &str, result: Result<Value, (&str, String)>) -> Value {
     let body = match result {
         Ok(value) => json!({"functionCallId": call_id, "value": value}),
@@ -395,7 +375,6 @@ mod tests {
             surface_error("VALIDATION_FAILED", "s", "/components/0/text", "bad"),
             json!({"version": "1.0", "error": {"code": "VALIDATION_FAILED", "surfaceId": "s", "path": "/components/0/text", "message": "bad"}})
         );
-        // A generic error has no `path`, and names a surface or a call, never both.
         let generic = surface_error("EXPRESSION_ERROR", "s", "/ignored", "boom");
         assert!(generic["error"].get("path").is_none() && generic["error"].get("functionCallId").is_none());
         assert!(call_error("INVALID_FUNCTION_CALL", "c1", "no")["error"].get("surfaceId").is_none());

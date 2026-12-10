@@ -1,6 +1,3 @@
-//! The live model catalogs runtimes report. Port of the catalog half of
-//! `apps/plugin-host/src/domain/model-selection.ts`.
-
 use autopilot_contracts::harness::{
     empty_harness_model_catalog, normalize_harness_model, HarnessModel, HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL,
 };
@@ -14,13 +11,12 @@ fn record_of(value: &Value) -> Option<&Map<String, Value>> {
     value.as_object()
 }
 
-/// A trimmed, non-empty string of at most 240 UTF-16 units.
+/// At most 240 UTF-16 units.
 fn clean(value: Option<&Value>) -> Option<String> {
     let text = js::trim(value?.as_str()?);
     (!text.is_empty()).then(|| js::truncate(text, 240))
 }
 
-/// `row.a ?? row.b ?? …`: the first key that is present and not null.
 fn first_defined<'a>(row: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
     keys.iter().find_map(|key| row.get(*key).filter(|value| !value.is_null()))
 }
@@ -74,8 +70,7 @@ pub fn safe_model_catalog(value: &Value, detail: Option<&str>) -> HarnessModelCa
         .filter(|text| !text.is_empty())
         .map(str::to_string);
     let stale = row.get("stale") == Some(&Value::Bool(true));
-    // A successful probe with no models is not a usable catalog. Surface it as
-    // unavailable so the UI offers a retry instead of an empty dropdown.
+    // A successful probe with no models is surfaced as unavailable so the UI offers a retry.
     if status == HarnessModelStatus::Ok && models.is_empty() {
         return HarnessModelCatalog {
             status: HarnessModelStatus::Unavailable,
@@ -117,10 +112,7 @@ fn rank(catalog: &HarnessModelCatalog) -> u8 {
     }
 }
 
-/// One catalog per adapter from every online runtime report.
-///
-/// A healthy catalog wins over a failed one; otherwise the first report wins
-/// so a stale list is not replaced by an empty one from another machine.
+/// A healthy catalog wins; otherwise the first report wins so a stale list is not replaced by another machine's empty one.
 pub fn catalogs_from_runtimes(capabilities: &[Value]) -> IndexMap<String, HarnessModelCatalog> {
     let mut by_adapter: IndexMap<String, HarnessModelCatalog> = IndexMap::new();
     for reported in capabilities {
@@ -153,20 +145,17 @@ pub fn catalogs_from_runtimes(capabilities: &[Value]) -> IndexMap<String, Harnes
     by_adapter
 }
 
-/// The catalog for one adapter; missing is an explicit unavailable state.
+/// Missing is an explicit unavailable state.
 pub fn catalog_for_adapter(catalogs: &IndexMap<String, HarnessModelCatalog>, adapter: &str) -> HarnessModelCatalog {
     catalogs.get(adapter).cloned().unwrap_or_else(|| {
         empty_harness_model_catalog(Some(&format!("No live model list has been reported for \"{adapter}\".")), None)
     })
 }
 
-/// A validated model: the value a run stores (`<adapter>/<model>`), or `None`
-/// when nothing was chosen and the caller decides on a default.
+/// `<adapter>/<model>`, or `None` when nothing was chosen and the caller decides on a default.
 pub type ModelValidation = Result<Option<String>, String>;
 
-/// Validate a model against a harness catalog: an explicit default is always
-/// accepted, a known list needs its exact id or a unique label, and an
-/// unavailable list accepts the model unverified.
+/// An explicit default is always accepted; an unavailable list accepts the model unverified.
 pub fn validate_model_choice(adapter: &str, requested: Option<&str>, catalog: &HarnessModelCatalog) -> ModelValidation {
     let Some(normalized) = normalize_harness_model(requested, Some(adapter)) else { return Ok(None) };
     let qualified = |id: &str| if id.starts_with(&format!("{adapter}/")) { id.to_string() } else { format!("{adapter}/{id}") };
@@ -187,8 +176,7 @@ pub fn validate_model_choice(adapter: &str, requested: Option<&str>, catalog: &H
     Ok(Some(qualified(&normalized)))
 }
 
-/// `mergeModelCatalogWithLastKnown` over the catalogs as a runtime reported
-/// them: a refresh that came back empty keeps the last list, marked stale.
+/// A refresh that came back empty keeps the last list, marked stale.
 pub fn merge_model_catalog_with_last_known(previous: &Value, next: &Value) -> Value {
     let models = |catalog: &Value| catalog.get("models").and_then(Value::as_array).map(Vec::len);
     if previous.is_null() || models(previous) == Some(0) {

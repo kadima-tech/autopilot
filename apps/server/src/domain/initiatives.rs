@@ -1,12 +1,4 @@
-//! Initiatives: the PM's living account of one outcome above its tickets, and
-//! a person's edits to it (`initiative.edit`). Port of the read model and
-//! `applyInitiativeOperation` in `apps/api/src/domain/initiatives.ts`, which
-//! keeps its copy for the PM's tool and the planning context.
-//!
-//! A phase or an item is checked off only with evidence verified against the
-//! control plane's own records (a completed run, a merged pull request,
-//! passing CI, a completed worker report, a Done ticket, or a person's own
-//! confirmation). A linked ticket's state is always read from the ticket.
+//! A phase or an item is checked off only with evidence verified against the control plane's own records; a linked ticket's state is always read from the ticket.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -201,9 +193,6 @@ fn from_stored<T: for<'de> Deserialize<'de> + Default>(value: Option<Value>) -> 
 /// A change the rules refuse; the message says what is missing.
 type Refusal = String;
 
-/* ------------------------------------------------------------------ */
-/* Evidence                                                             */
-/* ------------------------------------------------------------------ */
 
 async fn workstream_in_project(tx: &mut PgConnection, project_id: &str, id: &str) -> anyhow::Result<Result<PgRow, Refusal>> {
     let row = sqlx::query("select id, title, pr_status, ci_status from workstreams where id = $1 and project_id = $2")
@@ -214,7 +203,6 @@ async fn workstream_in_project(tx: &mut PgConnection, project_id: &str, id: &str
     Ok(row.ok_or_else(|| format!("Workstream {id} is not in this project, so it cannot be evidence.")))
 }
 
-/// Check one piece of claimed evidence against the control plane's records.
 async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &InitiativeEvidenceInput, actor: &InitiativeActor) -> anyhow::Result<Result<Evidence, Refusal>> {
     let reference = &input.r#ref;
     let stored = |label: String, url: Option<String>| Evidence {
@@ -323,11 +311,7 @@ async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &Initia
     })
 }
 
-/* ------------------------------------------------------------------ */
-/* Read model                                                           */
-/* ------------------------------------------------------------------ */
 
-/// The linked tickets' title and status, by id.
 async fn tickets_for(tx: &mut PgConnection, project_id: &str, items: &[StoredItem]) -> sqlx::Result<HashMap<String, (String, String)>> {
     let mut ids: Vec<String> = Vec::new();
     for id in items.iter().filter_map(|item| item.task_id.clone()) {
@@ -390,7 +374,6 @@ fn event_view(row: &PgRow) -> sqlx::Result<EventView> {
     })
 }
 
-/// What `initiativeView` reads from a row, with the items and phases as they stand.
 #[derive(Clone)]
 struct Record {
     id: String,
@@ -488,7 +471,7 @@ fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>,
 
 const EVENTS_SHOWN: i64 = 30;
 
-/// Every initiative of a project: open ones first, then the recently signed off.
+/// Open ones first, then the recently signed off.
 pub async fn list_initiatives(db: &mut PgConnection, project_id: &str) -> anyhow::Result<Vec<InitiativeView>> {
     let rows = sqlx::query("select * from project_initiatives where project_id = $1 order by (signed_off is not null), updated_at desc limit 200")
         .bind(project_id)
@@ -521,9 +504,6 @@ pub async fn list_initiatives(db: &mut PgConnection, project_id: &str) -> anyhow
         .collect()
 }
 
-/* ------------------------------------------------------------------ */
-/* Changes                                                              */
-/* ------------------------------------------------------------------ */
 
 async fn resolve_item(tx: &mut PgConnection, project_id: &str, input: &InitiativeItemInput) -> anyhow::Result<Result<StoredItem, Refusal>> {
     let mut title = input.title.clone().unwrap_or_default();
@@ -584,7 +564,6 @@ fn operation_name(change: &InitiativeOperation) -> &'static str {
     }
 }
 
-/// What a change did: the initiative it touched, its summary and the evidence it linked.
 struct Applied {
     id: String,
     summary: String,
@@ -592,7 +571,6 @@ struct Applied {
     duplicate: bool,
 }
 
-/// How `save` treats the sign-off.
 enum SignOff {
     Keep,
     Clear,
@@ -844,8 +822,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
     }
 }
 
-/// Apply one change under the rules, in one transaction, and record it.
-/// Answers the initiative and a sentence on what changed, or the refusal.
+/// One transaction; answers the initiative and a sentence on what changed, or the refusal.
 pub async fn apply_initiative_operation(
     db: &PgPool,
     project_id: &str,

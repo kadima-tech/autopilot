@@ -1,9 +1,4 @@
-//! The Hello example plugin's client half: one view, drawn with GPUI
-//! directly. A plugin's view is an ordinary GPUI entity, so it is not limited
-//! to Autopilot's own components.
-//!
-//! The crate exposes `plugin()`, which the build Autopilot generates for a
-//! computer calls to register what the plugin contributes.
+//! A plugin's view is an ordinary GPUI entity, so it is not limited to Autopilot's own components.
 
 use autopilot_plugin::{Plugin, Registrar, View};
 use gpui::{div, prelude::*, px, rgb, AnyView, AppContext, Context, Entity, MouseButton, Window};

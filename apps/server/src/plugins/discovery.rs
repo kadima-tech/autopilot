@@ -1,20 +1,4 @@
-//! The discovery plugin (`autopilot.discovery`): what a discovery node does
-//! with `ticket.ready` (and `design.approved`, an approved design's
-//! implementation ticket). Port of `plugins/discovery` (`handle.ts`, `observe.ts`).
-//!
-//! Installing it does not add a node to any project: a project opts in by
-//! listing `autopilot.discovery/agent` and linking `ticket.ready` to it. The
-//! handler queues one agent turn (`role.discovery`) on the node's harness; when
-//! the turn's JSON comes back the verdict is computed from it plus the
-//! repositories, the design and the work already in flight
-//! (`discovery_assess`), recorded on the ticket (the board reads that record)
-//! and emitted from the node's own id:
-//!
-//! - `ready` emits `ticket.ready` toward whatever the project linked (engineering);
-//! - `split`, `options`, `blocked` and `needs_human` emit `work.state_changed`;
-//!   on `options` the ticket waits for the user's choice on its ticket page.
-//!
-//! The handler does not start a worker and does not create the child tickets.
+//! The discovery plugin (`autopilot.discovery`): queues a discovery turn on `ticket.ready` and emits the computed verdict; it never starts a worker or creates child tickets.
 
 use anyhow::Result;
 use autopilot_contracts::discovery::{ticket_is_bug, user_constraints, DISCOVERY_ITEM_MAX};
@@ -32,7 +16,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::workflow_dispatch::{deliver_workflow_event_on, Delivered, WorkflowEvent};
 
 pub const DISCOVERY_PLUGIN_ID: &str = "autopilot.discovery";
-/// The reason code of an outcome that is discovery failing, not discovery asking.
+/// Discovery failing, not discovery asking.
 const TURN_FAILED: &str = "turn_failed";
 const PENDING: &str = "Discovery is inspecting this package. Engineering starts when it finishes.";
 const DEPENDENCIES_MAX: usize = 20;
@@ -47,9 +31,7 @@ fn status_of(verdict: &str) -> &'static str {
     }
 }
 
-/* ── Observing a package ───────────────────────────────────────────── */
-
-/// What `ticket.ready`, or the turn's JSON, may carry for discovery (`ObserveInput`). Each field as given; `assess_discovery` checks them.
+/// Each field as given; `assess_discovery` checks them.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ObserveInput {
     pub repo_id: Option<String>,
@@ -67,7 +49,6 @@ fn strings(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
-/// `observeInput`: what `ticket.ready` may carry for discovery, ignoring anything else.
 pub fn observe_input(payload: &Value) -> ObserveInput {
     let array = |key: &str| payload.get(key).filter(|value| value.is_array()).cloned();
     let reproduction = payload.get("reproduction").filter(|value| value.is_object()).filter(|reproduction| {
@@ -93,7 +74,6 @@ pub fn observe_input(payload: &Value) -> ObserveInput {
     }
 }
 
-/// The turn's JSON as observed input (`onDiscoveryResult`): the fields it found, each of the right kind.
 pub fn found_input(found: &Map<String, Value>) -> ObserveInput {
     let array = |key: &str| found.get(key).filter(|value| value.is_array()).cloned();
     ObserveInput {
@@ -109,7 +89,7 @@ pub fn found_input(found: &Map<String, Value>) -> ObserveInput {
     }
 }
 
-/// A stored reproduction (`project_tasks.discovery.reproduction`) as the snapshot carries it.
+/// From `project_tasks.discovery.reproduction`.
 fn stored_reproduction(stored: Option<&Value>) -> Option<Value> {
     let reproduction = stored?.get("reproduction")?.as_object()?;
     let how = reproduction.get("how").and_then(Value::as_str).filter(|how| matches!(*how, "investigate" | "tool" | "test"))?;
@@ -146,11 +126,7 @@ async fn design_of(db: &PgPool, task: &sqlx::postgres::PgRow, row: &Map<String, 
     Ok(json!({ "status": if needs && !spec { "missing" } else if spec || needs { "approved" } else { "not_required" } }))
 }
 
-/// `observePackage`: one package, every repository the project has, and the work already in flight,
-/// as the snapshot `assess_discovery` judges. `Err` is the sentence when the ticket is gone.
-///
-/// CI and contract signals are not invented: a caller that read them passes them in `signals`.
-/// A repository with no signal is `none`, which does not block.
+/// CI and contract signals come only from `signals`; a repository with none is `none`, which does not block.
 pub async fn observe_package(db: &PgPool, project_id: &str, task_id: &str, input: &ObserveInput) -> Result<Result<Value, String>> {
     let Some(task) = sqlx::query("select * from project_tasks where id = $1 and project_id = $2").bind(task_id).bind(project_id).fetch_optional(db).await? else {
         return Ok(Err("This project has no ticket with that id.".into()));
@@ -266,9 +242,7 @@ pub async fn observe_package(db: &PgPool, project_id: &str, task_id: &str, input
     })))
 }
 
-/* ── The record and the next event ─────────────────────────────────── */
-
-/// The record `project_tasks.discovery` keeps (`ProjectTaskDiscovery` without its label and open state).
+/// What `project_tasks.discovery` keeps.
 pub fn stored_record(outcome: &DiscoveryOutcome, bug: bool, constraints: &[String], updated_at: &str) -> Value {
     let blocked = outcome.verdict == "blocked";
     let missing = blocked.then(|| outcome.blockers.iter().map(|item| item.unblock.clone().unwrap_or_else(|| item.summary.clone())).collect::<Vec<_>>().join(" "));
@@ -314,7 +288,6 @@ pub fn stored_record(outcome: &DiscoveryOutcome, bug: bool, constraints: &[Strin
     })
 }
 
-/// An outcome that is discovery failing to judge, not discovery asking.
 pub fn needs_human(headline: &str) -> DiscoveryOutcome {
     let reason = finding(TURN_FAILED, headline, "needs_human", None);
     DiscoveryOutcome {
@@ -330,8 +303,6 @@ pub fn needs_human(headline: &str) -> DiscoveryOutcome {
     }
 }
 
-/// The discovery run an outcome comes from: its ticket, who asked, and the
-/// step workstream its turn ran on, whose timeline records what it sends.
 struct Run<'a> {
     project_id: &'a str,
     task_id: &'a str,
@@ -339,7 +310,6 @@ struct Run<'a> {
     step: Option<&'a str>,
 }
 
-/// The project's discovery node: the first node whose container is discovery's.
 async fn emit(reach: &Reach<'_>, run: &Run<'_>, kind: &str, node_id: Option<String>, mut body: Value) -> Result<Delivered> {
     body["taskId"] = json!(run.task_id);
     body["fromDiscovery"] = json!(true);
@@ -351,7 +321,6 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
     json!({ "verdict": verdict, "headline": headline, "repoId": repo_id, "delivery": delivery.to_value() })
 }
 
-/// `emitOutcome`: record the outcome on the ticket and emit the next event from the discovery node.
 async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutcome, bug: bool, constraints: &[String]) -> Result<Value> {
     let (project_id, task_id, payload) = (run.project_id, run.task_id, run.payload);
     let node_id = project_node(reach.db, project_id, DISCOVERY_AGENT).await?.map(|node| node.id);
@@ -384,7 +353,6 @@ async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutco
     Ok(judgement(outcome.verdict, &outcome.headline, None, &delivery))
 }
 
-/// The objective of a discovery turn: the ticket, who asked and why, and every repository.
 pub fn objective_for(task_id: &str, snapshot: &Value, payload: &Value) -> String {
     let repos = snapshot["repositories"]
         .as_array()
@@ -409,7 +377,6 @@ pub fn objective_for(task_id: &str, snapshot: &Value, payload: &Value) -> String
     .join("\n")
 }
 
-/// A `Label: value` line of a turn's objective.
 fn ticket_line(objective: &str, label: &str) -> Option<String> {
     let prefix = format!("{label}: ");
     objective
@@ -420,9 +387,7 @@ fn ticket_line(objective: &str, label: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `handleTicketReady`: queue a discovery turn. An event this container emitted itself is passed through.
-/// The turn runs on the harness chosen for the node the event was delivered to (else the project's
-/// discovery node), or the project worker default; one that cannot run is reported as `needs_human`.
+/// An event this container emitted itself is passed through; a harness that cannot run is reported as `needs_human`.
 async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Value, delivered_to: Option<ProjectWorkflowNode>) -> Result<Value> {
     if payload.get("fromDiscovery") == Some(&Value::Bool(true)) {
         return Ok(json!({
@@ -473,8 +438,6 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
     Ok(json!({ "pending": true, "headline": PENDING }))
 }
 
-/// `onDiscoveryResult`: the worker finished. Its JSON is the inspection; the verdict is computed
-/// from that plus the repositories, the design and the work already in flight.
 async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value> {
     let turn_id = result.get("turnId").and_then(Value::as_str).unwrap_or_default();
     let Some(turn) = sqlx::query("select project_id, objective, step_workstream_id from node_turns where id = $1").bind(turn_id).fetch_optional(reach.db).await? else { return Ok(Value::Null) };

@@ -1,19 +1,10 @@
-//! The A2UI v1.0 basic catalog as data: its components and functions, and the
-//! validation of component and function-call JSON against them.
-//!
-//! This mirrors `catalogs/basic/v1/catalog.json` in the A2UI repository, plus
-//! the envelope rules of `common_types.json` (`DynamicValue`, `Action`,
-//! `CheckRule`, `ChildList`, `@`-prefixed keys). It is the only catalog this
-//! renderer supports, so it is the only one it advertises
-//! ([`CAPABILITIES`](super::transport::capabilities)).
+//! Mirrors the A2UI v1.0 basic catalog (`catalogs/basic/v1/catalog.json`), the only catalog this renderer advertises.
 
 use serde_json::{Map, Value};
 
-/// The basic catalog's identifier.
 pub const BASIC_CATALOG_ID: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
-/// Where a value is wrong: a JSON Pointer relative to the thing validated,
-/// and why.
+/// `path` is a JSON Pointer relative to the thing validated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Violation {
     pub path: String,
@@ -28,7 +19,6 @@ impl Violation {
         }
     }
 
-    /// The same violation seen from one level up, under `key`.
     pub fn under(mut self, key: &str) -> Self {
         self.path = format!("/{}{}", super::data::escape(key), self.path);
         self
@@ -37,32 +27,22 @@ impl Violation {
 
 type Check = Result<(), Violation>;
 
-/// What a property or argument may hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
-    /// `DynamicString`.
     Str,
-    /// `DynamicNumber`.
     Num,
-    /// `DynamicBoolean`.
     Bool,
-    /// `DynamicStringList`.
     StrList,
     /// `DynamicValue`: any literal, a binding or a call.
     Value,
     /// Any JSON, unconstrained (a function argument the catalog leaves open).
     Any,
-    /// A literal string.
     Literal,
-    /// A literal boolean.
     LiteralBool,
-    /// A literal number.
     LiteralNum,
     /// A literal integer, at least this large.
     LiteralInt(i64),
-    /// A literal string from a fixed set.
     Enum(&'static [&'static str]),
-    /// One child component ID.
     Child,
     /// A static list of IDs or a `{componentId, path}` template.
     ChildList,
@@ -97,7 +77,6 @@ const fn opt(name: &'static str, kind: Kind) -> Prop {
 pub struct ComponentSpec {
     pub name: &'static str,
     pub props: &'static [Prop],
-    /// Whether it carries `@checks`.
     pub checkable: bool,
 }
 
@@ -105,8 +84,7 @@ const WEIGHT: Prop = opt("weight", Kind::LiteralNum);
 const JUSTIFY: &[&str] = &["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start", "stretch"];
 const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
 
-/// The basic catalog's icon names. Each is drawn from its SVG in
-/// `autopilot_ui::icons`, whose test checks that none is missing.
+/// Each is drawn from its SVG in `autopilot_ui::icons`, whose test checks that none is missing.
 pub const ICONS: &[&str] = &[
     "accountCircle", "add", "arrowBack", "arrowForward", "attachFile", "calendarToday", "call", "camera",
     "check", "close", "delete", "download", "edit", "event", "error", "fastForward", "favorite",
@@ -272,7 +250,7 @@ pub fn component(name: &str) -> Option<&'static ComponentSpec> {
     COMPONENTS.iter().find(|spec| spec.name == name)
 }
 
-/// Who may call a function, from `allowedCallers` in its catalog definition.
+/// From `allowedCallers` in the function's catalog definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callers {
     RendererOnly,
@@ -357,8 +335,6 @@ pub fn function_spec(name: &str) -> Option<&'static FunctionSpec> {
     FUNCTIONS.iter().find(|spec| spec.name == name)
 }
 
-// ---- validation --------------------------------------------------------------
-
 fn fail(message: impl Into<String>) -> Check {
     Err(Violation::new("", message))
 }
@@ -369,12 +345,11 @@ fn object<'a>(value: &'a Value, what: &str) -> Result<&'a Map<String, Value>, Vi
         .ok_or_else(|| Violation::new("", format!("{what} must be an object")))
 }
 
-/// Whether a key is one of the reserved `@` directives (a single leading `@`).
 fn reserved_key(key: &str) -> bool {
     key.strip_prefix('@').is_some_and(|rest| !rest.starts_with('@'))
 }
 
-/// An identifier per UAX #31 (approximated by Unicode letters, digits and `_`).
+/// A Unicode identifier, approximated by letters, digits and `_`.
 pub fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
@@ -396,7 +371,6 @@ fn check_binding(map: &Map<String, Value>) -> Check {
     Ok(())
 }
 
-/// Validate a `FunctionCall`.
 pub fn check_call(map: &Map<String, Value>) -> Check {
     if let Some(extra) = map.keys().find(|k| !matches!(k.as_str(), "@call" | "catalogId" | "args")) {
         return Err(Violation::new(format!("/{extra}"), format!("`{extra}` is not part of a function call")));
@@ -423,7 +397,6 @@ pub fn check_call(map: &Map<String, Value>) -> Check {
     check_props(args, spec.args, spec.one_of, "args", true)
 }
 
-/// Validate an object of properties against `props`.
 fn check_props(
     values: Option<&Map<String, Value>>,
     props: &[Prop],
@@ -468,7 +441,6 @@ fn check_child_id(value: &Value) -> Check {
     }
 }
 
-/// Validate one value of the given kind.
 pub fn check_kind(value: &Value, kind: Kind) -> Check {
     match kind {
         Kind::Any => Ok(()),
@@ -544,7 +516,6 @@ pub fn check_kind(value: &Value, kind: Kind) -> Check {
     }
 }
 
-/// Validate a dynamic value of kind `Str`, `Num`, `Bool`, `StrList` or `Value`.
 pub fn check_dynamic(value: &Value, kind: Kind) -> Check {
     if let Value::Object(map) = value {
         if is_binding(map) {
@@ -649,8 +620,7 @@ fn check_extensions(value: &Value) -> Check {
     Ok(())
 }
 
-/// Validate one component object of an `updateComponents`/`createSurface`
-/// list, including its envelope keys. The catalog is resolved by the caller.
+/// The catalog is resolved by the caller.
 pub fn check_component(value: &Value) -> Check {
     let map = object(value, "a component")?;
     let id = map

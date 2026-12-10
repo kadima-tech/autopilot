@@ -1,11 +1,3 @@
-//! The last commands the server forwarded to the TypeScript API, and the
-//! worker requests behind them: the capture tray, importing a harness
-//! profile, continuing a workstream from its transcript, and the requests
-//! that wait on a worker (installs, model refreshes) with the reports a
-//! worker sends on its own (credentials, allowances, `broker.token`) and the
-//! plugins' worker halves. Each is held to what the TypeScript side did, as a
-//! recorded group or as a scripted worker's recorded transcript.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -26,7 +18,6 @@ static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(ncap|pnote|
 static BRANCH_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(agent/[a-z0-9-]+)-[0-9a-f]{5}\b").unwrap());
 static UUID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b").unwrap());
 
-/// Generated ids the shared masking does not know, and the paths of this run's temporary folders.
 fn clean(value: &Value, paths: &[(&str, &str)]) -> Value {
     match value {
         Value::Object(map) => Value::Object(map.iter().map(|(key, value)| (key.clone(), clean(value, paths))).collect()),
@@ -43,7 +34,6 @@ fn clean(value: &Value, paths: &[(&str, &str)]) -> Value {
     }
 }
 
-/// One request through the side under test, recorded or compared with the paths and ids cleaned.
 async fn step(check: &mut Check<'_>, paths: &[(&str, &str)], name: &str, payload: Value) -> Value {
     let body = command(name, payload);
     let (status, answer) = check.server.call("POST", "/api/commands", Some(&body)).await;
@@ -67,7 +57,6 @@ const CAPTURES: &str = "select title, body, status, project_id, route_basis, rou
 const NOTES: &str = "select n.project_id, n.title, n.body, n.status, n.captured_via, n.route_basis, n.route_confidence::text as confidence, n.route_shorthand, n.created_by,
        n.created_at = c.created_at as kept_time from project_notes n join note_captures c on c.id = n.capture_id order by n.created_at, n.id";
 
-/// Wait for the background routing of a capture, then read it back.
 async fn routed(check: &mut Check<'_>, db: &PgPool, answer: &Value) {
     let id = answer.pointer("/result/capture/id").and_then(Value::as_str).unwrap_or_else(|| panic!("no capture in {answer}"));
     wait_for(db, &format!("select status <> 'pending' from note_captures where id = '{id}'")).await;
@@ -75,8 +64,6 @@ async fn routed(check: &mut Check<'_>, db: &PgPool, answer: &Value) {
     check.observe("GET /api/note-captures/<capture> once routed", None, (status, clean(&read, &[])));
 }
 
-/// The capture tray: capturing, the background routing (a shorthand, content,
-/// an unknown shorthand, an ambiguous note), resolving, retrying and the refusals.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_capture_tray_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
@@ -129,9 +116,6 @@ async fn the_capture_tray_answers_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// `harness.profile.import`: a config folder (its allowlisted files and
-/// folders, never a secret, a cache or an oversized file), importing the same
-/// name again, one file, and every refusal.
 #[tokio::test(flavor = "multi_thread")]
 async fn importing_a_harness_profile_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
@@ -197,9 +181,6 @@ async fn importing_a_harness_profile_answers_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// `workstream.forkTranscript`: a continuation on the source's branch with
-/// its pull request, the source archived; one that keeps the source and
-/// changes harness; one from an imported Conductor session; and the refusals.
 #[tokio::test(flavor = "multi_thread")]
 async fn continuing_a_workstream_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
@@ -277,7 +258,6 @@ async fn post(server: &Server, kind: &str, payload: Value) -> Value {
     json!({ "status": status, "answer": answer })
 }
 
-/// A command that waits for the worker: sent in the background while the worker answers.
 fn pending(server: &Server, kind: &'static str, payload: Value) -> tokio::task::JoinHandle<Value> {
     let (base, http) = (server.base.clone(), server.http.clone());
     tokio::spawn(async move {
@@ -291,7 +271,6 @@ async fn capabilities(db: &PgPool) -> Value {
     rows_json(db, "select id, capabilities from runtimes order by id").await
 }
 
-/// Answer the request a worker received with `reply`, the request's id added.
 async fn answer(worker: &mut Worker, kind: &str, reply: Value) {
     let request = worker.until(Some(kind)).await;
     let mut reply = reply;
@@ -299,8 +278,6 @@ async fn answer(worker: &mut Worker, kind: &str, reply: Value) {
     worker.send(reply).await;
 }
 
-/// The requests that wait on a worker, and what a worker reports by itself,
-/// against one control plane.
 async fn machine_requests() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -348,8 +325,7 @@ async fn machine_requests() -> Vec<Value> {
     t.step("OpenShell installed", &mut worker, answered, capabilities(&db).await);
 
     worker.send(json!({ "type": "credentials.report", "profiles": [{ "profileId": "prof_a", "ready": true }, { "profileId": "prof_b", "ready": false, "detail": "x".repeat(600) }, { "ready": true }] })).await;
-    // The TypeScript hub handles a socket's messages concurrently, so a usage
-    // report sent at once could overwrite the readiness it has not stored yet.
+    // A worker's messages are handled concurrently, so a usage report sent at once could overwrite unstored readiness.
     wait_for(&db, "select capabilities ? 'credentialProfiles' from runtimes where id = 'rt_parity'").await;
     worker.send(json!({ "type": "credentials.usage", "profiles": [{ "profileId": "prof_a", "usage": { "status": "ok", "allowance": "subscription", "windows": [{ "label": "5h", "usedPercent": 40 }] } }, { "profileId": "prof_c", "usage": "nonsense" }] })).await;
     worker.send(json!({ "type": "credentials.report", "profiles": [] })).await;
@@ -385,7 +361,6 @@ async fn requests_that_wait_on_a_worker_are_the_same_whichever_side_holds_it() {
     compare_transcript("machine-requests", &machine_requests().await);
 }
 
-/// An installed harness plugin's worker half reaching an approved worker, and leaving it when the plugin is turned off.
 async fn worker_halves() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();

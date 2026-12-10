@@ -1,8 +1,4 @@
-//! Design review flow v1.
-//!
-//! A control-plane record attached to a project and, optionally, one planning
-//! ticket. It never changes ticket status; completing a review only creates the
-//! implementation ticket.
+//! Design review flow v1: it never changes ticket status; completing a review only creates the implementation ticket.
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -106,7 +102,7 @@ pub const DESIGN_DEFAULT_COUNT: i64 = 4;
 pub const DESIGN_MIN_COUNT: i64 = 1;
 pub const DESIGN_MAX_COUNT: i64 = 8;
 
-/// `typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10)`.
+/// A number as given, anything else through `parseInt`.
 fn design_count_input(value: &Value) -> f64 {
     match value {
         Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
@@ -244,10 +240,6 @@ pub struct DesignContext {
     pub evidence: String,
 }
 
-/* ------------------------------------------------------------------ */
-/* Grounding                                                           */
-/* ------------------------------------------------------------------ */
-
 /// How well the current product could be captured for a design pass.
 #[contract]
 pub enum DesignGroundingStatus {
@@ -368,8 +360,7 @@ pub struct DesignGroundingMissing {
     pub route: Option<String>,
 }
 
-/// The current-product grounding attached to one design pass: an evidence
-/// pack, never a second component library.
+/// The current-product grounding of one design pass: an evidence pack, never a second component library.
 #[contract]
 pub struct DesignGrounding {
     pub status: DesignGroundingStatus,
@@ -415,8 +406,7 @@ pub struct DesignNewPattern {
     pub why_existing_insufficient: String,
 }
 
-/// The current-state section every design artifact carries, copied from the
-/// immutable grounding pack.
+/// The current-state section every design artifact carries, copied from the immutable grounding pack.
 #[contract]
 pub struct DesignCurrentState {
     #[contract(nullable)]
@@ -437,10 +427,6 @@ pub struct DesignCurrentState {
     #[contract(max = 5000)]
     pub summary: String,
 }
-
-/* ------------------------------------------------------------------ */
-/* Modes, gates, artifacts                                             */
-/* ------------------------------------------------------------------ */
 
 #[contract]
 pub enum DesignHarnessNeed {
@@ -551,8 +537,7 @@ pub struct DesignArtifactImage {
     pub available: bool,
 }
 
-/// The fixed artifact each stage produces. A harness may emit Markdown or HTML;
-/// the image format is the platform's own.
+/// A harness may emit Markdown or HTML; the image format is the platform's own.
 #[contract]
 pub struct DesignArtifact {
     pub kind: DesignStage,
@@ -576,8 +561,7 @@ pub struct DesignArtifact {
     pub meta: Option<Map<String, Value>>,
 }
 
-/// The approved, pinned design an engineering worker must build: a reference,
-/// not the spec itself.
+/// The approved, pinned design an engineering worker must build: a reference, not the spec itself.
 #[view]
 pub struct DesignHandoffReference {
     pub review_id: String,
@@ -701,10 +685,6 @@ pub struct DesignReviewView {
     pub created_at: String,
 }
 
-/* ------------------------------------------------------------------ */
-/* Questions and the transcript                                        */
-/* ------------------------------------------------------------------ */
-
 pub const DESIGN_MAX_QUESTIONS: usize = 8;
 
 /// A question the design agent stopped to ask instead of guessing.
@@ -785,10 +765,6 @@ pub struct DesignConversationEntry {
     pub created_at: String,
 }
 
-/* ------------------------------------------------------------------ */
-/* Skill packs and prompts                                             */
-/* ------------------------------------------------------------------ */
-
 #[contract]
 pub enum DesignPackSource {
     Reference,
@@ -853,10 +829,6 @@ pub struct DesignExecutionView {
     #[contract(optional)]
     pub finished_at: Option<Option<String>>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Capability offerings                                                */
-/* ------------------------------------------------------------------ */
 
 #[view]
 pub struct DesignHarnessCapability {

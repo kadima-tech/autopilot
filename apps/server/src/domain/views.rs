@@ -1,10 +1,3 @@
-//! Read models. Port of `listHarnessViews`, `listProjectViews`,
-//! `loadProjectView`, `loadWorkstreamView`, `listWorkstreamViews` and
-//! `loadSnapshot` in `apps/plugin-host/src/domain/views.ts`, which keeps its own
-//! copies for its in-process callers (commands answering with a project,
-//! planning, the MCP endpoint, the board and the stream, which opens with a
-//! snapshot).
-
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::applications::project_applications;
@@ -45,7 +38,6 @@ fn to_value(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-/// An `ok` report that is no longer live, as an offline runtime's last word.
 fn offline_raw_usage(instance: &Value) -> Value {
     let mut instance = instance.clone();
     if let Some(usage) = instance.get_mut("usage").and_then(Value::as_object_mut) {
@@ -70,10 +62,7 @@ fn offline_models(catalog: HarnessModelCatalog) -> HarnessModelCatalog {
     }
 }
 
-/// Every harness in effect: the catalogue is the spine, so one nothing has
-/// installed is still listed, and each runtime's report is overlaid,
-/// preferring the healthiest. Every reported instance is kept, since several
-/// runtimes can run the same account.
+/// The catalogue is the spine, so an uninstalled harness is still listed; several runtimes can run the same account.
 pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let runtimes = runtimes::list(db).await?;
@@ -250,12 +239,11 @@ const WORKSTREAM_SELECT: &str = "
 
 type Timestamp = Option<chrono::DateTime<chrono::Utc>>;
 
-/// `Number(raw)` when finite, else null.
 fn finite_number(raw: Option<f64>) -> Value {
     raw.filter(|number| number.is_finite()).map_or(Value::Null, json_number)
 }
 
-/// A run's stored consumption, or null for a run from before usage tracking.
+/// Null for a run from before usage tracking.
 fn run_usage(row: &PgRow, prefix: &str) -> sqlx::Result<Value> {
     let column = |name: &str| format!("{prefix}{name}");
     let Some(source) = row.try_get::<Option<String>, _>(column("usage_source").as_str())? else { return Ok(Value::Null) };
@@ -273,7 +261,6 @@ fn run_usage(row: &PgRow, prefix: &str) -> sqlx::Result<Value> {
     }))
 }
 
-/// `mapRun` over the columns named `<prefix><column>`.
 fn run_view(row: &PgRow, prefix: &str, workstream_id: &str) -> sqlx::Result<Value> {
     let column = |name: &str| format!("{prefix}{name}");
     let text = |name: &str| row.try_get::<Option<String>, _>(column(name).as_str());
@@ -334,7 +321,6 @@ fn attention_item(row: &PgRow) -> sqlx::Result<Value> {
     Ok(item)
 }
 
-/// Every attention row the workstreams own, most urgent first, in one query.
 async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<Value>>> {
     let mut grouped: HashMap<String, Vec<Value>> = HashMap::new();
     if workstream_ids.is_empty() {
@@ -355,7 +341,7 @@ async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result
     Ok(grouped)
 }
 
-/// A JSON column as `parseJson` read it: absent or unparsable is `{}`.
+/// Absent or unparsable is `{}`.
 pub fn parse_json(value: Option<Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
@@ -364,7 +350,7 @@ pub fn parse_json(value: Option<Value>) -> Value {
     }
 }
 
-/// A jsonb column that may hold JSON text; a falsy or unparsable value is `None`.
+/// A falsy or unparsable value is `None`.
 fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
     match stored_json(&value.filter(truthy)?) {
         Value::Object(map) => Some(map),
@@ -372,7 +358,6 @@ fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
     }
 }
 
-/// `parseStoredChange`: the cached provider reading, with `draft` defaulted.
 pub fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
     let mut record = stored_record(value)?;
     let well_formed = record.get("provider").is_some_and(Value::is_string)
@@ -403,7 +388,6 @@ fn parse_ci_observation(value: Option<Value>) -> Option<CiObservation> {
     Some(CiObservation { state: text("state")?, status: text("status"), conclusion: text("conclusion"), verified_at: text("verifiedAt") })
 }
 
-/// The stored reading as `workstreamPresentation` reads it.
 pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
     ChangeRequestStatus {
@@ -446,7 +430,6 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<
         ci: ci.clone(),
         attention_count: attentions.len() as i64,
         latest_run_status: latest_run.get("status").and_then(Value::as_str).map(str::to_string),
-        // Every read-only step reports rather than merges, as an investigation does.
         investigation: kind.read_only(),
     });
     let now = chrono::Utc::now;
@@ -513,7 +496,6 @@ pub async fn load_workstream_view(db: &PgPool, id: &str) -> sqlx::Result<Option<
     Ok(workstream_views(db, vec![row]).await?.pop())
 }
 
-/// The unarchived workstreams of these tickets, most recently updated first.
 pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &[String]) -> sqlx::Result<Vec<Value>> {
     if project_task_ids.is_empty() {
         return Ok(Vec::new());
@@ -525,8 +507,7 @@ pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &
     workstream_views(db, rows).await
 }
 
-/// The normal list leaves archived workstreams out; `archived` reads the archive instead.
-/// Only `owner`'s workstreams: a list never shows another profile's.
+/// Never shows another profile's workstreams.
 pub async fn list_workstream_views(db: &PgPool, archived: bool, owner: &str) -> sqlx::Result<Vec<Value>> {
     let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.archived = $1 and w.owner_profile_id = $2 order by w.updated_at desc"))
         .bind(archived)
@@ -536,10 +517,7 @@ pub async fn list_workstream_views(db: &PgPool, archived: bool, owner: &str) -> 
     workstream_views(db, rows).await
 }
 
-/// The project read model: each project with its ordered repositories, its
-/// configuration resolved against the global harness defaults, its routing
-/// and its tracker connections. Every project when `project_ids` is empty;
-/// with an `owner`, only that profile's.
+/// Every project when `project_ids` is empty.
 pub async fn list_project_views(db: &PgPool, project_ids: &[String], owner: Option<&str>) -> anyhow::Result<Vec<ProjectView>> {
     let harness_defaults = app_settings::load_app_settings(db).await?.harness_defaults;
     let active = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| format!("'{status}'")).collect::<Vec<_>>().join(",");
@@ -663,13 +641,10 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String], owner: Opti
     Ok(views)
 }
 
-/// One project with its repository collection.
 pub async fn load_project_view(db: &PgPool, id: &str) -> anyhow::Result<Option<ProjectView>> {
     Ok(list_project_views(db, &[id.to_string()], None).await?.into_iter().next())
 }
 
-/// What a client opens with: the event cursor, the projects, the open
-/// workstreams and the computers, as `owner` sees them.
 pub async fn load_snapshot(db: &PgPool, owner: &str) -> anyhow::Result<Value> {
     crate::plugins::refresh_harness_registry(db).await?;
     let cursor: i32 = sqlx::query_scalar("select coalesce(max(seq), 0)::int from events").fetch_one(db).await?;

@@ -1,7 +1,3 @@
-//! `GET /api/references` end to end: the workstream, runs, planning action
-//! and note behind ids an agent wrote, in the order asked, with unknown ids
-//! left out and an oversized request refused.
-
 mod support;
 
 use serde_json::{json, Value};

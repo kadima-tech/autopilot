@@ -1,6 +1,3 @@
-//! Create a project, edit an existing one's name, description and stage, or
-//! manage its repositories (add, remove, assign from another project).
-
 use super::vault::{candidate_list, store_files, ticked_paths};
 use super::WriteStatus;
 use autopilot_kit::screen;
@@ -32,15 +29,10 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// What the dialog edits. Details and repositories are separate dialogs, so
-/// saving one never stands in for the other.
 #[derive(Clone)]
 pub enum DialogMode {
-    /// A new project and, optionally, its first repository.
     Create,
-    /// An existing project's name, description and stage.
     Details(String),
-    /// An existing project's repositories.
     Repositories(String),
 }
 
@@ -55,27 +47,20 @@ impl DialogMode {
 
 pub enum DialogEvent {
     Close,
-    /// A repository or the project changed; the host re-reads the snapshot.
     Changed,
     Created(String),
 }
 
-/// What the repository field holds.
 enum Source {
-    /// A remote URL, or nothing yet.
     Remote,
-    /// A folder git is still being asked about.
     Reading,
-    /// A folder that is not a usable checkout, and why.
     Failed(String),
     Checkout(Box<Found>),
 }
 
-/// A folder read as a checkout, with the files offered for the vault.
 struct Found {
     checkout: Checkout,
     scan: Scan,
-    /// One per scan candidate: stored in the vault when the repository is added.
     ticked: Vec<bool>,
     machine_id: Option<String>,
 }
@@ -84,18 +69,14 @@ const REMOTE_HINT: &str = "The repository is fetched from its remote by the comp
 
 const NO_REMOTE: &str = "This folder has no remote, so it was not added: the computers that run the work fetch a repository from its remote. Create a private repository for it here, or add a remote yourself and choose the folder again.";
 
-/// A repository's fields, and what was read from the folder in them.
 struct RepoInputs {
     name: Entity<TextInput>,
     branch: Entity<TextInput>,
     remote: Entity<PathField>,
     source: Source,
-    /// The folder last read, and how many reads were started: a slow answer
-    /// for an earlier value is dropped.
+    /// The folder last read and a read counter, so a slow answer for an earlier value is dropped.
     read_path: Option<PathBuf>,
     reads: usize,
-    /// The name and branch this dialog filled in, which it may replace; what
-    /// the user typed is left alone.
     filled: (String, String),
     new_name: Entity<TextInput>,
     owner: usize,
@@ -130,8 +111,6 @@ impl RepoInputs {
         self.remote.read(cx).input().read(cx).text().to_owned()
     }
 
-    /// The repository to send: the remote as typed, or for a folder the
-    /// remote git reported and where the folder is.
     fn draft(&self, cx: &App) -> Result<RepoDraft, String> {
         let mut draft = RepoDraft {
             name: self.name.read(cx).text().to_owned(),
@@ -156,7 +135,6 @@ impl RepoInputs {
         Ok(draft)
     }
 
-    /// The folder and the ticked files in it, to store once the repository exists.
     fn vault_job(&self) -> Option<(PathBuf, Vec<String>)> {
         let Source::Checkout(found) = &self.source else {
             return None;
@@ -175,7 +153,6 @@ impl RepoInputs {
         self.read_path = None;
     }
 
-    /// Put what git reported into the name and branch, unless the user typed their own.
     fn fill(&mut self, checkout: &Checkout, cx: &mut App) {
         let (name, branch) = self.filled.clone();
         let set = |input: &Entity<TextInput>, was: &str, now: &str, cx: &mut App| {
@@ -194,10 +171,7 @@ impl RepoInputs {
     }
 }
 
-/// Create a private repository for a folder without a remote, then push the
-/// folder's branches to it from this computer. The forge credential arrives
-/// sealed to this device's key; without one, git's own sign-in on this
-/// computer is used.
+/// The forge credential arrives sealed to this device's key; without one, git's own sign-in is used.
 fn create_and_push(
     client: &ApiClient,
     forge: &str,
@@ -235,10 +209,7 @@ pub struct ProjectDialog {
     stage: Stage,
     repo: RepoInputs,
     assign: Option<String>,
-    /// Where a repository can be created, read once a folder has no remote.
     owners: Option<Result<RepositoryOwnersView, String>>,
-    /// The project this dialog created, when storing its files needs a look
-    /// before the dialog closes.
     created: Option<String>,
     status: WriteStatus,
     _inputs: Vec<Subscription>,
@@ -315,7 +286,6 @@ impl ProjectDialog {
         }
     }
 
-    /// The repository field changed: a folder is read, anything else is a remote.
     fn remote_edited(&mut self, cx: &mut Context<Self>) {
         let path = local_path_here(&self.repo.remote_text(cx));
         if path == self.repo.read_path {
@@ -390,7 +360,6 @@ impl ProjectDialog {
         );
     }
 
-    /// The first forge that can create a repository: its id, label and owners.
     fn creatable(&self) -> Option<(String, String, Vec<String>)> {
         let view = self.owners.as_ref()?.as_ref().ok()?;
         view.forges
@@ -424,7 +393,6 @@ impl ProjectDialog {
                 match result {
                     Ok(Ok(note)) => {
                         this.status.note = Some(note);
-                        // The folder has an origin now: read it again.
                         this.repo.read_path = None;
                         this.remote_edited(cx);
                     }
@@ -529,7 +497,6 @@ impl ProjectDialog {
         cx.notify();
     }
 
-    /// One managing write: pending, then the server's refusal or `note`.
     fn send(
         &mut self,
         kind: &'static str,
@@ -610,7 +577,6 @@ impl ProjectDialog {
         cx.notify();
     }
 
-    /// The repository's fields, with what was read from a folder under them.
     fn render_repo(&self, prefix: &'static str, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id(prefix)
@@ -680,7 +646,6 @@ impl ProjectDialog {
         out
     }
 
-    /// The offer to create a repository for a folder that has no remote.
     fn render_no_remote(&self, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.status.busy;
         let explain = "This folder has no remote. The computers that run the work fetch a repository from its remote, so it needs one before it can be added.";
@@ -902,8 +867,6 @@ fn text_of(result: Option<&Value>, key: &str) -> Option<String> {
     result?.get(key)?.as_str().map(str::to_owned)
 }
 
-/// Store the ticked files against the repository a command just created:
-/// how many were stored, and each that was not. `None` when nothing was ticked.
 fn store_ticked(
     client: &ApiClient,
     result: Option<&Value>,

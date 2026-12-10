@@ -1,6 +1,3 @@
-//! A folded burst of work: a tray holding one group that opens into what
-//! the agent did, each entry a level down.
-
 use super::{meta, summary_text};
 use crate::registry::{kinds, ChatWidget, WidgetCx};
 use autopilot_shared::chat::{activity_failed, group_title, ChatEntry};
@@ -37,8 +34,7 @@ impl ChatWidget for Activity {
         };
         let key = entry.key.clone();
         let toggle = ctx.actions.toggle.clone();
-        // The clock entity owns the once-a-second repaint; the row itself is
-        // rebuilt only when the chat changes.
+        // The clock entity owns the once-a-second repaint.
         let duration = ctx.clocks.get(&entry.key).cloned().map(meta);
         let summary = div()
             .min_w_0()

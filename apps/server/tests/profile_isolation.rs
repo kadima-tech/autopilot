@@ -1,7 +1,3 @@
-//! Cross-profile denial matrix: one profile can neither read, list, search,
-//! report on, reach through an artifact or a PM, nor write another
-//! profile's projects, tickets, notes, memory, workstreams and runs. Against
-//! the real server and embedded database (`profile_scope`).
 mod support;
 
 use std::time::Duration;
@@ -12,7 +8,7 @@ use serde_json::{json, Value};
 const PROFILE: &str = "x-autopilot-profile";
 const B: &str = "profile_bravo";
 
-// Profile B's data. The default profile has the seed project `proj_notes`.
+// The default profile has the seed project `proj_notes`.
 const B_PROJECT: &str = "proj_bbbbbbbbbb";
 const B_TICKET: &str = "ptask_bbbbbbbbbb";
 const B_NOTE: &str = "pnote_bbbbbbbbbb";
@@ -62,7 +58,6 @@ fn as_profile(profile: &str) -> Vec<(&'static str, &str)> {
     }
 }
 
-/// `path` answered for `profile`, as text.
 async fn get(server: &support::Server, profile: &str, path: &str) -> (u16, String) {
     let (status, body) = server.call_with("GET", path, None, &as_profile(profile)).await;
     (status, body.to_string())
@@ -72,7 +67,6 @@ async fn command(server: &support::Server, profile: &str, kind: &str, payload: V
     server.call_with("POST", "/api/commands", Some(&json!({ "type": kind, "payload": payload })), &as_profile(profile)).await
 }
 
-/// The stream as `profile` opens it, up to and including its snapshot.
 async fn stream_until_snapshot(server: &support::Server, profile: &str) -> String {
     let mut request = server.http.get(format!("{}/api/stream", server.base)).bearer_auth(support::TOKEN);
     for (name, value) in as_profile(profile) {
@@ -96,7 +90,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
     let pool = db.pool().await;
     seed(&pool).await;
 
-    // Children took their project's or workstream's profile (the triggers).
     for (table, id) in [("project_tasks", B_TICKET), ("project_notes", B_NOTE), ("memories", B_MEMORY), ("workstreams", B_WORKSTREAM), ("tasks", B_TASK), ("runs", B_RUN)] {
         let owner: String = sqlx::query_scalar(&format!("select owner_profile_id from {table} where id = $1")).bind(id).fetch_one(&pool).await.unwrap();
         assert_eq!(owner, B, "{table} inherits its parent's profile");
@@ -104,7 +97,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
     let owner: String = sqlx::query_scalar("select owner_profile_id from runs where id = $1").bind(A_RUN).fetch_one(&pool).await.unwrap();
     assert_eq!(owner, DEFAULT_PROFILE_ID);
 
-    // Addressed reads, per data path: another profile's id answers as a missing one.
     let addressed = |project: &str, ticket: &str, workstream: &str, run: &str, conversation: Option<&str>| {
         let mut paths = vec![
             ("project", format!("/api/projects/{project}")),
@@ -147,7 +139,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
         }
     }
 
-    // Lists, search, reports and the snapshot: nothing of the other profile, not even a count.
     for path in ["/api/snapshot", "/api/projects", "/api/workstreams", "/api/workstreams?archived=1", "/api/project-tasks", "/api/usage", "/api/note-captures", "/api/investigations", "/api/design/reviews", "/api/debug/leases", "/api/supervisor"] {
         let (status, body) = get(&server, DEFAULT_PROFILE_ID, path).await;
         if status != 200 || body.contains(B_SECRET) || body.contains(B_PROJECT) || body.contains(B_WORKSTREAM) || body.contains("7777") {
@@ -167,7 +158,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
     let (_, usage) = server.call_with("GET", "/api/usage", None, &as_profile(B)).await;
     assert_eq!(usage["usage"]["totals"]["inputTokens"], json!(7777), "B's report counts B's run: {usage}");
 
-    // The PM's context names only its own profile's other projects.
     let context = autopilot_server::domain::planning_context::context(&pool, A_PROJECT, None).await.unwrap().unwrap_or_else(|err| panic!("{}", err.0));
     if context.to_string().contains(B_SECRET) {
         failures.push(format!("default PM context names B's project: {context}"));
@@ -177,7 +167,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
         failures.push(format!("B's PM context names the default profile's project: {context}"));
     }
 
-    // The Head of Product and voice chats are the default profile's.
     for path in ["/api/supervisor", "/api/chat/supervisor/supervisor", "/api/voice/turns"] {
         let (status, _) = get(&server, B, path).await;
         if status != 403 {
@@ -185,7 +174,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
         }
     }
 
-    // Writes: refused, and nothing changed.
     let writes = [
         ("project.update", json!({ "projectId": B_PROJECT, "name": "Renamed" })),
         ("projectNote.create", json!({ "projectId": B_PROJECT, "title": "Planted", "body": "Planted" })),
@@ -215,7 +203,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
     .unwrap();
     assert_eq!(untouched, (format!("{B_SECRET} project"), false, 0, "running".into()), "a refused write changed nothing");
 
-    // A run's tool token acts as its run's profile.
     let run_token = [("authorization", format!("Bearer {B_TOKEN}"))];
     let headers: Vec<(&str, &str)> = run_token.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let (status, body) = server.call_with("POST", "/api/agent/tools/memory", Some(&json!({ "projectId": A_PROJECT, "query": "notes" })), &headers).await;
@@ -223,7 +210,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
         failures.push(format!("B's run token naming the default project: {status} {body}"));
     }
 
-    // A project the acting profile creates is its own, and another profile's name is no conflict.
     let (status, created) = command(&server, B, "project.create", json!({ "name": "Autopilot Notes" })).await;
     assert_eq!(status, 200, "{created}");
     let created_id = created["result"]["projectId"].as_str().or(created["projectId"].as_str()).map(str::to_owned).unwrap_or_else(|| panic!("{created}"));
@@ -232,7 +218,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
     let seed_slug: String = sqlx::query_scalar("select slug from projects where id = $1").bind(A_PROJECT).fetch_one(&pool).await.unwrap();
     assert_ne!(slug, seed_slug);
 
-    // An unknown or disabled profile acts as nobody.
     let (status, _) = server.call_with("GET", "/api/snapshot", None, &[(PROFILE, "profile_nobody")]).await;
     assert_eq!(status, 403);
     sqlx::query("update profiles set status = 'disabled' where id = $1").bind(B).execute(&pool).await.unwrap();
@@ -240,7 +225,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
     assert_eq!(status, 403);
     sqlx::query("update profiles set status = 'active' where id = $1").bind(B).execute(&pool).await.unwrap();
 
-    // The stream: each profile's replay and snapshot carry only its own data.
     let mine = stream_until_snapshot(&server, B).await;
     if mine.contains(A_PROJECT) || mine.contains(A_WORKSTREAM) {
         failures.push(format!("B's stream carries default data: {mine}"));

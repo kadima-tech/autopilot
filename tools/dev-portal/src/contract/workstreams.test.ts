@@ -1,4 +1,3 @@
-// The workstreams area (docs/api/workstreams.yaml) against the running API.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +18,6 @@ test("workstream routes answer as documented", async (t) => {
     api.call(method, `/api/workstreams/{id}${route}`, { ...options, params: { id, ...options.params } });
   const unknown = { params: { id: "ws_nope" } };
 
-  // The workstream and its log.
   assert.equal((await api.call("get", "/api/workstreams")).status, 200);
   assert.equal((await ws("")).status, 200);
   assert.equal((await ws("", unknown)).status, 404);
@@ -32,14 +30,12 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await ws("/investigations/watches")).status, 200);
   assert.equal((await ws("/verify-status")).status, 200);
 
-  // Changes: nothing to read yet, and no change request.
   assert.equal((await ws("/diff")).body.state, "unavailable");
   assert.equal((await ws("/diff", unknown)).status, 404);
   assert.equal((await api.call("get", "/api/runs/{id}/diff", { params: { id: runId } })).status, 200);
   assert.equal((await api.call("get", "/api/runs/{id}/diff", { params: { id: "run_nope" } })).status, 404);
   assert.equal((await ws("/change")).status, 404);
 
-  // CI: unconfigured, then assigned to a provider that is not connected, then cleared.
   assert.equal((await ws("/ci")).body.state, "unconfigured");
   assert.equal((await ws("/ci", unknown)).status, 404);
   assert.equal((await ws("/ci/runs/{runId}", { params: { runId: "1" } })).status, 502);
@@ -67,7 +63,6 @@ test("workstream routes answer as documented", async (t) => {
   assert.ok(existsSync(path.join(api.api.dataDir, "worktrees", id, "home")), "the lease prepared the checkout");
   assert.equal((await ws("/verify-steps")).body.unavailable, null);
 
-  // Step runs.
   const step = await ws("/verify-steps/{step}/run", { params: { step: "test" } }, "post");
   assert.equal(step.status, 200);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { step: "run" } }, "post")).status, 400);
@@ -84,7 +79,6 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await stepRun("get", "step_nope")).status, 404);
   assert.equal((await stepRun("delete", "step_nope")).status, 404);
 
-  // Terminals.
   const opened = await ws("/terminals", { body: { name: "Tests", cols: 100, rows: 30 } }, "post");
   assert.equal(opened.status, 200);
   const terminal = { params: { id: opened.body.terminal.id } };
@@ -147,7 +141,6 @@ test("workstream routes answer as documented", async (t) => {
     if (route !== "/desktop/resume") assert.equal((await ws(route, { ...unknown, ...options }, method)).status, 404, route);
   }
 
-  // Archive and restore.
   assert.equal((await ws("/archive", {}, "post")).body.result.archived, true);
   const released = await worker.waitFor(() => worker.messages.find((message) => message.type === "desktops.release"), "the kept desktop's release");
   assert.deepEqual(released.workstreamIds, [id], "archiving deletes the workstream's kept desktop");

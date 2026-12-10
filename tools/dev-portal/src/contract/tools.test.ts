@@ -1,4 +1,3 @@
-// The tool library (docs/api/tools.yaml) against the running API.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract } from "./harness";
@@ -10,7 +9,6 @@ test("tool library routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/tools/roles")).status, 200);
   assert.equal((await api.call("get", "/api/tools/secrets", { query: { projectId } })).status, 200);
 
-  // Create a definition; a second one with the same key is refused.
   const definition = {
     key: "contract.search",
     name: "Contract search",
@@ -23,7 +21,6 @@ test("tool library routes answer as documented", async (t) => {
   const id: string = created.body.tool.id;
   assert.equal((await api.call("post", "/api/tools", { body: definition })).status, 400);
 
-  // Edit it: a new version, then the same edit again changes nothing.
   const edit = { name: "Contract search v2" };
   const edited = await api.call("put", "/api/tools/{id}", { params: { id }, body: edit });
   assert.equal(edited.status, 200);
@@ -31,7 +28,6 @@ test("tool library routes answer as documented", async (t) => {
   assert.equal((await api.call("put", "/api/tools/{id}", { params: { id }, body: edit })).status, 400);
   assert.equal((await api.call("put", "/api/tools/{id}", { params: { id: "tool_missing" }, body: edit })).status, 404);
 
-  // Grants: to the project at version 1, refusals, then revoke.
   const grants = "/api/tools/{id}/grants";
   const granted = await api.call("post", grants, { params: { id }, body: { scopeKind: "project", scopeId: projectId, version: 1 } });
   assert.equal(granted.status, 200);

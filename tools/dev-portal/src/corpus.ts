@@ -1,7 +1,3 @@
-/**
- * The words that occur in the code, so a page can be checked for naming an
- * identifier, constant or environment variable the code no longer has.
- */
 import { REPO_ROOT, read, walk } from "./repo";
 import { existsSync } from "node:fs";
 import path from "node:path";

@@ -1,6 +1,3 @@
-//! A workstream's change request and CI, read live from its forge through the
-//! plugin host. Port of the routes in `apps/api/src/routes.ts`.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -18,7 +15,7 @@ fn host(state: &AppState) -> &PluginHost {
     &state.plugin_host
 }
 
-/// `ciError`: a refusal's failure as its status; 401 is never used, a client reads it as "your token is gone".
+/// 401 is never used: a client reads it as "your token is gone".
 fn ci_error(failure: CiFailure) -> Response {
     let status = match failure.failure.as_deref() {
         Some("denied") => StatusCode::FORBIDDEN,

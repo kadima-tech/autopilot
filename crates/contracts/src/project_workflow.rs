@@ -1,10 +1,5 @@
-//! A project's workflow: the nodes it opted into, its
-//! entry point, and the links that carry events between those nodes.
-//!
-//! It is stored at `configuration.workflow`. A project that never saved one
-//! reads `project-workflow.defaults.json`.
-//! The entry point and the Project Lead are one node: `entry` names it, and
-//! a document that only sets `lead` names the same node.
+//! A project's workflow, stored at `configuration.workflow`; one never saved reads `project-workflow.defaults.json`.
+//! The entry point and the Project Lead are one node.
 
 use std::sync::OnceLock;
 
@@ -35,10 +30,7 @@ fn node_config_value_schema() -> Schema {
     Schema::union(vec![Schema::boolean(), Schema::number(), Schema::string().max(400usize)])
 }
 
-/// The harness a plugin step runs its agent turns on, chosen on the workflow
-/// screen. Absent means the project worker default ([`node_harness_choice`]).
-/// An unset account is the project's assigned one; an unset model is the
-/// project's saved model or the harness default.
+/// The harness a plugin step runs its agent turns on; absent means the project worker default ([`node_harness_choice`]).
 #[contract]
 pub struct ProjectWorkflowNodeHarness {
     #[contract(trim, min = 1, max = 80)]
@@ -60,8 +52,7 @@ pub struct ProjectWorkflowNode {
     /// The plugin that contributes this node's container.
     #[contract(schema = plugin_id())]
     pub plugin: String,
-    /// The view it opens, as `<plugin>/<contribution>`. Absent when the
-    /// container has no screen of its own.
+    /// The view it opens, as `<plugin>/<contribution>`; absent when the container has no screen of its own.
     #[contract(schema = contribution_ref_schema())]
     pub view: Option<String>,
     /// The node container. Absent on a document saved before containers existed.
@@ -73,13 +64,10 @@ pub struct ProjectWorkflowNode {
     /// The Project Lead, which is the entry point. At most one node has it.
     #[contract(default = false)]
     pub lead: bool,
-    /// Values for the options its container declares, by option id. An
-    /// option left out uses its default; a key the container no longer
-    /// declares is kept and ignored.
+    /// Option values by option id; a left-out option uses its default, an undeclared key is kept and ignored.
     #[contract(schema = Schema::record_keyed(local_id(), node_config_value_schema()))]
     pub config: Option<IndexMap<String, Value>>,
-    /// The harness this step runs on, for a container that declares
-    /// `harnessChoice`. Absent means the project worker default.
+    /// The harness this step runs on, for a container that declares `harnessChoice`.
     pub harness: Option<ProjectWorkflowNodeHarness>,
     /// Fields this build does not know, kept as written.
     #[contract(rest)]
@@ -99,9 +87,7 @@ pub struct ProjectWorkflowLink {
     /// The event type the link carries, such as `design.requested`.
     #[contract(schema = event_type_schema())]
     pub trigger: Option<String>,
-    /// The event the target sends back to the source along this link, such as
-    /// `work.reported` answering `ticket.ready`. Routed like a link from `to`
-    /// to `from`, and drawn as a return line beside it.
+    /// The event the target sends back along this link, such as `work.reported` answering `ticket.ready`.
     #[contract(schema = event_type_schema())]
     pub response: Option<String>,
     #[contract(rest)]
@@ -231,8 +217,7 @@ pub struct ProjectWorkflowView {
     pub source: ProjectWorkflowSource,
 }
 
-/// The workflow a project's configuration holds. Nothing stored, or a document
-/// this build cannot read, is the default. A saved workflow is used as stored.
+/// Nothing stored, or a document this build cannot read, is the default.
 pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     let configuration = match configuration {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
@@ -244,8 +229,7 @@ pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     }
 }
 
-/// `keepProjectWorkflow`: a configuration saved through `project.update`
-/// keeps the stored workflow, which only its own route changes.
+/// A configuration saved through `project.update` keeps the stored workflow, which only its own route changes.
 pub fn keep_project_workflow(previous: &Value, next: Map<String, Value>) -> Map<String, Value> {
     let previous = match previous {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),

@@ -1,10 +1,4 @@
-//! The Head of Product screen against a running control plane, opened on one
-//! of its tabs. The app's own capture shows the conversation tab only, since a
-//! detail tab is chosen by a click.
-//!
-//!   cargo run -p autopilot-plugin-projects --example head_of_product -- \
-//!     --api http://127.0.0.1:3055 --tab initiatives \
-//!     --capture out.png --capture-delay-ms 3000 --exit-after-capture --capture-hidden
+//! cargo run -p autopilot-plugin-projects --example head_of_product -- --api http://127.0.0.1:3055 --tab initiatives --capture out.png
 
 use autopilot_plugin_projects::SupervisorScreen;
 use autopilot_shared::api::{ApiClient, API_TOKEN_ENV};

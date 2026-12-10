@@ -1,10 +1,4 @@
-//! How every harness reports tool calls.
-//!
-//! The rule is the same for all of them: `started` emits the call when the
-//! stream announces it, `completed` emits its result under the same `callId`,
-//! and the chat projection folds the pair into one entry. A harness that only
-//! reports finished calls sends `completed` alone. Output is not cut here;
-//! the event cap bounds it.
+//! Output is not cut here; the event cap bounds it.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,23 +10,20 @@ use serde_json::{json, Map, Value};
 
 use crate::context::AdapterContext;
 
-/// A call as the stream names it.
 #[derive(Debug, Clone, Default)]
 pub struct ToolCallRef {
-    /// The harness's own id for the call, when its stream has one.
     pub call_id: Option<String>,
     pub name: Option<String>,
     pub args: Option<Value>,
 }
 
-/// What a finished call returned.
 #[derive(Debug, Clone, Default)]
 pub struct ToolCallResult {
     /// `None` means it succeeded.
     pub ok: Option<bool>,
     pub output: Option<Value>,
     pub exit_code: Option<f64>,
-    /// The harness's own measurement; without it the time between the two events is used.
+    /// Without it the time between the two events is used.
     pub duration_ms: Option<f64>,
     pub range: Option<LineRange>,
     pub edit: Option<ToolEdit>,
@@ -44,9 +35,8 @@ struct Open {
     at: f64,
 }
 
-/// Pairs a stream's tool calls with their results and emits them.
 pub struct ToolCalls {
-    /// Calls seen, counting a started and completed pair once.
+    /// A started and completed pair counts once.
     pub count: usize,
     open: HashMap<String, Open>,
     now: Box<dyn Fn() -> f64 + Send>,
@@ -62,7 +52,7 @@ static READ_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)^read(_?fil
 static FAILED_STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)^(error|failed)$").unwrap());
 static TERMINAL_STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)^(error|failed|completed|complete|success|done)$").unwrap());
 
-/// A JSON number as JavaScript writes it: whole numbers without a fraction.
+/// Whole numbers without a fraction, as JavaScript writes them.
 fn number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 9.0e15 {
         json!(value as i64)
@@ -75,12 +65,12 @@ fn finite(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-/// Tool arguments must be an object: the event contract rejects scalars.
+/// The event contract rejects scalars.
 pub fn as_record(value: Option<&Value>) -> Map<String, Value> {
     value.and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
-/// A tool result as text: harnesses send a string, content blocks or a structured value.
+/// Harnesses send a string, content blocks or a structured value.
 pub fn result_text(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
@@ -101,12 +91,10 @@ impl ToolCalls {
         Self::with_clock(Box::new(autopilot_contracts::js::now_ms))
     }
 
-    /// A clock the caller controls (tests move it, so durations are exact).
     pub fn with_clock(now: Box<dyn Fn() -> f64 + Send>) -> Self {
         Self { count: 0, open: HashMap::new(), now }
     }
 
-    /// The call a result belongs to, while it is still running.
     pub fn pending(&self, call_id: Option<&str>) -> Option<(&str, &Map<String, Value>)> {
         let open = self.open.get(call_id?)?;
         Some((open.name.as_str(), &open.args))
@@ -134,7 +122,6 @@ impl ToolCalls {
         let args = open.as_ref().map(|o| o.args.clone()).unwrap_or_else(|| as_record(call.args.as_ref()));
         let output = result_text(result.output.as_ref());
         let ok = result.ok != Some(false);
-        // The started event already carries the arguments.
         let mut payload = json!({ "name": name, "args": if open.is_some() { Map::new() } else { args.clone() }, "ok": ok, "output": output, "phase": "completed" });
         if let Some(id) = call.call_id.as_ref() {
             payload["callId"] = json!(id);
@@ -156,8 +143,7 @@ impl ToolCalls {
         ctx.emit("tool.call", payload);
     }
 
-    /// Report a tool event by the aliases harness streams use. A result, or
-    /// a terminal status, makes it a completed call; an id alone, a started one.
+    /// A result or terminal status makes it a completed call; an id alone, a started one.
     pub fn observe(&mut self, ctx: &AdapterContext, event: &Value) {
         let field = |path: &str| event.pointer(path).filter(|v| !v.is_null());
         let call_id = ["/callId", "/call_id", "/tool_call_id", "/toolCallId", "/id"]
@@ -190,8 +176,7 @@ impl ToolCalls {
 
 static NUMBERED_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\d+)(?:→|\||:|\t)").unwrap());
 
-/// The lines a file read returned: the first and last numbered lines when
-/// the tool numbers its output, else the 1-based `offset` and `limit` asked for.
+/// The first and last numbered lines when the tool numbers its output, else the 1-based `offset` and `limit`.
 pub fn read_range(args: &Map<String, Value>, output: &str) -> Option<LineRange> {
     let lines: Vec<&str> = output.split('\n').collect();
     let numbered = lines.iter().find(|line| !line.trim().is_empty()).is_some_and(|line| NUMBERED_LINE.is_match(line));
@@ -224,7 +209,7 @@ fn count_changes(diff: &str) -> (f64, f64) {
         if line.starts_with("@@") {
             in_hunk = true;
         } else if !in_hunk {
-            // File headers also start with + and -; only hunk lines are changes.
+            // File headers also start with + and -.
             continue;
         } else if line.starts_with('+') {
             additions += 1.0;
@@ -235,7 +220,6 @@ fn count_changes(diff: &str) -> (f64, f64) {
     (additions, deletions)
 }
 
-/// A file as `file.changed` names it: relative to the worktree when inside it.
 pub fn worktree_path(worktree: &Path, file: &str) -> String {
     let path = Path::new(file);
     if worktree.as_os_str().is_empty() || !path.is_absolute() {
@@ -247,13 +231,11 @@ pub fn worktree_path(worktree: &Path, file: &str) -> String {
     }
 }
 
-/// A file edit from the unified diff a harness reports for it.
 pub fn edit_from_diff(file: &str, diff: &str) -> ToolEdit {
     let (additions, deletions) = count_changes(diff);
     ToolEdit { path: file.to_owned(), additions, deletions, diff: diff.to_owned() }
 }
 
-/// One hunk of a structured patch, each line prefixed with ` `, `+` or `-`.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchHunk {
@@ -264,7 +246,6 @@ pub struct PatchHunk {
     pub lines: Vec<String>,
 }
 
-/// A file edit from structured hunks.
 pub fn edit_from_hunks(file: &str, hunks: &[PatchHunk]) -> ToolEdit {
     let mut body = vec![format!("--- a/{file}"), format!("+++ b/{file}")];
     for hunk in hunks {
@@ -274,9 +255,7 @@ pub fn edit_from_hunks(file: &str, hunks: &[PatchHunk]) -> ToolEdit {
     edit_from_diff(file, &body.join("\n"))
 }
 
-/// A file edit from the text it replaced and the text it wrote, when the
-/// harness reports no diff. Where in the file it sits is unknown, so the hunk
-/// has no line numbers.
+/// The position in the file is unknown, so the hunk has no line numbers.
 pub fn edit_from_strings(file: &str, before: &str, after: &str) -> ToolEdit {
     let removed: Vec<&str> = if before.is_empty() { Vec::new() } else { before.split('\n').collect() };
     let added: Vec<&str> = if after.is_empty() { Vec::new() } else { after.split('\n').collect() };

@@ -1,6 +1,4 @@
-//! The read models the API serves,
-//! with the two rules that are computed from them: which delivery state owns a
-//! ticket, and a project's harness policy.
+//! The read models the API serves, with which delivery state owns a ticket and a project's harness policy.
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -51,10 +49,6 @@ pub struct AttentionItem {
     pub approval_rule: Option<String>,
     pub created_at: String,
 }
-
-/* ------------------------------------------------------------------ */
-/* Usage                                                               */
-/* ------------------------------------------------------------------ */
 
 #[crate::contract]
 pub enum RunUsageSource {
@@ -171,10 +165,6 @@ pub struct UsageReport {
     pub updated_at: Option<String>,
 }
 
-/* ------------------------------------------------------------------ */
-/* Runs and workstreams                                                */
-/* ------------------------------------------------------------------ */
-
 /// How a run paid, recorded before the harness started.
 #[view]
 pub struct RunBilling {
@@ -254,14 +244,8 @@ pub enum ImportSource {
     Conductor,
 }
 
-/// What a workstream is for, which is also the step of the workflow it is.
-/// `work` is the engineering step and ends in a change request; an
-/// `investigation` only reads and reports its findings to the PM that started
-/// it. `discovery`, `review` and `debt` are the workflow's node steps (a node
-/// turn's own workstream): they read and judge, never write.
-///
-/// Workstreams form a chain shaped like the workflow they follow
-/// (Discovery → Engineering → Review), linked by [`WorkstreamLinkRelation`].
+/// What a workstream is for, which is also its workflow step: `work` ends in a change request; `investigation`,
+/// `discovery`, `review` and `debt` only read. Steps chain via [`WorkstreamLinkRelation`].
 #[crate::contract(derive(Default))]
 pub enum WorkstreamKind {
     #[default]
@@ -275,8 +259,7 @@ pub enum WorkstreamKind {
 }
 
 impl WorkstreamKind {
-    /// The kind a node container's capability gives its step workstream, or
-    /// `None` for a capability that is not a workflow step of its own.
+    /// The kind a node container's capability gives its step workstream; `None` for a capability that is not a step.
     pub fn from_capability(capability: &str) -> Option<Self> {
         match capability {
             "discovery" => Some(WorkstreamKind::Discovery),
@@ -303,17 +286,13 @@ impl WorkstreamKind {
         }
     }
 
-    /// Whether the workstream only reads: it never commits to its branch and
-    /// never opens a change request of its own.
+    /// Whether the workstream never commits to its branch nor opens a change request of its own.
     pub const fn read_only(self) -> bool {
         !matches!(self, WorkstreamKind::Work)
     }
 }
 
-/// How one workstream hands control to another. `next` follows the workflow
-/// forward (Discovery → Engineering → Review); `continue` carries the same
-/// step on in a new workstream (a fork); `return` hands control back to an
-/// earlier step (a review sending the work back to engineering).
+/// `next` follows the workflow forward; `continue` carries the same step on in a new workstream; `return` hands control back to an earlier step.
 #[crate::contract]
 pub enum WorkstreamLinkRelation {
     Next,
@@ -406,10 +385,6 @@ pub struct ProjectTaskWorkstreamView {
     pub ci: Option<CiObservation>,
 }
 
-/* ------------------------------------------------------------------ */
-/* Tickets                                                             */
-/* ------------------------------------------------------------------ */
-
 /// The design ticket linked from a feature ticket.
 #[view]
 pub struct ProjectTaskDesignLink {
@@ -481,8 +456,7 @@ pub struct ProjectTaskDiscovery {
     pub open: bool,
 }
 
-/// A repeat report's investigation on a ticket: why the
-/// earlier fixes didn't hold, written before any code.
+/// A repeat report's investigation: why the earlier fixes didn't hold, written before any code.
 #[view]
 pub struct ProjectTaskInvestigation {
     pub status: String,
@@ -636,8 +610,6 @@ pub struct ProjectTaskProgress {
     pub needs_action: i64,
 }
 
-/// What a board card and a ticket page share: everything except the
-/// potentially large objective, pinned spec body and origin note.
 /// The worker harness/account/model a ticket starts on.
 #[view]
 pub struct ProjectTaskWorkerChoice {
@@ -662,6 +634,7 @@ pub struct ProjectTaskWorkerDefault {
     pub label: String,
 }
 
+/// What a board card and a ticket page share: everything except the large objective, pinned spec body and origin note.
 #[view]
 pub struct ProjectTaskCard {
     pub id: String,
@@ -721,10 +694,6 @@ pub struct ProjectTaskSummary {
     pub card: ProjectTaskCard,
     pub design_spec_summary: Option<ProjectTaskDesignSpecSummary>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Delivery: who owns a ticket's status                                */
-/* ------------------------------------------------------------------ */
 
 /// `platform`, or the id of the tracker that owns delivery-state changes.
 pub type DeliverySource = String;
@@ -818,8 +787,7 @@ pub struct PublishedAuthChange {
     pub auth: ProjectIntegrationAuth,
 }
 
-/// What the tracker in effect computes for one connection, stored on the row
-/// (`project_integrations.published`) by the plugin runtime. Never a secret.
+/// What the tracker in effect computes for one connection, stored on `project_integrations.published`. Never a secret.
 #[view]
 pub struct PublishedIntegration {
     pub config: Map<String, Value>,
@@ -907,8 +875,7 @@ fn platform(provider: Option<String>, reason: String, needs_reauthorization: boo
     }
 }
 
-/// Which delivery state wins right now. The platform is the fallback, not an
-/// error: only a task linked to a working tracker in effect hands status to it.
+/// Which delivery state wins right now; only a task linked to a working tracker in effect hands status to it.
 pub fn project_task_delivery(external_source: Option<&str>, integrations: &[ProjectIntegrationView], trackers: &TrackerLabels) -> ProjectTaskDelivery {
     let label = |provider: &str| trackers.get(provider).cloned().unwrap_or_else(|| provider.to_string());
     let source = external_source.filter(|source| !source.is_empty());
@@ -961,12 +928,7 @@ pub fn project_task_delivery(external_source: Option<&str>, integrations: &[Proj
     )
 }
 
-/* ------------------------------------------------------------------ */
-/* Projects and their harness policy                                   */
-/* ------------------------------------------------------------------ */
-
-/// A project's harness assignment, read from `project.configuration`.
-/// `allowed_harnesses: None` means the project has not narrowed the fleet.
+/// A project's harness assignment from `project.configuration`; `allowed_harnesses: None` means the fleet is not narrowed.
 #[view]
 pub struct ProjectHarnessPolicy {
     pub allowed_harnesses: Option<Vec<String>>,
@@ -975,8 +937,7 @@ pub struct ProjectHarnessPolicy {
     pub harness_models: IndexMap<String, String>,
     /// Ask Jev to choose the model when nothing else did; on unless turned off.
     pub auto_route_models: bool,
-    /// Run on another allowed harness when the chosen one is not assigned or
-    /// not online, recording why; on unless `harnessFallback: false`.
+    /// Run on another allowed harness when the chosen one is not assigned or online; on unless `harnessFallback: false`.
     pub harness_fallback: bool,
 }
 
@@ -1023,8 +984,7 @@ fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
     out
 }
 
-/// Read the harness policy out of a project's free-form configuration,
-/// accepting the older keys a hand-edited config may use.
+/// Read the harness policy from a project's configuration, accepting older hand-edited keys.
 pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
     let empty = Map::new();
     let config = configuration.as_object().unwrap_or(&empty);
@@ -1045,8 +1005,7 @@ pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
     }
 }
 
-/// Whether a project may run an adapter. `scripted` is the platform's own
-/// test double and is always allowed.
+/// `scripted` is the platform's own test double and is always allowed.
 pub fn project_allows_harness(policy: &ProjectHarnessPolicy, adapter: &str) -> bool {
     adapter == "scripted" || policy.allowed_harnesses.as_ref().is_none_or(|allowed| allowed.iter().any(|a| a == adapter))
 }
@@ -1108,10 +1067,6 @@ pub struct ProjectView {
     #[contract(optional)]
     pub updated_at: Option<String>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Conductor import                                                    */
-/* ------------------------------------------------------------------ */
 
 /// Harness-native session metadata captured from the source tool.
 #[view]
@@ -1210,10 +1165,6 @@ pub struct InstallJevView {
     pub configured: bool,
     pub source: Option<JevKeySource>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Runtimes and the snapshot                                           */
-/* ------------------------------------------------------------------ */
 
 #[crate::contract]
 pub enum RuntimeStatus {

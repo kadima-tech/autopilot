@@ -1,16 +1,8 @@
-//! The refinement session as its dedicated surface shows it: each note of the
-//! session with the draft ticket(s) it produced, read from the session's
-//! `planning.refinement` widget in the breakout transcript. The session, note
-//! and draft records are the shipped ones; this only arranges them for the
-//! note strip and the draft sidebar, and words the requests the sidebar's
-//! controls prefill for the project manager.
-
 use crate::chat::{ChatEntry, WidgetKind};
 use crate::de::text_at;
 use crate::planning::{array, draft_parts, revision_line, REFINEMENT_CLOSED};
 use serde_json::Value;
 
-/// One draft ticket of a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefinementDraft {
     pub action_id: String,
@@ -48,7 +40,6 @@ impl DraftStatus {
     }
 }
 
-/// How a note stands in the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteState {
     Open,
@@ -79,7 +70,6 @@ impl RefinementNote {
         self.pending().count()
     }
 
-    /// The note's chip in the strip: where it stands at a glance.
     pub fn badge(&self) -> String {
         match self.state {
             NoteState::Dismissed => "Dismissed".to_owned(),
@@ -92,7 +82,6 @@ impl RefinementNote {
         }
     }
 
-    /// What the empty drafts area says when the note has none.
     pub fn empty_text(&self) -> &'static str {
         match self.state {
             NoteState::Dismissed => "This note is closed.",
@@ -101,8 +90,7 @@ impl RefinementNote {
         }
     }
 
-    /// A draft can be recorded while the note is live and has none waiting
-    /// (a promoted note offers an update, an open one a draft).
+    /// A promoted note offers an update, an open one a draft.
     pub fn can_record(&self) -> bool {
         self.state != NoteState::Dismissed
             && !(self.state == NoteState::Promoted && self.pending_count() > 0)
@@ -140,8 +128,7 @@ impl RefinementSession {
     }
 }
 
-/// The working refinement session the transcript carries, if it does: the
-/// newest `planning.refinement` card a breakout holds.
+/// The newest `planning.refinement` card a breakout holds.
 pub fn refinement_session(entries: &[ChatEntry]) -> Option<RefinementSession> {
     let widget = entries
         .iter()
@@ -214,16 +201,13 @@ fn draft_of(proposal: &Value, actions: &[Value]) -> RefinementDraft {
     }
 }
 
-/// The tail of a record id, enough to tell two apart on a card
-/// (`pnote_3580a4c83a` → `3580a4`).
+/// `pnote_3580a4c83a` → `3580a4`.
 pub fn short_id(id: &str) -> String {
     let tail = id.rsplit('_').next().unwrap_or(id);
     tail.chars().take(6).collect()
 }
 
-/// What a sidebar control asks the project manager to do. The words are
-/// put in the composer for the user to finish and send; nothing is sent or
-/// created by pressing the control.
+/// Put in the composer for the user to finish; nothing is sent by pressing the control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftRequest<'a> {
     Record,

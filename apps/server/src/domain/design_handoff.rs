@@ -1,9 +1,4 @@
-//! The pinned design a design-gated ticket's worker is handed at kick-off:
-//! resolving the pinned design, the unpinned gate, the chosen option's mock,
-//! materialising the artifact under `.autopilot/design` in the worktree, and
-//! the workflow check that an approved design reaches engineering (which the
-//! canvas's approval asks too), and `design.approved`, which the approval
-//! sends along the workflow so the implementation ticket starts.
+//! The pinned design a design-gated ticket's worker is handed at kick-off, materialised under `.autopilot/design` in the worktree.
 
 use std::path::{Path, PathBuf};
 
@@ -23,8 +18,7 @@ const SCRATCH_PATTERN: &str = ".autopilot/";
 pub const DESIGN_MISSING: &str = "design_missing";
 const RECOVERY: &str = "Re-attach the approved pinned spec from its design ticket, or clear Needs design, before starting a worker.";
 
-/// `DesignMissingError`: the lease is never granted, and the run is recorded
-/// with `code` (`design_missing`) and `message`.
+/// The lease is never granted; the run is recorded with `code` (`design_missing`) and `message`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesignMissing {
     /// `missing`, `unpinned` or `unreadable`.
@@ -180,7 +174,7 @@ async fn chosen_mock(db: &PgPool, review_id: &str, spec: &Map<String, Value>) ->
     Ok(None)
 }
 
-/// `resolvePinnedDesign`: the one approved, pinned spec attached to a feature ticket.
+/// The one approved, pinned spec attached to a feature ticket.
 async fn resolve_pinned_design(db: &PgPool, project_task_id: &str) -> sqlx::Result<Result<Option<ResolvedPinnedDesign>, DesignMissing>> {
     let Some(ticket) = one(db, "select * from project_tasks where id = $1", &[project_task_id]).await? else { return Ok(Ok(None)) };
 
@@ -318,7 +312,6 @@ async fn resolve_pinned_design(db: &PgPool, project_task_id: &str) -> sqlx::Resu
     })))
 }
 
-/// `approvedDesignReachesEngineering`.
 pub fn approved_design_reaches_engineering(workflow: &ProjectWorkflow, source_node_id: Option<&str>) -> bool {
     route_workflow_event(workflow, "design.approved", source_node_id).iter().any(|delivery| match delivery.capability.as_deref() {
         Some("engineering") => true,
@@ -329,8 +322,7 @@ pub fn approved_design_reaches_engineering(workflow: &ProjectWorkflow, source_no
     })
 }
 
-/// The approving node of a handoff: the Design node for a review's own
-/// gates and stages, the Canvas node for a proposal approved on a ticket's canvas.
+/// The Design node for a review's own gates and stages, the Canvas node for a proposal approved on a ticket's canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovedBy {
     Design,
@@ -346,11 +338,7 @@ impl ApprovedBy {
     }
 }
 
-/// `design.approved` for a handed-off review, from the node that approved
-/// it, carrying the implementation ticket the spec is pinned to. Engineering
-/// (or a Discovery node in between) starts that ticket through the board's
-/// start. The approval itself is already committed: a delivery that fails is
-/// logged and leaves the ticket in the backlog, as before.
+/// The approval is already committed: a failed delivery is logged and leaves the ticket in the backlog.
 pub async fn announce_design_approved(reach: &crate::domain::hosted_commands::Reach<'_>, review_id: &str, by: ApprovedBy) {
     if let Err(error) = deliver_design_approved(reach, review_id, by).await {
         println!("[design] design.approved for {review_id} could not be delivered: {error:#}");
@@ -382,8 +370,7 @@ async fn deliver_design_approved(reach: &crate::domain::hosted_commands::Reach<'
     crate::domain::workflow_dispatch::deliver_workflow_event(reach, None, &event).await.map(drop)
 }
 
-/// `workflowHandsApprovedDesignsToEngineering`: some node that sends approved
-/// designs reaches engineering; with none, from the entry.
+/// Some node that sends approved designs reaches engineering; with none, from the entry.
 pub fn workflow_hands_approved_designs_to_engineering(workflow: &ProjectWorkflow) -> bool {
     let sources: Vec<&str> = workflow.nodes.iter().filter(|node| node_emits(node, "design.approved")).map(|node| node.id.as_str()).collect();
     if sources.is_empty() {
@@ -460,9 +447,7 @@ fn relative(root: &Path, file: &Path) -> String {
     file.strip_prefix(root).unwrap_or(file).display().to_string()
 }
 
-/// `prepareDesignHandoff`: the design reference for one worker kick-off, or
-/// `None` when the ticket has none. Without a worktree (a forge workspace) and
-/// with `include_body`, the design travels inline under relative paths.
+/// Without a worktree (a forge workspace) and with `include_body`, the design travels inline under relative paths.
 pub async fn prepare_design_handoff(
     db: &PgPool,
     project_task_id: Option<&str>,
@@ -523,9 +508,7 @@ pub async fn prepare_design_handoff(
     Ok(Ok(Some(reference)))
 }
 
-/// `buildWorkerKickoffTask`: the task half of a lease (`title`, `objective`,
-/// `risk`, `attachments`) with the pinned design's reference as `design`; a
-/// ticket without one keeps exactly the task it had.
+/// A ticket without a pinned design keeps exactly the task it had.
 pub async fn build_worker_kickoff_task(
     db: &PgPool,
     project_task_id: Option<&str>,

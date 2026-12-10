@@ -1,7 +1,4 @@
-//! What runs consumed, per project and period: built from the stored `runs`
-//! rows, so it is project-scoped and survives a restart. Nothing is
-//! estimated: a run that reported no tokens or cost counts in
-//! `unavailableRuns` and adds no number to the sums.
+//! Nothing is estimated: a run that reported no tokens or cost counts in `unavailableRuns` and adds no number to the sums.
 
 use autopilot_contracts::domain::RunStatus;
 use autopilot_contracts::parse_opt;
@@ -14,13 +11,10 @@ use sqlx::{PgPool, Row};
 
 use crate::db::iso_opt;
 
-/// Which runs a report covers.
 pub struct UsageQuery {
     /// One project; `None` aggregates every project.
     pub project_id: Option<String>,
-    /// Runs recorded at or after this instant.
     pub since: Option<DateTime<Utc>>,
-    /// Runs recorded at or before this instant.
     pub until: DateTime<Utc>,
     /// Only this profile's runs: a report never counts another's.
     pub owner: String,
@@ -53,8 +47,7 @@ fn read(row: &PgRow) -> sqlx::Result<Run> {
             _ => None,
         },
     };
-    // Rows from before the source was recorded: infer only what the stored
-    // values prove. A duration can be derived; tokens and cost cannot.
+    // Rows from before the source was recorded: a duration can be derived; tokens and cost cannot.
     let stored_source: Option<String> = row.try_get("usage_source")?;
     let source = stored_source.as_deref().and_then(|text| parse_opt(&json!(text))).unwrap_or(if duration_ms.is_some() {
         RunUsageSource::Platform
@@ -175,7 +168,7 @@ fn by_harness(runs: &[UsageRunRow]) -> Vec<UsageHarnessRow> {
     rows
 }
 
-/// The newest start or finish among the runs, when none recorded its usage time.
+/// Only when no run recorded its usage time.
 fn newest_timestamp(runs: &[UsageRunRow]) -> Option<String> {
     let mut newest: Option<(i64, &String)> = None;
     for run in runs {

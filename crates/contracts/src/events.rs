@@ -1,6 +1,4 @@
-//! Events: the workstream event
-//! log's payload schemas, and the caps applied at every boundary so one
-//! pathological event stays bounded.
+//! The workstream event log's payload schemas, and the caps applied at every boundary.
 
 use serde_json::{Map, Value};
 
@@ -109,8 +107,7 @@ pub struct ProjectTaskStarted {
     pub message: String,
 }
 
-/// The engineering agent recorded the result of discovery on the ticket.
-/// `message` is the conversation's account of it.
+/// The engineering agent recorded the result of discovery; `message` is the conversation's account of it.
 #[contract]
 pub struct DiscoveryRecorded {
     #[contract(id)]
@@ -140,8 +137,7 @@ pub struct DiscoveryDecided {
     pub message: String,
 }
 
-/// What the workflow did on its own after a review: the reason, shown in the
-/// timeline so the user can see why it happened.
+/// What the workflow did on its own after a review, shown in the timeline.
 #[contract]
 pub enum ReviewAutomationAction {
     /// A changes-requested review started another engineering round.
@@ -152,8 +148,7 @@ pub enum ReviewAutomationAction {
     Merge,
     /// An approved change was not merged, and why.
     MergeBlocked,
-    /// A changes-requested review sent its comments back to this workstream
-    /// along the workflow's link from Review to Engineering.
+    /// A changes-requested review sent its comments back along the workflow's link from Review to Engineering.
     Returned,
     /// The comments did not reach the workstream along that link, and why.
     ReturnFailed,
@@ -169,8 +164,7 @@ pub enum StepState {
     Cancelled,
 }
 
-/// A workflow step workstream's node turn moved on (`discovery`, `review`,
-/// `debt`); the message says how, in words.
+/// A workflow step workstream's node turn moved on (`discovery`, `review`, `debt`).
 #[contract]
 pub struct StepStatus {
     #[contract(id)]
@@ -178,8 +172,7 @@ pub struct StepStatus {
     pub status: StepState,
     #[contract(default)]
     pub message: String,
-    /// The turn's agent events are kept on this workstream. Absent on a step
-    /// recorded before they were, so its empty activity is told apart.
+    /// The turn's agent events are kept on this workstream; absent on steps recorded before they were.
     pub records_turns: Option<bool>,
 }
 
@@ -191,9 +184,7 @@ pub struct WorkflowNodeRef {
     pub capability: Option<String>,
 }
 
-/// A workflow event was sent along the project's links: from which node and
-/// which nodes it reached (none when no link carries it); the message says
-/// so in words.
+/// A workflow event was sent along the project's links; `reached` is empty when no link carries it.
 #[contract]
 pub struct WorkflowDelivered {
     pub event: String,
@@ -900,7 +891,7 @@ pub struct EventInput {
     pub created_at: Option<String>,
 }
 
-/// `parseEvent`: validate one event payload by type.
+
 pub fn parse_event(kind: &str, payload: Option<&Value>) -> Result<EventPayload, crate::payloads::PayloadError> {
     parse_event_payload(kind, payload)
 }
@@ -918,10 +909,6 @@ pub struct StoredEvent {
     pub actor_id: String,
     pub created_at: String,
 }
-
-/* ------------------------------------------------------------------ */
-/* Caps                                                                */
-/* ------------------------------------------------------------------ */
 
 /// How much text each high-volume event field may carry, by event type.
 pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
@@ -960,7 +947,7 @@ fn event_text_limits(kind: &str) -> &'static [(&'static str, usize)] {
 const TOOL_ARGS_TEXT_LIMIT: usize = 8_000;
 const TOOL_ARGS_TOTAL_LIMIT: usize = 64_000;
 
-/// Cap a string while keeping both ends (UTF-16 units, as JavaScript counts).
+/// Cap a string while keeping both ends, counted in UTF-16 units.
 pub fn cap_event_text(value: &str, max: usize) -> String {
     let length = crate::js::length(value);
     if length <= max {

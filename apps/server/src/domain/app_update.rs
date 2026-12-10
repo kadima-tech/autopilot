@@ -1,17 +1,4 @@
-//! The control plane's own build and its updates: `GET /api/version`,
-//! `GET /api/updates` (which doubles as the automatic-update tick) and the
-//! `app.update` command. Port of `AppUpdater`, `countActiveRuns` and
-//! `activeRunRefusal` in `apps/api/src/domain/app-update.ts`, the pure rules
-//! of `update-compare.ts`, and `resolveUpdateAction` in `app-settings.ts`.
-//!
-//! The running commit is read once, when this process starts, from the
-//! checkout it runs in (its working directory), falling back to
-//! `AUTOPILOT_COMMIT`, which a container image sets at build time. Applying
-//! an update pulls `origin/main` into that checkout, installs dependencies
-//! when the lockfile changed and writes `DATA_DIR/restart.request`, on which
-//! the dev supervisor (`scripts/dev.mjs`) rebuilds and restarts this server.
-//! The TypeScript API keeps `countActiveRuns` and `activeRunRefusal` for the
-//! app-bundle update route and reads its own start commit for design grounding.
+//! The running commit is read once at start from the checkout it runs in, else `AUTOPILOT_COMMIT` (set at image build time).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -37,14 +24,13 @@ struct Updater {
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
 
-/// A git command's failure, as Node's `execFile` reports it.
 struct GitError {
     message: String,
     stderr: String,
 }
 
 impl GitError {
-    /// `describeError`: the last three lines of stderr, else the message.
+    /// The last three lines of stderr, else the message.
     fn describe(&self) -> String {
         let stderr = self.stderr.trim();
         if stderr.is_empty() {
@@ -80,7 +66,7 @@ fn image_commit() -> Option<String> {
     std::env::var("AUTOPILOT_COMMIT").ok().and_then(|sha| usable(&sha)).or_else(|| option_env!("AUTOPILOT_COMMIT").and_then(usable))
 }
 
-/// Read the running commit and remember where updates apply. Called once at start.
+/// Called once at start.
 pub async fn init(data_dir: &Path) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let root = git(&["rev-parse", "--show-toplevel"], &cwd).await.map(PathBuf::from).unwrap_or(cwd);
@@ -100,7 +86,6 @@ fn current_sha() -> String {
     updater().sha.lock().expect("the version is not poisoned").clone()
 }
 
-/// `GET /api/version`.
 pub fn snapshot() -> Value {
     let updater = updater();
     json!({ "sha": current_sha(), "branch": updater.branch, "startedAt": updater.started_at })
@@ -111,12 +96,12 @@ pub async fn count_active_runs(db: &PgPool) -> sqlx::Result<i64> {
     sqlx::query_scalar("select count(*)::int8 from chat_turns_all where status in ('queued','leased','running','recovering')").fetch_one(db).await
 }
 
-/// Why an update is refused while `count` runs are active, or `None` when it may go ahead.
+/// `None` when the update may go ahead.
 pub fn active_run_refusal(count: i64) -> Option<String> {
     (count > 0).then(|| format!("A run is active ({count} queued, leased, or running). Wait for it to finish or cancel it before updating."))
 }
 
-/// `git log --format=%H%x00%cI%x00%s`, one record per line (`parseCommitLog`).
+/// `git log --format=%H%x00%cI%x00%s`, one record per line.
 fn parse_commit_log(output: &str) -> Vec<Value> {
     output
         .split('\n')
@@ -168,7 +153,7 @@ async fn check() -> Value {
 
 type Applied = Result<Value, String>;
 
-/// `app.update`: update the running checkout, but never underneath active work.
+/// Never underneath active work.
 pub async fn apply_app_update(db: &PgPool) -> anyhow::Result<Applied> {
     if let Some(refusal) = active_run_refusal(count_active_runs(db).await?) {
         return Ok(Err(refusal));
@@ -228,9 +213,7 @@ async fn lockfile_changed(root: &Path, before: &str, after: &str) -> bool {
     changed.split('\n').any(|line| line.trim() == "pnpm-lock.yaml")
 }
 
-/// `GET /api/updates`: the update status, applying it when automatic updates
-/// are on and no run is active. Applying here keeps the decision where active
-/// runs are visible, so an update never fires as a side effect of a run finishing.
+/// Applying here keeps the decision where active runs are visible, so an update never fires as a side effect of a run finishing.
 pub async fn poll(db: &PgPool) -> anyhow::Result<Value> {
     let auto_update = load_app_settings(db).await?.auto_update;
     let mut active_runs = count_active_runs(db).await?;

@@ -1,13 +1,9 @@
-//! JavaScript semantics the contracts rely on.
-//!
-//! The wire rules were first written in TypeScript and measure strings in UTF-16 code units, trim ECMAScript
-//! whitespace and parse integers with `parseInt`. Ports call these instead of
-//! Rust's own (different) definitions, so a limit or a cut lands in the same place.
+//! JavaScript semantics the wire rules are defined in: UTF-16 lengths,
+//! ECMAScript whitespace and `parseInt`.
 
 pub use crate::schema::{js_is_whitespace as is_whitespace, js_length as length, js_number as number, js_trim as trim, json_number as number_value};
 
-/// `Number.parseInt(text, 10)`: leading whitespace, an optional sign, then the
-/// longest run of digits; NaN when there are none.
+/// `Number.parseInt(text, 10)`; NaN when there are no digits.
 pub fn parse_int(text: &str) -> f64 {
     let rest = trim(text);
     let (sign, digits) = match rest.as_bytes().first() {
@@ -22,9 +18,7 @@ pub fn parse_int(text: &str) -> f64 {
     sign * run.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-/// The UTF-16 units of `text` from `start` to `end`, like `String.prototype.slice`
-/// with non-negative bounds. A cut through a surrogate pair becomes U+FFFD, the
-/// one place Rust cannot hold what JavaScript would.
+/// `String.prototype.slice` in UTF-16 units; a cut through a surrogate pair becomes U+FFFD.
 pub fn slice(text: &str, start: usize, end: usize) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     let end = end.min(units.len());
@@ -41,9 +35,7 @@ pub fn truncate(text: &str, max: usize) -> String {
     }
 }
 
-/// `a.localeCompare(b)` for the ASCII-heavy names the contracts sort: compare
-/// case-insensitively first, then lower case before upper, as ICU's root
-/// collation does for these inputs.
+/// `a.localeCompare(b)` for ASCII-heavy names: case-insensitive first, then lower case before upper.
 pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
 }
@@ -60,8 +52,7 @@ pub fn truthy(value: Option<&serde_json::Value>) -> bool {
     }
 }
 
-/// `String(value)` for a JSON value; `None` for `undefined`/`null`, which
-/// callers replace with their own fallback.
+/// `String(value)`; `None` for `undefined`/`null`.
 pub fn to_string(value: Option<&serde_json::Value>) -> Option<String> {
     use serde_json::Value;
     match value {
@@ -98,11 +89,7 @@ pub fn to_number(value: Option<&serde_json::Value>) -> f64 {
     }
 }
 
-/// `Date.parse` for the ISO-8601 forms the control plane writes
-/// (`2026-11-16`, `2026-11-16T09:30:00Z`, `…T09:30:00.123+01:00`): epoch
-/// milliseconds, or `None` where JavaScript would answer NaN. A date-only
-/// string is UTC and a date-time without an offset is read as UTC too (the
-/// control plane always writes one).
+/// `Date.parse` for ISO-8601 in epoch milliseconds; a date-time without an offset is read as UTC.
 pub fn parse_date_ms(text: &str) -> Option<f64> {
     let text = text.trim();
     let bytes = text.as_bytes();

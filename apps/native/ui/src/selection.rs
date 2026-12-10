@@ -1,11 +1,4 @@
-//! Selectable message text for the transcript.
-//!
-//! GPUI 0.2 lays text out but does not select it. A [`SelectableText`] keeps
-//! the laid-out block in a shared [`TranscriptSelection`], starts a selection
-//! on mouse down, extends it while the pointer drags (including across the
-//! message's paragraphs), and paints the selected range with the accent tint.
-//! The chat view copies the range with ⌘C. Selection only listens for mouse
-//! events on text; wheel scrolling and drag targets elsewhere are untouched.
+//! GPUI 0.2 lays text out but does not select it.
 
 use gpui::{
     prelude::*, App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, FocusHandle, Hitbox,
@@ -19,7 +12,6 @@ use std::rc::Rc;
 
 use crate::theme::{color, theme};
 
-/// One laid-out text block, in window coordinates.
 #[derive(Clone)]
 struct Block {
     id: SharedString,
@@ -28,8 +20,6 @@ struct Block {
     layout: TextLayout,
 }
 
-/// What the transcript has selected. One selection is active at a time, across
-/// every block of one message.
 struct SelectionState {
     message_id: Option<SharedString>,
     message: Rc<RefCell<String>>,
@@ -79,7 +69,6 @@ impl SelectionState {
     }
 }
 
-/// The handle every selectable block and the chat view share.
 #[derive(Clone)]
 pub struct TranscriptSelection(Rc<RefCell<SelectionState>>);
 
@@ -103,7 +92,6 @@ impl TranscriptSelection {
         self.0.borrow().focus.clone()
     }
 
-    /// The selected text, if this range covers any.
     pub fn text(&self) -> Option<String> {
         let state = self.0.borrow();
         let range = state.range()?;
@@ -111,9 +99,7 @@ impl TranscriptSelection {
         selected_slice(&message, range.start, range.end)
     }
 
-    /// Put a selection on `message_id` without a pointer, for a fixture or a
-    /// keyboard-driven selection. `message` is the same flat text the renderer
-    /// laid out.
+    /// `message` must be the same flat text the renderer laid out.
     pub fn select(
         &self,
         message_id: &str,
@@ -133,7 +119,6 @@ impl TranscriptSelection {
         state.active_block = None;
     }
 
-    /// The selected range inside `message_id`, for a block laying that message out.
     pub fn range_for(&self, message_id: &str) -> Option<Range<usize>> {
         let state = self.0.borrow();
         (state
@@ -196,8 +181,6 @@ impl TranscriptSelection {
         true
     }
 
-    /// Stop dragging. Returns whether the pointer moved, so a plain click still
-    /// opens a link and a drag selects instead of opening it.
     fn finish(&self) -> bool {
         let mut state = self.0.borrow_mut();
         let moved = state.moved;
@@ -207,11 +190,8 @@ impl TranscriptSelection {
     }
 }
 
-/// What a click on one of a block's link ranges does.
 pub type Click = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The cursor over selectable text: the pointing hand over a link, the
-/// I-beam everywhere else. One rule, used by every block.
 pub fn text_cursor(over_link: bool) -> CursorStyle {
     if over_link {
         CursorStyle::PointingHand
@@ -220,7 +200,6 @@ pub fn text_cursor(over_link: bool) -> CursorStyle {
     }
 }
 
-/// A `StyledText` block that participates in the transcript selection.
 pub struct SelectableText {
     element_id: ElementId,
     block_id: SharedString,
@@ -317,8 +296,7 @@ impl Element for SelectableText {
         cx: &mut App,
     ) {
         let view = window.current_view();
-        // Selectable text always offers the I-beam; the link request below is
-        // pushed later and so wins while the pointer is over a link.
+        // The link cursor below is pushed later, so it wins over a link.
         window.set_cursor_style(text_cursor(false), hitbox);
         let dragging = {
             let state = self.selection.0.borrow();
@@ -370,7 +348,6 @@ impl Element for SelectableText {
                 cx.notify(view);
             });
         } else {
-            // A fresh press starts a selection at the character under the pointer.
             let selection = self.selection.clone();
             let block = self.block_id.clone();
             let message_id = self.message_id.clone();
@@ -398,9 +375,7 @@ impl Element for SelectableText {
                 cx.notify(view);
             });
 
-            // A link gets the pointing hand without making the text a button.
-            // GPUI accepts a cursor style only during paint, so the move
-            // handler repaints when the pointer crosses a link's edge.
+            // GPUI accepts a cursor style only during paint, so the move handler repaints when the pointer crosses a link's edge.
             let ranges = self.click_ranges.clone();
             let over_link = move |layout: &TextLayout, hitbox: &Hitbox, window: &Window, position| {
                 hitbox.is_hovered(window)
@@ -438,7 +413,6 @@ impl IntoElement for SelectableText {
     }
 }
 
-/// The selected-text tint; a quiet accent wash so the text stays readable.
 pub fn selection_highlight() -> gpui::HighlightStyle {
     let mut accent = color(theme().base.accent);
     accent.a = 0.24;
@@ -448,7 +422,6 @@ pub fn selection_highlight() -> gpui::HighlightStyle {
     }
 }
 
-/// The text between two offsets, whichever order the drag went in.
 pub fn selected_slice(text: &str, anchor: usize, head: usize) -> Option<String> {
     let (start, end) = (anchor.min(head), anchor.max(head));
     (start < end && end <= text.len()).then(|| text[start..end].to_owned())

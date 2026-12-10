@@ -1,8 +1,4 @@
-// The macOS app bundle around the native binary: Info.plist, icon and an
-// ad-hoc signature. `scripts/native.mjs` wraps every development build in it
-// (notifications are only delivered to a process with a bundle identifier);
-// `scripts/native-release.mjs` wraps the dev builds CI publishes, with their
-// version, build number and commit.
+// Notifications are only delivered to a process with a bundle identifier, so every native build is wrapped in one.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -49,12 +45,7 @@ function sign(target) {
   if (signed.status !== 0) throw new Error(`could not sign ${target}`);
 }
 
-/**
- * Wrap `binary` in `<dir of binary>/Autopilot.app` (or `app` when given),
- * sign it ad hoc and return the bundle's path. With `worker`, that binary
- * ships beside the app's executable and the app starts it as this computer's
- * runtime (`apps/native/engineering/src/local_runtime.rs`).
- */
+/** Signs ad hoc; `worker` ships beside the executable and the app starts it as this computer's runtime. */
 export function bundleApp(binary, { identity = LOCAL_BUILD, app = path.join(path.dirname(binary), "Autopilot.app"), worker = null } = {}) {
   const macos = path.join(app, "Contents/MacOS");
   const resources = path.join(app, "Contents/Resources");

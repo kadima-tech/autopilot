@@ -1,5 +1,3 @@
-//! The two-way sync between a repository's issues and a project's board, and
-//! the claim before work starts (`syncGithubIntegration`, `claimGithubTask`).
 //! A remote close or assignment moves a card but never starts an agent.
 
 use anyhow::{anyhow, bail, Result};
@@ -15,7 +13,7 @@ use crate::domain::tracker_sync::{self, claim_result, decide, first_connection, 
 const PAGE_SIZE: usize = 100;
 const REMOTE_KEYS: [&str; 5] = ["title", "description", "state", "stateReason", "assigneeId"];
 
-/// A GitHub user as a card records it; GitHub assigns by login, so the login is the id.
+/// GitHub assigns by login, so the login is the id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct User {
     pub login: String,
@@ -41,7 +39,6 @@ impl User {
     }
 }
 
-/// An issue as the sync reads it (`GithubIssue`).
 #[derive(Debug, Clone)]
 pub struct Issue {
     pub id: String,
@@ -97,7 +94,6 @@ impl Issue {
         }
     }
 
-    /// The fields a card keeps of it.
     fn ticket(&self) -> Ticket<'_> {
         Ticket {
             provider: PROVIDER,
@@ -115,7 +111,6 @@ impl Issue {
         }
     }
 
-    /// GitHub's values a sync agreed (`SyncSnapshot.remote`).
     fn remote_values(&self) -> Value {
         json!({
             "title": self.title,
@@ -132,9 +127,7 @@ impl Issue {
     }
 }
 
-/// `statusForGithubIssue`: open/closed is the only remote state. A closed
-/// issue marked not planned is Cancelled, so abandoned work is not called
-/// Done; an open one lands in Planned and moving the card advances it.
+/// A closed issue marked not planned is Cancelled, not Done; an open one lands in Planned.
 pub fn status_for_issue(closed: bool, state_reason: Option<&str>) -> &'static str {
     match (closed, state_reason) {
         (false, _) => "planned",
@@ -143,7 +136,6 @@ pub fn status_for_issue(closed: bool, state_reason: Option<&str>) -> &'static st
     }
 }
 
-/// `githubStateForStatus`: the remote state for a board column, and its reason when closed.
 pub fn state_for_status(status: &str) -> (&'static str, Option<&'static str>) {
     match status {
         "done" => ("closed", Some("completed")),
@@ -152,7 +144,6 @@ pub fn state_for_status(status: &str) -> (&'static str, Option<&'static str>) {
     }
 }
 
-/// One repository's issues (`createGithubClient`).
 pub struct Client<'a> {
     pub http: &'a dyn Http,
     pub credential: Credential,
@@ -181,7 +172,7 @@ impl Client<'_> {
         Ok(User::from(&node))
     }
 
-    /// The newest issues first, up to `max`; whether the cap stopped the read.
+    /// Newest first, up to `max`; whether the cap stopped the read.
     pub async fn issues(&self, max: usize) -> Result<(Vec<Issue>, bool), GithubError> {
         let mut issues = Vec::new();
         for page in 1.. {
@@ -224,7 +215,6 @@ impl Client<'_> {
     }
 }
 
-/// A connection's client, once its credential is usable.
 fn client<'a>(http: &'a dyn Http, config: &GithubConfig) -> Client<'a> {
     Client { http, credential: config.credential(), owner: config.owner.clone(), repo: config.repo.clone() }
 }
@@ -233,7 +223,6 @@ fn connection(row: &Row) -> Connection {
     Connection { id: text(row, "id"), config: row.get("config").cloned().unwrap_or(Value::Null) }
 }
 
-/// The state (and reason) a card's column asks of its issue.
 fn state_update(status: &str) -> Value {
     let (state, reason) = state_for_status(status);
     let mut update = json!({ "state": state });
@@ -243,7 +232,6 @@ fn state_update(status: &str) -> Value {
     update
 }
 
-/// `syncGithubIntegration`: one connection's pass, its summary as the integration view counts it.
 pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integration_id: &str, project_id: Option<&str>, max_issues: Option<usize>) -> Result<Value> {
     let row = task_row(db, "select * from project_integrations where id = $1", &[integration_id]).await?.ok_or_else(|| anyhow!("Unknown integration"))?;
     let owner_project = text(&row, "project_id");
@@ -256,7 +244,6 @@ pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integrati
     if row.get("enabled") == Some(&Value::Bool(false)) {
         bail!("This GitHub Issues integration is disabled");
     }
-    // Renew an expiring OAuth token first, or mark the row needs_reauth.
     let config = resolve_credential(db, Some(&connection(&row)), http, env, js::now_ms()).await?;
     if config.token.is_empty() {
         bail!("GitHub Issues is not configured: connect the project with GitHub OAuth, or set GITHUB_TOKEN.");
@@ -290,7 +277,6 @@ pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integrati
     let blocked: Vec<String> = config.exclude_labels.iter().map(|label| label.to_lowercase()).collect();
 
     for issue in &issues {
-        // Pull requests are not tickets, and excluded labels are never cards.
         if issue.is_pull_request || issue.labels.iter().any(|label| blocked.contains(&label.to_lowercase())) {
             summary.skipped = summary.skipped.map(|skipped| skipped + 1);
             continue;
@@ -374,7 +360,6 @@ pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integrati
         }
     }
 
-    // Export the cards with no issue yet, when the connection opts in.
     if config.export_tasks {
         for task in local_rows.iter().filter(|task| !js::truthy(task.get("external_id"))) {
             let id = text(task, "id");
@@ -415,25 +400,21 @@ pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integrati
     Ok(summary.json(PROVIDER, integration_id, &owner_project))
 }
 
-/// A connection's failed pass: secret-free, and a reconnect case when GitHub refused the credential.
+/// Secret-free, and a reconnect case when GitHub refused the credential.
 fn failure(err: &anyhow::Error) -> Failure {
     let needs_reauth = err.downcast_ref::<GithubError>().is_some_and(|err| err.auth);
     Failure { message: redact_secrets(&format!("{err:#}")), needs_reauth }
 }
 
-/// `syncGithubProject`: every enabled GitHub Issues connection of a project (or the one named).
 pub async fn sync_project(db: &PgPool, http: &dyn Http, env: &Env, project_id: &str, integration_id: Option<&str>) -> Result<Value> {
     tracker_sync::sync_project(db, PROVIDER, project_id, integration_id, |id| async move { sync_integration(db, http, env, &id, Some(project_id), None).await }, failure).await
 }
 
-/// `syncAllGithubIntegrations`: every enabled connection, for the background tick.
 pub async fn sync_all(db: &PgPool, http: &dyn Http, env: &Env) -> Result<Value> {
     tracker_sync::sync_all(db, PROVIDER, |id, project_id| async move { sync_integration(db, http, env, &id, Some(&project_id), None).await }, failure).await
 }
 
-/// `claimGithubTask`: assign the issue before work starts. A card that is not
-/// a GitHub issue has nothing to claim; a failed claim on one is reported so
-/// the start can refuse.
+/// A failed claim is reported so the start can refuse.
 pub async fn claim(db: &PgPool, http: &dyn Http, env: &Env, task_id: &str) -> Result<Value> {
     let Some(task) = task_row(db, "select * from project_tasks where id = $1", &[task_id]).await? else {
         return Ok(claim_result(false, false, false, None, None, Some("Unknown planning task".into())));

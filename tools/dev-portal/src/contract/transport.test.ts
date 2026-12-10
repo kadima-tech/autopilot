@@ -1,4 +1,3 @@
-// The transport area (docs/api/transport.yaml) against the running API.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
@@ -25,7 +24,6 @@ test("git transport and CI webhook answer as documented", async (t) => {
   assert.equal((await git("get", "info/refs", { query: { service: "git-annex" } })).status, 404);
   assert.equal((await git("post", "objects/info/packs", { body: "", headers: { "content-type": "application/octet-stream" } })).status, 404);
 
-  // With a run's lease over git, the token reads the repository.
   const worker = await connectWorker(t, api, {
     sharesDataDir: false,
     capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], workspaces: ["git"], protocol: 2 },

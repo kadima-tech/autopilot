@@ -1,6 +1,3 @@
-//! "Continue in new workstream" on the detail: the header button, the
-//! "This run stopped." banner and the dialog they open.
-
 use super::EngineeringScreen;
 use crate::fork::{ForkDialog, ForkEvent};
 use autopilot_shared::api::Workstream;

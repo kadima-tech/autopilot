@@ -1,8 +1,3 @@
-//! `GET`/`PUT /api/projects/:id/workflow` end to end: the default for a
-//! project that never saved one, the one validation rule (exactly one Project
-//! Lead), two projects holding different workflows, `project.update` leaving
-//! the workflow alone, and the saved workflow surviving a restart.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -31,7 +26,6 @@ async fn a_project_reads_and_saves_its_own_workflow() {
         .unwrap();
     let (a, b) = ("/api/projects/proj_wf_a/workflow", "/api/projects/proj_wf_b/workflow");
 
-    // Never saved: the default, Planning leading Engineering, Design, Canvas.
     let (status, answer) = server.call("GET", a, None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["source"], "default");
@@ -42,7 +36,6 @@ async fn a_project_reads_and_saves_its_own_workflow() {
     assert_eq!(answer["workflow"]["entry"], "planning");
     assert_eq!(answer["workflow"]["nodes"][0]["lead"], true);
 
-    // Nodes without an entry are refused. Two leads are still refused.
     let (status, answer) = server.call("PUT", a, Some(&workflow("x", vec![node("planning", 0, false)]))).await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["error"], "A workflow with nodes needs an entry point, the Project Lead.");
@@ -57,7 +50,6 @@ async fn a_project_reads_and_saves_its_own_workflow() {
     let (status, _) = server.call("GET", a, None).await;
     assert_eq!(status, 200, "a refused save stores nothing");
 
-    // Two projects, two workflows.
     let only_engineering = workflow("Lean", vec![node("planning", 0, true), node("engineering", 1, false)]);
     let (status, answer) = server.call("PUT", a, Some(&only_engineering)).await;
     assert_eq!((status, answer["source"].clone(), answer["ok"].clone()), (200, json!("saved"), json!(true)), "{answer}");
@@ -70,7 +62,6 @@ async fn a_project_reads_and_saves_its_own_workflow() {
     assert_eq!(read_b["workflow"]["name"], "Design led");
     assert_eq!(read_b["source"], "saved");
 
-    // Saving the configuration as a whole neither drops nor replaces it.
     let update = json!({ "type": "project.update", "payload": { "projectId": "proj_wf_a", "configuration": { "workflow": { "bogus": true }, "other": 1 } } });
     let (status, answer) = server.call("POST", "/api/commands", Some(&update)).await;
     assert_eq!(status, 200, "{answer}");
@@ -82,7 +73,6 @@ async fn a_project_reads_and_saves_its_own_workflow() {
         .unwrap();
     assert_eq!(other, json!(1), "the rest of the configuration is saved");
 
-    // A restart reads what was saved.
     drop(server);
     let server = start(&database.data_dir(), &database.url).await;
     let (_, restarted) = server.call("GET", a, None).await;

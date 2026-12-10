@@ -1,7 +1,3 @@
-//! The on-device models, through sherpa-onnx: keyword spotting for the wake
-//! phrase, Silero VAD for where speech starts and stops, and the offline
-//! recogniser that turns a command into text.
-
 use crate::audio::Clip;
 use crate::pipeline::{SpeechGate, WakeDetector, RATE};
 use crate::stt::SpeechToText;
@@ -16,18 +12,15 @@ use std::path::Path;
 
 /// Silero's frame at 16 kHz.
 const VAD_WINDOW: usize = 512;
-/// A pause this long ends a command.
 const END_OF_UTTERANCE_SECONDS: f32 = 0.8;
-/// Sound this long counts as speech. "Stop" is over in a quarter of a second.
+/// "Stop" is over in a quarter of a second.
 const START_OF_SPEECH_SECONDS: f32 = 0.1;
 
 fn text(path: std::path::PathBuf) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
-/// Every installed wake model listening at once; the phrase counts when any
-/// one of them hears it. Each keeps one stream for as long as it lives: a
-/// fresh stream drops the first words it hears.
+/// Each model keeps one stream for as long as it lives: a fresh stream drops the first words it hears.
 pub struct SherpaWake {
     ears: Vec<(KeywordSpotter, OnlineStream)>,
 }
@@ -45,7 +38,6 @@ impl SherpaWake {
         Ok(Self { ears })
     }
 
-    /// How many models are listening.
     pub fn ears(&self) -> usize {
         self.ears.len()
     }
@@ -157,15 +149,13 @@ impl SpeechGate for SileroGate {
     }
 }
 
-/// A command is a few seconds long; two threads halve the wait for it and
-/// leave the rest of the Mac to the work being talked about.
+/// Two threads halve the wait for a few-second command and leave the rest of the Mac free.
 const STT_THREADS: i32 = 2;
 
-/// A speech-to-text model that takes a whole utterance at once.
 pub struct SherpaStt(OfflineRecognizer);
 
 impl SherpaStt {
-    /// The installed model `engine` runs. Loading takes a moment; keep it.
+    /// Loading takes a moment; keep the result.
     pub fn load(manifest: &Manifest, root: &Path, engine: SttEngine) -> Result<Self, Failure> {
         let (model, files) = manifest.stt(root, engine).ok_or(Failure::ModelMissing)?;
         let mut config = OfflineRecognizerConfig::default();
@@ -201,8 +191,6 @@ impl SpeechToText for SherpaStt {
     }
 }
 
-/// The samples of a 16 kHz mono WAV file, for the tests and measurements
-/// that run on recordings instead of a microphone.
 pub fn recording(path: &Path) -> Result<Vec<f32>, String> {
     let wave = Wave::read(&path.to_string_lossy())
         .ok_or_else(|| format!("cannot read {}", path.display()))?;
@@ -212,7 +200,6 @@ pub fn recording(path: &Path) -> Result<Vec<f32>, String> {
     Ok(wave.samples().to_vec())
 }
 
-/// Turns the microphone's rate into the one the models take.
 pub struct Resampler(Option<LinearResampler>);
 
 impl Resampler {
@@ -240,8 +227,6 @@ mod tests {
     use autopilot_shared::voice::VoiceSettings;
     use std::path::PathBuf;
 
-    /// Where the real models are: the folder the download test filled when
-    /// `AUTOPILOT_VOICE_TEST_DOWNLOAD` names one, else the app's own.
     fn models() -> PathBuf {
         std::env::var_os("AUTOPILOT_VOICE_TEST_DOWNLOAD")
             .map(PathBuf::from)
@@ -256,12 +241,7 @@ mod tests {
             .count()
     }
 
-    /// The real detectors on speech synthesised to files: needs the models
-    /// (turn voice mode on once) and WAVs made with
-    /// `say -o x.wav --data-format=LEI16@16000 "…"`, named in
-    /// `AUTOPILOT_VOICE_TEST_WAKE` (the wake phrase, then a command) and
-    /// `AUTOPILOT_VOICE_TEST_OTHER` (unrelated speech). It opens no
-    /// microphone and plays nothing.
+    /// Needs the models and WAVs made with `say -o x.wav --data-format=LEI16@16000 "…"`.
     #[test]
     #[ignore = "needs the downloaded models and synthesised WAV files"]
     fn the_real_models_hear_the_phrase_and_the_end_of_speech() {
@@ -297,11 +277,7 @@ mod tests {
         assert!(states.contains(&true), "speech was detected");
     }
 
-    /// The default engine on what the capture pipeline hands it, as in the
-    /// app: every WAV in `AUTOPILOT_VOICE_TEST_COMMANDS` (paths separated by
-    /// `:`, made with `say -o`) is played through the real wake and speech
-    /// detectors and its clip transcribed. A file whose name starts with
-    /// `wake` begins with the wake phrase, which is what starts its capture.
+    /// `AUTOPILOT_VOICE_TEST_COMMANDS` is `:`-separated WAVs; a file named `wake…` begins with the wake phrase.
     #[test]
     #[ignore = "needs the downloaded models and synthesised WAV files"]
     fn the_offline_engine_transcribes_what_the_pipeline_captures() {

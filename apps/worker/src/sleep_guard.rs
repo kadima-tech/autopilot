@@ -1,11 +1,4 @@
-//! Keeps the machine awake while runs are in flight, so a laptop going to
-//! sleep does not stall work. Held only while the count is above zero.
-//!
-//! macOS: `caffeinate -i -w <pid>` (it also exits by itself if the worker
-//! dies). Linux: `systemd-inhibit` holding a long sleep. Windows: PowerShell
-//! holding `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`
-//! until the worker exits (the request ends with the thread that made it).
-//! Elsewhere, or when the tool is missing, nothing.
+//! Keeps the machine awake while runs are in flight: `caffeinate` (macOS), `systemd-inhibit` (Linux), `SetThreadExecutionState` (Windows).
 
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -25,8 +18,7 @@ pub fn inhibitor_command(os: &str, pid: u32) -> Option<(&'static str, Vec<String
     }
 }
 
-/// 0x80000001 is `ES_CONTINUOUS | ES_SYSTEM_REQUIRED`: no idle sleep, the
-/// display may still turn off. `Wait-Process` returns when the worker exits.
+/// 0x80000001 is `ES_CONTINUOUS | ES_SYSTEM_REQUIRED`: no idle sleep, the display may still turn off.
 const WINDOWS_INHIBITOR: &str = "Add-Type -Namespace Autopilot -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint flags);'; [void][Autopilot.Power]::SetThreadExecutionState([uint32]2147483649); Wait-Process -Id {pid}";
 
 #[derive(Default)]
@@ -35,7 +27,6 @@ pub struct SleepGuard {
 }
 
 impl SleepGuard {
-    /// Hold the inhibitor while `active_runs > 0`; release it at zero.
     pub fn update(&self, active_runs: usize) {
         let mut child = self.child.lock().unwrap_or_else(|p| p.into_inner());
         if active_runs == 0 {

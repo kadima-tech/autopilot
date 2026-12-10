@@ -1,10 +1,4 @@
-//! The two-way sync between a Linear team and a project's board, and the
-//! claim before work starts (`syncLinearIntegration`, `claimLinearTask`).
-//!
-//! The rule for agent starts holds by construction: the sync only writes
-//! `project_tasks` and never starts anything, so a status read from Linear
-//! moves a card but cannot start an agent. The board's own move is the only
-//! start path.
+//! The sync only writes `project_tasks`, so a Linear status moves a card but never starts an agent.
 
 use anyhow::{anyhow, bail, Result};
 use autopilot_contracts::js;
@@ -19,7 +13,6 @@ use crate::domain::tracker_sync::{self, claim_result, decide, first_connection, 
 
 const PROVIDER: &str = "linear";
 
-/// Linear's values a sync agreed (`SyncSnapshot.remote`).
 fn remote_values(issue: &Issue) -> Value {
     json!({
         "title": issue.title,
@@ -36,7 +29,6 @@ fn next_snapshot(local: Value, issue: &Issue, origin: &str) -> Value {
     tracker_sync::next_snapshot(PROVIDER, local, remote_values(issue), origin)
 }
 
-/// The fields a card keeps of a Linear issue.
 fn ticket(issue: &Issue) -> Ticket<'_> {
     Ticket {
         provider: PROVIDER,
@@ -76,7 +68,6 @@ fn failure(err: &anyhow::Error) -> Failure {
     Failure { message: format!("{err:#}"), needs_reauth: false }
 }
 
-/// `syncLinearIntegration`: one connection's pass, its summary as the integration view counts it.
 pub async fn sync_integration(db: &PgPool, graphql: &dyn Graphql, integration_id: &str, project_id: Option<&str>, env_key: Option<&str>) -> Result<Value> {
     sync_integration_capped(db, graphql, integration_id, project_id, env_key, None).await
 }
@@ -117,7 +108,6 @@ pub(super) async fn sync_integration_capped(
     let (states, issues, _viewer) = join3(
         client.workflow_states(&team_id),
         client.issues(&team_id, max_issues),
-        // Read beside the rest as the TypeScript sync did; the claim asks again.
         async {
             if config.assignee_id.is_some() {
                 None
@@ -177,7 +167,6 @@ pub(super) async fn sync_integration_capped(
         sync_one(db, &client, &config, &states, &existing, issue, &remote_status, &mut summary).await?;
     }
 
-    // Export the cards with no ticket yet, when the connection opts in.
     if config.export_tasks {
         for task in local_rows.iter().filter(|task| !js::truthy(task.get("external_id"))) {
             let id = text(task, "id");
@@ -209,7 +198,6 @@ pub(super) async fn sync_integration_capped(
     Ok(summary.json(PROVIDER, integration_id, &owner))
 }
 
-/// One issue a card already holds: push the card, pull the issue, or refresh what Linear reports.
 #[allow(clippy::too_many_arguments)]
 async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig, states: &[State], existing: &Row, issue: &Issue, remote_status: &str, summary: &mut Summary) -> Result<()> {
     let snapshot = stored_object(existing.get("sync_state").cloned());
@@ -258,19 +246,16 @@ async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig,
     Ok(())
 }
 
-/// `syncLinearProject`: every enabled Linear connection of a project (or the one named); one broken connection never stops another.
+/// One broken connection never stops another.
 pub async fn sync_project(db: &PgPool, graphql: &dyn Graphql, project_id: &str, integration_id: Option<&str>, env_key: Option<&str>) -> Result<Value> {
     tracker_sync::sync_project(db, PROVIDER, project_id, integration_id, |id| async move { sync_integration(db, graphql, &id, Some(project_id), env_key).await }, failure).await
 }
 
-/// `syncAllLinearIntegrations`: every enabled connection, for the background tick.
 pub async fn sync_all(db: &PgPool, graphql: &dyn Graphql, env_key: Option<&str>) -> Result<Value> {
     tracker_sync::sync_all(db, PROVIDER, |id, project_id| async move { sync_integration(db, graphql, &id, Some(&project_id), env_key).await }, failure).await
 }
 
-/// `claimLinearTask`: assign the ticket to the connection's user (or the
-/// key's own) before work starts. A card that is not a Linear ticket has
-/// nothing to claim; a failed claim on one is reported so the start can refuse.
+/// A failed claim is reported so the start can refuse.
 pub async fn claim(db: &PgPool, graphql: &dyn Graphql, task_id: &str, env_key: Option<&str>) -> Result<Value> {
     let Some(task) = task_row(db, "select * from project_tasks where id = $1", &[task_id]).await? else {
         return Ok(claim_result(false, false, false, None, None, Some("Unknown planning task".into())));

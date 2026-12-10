@@ -1,7 +1,3 @@
-//! The design chat's widgets: the brief, stage outputs, questions, gate
-//! records, the options summary (choosing happens on the Options tab) and
-//! the review's next step.
-
 use super::questions::Slot;
 use autopilot_kit::cards::{self, card, decide, hint, prose, row, title};
 use autopilot_chat::widgets::{builtins, tone_line, AttentionCard};
@@ -15,7 +11,6 @@ use autopilot_ui::{role_label, Button};
 use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, SharedString, Window};
 use serde_json::Value;
 
-/// The Design chat's own widgets.
 pub(super) fn set(form: Slot) -> WidgetRegistry {
     builtins()
         .with(Brief)
@@ -28,7 +23,6 @@ pub(super) fn set(form: Slot) -> WidgetRegistry {
         .with(Answers { form })
 }
 
-/// `design.answer`: the open questions' answer form, pinned above the composer.
 struct Answers {
     form: Slot,
 }
@@ -46,7 +40,6 @@ impl ChatWidget for Answers {
     }
 }
 
-/// `design.brief`: the user's brief, its first line with the rest on demand.
 struct Brief;
 
 impl ChatWidget for Brief {
@@ -100,7 +93,6 @@ impl ChatWidget for Brief {
     }
 }
 
-/// `design.stage` / `design.question`: the agent's summary of a stage.
 struct Stage {
     question: bool,
 }
@@ -147,7 +139,6 @@ impl ChatWidget for Stage {
     }
 }
 
-/// `design.gate`: a recorded gate decision or the hand-off.
 struct Gate;
 
 impl ChatWidget for Gate {
@@ -167,8 +158,6 @@ impl ChatWidget for Gate {
     }
 }
 
-/// `design.options`: the set's names and summaries; the Options tab shows
-/// the cards and their Choose buttons.
 struct Options;
 
 impl ChatWidget for Options {
@@ -212,7 +201,6 @@ impl ChatWidget for Options {
     }
 }
 
-/// `error`: a failed stage, as the web's alert line.
 struct Failure;
 
 impl ChatWidget for Failure {
@@ -227,7 +215,6 @@ impl ChatWidget for Failure {
     }
 }
 
-/// The review's next step, pinned above the composer.
 struct Next;
 
 impl ChatWidget for Next {

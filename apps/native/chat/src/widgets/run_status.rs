@@ -1,7 +1,3 @@
-//! How a turn ended: completed (with its summary when no answer was
-//! streamed, and the screenshots the run published), failed, stalled, paused on a
-//! usage limit, interrupted and resuming, resumed, continued or cancelled.
-
 use super::images::gallery;
 use super::{detail, tone_line};
 use crate::registry::{ChatWidget, WidgetCx};

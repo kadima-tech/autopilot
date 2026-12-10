@@ -1,16 +1,3 @@
-//! Harness and model choice, in one place for every native surface.
-//!
-//! - [`policy`]: a project's harness policy (`projectHarnessPolicy`,
-//!   `projectAllowsHarness`, `projectHarnessAccount`, `projectHarnessModel`).
-//! - [`instances`]: a ready harness × account, with one labelling
-//!   (`harnessInstanceOptions` from `packages/contracts`) and usage.
-//! - [`catalog`]: the live model catalog (`catalogForAdapter`, `modelSupport`
-//!   and the picker's options and status lines from `apps/web/src/lib/models.ts`
-//!   and `ModelPicker.tsx`).
-//! - [`selection`]: one [`HarnessSelection`] (instance + model) with its
-//!   defaults, validation and request fields, and the [`PickerView`] the
-//!   GPUI picker renders.
-
 pub mod catalog;
 pub mod definition;
 pub mod instances;
@@ -32,7 +19,7 @@ pub use selection::{
 
 use crate::api::Harness;
 
-/// `HARNESS_DEFAULT_MODEL`: the explicit "use the harness's configured model".
+/// The explicit "use the harness's configured model".
 pub use autopilot_contracts::harness::HARNESS_DEFAULT_MODEL;
 /// The deterministic test double; always allowed and never takes a model.
 pub const SCRIPTED: &str = "scripted";
@@ -41,32 +28,25 @@ pub fn is_harness_default_model(value: &str) -> bool {
     autopilot_contracts::harness::is_harness_default_model(Some(value))
 }
 
-/// `normalizeHarnessModel`. An empty value is "not chosen", which differs
-/// from the harness default.
+/// An empty value is "not chosen", which differs from the harness default.
 pub fn normalize_model(value: &str, adapter: &str) -> Option<String> {
     autopilot_contracts::harness::normalize_harness_model(Some(value), Some(adapter))
 }
 
-/// `qualifiedHarnessModel`: the default sentinel names its harness.
+/// The default sentinel names its harness.
 pub fn qualified_model(adapter: &str, value: &str) -> String {
     autopilot_contracts::harness::qualified_harness_model(adapter, Some(value))
 }
 
-/// What to say when the control plane does not report which accounts are
-/// configured: it is older than this app, so the app cannot tell an account
-/// from a config a computer merely has and offers none.
 pub const CONTROL_PLANE_OUTDATED: &str = "This control plane is older than the app and does not say which accounts are set up, so none can be offered. Update the control plane, then reopen this.";
 
-/// Whether the control plane predates configured accounts: it lists
-/// profiles but states the account kind of none of them.
+/// It lists profiles but states the account kind of none of them.
 pub fn accounts_unreported(harnesses: &[Harness]) -> bool {
     let mut profiles = harnesses.iter().flat_map(|h| h.profiles.iter()).peekable();
     profiles.peek().is_some() && profiles.all(|profile| profile.account.is_none())
 }
 
-/// The harnesses a project can run on: detected, healthy, implemented and
-/// with at least one configured account, each adapter once. A harness that
-/// is installed but has no account is not offered anywhere.
+/// A harness that is installed but has no account is not offered anywhere.
 pub fn ready_harnesses(harnesses: &[Harness]) -> Vec<&Harness> {
     let mut seen: Vec<&str> = Vec::new();
     harnesses
@@ -83,7 +63,6 @@ pub fn ready_harnesses(harnesses: &[Harness]) -> Vec<&Harness> {
         .collect()
 }
 
-/// The detected harness behind an adapter (or harness id).
 pub fn harness_for<'a>(harnesses: &'a [Harness], adapter: &str) -> Option<&'a Harness> {
     let adapter = adapter.trim();
     if adapter.is_empty() {

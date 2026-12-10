@@ -1,5 +1,3 @@
-//! A one-line tooltip, the web's `title` attribute.
-
 use crate::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, AnyView, App, Context, SharedString, Window};
 
@@ -21,7 +19,6 @@ impl Render for Tip {
     }
 }
 
-/// For `.tooltip(…)` on a stateful element.
 pub fn tooltip(
     text_: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {

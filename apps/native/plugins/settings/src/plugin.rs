@@ -1,6 +1,3 @@
-//! The Settings view as the host sees it. The layout places it in the
-//! Preferences window.
-
 use autopilot_kit::screen;
 use crate::settings::{SettingsScreen, SettingsSection};
 use autopilot_kit::OtherTabs;
@@ -10,7 +7,6 @@ use autopilot_shared::bug_report::Shown;
 use gpui::{AnyView, App, Context, Entity, Window};
 
 pub const PLUGIN: &str = "autopilot.settings";
-/// The slot the sidebar's sections fill.
 const SECTIONS_SLOT: &str = "sections";
 
 pub struct SettingsPlugin;

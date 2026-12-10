@@ -1,7 +1,3 @@
-//! Deployments, releases, tags and workflows (`DeploymentSource`), read with
-//! the token the forge holds. A read that may legitimately find nothing (a
-//! repository without environments) answers empty rather than failing.
-
 use autopilot_contracts::js;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
@@ -19,7 +15,7 @@ const DEPLOYMENTS_READ: usize = 30;
 const DEPLOYMENT_STATUS_READS: usize = 6;
 const RAW: &str = "application/vnd.github.raw+json";
 
-/// `githubDeploymentState`: a deployment's state is the newest status it has; with none it is still pending.
+/// The newest status decides; with none it is still pending.
 pub fn deployment_state(status: Option<&str>) -> &'static str {
     match status {
         Some("success") => "success",

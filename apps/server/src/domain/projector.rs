@@ -1,12 +1,3 @@
-//! A workstream's projected state: status, stats, attention items and run
-//! statuses folded from its event log. Port of `project`, `lockWorkstream`
-//! and the projection write of `refreshWorkstream` in
-//! `apps/plugin-host/src/domain/projector.ts`. Both languages append to one
-//! workstream under the same advisory lock and write the same rows.
-//! `rebuildAllWorkstreams` and the view a refresh answers with stay in
-//! TypeScript: the TypeScript API rebuilds at boot, and the stream bridge
-//! reads the view back when this server announces a refresh.
-
 use std::collections::HashSet;
 
 use autopilot_contracts::discovery::discovery_attention;
@@ -26,7 +17,7 @@ use crate::domain::signals::{reaction, Reaction, Role, SignalKind};
 /// What a pause that waits for a person asks of them; the pause itself says the rest.
 pub const PAUSE_ATTENTION_DETAIL: &str = "Nothing continues this run by itself. Resume it when you are ready.";
 
-/// The events `project` reads: agent output is stream-only, and progress counts only with a step.
+/// Agent output is stream-only, and progress counts only with a step.
 pub const PROJECTION_EVENT_FILTER: &str = "type not in (
           'agent.message', 'agent.thinking', 'agent.image', 'tool.call', 'user.message'
         )
@@ -56,7 +47,6 @@ pub struct Unpushed {
     pub refused: Option<PushRefusalKind>,
 }
 
-/// Where the workstream's branch is and what the forge last said about it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceState {
     pub head_sha: Option<String>,
@@ -81,7 +71,6 @@ pub struct WorkstreamStats {
 }
 
 impl WorkstreamStats {
-    /// As `JSON.stringify` writes it.
     pub fn to_json(&self) -> Value {
         json!({
             "filesChanged": js::number_value(self.files_changed),
@@ -109,8 +98,7 @@ pub struct Projection {
     pub archived: bool,
     /// Whether the log holds an archive decision; without one the stored flag stays.
     pub archived_changed: bool,
-    /// Whether the work finished (merged or integrated) after the last archive
-    /// decision, so a restore made before the merge no longer holds it.
+    /// Finished (merged or integrated) after the last archive decision, so a restore made before the merge no longer holds.
     pub finished_since_decision: bool,
     pub attentions: Vec<DerivedAttention>,
     pub stats: WorkstreamStats,
@@ -120,7 +108,6 @@ pub struct Projection {
     pub run_statuses: Vec<(String, String)>,
 }
 
-/// One event as the projection reads it.
 pub struct LoggedEvent {
     pub kind: String,
     pub payload: Value,
@@ -130,7 +117,7 @@ struct Run {
     status: String,
 }
 
-/// A JavaScript `Map` key for a payload value (ids are strings; anything else is kept apart by its JSON).
+/// Ids are strings; any other value is kept apart by its JSON.
 fn key(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -139,7 +126,6 @@ fn key(value: Option<&Value>) -> String {
     }
 }
 
-/// `String(value)`.
 fn js_string(value: Option<&Value>) -> String {
     match value {
         None => "undefined".to_string(),
@@ -148,7 +134,6 @@ fn js_string(value: Option<&Value>) -> String {
     }
 }
 
-/// `String(value ?? fallback)`.
 fn string_or(value: Option<&Value>, fallback: &str) -> String {
     js::to_string(value).unwrap_or_else(|| fallback.to_string())
 }
@@ -157,7 +142,6 @@ fn text(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(str::to_string)
 }
 
-/// `value ?? 0` for a number the schema already checked.
 fn number_or_zero(value: Option<&Value>) -> f64 {
     match value {
         None | Some(Value::Null) => 0.0,
@@ -165,7 +149,6 @@ fn number_or_zero(value: Option<&Value>) -> f64 {
     }
 }
 
-/// `value && typeof value === "object"`.
 fn object_like(value: Option<&Value>) -> Option<Value> {
     value.filter(|value| value.is_object() || value.is_array()).cloned()
 }
@@ -178,7 +161,7 @@ fn workspace_mode(value: Option<&Value>) -> Option<WorkspaceMode> {
     value.and_then(Value::as_str).and_then(WorkspaceMode::from_wire)
 }
 
-/// Insert keeping a JavaScript `Map`'s order: an existing key stays where it was.
+/// An existing key keeps its position.
 fn touch_run(runs: &mut IndexMap<String, Run>, task_runs: &mut IndexMap<String, Vec<String>>, run_id: String, task_id: Option<String>, status: &str) {
     if let Some(run) = runs.get_mut(&run_id) {
         run.status = status.to_string();
@@ -625,8 +608,7 @@ pub fn attention_id(dedupe_key: &str) -> String {
     format!("att_{}", &hex[..12])
 }
 
-/// Hold one workstream's projection until the transaction ends; every append
-/// takes it, in either language, before it inserts.
+/// Held until the transaction ends; every append takes it before it inserts.
 pub async fn lock_workstream(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<()> {
     sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))").bind(workstream_id).execute(tx).await?;
     Ok(())
@@ -644,7 +626,6 @@ fn observed_change_link(status: Option<&Value>) -> Option<ChangeLink> {
     Some(ChangeLink { url, number: if valid { number } else { 0.0 }, provider: status.get("provider").and_then(Value::as_str).unwrap_or("").to_string() })
 }
 
-/// Whether a stored forge reading (`pr_status`) says the change request merged.
 fn reading_merged(status: Option<&Value>) -> bool {
     let Some(status) = status else { return false };
     change_merged(status.get("state").and_then(Value::as_str), status.get("merged").and_then(Value::as_bool).unwrap_or(false))
@@ -677,8 +658,6 @@ fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_arc
     })
 }
 
-/// Rebuild one workstream's projected columns, runs and attention items from
-/// its log, under its lock, in `tx`'s transaction.
 pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Option<i64>> {
     lock_workstream(tx, workstream_id).await?;
     let rows: Vec<(i64, String, Value)> = sqlx::query_as(&format!(

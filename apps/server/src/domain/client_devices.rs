@@ -1,6 +1,4 @@
-//! Trusted client devices: the native app, which never takes a lease but may
-//! receive a sealed copy of the vault key once approved. Only the public key
-//! and its fingerprint are stored; a changed key is a new device.
+//! Only the public key and its fingerprint are stored; a changed key is a new device.
 
 use autopilot_contracts::commands::DeviceRegister;
 use autopilot_contracts::harness_credentials::VaultRecipientKind;
@@ -49,9 +47,7 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<VaultDeviceView>> {
     sqlx::query("select * from client_devices order by created_at asc").fetch_all(db).await?.iter().map(view).collect()
 }
 
-/// Record one native device. Registering the same key again keeps its
-/// approval; a removed device returns as pending, and a rejected key stays
-/// rejected until the operator changes that.
+/// Registering the same key again keeps its approval; a removed device returns as pending, and a rejected key stays rejected until the operator changes that.
 pub async fn register(db: &PgPool, input: &DeviceRegister) -> sqlx::Result<Result<VaultDeviceView, String>> {
     let Some(public_key) = normalize_runtime_public_key(&input.public_key) else {
         return Ok(Err("The client device did not present a valid X25519 public key".into()));

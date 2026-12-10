@@ -1,24 +1,17 @@
-//! The user's locale and time zone, for text the app formats itself (A2UI's
-//! `formatDate`, `formatNumber` and `formatCurrency`).
-//!
-//! The rules here are pure: a [`Locale`] is plain data plus the time zone's
-//! UTC offset at an instant. The host detects the system's locale once at
-//! start (`autopilot_ui::locale`, from Foundation on macOS) and hands it to
-//! [`set`]; until then, and in tests, [`current`] is en-US in UTC.
+//! Until the host calls [`set`], and in tests, [`current`] is en-US in UTC.
 
 use std::sync::{Arc, RwLock};
 
 /// The UTC offset, in seconds, of the time zone at a Unix time in seconds.
 pub type OffsetAt = Arc<dyn Fn(i64) -> i32 + Send + Sync>;
 
-/// How numbers, money and dates read for the user.
 #[derive(Clone)]
 pub struct Locale {
     /// A BCP 47 tag, such as `en-US` or `nl-NL`.
     pub id: String,
     pub decimal: String,
     pub group: String,
-    /// Where the currency symbol goes: `true` before the number.
+    /// `true` puts the currency symbol before the number.
     pub currency_first: bool,
     /// Whether a (no-break) space separates the symbol from the number.
     pub currency_spaced: bool,
@@ -49,7 +42,6 @@ fn strings<const N: usize>(items: [&str; N]) -> [String; N] {
 }
 
 impl Locale {
-    /// en-US in UTC: what formatting uses until the host sets the system's.
     pub fn en_us() -> Self {
         Self {
             id: "en-US".into(),
@@ -92,16 +84,14 @@ impl Locale {
         }
     }
 
-    /// This locale in a time zone with a fixed `offset` (seconds east of UTC).
+    /// `offset` is in seconds east of UTC.
     pub fn with_fixed_offset(mut self, zone: &str, offset: i32) -> Self {
         self.zone = zone.to_owned();
         self.offset_at = Arc::new(move |_| offset);
         self
     }
 
-    /// Read a currency pattern such as `¤#,##0.00` or `#,##0.00 ¤` (CLDR,
-    /// `NSNumberFormatter.positiveFormat`) into [`Self::currency_first`] and
-    /// [`Self::currency_spaced`].
+    /// Patterns as CLDR and `NSNumberFormatter.positiveFormat` write them, such as `¤#,##0.00`.
     pub fn with_currency_pattern(mut self, pattern: &str) -> Self {
         let (Some(symbol), Some(digit)) = (pattern.find('¤'), pattern.find(['#', '0'])) else {
             return self;
@@ -117,9 +107,7 @@ impl Locale {
         self
     }
 
-    /// A number's digits with this locale's separators. `decimals` forces
-    /// the fraction digits; without it, up to `max_fraction` digits with
-    /// trailing zeros dropped. Groups are of three digits.
+    /// `decimals` forces the fraction digits; without it, up to `max_fraction` with trailing zeros dropped.
     pub fn number(
         &self,
         value: f64,
@@ -155,7 +143,7 @@ impl Locale {
         out
     }
 
-    /// An amount of money in ISO 4217 currency `code`.
+    /// `code` is an ISO 4217 currency code.
     pub fn currency(&self, value: f64, code: &str, decimals: f64, grouping: bool) -> String {
         let body = self.number(value.abs(), Some(decimals), grouping, 2);
         let negative = value < 0.0 && body.chars().any(|c| c.is_ascii_digit() && c != '0');
@@ -174,7 +162,7 @@ impl Locale {
     }
 }
 
-/// The digits a currency shows by default (ISO 4217 minor units).
+/// ISO 4217 minor units.
 pub fn currency_decimals(code: &str) -> f64 {
     match code {
         "JPY" | "KRW" | "VND" | "CLP" | "ISK" | "UGX" | "PYG" => 0.0,
@@ -211,7 +199,6 @@ fn currency_symbol(code: &str) -> Option<&'static str> {
 
 static CURRENT: RwLock<Option<Arc<Locale>>> = RwLock::new(None);
 
-/// Use `locale` for formatting from now on.
 pub fn set(locale: Locale) {
     if let Ok(mut current) = CURRENT.write() {
         *current = Some(Arc::new(locale));

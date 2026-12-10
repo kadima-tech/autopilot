@@ -1,13 +1,7 @@
-//! Images already on the control plane: the `AttachmentRef` / `ImageOutput`
-//! references chat entries carry, `/api/attachments/:id`, the user message's
-//! `@⟦name⟧(attachment:id)` mentions (`parseAttachmentMentions`,
-//! `attachmentForMention` and `UserMessage.tsx`), the viewer's wrap-around
-//! stepping (`ImagePreview.tsx`) and thumbnail sizing.
-
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use serde_json::Value;
 
-/// An `AttachmentRef`, plus the caption an agent gave an `ImageOutput`.
+/// Also carries the caption an agent gave an `ImageOutput`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AttachmentRef {
     pub id: String,
@@ -18,7 +12,7 @@ pub struct AttachmentRef {
 }
 
 impl AttachmentRef {
-    /// A reference with at least an id; the rest default.
+    /// Needs at least an id; the rest default.
     pub fn from_value(value: &Value) -> Option<Self> {
         let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
         let id = text("id").trim();
@@ -34,7 +28,7 @@ impl AttachmentRef {
         })
     }
 
-    /// `parseImageOutput`: id, name, type and size are all required.
+    /// Id, name, type and size are all required.
     pub fn image_output(value: &Value) -> Option<Self> {
         let complete = ["name", "mimeType"]
             .iter()
@@ -43,7 +37,6 @@ impl AttachmentRef {
         complete.then(|| Self::from_value(value)).flatten()
     }
 
-    /// The viewer's title: the caption, else the file name.
     pub fn title(&self) -> &str {
         if self.caption.is_empty() {
             &self.name
@@ -57,7 +50,6 @@ impl AttachmentRef {
     }
 }
 
-/// The attachments recorded on a user message or a task.
 pub fn attachment_refs(values: &[Value]) -> Vec<AttachmentRef> {
     values
         .iter()
@@ -65,7 +57,7 @@ pub fn attachment_refs(values: &[Value]) -> Vec<AttachmentRef> {
         .collect()
 }
 
-/// `parseImageOutputs`: malformed entries and repeated ids are dropped.
+/// Malformed entries and repeated ids are dropped.
 pub fn image_outputs(value: Option<&Value>) -> Vec<AttachmentRef> {
     let Some(Value::Array(items)) = value else {
         return Vec::new();
@@ -79,24 +71,19 @@ pub fn image_outputs(value: Option<&Value>) -> Vec<AttachmentRef> {
     out
 }
 
-/// The web's `attachmentUrl`.
 pub fn attachment_path(id: &str) -> String {
     format!("/api/attachments/{}", encode(id))
 }
 
-/// Where an image's bytes come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageSource {
-    /// A path on the control plane (`/api/attachments/…`), read with the
-    /// client's token.
+    /// Read with the client's token.
     Api(String),
-    /// An absolute URL, read without credentials.
+    /// Read without credentials.
     Remote(String),
-    /// A `data:` URI's own bytes (a generated image carried inline).
     Inline(Vec<u8>),
 }
 
-/// The bytes of a base64 `data:image/…` URI.
 fn data_uri_bytes(url: &str) -> Option<Vec<u8>> {
     use base64::Engine;
     let rest = url.strip_prefix("data:image/")?;
@@ -122,7 +109,6 @@ pub fn image_source(url: &str) -> Option<ImageSource> {
     }
 }
 
-/// The image type of `bytes`, by signature.
 pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -139,7 +125,7 @@ pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
 }
 
 impl ApiClient {
-    /// An image's bytes, capped at 32 MB.
+    /// Capped at 32 MB.
     pub fn image_bytes(&self, source: &ImageSource) -> ApiResult<Vec<u8>> {
         use std::io::Read;
         if let ImageSource::Inline(bytes) = source {
@@ -172,13 +158,12 @@ impl ApiClient {
         Ok(bytes)
     }
 
-    /// `GET /api/attachments/:id`.
     pub fn attachment(&self, id: &str) -> ApiResult<Vec<u8>> {
         self.image_bytes(&ImageSource::Api(attachment_path(id)))
     }
 }
 
-/// An `@⟦name⟧` or `@⟦name⟧(attachment:id)` mention, at byte offsets.
+/// `@⟦name⟧` or `@⟦name⟧(attachment:id)`, at byte offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentMention {
     pub name: String,
@@ -217,7 +202,6 @@ fn mention_at(text: &str, start: usize) -> Option<AttachmentMention> {
     })
 }
 
-/// `parseAttachmentMentions`: the mentions in `text`, in source order.
 pub fn parse_mentions(text: &str) -> Vec<AttachmentMention> {
     let mut out = Vec::new();
     let mut index = 0;
@@ -234,7 +218,7 @@ pub fn parse_mentions(text: &str) -> Vec<AttachmentMention> {
     out
 }
 
-/// `attachmentForMention`: by id, then by exact name, then ignoring case.
+/// By id, then by exact name, then ignoring case.
 pub fn attachment_for_mention(
     mention: &AttachmentMention,
     images: &[AttachmentRef],
@@ -255,12 +239,10 @@ pub fn attachment_for_mention(
         })
 }
 
-/// A piece of a paragraph that holds mentions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
-    /// A mention chip; `image` indexes the message's attachments, `None` when
-    /// the file is not available.
+    /// `image` indexes the message's attachments; `None` when the file is not available.
     Mention {
         name: String,
         image: Option<usize>,
@@ -270,20 +252,17 @@ pub enum Inline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptBlock {
     Markdown(String),
-    /// A paragraph with mention chips inline.
     Inline(Vec<Inline>),
 }
 
-/// How a user message lays out: its blocks, and the attachments (by index)
-/// still shown in the thumbnail row because no mention showed them inline.
+/// The thumbnail row keeps only attachments no mention showed inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptLayout {
     pub blocks: Vec<PromptBlock>,
     pub rest: Vec<usize>,
 }
 
-/// `UserMessage`: mentions become inline chips where the user wrote them
-/// (outside code fences), and an image shown inline is not repeated.
+/// Mentions outside code fences become inline chips, and an image shown inline is not repeated.
 pub fn prompt_layout(text: &str, images: &[AttachmentRef]) -> PromptLayout {
     let mentions = parse_mentions(text);
     let referenced: Vec<usize> = mentions
@@ -346,8 +325,7 @@ fn push_text(inline: &mut Vec<Inline>, text: &str) {
     }
 }
 
-/// Blank-line separated paragraphs, keeping fenced code whole; each with
-/// whether it is (or holds) a fence.
+/// Keeps fenced code whole; the flag marks a paragraph that is or holds a fence.
 fn paragraphs(text: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut lines: Vec<&str> = Vec::new();
@@ -374,7 +352,7 @@ fn paragraphs(text: &str) -> Vec<(String, bool)> {
     out
 }
 
-/// `nextImageIndex`: the viewer wraps, so it never dead-ends.
+/// Wraps around, so the viewer never dead-ends.
 pub fn next_index(index: usize, count: usize) -> usize {
     if count == 0 {
         0
@@ -383,7 +361,6 @@ pub fn next_index(index: usize, count: usize) -> usize {
     }
 }
 
-/// `previousImageIndex`.
 pub fn previous_index(index: usize, count: usize) -> usize {
     if count == 0 {
         0
@@ -392,8 +369,6 @@ pub fn previous_index(index: usize, count: usize) -> usize {
     }
 }
 
-/// Previews a result gallery shows at once for the content width: 2 at 900px,
-/// 3 at 1320px, 4 at 1600px and wider.
 pub fn gallery_visible(width: f32) -> usize {
     if width >= 1600. {
         4
@@ -404,8 +379,7 @@ pub fn gallery_visible(width: f32) -> usize {
     }
 }
 
-/// The range of previews a gallery shows: the window starting at `first`,
-/// clamped so it never runs past the end. A single image shows no controls.
+/// Clamped so it never runs past the end; a single image shows no controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GalleryWindow {
     pub start: usize,
@@ -420,7 +394,6 @@ impl GalleryWindow {
         Self { start, end: (start + visible).min(total), total }
     }
 
-    /// Whether to show the arrows and the range at all.
     pub fn scrolls(&self) -> bool {
         self.total > 1 && self.total > self.end - self.start
     }
@@ -443,7 +416,6 @@ impl GalleryWindow {
     }
 }
 
-/// The pixel size of a PNG, GIF, JPEG or WebP, from its header.
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let be16 = |at: usize| Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as u32);
     let le16 = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as u32);
@@ -496,8 +468,7 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
-/// `size` scaled down (never up) to fit `max_w` × `max_h`, like
-/// `max-width` / `max-height` with `object-fit: contain`.
+/// Scaled down, never up, like `object-fit: contain`.
 pub fn fit_within(size: (u32, u32), max_w: f32, max_h: f32) -> (f32, f32) {
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let scale = (max_w / w).min(max_h / h).min(1.);

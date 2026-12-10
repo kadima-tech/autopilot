@@ -1,7 +1,3 @@
-//! Rounded chips: the portfolio's stage filters and summary, repository
-//! chips on a card (`.project-stage-filter`, `.project-portfolio-summary`,
-//! `.project-repo-chip`), and the stage badge (`.stage-badge`).
-
 use crate::badge::Count;
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme};
@@ -12,15 +8,11 @@ use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChipSize {
-    /// Filters and summary figures.
     #[default]
     Regular,
-    /// Inline chips on a card (repositories).
     Small,
 }
 
-/// A rounded label with an optional leading dot, bold figure and count.
-/// With [`Chip::on_click`] it is a toggle that shows [`Chip::active`].
 #[derive(IntoElement)]
 pub struct Chip {
     id: Option<ElementId>,
@@ -56,13 +48,11 @@ impl Chip {
         self
     }
 
-    /// A bold figure before the label (`12 repositories`).
     pub fn figure(mut self, figure: impl Into<SharedString>) -> Self {
         self.figure = Some(figure.into());
         self
     }
 
-    /// A leading dot in this colour (a stage).
     pub fn dot(mut self, color: u32) -> Self {
         self.dot = Some(color);
         self
@@ -78,13 +68,11 @@ impl Chip {
         self
     }
 
-    /// Faint text: a placeholder or overflow chip.
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
     }
 
-    /// A dashed border: an empty slot ("No repositories").
     pub fn dashed(mut self) -> Self {
         self.dashed = true;
         self
@@ -179,7 +167,6 @@ impl RenderOnce for Chip {
     }
 }
 
-/// `.stage-badge`: a project's lifecycle stage, dot and label in its colours.
 #[derive(IntoElement)]
 pub struct StageBadge {
     stage: SharedString,

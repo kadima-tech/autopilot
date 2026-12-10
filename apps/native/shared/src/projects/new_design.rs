@@ -1,8 +1,3 @@
-//! The New design dialog, a port of the former workbench `NewDesignDialog`:
-//! its wording, the starting project, and the `projectTask.create` payload
-//! that records a feature ticket with Needs design, which creates the design
-//! ticket the Design screen then opens.
-
 use crate::api::Project;
 use crate::design::ProjectTask;
 use crate::present::plural;
@@ -27,7 +22,6 @@ pub const COUNT_LABEL: &str = "Designs in the first pass";
 pub const COUNT_HINT: &str = "One or more directions. Four is the default recommendation, not a rule; you can change the count before the next iteration without restarting the session. The requested and produced counts stay visible.";
 pub const DEFAULT_COUNT: i64 = 4;
 
-/// The count choices shared by the New design and Next request dialogs.
 pub fn count_choices() -> Vec<String> {
     (1..=8)
         .map(|count| format!("{count} direction{}", plural(count)))
@@ -37,7 +31,6 @@ pub const EMPTY_TITLE: &str = "Give the idea room to take shape.";
 pub const EMPTY_BODY: &str = "Talk the brief through with the design agent, compare the directions you asked for in the canvas, then keep one and build its clickable prototype.";
 pub const EMPTY_ACTION: &str = "Create a design";
 
-/// The project tab's project, or the first project under All Work.
 pub fn default_project(projects: &[Project], scope: Option<&str>) -> String {
     scope
         .map(str::to_owned)
@@ -45,7 +38,6 @@ pub fn default_project(projects: &[Project], scope: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// Screens in scope: one per line or comma, blanks dropped.
 pub fn screens(text: &str) -> Vec<String> {
     text.split(['\n', ','])
         .map(str::trim)
@@ -54,7 +46,6 @@ pub fn screens(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `projectTask.create` with Needs design, or the web's refusal.
 pub fn payload(
     project_id: &str,
     title: &str,
@@ -87,7 +78,6 @@ pub fn payload(
     Ok(payload)
 }
 
-/// The design ticket made for the feature ticket `projectTask.create` returned.
 pub fn created_design<'a>(
     tasks: &'a [ProjectTask],
     result: Option<&Value>,

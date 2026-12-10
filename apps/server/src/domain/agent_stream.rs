@@ -1,6 +1,3 @@
-//! What an intent-only chat (PM, breakout, Head of Product) stores for one
-//! streamed worker event. Port of `apps/api/src/domain/chat/agent-stream.ts`.
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::chat::CHAT_AGENT_STREAM_TYPES;
@@ -20,7 +17,7 @@ fn planning_operation(operation: &str) -> &'static str {
     }
 }
 
-/// What the agent is doing, in words safe to show beside a PM answer (`agentIntent`).
+/// In words safe to show beside a PM answer.
 fn agent_intent(kind: &str, payload: &Map<String, Value>) -> Option<String> {
     if kind != "run.progress" && kind != "tool.call" {
         return None;
@@ -42,9 +39,7 @@ fn agent_intent(kind: &str, payload: &Map<String, Value>) -> Option<String> {
     (!message.is_empty() && !NOISE.is_match(js::trim(&message))).then(|| js::truncate(&message, 500))
 }
 
-/// The rows stored for one streamed event (`agentStreamRows`): the raw event
-/// and the `agent.progress` line shown instead of shell arguments.
-/// `agent.message` is left to the caller.
+/// The raw event and an `agent.progress` line shown instead of shell arguments; `agent.message` is left to the caller.
 pub fn agent_stream_rows(kind: &str, raw: &Value) -> Vec<(String, Map<String, Value>)> {
     let payload = raw.as_object().cloned().unwrap_or_default();
     let mut rows = Vec::new();

@@ -1,8 +1,3 @@
-//! `GET /api/workstreams/:id/stages`: the Discovery, implementation and
-//! Review stages of a workstream, as `{ workstreamId, stages }`
-//! (`autopilot_contracts::stages`). New in this server, with no TypeScript
-//! handler; `domain::stages` says where each stage is read from.
-
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::Router;

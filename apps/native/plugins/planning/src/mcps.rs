@@ -1,11 +1,3 @@
-//! The MCPs tab: the project's own MCP servers with their state, an add form,
-//! and a drawer for one server's per-agent access and credentials. Writes are
-//! the `project.mcp.*` commands, the same configuration the PM's `save_mcp`
-//! applies. A credential is never typed here: asking for one opens the
-//! protected reply in the PM conversation, and this tab only shows whether it
-//! is stored. An OAuth server signs in through the browser: the tab opens
-//! the authorization page and the server keeps the tokens.
-
 use super::tabs::note;
 use super::{Loaded, PlanningScreen};
 use autopilot_kit::cards::{card, hint, row, title};
@@ -21,22 +13,16 @@ use autopilot_ui::choice::ChoiceBuilder;
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString, Window};
 
-/// The width of the access drawer.
 const DRAWER_WIDTH: f32 = 340.;
 
-/// What the MCPs tab holds besides the loaded list.
 pub(super) struct McpTab {
     pub(super) list: Loaded<ProjectMcps>,
-    /// One read in flight; a reload asked for meanwhile (a save's hint) runs after it.
     read: screen::Coalesced,
     query: Entity<TextInput>,
     /// 0 is "All", 1 is "Needs attention".
     filter: usize,
-    /// The server whose drawer is open.
     open: Option<String>,
-    /// The agents ticked in the drawer, until saved.
     draft: Vec<String>,
-    /// The server `draft` was taken from, so a drawer restored on launch fills it once.
     draft_for: Option<String>,
     adding: bool,
     http: bool,
@@ -47,7 +33,6 @@ pub(super) struct McpTab {
     url: Entity<TextInput>,
     credentials: Entity<TextInput>,
     client_id: Entity<TextInput>,
-    /// A removal waits for a second click.
     confirm_remove: bool,
     busy: bool,
     error: Option<String>,
@@ -83,8 +68,6 @@ impl McpTab {
     }
 
     pub(super) fn reset(&mut self) {
-        // A drawer restored from the state file survives the first project it
-        // is opened for; one for a project that was loaded closes.
         if !self.list.key.is_empty() {
             self.open = None;
         }
@@ -114,7 +97,6 @@ impl McpTab {
 }
 
 impl PlanningScreen {
-    /// The drawer open at launch, as the state file remembered it.
     pub fn with_open_mcp(mut self, id: Option<String>) -> Self {
         self.mcps.open = id;
         self
@@ -124,8 +106,6 @@ impl PlanningScreen {
         self.mcps.open.as_deref()
     }
 
-    /// Whether to read the list again: always on opening the tab, and on a
-    /// change hint while the tab shows or a list for this project is held.
     pub(super) fn mcps_should_reload(&self, hint: bool) -> bool {
         list_should_reload(
             self.tab == PlanningTab::Mcps,
@@ -159,13 +139,10 @@ impl PlanningScreen {
             move |this, result, cx| {
                 this.mcps.list.loading = false;
                 let again = this.mcps.read.finish();
-                // An answer for a project no longer selected is dropped; the
-                // queued read is for the one that is.
                 let current = this.mcps.list.key == project;
                 match result {
                     _ if !current => {}
                     Ok(view) => {
-                        // A drawer for a server that is gone closes.
                         if this
                             .mcps
                             .open
@@ -204,7 +181,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// "Ask the PM to add one": the Conversation tab with the request started.
     fn ask_pm_for_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_tab(PlanningTab::Conversation, cx);
         if let Some((_, chat)) = &self.chat {
@@ -218,8 +194,6 @@ impl PlanningScreen {
         }
     }
 
-    /// Save the new server, then ask for each credential it lacks through the
-    /// protected reply in the PM conversation.
     fn add_mcp(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -248,8 +222,6 @@ impl PlanningScreen {
                         client.request_mcp_credential(&project, &mcp.id, &credential.env_var)?;
                         asked += 1;
                     }
-                    // An OAuth server goes straight to its sign-in; a refusal
-                    // there leaves the server saved, showing why in its drawer.
                     if mcp.is_oauth() {
                         sign_in = Some(client.start_mcp_oauth(&project, &mcp.id));
                     }
@@ -260,7 +232,6 @@ impl PlanningScreen {
                 this.mcps.busy = false;
                 match result {
                     Ok((saved, asked, sign_in)) => {
-                        // A refused sign-in says why in the tab; no browser opens.
                         match sign_in {
                             Some(Ok(url)) => cx.open_url(&url),
                             Some(Err(error)) => this.mcps.error = Some(error.message()),
@@ -283,7 +254,6 @@ impl PlanningScreen {
                             this.mcps.draft_for = Some(mcp.id);
                             this.mcps.draft = mcp.access;
                         }
-                        // The protected prompt lives in the PM conversation.
                         if asked > 0 && this.chat.is_some() {
                             this.set_tab(PlanningTab::Conversation, cx);
                         }
@@ -319,7 +289,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Replace or enter one credential: the protected reply, in the PM conversation.
     fn ask_mcp_credential(&mut self, env_var: String, cx: &mut Context<Self>) {
         let (Some(project), Some(server)) = (self.project.clone(), self.mcps.open_server().cloned())
         else {
@@ -344,8 +313,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Open the server's sign-in page in the browser. The tab refreshes when
-    /// the browser comes back, since the callback announces the change.
     fn sign_in_mcp(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(server)) = (self.project.clone(), self.mcps.open_server().cloned())
         else {
@@ -373,7 +340,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Forget the server's tokens; it then waits for a new sign-in.
     fn disconnect_mcp(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(server)) = (self.project.clone(), self.mcps.open_server().cloned())
         else {
@@ -505,7 +471,6 @@ impl PlanningScreen {
         self.mcp_layout(body.into_any_element(), cx)
     }
 
-    /// The list and, when a server is open, its drawer beside it.
     fn mcp_layout(&self, list: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let drawer = self
@@ -843,7 +808,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// An OAuth server's sign-in: its state and the buttons that change it.
     fn render_mcp_sign_in(&self, server: &ProjectMcp, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.mcps;
         div()

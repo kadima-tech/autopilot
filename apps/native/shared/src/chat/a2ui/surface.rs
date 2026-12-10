@@ -1,12 +1,4 @@
-//! One A2UI surface: its component map (the adjacency list), its data model,
-//! and the resolution of both into a tree a view can draw.
-//!
-//! Components arrive in any order and are stored by ID; [`Surface::resolve`]
-//! rebuilds the tree from `root` on demand, resolving every dynamic value
-//! against the data model and the template scope it sits in. A missing child
-//! becomes a placeholder, never an error (progressive rendering). Input
-//! components report the data path they are bound to, and the view writes
-//! edits back through [`Surface::write`] (two-way binding).
+//! A missing child resolves to a placeholder, never an error, so a partial surface still renders.
 
 use super::catalog::{check_component, component, BASIC_CATALOG_ID};
 use super::data::{self, pointer, Tokens};
@@ -15,7 +7,6 @@ use super::message;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 
-/// A message that could not be applied, for an `error` back to the agent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     pub code: String,
@@ -33,7 +24,6 @@ impl Report {
     }
 }
 
-/// The deepest tree and the most nodes one resolution builds.
 const MAX_DEPTH: usize = 48;
 const MAX_NODES: usize = 4000;
 
@@ -51,12 +41,10 @@ pub enum IconName {
     Svg(String),
 }
 
-/// What the input components share.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Input {
     /// Where an edit is written, when the value is a data binding.
     pub binding: Option<Tokens>,
-    /// The messages of the failed `@checks`.
     pub problems: Vec<String>,
 }
 
@@ -75,7 +63,6 @@ pub struct Node {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// A child that is not (yet) defined, or cannot be shown.
     Missing,
     Text {
         text: String,
@@ -168,7 +155,6 @@ pub enum Kind {
     },
 }
 
-/// A resolved tree and what went wrong resolving it.
 #[derive(Debug, Clone, Default)]
 pub struct Resolved {
     /// `None` until a component with ID `root` exists.
@@ -176,12 +162,9 @@ pub struct Resolved {
     pub errors: Vec<EvalError>,
 }
 
-/// What activating a button does.
 #[derive(Debug, Clone, Default)]
 pub struct Activation {
-    /// The `action` message for the agent.
     pub message: Option<Value>,
-    /// The `userMessage` it carries, for the transcript.
     pub effects: Vec<Effect>,
     pub errors: Vec<EvalError>,
 }
@@ -212,14 +195,11 @@ impl Surface {
         &self.data
     }
 
-    /// Changes whenever the components or the data change.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// Store a list of components, `under` the JSON Pointer of the message
-    /// that carried them. A component that does not validate or does not
-    /// resolve to a catalog is skipped and reported; the rest are kept.
+    /// A component that does not validate or resolve to a catalog is skipped and reported; the rest are kept.
     pub fn apply_components(&mut self, list: &[Value], under: &str) -> Vec<Report> {
         let mut reports = Vec::new();
         for (ix, value) in list.iter().enumerate() {
@@ -251,8 +231,7 @@ impl Surface {
         reports
     }
 
-    /// Upsert (or, for `null`, remove) the value at `path`; no path replaces
-    /// the whole model.
+    /// `null` removes the value; no path replaces the whole model.
     pub fn apply_data(&mut self, path: Option<&str>, value: Value, under: &str) -> Vec<Report> {
         let Some(tokens) = data::parse_absolute(path.unwrap_or("/")) else {
             return vec![Report::validation(format!("{under}/path"), "`path` must be a JSON Pointer starting with `/`")];
@@ -269,13 +248,11 @@ impl Surface {
         Vec::new()
     }
 
-    /// Replace the initial data model (from `createSurface`).
     pub fn set_data(&mut self, value: Value) {
         self.data = value;
         self.revision += 1;
     }
 
-    /// Write a user's edit to the bound path (two-way binding).
     pub fn write(&mut self, tokens: &[String], value: Value) {
         if data::get(&self.data, tokens) != Some(&value) && data::set(&mut self.data, tokens, value) {
             self.revision += 1;
@@ -286,7 +263,6 @@ impl Surface {
         self.components.get(id)?.as_object()
     }
 
-    /// Build the tree from `root`.
     pub fn resolve(&self) -> Resolved {
         let resolver = Resolver {
             surface: self,
@@ -304,7 +280,6 @@ impl Surface {
         }
     }
 
-    /// Run the action of the button `id` in the template scope it was drawn in.
     pub fn activate(&self, id: &str, scope: &[String], indices: &[usize], millis: i64) -> Activation {
         let resolver = Resolver {
             surface: self,
@@ -390,7 +365,6 @@ impl Resolver<'_> {
         c.get(name).and_then(Value::as_bool).unwrap_or(false)
     }
 
-    /// The messages of the `@checks` that fail.
     fn problems(&self, c: &Map<String, Value>, scope: &[String], indices: &[usize]) -> Vec<String> {
         let mut out = Vec::new();
         for check in c.get("@checks").and_then(Value::as_array).into_iter().flatten() {
@@ -705,7 +679,6 @@ mod tests {
         let kids = column(&root);
         assert!(matches!(&kids[0].kind, Kind::Text { text, .. } if text == "Hi Ada"));
         assert_eq!(kids[1].kind, Kind::Missing);
-        // No root, nothing to draw.
         assert!(Surface::new("t", None, false).resolve().root.is_none());
     }
 
@@ -767,7 +740,6 @@ mod tests {
         assert!(!enabled);
         assert!(surface.activate("b", &[], &[], 0).message.is_none());
 
-        // Typing writes through the binding; the button's checks now pass.
         surface.write(&["form".into(), "email".into()], json!("ada@example.com"));
         let root = surface.resolve().root.unwrap();
         let Kind::Button { enabled, .. } = &column(&root)[1].kind else { panic!() };
@@ -820,7 +792,6 @@ mod tests {
         assert_eq!(reports[0].path, "/updateComponents/components/1/text");
         assert!(surface.component("ok").is_some() && surface.component("bad").is_none());
 
-        // With no catalog anywhere, nothing renders.
         let mut bare = Surface::new("s", None, false);
         let reports = bare.apply_components(&[json!({"id": "a", "component": "Text", "text": "x"})], "/updateComponents");
         assert_eq!(reports.len(), 1);

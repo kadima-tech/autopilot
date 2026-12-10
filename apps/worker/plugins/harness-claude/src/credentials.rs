@@ -1,11 +1,4 @@
-//! Claude Code credentials, keyed by the config directory they belong to.
-//!
-//! A machine can hold several Claude logins (`~/.claude`, `~/.claude-work`,
-//! …). Reading the wrong one attributes one account's plan to another and
-//! signs a run in as the wrong person. macOS stores each config directory
-//! under its own keychain service (`Claude Code-credentials-<sha256(dir)[:8]>`)
-//! while the default `~/.claude` keeps the bare name; other platforms use
-//! `<dir>/.credentials.json`.
+//! macOS keys each config directory's keychain service by `sha256(dir)[:8]` (bare name for `~/.claude`); other platforms use `<dir>/.credentials.json`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -38,11 +31,7 @@ fn absolute(path: &str) -> PathBuf {
     }
 }
 
-/// The config directory whose sign-in the runtime itself runs under.
-///
-/// Claude Code reads credentials from `CLAUDE_SECURESTORAGE_CONFIG_DIR` first
-/// and only then from `CLAUDE_CONFIG_DIR`. An empty override is meaningful: it
-/// pins the default store even when `CLAUDE_CONFIG_DIR` points elsewhere.
+/// An empty `CLAUDE_SECURESTORAGE_CONFIG_DIR` pins the default store even when `CLAUDE_CONFIG_DIR` points elsewhere.
 pub fn ambient_config_dir() -> PathBuf {
     if let Ok(secure) = std::env::var("CLAUDE_SECURESTORAGE_CONFIG_DIR") {
         return if secure.is_empty() { default_config_dir() } else { absolute(&secure) };
@@ -53,8 +42,7 @@ pub fn ambient_config_dir() -> PathBuf {
     }
 }
 
-/// The secure-store override for one config directory: empty for the
-/// default, because naming it explicitly selects a different, empty store.
+/// Empty for the default, because naming it explicitly selects a different, empty store.
 fn secure_storage(dir: &Path) -> String {
     if is_default(dir) {
         String::new()
@@ -63,9 +51,7 @@ fn secure_storage(dir: &Path) -> String {
     }
 }
 
-/// The two config variables a Claude run needs: `CLAUDE_CONFIG_DIR` is the
-/// per-run snapshot whose settings apply, `CLAUDE_SECURESTORAGE_CONFIG_DIR`
-/// the account whose sign-in the run must use.
+/// `CLAUDE_CONFIG_DIR` is the per-run snapshot whose settings apply, `CLAUDE_SECURESTORAGE_CONFIG_DIR` the account whose sign-in the run uses.
 pub fn claude_run_config_env(config_dir: &Path, credential_source: &Path) -> Env {
     Env::from([
         ("CLAUDE_CONFIG_DIR".to_owned(), config_dir.display().to_string()),
@@ -73,13 +59,11 @@ pub fn claude_run_config_env(config_dir: &Path, credential_source: &Path) -> Env
     ])
 }
 
-/// `configEnv` for a config directory.
 pub fn config_env(config_path: &Path) -> Env {
     Env::from([("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_owned(), secure_storage(config_path))])
 }
 
-/// A profile's source may be a single `.claude.json`; credential and app-state
-/// lookups are directory-scoped, so a file resolves to its directory.
+/// Credential and app-state lookups are directory-scoped, so a `.claude.json` resolves to its directory.
 pub fn config_dir(path_or_file: &Path) -> PathBuf {
     let base = path_or_file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let parent = path_or_file.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -94,7 +78,6 @@ pub fn config_dir(path_or_file: &Path) -> PathBuf {
     parent
 }
 
-/// The macOS keychain service Claude Code uses for one config directory.
 pub fn claude_keychain_service(dir: &Path) -> String {
     if is_default(dir) {
         return KEYCHAIN_SERVICE.to_owned();
@@ -125,8 +108,7 @@ fn has_claude_login(blob: &str) -> bool {
     filled("accessToken") || filled("refreshToken")
 }
 
-/// The candidate that carries a Claude login, else the first one found. One
-/// service can hold several items (MCP OAuth tokens share the name).
+/// One service can hold several items (MCP OAuth tokens share the name).
 pub fn pick_claude_credential_blob(candidates: &[Option<String>]) -> Option<String> {
     let present: Vec<&String> = candidates.iter().flatten().filter(|blob| !blob.is_empty()).collect();
     present.iter().find(|blob| has_claude_login(blob)).or(present.first()).map(|blob| (*blob).clone())
@@ -156,8 +138,7 @@ async fn credential_file(dir: &Path) -> Option<String> {
     tokio::fs::read_to_string(&file).await.ok()
 }
 
-/// The raw credential JSON for a config directory. On macOS the keychain is
-/// the live store; a leftover file can be older than the refreshed token.
+/// On macOS the keychain is the live store; a leftover file can be older than the refreshed token.
 pub async fn credential_blob(dir: &Path) -> Option<String> {
     if cfg!(target_os = "macos") {
         if let Some(blob) = read_keychain(&claude_keychain_service(dir)).await {
@@ -167,8 +148,7 @@ pub async fn credential_blob(dir: &Path) -> Option<String> {
     credential_file(dir).await
 }
 
-/// Where Claude Code keeps `.claude.json` for a config directory: beside the
-/// default directory, inside a custom one.
+/// Beside the default directory, inside a custom one.
 pub fn app_state_file(dir: &Path) -> PathBuf {
     if is_default(dir) {
         PathBuf::from(format!("{}.json", dir.display()))
@@ -180,15 +160,13 @@ pub fn app_state_file(dir: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct ClaudeOAuth {
     pub access_token: String,
-    /// A refresh token is stored, so Claude Code can renew an expired token itself.
     pub refreshable: bool,
     pub subscription_type: Option<String>,
     pub rate_limit_tier: Option<String>,
     pub expires_at: Option<f64>,
 }
 
-/// The OAuth sign-in stored for exactly this config directory. Never falls
-/// back to the default account: a variant must not inherit it.
+/// Never falls back to the default account: a variant must not inherit it.
 pub async fn read_oauth(dir: &Path) -> Option<ClaudeOAuth> {
     let raw: Value = serde_json::from_str(&credential_blob(dir).await?).ok()?;
     let oauth = raw.get("claudeAiOauth");
@@ -209,7 +187,6 @@ mod tests {
     #[test]
     fn keychain_services_follow_claude_code() {
         assert_eq!(claude_keychain_service(&default_config_dir()), "Claude Code-credentials");
-        // Claude Code's own naming rule: sha256(configDir)[:8].
         assert_eq!(claude_keychain_service(Path::new("/Users/me/.ccs/instances/iveg50")), "Claude Code-credentials-12505236");
         assert_eq!(
             claude_keychain_service(Path::new("/Users/me/.ccs/instances/iveg50/")),

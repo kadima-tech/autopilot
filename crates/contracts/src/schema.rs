@@ -1,15 +1,5 @@
-//! A zod-compatible schema runtime.
-//!
-//! The contract was first validated with zod 4. This module keeps those rules:
-//! it validates and normalises a [`serde_json::Value`] (trimming, lower-casing, applying defaults, dropping
-//! unknown keys) and reports [`Issue`]s with zod's own codes, paths and
-//! messages, so a bad request is answered with the sentence clients already
-//! know.
-//!
-//! Contract types get their schema from `#[contract]`; [`parse`] runs it and
-//! deserialises the normalised value into the typed struct. The shared
-//! conformance fixture (`crates/contracts/data/fixtures/conformance.json`) holds
-//! zod's recorded verdicts, and the schemas here must keep giving them.
+//! A zod-compatible schema runtime: validates and normalises a [`serde_json::Value`] and reports
+//! [`Issue`]s with zod's codes, paths and messages, as recorded in `data/fixtures/conformance.json`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -30,7 +20,7 @@ pub fn parse<T: Contract>(value: &Value) -> Result<T, ContractError> {
     serde_json::from_value(normalized).map_err(|err| ContractError::single(IssueCode::Custom, Vec::new(), err.to_string()))
 }
 
-/// Like [`parse`], for a value that may be absent (a missing payload is `{}`, as in zod's `payload ?? {}`).
+/// Like [`parse`], for a value that may be absent (read as `{}`).
 pub fn parse_or_empty<T: Contract>(value: Option<&Value>) -> Result<T, ContractError> {
     match value {
         Some(value) if !value.is_null() => parse(value),
@@ -42,10 +32,6 @@ pub fn parse_or_empty<T: Contract>(value: Option<&Value>) -> Result<T, ContractE
 pub fn parse_opt<T: Contract>(value: &Value) -> Option<T> {
     parse(value).ok()
 }
-
-/* ------------------------------------------------------------------ */
-/* Issues                                                              */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,9 +87,7 @@ pub struct Issue {
     pub code: IssueCode,
     pub path: Vec<PathSegment>,
     pub message: String,
-    /// zod aborts the rest of a schema after a type-level failure (a wrong
-    /// type, a bad enum value, a failed union) but not after a failed check (a
-    /// length, a bound, a pattern), so a refinement still runs after the latter.
+    /// zod aborts a schema after a type-level failure but not after a failed check, so a refinement still runs after the latter.
     #[serde(skip)]
     pub fatal: bool,
 }
@@ -114,8 +98,7 @@ impl Issue {
     }
 }
 
-/// Every issue a value failed with, in zod's order. `issues[0].message` is what
-/// the API answers with.
+/// Every issue a value failed with, in zod's order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractError {
     pub issues: Vec<Issue>,
@@ -139,10 +122,6 @@ impl fmt::Display for ContractError {
 }
 
 impl std::error::Error for ContractError {}
-
-/* ------------------------------------------------------------------ */
-/* Schemas                                                             */
-/* ------------------------------------------------------------------ */
 
 type Refinement = Arc<dyn Fn(&Value) -> Vec<Issue> + Send + Sync>;
 
@@ -252,7 +231,6 @@ impl fmt::Debug for Schema {
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 impl Schema {
-    /* -------- constructors (zod's `z.*`) -------- */
 
     pub fn string() -> Self {
         Schema::String(Vec::new())
@@ -323,8 +301,7 @@ impl Schema {
         Schema::Union(members)
     }
 
-    /// `z.discriminatedUnion(key, ...)`: each variant is an object schema
-    /// without the key, which this union checks and writes first.
+    /// `z.discriminatedUnion(key, ...)`: each variant is an object schema without the key, which this union checks and writes first.
     pub fn discriminated_union<S: Into<String>>(key: &str, variants: Vec<(S, &'static Schema)>) -> Self {
         Schema::DiscriminatedUnion {
             key: key.to_string(),
@@ -332,8 +309,7 @@ impl Schema {
         }
     }
 
-    /// `z.coerce.number()` (or `.int()` on it): the input goes through
-    /// JavaScript's `Number()` first.
+    /// `z.coerce.number()` (or `.int()` on it): the input goes through JavaScript's `Number()` first.
     pub fn coerce(inner: Schema) -> Self {
         Schema::Coerce(Box::new(inner))
     }
@@ -342,9 +318,7 @@ impl Schema {
         Schema::Refine(Box::new(inner), Arc::new(check))
     }
 
-    /// One variant of a discriminated union on its own: the variant's object
-    /// with the discriminator as a literal first field (`MemoryAssessSchema`
-    /// beside `MemoryToolSchema`).
+    /// One variant of a discriminated union on its own, with the discriminator as a literal first field.
     pub fn with_tag(key: &str, tag: &str, variant: &'static Schema) -> Self {
         let mut fields = vec![Field::new(key, Schema::literal(Value::String(tag.to_string())))];
         fields.extend(Schema::object_fields(variant));
@@ -360,8 +334,6 @@ impl Schema {
             _ => panic!("only an object contract can be flattened"),
         }
     }
-
-    /* -------- checks (zod's chained methods) -------- */
 
     fn push_string(mut self, check: StringCheck) -> Self {
         match &mut self {
@@ -391,8 +363,7 @@ impl Schema {
         self.push_string(StringCheck::StartsWith(prefix.to_string()))
     }
 
-    /// `.regex(/pattern/flags)`. The message quotes the pattern exactly as zod
-    /// does.
+    /// `.regex(/pattern/flags)`; the message quotes the pattern exactly as zod does.
     pub fn regex(self, pattern: &str, flags: &str, message: Option<&str>) -> Self {
         let compiled = if flags.contains('i') { format!("(?i){pattern}") } else { pattern.to_string() };
         let regex = Regex::new(&compiled).expect("contract regex compiles");
@@ -427,9 +398,6 @@ impl Schema {
         value.apply_max(self, Some(message.to_string()))
     }
 
-    /* -------- parsing -------- */
-
-    /// Validate and normalise `value`.
     pub fn parse(&self, value: &Value) -> Result<Value, ContractError> {
         let mut issues = Vec::new();
         let mut path = Vec::new();
@@ -518,8 +486,7 @@ impl Schema {
                     length_checks_after_abort(input, min.as_ref(), max.as_ref(), path, issues);
                     return None;
                 };
-                // zod checks the upper bound before reading the elements and
-                // stops there, so an oversized array costs nothing to reject.
+                // zod checks the upper bound before reading the elements and stops there.
                 if let Some(max) = max {
                     if items.len() > max.value {
                         issues.push(Issue {
@@ -661,8 +628,7 @@ impl Schema {
             Schema::Refine(inner, check) => {
                 let before = issues.len();
                 let output = inner.run(input, path, issues);
-                // Like zod, a refinement still runs after failed checks, but not
-                // after a type-level failure.
+                // Like zod, a refinement still runs after failed checks, but not after a type-level failure.
                 if !issues[before..].iter().any(|issue| issue.fatal) {
                     if let Some(value) = &output {
                         for mut issue in check(value) {
@@ -760,9 +726,7 @@ fn string_bounds(checks: &[StringCheck]) -> (Option<&Bound<usize>>, Option<&Boun
     (min, max)
 }
 
-/// zod's length checks carry a `when` guard instead of stopping at a failed
-/// type check: they still run on whatever raw input has a `length`, worded by
-/// that input's own type ("expected string to have …" on an array schema).
+/// zod's length checks still run after a failed type check on any raw input with a `length`, worded by that input's own type.
 fn length_checks_after_abort(
     input: Option<&Value>,
     min: Option<&Bound<usize>>,
@@ -903,10 +867,6 @@ impl IntoBound for f64 {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* JavaScript semantics                                                */
-/* ------------------------------------------------------------------ */
-
 fn received(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -945,8 +905,7 @@ pub fn js_to_number(value: Option<&Value>) -> f64 {
     }
 }
 
-/// `Number(text)`: whitespace-trimmed, empty is 0, `0x`/`0o`/`0b` prefixes,
-/// `Infinity`, otherwise the whole string must be a decimal literal.
+/// `Number(text)`: whitespace-trimmed, empty is 0, `0x`/`0o`/`0b` prefixes and `Infinity`, else a whole decimal literal.
 pub fn js_string_to_number(text: &str) -> f64 {
     let text = js_trim(text);
     if text.is_empty() {
@@ -1000,9 +959,7 @@ pub fn js_length(value: &str) -> usize {
     value.encode_utf16().count()
 }
 
-/// Whitespace as `String.prototype.trim` defines it (ECMAScript WhiteSpace and
-/// LineTerminator), which differs from Rust's `char::is_whitespace` on U+FEFF
-/// and U+0085.
+/// `String.prototype.trim` whitespace, which differs from `char::is_whitespace` on U+FEFF and U+0085.
 pub fn js_is_whitespace(ch: char) -> bool {
     matches!(
         ch,

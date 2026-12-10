@@ -1,10 +1,4 @@
-//! Agent Markdown as a small block tree a native view can lay out: headings,
-//! paragraphs, lists, quotes, fenced code, tables and rules, with bold /
-//! italic / strikethrough / inline code / link spans. Raw HTML is kept as text.
-//! A reference id (a task, workstream, run, planning action or note) in prose,
-//! bold, lists or tables becomes its own span carrying the id, as does an
-//! inline code span that holds only ids. Fenced code, a code span that merely
-//! contains an id (a command line) and an existing link stay literal.
+//! Raw HTML is kept as text; fenced code, a code span merely containing an id, and existing links stay literal.
 
 use crate::refs;
 use pulldown_cmark::{
@@ -19,7 +13,7 @@ pub struct Span {
     pub strike: bool,
     pub code: bool,
     pub link: Option<String>,
-    /// A reference: `text` is the raw id, which the renderer resolves.
+    /// The raw id, which the renderer resolves.
     pub reference: Option<String>,
 }
 
@@ -34,7 +28,6 @@ impl Span {
     }
 }
 
-/// A table column's alignment, from the delimiter row.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Alignment {
     #[default]
@@ -82,12 +75,10 @@ struct TableState {
     alignments: Vec<Alignment>,
     header: Vec<Vec<Span>>,
     rows: Vec<Vec<Vec<Span>>>,
-    /// The cells of the row being parsed.
     cells: Vec<Vec<Span>>,
     in_head: bool,
 }
 
-/// Plain text of a run of spans, e.g. for tests and accessibility.
 pub fn plain(spans: &[Span]) -> String {
     spans.iter().map(|span| span.text.as_str()).collect()
 }
@@ -150,8 +141,7 @@ impl Builder {
         });
     }
 
-    /// End a table cell: keep its inline spans, even when the cell is empty,
-    /// so columns stay aligned across rows.
+    /// Kept even when empty, so columns stay aligned across rows.
     fn finish_cell(&mut self) {
         let spans = match self.inline.take() {
             Some((_, spans)) => trim_spans(spans),
@@ -193,10 +183,7 @@ fn trim_spans(mut spans: Vec<Span>) -> Vec<Span> {
     split_references(spans)
 }
 
-/// Give every reference id a span of its own. Runs on the merged spans, so
-/// an id the parser emitted in pieces is still found whole. A code span that
-/// is only ids (as agents write them: `` `ptask_…` ``) reads as prose, so its
-/// ids resolve like any other; one with anything else in it stays code.
+/// Runs on merged spans so an id emitted in pieces is found whole; a code span of only ids reads as prose.
 fn split_references(spans: Vec<Span>) -> Vec<Span> {
     let mut out = Vec::with_capacity(spans.len());
     for mut span in spans {
@@ -615,8 +602,6 @@ mod tests {
             .any(|s| s.reference.is_none() && s.text == ", then ("));
     }
 
-    /// How a PM or worker writes ids: in code spans, bold, lists, of every
-    /// kind. Each is a reference, and a code span of only ids is no longer code.
     #[test]
     fn agent_written_ids_of_every_kind_become_references() {
         let blocks = parse(concat!(

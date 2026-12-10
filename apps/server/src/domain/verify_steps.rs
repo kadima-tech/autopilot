@@ -1,7 +1,4 @@
-//! The run, build and test steps a finished task offers, from the project's
-//! playbook, each with what the worker itself established: a step the worker
-//! never ran is `unverified`, never reported as working. Port of
-//! `apps/api/src/domain/verify-steps.ts`.
+//! A step the worker never ran is `unverified`, never reported as working.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -11,7 +8,6 @@ use autopilot_contracts::js;
 use regex::Regex;
 use serde_json::{json, Value};
 
-/// A tool call the worker made, as the run's events recorded it.
 pub struct WorkerCommand {
     pub command: String,
     pub ok: bool,
@@ -41,7 +37,6 @@ fn squash(text: &str) -> String {
     js::trim(text).split(js::is_whitespace).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// `stepEvidence`: the latest call of the command, or nothing.
 pub fn step_evidence(command: &str, worker: &[WorkerCommand]) -> Value {
     let wanted = squash(command);
     let Some(ran) = worker.iter().rev().find(|call| squash(&call.command).contains(&wanted)) else {
@@ -57,7 +52,6 @@ pub fn step_evidence(command: &str, worker: &[WorkerCommand]) -> Value {
     }
 }
 
-/// `verifySteps`: one step per playbook command the project sets.
 pub fn verify_steps(playbook: &HashMap<&'static str, String>, worker: &[WorkerCommand]) -> Vec<Value> {
     DEFINITIONS
         .iter()
@@ -87,7 +81,6 @@ pub fn verify_steps(playbook: &HashMap<&'static str, String>, worker: &[WorkerCo
         .collect()
 }
 
-/// `workerCommands`: the commands a run's `tool.call` events show finishing.
 pub fn worker_commands(payloads: &[Value]) -> Vec<WorkerCommand> {
     payloads
         .iter()
@@ -116,7 +109,7 @@ pub fn worker_commands(payloads: &[Value]) -> Vec<WorkerCommand> {
         .collect()
 }
 
-/// `stepArgv`: a step's command as the argv a process runs, without a shell.
+/// Run without a shell.
 pub fn step_argv(command: &str) -> Vec<String> {
     split_command_line(command)
 }

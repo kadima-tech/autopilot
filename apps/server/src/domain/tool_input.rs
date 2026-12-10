@@ -1,10 +1,4 @@
-//! Reading an agent tool's input as the TypeScript service's zod schemas
-//! did, and failing with what a thrown `ZodError` says (its issues as
-//! indented JSON), which the planning routes answer with.
-//!
-//! A contract's issues carry their code, path and message; zod's extra
-//! fields (`expected`, `values`, `origin`, `minimum`, `maximum`,
-//! `inclusive`) are read back out of the message, which zod writes from them.
+//! Agent tool input read against the contracts, failing with zod-shaped issues as indented JSON, which the planning routes answer with.
 
 use autopilot_contracts::schema::{Issue, PathSegment};
 use autopilot_contracts::{js, Contract};
@@ -67,7 +61,6 @@ fn invalid_type(path: &[&str], expected: &str, value: Option<&Value>) -> Value {
     Value::Object(issue)
 }
 
-/// A thrown `ZodError` for these issues.
 pub fn zod_error(issues: Vec<Value>) -> anyhow::Error {
     anyhow::Error::new(ZodError(js::stringify_pretty(&Value::Array(issues))))
 }
@@ -198,9 +191,7 @@ fn issue_json(issue: &Issue, path: &[PathSegment]) -> Value {
     Value::Object(out)
 }
 
-/// The origin, limit and inclusiveness a bound's message names: "Too big:
-/// expected number to be <=8", "Too small: expected string to have >=1
-/// characters", "… array to have <=20 items", "… number to be >0".
+/// Parses a bound message such as "Too big: expected number to be <=8".
 fn bound_of(message: &str) -> Option<(&str, Value, bool)> {
     let rest = message.split_once(": expected ")?.1;
     let (origin, rest) = rest.split_once(' ')?;
@@ -214,7 +205,6 @@ fn bound_of(message: &str) -> Option<(&str, Value, bool)> {
     Some((origin, limit, inclusive))
 }
 
-/// `Schema.parse(value)` of a whole input the contracts define.
 pub fn parse<T: Contract>(value: Option<&Value>) -> anyhow::Result<T> {
     let value = value.cloned().unwrap_or(Value::Null);
     autopilot_contracts::parse::<T>(&value).map_err(|err| zod_error(err.issues.iter().map(|issue| issue_json(issue, &issue.path)).collect()))

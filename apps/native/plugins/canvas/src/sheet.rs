@@ -1,9 +1,3 @@
-//! A frame's sheet: the screen it stands for, drawn at any scale. The canvas
-//! draws it zoomed, the full-screen room at a reading size and Play large,
-//! all from this one function. Design applies the room's styling, Wireframe
-//! strips it back for flow review; both keep the same elements. A design
-//! frame's sheet is its element tree, drawn natively by [`artboard`].
-
 use super::artboard::{self, Art, Laid};
 use super::design::Tokens;
 use super::model::{Frame, Layer, Representation, FRAME_H, FRAME_W, SCREEN_W, TAG_H};
@@ -18,8 +12,7 @@ use gpui::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The sheets are the product being designed, not the app's chrome, so they
-/// keep their own paper colours (as Design's previews keep `PAPER`).
+/// The product being designed, not the app's chrome, so they keep their own paper colours.
 pub mod palette {
     pub struct Sheet {
         pub paper: u32,
@@ -38,7 +31,6 @@ pub mod palette {
         action_edge: 0x263b70,
         radius: 7.,
     };
-    /// A second direction, or a frame with a local style override.
     pub const ALTERNATIVE: Sheet = Sheet {
         paper: 0xfbf5ee,
         ink: 0x392e2a,
@@ -55,28 +47,21 @@ pub mod palette {
         action_edge: 0x747982,
         radius: 2.,
     };
-    /// The selection ring and a picked element's dashed outline.
     pub const SELECTED: u32 = 0x86abff;
     pub const PICKED: u32 = 0x406acc;
 }
 
-/// What a click on a sheet's elements does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// On the canvas: select the frame and the element.
     Edit,
-    /// In the full-screen room: return to the frame on the canvas.
     Focus,
-    /// Playing: the action follows its link.
     Play,
 }
 
-/// A design frame's layout and what it is drawn with.
 pub struct SheetArt<'a> {
     pub laid: &'a Rc<Laid>,
     pub tokens: &'a Tokens,
     pub images: &'a HashMap<String, Picture>,
-    /// The element selected in this frame, outlined in Edit mode.
     pub selected: Option<&'a str>,
 }
 
@@ -89,24 +74,18 @@ pub struct SheetSpec<'a> {
     pub width: f32,
     pub height: f32,
     pub mode: Mode,
-    /// The element picked in the inspector, outlined in Edit mode.
     pub picked: Option<Layer>,
     pub picture: Option<&'a Picture>,
-    /// A design frame's laid-out elements.
     pub art: Option<SheetArt<'a>>,
-    /// An id unique to where the sheet is drawn.
     pub key: &'a str,
 }
 
-/// What a click on a sheet picked: a written screen's heading or action, or
-/// one element of a design.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pick {
     Layer(Layer),
     Node(String),
 }
 
-/// Where a click on a sheet element goes.
 pub type OnElement = Rc<dyn Fn(Pick, &mut Window, &mut App)>;
 
 pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
@@ -145,7 +124,6 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         el.into_any_element()
     };
 
-    // A design is its elements, fitted into the sheet and centred on it.
     if let (Some(art), Some(design)) = (art, frame.design.as_ref()) {
         let fit = (width / art.laid.w.max(1.) as f32).min(height / art.laid.h.max(1.) as f32);
         let on_pick = on_element.clone().map(|on_element| -> artboard::OnPick {
@@ -176,17 +154,12 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         return sheet.child(artboard::render(board));
     }
 
-    // An HTML screen is the page itself: no canvas card, head, heading or
-    // action drawn around it. On the canvas it is the page's still (see
-    // [`still`]), so it is drawn in the same frame as its frame and scales
-    // with the zoom; full screen and Play show the live page, fitted by its
-    // own script.
+    // On the canvas an HTML screen is its page's still, scaling with the zoom; full screen and Play show the live page, fitted by its own script.
     if frame.kind == "html" {
         let body: AnyElement = if frame.html.is_empty() {
             well(look, scale, "No HTML page")
         } else if mode == Mode::Edit {
             match picture {
-                // The still is the frame's shape, so it fills it exactly.
                 Some(picture) => {
                     picture_body(look, scale, picture, ObjectFit::Fill, "Rendering screen…")
                 }
@@ -210,7 +183,6 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
             .child(body);
     }
 
-    // An image screen is the picture itself.
     if frame.kind == "image" {
         let body = match picture {
             Some(picture) => picture_body(look, scale, picture, ObjectFit::Contain, "Loading image…"),
@@ -227,8 +199,7 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
             .child(body);
     }
 
-    // A written screen: the heading, detail and action are its content. The
-    // canvas draws its title above, so the screen carries no name row.
+    // The canvas draws its title above, so the screen carries no name row.
     let heading = element(
         Layer::Heading,
         frame.heading.clone(),
@@ -279,11 +250,7 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         .children(action)
 }
 
-/// The app's screens are written for a 1280×960 window. The page lays out at
-/// its design width and is scaled to fill whatever shows it: exactly 1 for
-/// the canvas's still, which is rendered at that size, and the live view's
-/// size in full screen and Play, so the screen is magnified instead of
-/// revealing more of a full-size page.
+/// Pages are written for a 1280×960 window and scaled to fill whatever shows them, magnified rather than revealing more page.
 fn fitted_document(body: &str) -> String {
     let script = format!(
         r#"<script>(()=>{{const root=document.documentElement;const design=Math.max(1,{},root.scrollWidth,document.body.scrollWidth);root.style.width=design+"px";root.style.height=Math.max(1,document.body.scrollHeight)+"px";root.style.transformOrigin="0 0";const fit=()=>{{root.style.transform="scale("+(window.innerWidth/design)+")"}};fit();for(let n=1;n<=10;n++)setTimeout(fit,n*80);addEventListener("resize",fit);new ResizeObserver(fit).observe(root)}})();</script>"#,
@@ -297,9 +264,7 @@ fn fitted_document(body: &str) -> String {
     preview_document(&fitted)
 }
 
-/// A screen's picture scaled to its sheet by `fit`, at any zoom (never
-/// capped at the picture's own pixel size, so it stays locked to the
-/// frame), or a note while it loads or when it failed.
+/// Never capped at the picture's own pixel size, so it stays locked to the frame.
 fn picture_body(
     look: &palette::Sheet,
     scale: f32,
@@ -317,9 +282,7 @@ fn picture_body(
     }
 }
 
-/// The still an HTML frame shows on the canvas: its page laid out once at
-/// the app's window size ([`SCREEN_W`] wide, the frame's shape), so the
-/// zoom only scales the picture. `None` where WebKit is not available.
+/// Laid out once at the app's window size, so the zoom only scales it; `None` where WebKit is not available.
 pub fn still(frame: &Frame, window: &mut Window, cx: &mut App) -> Option<Picture> {
     if frame.kind != "html" || frame.html.is_empty() || !web_preview::SUPPORTED {
         return None;

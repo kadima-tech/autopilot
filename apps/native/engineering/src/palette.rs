@@ -1,7 +1,3 @@
-//! The command palette (`CommandPalette.tsx`): ⌘K or the sidebar's search
-//! box. It lists the actions, projects and workstreams that match the query,
-//! ↓/↑ move the active row, Enter or a click runs it, Escape closes.
-
 use autopilot_shared::api::{Project, Workstream};
 use autopilot_shared::present::palette::{
     filter_palette, palette_items, step_active, PaletteCommand, PaletteItem, PaletteTarget,

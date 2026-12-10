@@ -1,16 +1,13 @@
-//! What a plugin registers, and the calls answered from it.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::Result;
 
-/// A plugin: what it registers. Runs for every call, so it must only register.
+/// `setup` runs for every call, so it must only register.
 pub trait Plugin {
     fn setup(host: &mut Registrar);
 }
 
-/// The plugin's own id and version, as installed.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PluginInfo {
     pub id: String,
@@ -29,7 +26,6 @@ pub struct ToolContext {
     pub conversation_id: Option<String>,
 }
 
-/// One project connection a tracker lists tickets for.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TrackerContext {
@@ -66,7 +62,6 @@ pub struct WorkflowEvent {
     pub delivery: Option<Value>,
 }
 
-/// A parameter an agent passes a tool.
 #[derive(Debug, Clone, Serialize)]
 pub struct Parameter {
     name: String,
@@ -186,7 +181,6 @@ struct TurnHandler {
     on_result: Box<dyn Fn(Value) -> Result<Value>>,
 }
 
-/// What a plugin registers in `setup`.
 #[derive(Default)]
 pub struct Registrar {
     plugin: PluginInfo,
@@ -199,7 +193,6 @@ pub struct Registrar {
 }
 
 impl Registrar {
-    /// The plugin's own id and version.
     pub fn plugin(&self) -> &PluginInfo {
         &self.plugin
     }
@@ -209,15 +202,13 @@ impl Registrar {
         self.tools.push(tool);
     }
 
-    /// A tracker whose tickets a project's board imports; its provider id is
-    /// `<plugin id>.<id>`. Needs the `tasks:write` permission.
+    /// Its provider id is `<plugin id>.<id>`. Needs the `tasks:write` permission.
     pub fn tracker(&mut self, id: &str, label: &str, list: impl Fn(&TrackerContext) -> Result<Vec<Ticket>> + 'static) {
         self.trackers.retain(|existing| existing.id != id);
         self.trackers.push(Tracker { id: id.into(), label: label.into(), list: Box::new(list) });
     }
 
-    /// Describe a harness the plugin's worker half runs (`HarnessDefinition`).
-    /// Needs a worker half and the `worker:execute` permission.
+    /// `definition` is a `HarnessDefinition`. Needs a worker half and the `worker:execute` permission.
     pub fn harness(&mut self, definition: Value) {
         self.harnesses.push(definition);
     }
@@ -227,11 +218,7 @@ impl Registrar {
         self.agents.push(json!({ "role": role, "instructions": instructions }));
     }
 
-    /// React to `event` for the node container `agent` (`<plugin id>/<contribution>`).
-    ///
-    /// `event` may also be a signal, a user action delivered without a link
-    /// to every project whose workflow has the node: `signal.pr.merged`,
-    /// `signal.pr.closed`, `signal.ticket.moved` or `signal.design.approved`.
+    /// `agent` is `<plugin id>/<contribution>`; `event` may be a link-less signal: `signal.pr.merged`, `signal.pr.closed`, `signal.ticket.moved` or `signal.design.approved`.
     pub fn workflow(&mut self, agent: &str, capability: &str, event: &str, handle: impl Fn(&WorkflowEvent) -> Result<Value> + 'static) {
         self.workflow.push(WorkflowHandler { agent: agent.into(), capability: capability.into(), event: event.into(), handle: Box::new(handle) });
     }
@@ -241,7 +228,6 @@ impl Registrar {
         self.turns.push(TurnHandler { agent: agent.into(), on_result: Box::new(on_result) });
     }
 
-    /// What `setup` reports to the server.
     pub(crate) fn describe(&self) -> Value {
         json!({
             "tools": self.tools.iter().map(Tool::describe).collect::<Vec<_>>(),
@@ -253,7 +239,6 @@ impl Registrar {
         })
     }
 
-    /// One call from the server, answered by what was registered.
     pub(crate) fn call(&self, method: &str, params: &Value) -> Result<Value> {
         let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
         let parse = |key: &str| serde_json::from_value(params.get(key).cloned().unwrap_or_default()).map_err(|err| err.to_string());
@@ -287,7 +272,6 @@ impl Registrar {
     }
 }
 
-/// `P`'s registrations, for the plugin the server names.
 pub(crate) fn registered<P: Plugin>(plugin: &str) -> Result<Registrar> {
     let plugin: PluginInfo = serde_json::from_str(plugin).map_err(|err| err.to_string())?;
     let mut host = Registrar { plugin, ..Registrar::default() };

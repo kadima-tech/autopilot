@@ -1,6 +1,4 @@
-//! `GET /api/attachments/:id`: an attached image's bytes. Images are
-//! referenced by id from the event log, so the timeline renders them without
-//! a browser-side object URL that dies on reload.
+//! Images are served by id so the timeline renders them without a browser object URL that dies on reload.
 
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};

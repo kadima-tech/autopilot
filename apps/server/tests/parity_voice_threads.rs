@@ -1,20 +1,3 @@
-//! The voice tools, the voice fast tiers, `GET /api/voice/turns` and a
-//! worker's answer to an agent thread are as the TypeScript API ran them.
-//!
-//! `voice-tools` calls the voice agent's and the Head of Product's tools with
-//! running turns' tokens (every refusal, each tool, the confirmation gate),
-//! then speaks to the fast tiers with Jev stubbed: a spoken "yes" carrying
-//! out the confirmed stop, a "no" declining a confirmed decision, Jev's
-//! choice of an offered action (the request Jev received is compared too) and
-//! Jev escalating to the agent. It is held to the recording made from the
-//! TypeScript `VoiceService`.
-//!
-//! `agent_threads_hear_a_run_end_the_same_way` stops the run a PM's question
-//! to a worker is waiting on: the question fails with the run's end, the
-//! asking PM is woken (with no PM harness online, its turn is refused alike),
-//! and the worker's next waiting question is handed over as a follow-up run,
-//! with the rows recorded in `tests/fixtures/parity/live/agent-threads.json`.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -34,9 +17,7 @@ const HEAD_TOKEN: &str = "head-tool-token-0123456789";
 
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(sturn|pturn|pconv|athread|aex|run|task|pmsg|apv)_[0-9a-f]{10}\b").unwrap());
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap());
-/// How long a step took, which no two runs share.
 const CLOCKS: &[&str] = &["ms", "total", "fast", "jev"];
-/// Random by design.
 const SECRETS: &[&str] = &["confirmationKey", "key"];
 
 fn mask(value: &Value) -> Value {
@@ -59,7 +40,6 @@ fn mask(value: &Value) -> Value {
     }
 }
 
-/// What Jev answers for a spoken command: the waiting items for "what is waiting", else escalate.
 fn jev(_method: &str, _target: &str, body: &str) -> (u16, String) {
     let choice = if body.contains("What is waiting on me") { "answer:pending" } else { "escalate" };
     (200, json!({ "code": 0, "data": { "result": { "answers": { "intent": { "type": "choice", "choice": choice, "confidence": 0.9 } } } } }).to_string())
@@ -82,7 +62,6 @@ async fn seed(db: &PgPool) {
     }
 }
 
-/// A running turn on the supervisor surface holding `token`, as a grant leaves it.
 async fn running_turn(db: &PgPool, id: &str, chat_id: &str, token: &str) {
     sqlx::query(
         "insert into chat_turns (id, surface, chat_id, request_key, status, adapter, model, token, expires_at, started_at, data)
@@ -124,7 +103,6 @@ async fn speak(check: &mut Check<'_>, db: &PgPool, text: &str, key: &str) {
     check.observe("the rows", None, (200, mask(&rows(db).await)));
 }
 
-/// The group against one control plane; the failures, or none while recording elsewhere.
 async fn voice_tools() -> Vec<String> {
     let stub: Stub = http_stub::serve(jev).await;
     let jev_url = stub.url();
@@ -201,7 +179,6 @@ async fn voice_tools_are_the_same_whichever_side_runs_them() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A PM's question waiting on a run that is stopped, and one queued behind it.
 async fn threads() -> Value {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -223,7 +200,7 @@ async fn threads() -> Value {
     let (status, answer) = server.call("POST", "/api/commands", Some(&json!({ "type": "run.cancel", "payload": { "runId": "run_login" } }))).await;
     wait_for(&db, "select exists (select 1 from agent_exchanges where id = 'aex_waiting' and status <> 'waiting')").await;
     wait_for(&db, "select exists (select 1 from agent_exchanges where id = 'aex_asked' and status <> 'asked')").await;
-    // Waking the asking PM fails on both sides alike: no computer offers a PM harness here.
+    // Waking the asking PM fails: no computer offers a PM harness here.
     tokio::time::sleep(SETTLE).await;
     let transcript = json!({
         "answer": { "status": status, "answer": answer },

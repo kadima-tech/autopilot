@@ -1,6 +1,3 @@
-//! A quiet `<details>`: one summary line that opens into what it stands
-//! for. The transcript's activity tree is made of these, nested.
-
 use crate::events::ToggleHandler;
 use crate::theme::{color, text, theme};
 use gpui::{
@@ -8,10 +5,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// A summary row with a ▶/▼ marker and, while open, its children.
-/// Controlled: render it with the open state you keep and flip that state in
-/// [`Disclosure::on_toggle`]. Without a handler the row is a plain line with
-/// no marker, aligned with the rows that open.
 #[derive(IntoElement)]
 pub struct Disclosure {
     id: ElementId,
@@ -39,13 +32,11 @@ impl Disclosure {
         self
     }
 
-    /// The summary's resting colour, `--dim` unless set.
     pub fn tone(mut self, tone: u32) -> Self {
         self.tone = Some(tone);
         self
     }
 
-    /// Called with the state the user asked for.
     pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self
@@ -58,7 +49,6 @@ impl ParentElement for Disclosure {
     }
 }
 
-/// A level of the tree: `child` indented behind a hairline rule.
 pub fn nested(child: impl IntoElement) -> Div {
     div()
         .min_w_0()

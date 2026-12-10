@@ -1,11 +1,3 @@
-//! What moved to Rust after the run lifecycle: `approval.resolve` ("Resolving
-//! approvals" in `docs/server.md`) and `workstream.integrate` ("Integrating a
-//! workstream"). Each answers as the TypeScript command did, with the rows
-//! and events it leaves.
-//!
-//! GitLab runs for real with its API stubbed (`GITLAB_HOST`), over a local
-//! remote its repository's URL is rewritten to.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -93,7 +85,6 @@ async fn seed_approvals(db: &PgPool) {
     .await;
 }
 
-/// What a resolve left: approvals, events, runs, rules, targets, grants, tickets, the project's configuration and the audit.
 async fn approvals_left(db: &PgPool) -> Value {
     json!({
         "approvals": rows_json(db, "select id, workstream_id, run_id, action, scope, status, note, resolved_by, resolved_at is not null as resolved from approvals order by requested_at, id").await,
@@ -149,7 +140,6 @@ fn gitlab_answer(method: &str, target: &str, _body: &str) -> (u16, String) {
     }
 }
 
-/// A bare remote with `main` and the workstreams' branches, and the mirror cloned from it.
 fn repositories(root: &std::path::Path, data_dir: &std::path::Path) -> std::path::PathBuf {
     let git = |dir: &std::path::Path, args: &[&str]| {
         let status = std::process::Command::new("git")

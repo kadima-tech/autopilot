@@ -1,18 +1,4 @@
-//! A project's environment ledger, read and written through the plugin host.
-//! Port of `EnvironmentService` (`environments.ts`) and
-//! `RepositoryEnvironments` (`environment-repository.ts`): the inventory a
-//! first read seeds, detection from each repository's forge, the state read
-//! through each release flow (deployment records, a workflow's runs, the
-//! newest tag, a branch head) as `forge.call`s, the production candidate and
-//! its blockers, `environment.declare`, `detect` and `release`.
-//!
-//! When each repository was last detected and each environment's last reading
-//! are this process's memory, as they were the TypeScript service's: a tab
-//! refresh is not a forge read.
-//!
-//! A confirmed release that nothing blocks is carried out by the release
-//! agent (`releases`), following the project's release runbook; without a
-//! runbook the attempt is recorded as failed and nothing is sent.
+//! A project's environment ledger; detection times and last readings are process memory, so a tab refresh is not a forge read.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -59,25 +45,19 @@ const READ_TTL: Duration = Duration::from_secs(60);
 const READ_TIMEOUT: Duration = Duration::from_secs(12);
 const EPOCH: &str = "1970-01-01T00:00:00.000Z";
 
-/// When each repository was last read for environments.
 static DETECTED_AT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-/// Each environment's last reading, by environment and flow.
 static READINGS: LazyLock<Mutex<HashMap<String, Reading>>> = LazyLock::new(Default::default);
 
 fn lock<T>(mutex: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Now as JavaScript holds it: milliseconds.
+/// Truncated to milliseconds.
 fn now() -> chrono::DateTime<chrono::Utc> {
     chrono::Utc::now().trunc_subsecs(3)
 }
 
-/* ------------------------------------------------------------------ */
-/* Reading stored and reported values as the TypeScript service did    */
-/* ------------------------------------------------------------------ */
 
-/// `String(value)`, or `fallback` for null and undefined.
 fn text(value: Option<&Value>, fallback: &str) -> String {
     match value {
         None | Some(Value::Null) => fallback.to_string(),
@@ -86,7 +66,6 @@ fn text(value: Option<&Value>, fallback: &str) -> String {
     }
 }
 
-/// `optionalText`: the trimmed text, or `None` when there is none.
 fn optional_text(value: Option<&Value>) -> Option<String> {
     if value.is_none_or(Value::is_null) {
         return None;
@@ -95,12 +74,12 @@ fn optional_text(value: Option<&Value>) -> Option<String> {
     Some(js::trim(&text).to_string()).filter(|text| !text.is_empty())
 }
 
-/// `toIso`: a falsy value is none; a timestamp column already reads as ISO text.
+/// A falsy value is none; a timestamp column already reads as ISO text.
 fn to_iso(value: Option<&Value>) -> Option<String> {
     js::truthy(value).then(|| text(value, ""))
 }
 
-/// `parseJson`: JSON text parsed (an object when it is not JSON), anything else as it is.
+/// JSON text parsed (an object when it is not JSON), anything else as it is.
 fn parse_json(value: Option<&Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
@@ -133,7 +112,7 @@ fn release_status_of(value: Option<&Value>) -> ReleaseStatus {
     enum_of(&text(value, "blocked")).unwrap_or(ReleaseStatus::Blocked)
 }
 
-/// `releaseFlowOf`: a stored or submitted release flow, or `None` when it names no way to read state.
+/// `None` when the flow names no way to read state.
 fn release_flow_of(value: Option<&Value>) -> Option<EnvironmentReleaseFlow> {
     let data = match value {
         Some(Value::String(_)) => parse_json(value),
@@ -151,7 +130,6 @@ fn release_flow_of(value: Option<&Value>) -> Option<EnvironmentReleaseFlow> {
     })
 }
 
-/// `releaseFlowIssue`: why a release flow cannot be read, if it cannot.
 fn release_flow_issue(flow: &EnvironmentReleaseFlow) -> Option<&'static str> {
     match flow.read_from {
         EnvironmentReadFrom::Deployment if flow.deployment.is_none() => Some("Name the deployment environment to read deployed state from."),
@@ -186,7 +164,6 @@ fn detection_of(value: Option<&Value>) -> Option<EnvironmentDetection> {
     })
 }
 
-/// The rows of a JSON list, as `Array.isArray(value) ? value : parseJson(value)` reads them.
 fn list(value: Option<&Value>) -> Vec<Value> {
     match value {
         Some(Value::Array(items)) => items.clone(),
@@ -197,7 +174,7 @@ fn list(value: Option<&Value>) -> Vec<Value> {
     }
 }
 
-/// `requirements`: each key once, with a label.
+/// Each key once, with a label.
 fn requirements(value: Option<&Value>) -> Vec<EnvironmentRequirement> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -296,7 +273,7 @@ fn unknown_state(detail: Option<String>) -> EnvironmentStateView {
     }
 }
 
-/// `normalizeObservation`: a provider's observation or a stored row, in one shape.
+/// A provider's observation or a stored row, in one shape.
 struct Observation {
     health: EnvironmentHealth,
     version: Option<String>,
@@ -341,9 +318,6 @@ fn state_from(observation: Observation, source: EnvironmentStateSource, detail: 
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* The repository provider: what a repository's forge says             */
-/* ------------------------------------------------------------------ */
 
 struct Repository {
     id: String,
@@ -364,7 +338,7 @@ fn repository(row: &Row) -> Repository {
     }
 }
 
-/// The forge a repository's deployments are read from, and its `owner/name`; none when it cannot say.
+/// None when the repository cannot say.
 fn source(host: &PluginHost, repo: &Repository) -> Option<(Forge, String)> {
     let remote_url = repo.remote_url.as_deref()?;
     let slug = parse_repo_slug(Some(remote_url))?;
@@ -374,7 +348,6 @@ fn source(host: &PluginHost, repo: &Repository) -> Option<(Forge, String)> {
     }
 }
 
-/// A forge call, given up on after `READ_TIMEOUT`.
 async fn forge_read(host: &PluginHost, forge: &Forge, method: &str, args: Value) -> Result<Value, String> {
     match tokio::time::timeout(READ_TIMEOUT, host.forge_call(&forge.id, method, args)).await {
         Ok(answer) => answer.map_err(|error| error.message),
@@ -387,7 +360,7 @@ async fn repositories(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<Reposit
     Ok(rows.iter().map(|row| repository(&node_row(row))).collect())
 }
 
-/// What detection finds for one repository; empty when its forge cannot say.
+/// Empty when the forge cannot say.
 async fn detect(host: &PluginHost, repo: &Repository) -> Result<Vec<DetectedEnvironment>, String> {
     let Some((forge, slug)) = source(host, repo) else { return Ok(Vec::new()) };
     let signals = forge_read(host, &forge, "deployments.signals", json!([slug, repo.default_branch])).await?;
@@ -409,7 +382,7 @@ fn observation(fields: Value) -> Option<Row> {
     fields.as_object().cloned()
 }
 
-/// `fromDeployments`: the deployed identity and health from deployment records, newest first.
+/// Newest record first.
 fn from_deployments(records: &[Value], checked_at: &str) -> Option<Row> {
     let live = records.iter().find(|record| str_field(record, "state") == Some("success"));
     let newest = records.first();
@@ -445,7 +418,7 @@ fn from_deployments(records: &[Value], checked_at: &str) -> Option<Row> {
     }))
 }
 
-/// `fromRuns`: the deployed identity and health from workflow runs, newest first.
+/// Newest run first.
 fn from_runs(runs: &[&Value], checked_at: &str) -> Option<Row> {
     let finished: Vec<&&Value> = runs.iter().filter(|run| matches!(str_field(run, "status"), Some("passed" | "failed"))).collect();
     let live = finished.iter().find(|run| str_field(run, "status") == Some("passed"));
@@ -539,13 +512,12 @@ fn reading_key(environment_id: &str, flow: &EnvironmentReleaseFlow) -> String {
     format!("{environment_id}:{}", flow_json(flow))
 }
 
-/// Drop an environment's reused readings, so the next read asks its provider again.
 pub fn forget_readings(environment_id: &str) {
     let prefix = format!("{environment_id}:");
     lock(&READINGS).retain(|key, _| !key.starts_with(&prefix));
 }
 
-/// `RepositoryEnvironments.observe`: an environment's state through its release flow, reused for a minute.
+/// Reused for [`READ_TTL`].
 async fn observe(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -> Result<Option<Row>, String> {
     let (Some(flow), Some(repository_id)) = (&record.release_flow, &record.repository_id) else { return Ok(None) };
     let key = reading_key(&record.id, flow);
@@ -563,9 +535,6 @@ async fn observe(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -> 
     Ok(value)
 }
 
-/* ------------------------------------------------------------------ */
-/* The ledger                                                           */
-/* ------------------------------------------------------------------ */
 
 async fn rows(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<EnvironmentRecord>> {
     let rows = sqlx::query(
@@ -581,7 +550,7 @@ async fn rows(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<EnvironmentReco
     Ok(rows.iter().map(|row| record(&node_row(row))).collect())
 }
 
-/// `ensureInventory`: a project that never declared one gets a derived production and preview.
+/// A project that never declared one gets a derived production and preview.
 async fn ensure_inventory(db: &PgPool, project_id: &str) -> Result<Vec<EnvironmentRecord>> {
     if !crate::domain::projects::exists(db, project_id).await? {
         return Ok(Vec::new());
@@ -612,7 +581,7 @@ async fn next_sort_order(db: &PgPool, project_id: &str) -> sqlx::Result<i32> {
     sqlx::query_scalar("select (coalesce(max(sort_order), -1) + 1)::int from project_environments where project_id = $1").bind(project_id).fetch_one(db).await
 }
 
-/// `recordDetection`: whether a finding was recorded. A manually declared environment is never overwritten.
+/// A manually declared environment is never overwritten.
 async fn record_detection(db: &PgPool, project_id: &str, repo: &Repository, several: bool, item: &DetectedEnvironment) -> Result<bool> {
     let detection = json!({ "confidence": item.confidence, "source": item.source, "evidence": item.evidence, "detectedAt": iso(now()) });
     let flow = flow_json(&item.flow);
@@ -699,10 +668,7 @@ async fn record_detection(db: &PgPool, project_id: &str, repo: &Repository, seve
     Ok(true)
 }
 
-/// `detectInventory`: look in each of the project's repositories for the
-/// environments its CI and commits describe, and record what is found. A
-/// forge that cannot answer leaves the inventory as it was and is asked again
-/// on the next read; `force` skips the per-repository wait.
+/// A forge that cannot answer leaves the inventory as it was; `force` skips the per-repository wait.
 async fn detect_inventory(db: &PgPool, host: &PluginHost, project_id: &str, force: bool) -> Result<(usize, Vec<String>)> {
     let repos: Vec<Repository> = repositories(db, project_id).await?.into_iter().filter(|repo| repo.remote_url.is_some()).collect();
     let several = repos.len() > 1;
@@ -753,7 +719,7 @@ async fn store_observation(db: &PgPool, environment_id: &str, observation: &Obse
     Ok(())
 }
 
-/// `stateFor`: what the environment's provider reports, else the last reading, else unknown.
+/// The provider's report, else the last reading, else unknown.
 async fn state_for(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -> Result<EnvironmentStateView> {
     let provider = record.provider == REPOSITORY_PROVIDER;
     let last = sqlx::query(
@@ -877,7 +843,7 @@ fn blockers_for(
     blockers
 }
 
-/// `mergedChanges`: the project's merged changes with their merge commit, newest first.
+/// Newest first.
 async fn merged_changes(db: &PgPool, project_id: &str, repository_id: Option<&str>) -> sqlx::Result<Vec<Row>> {
     let rows = sqlx::query(
         "select id, project_task_id, title, pr_status, updated_at
@@ -909,7 +875,7 @@ fn no_candidate() -> ReleaseCandidateView {
     ReleaseCandidateView { version: None, commit: None, source: ReleaseCandidateSource::Unknown, detected_at: None, features: Vec::new() }
 }
 
-/// `candidate`: the newest merged change production does not have yet.
+/// The newest merged change production does not have yet.
 async fn candidate(db: &PgPool, project_id: &str, production: Option<&EnvironmentRecord>, state: Option<&EnvironmentStateView>) -> Result<ReleaseCandidateView> {
     let merged = merged_changes(db, project_id, production.and_then(|record| record.repository_id.as_deref())).await?;
     if merged.is_empty() {
@@ -1011,7 +977,6 @@ async fn releases(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ReleaseView
     Ok(releases)
 }
 
-/// `ledger`: the project's environments with their state, the production candidate and the releases.
 pub async fn ledger(db: &PgPool, host: &PluginHost, project_id: &str) -> Result<EnvironmentLedger> {
     ensure_inventory(db, project_id).await?;
     detect_inventory(db, host, project_id, false).await?;
@@ -1061,17 +1026,13 @@ pub async fn ledger(db: &PgPool, host: &PluginHost, project_id: &str) -> Result<
     Ok(EnvironmentLedger { project_id: project_id.to_string(), environments, production, candidate, releases, runbook })
 }
 
-/* ------------------------------------------------------------------ */
-/* The commands                                                         */
-/* ------------------------------------------------------------------ */
 
 fn is_unique_violation(error: &sqlx::Error) -> bool {
     static UNIQUE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)duplicate key|unique").unwrap());
     UNIQUE.is_match(&error.to_string())
 }
 
-/// `declare`. `payload` is the command as sent: a missing `repositoryId` or
-/// `releaseFlow` keeps what is stored, where `null` clears it.
+/// A missing `repositoryId` or `releaseFlow` in `payload` keeps what is stored, where `null` clears it.
 async fn declare(db: &PgPool, host: &PluginHost, input: &EnvironmentDeclare, payload: &Value) -> Result<Result<EnvironmentView, String>> {
     if !crate::domain::projects::exists(db, &input.project_id).await? {
         return Ok(Err("Unknown project.".into()));
@@ -1212,7 +1173,6 @@ fn refusal(error: impl Into<String>, blockers: Option<Vec<EnvironmentBlocker>>) 
     ReleaseRefusal { error: error.into(), release: None, blockers }
 }
 
-/// What every record of one release attempt names.
 struct Attempt<'a> {
     project_id: &'a str,
     environment_id: &'a str,
@@ -1262,10 +1222,7 @@ async fn insert_release(db: &PgPool, input: &Attempt<'_>, status: ReleaseStatus,
     release_by_id(db, &id).await?.ok_or_else(|| anyhow::anyhow!("The release record could not be read back."))
 }
 
-/// `release`: guard, record and start one production release. A blocked
-/// attempt is recorded with its blockers; one nothing blocks is handed to
-/// the release agent, and without a runbook it is recorded as failed. None
-/// of them touches the last reading.
+/// Without a runbook an unblocked release is recorded as failed; none of it touches the last reading.
 async fn release(reach: &Reach<'_>, input: &EnvironmentRelease, actor_id: &str) -> Result<Result<ReleaseView, ReleaseRefusal>> {
     let (db, host) = (reach.db, reach.host);
     let row = sqlx::query("select * from project_environments where id = $1 and project_id = $2")
@@ -1347,7 +1304,6 @@ async fn board_changed(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// `environment.declare`, `detect` and `release`, answered as `CommandService` did.
 pub async fn execute(reach: &Reach<'_>, command: &CommandInput, payload: Option<&Value>, actor_id: &str) -> Result<Value> {
     let (db, host) = (reach.db, reach.host);
     let payload = payload.cloned().unwrap_or(Value::Null);

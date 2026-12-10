@@ -1,14 +1,4 @@
-//! Whether a work package may be handed to engineering. Port of
-//! `plugins/discovery/assess.ts`.
-//!
-//! The function is pure: it judges a snapshot of what was read (every
-//! repository in the project, not one target) and returns one auditable
-//! outcome. It does not fetch, start a worker, or create tickets.
-//!
-//! Precedence, first match: blocked, then needs a person, then split, then
-//! options (materially different approaches the user chooses among), then
-//! ready. A later verdict does not drop the earlier findings; a blocked
-//! package still carries a split it would have proposed.
+//! Pure judgement of a discovery snapshot. Precedence, first match: blocked, needs a person, split, options, ready; a later verdict keeps earlier findings.
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +13,7 @@ use serde_json::{json, Map, Value};
 pub const DISCOVERY_CAPABILITY: &str = "discovery";
 pub const DISCOVERY_AGENT: &str = "autopilot.discovery/agent";
 
-/// What the agent that fills a snapshot is told. The verdict is computed, not chosen.
+/// The verdict is computed, not chosen.
 pub const DISCOVERY_INSTRUCTIONS: &str = r#"## Discovery
 
 You are judging a work package before any engineer changes code. You do not implement, open a pull request, or choose the verdict. You record what you observed; the decision is computed from that record.
@@ -160,7 +150,6 @@ pub struct DiscoverySnapshot {
     pub proposal: Option<DiscoveryProposal>,
     pub design: DiscoveryDesign,
     pub reproduction: Option<DiscoveryReproduction>,
-    /// Materially different approaches for the user to choose among, as stored (`DiscoveryOption`).
     pub options: Vec<Value>,
 }
 
@@ -234,7 +223,7 @@ fn record<'a>(value: &'a Value, label: &str) -> Parsed<&'a Map<String, Value>> {
     value.as_object().ok_or_else(|| format!("{label} must be an object."))
 }
 
-/// `asText`: trimmed text of at most `max` UTF-16 units; empty only when allowed.
+/// At most `max` UTF-16 units; empty only when allowed.
 fn as_text(value: Option<&Value>, max: usize, allow_empty: bool) -> Option<String> {
     let trimmed = js::trim(value?.as_str()?);
     if (!allow_empty && trimmed.is_empty()) || js::length(trimmed) > max {
@@ -256,7 +245,6 @@ fn absent(value: Option<&Value>) -> bool {
     matches!(value, None | Some(Value::Null)) || value == Some(&json!(""))
 }
 
-/// An optional id or name: absent is none, present must fit.
 fn optional_text(value: Option<&Value>, max: usize, too_long: &str) -> Parsed<Option<String>> {
     if absent(value) {
         return Ok(None);
@@ -273,7 +261,6 @@ fn list<'a>(value: Option<&'a Value>, label: &str, max: usize, too_many: impl Fn
     Ok(items)
 }
 
-/// A list the snapshot may leave out (`row.x ?? []`).
 fn or_empty(value: Option<&Value>) -> Option<&Value> {
     static EMPTY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| json!([]));
     match value {
@@ -380,7 +367,7 @@ fn parse_snapshot(input: &Value) -> Parsed<DiscoverySnapshot> {
     })
 }
 
-/// The approaches to choose among, in the shape an engineering run records them. One alone is no choice.
+/// One alone is no choice.
 fn parse_options(value: Option<&Value>, constraints: &[String]) -> Parsed<Vec<Value>> {
     let items = list(value, "options", DISCOVERY_OPTIONS_MAX as usize, || format!("options lists at most {DISCOVERY_OPTIONS_MAX} approaches."))?;
     let mut options = Vec::new();
@@ -428,7 +415,7 @@ fn parse_conflicts(value: Option<&Value>) -> Parsed<Vec<DiscoveryConflict>> {
                 Some(kind @ ("same_ticket" | "overlapping_paths" | "same_repo")) => kind.to_string(),
                 _ => return Err("A conflict kind must be same_ticket, overlapping_paths or same_repo.".into()),
             };
-            // A repository id that does not fit is dropped, as `asText` gives null.
+            // A repository id that does not fit is dropped.
             let repo_id = if absent(row.get("repoId")) { None } else { as_text(row.get("repoId"), 200, false) };
             Ok(DiscoveryConflict { id, title, kind, repo_id, summary })
         })
@@ -781,8 +768,7 @@ fn critical_findings(snapshot: &DiscoverySnapshot, scope: &[&DiscoveryRepo]) -> 
     for repo in &snapshot.repositories {
         let in_scope = scoped.contains(repo.id.as_str());
         let name = &repo.name;
-        // CI on main, read or not, does not hold the next workstream: it is
-        // assumed fixed by the time the work starts.
+        // CI on main does not hold the next workstream: it is assumed fixed by the time the work starts.
         match repo.ci.as_str() {
             "red" => found.push(finding("ci_red", format!("CI on the default branch of {name} is red."), "note", None)),
             "unknown" => found.push(finding("ci_unknown", format!("CI on the default branch of {name} could not be read."), "note", None)),
@@ -970,7 +956,7 @@ fn decide(snapshot: &DiscoverySnapshot) -> DiscoveryOutcome {
     }
 }
 
-/// `assessDiscovery`: judge one snapshot. Malformed input is an error, not a verdict.
+/// Malformed input is an error, not a verdict.
 pub fn assess_discovery(input: &Value) -> Result<DiscoveryOutcome, String> {
     parse_snapshot(input).map(|snapshot| decide(&snapshot))
 }

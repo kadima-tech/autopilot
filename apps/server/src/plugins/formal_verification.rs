@@ -1,16 +1,4 @@
-//! The formal verification plugin (`autopilot.formal-verification`), native in the server.
-//!
-//! A project opts in by listing `autopilot.formal-verification/after-run`
-//! (linked from Engineering's `pr.opened` and `pr.updated`) and, for the
-//! one-off codebase scan, `autopilot.formal-verification/scanner`. The
-//! repository registers its models in `verification/models.json`
-//! ([`crate::domain::formal_models`]). After a run opens or updates a change
-//! request, a node in the run's worktree runs the check of each model the
-//! change touches and writes `formal.json`; the server turns that into pass,
-//! warn or stale per model and keeps ranked candidates for new models. Nothing
-//! here emits an event and every handler catches its own failure, so the node
-//! can be skipped or fail without holding up a ticket or a merge. A candidate
-//! is built only after the Project Lead asked the user and the user said yes.
+//! The formal verification plugin (`autopilot.formal-verification`): never emits an event and handlers catch their own failures, so the node cannot hold up a ticket or a merge.
 
 use anyhow::Result;
 use autopilot_contracts::js;
@@ -34,7 +22,7 @@ use crate::plugin_host::ToolCaller;
 pub const AFTER_RUN_AGENT: &str = "autopilot.formal-verification/after-run";
 pub const SCANNER_AGENT: &str = "autopilot.formal-verification/scanner";
 const CHANGE_EVENTS: [&str; 2] = ["pr.opened", "pr.updated"];
-/// The event that starts a one-off codebase scan for candidates; a workflow link or the Project Lead sends it.
+/// A workflow link or the Project Lead sends it.
 const SCAN_EVENT: &str = "formal.scan_requested";
 
 const CHECKS: &str = "checks";
@@ -72,7 +60,6 @@ const SCANNER_INSTRUCTIONS: [&str; 4] = [
 
 const PM_INSTRUCTIONS: &str = "Formal models. If the autopilot.formal-verification tools are offered to you, the project registers formal models in verification/models.json and a node checks them after each engineering run. Read the latest checks, drift, candidate shortlist and upkeep with autopilot.formal-verification.list.\nA check only warns: pass, warn (the check failed or a mutation stopped producing its trace) or stale (covered code changed without the model or its pin). It never holds up a ticket or a merge. Dismiss stale drift with autopilot.formal-verification.dismiss only when the user tells you the change does not affect the model, and give their reason.\nBefore delegating a ticket that changes a modelled protocol (new states, messages or fields, fence, adoption or recovery changes), put in the brief that the model is updated and passing first, then the code.\nNever build a candidate on your own. To propose one, call autopilot.formal-verification.ask, put the question to the user in your reply and stop. Only after they answer, call autopilot.formal-verification.act; a yes gives you a ticket brief to propose with planning.action, so the project's autonomy and worker-start rules still apply. Start a codebase scan with autopilot.formal-verification.scan only when the user asks for one.";
 
-/// Where a check or candidate came from, and the ticket and run to link back to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormalSource {
@@ -91,7 +78,6 @@ pub struct FormalSource {
     pub url: Option<String>,
 }
 
-/// One after-run check or scan, with what the agent wrote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormalCheck {
@@ -106,7 +92,6 @@ pub struct FormalCheck {
     pub output: Option<FormalOutput>,
 }
 
-/// Code proposed for a model of its own, until a person decides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
@@ -137,7 +122,6 @@ fn candidate_id(project_id: &str, finding: &CandidateFinding) -> String {
     digest_id("fcand", &format!("{project_id}\n{}\n{}", paths.join(","), finding.rule_at_risk.to_lowercase()))
 }
 
-/// The ticket brief that building an approved candidate starts from.
 pub fn candidate_brief(candidate: &Candidate) -> Value {
     let finding = &candidate.finding;
     let evidence: Vec<String> = finding.evidence.iter().map(|line| format!("- {line}")).collect();
@@ -153,7 +137,7 @@ pub fn candidate_brief(candidate: &Candidate) -> Value {
     json!({ "title": js::truncate(&format!("Model for formal verification: {}", finding.title), 300), "objective": objective })
 }
 
-/// The plugin's own storage, keyed `<project>:<id>`.
+/// Keyed `<project>:<id>`.
 pub struct FormalStore<'a>(NativeStorage<'a>);
 
 impl<'a> FormalStore<'a> {
@@ -165,7 +149,7 @@ impl<'a> FormalStore<'a> {
         PendingTurns(NativeStorage { db: self.0.db, plugin_id: FORMAL_PLUGIN_ID })
     }
 
-    /// The newest checks of a project, newest first.
+    /// Newest first.
     pub async fn checks(&self, project_id: &str) -> Result<Vec<FormalCheck>> {
         let mut checks: Vec<FormalCheck> = node_kit::project_entries(&self.0, CHECKS, project_id).await?;
         checks.sort_by(|a, b| b.at.cmp(&a.at));
@@ -177,7 +161,7 @@ impl<'a> FormalStore<'a> {
         self.0.put(CHECKS, &format!("{}:{}", check.project_id, check.id), serde_json::to_value(check)?).await
     }
 
-    /// Candidates of a project, highest risk and cheapest first.
+    /// Highest risk and cheapest first.
     pub async fn candidates(&self, project_id: &str) -> Result<Vec<Candidate>> {
         let mut candidates: Vec<Candidate> = node_kit::project_entries(&self.0, CANDIDATES, project_id).await?;
         candidates.sort_by(|a, b| candidate_rank(&a.finding).cmp(&candidate_rank(&b.finding)).then_with(|| b.created_at.cmp(&a.created_at)));
@@ -192,8 +176,7 @@ impl<'a> FormalStore<'a> {
         self.0.put(CANDIDATES, &format!("{}:{}", candidate.project_id, candidate.id), serde_json::to_value(candidate)?).await
     }
 
-    /// The registry the project's repository last showed, so a project with no models and no
-    /// protocol-shaped change costs no turn.
+    /// Lets a project with no models and no protocol-shaped change cost no turn.
     async fn known_registry(&self, project_id: &str) -> Result<Option<Registry>> {
         Ok(serde_json::from_value(self.0.get(REGISTRIES, project_id).await?).ok())
     }
@@ -202,7 +185,7 @@ impl<'a> FormalStore<'a> {
         self.0.put(REGISTRIES, project_id, serde_json::to_value(registry)?).await
     }
 
-    /// Dismissed drift of one workstream: `(model id, reason)`.
+    /// `(model id, reason)`.
     async fn dismissals(&self, project_id: &str, workstream_id: &str) -> Result<Vec<(String, String)>> {
         let prefix = format!("{project_id}:{workstream_id}:");
         Ok(self.0.list(DISMISSALS).await?.into_iter().filter_map(|(key, value)| Some((key.strip_prefix(&prefix)?.to_string(), serde_json::from_value::<Dismissal>(value).ok()?.reason))).collect())
@@ -240,9 +223,7 @@ fn payload_paths(payload: &Value) -> Vec<String> {
     payload.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
-/// `pr.opened` or `pr.updated` reached a project's after-run node: read the
-/// change, and queue the check unless the project is known to have no model
-/// the change touches and the change shows no protocol-shaped code.
+/// Skips the check when the project has no model the change touches and the change shows no protocol-shaped code.
 pub async fn on_change(reach: &Reach<'_>, project_id: &str, payload: &Value, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<Option<String>, String>> {
     let diff = match text(payload, "remoteUrl") {
         Some(remote) => {
@@ -255,7 +236,7 @@ pub async fn on_change(reach: &Reach<'_>, project_id: &str, payload: &Value, nod
     queue_change(reach.db, project_id, payload, diff, node).await
 }
 
-/// [`on_change`] with the diff already read (`diff`, none when the change names no remote). `Ok(Ok(None))`: nothing to check.
+/// `diff` is none when the change names no remote; `Ok(Ok(None))` means nothing to check.
 pub async fn queue_change(
     db: &PgPool,
     project_id: &str,
@@ -328,8 +309,7 @@ pub async fn queue_change(
     Ok(queue_formal_turn(db, turn, node, source).await?.map(Some))
 }
 
-/// Start the one-off scan for candidates: one agent that reads the project's
-/// repositories on its own. It is never part of the automatic step.
+/// Never part of the automatic step.
 pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let readable = node_kit::project_remotes(db, project_id).await?;
     if readable.is_empty() {
@@ -352,9 +332,7 @@ pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node
     queue_formal_turn(db, turn, node, source).await
 }
 
-/// The worker finished a formal verification turn: record the check and the
-/// candidates it proposed. A failed or unreadable turn is a failed check and
-/// nothing else.
+/// A failed or unreadable turn is a failed check and nothing else.
 pub async fn record_formal_turn(db: &PgPool, result: &Value, now: &str) -> Result<Option<FormalCheck>> {
     let store = FormalStore::new(db);
     let (project_id, turn_id) = (text(result, "projectId").unwrap_or_default(), text(result, "turnId").unwrap_or_default());
@@ -417,7 +395,7 @@ async fn record_with(store: &FormalStore<'_>, result: &Value, project_id: &str, 
     Ok(saved)
 }
 
-/// What each model concluded for one check, with the dismissals of its workstream applied.
+/// With the dismissals of its workstream applied.
 async fn verdicts(store: &FormalStore<'_>, check: &FormalCheck) -> Result<(Vec<ModelVerdict>, Option<String>)> {
     let Some(output) = &check.output else {
         return Ok((Vec::new(), None));
@@ -474,22 +452,17 @@ fn describe_candidate(candidate: &Candidate) -> Value {
     out
 }
 
-/// Whether the project added either formal verification node.
 async fn opted_in(db: &PgPool, project_id: &str) -> Result<bool> {
     Ok(project_node(db, project_id, AFTER_RUN_AGENT).await?.is_some() || project_node(db, project_id, SCANNER_AGENT).await?.is_some())
 }
 
-/// Whether a project is offered a tool: scanning needs the scan node, the rest either node.
+/// Scanning needs the scan node; the other tools either node.
 pub async fn formal_tool_available(db: &PgPool, tool_id: &str, project_id: &str) -> bool {
     let answer = if tool_id == "scan" { project_node(db, project_id, SCANNER_AGENT).await.map(|node| node.is_some()) } else { opted_in(db, project_id).await };
     answer.unwrap_or(false)
 }
 
-/// One of the Project Lead's formal verification tools. Reading, dismissing
-/// stale drift with a reason and scanning are free; building a candidate is
-/// two steps: `ask` records the question, and `act` refuses until the user has
-/// sent a message in that conversation after it. Even then `act` starts
-/// nothing: a yes hands back the ticket brief for `planning.action`.
+/// Building a candidate refuses until the user answered the recorded question, and then only hands back a ticket brief for `planning.action`.
 pub async fn call_formal_tool(db: &PgPool, tool: &str, input: &Value, caller: &ToolCaller, now: &str) -> Result<Value> {
     let store = FormalStore::new(db);
     let project_id = caller.project_id.as_str();
@@ -588,7 +561,6 @@ pub async fn call_formal_tool(db: &PgPool, tool: &str, input: &Value, caller: &T
     }
 }
 
-/// `autopilot.formal-verification` in the native registry.
 pub struct FormalVerificationPlugin;
 
 impl NativePlugin for FormalVerificationPlugin {

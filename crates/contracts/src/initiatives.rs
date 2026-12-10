@@ -1,9 +1,5 @@
 //! Initiatives: the PM's living account of one outcome above its tickets.
-//!
-//! An initiative composes tickets, follow-ups, checks, watched metrics, flags
-//! and cleanup items and walks four phases. A phase or an item is only checked
-//! off with evidence the control plane verifies; ticket status stays the
-//! delivery truth for a ticket.
+//! A phase or an item is only checked off with evidence the control plane verifies.
 
 use crate::contract;
 
@@ -154,8 +150,7 @@ pub fn initiative_limits() -> serde_json::Value {
     })
 }
 
-/// Whether a phase still has to be completed: implementation always, the
-/// others once something in them is tracked or they were completed.
+/// Implementation is always required; other phases once something in them is tracked or they were completed.
 pub fn initiative_phase_required(phase: InitiativePhase, item_count: usize, completed: bool) -> bool {
     phase == InitiativePhase::Implementation || item_count > 0 || completed
 }

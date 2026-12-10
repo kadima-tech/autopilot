@@ -1,13 +1,4 @@
-//! `autopilot-plugin-runner`: runs one installed plugin, compiled to a
-//! WebAssembly component (`crates/plugin-sdk/wit/plugin.wit`), for the
-//! server's plugin host. The server starts it with the plugin channel on
-//! `NODE_CHANNEL_FD`, an empty environment and no arguments, and restarts it
-//! if it exits; see `apps/server/src/plugin_host/process.rs`.
-//!
-//! The server asks `setup` (`{ entry, plugin: { id, version }, network }`)
-//! and then calls (`tool`, `tracker.list`, `workflow.event`, `turns.result`)
-//! with the plugin's own parameters. The runner never reads anything but
-//! the entry module the server names.
+//! Runs one installed plugin's WebAssembly component for the server's plugin host (`apps/server/src/plugin_host/process.rs`).
 
 mod channel;
 mod sandbox;
@@ -23,8 +14,7 @@ use tokio::sync::RwLock;
 use channel::Link;
 use sandbox::Loaded;
 
-/// Under the server's own deadlines (15 s and 60 s), so a slow plugin is
-/// answered with why rather than killed with every call in flight.
+/// Under the server's own deadlines (15 s and 60 s), so a slow plugin is answered rather than killed.
 const SETUP_DEADLINE: Duration = Duration::from_secs(14);
 const CALL_DEADLINE: Duration = Duration::from_secs(55);
 

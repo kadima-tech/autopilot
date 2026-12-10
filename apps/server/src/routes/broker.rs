@@ -1,7 +1,3 @@
-//! The credential broker: its Settings read, connecting, reconnecting and
-//! revoking a subscription account, recording live billing evidence, sealing
-//! the vault key to the broker, and the mint endpoint workers call.
-
 use autopilot_contracts::credential_broker::BrokerAccountView;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -72,8 +68,7 @@ async fn billing_evidence(State(state): State<AppState>, Path(id): Path<String>)
     changed(credential_broker::record_billing_evidence(&state.db, &id).await?)
 }
 
-/// Public at the auth layer: the bearer capability minted for one lease is the
-/// authority, since a harness's helper runs without an operator session.
+/// Public: the capability minted for one lease is the authority, since a harness's helper has no operator session.
 async fn mint(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let header = headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default();
     let token = match header.strip_prefix("Bearer ") {

@@ -1,32 +1,4 @@
-//! The seam between the native app's host shell and its plugins.
-//!
-//! A [`Plugin`] registers contributions (views, tabs, chat widget sets and
-//! commands) under `<plugin id>/<contribution id>`. The control plane's
-//! layout (`autopilot_shared::layout`) names which contribution fills each
-//! view and slot, so the host only ever looks one up by that reference; it
-//! knows no view by type. A view reads the app's data from the shared
-//! [`Workspace`], and asks the host for anything outside itself through a
-//! [`Host`] handle: navigation is an [`Intent`] the layout routes to
-//! whichever view handles it.
-//!
-//! # Staying compatible
-//!
-//! This crate is the contract a plugin is compiled against, so it only ever
-//! grows:
-//!
-//! - A new kind of contribution is a new method on [`Registrar`]. A plugin
-//!   that does not call it is unaffected.
-//! - A new hook on [`View`] has a default, so existing views still compile.
-//! - What the host hands a plugin ([`ViewContext`], [`Workspace`]) and what a
-//!   plugin sends back ([`HostRequest`]) are `#[non_exhaustive]`: a field or
-//!   a request can be added without breaking code that reads or matches them.
-//! - Intents are names with JSON arguments, not types: a new one needs no
-//!   change here, and a view ignores the ones it does not know.
-//!
-//! [`SDK_VERSION`] counts the changes that could not be made that way. A
-//! manifest states the version its client code was written against
-//! (`client.sdk`); a plugin written for a later one is shown as needing a
-//! newer app rather than built.
+//! The contract plugins compile against: it only grows, and a change that cannot be additive bumps [`SDK_VERSION`].
 
 use autopilot_chat::WidgetRegistry;
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Runtime, Workstream};
@@ -41,62 +13,49 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The plugin SDK version this crate implements. It only changes for a
-/// breaking change to the contract; see the crate docs for what is not one.
 pub const SDK_VERSION: u32 = 1;
 
-/// The intents the built-in views send and handle. A plugin may define more;
-/// an intent is only a name the layout maps to a view.
 pub mod intents {
-    /// Select a workstream: `{ "id" }`.
+    /// `{ "id" }`.
     pub const WORKSTREAM_OPEN: &str = "workstream.open";
-    /// Show a design task: `{ "id" }`.
+    /// `{ "id" }`.
     pub const DESIGN_TASK_OPEN: &str = "design.task.open";
-    /// Show a task on its project's board: `{ "id" }`.
+    /// `{ "id" }`.
     pub const TASK_OPEN: &str = "task.open";
     /// `task.open` argument: open the ticket's page, not only its card.
     pub const TASK_PAGE: &str = "page";
-    /// Show the project's notes, optionally opening one: `{ "id"? }`.
+    /// `{ "id"? }`.
     pub const NOTES_OPEN: &str = "notes.open";
-    /// Show the PM, optionally on one conversation: `{ "conversation"? }`.
+    /// `{ "conversation"? }`.
     pub const PM_OPEN: &str = "pm.open";
     pub const BOARD_OPEN: &str = "board.open";
-    /// Show the Head of Product, which supervises every project.
     pub const SUPERVISOR_OPEN: &str = "supervisor.open";
-    /// Show a project's page: `{ "id" }`.
+    /// `{ "id" }`.
     pub const PROJECT_OPEN: &str = "project.open";
-    /// Back to the portfolio.
     pub const PROJECT_CLOSE: &str = "project.close";
-    /// Show a project's settings, the Settings tab of its Planning view:
-    /// `{ "id" }`, scoped to the project.
+    /// The Settings tab of the project's Planning view: `{ "id" }`.
     pub const PROJECT_SETTINGS_OPEN: &str = "project.settings.open";
-    /// The tab contribution that holds a project's settings; the view that
-    /// handles [`PROJECT_SETTINGS_OPEN`] shows it.
     pub const PROJECT_SETTINGS_TAB: &str = "autopilot.projects/settings";
     pub const PROJECT_IMPORT: &str = "project.import";
-    /// Show a section of Settings: `{ "section" }`, by its layout id.
+    /// `{ "section" }`, by its layout id.
     pub const SETTINGS_SECTION_OPEN: &str = "settings.section.open";
 
-    /// An argument any navigation intent may carry: the thing in the view to
-    /// draw attention to, as a voice target. No view draws it yet.
+    /// A voice target to draw attention to; no view draws it yet.
     pub const HIGHLIGHT: &str = "highlight";
 
-    /// Sent to the view on show rather than routed by the layout.
-    /// Create whatever the view creates (⌘N). Unhandled, the host opens New task.
+    /// Sent to the view on show rather than routed; unhandled, the host opens New task.
     pub const NEW_ITEM: &str = "new.item";
     pub const SELECT_NEXT: &str = "select.next";
     pub const SELECT_PREVIOUS: &str = "select.previous";
-    /// Show one of the view's tabs: `{ "index" }` for the nth, or `{ "tab" }` by its layout id.
+    /// `{ "index" }` for the nth, or `{ "tab" }` by its layout id.
     pub const TAB_SHOW: &str = "tab.show";
 }
 
-/// Something one view asks another to do, by name. The host shows the view
-/// the layout assigns to `name` and hands it the intent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Intent {
     pub name: String,
     pub args: Value,
-    /// The project tab to select first; `None` leaves the scope alone.
+    /// `None` leaves the scope alone.
     pub scope: Option<ProjectScope>,
 }
 
@@ -135,8 +94,6 @@ impl Intent {
         usize::try_from(self.args.get(key)?.as_u64()?).ok()
     }
 
-    /// The member of `tabs` a `tab.show` intent names: by its layout id
-    /// (`tab`), else by its place in the row (`index`).
     pub fn tab<T: Copy>(&self, tabs: &[T], key: impl Fn(T) -> &'static str) -> Option<T> {
         match self.text("tab") {
             Some(id) => tabs.iter().copied().find(|tab| key(*tab) == id),
@@ -145,33 +102,24 @@ impl Intent {
     }
 }
 
-/// What a view asks of the host.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum HostRequest {
     Intent(Intent),
-    /// Select a project tab, or All Work.
     Scope(ProjectScope),
-    /// Show the view that handles the intent named `handles`, without
-    /// sending it, in the given project when one is named.
     Show {
         handles: String,
         project: Option<String>,
     },
-    /// The view's own state changed; save the state file.
     Changed,
-    /// A write succeeded; re-read the snapshot and the machines.
     Refresh,
-    /// A transient line for the status bar, such as a failed background read.
     Note(String),
     OpenPalette,
     NewTask,
-    /// Change voice mode: turn it on or off, or replace its settings.
     Voice(autopilot_shared::voice::settings::Command),
 }
 
-/// A view's handle on the host. Requests are queued and run on the host's
-/// next turn, so a view may ask from inside its own update.
+/// Requests are queued and run on the host's next turn, so a view may ask from inside its own update.
 #[derive(Clone)]
 pub struct Host(Rc<dyn Fn(HostRequest)>);
 
@@ -197,9 +145,6 @@ impl Host {
     }
 }
 
-/// The app-wide data every view reads. The host keeps it current from the
-/// snapshot and the stream; a view observes the entity instead of being
-/// handed its own copy.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Workspace {
@@ -211,11 +156,8 @@ pub struct Workspace {
     pub harnesses: Vec<Harness>,
     pub providers: Vec<Provider>,
     pub scope: ProjectScope,
-    /// The first snapshot has arrived.
     pub loaded: bool,
-    /// The installed plugins and the layout, as the control plane serves them.
     pub config: WorkspaceConfig,
-    /// Voice mode: its settings, its state and its models.
     pub voice: autopilot_shared::voice::settings::Snapshot,
 }
 
@@ -237,7 +179,6 @@ impl Workspace {
     }
 }
 
-/// What the host gives a view (or a tab) when it creates it.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ViewContext {
@@ -245,11 +186,8 @@ pub struct ViewContext {
     pub links: LinkHandler,
     pub workspace: Entity<Workspace>,
     pub host: Host,
-    /// The window's own focus, to return to after a click or a closed dialog.
     pub focus: FocusHandle,
-    /// What this view's [`View::state`] returned when the window last saved.
     pub saved: Value,
-    /// Every contribution this build carries, for the slots a view offers.
     pub registry: Rc<Registry>,
 }
 
@@ -278,12 +216,10 @@ impl ViewContext {
         self
     }
 
-    /// The saved state as the view's own type, or its default.
     pub fn saved<T: serde::de::DeserializeOwned + Default>(&self) -> T {
         serde_json::from_value(self.saved.clone()).unwrap_or_default()
     }
 
-    /// The slot (`<plugin>/<slot>`) other plugins add chat widgets to.
     pub fn chat_slot(&self, slot: &str) -> ChatSlot {
         ChatSlot {
             registry: self.registry.clone(),
@@ -293,8 +229,6 @@ impl ViewContext {
     }
 }
 
-/// A chat's widget slot. The view that owns the chat builds its registry
-/// through it, so widget sets the layout lists there are included.
 #[derive(Clone)]
 pub struct ChatSlot {
     registry: Rc<Registry>,
@@ -303,10 +237,7 @@ pub struct ChatSlot {
 }
 
 impl ChatSlot {
-    /// The view's own `base` set plus every widget set the layout lists in
-    /// the slot. A later set replaces an earlier widget of the same kind, so
-    /// a plugin can restyle a built-in. The set is read when the chat is
-    /// built; a layout change reaches a chat the next time it is opened.
+    /// A later set replaces an earlier widget of the same kind; a layout change reaches a chat the next time it is built.
     pub fn build(&self, mut base: WidgetRegistry, cx: &App) -> Rc<WidgetRegistry> {
         let config = &self.workspace.read(cx).config;
         self.registry.add_widgets(config, &self.slot, &mut base);
@@ -314,45 +245,37 @@ impl ChatSlot {
     }
 }
 
-/// One view of the app, as the host sees it.
 pub trait View {
     fn element(&self) -> AnyView;
 
-    /// Every live message from the control plane, including the ones the host
-    /// has already applied to the [`Workspace`].
+    /// Includes the messages the host has already applied to the [`Workspace`].
     fn on_stream(&self, _message: &StreamMessage, _cx: &mut App) {}
 
-    /// What to restore next launch; handed back as [`ViewContext::saved`].
+    /// Handed back next launch as [`ViewContext::saved`].
     fn state(&self, _cx: &App) -> Value {
         Value::Null
     }
 
-    /// Carry out an intent. `false` means the view does not handle it.
+    /// `false` means the view does not handle it.
     fn handle(&self, _intent: &Intent, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
 
-    /// The harness the view's current run used, for the status bar.
     fn active_harness(&self, _cx: &App) -> Option<ActiveHarness> {
         None
     }
 
-    /// What the view has on show, for a bug report.
     fn shown(&self, _cx: &App) -> Option<Shown> {
         None
     }
 }
 
 pub type ViewFactory = Rc<dyn Fn(ViewContext, &mut Window, &mut App) -> Box<dyn View>>;
-/// Builds a panel: a view about one thing, placed inside another view's slot.
 pub type PanelFactory = Rc<dyn Fn(ViewContext, PanelSubject, &mut Window, &mut App) -> Box<dyn View>>;
 
-/// What a panel is about. The view that owns the slot says; a panel reads the
-/// thing itself from the [`Workspace`], so it stays current.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PanelSubject {
-    /// The project the panel is shown for, in a project's own slots.
     pub project_id: Option<String>,
 }
 
@@ -364,12 +287,9 @@ impl PanelSubject {
     }
 }
 
-/// What a command does when chosen: it asks the host through the handle.
 pub type Command = Rc<dyn Fn(&Host)>;
-/// Adds a plugin's chat widgets to a chat's registry.
 pub type WidgetSet = Rc<dyn Fn(&mut WidgetRegistry)>;
 
-/// Every contribution this build has the code for, by reference.
 #[derive(Default)]
 pub struct Registry {
     views: HashMap<String, ViewFactory>,
@@ -407,7 +327,6 @@ impl Registry {
         self.tabs.contains_key(reference)
     }
 
-    /// A tab another plugin contributes into a view's slot.
     pub fn create_tab(
         &self,
         reference: &str,
@@ -422,7 +341,6 @@ impl Registry {
         self.panels.contains_key(reference)
     }
 
-    /// A panel a plugin contributes into a view's slot, about `subject`.
     pub fn create_panel(
         &self,
         reference: &str,
@@ -438,8 +356,7 @@ impl Registry {
         self.commands.get(reference).cloned()
     }
 
-    /// Add to `registry` every widget set the layout lists in `slot` that
-    /// this build has the code for, in the layout's order.
+    /// In the layout's order, skipping sets this build has no code for.
     pub fn add_widgets(&self, config: &WorkspaceConfig, slot: &str, registry: &mut WidgetRegistry) {
         for reference in config.resolved.slot(slot) {
             if let Some(set) = self.widgets.get(reference) {
@@ -448,14 +365,12 @@ impl Registry {
         }
     }
 
-    /// The key bindings the plugins declared, to bind once at launch.
     pub fn take_bindings(&mut self) -> Vec<KeyBinding> {
         std::mem::take(&mut self.bindings)
     }
 }
 
-/// What a plugin registers through; it scopes every id to the plugin. Each
-/// method takes the contribution id the plugin's manifest declares.
+/// Scopes each contribution id from the manifest to the plugin.
 pub struct Registrar<'a> {
     plugin: &'static str,
     registry: &'a mut Registry,
@@ -466,7 +381,6 @@ impl Registrar<'_> {
         contribution_ref(self.plugin, id)
     }
 
-    /// A top-level view.
     pub fn view(
         &mut self,
         id: &str,
@@ -476,8 +390,6 @@ impl Registrar<'_> {
         self.registry.views.insert(reference, Rc::new(factory));
     }
 
-    /// A tab for another view's slot. The view that owns the slot shows it
-    /// where the layout lists it and forwards the stream to it.
     pub fn tab(
         &mut self,
         id: &str,
@@ -487,8 +399,6 @@ impl Registrar<'_> {
         self.registry.tabs.insert(reference, Rc::new(factory));
     }
 
-    /// A panel for another view's slot, such as a tracker's connection in a
-    /// project's Integrations tab. It shows while its plugin is on.
     pub fn panel(
         &mut self,
         id: &str,
@@ -498,13 +408,12 @@ impl Registrar<'_> {
         self.registry.panels.insert(reference, Rc::new(factory));
     }
 
-    /// A command for the palette; its title is the manifest's.
+    /// Its title is the manifest's.
     pub fn command(&mut self, id: &str, run: impl Fn(&Host) + 'static) {
         let reference = self.reference(id);
         self.registry.commands.insert(reference, Rc::new(run));
     }
 
-    /// Chat widgets for a chat's slot, such as `autopilot.engineering/chat`.
     pub fn widgets(&mut self, id: &str, add: impl Fn(&mut WidgetRegistry) + 'static) {
         let reference = self.reference(id);
         self.registry.widgets.insert(reference, Rc::new(add));
@@ -515,7 +424,6 @@ impl Registrar<'_> {
     }
 }
 
-/// A unit of contributions with the id its manifest declares.
 pub trait Plugin {
     fn id(&self) -> &'static str;
     fn register(&self, registrar: &mut Registrar);

@@ -1,8 +1,4 @@
-//! A design frame's screen as elements: the lenient read side of the element
-//! tree in `autopilot_contracts::canvas_design`, the design tokens the server sends,
-//! the operations that change one element, and the properties the inspector
-//! edits. Laying a tree out is `layout`, checking it against the design rules
-//! is `rules`. No GPUI here, so all of it is tested.
+//! The lenient read side of the element tree in `autopilot_contracts::canvas_design`; no GPUI, so all of it is tested.
 
 pub mod layout;
 pub mod rules;
@@ -13,8 +9,6 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-/* The element tree ------------------------------------------------------------ */
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
     #[default]
@@ -24,7 +18,6 @@ pub enum Kind {
     Icon,
 }
 
-/// A size on one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Size {
     /// Not given: a column's children fill its width, everything else hugs.
@@ -99,7 +92,7 @@ pub struct Node {
     pub cover: bool,
     pub icon: String,
     pub children: Vec<Node>,
-    /// The element as stored, so the inspector shows what was written.
+    /// As stored, so the inspector shows what was written.
     pub raw: Map<String, Value>,
 }
 
@@ -137,8 +130,7 @@ pub fn padding(value: Option<&Value>) -> [f64; 4] {
 }
 
 impl Node {
-    /// Read an element leniently: what is malformed falls back to its default,
-    /// a child that is not an element is dropped.
+    /// Malformed values fall back to their default; a child that is not an element is dropped.
     pub fn read(value: &Value) -> Option<Node> {
         let raw = value.as_object()?;
         let s = |key: &str| {
@@ -216,8 +208,6 @@ impl Node {
         self.kind == Kind::Box
     }
 
-    /// What the layers list and the selection call the element: its name, its
-    /// role, its text, or its type.
     pub fn label(&self) -> String {
         if !self.name.is_empty() {
             return self.name.clone();
@@ -253,7 +243,7 @@ impl Node {
         self.children.iter().find_map(|child| child.find(id))
     }
 
-    /// The elements from the root down to `id`, both included.
+    /// Both ends included.
     pub fn path(&self, id: &str) -> Option<Vec<&Node>> {
         if self.id == id {
             return Some(vec![self]);
@@ -265,7 +255,6 @@ impl Node {
         })
     }
 
-    /// Every element with its depth, parents first: the layers list.
     pub fn outline(&self) -> Vec<(usize, &Node)> {
         fn go<'a>(node: &'a Node, depth: usize, out: &mut Vec<(usize, &'a Node)>) {
             out.push((depth, node));
@@ -278,7 +267,6 @@ impl Node {
         out
     }
 
-    /// Image sources the tree shows, to load once each.
     pub fn images(&self) -> Vec<String> {
         self.outline()
             .into_iter()
@@ -287,13 +275,11 @@ impl Node {
             .collect()
     }
 
-    /// Whether a pointer acts on the element: a play-through follows it.
     pub fn is_interactive(&self) -> bool {
         INTERACTIVE.contains(&self.role.as_str())
     }
 }
 
-/// Roles a pointer acts on; they must be large enough to hit.
 pub const INTERACTIVE: &[&str] = &[
     "button",
     "iconButton",
@@ -334,9 +320,6 @@ fn excerpt(text: &str) -> String {
     }
 }
 
-/// A frame's design: its root element, and a fingerprint of what was stored
-/// so a layout is computed once per change rather than once per frame. The
-/// tree is shared, so what draws it can keep it without copying it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Design {
     pub root: std::sync::Arc<Node>,
@@ -355,13 +338,10 @@ impl Design {
     }
 }
 
-/// `Frame::design`: a design, or none when the field is missing or not an element.
 pub fn read_design<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Design>, D::Error> {
     let value = Value::deserialize(deserializer)?;
     Ok(Design::read(&value))
 }
-
-/* Design tokens ------------------------------------------------------------- */
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -387,7 +367,7 @@ impl Default for Contrast {
     }
 }
 
-/// The design system the server sends with the canvas (`DESIGN_TOKENS`).
+/// The server sends it with the canvas (`DESIGN_TOKENS`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Tokens {
@@ -429,7 +409,6 @@ impl Colour {
         b: 1.,
         a: 1.,
     };
-    /// Text drawn with no colour of its own and no `text` token.
     pub const INK: Colour = Colour {
         r: 0.08,
         g: 0.1,
@@ -476,7 +455,6 @@ impl Colour {
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }
 
-    /// This colour laid over `under`.
     pub fn over(self, under: Colour) -> Colour {
         let mix = |a: f64, b: f64| a * self.a + b * (1. - self.a);
         Colour {
@@ -487,7 +465,6 @@ impl Colour {
         }
     }
 
-    /// The grey a wireframe draws this colour as, keeping its lightness.
     pub fn grey(self) -> Colour {
         let l = 0.299 * self.r + 0.587 * self.g + 0.114 * self.b;
         Colour {
@@ -505,7 +482,6 @@ pub fn contrast(a: Colour, b: Colour) -> f64 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// How a text element is set: from its style on the type scale, with its own overrides.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Face {
     pub size: f64,
@@ -555,7 +531,6 @@ impl Tokens {
         }
     }
 
-    /// The type scale's sizes, smallest first.
     pub fn scale_sizes(&self) -> Vec<f64> {
         let mut sizes: Vec<f64> = self.type_scale.values().map(|s| s.size).collect();
         sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -627,13 +602,10 @@ pub fn glyph(name: &str) -> &'static str {
     }
 }
 
-/* Operations on one element ------------------------------------------------- */
-
 pub fn update(frame: &str, node: &str, key: &str, value: Value) -> Value {
     json!({ "op": "node.update", "frame": frame, "node": node, "set": { key: value } })
 }
 
-/// Several properties of one element in one operation.
 pub fn update_many(frame: &str, node: &str, set: Value) -> Value {
     json!({ "op": "node.update", "frame": frame, "node": node, "set": set })
 }
@@ -654,7 +626,6 @@ pub fn move_to(frame: &str, node: &str, parent: &str, index: usize) -> Value {
     json!({ "op": "node.move", "frame": frame, "node": node, "parent": parent, "index": index })
 }
 
-/// The elements the inspector inserts, each built from the primitives with its role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Insert {
     Text,
@@ -719,7 +690,6 @@ impl Insert {
     }
 }
 
-/// A new design frame's screen: a heading, a line of detail and its action.
 pub fn starter(heading: &str, action: &str) -> Value {
     json!({
         "type": "box", "role": "screen", "width": 1280, "height": 960, "layout": "column",
@@ -736,9 +706,6 @@ pub fn starter(heading: &str, action: &str) -> Value {
     })
 }
 
-/* What the inspector edits ------------------------------------------------- */
-
-/// How a property is edited and read back from a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropKind {
     Text,
@@ -749,7 +716,6 @@ pub enum PropKind {
     Padding,
     /// A token name or a hex colour.
     Colour,
-    /// One of a few values.
     Choice(&'static [&'static str]),
 }
 
@@ -771,8 +737,7 @@ pub const SHADOWS: &[&str] = &canvas_design::SHADOWS;
 /// `strokeSides`: every edge, one, or a pair (`x` left and right, `y` top and bottom).
 pub const STROKE_SIDES: &[&str] = &canvas_design::STROKE_SIDES;
 
-/// The edges a `strokeSides` value draws, as top, right, bottom, left; all of
-/// them when it is missing or unknown.
+/// Top, right, bottom, left; all of them when missing or unknown.
 pub fn stroke_sides(value: Option<&str>) -> [bool; 4] {
     match value {
         Some("top") => [true, false, false, false],
@@ -785,8 +750,6 @@ pub fn stroke_sides(value: Option<&str>) -> [bool; 4] {
     }
 }
 
-/// The inspector's groups of properties for an element, by what it is and
-/// where it sits.
 pub fn props(node: &Node, in_free_box: bool) -> Vec<(&'static str, Vec<Prop>)> {
     use PropKind::*;
     let mut groups = Vec::new();
@@ -859,7 +822,6 @@ pub fn props(node: &Node, in_free_box: bool) -> Vec<(&'static str, Vec<Prop>)> {
     groups
 }
 
-/// What a property's field shows for an element.
 pub fn field_text(node: &Node, key: &str) -> String {
     match node.raw.get(key) {
         None | Some(Value::Null) => String::new(),
@@ -873,14 +835,12 @@ pub fn field_text(node: &Node, key: &str) -> String {
     }
 }
 
-/// What a property's choice shows: the value written, else its default.
 pub fn choice_value(node: &Node, key: &str, choices: &[&'static str]) -> usize {
     let written = field_text(node, key);
     choices.iter().position(|c| *c == written).unwrap_or(0)
 }
 
-/// A field's text as the property's value: `null` when emptied, an error
-/// sentence when it is not one.
+/// `null` when emptied, an error sentence when it is not one.
 pub fn parse_field(prop: Prop, input: &str) -> Result<Value, String> {
     let input = input.trim();
     if input.is_empty() {

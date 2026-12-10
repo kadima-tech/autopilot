@@ -1,7 +1,3 @@
-//! The write-only Jev key field with Save and Remove, as a project's routing
-//! panel and Settings › Harness defaults both show it. The owner says where
-//! the key is written and reads the new state when one was.
-
 use crate::screen;
 use crate::WriteStatus;
 use autopilot_shared::api::ApiClient;
@@ -11,10 +7,8 @@ use gpui::{div, prelude::*, px, ClickEvent, Context, Entity, EventEmitter, Share
 use std::sync::Arc;
 use zeroize::Zeroize;
 
-/// Writes the key, or revokes it with `None`.
 type Write = Arc<dyn Fn(&ApiClient, Option<&str>) -> Result<(), String> + Send + Sync>;
 
-/// A key was saved or removed.
 #[derive(Debug, Clone, Copy)]
 pub struct JevKeyChanged;
 
@@ -53,7 +47,6 @@ impl JevKeyField {
         }
     }
 
-    /// Whether there is a key this field wrote, which Remove can revoke.
     pub fn set_removable(&mut self, removable: bool, cx: &mut Context<Self>) {
         if self.removable != removable {
             self.removable = removable;

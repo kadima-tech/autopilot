@@ -4152,7 +4152,7 @@ export type ControlToWorker =
       /** Extra environment for the command (the project hook reads the command it decides). */
       env?: Record<string, string>;
       /**
-       * Credentials from #398 grants, as vault ciphertext: the worker opens
+       * Credentials from access grants, as vault ciphertext: the worker opens
        * each into its variable and redacts its value; one that does not open
        * stops the command before it runs. Sent only to `investigateLive` runtimes.
        */

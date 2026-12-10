@@ -1,7 +1,3 @@
-//! One check as a status row: a round state icon, the check's name with a
-//! detail line under it, and an action on the right (Retry when it failed).
-//! A row can be selectable, as the verify inspector's steps are.
-
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme};
 use crate::tooltip;
@@ -33,14 +29,12 @@ impl CheckRow {
         }
     }
 
-    /// The line under the name; empty shows none.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         let detail = detail.into();
         self.detail = (!detail.is_empty()).then_some(detail);
         self
     }
 
-    /// The control on the right, usually Retry.
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
         self
@@ -60,8 +54,7 @@ impl CheckRow {
     }
 }
 
-/// The state's colour and glyph. Glyphs need no icon assets, so the mark
-/// draws the same in the app and in fixture renderings.
+/// Glyphs need no icon assets, so the mark draws the same in fixture renderings.
 fn mark(state: CheckState) -> (u32, &'static str) {
     let base = theme().base;
     match state {
@@ -72,7 +65,6 @@ fn mark(state: CheckState) -> (u32, &'static str) {
     }
 }
 
-/// The round state icon, for a check shown outside a row.
 pub fn check_icon(state: CheckState) -> impl IntoElement {
     let (tone, glyph) = mark(state);
     div()

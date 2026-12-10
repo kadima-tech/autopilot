@@ -1,9 +1,3 @@
-//! `GET /api/projects/:id/mcps`: the project's MCP servers for its MCPs tab,
-//! each one's state, which of its credentials are stored (never a value) and
-//! the agents granted it, plus the agents the project can grant. Writes are
-//! the `project.mcp.*` commands. Also where the browser returns after signing
-//! in to an OAuth MCP server (`project.mcp.oauth.start`).
-
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
@@ -24,8 +18,7 @@ async fn list(State(state): State<AppState>, Path(project_id): Path<String>) -> 
     Ok(ok(&view))
 }
 
-/// Public: the single-use `state` it carries is the proof. The answer is a
-/// page saying the server is connected, or why it is not.
+/// Public: the single-use `state` it carries is the proof.
 async fn oauth_callback(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
     let take = |key: &str| query.get(key).cloned();
     let callback = CallbackQuery { state: take("state"), code: take("code"), error: take("error"), error_description: take("error_description") };

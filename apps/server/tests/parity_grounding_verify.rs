@@ -1,17 +1,3 @@
-//! The workspace probe, the reviewer's Verify step and a design review's
-//! grounding pack, as the TypeScript hub and plugins ran them.
-//!
-//! A scripted worker that keeps its own checkouts answers the probe from
-//! another machine (it takes leases over git and is told which finished
-//! workstreams to release), prepares a checkout under a checkout lease for a
-//! Verify step whose computer is offline, answers the probe again from this
-//! machine, runs a step in the shared checkout, captures a screenshot the
-//! step keeps on the run, and captures the product for a design review's pack
-//! in the repository checkout recorded on its machine. The frames and rows
-//! must match `tests/fixtures/parity/live/grounding-verify.json`. The
-//! `workstream-verify` group holds the Verify step's refusals with no worker
-//! connected to the TypeScript command's recorded answers.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -26,7 +12,6 @@ use support::parity::{command, compare_transcript, normalize, rows_json, Check};
 use support::worker::{mask, Worker, KEY, RUNTIME, SETTLE};
 use support::{repo_root, start_with, Database, Server};
 
-/// An 8×8 PNG with visible detail.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg==";
 
 static CHECKOUT_LEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"co_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap());
@@ -36,7 +21,6 @@ async fn exec(db: &PgPool, sql: &str) {
     sqlx::query(sql).execute(db).await.unwrap_or_else(|err| panic!("{err}: {sql}"));
 }
 
-/// A repository's mirror with a component, a token sheet and a workstream branch, at fixed commits.
 fn mirror(data_dir: &std::path::Path) -> String {
     let work = data_dir.join("v-work");
     std::fs::create_dir_all(work.join("src/components")).unwrap();
@@ -95,7 +79,6 @@ fn verify(workstream: &str, action: &str, route: Option<&str>) -> Value {
     command("workstream.verify", payload)
 }
 
-/// The Verify step's refusals with no worker connected, held to the TypeScript command's answers.
 async fn refusals(server: &Server) -> Vec<String> {
     let mut check = Check::new(server, "workstream-verify");
     for body in [
@@ -119,7 +102,6 @@ async fn refusals(server: &Server) -> Vec<String> {
 struct Transcript {
     base: String,
     data_dir: String,
-    /// The commit the control plane runs from, which a grounding pack compares with its own.
     running: String,
     steps: Vec<Value>,
 }
@@ -164,7 +146,6 @@ async fn leases(db: &PgPool) -> Value {
     rows_json(db, "select id, runtime_id, workstream_id, repo_id, read_refs, expires_at > now() as live from checkout_leases order by id").await
 }
 
-/// A command the worker answers: it waits for `workspace.exec`, sends `progress` lines, then the result with that request's id.
 async fn answered(server: &Server, db: &PgPool, worker: &mut Worker, body: &Value, progress: &[&str], result: Value) -> Value {
     let mut running = Box::pin(post(server, body));
     let exec = tokio::select! {

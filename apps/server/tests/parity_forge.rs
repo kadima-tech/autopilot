@@ -1,19 +1,3 @@
-//! The routes that call the forge and tool plugins answer as recorded, held
-//! to the answers the TypeScript handlers gave (see `docs/server.md`, "The
-//! plugin host"):
-//!
-//! - `plugin-tools`: the plugin tool route (`POST /api/agent/tools/call/:key`) for
-//!   an installed plugin's tool, with every refusal, the storage it leaves,
-//!   and the plugin running in exactly one process.
-//! - `forge`: a change request read (`GET /api/workstreams/:id/change`, with
-//!   the `change.observed` it appends and the reading it records), a
-//!   workstream's and a project's CI, one run, and assigning a CI source.
-//!
-//! The built-in plugins run for real with their network stubbed: GitLab is
-//! pointed at a local server that answers like GitLab's API (`GITLAB_HOST`),
-//! GitHub has no credential, and `gh` and `glab` on the `PATH` are scripts
-//! that fail, so nothing reaches a real forge.
-
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -27,7 +11,6 @@ use support::{start_with, Database, Server};
 const TOOLS: &str = "plugin-tools";
 const FORGE: &str = "forge";
 
-/// A finished pipeline of `acme/app`, as GitLab's API returns one.
 fn pipeline(id: u64, sha: &str, status: &str, source: &str, started: &str) -> Value {
     json!({
         "id": id, "iid": id % 100, "name": null, "sha": sha, "status": status, "source": source,
@@ -44,7 +27,6 @@ fn job(id: u64, name: &str, status: &str, erased: bool) -> Value {
     })
 }
 
-/// What the stub answers for one request: a status and a body (JSON, or text for a trace).
 fn gitlab_answer(target: &str) -> (u16, String) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let has = |part: &str| query.split('&').any(|pair| pair == part);
@@ -80,7 +62,6 @@ fn gitlab_answer(target: &str) -> (u16, String) {
     }
 }
 
-/// The example Hello plugin, copied where only this run installs it from, so its processes can be counted.
 fn hello_copy(dir: &Path) -> PathBuf {
     let from = support::repo_root().join("examples/plugins/hello");
     let to = dir.join("hello");
@@ -91,7 +72,6 @@ fn hello_copy(dir: &Path) -> PathBuf {
     to.canonicalize().unwrap()
 }
 
-/// The processes running an installed plugin from `dir`.
 fn plugin_processes(dir: &Path) -> usize {
     let output = std::process::Command::new("ps").args(["-axww", "-o", "command="]).output().unwrap();
     String::from_utf8_lossy(&output.stdout)
@@ -139,7 +119,6 @@ async fn forge_answers_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// What differs between runs but is not under test: the stub's port.
 struct Masks {
     port: u16,
 }
@@ -159,7 +138,6 @@ async fn step(check: &mut Check<'_>, masks: &Masks, method: &str, path: &str, bo
     answer
 }
 
-/// A plugin tool call as a run makes it: its own token as the bearer (or none), never the operator's.
 async fn tool(check: &mut Check<'_>, key: &str, token: Option<&str>, body: Option<Value>) {
     let path = format!("/api/agent/tools/call/{key}");
     let mut request = check.server.http.post(format!("{}{path}", check.server.base));
@@ -176,7 +154,7 @@ async fn tool(check: &mut Check<'_>, key: &str, token: Option<&str>, body: Optio
     check.observe(&format!("POST {path} as {}", token.unwrap_or("nobody")), body, (status, answer));
 }
 
-/// The TypeScript handler records a CI reading after it answered; the next step must not race it.
+/// A CI reading is recorded after the answer; the next step must not race it.
 async fn recorded() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 }
@@ -226,8 +204,7 @@ async fn seed(db: &sqlx::PgPool) {
 async fn tools(server: &Server, db: &sqlx::PgPool, hello: &Path) -> Vec<String> {
     let mut check = Check::new(server, TOOLS);
     let install = command("plugin.install", json!({ "source": { "kind": "path", "path": hello.display().to_string() } }));
-    // Installed through the side under test, so that side's runtime starts it. Only the outcome is
-    // held: the workspace it answers with is `parity_plugins.rs`'s to check.
+    // Only the outcome is held: the workspace it answers with is `parity_plugins.rs`'s to check.
     let (status, answer) = check.server.call("POST", "/api/commands", Some(&install)).await;
     check.observe("installing Hello", None, (status, json!({ "ok": answer["ok"] })));
     for (lease, role) in [("lease_pinned", "engineering"), ("turn_pm", "pm")] {
@@ -277,7 +254,6 @@ async fn forge(server: &Server, db: &sqlx::PgPool, masks: &Masks) -> Vec<String>
     }
     rows(&mut check, db, "change events", EVENTS).await;
     rows(&mut check, db, "projected change", "select pr_status, pr_url from workstreams where id = 'ws_lab'").await;
-    // The same reading again appends nothing; a stored reading that differs is replaced.
     step(&mut check, masks, "GET", "/api/workstreams/ws_lab/change", None).await;
     sqlx::query("update workstreams set pr_status = jsonb_set(pr_status, '{headSha}', '\"older\"') where id = 'ws_lab'").execute(db).await.unwrap();
     step(&mut check, masks, "GET", "/api/workstreams/ws_lab/change", None).await;

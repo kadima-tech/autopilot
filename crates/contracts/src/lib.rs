@@ -1,16 +1,9 @@
 //! The wire contract: the schemas, read models and shared rules the server,
 //! the worker and the native app agree on.
-//!
-//! This crate is the source of truth. It began as a port of the TypeScript
-//! `packages/contracts`, and the fixtures that port was held to are frozen
-//! here as test data in `crates/contracts/data/fixtures` (the zod conformance
-//! cases, the constants, the composed prompts and the built-in harness
-//! definitions); a deliberate change updates them in the same commit.
-//! `packages/contracts` keeps only the TypeScript types and zod schemas the
-//! docs portal reads, and follows this crate.
+//! Fixtures in `crates/contracts/data/fixtures` pin the wire behaviour; a
+//! deliberate change updates them in the same commit.
 
-// `#[contract]` expands to `::autopilot_contracts::...` paths, which must also
-// resolve inside this crate.
+// `#[contract]` expands to `::autopilot_contracts::...` paths, which must also resolve here.
 extern crate self as autopilot_contracts;
 
 pub use autopilot_contracts_derive::{contract, view};

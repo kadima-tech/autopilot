@@ -1,6 +1,4 @@
-//! Trusted client devices: the list, and the operator's approve, reject and
-//! remove decisions, each answered with the list as it now stands. A device
-//! registers itself with the `device.register` command.
+//! A device registers itself with the `device.register` command.
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post};

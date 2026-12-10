@@ -1,37 +1,23 @@
-//! What is done with every chunk of microphone audio: the wake detector
-//! always hears it, and while a command is being captured the speech gate
-//! and the command buffer do too. No device and no model is named here, so a
-//! test drives it with fakes and synthetic samples.
-
 use crate::audio::Clip;
 use autopilot_shared::voice::Failure;
 use std::collections::VecDeque;
 
 /// Everything downstream of the microphone works at this rate, mono.
 pub const RATE: u32 = 16_000;
-/// Kept from before a capture starts: the wake phrase is recognised about
-/// half a second after it ends, and a command often follows without a pause.
+/// The wake phrase is recognised about half a second after it ends, and a command often follows without a pause.
 const PREROLL: usize = RATE as usize / 2;
-/// Quiet kept on each side of a command, so no word is clipped. More than
-/// this and a small speech model hears nothing in a one-word answer.
+/// More than this and a small speech model hears nothing in a one-word answer.
 const MARGIN: usize = RATE as usize * 3 / 10;
-/// A command longer than this is cut off and sent as it is.
 const MAX_COMMAND: usize = RATE as usize * 30;
-/// macOS hands a process without microphone access digital silence, not an
-/// error. This much of it from the start is read as a refusal.
+/// macOS hands a process without microphone access digital silence, not an error.
 const REFUSED_AFTER: usize = RATE as usize * 3;
 
-/// Hears the wake phrase in a continuous stream of 16 kHz mono audio.
 pub trait WakeDetector: Send {
-    /// `true` when the phrase was just heard.
     fn accept(&mut self, samples: &[f32]) -> bool;
 }
 
-/// Tells speech from silence in 16 kHz mono audio.
 pub trait SpeechGate: Send {
-    /// Whether someone is speaking as of the end of `samples`.
     fn accept(&mut self, samples: &[f32]) -> bool;
-    /// Forget what was heard; a new command is starting.
     fn reset(&mut self);
     /// How many samples of speech it sits through before saying speech started.
     fn onset(&self) -> usize {
@@ -47,7 +33,6 @@ pub trait SpeechGate: Send {
 pub enum Heard {
     Wake,
     SpeechStarted,
-    /// The speaker paused long enough to be done, or ran past the limit.
     UtteranceEnded,
     Failed(Failure),
 }
@@ -55,7 +40,6 @@ pub enum Heard {
 struct Capture {
     samples: Vec<f32>,
     speaking: bool,
-    /// Speech has been heard since the capture started.
     spoken: bool,
     /// How much was buffered when the gate last said speech ended.
     paused_at: Option<usize>,
@@ -86,7 +70,6 @@ impl Pipeline {
         if let Some(silent) = self.silent {
             if samples.iter().all(|sample| *sample == 0.) {
                 let total = silent + samples.len();
-                // Counted once: past the threshold it stops being checked.
                 self.silent = (total < REFUSED_AFTER).then_some(total);
                 if self.silent.is_none() {
                     heard.push(Heard::Failed(Failure::PermissionDenied));
@@ -125,8 +108,7 @@ impl Pipeline {
         heard
     }
 
-    /// Start buffering a command. After the wake phrase the buffer begins
-    /// with what was just heard; `true` when that already holds speech.
+    /// `true` when the buffer already holds speech after the wake phrase.
     pub fn start_capture(&mut self, after_wake: bool) -> bool {
         self.gate.reset();
         let mut capture = Capture {
@@ -149,9 +131,6 @@ impl Pipeline {
         self.capture = None;
     }
 
-    /// End the capture and hand over what it holds, without the silence the
-    /// gate waited through; `None` when there was none, or it never heard
-    /// speech.
     pub fn take_clip(&mut self) -> Option<Clip> {
         let capture = self.capture.take()?;
         let end = match capture.paused_at {
@@ -169,11 +148,6 @@ impl Pipeline {
         self.capture.is_some()
     }
 
-    /// Play a recording through the pipeline the way the app drives it, for
-    /// the tests and measurements that have no microphone: a follow-up
-    /// captured after a second of quiet or, with `after_wake`, whatever
-    /// follows the moment the wake phrase is recognised. An error says why
-    /// the app would have had nothing to transcribe.
     pub fn replay(&mut self, speech: &[f32], after_wake: bool) -> Result<Clip, &'static str> {
         const CHUNK: usize = RATE as usize / 100;
         let quiet = vec![0.0005f32; RATE as usize * 3];
@@ -230,7 +204,6 @@ mod tests {
         resets: Arc<Mutex<usize>>,
         hangover: usize,
     }
-    /// How long the fake takes to notice speech.
     const ONSET: usize = 800;
     impl SpeechGate for FakeGate {
         fn accept(&mut self, samples: &[f32]) -> bool {

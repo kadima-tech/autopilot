@@ -1,8 +1,5 @@
-//! Worker protocol versions and the lease's `chat` block.
-//!
-//! v1 leases carry `purpose` and worker messages are prefixed by it; v2 leases
-//! also carry `chat` and messages are unprefixed, naming their `surface`. Each
-//! side advertises its version; absent means 1.
+//! Worker protocol versions and the lease's `chat` block: v1 messages are prefixed by `purpose`, v2 messages
+//! name their `surface`. Absent means 1.
 
 use std::sync::OnceLock;
 
@@ -27,8 +24,7 @@ pub enum LeasePurpose {
     Canvas,
 }
 
-/// The lease's task objective is written to `file`; the harness gets
-/// `objective` with `{path}` replaced by the file's path.
+/// The lease's task objective is written to `file`; the harness gets `objective` with `{path}` replaced by its path.
 #[view]
 pub struct LeaseContextFile {
     pub file: String,
@@ -48,8 +44,7 @@ pub struct LeaseChat {
     #[contract(optional)]
     pub instructions: Option<Vec<String>>,
     pub workspace: ChatWorkspace,
-    /// `harness-resume`: the chat continues one harness session, so its scratch
-    /// workspace is kept per chat rather than per turn. Absent: each turn starts fresh.
+    /// `harness-resume`: one harness session per chat, so its scratch workspace is kept per chat; absent, each turn starts fresh.
     #[contract(optional)]
     pub session: Option<ChatSession>,
     #[contract(optional)]
@@ -76,8 +71,7 @@ pub enum LeaseGitMode {
     Forge,
 }
 
-/// What a `git` transport worker needs to check a workstream out and hand its
-/// commits back; a lease without `mode` is a mirror lease.
+/// What a `git` transport worker needs to check a workstream out and hand its commits back; without `mode` it is a mirror lease.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum LeaseGit {
@@ -144,8 +138,7 @@ pub struct LeaseGitForge {
     pub url: String,
     /// The forge credential sealed to the runtime's public key; null without one.
     pub access: Option<SealedBoxEnvelope>,
-    /// Where the worker asks, with its run token, for the credential as it is
-    /// now; absent on a control plane that cannot renew one.
+    /// Where the worker asks, with its run token, for the current credential; absent when the control plane cannot renew one.
     #[contract(optional)]
     pub refresh_url: Option<String>,
 }
@@ -206,8 +199,7 @@ fn surface_lease(surface: &str) -> Option<SurfaceLease> {
 pub struct LeaseChatOptions<'a> {
     pub conflict_fix: bool,
     pub tools: Option<&'a LeaseToolUrls>,
-    /// Resolved grants from the shared tool library; when given they replace
-    /// the surface's static defaults.
+    /// Resolved grants from the shared tool library; they replace the surface's static defaults.
     pub tool_grants: Option<Vec<LeaseToolGrant>>,
     /// What plugins add to the agent's instructions for this role.
     pub instructions: Option<Vec<String>>,
@@ -215,14 +207,12 @@ pub struct LeaseChatOptions<'a> {
     pub voice: bool,
 }
 
-/// The `chat` block of a lease for one built-in surface. A tool is granted only
-/// when the run has an endpoint for it.
+/// The `chat` block for one built-in surface; a tool is granted only when the run has an endpoint for it.
 pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat {
     lease_chat_for(surface.as_str(), options).expect("a built-in chat surface is in the catalog")
 }
 
-/// The `chat` block for a built-in surface or a registered plugin node.
-/// `None` when nothing in the catalog addresses `surface`.
+/// The `chat` block for a built-in surface or a registered plugin node; `None` when nothing in the catalog addresses `surface`.
 pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> Option<LeaseChat> {
     use PromptPartId as P;
     let mut lease = surface_lease(surface)?;

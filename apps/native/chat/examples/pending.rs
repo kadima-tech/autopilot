@@ -1,9 +1,3 @@
-//! The chat with messages sent while the PM works: a queued and a steering
-//! message waiting, one that could not be delivered, and delivered messages
-//! that say how they waited.
-//!
-//!   cargo run -p autopilot-chat --example pending [-- --capture out.png]
-
 use autopilot_chat::ChatView;
 use autopilot_chat::{chat_view, widgets, ChatSource, ChatViewModel, Outcome, SendMode};
 use autopilot_shared::attachments::Attachment;
@@ -48,7 +42,6 @@ impl ChatSource for Fixed {
     fn load_older(&mut self, _: &mut Context<Self>) {}
 }
 
-/// The app's root styling around the chat.
 struct Root(Entity<ChatView<Fixed>>);
 
 impl Render for Root {

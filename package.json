@@ -8,6 +8,7 @@
     "dev:api": "cargo run -p autopilot-server",
     "dev:worker": "cargo run -p autopilot-worker",
     "typecheck": "pnpm -r typecheck",
+    "lint:comments": "node scripts/check-comments.mjs",
     "test": "pnpm --filter @autopilot/dev-portal test",
     "native": "node scripts/native.mjs",
     "native:plugins": "node scripts/plugins.mjs",

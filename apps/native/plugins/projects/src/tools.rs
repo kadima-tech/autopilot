@@ -1,11 +1,3 @@
-//! The project Agents tab's shared-tool surface.
-//!
-//! The library is install-wide; this panel reads it with the project's secret
-//! availability and writes the same `/api/tools/*` requests as the web
-//! former workbench. The toolbox shows only grants that apply to this project, the
-//! library shows every definition, and both keep the definition version the
-//! grant pinned.
-
 mod editor;
 mod grant;
 
@@ -85,7 +77,6 @@ impl ToolsPanel {
         );
     }
 
-    /// One action: pending under `key`, then the refusal, or `done` and a reload.
     fn perform<T: Send + 'static>(
         &mut self,
         key: String,
@@ -581,8 +572,7 @@ impl Render for ToolsPanel {
 }
 
 impl ToolsPanel {
-    /// The dialogs are rendered by the Agents tab after both panels, so a
-    /// dropdown inside one is not painted under the MCP panel.
+    /// Rendered after both panels so a dropdown inside a dialog is not painted under the MCP panel.
     pub(super) fn dialogs(&self) -> AnyElement {
         div()
             .children(self.editor.as_ref().map(|(dialog, _)| dialog.clone()))
@@ -590,11 +580,3 @@ impl ToolsPanel {
             .into_any_element()
     }
 }
-
-/* -------------------------------------------------------------------- */
-/* Definition editor                                                     */
-/* -------------------------------------------------------------------- */
-
-/* -------------------------------------------------------------------- */
-/* Grant picker                                                          */
-/* -------------------------------------------------------------------- */

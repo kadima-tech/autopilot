@@ -1,26 +1,20 @@
-//! The project dialog's validation and payloads (`ProjectDialog.tsx`), and
-//! the tab order write (`store.reorderProject`).
-
 use super::checkout::is_local_path;
 use super::{plural, Stage};
 use crate::api::{Project, Repository};
 use serde_json::{json, Map, Value};
 
-/// Where a repository is checked out on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalCheckout {
     pub path: String,
     pub machine_id: String,
 }
 
-/// A repository as the dialog sends it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoDraft {
     pub name: String,
-    /// The remote's URL: typed, or read from the checkout. Never a folder.
+    /// Never a folder.
     pub remote_url: String,
     pub default_branch: String,
-    /// The folder the repository was added from, when it was a folder.
     pub local_checkout: Option<LocalCheckout>,
 }
 
@@ -35,12 +29,11 @@ impl Default for RepoDraft {
     }
 }
 
-/// The control plane cannot open a folder on this computer, so a path is
-/// never sent as the remote.
+/// The control plane cannot open a folder on this computer.
 pub const FOLDER_AS_REMOTE: &str = "That is a folder on this computer, not a remote. Choose it with the folder field so its remote can be read, or enter the repository's remote URL.";
 
 impl RepoDraft {
-    /// `repoPayload`: blank fields are left out so the server derives them.
+    /// Blank fields are left out so the server derives them.
     fn payload(&self) -> Result<Map<String, Value>, String> {
         if is_local_path(&self.remote_url) {
             return Err(FOLDER_AS_REMOTE.to_owned());
@@ -89,7 +82,6 @@ impl Default for ProjectForm {
 pub const NAME_REQUIRED: &str = "A project name is required.";
 
 impl ProjectForm {
-    /// The form for an existing project.
     pub fn editing(project: &Project) -> Self {
         Self {
             name: project.name.clone(),
@@ -99,7 +91,6 @@ impl ProjectForm {
         }
     }
 
-    /// `project.create`, or the web's sentence for what is missing.
     pub fn create_payload(&self) -> Result<Value, String> {
         if self.name.trim().is_empty() {
             return Err(NAME_REQUIRED.to_owned());
@@ -121,7 +112,6 @@ impl ProjectForm {
         }))
     }
 
-    /// `project.update` for name, description and stage.
     pub fn update_payload(&self, project_id: &str) -> Result<Value, String> {
         if self.name.trim().is_empty() {
             return Err(NAME_REQUIRED.to_owned());
@@ -152,12 +142,10 @@ pub fn assign_repository_payload(project_id: &str, repo_id: &str) -> Value {
     json!({ "projectId": project_id, "repoId": repo_id })
 }
 
-/// A repository with workstreams cannot be removed (the server keeps it).
 pub fn removable(repo: &Repository) -> bool {
     repo.workstream_count == 0
 }
 
-/// Repositories of other projects that can be assigned to `project_id`.
 pub fn assignable<'a>(
     projects: &'a [Project],
     project_id: &str,
@@ -169,7 +157,6 @@ pub fn assignable<'a>(
         .collect()
 }
 
-/// `checkout — Checkout · 2 workstreams`.
 pub fn assignable_label(repo: &Repository, project: &Project) -> String {
     let count = repo.workstream_count.max(0) as usize;
     format!(
@@ -180,7 +167,6 @@ pub fn assignable_label(repo: &Repository, project: &Project) -> String {
     )
 }
 
-/// The note after an assignment, from the command's result.
 pub fn assign_note(repo_name: &str, source_project: &str, result: Option<&Value>) -> String {
     let number = |key: &str| {
         result
@@ -212,8 +198,7 @@ pub fn assign_note(repo_name: &str, source_project: &str, result: Option<&Value>
     format!("{}.", parts.join(" · "))
 }
 
-/// The full order after moving `source` next to `target` (before it, or
-/// after it when `after`). Hidden projects keep their relative order.
+/// Hidden projects keep their relative order.
 pub fn reorder(
     ids: &[String],
     source: &str,
@@ -231,16 +216,13 @@ pub fn reorder(
     Some(next)
 }
 
-/// Move a project one place left (`-1`) or right (`1`) in the visible
-/// order, as the web's Alt+←/→ does.
 pub fn step(all: &[String], visible: &[String], id: &str, direction: isize) -> Option<Vec<String>> {
     let index = visible.iter().position(|v| v == id)?;
     let target = visible.get(index.checked_add_signed(direction)?)?;
     reorder(all, id, Some(target), direction > 0)
 }
 
-/// `ProjectTabs.dropOn`: `source` takes `target`'s place, landing after it
-/// when it was dragged forward.
+/// `source` lands after `target` when it was dragged forward.
 pub fn drop_on(ids: &[String], source: &str, target: &str) -> Option<Vec<String>> {
     let from = ids.iter().position(|id| id == source)?;
     let to = ids.iter().position(|id| id == target)?;
@@ -300,7 +282,6 @@ mod tests {
                 "{folder}"
             );
         }
-        // What the dialog sends for a folder: the remote git reported, and where the folder is.
         form.first_repo = RepoDraft {
             name: "web-app".into(),
             remote_url: "git@github.com:acme/web-app.git".into(),

@@ -1,10 +1,5 @@
-//! Model-routing policy: node kinds, typed ports, graph
-//! validation and the deterministic dry-run evaluator.
-//!
-//! A node kind is a stable identity plus typed, labelled ports, a declared
-//! config schema and its own behaviour. [`RoutingNodeRegistry`] accepts new
-//! kinds without a change to the graph, policy or evaluation code. Routing only
-//! chooses a model; a kind never runs code or performs a side effect.
+//! Model-routing policy: node kinds, typed ports, graph validation and the deterministic dry-run evaluator.
+//! Routing only chooses a model; a kind never runs code or performs a side effect.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
@@ -14,10 +9,6 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::{contract, view};
-
-/* ------------------------------------------------------------------ */
-/* Ports, config schema and node kinds                                 */
-/* ------------------------------------------------------------------ */
 
 #[contract]
 pub enum RoutingPortType {
@@ -60,8 +51,7 @@ pub enum RoutingConfigFieldKind {
     Attributes,
 }
 
-/// One field of a node's config form. `placeholder` belongs to text-like
-/// kinds, `options` to selects and `multiple` to model/harness pickers.
+/// One field of a node's config form; `placeholder` is for text-like kinds, `options` for selects, `multiple` for model/harness pickers.
 #[view]
 pub struct RoutingConfigField {
     pub key: String,
@@ -190,8 +180,7 @@ impl RoutingNodeKind {
     }
 }
 
-/// The one place node kinds are registered. Registration validates identity
-/// and ports up front, so a malformed kind fails at startup.
+/// Registration validates identity and ports up front, so a malformed kind fails at startup.
 #[derive(Default)]
 pub struct RoutingNodeRegistry {
     kinds: IndexMap<String, RoutingNodeKind>,
@@ -255,10 +244,6 @@ impl RoutingNodeRegistry {
         self.all().map(|kind| kind.descriptor.clone()).collect()
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Config helpers                                                      */
-/* ------------------------------------------------------------------ */
 
 /// An object, or an empty one.
 pub fn config_record(value: &Value) -> Map<String, Value> {
@@ -354,10 +339,6 @@ fn no_secrets(config: &Map<String, Value>, kind: &str) -> Vec<String> {
         .map(|key| format!("Node {kind} may not store \"{key}\". Jev credentials come from the existing secret store, never from the graph."))
         .collect()
 }
-
-/* ------------------------------------------------------------------ */
-/* Bundled kinds                                                       */
-/* ------------------------------------------------------------------ */
 
 pub const INPUT_CONTEXT: &str = "input.context";
 pub const CONDITION_MATCH: &str = "condition.match";
@@ -820,7 +801,6 @@ fn fallback_kind() -> RoutingNodeKind {
     }
 }
 
-/// Register every v1 kind. A new kind is one more `register` call.
 pub fn register_built_in_routing_nodes(registry: &mut RoutingNodeRegistry) -> Result<(), String> {
     for kind in [input_context_kind(), condition_match_kind(), condition_risk_kind(), select_jev_kind(), model_target_kind(), fallback_kind()] {
         registry.register(kind)?;
@@ -843,10 +823,6 @@ pub fn routing_node_registry() -> &'static RoutingNodeRegistry {
 pub fn describe_routing_node_kinds(registry: Option<&RoutingNodeRegistry>) -> Vec<RoutingNodeKindDescriptor> {
     registry.unwrap_or_else(|| routing_node_registry()).describe()
 }
-
-/* ------------------------------------------------------------------ */
-/* Policy and graph                                                    */
-/* ------------------------------------------------------------------ */
 
 #[view]
 pub struct RoutingPosition {
@@ -896,10 +872,6 @@ pub struct RoutingPolicy {
     #[contract(optional)]
     pub updated_at: Option<Option<String>>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Catalog                                                             */
-/* ------------------------------------------------------------------ */
 
 #[view]
 pub struct RoutingCatalogModel {
@@ -957,10 +929,6 @@ pub fn routing_catalog_from_entries(entries: &[RoutingCatalogEntry]) -> RoutingC
     }
     catalog
 }
-
-/* ------------------------------------------------------------------ */
-/* Validation                                                          */
-/* ------------------------------------------------------------------ */
 
 #[view]
 pub struct RoutingIssue {
@@ -1250,10 +1218,6 @@ pub fn validate_routing_policy(
     RoutingValidationReport { ok: errors.is_empty(), errors, warnings }
 }
 
-/* ------------------------------------------------------------------ */
-/* Dry run                                                             */
-/* ------------------------------------------------------------------ */
-
 #[view]
 pub struct RoutingEvaluationStep {
     pub node_id: String,
@@ -1399,10 +1363,6 @@ pub fn dry_run_routing_policy(
         ..base
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Project selection                                                   */
-/* ------------------------------------------------------------------ */
 
 #[contract]
 pub enum RoutingSelectionMode {

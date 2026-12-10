@@ -1,6 +1,4 @@
-//! Control-plane logic ported from `apps/plugin-host/src/domain`, one module per
-//! TypeScript module and with the same names. Contract types and rules come
-//! from `autopilot-contracts`, never a copy.
+//! Contract types and rules come from `autopilot-contracts`, never a copy.
 
 pub mod access_grant_store;
 pub mod access_grants;

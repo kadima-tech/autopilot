@@ -1,11 +1,3 @@
-//! A PM turn's life is as the TypeScript hub ran it ("The chat engine" in
-//! `docs/server.md`): one scripted worker on Claude Code takes a PM turn a
-//! `chat.send` started, streams its session, progress and answer, and
-//! completes it; a message sent meanwhile waits as pending and is delivered
-//! as the next turn when the first completes, which the worker then fails.
-//! The worker's frames and the rows left behind must match
-//! `tests/fixtures/parity/live/planning-turns.json`.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -22,8 +14,6 @@ use support::{start, Database};
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(pturn|please|pmsg|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap());
 
-/// Values that differ between two runs by design: generated ids, tokens,
-/// clocks, and whatever names the server's port or data directory.
 fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -103,7 +93,6 @@ async fn send(server: &support::Server, key: &str, text: &str) -> Value {
     json!({ "status": status, "answer": answer })
 }
 
-/// One PM turn and the message queued behind it, against one control plane.
 async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();

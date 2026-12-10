@@ -1,10 +1,3 @@
-//! A project's workflow drives ticket work: every start of a ticket (the
-//! Project Lead's delegate, which sends `task.create` with the ticket, the
-//! New-task window and Canvas, which ask for a ticket with `ticket`) goes
-//! through the board's start, so a Discovery node the user drew judges the
-//! ticket before an engineer starts, and a project without one starts as
-//! before.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -18,7 +11,6 @@ async fn run(db: &PgPool, statements: &[&str]) {
     }
 }
 
-/// The default workflow, with a Discovery node between Planning and Engineering.
 fn discovering_workflow() -> Value {
     json!({
         "version": 1, "name": "With discovery", "entry": "planning",
@@ -82,14 +74,12 @@ async fn every_ticket_start_goes_through_the_projects_workflow() {
     let db = database.pool().await;
     seed(&db).await;
 
-    // The delegate action's command: without a Discovery node the engineer starts as before.
     let plain = command(&server, "task.create", json!({ "projectId": "proj_plain", "projectTaskId": "ptask_plain", "title": "Add search", "adapter": "scripted" })).await;
     assert_eq!((plain["started"].as_bool(), plain["startState"].as_str(), plain["projectTaskId"].as_str()), (Some(true), Some("started"), Some("ptask_plain")), "{plain}");
     assert!(plain["workstreamId"].as_str().is_some_and(|id| !id.is_empty()), "{plain}");
     assert_eq!(workstreams(&db, "ptask_plain").await, 1);
     assert_eq!(discovery_turns(&db, "ptask_plain").await, 0);
 
-    // With one, the node judges the ticket first: no engineer yet, and the start is not a refusal.
     let held = command(&server, "task.create", json!({ "projectId": "proj_disc", "projectTaskId": "ptask_disc", "title": "Move webhooks", "adapter": "scripted" })).await;
     assert_eq!((held["started"].as_bool(), held["startState"].as_str()), (Some(false), Some("workflow")), "{held}");
     assert!(held["startMessage"].as_str().unwrap().contains("Discovery is inspecting"), "{held}");
@@ -99,7 +89,6 @@ async fn every_ticket_start_goes_through_the_projects_workflow() {
     assert_eq!(status, "in_progress");
     assert_eq!(last["trigger"], "start");
 
-    // The New-task window and Canvas ask for a ticket: it is opened and started the same way.
     let opened = command(&server, "task.create", json!({ "projectId": "proj_plain", "title": "Export notes", "objective": "As CSV.", "adapter": "scripted", "ticket": true })).await;
     let ticket = opened["projectTaskId"].as_str().expect("the ticket it opened").to_string();
     let (title, objective): (String, String) = sqlx::query_as("select title, objective from project_tasks where id = $1").bind(&ticket).fetch_one(&db).await.unwrap();
@@ -111,7 +100,6 @@ async fn every_ticket_start_goes_through_the_projects_workflow() {
     assert_eq!(judged["startState"], "workflow", "{judged}");
     assert_eq!((discovery_turns(&db, &ticket).await, workstreams(&db, &ticket).await), (1, 0));
 
-    // Work with no ticket still starts directly.
     let loose = command(&server, "task.create", json!({ "projectId": "proj_disc", "title": "Look around", "adapter": "scripted" })).await;
     assert!(loose["workstreamId"].as_str().is_some() && loose.get("projectTaskId").is_none_or(Value::is_null), "{loose}");
 

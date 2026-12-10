@@ -1,4 +1,3 @@
-//! Copying and removing directory trees without following a link out of them.
 
 use std::path::Path;
 
@@ -38,10 +37,7 @@ fn copy_file_into(src: &Path, dest: &Path, mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copy the worktree into the upload directory. Symlinks stay symlinks unless
-/// `dereference_external` (only the adapters' per-run state, whose links
-/// carry credentials into the sandbox) and they leave the tree: a checked-in
-/// link to ~/.ssh must never become an upload of the host's private key.
+/// A checked-in link to ~/.ssh must never become an upload of the host's private key.
 #[cfg(unix)]
 pub fn copy_tree(src: &Path, dest: &Path, root: &Path, dereference_external: bool) -> std::io::Result<()> {
     let Ok(info) = std::fs::symlink_metadata(src) else { return Ok(()) };

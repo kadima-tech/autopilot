@@ -1,11 +1,4 @@
-//! Project vault files in a run's checkout.
-//!
-//! A workstream lease carries the repository's local configuration files
-//! (`.env`, keys) as ciphertext. They are decrypted with the vault key and
-//! written into the worktree, where the agent can read them, and kept out of
-//! what the run commits and pushes three ways: the repository's
-//! `info/exclude`, the platform's staging (which unstages them), and
-//! [`assert_no_project_files_pushed`] before every push.
+//! Project vault files (`.env`, keys) are kept out of commits by `info/exclude`, the platform's staging, and [`assert_no_project_files_pushed`].
 
 use std::path::{Path, PathBuf};
 
@@ -25,8 +18,7 @@ fn is_dotenv(path: &str) -> bool {
     name == ".env" || name.starts_with(".env.") || name.ends_with(".env")
 }
 
-/// What a restored file adds to the run's redactor: every value of a dotenv
-/// file, or the whole of another small text file (a key).
+/// Every value of a dotenv file, or the whole of another small text file (a key).
 pub fn project_file_secrets(path: &str, bytes: &[u8]) -> Vec<String> {
     let Ok(text) = std::str::from_utf8(bytes) else { return Vec::new() };
     let long_enough = |value: &str| value.chars().count() >= MIN_SECRET_CHARS;
@@ -60,9 +52,7 @@ async fn tracked(worktree: &Path, path: &str) -> bool {
     git(worktree, &["ls-files", "--error-unmatch", "--", path]).await.is_ok()
 }
 
-/// Where `path` lands inside the worktree, refusing anything that would
-/// write outside it, also through a symlinked directory. `refused` opens
-/// each refusal, such as `project file "x" was not restored`.
+/// Refuses anything that would write outside the worktree, also through a symlinked directory.
 async fn contained_target(worktree: &Path, real_root: &Path, path: &str, refused: &str) -> anyhow::Result<PathBuf> {
     if let Some(error) = project_vault_path_error(path) {
         bail!("{refused}: {error}.");
@@ -107,12 +97,7 @@ async fn write_with_mode(target: &Path, bytes: &[u8], mode: i64) -> std::io::Res
     Ok(())
 }
 
-/// Decrypt the lease's vault files into the worktree and record them.
-///
-/// A file git tracks at the same path wins: the vault's copy is not written.
-/// Files restored by an earlier run that the vault no longer holds are
-/// removed. `redact` is given every secret-looking value before anything is
-/// written, and `note` the lines for the person watching (names only).
+/// A file git tracks at the same path wins; files the vault no longer holds are removed; `redact` sees every secret before anything is written.
 pub async fn restore_project_files(
     worktree: &Path,
     files: &[LeaseProjectFile],
@@ -170,12 +155,7 @@ pub async fn restore_project_files(
     Ok(())
 }
 
-/// Write one approved credential (`credential.file.write`) into the worktree
-/// at `path`, readable only by its owner, and keep it out of commits as a
-/// restored vault file is: excluded, unstaged by the platform's staging and
-/// refused by [`assert_no_project_files_pushed`]. A file git tracks is never
-/// written: the value would be one `git add` away from a commit. The next
-/// run's restore removes it, so the write is not retained.
+/// Mode 0600 and kept out of commits like a vault file; a tracked path is never written, and the next run's restore removes it.
 pub async fn write_credential_file(worktree: &Path, path: &str, bytes: &[u8]) -> anyhow::Result<()> {
     let refused = format!("the credential was not written into \"{path}\"");
     let real_root = tokio::fs::canonicalize(worktree).await.map_err(|_| anyhow!("{refused}: the run's checkout is gone."))?;
@@ -193,7 +173,7 @@ pub async fn write_credential_file(worktree: &Path, path: &str, bytes: &[u8]) ->
     Ok(())
 }
 
-/// One changed path of a commit, from `diff-tree --raw -z`: the path and the blob it has afterwards.
+/// The path and the blob it has afterwards.
 fn changed_blobs(raw: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut tokens = raw.split('\0');
@@ -213,12 +193,7 @@ fn changed_blobs(raw: &str) -> Vec<(&str, &str)> {
     out
 }
 
-/// Refuse a push whose commits carry a project vault file: one that adds or
-/// changes a restored path, or adds its contents under any name.
-///
-/// The commits checked are HEAD's that are in neither `already_there` (what
-/// the destination has) nor `base_ref`. Content the base itself holds at the
-/// same path is not the run's doing and is let through.
+/// Checks HEAD's commits in neither `already_there` nor `base_ref`; content the base holds at the same path is let through.
 pub async fn assert_no_project_files_pushed(worktree: &Path, already_there: Option<&str>, base_ref: &str) -> anyhow::Result<()> {
     let recorded = recorded_project_files(worktree).await;
     if recorded.is_empty() {
@@ -264,7 +239,7 @@ pub(crate) mod testing {
     pub const PROJECT: &str = "proj_1";
     pub const REPO: &str = "repo_1";
 
-    /// A lease file as the control plane sends it: encrypted for its own path.
+    /// Encrypted for its own path.
     pub fn lease_file(vault_key: &str, path: &str, bytes: &[u8], mode: i64) -> LeaseProjectFile {
         let stored = ProjectVaultFileRef { project_id: PROJECT, repo_id: REPO, path };
         LeaseProjectFile {
@@ -301,7 +276,6 @@ mod tests {
     use autopilot_contracts::harness_credentials::create_vault_key;
     use autopilot_worker_kit::git::{commit_worktree_changes, stage_worktree};
 
-    /// A repository on `main` with one commit, and a `refs/remotes/origin/main` at it.
     async fn repository(root: &Path) -> PathBuf {
         let work = root.join("work");
         tokio::fs::create_dir_all(&work).await.unwrap();
@@ -515,7 +489,6 @@ mod tests {
         restore(&work, &[lease_file(&key, ".env", body, 0o600)], &key).await.unwrap();
         let start = git(&work, &["rev-parse", "HEAD"]).await.unwrap();
 
-        // A clean commit passes.
         tokio::fs::write(work.join("feature.txt"), "work\n").await.unwrap();
         commit_worktree_changes(&work, "Add the feature").await.unwrap().unwrap();
         assert_no_project_files_pushed(&work, None, BASE).await.unwrap();
@@ -539,7 +512,6 @@ mod tests {
         // What the destination already has is not checked again.
         assert_no_project_files_pushed(&work, Some("HEAD"), BASE).await.unwrap();
 
-        // The same content under another name.
         git(&work, &["reset", "-q", "--hard", &clean]).await.unwrap();
         tokio::fs::write(work.join(".env"), body).await.unwrap();
         tokio::fs::write(work.join("notes.txt"), body).await.unwrap();

@@ -1,6 +1,3 @@
-//! The Linear plugin's client half: the connection panel in a project's
-//! Integrations tab.
-
 use autopilot_kit::panel::{panel, prose};
 use autopilot_kit::tracker_panel::{
     self, confirm_remove, field_row, follow_project, footer, hint_row, remove_button, row,
@@ -48,7 +45,6 @@ struct LinearPanel {
     client: ApiClient,
     host: Host,
     project: Project,
-    /// The connection the form was read from.
     read_from: Option<String>,
     team: Entity<TextInput>,
     assignee: Entity<TextInput>,
@@ -105,8 +101,6 @@ fn set_input(input: &Entity<TextInput>, value: &str, cx: &mut App) {
 }
 
 impl LinearPanel {
-    /// `project` is absent only when the panel is asked for a project the
-    /// workspace no longer has; the form is then empty and inert.
     fn new(context: &ViewContext, project: Option<Project>, cx: &mut Context<Self>) -> Self {
         let project = project.unwrap_or_default();
         let existing = project.integration(LINEAR);
@@ -131,9 +125,7 @@ impl LinearPanel {
         }
     }
 
-    /// A fresh snapshot of the same project. The form is re-read only when
-    /// the connection appears, disappears or is replaced, so a background
-    /// sync never wipes what the user is typing.
+    /// A background sync must never wipe what the user is typing.
     fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         self.project = project;
         let current = row(self).map(|i| i.id.clone());

@@ -1,6 +1,4 @@
-//! `GET /api/import/conductor`: the Conductor catalog's repositories as
-//! import candidates, read fresh on every call so the user can keep working
-//! in Conductor. Port of the route in `apps/api/src/routes.ts`.
+//! Read fresh on every call so the user can keep working in Conductor.
 
 use axum::extract::State;
 use axum::routing::get;

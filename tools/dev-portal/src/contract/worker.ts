@@ -1,11 +1,4 @@
-/**
- * A stand-in worker for contract tests: what a route needs from a connected
- * computer (a live lease and its tokens, a catalog of models) without running
- * one. It connects to `/api/worker` as the seeded runtime `rt_local`, says
- * hello with the capabilities a test gives it, answers the workspace probe,
- * optionally has itself approved, collects the leases it is sent and keeps
- * them alive with heartbeats. It never runs anything.
- */
+/** A stand-in worker: connects as the seeded runtime `rt_local`, collects leases and heartbeats them, and never runs anything. */
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runtimeFingerprint } from "@autopilot/contracts";
@@ -30,13 +23,11 @@ export interface StandInWorker {
   /** Its X25519 public key (`x25519:…`), for sealing a vault key to it. */
   publicKey: string;
   fingerprint: string;
-  /** Every message the control plane sent, in order. */
   messages: Array<Record<string, any>>;
   leases: Lease[];
   send(message: Record<string, unknown>): void;
   /** Waits until `find` returns something, failing with the API's output after 20 seconds. */
   waitFor<T>(find: () => T | undefined, what: string): Promise<T>;
-  /** Waits for the first lease `match` accepts. */
   lease(match: (lease: Lease) => boolean, what: string): Promise<Lease>;
 }
 
@@ -47,12 +38,7 @@ export interface WorkerOptions {
   approve?: boolean;
   /** The operator token, when the API was started with one. */
   token?: string;
-  /**
-   * Whether the worker sees the control plane's data directory (default
-   * true). When false it answers the workspace probe with another install's
-   * id, so its leases come over git: each carries `git.token`, the lease
-   * token `/api/git` accepts. Give it `workspaces: ["git"]` in `capabilities`.
-   */
+  /** Default true; when false the workspace probe answers another install's id, so leases come over git with `git.token` (give it `workspaces: ["git"]`). */
   sharesDataDir?: boolean;
 }
 

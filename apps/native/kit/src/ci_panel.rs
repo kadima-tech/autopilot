@@ -1,11 +1,3 @@
-//! The workstream's CI tab: it lists the runs of the branch the work builds against and of
-//! its change request, and opens any run's full execution log with its jobs,
-//! steps and timestamps and the failing step called out. The default branch's
-//! CI is never here; it belongs to the project (`crate::project_ci`). It
-//! reads `GET /api/workstreams/:id/ci` and `…/ci/runs/:id`, so every provider
-//! shares this one layout; the wording and rules live in
-//! `autopilot_shared::ci`. Read-only: it re-runs, cancels and merges nothing.
-
 use crate::marks::state_label;
 use crate::screen;
 use crate::WriteStatus;
@@ -27,16 +19,13 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub enum CiEvent {
-    /// The user asked for Provider connections.
     OpenConnections,
 }
 
 impl EventEmitter<CiEvent> for CiPanel {}
 
-/// Height of one run in the list: its name and commit over two lines.
 const RUN_ROW: f32 = 52.;
 
-/// A run's detail: loading, read, or why it could not be.
 enum RunState {
     Loading,
     // Boxed: a run's jobs and logs dwarf the other states.
@@ -45,8 +34,6 @@ enum RunState {
     Failed(String),
 }
 
-/// The workstream the inspector reads: its branch, change request and the
-/// commit that change request points at.
 #[derive(Default)]
 struct Subject {
     id: String,
@@ -75,22 +62,16 @@ impl Subject {
 pub struct CiPanel {
     client: ApiClient,
     subject: Subject,
-    /// The last read the server answered. Kept across a failed refresh so it
-    /// can be shown as stale, never as live.
+    /// Kept across a failed refresh so it can be shown as stale, never as live.
     view: Option<BranchCiView>,
     loading: bool,
     refresh_error: Option<String>,
-    /// Which read the answer in flight belongs to.
     epoch: u64,
-    /// The run whose log is open.
     selected: Option<String>,
     run: Option<RunState>,
-    /// Finished runs' details already read, so opening one again asks nobody.
     held: HeldRuns,
-    /// Jobs the user opened or closed from how they start (the failing one open).
     flipped: BTreeSet<usize>,
     runs_focus: FocusHandle,
-    /// The CI source dialog.
     source_open: bool,
     provider_ix: usize,
     target: Entity<TextInput>,
@@ -118,11 +99,6 @@ impl CiPanel {
         }
     }
 
-    /// Point the tab at a workstream. Other work starts clean; the same work
-    /// keeps what it has, and reads again when its branch or change request
-    /// moved or its head is a commit the read it has does not cover: what is
-    /// not held here is asked of the server, which asks the provider when it
-    /// lacks it too.
     pub fn show(&mut self, ws: &Workstream, cx: &mut Context<Self>) {
         let next = Subject::of(ws);
         let same = self.subject.id == next.id;
@@ -153,16 +129,12 @@ impl CiPanel {
         }
     }
 
-    /// The tab is on screen: read the CI if nothing has been read for this work yet.
     pub fn visit(&mut self, cx: &mut Context<Self>) {
         if self.view.is_none() && !self.loading && self.refresh_error.is_none() {
             self.refresh(cx);
         }
     }
 
-    /// Show a read the caller already has, as if the server had just answered
-    /// it, with `run` as the open run's detail (`None` while it loads). A
-    /// fixture renders every state through this; nothing is fetched.
     pub fn show_read(
         &mut self,
         ws: &Workstream,
@@ -188,8 +160,6 @@ impl CiPanel {
         cx.notify();
     }
 
-    /// Read the CI again. The old answer stays on screen, marked stale if the
-    /// read fails, and is replaced when a new one arrives.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.subject.id.is_empty() {
             return;
@@ -228,7 +198,6 @@ impl CiPanel {
                 .update(cx, |input, cx| input.set_text(source.target.clone(), cx));
         }
         self.held.observe(&view.runs);
-        // The open run stays open while it is still listed; else the newest opens.
         let keep = self
             .selected
             .as_ref()
@@ -325,7 +294,6 @@ impl CiPanel {
         )
     }
 
-    /// "agent/ci-scope · PR #412 · GitHub Actions · Read 02:21": what is read, from where, and when.
     fn scope_line(&self) -> AnyElement {
         let base = theme().base;
         let mut parts: Vec<String> = Vec::new();
@@ -387,7 +355,6 @@ impl CiPanel {
         ))
     }
 
-    /// The run list: name and commit, then status, duration and when it ran.
     fn run_list(&self, runs: &[CiRun], cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let rows: Rc<Vec<CiRun>> = Rc::new(runs.to_vec());
@@ -474,7 +441,6 @@ impl CiPanel {
             .into_any_element()
     }
 
-    /// The selected run's full execution log.
     fn run_log(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let base = theme().base;
         let run = self
@@ -738,8 +704,6 @@ impl CiPanel {
     }
 }
 
-/// A job's log as recorded, a line at a time, with the provider's timestamps
-/// and the lines that report the failure called out. A long log shows its end.
 fn log_block(job_ix: usize, log: &str) -> AnyElement {
     let base = theme().base;
     let lines = ci::log_lines(log);

@@ -1,12 +1,3 @@
-//! What happens to a workstream around its runs: opening and updating its
-//! change request, archiving it, and the commits a computer holds unpushed.
-//! Port of `openChange`, `openChangeFor`, `autoOpenChange`,
-//! `publishChangeEvent`, `recordChangeFailure`, `requestedChange`,
-//! `setArchived`, `releaseCheckouts`, `closeArchivedChange`,
-//! `recordUnpushedWork`, `retryUnpushed` and `discardUnpushed` in
-//! `apps/api/src/domain/commands.ts`, and `closeSupersededChangeRequest`
-//! (`change-sync.ts`). Forge code runs on the plugin host.
-
 use autopilot_contracts::change_request::{change_request_number, readiness_of, ChangeRequestReadiness};
 use autopilot_contracts::follow_ups::clean_follow_ups;
 use autopilot_contracts::js;
@@ -31,7 +22,6 @@ use crate::stream;
 
 pub type Row = Map<String, Value>;
 
-/// The command types that run here when this server owns the run lifecycle.
 pub const COMMANDS: &[&str] = &[
     "workstream.archive",
     "workstream.openChange",
@@ -43,7 +33,6 @@ pub const COMMANDS: &[&str] = &[
     "workstream.integrate",
 ];
 
-/// A row as its columns in JSON, the way the TypeScript side reads it.
 pub async fn row(db: &PgPool, table: &str, id: &str) -> sqlx::Result<Option<Row>> {
     let value: Option<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from {table} t where id = $1")).bind(id).fetch_optional(db).await?;
     Ok(value.and_then(|value| value.as_object().cloned()))
@@ -57,7 +46,7 @@ fn present<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
 }
 
-/// Append events to a workstream in a transaction of their own (`store.append`).
+/// In a transaction of their own.
 pub async fn append(db: &PgPool, workstream_id: &str, events: &[(&str, Value)], actor_id: &str) -> anyhow::Result<()> {
     let mut tx = db.begin().await?;
     append_workstream(&mut tx, workstream_id, events, actor_id).await?;
@@ -69,7 +58,7 @@ async fn board_changed(db: &PgPool) -> anyhow::Result<()> {
     Ok(stream::publish_hint(&mut conn, StreamHintKind::Board).await?)
 }
 
-/// `requestedChange`: the latest copy the agent supplied through `autopilot pr open`, and its follow-ups.
+/// The latest copy the agent supplied through `autopilot pr open`, and its follow-ups.
 pub async fn requested_change(db: &PgPool, run_id: &str) -> sqlx::Result<Option<(RequestedChange, Vec<String>)>> {
     let payload: Option<Value> =
         sqlx::query_scalar("select payload from events where run_id = $1 and type = 'change.requested' order by seq desc limit 1").bind(run_id).fetch_optional(db).await?;
@@ -88,7 +77,7 @@ pub fn unpushed_of(ws: &Row) -> Option<UnpushedWork> {
     unpushed_work_of(present(ws, "unpushed_runtime_id"), present(ws, "unpushed_sha"), present(ws, "unpushed_refused"))
 }
 
-/// `recordUnpushedWork`: say who holds the workstream's unpushed commits when that changed.
+/// Only when the holder changed.
 pub async fn record_unpushed_work(db: &PgPool, ws: &Row, next: Option<UnpushedWork>, actor_id: &str) -> anyhow::Result<()> {
     let current = unpushed_of(ws);
     if current == next {
@@ -115,7 +104,7 @@ fn short(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 
-/// `workstream.unpushed.retry`: lift the refusal and push again, retrying the failed run when nothing waits.
+/// Lifts the refusal and pushes again, retrying the failed run when nothing waits.
 pub async fn retry_unpushed(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -146,7 +135,6 @@ pub async fn retry_unpushed(reach: &Reach<'_>, workstream_id: &str, actor_id: &s
     Ok(Ok(json!({ "workstreamId": workstream_id, "runtimeName": name, "sha": held.sha, "message": message })))
 }
 
-/// `workstream.unpushed.discard`: stop waiting for the computer that holds unpushed commits.
 pub async fn discard_unpushed(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -164,7 +152,7 @@ pub async fn discard_unpushed(reach: &Reach<'_>, workstream_id: &str, actor_id: 
     Ok(Ok(json!({ "workstreamId": workstream_id, "runtimeName": name, "sha": held.sha, "message": message })))
 }
 
-/// A provider's `detect`, as `{ available, detail, capabilities }`; the local mirror answers for itself.
+/// As `{ available, detail, capabilities }`; the local mirror answers for itself.
 pub(crate) async fn detect(host: &PluginHost, provider: &Provider) -> Result<Value, String> {
     match provider {
         Provider::Local => Ok(json!({ "available": true, "detail": "integrates by fast-forward; no remote or review step", "capabilities": { "push": false, "changeRequests": false } })),
@@ -181,7 +169,7 @@ enum Ahead {
     Conflict,
 }
 
-/// `commitsAheadOfFetchedBase`: how far the mirror's branch is ahead of the fetched base, or a conflict.
+/// Or a conflict.
 async fn commits_ahead_of_fetched_base(reach: &Reach<'_>, repo_id: &str, remote_url: &str, base_branch: &str, branch: &str) -> Result<Ahead, String> {
     let mirror = crate::domain::repo_manager::mirror_path(reach.data_dir, repo_id);
     let (_, base_ref) = mirrors(reach).fetch_base(&mirror, remote_url, base_branch).await.map_err(|err| err.message())?;
@@ -192,13 +180,11 @@ async fn commits_ahead_of_fetched_base(reach: &Reach<'_>, repo_id: &str, remote_
     Ok(if check_merge(&mirror, &base_ref, branch).await.conflict == Some(true) { Ahead::Conflict } else { Ahead::Count(ahead) })
 }
 
-/// The provider a workstream's change request goes through.
 pub(crate) fn provider_of(host: &PluginHost, ws: &Row, repo: &Row, explicit: Option<&str>) -> Provider {
     let explicit = explicit.or_else(|| present(ws, "pr_provider")).or_else(|| present(repo, "provider"));
     host.provider_for_remote(present(repo, "remote_url"), explicit)
 }
 
-/// `workstream.openChange`'s payload, less the workstream.
 #[derive(Default)]
 pub struct OpenChange {
     pub title: Option<String>,
@@ -207,7 +193,7 @@ pub struct OpenChange {
     pub provider: Option<String>,
 }
 
-/// `openChange`: open a reviewable change for a workstream whose latest run completed.
+/// For a workstream whose latest run completed.
 pub async fn open_change(reach: &Reach<'_>, workstream_id: &str, payload: OpenChange, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -229,7 +215,7 @@ pub async fn open_change(reach: &Reach<'_>, workstream_id: &str, payload: OpenCh
     open_change_for(reach, &ws, &latest, change, payload.provider.as_deref(), actor_id).await
 }
 
-/// `openChangeFor`: check the branch, push it and open the change request, then tell the board and the workflow.
+/// Checks the branch, pushes it and opens the change request, then tells the board and the workflow.
 pub async fn open_change_for(
     reach: &Reach<'_>,
     ws: &Row,
@@ -313,7 +299,7 @@ pub async fn open_change_for(
     Ok(Ok(json!({ "provider": change["provider"], "number": change["number"], "url": change["url"], "branch": branch })))
 }
 
-/// The paths a change request or branch changed, read from the forge; empty when unreadable.
+/// Empty when unreadable.
 async fn changed_paths(host: &PluginHost, provider: &Provider, remote_url: &str, number: Option<i64>, base: &str, branch: &str) -> Vec<String> {
     crate::domain::diffs::forge_change_diff(host, provider, remote_url, number, base, branch)
         .await
@@ -325,7 +311,6 @@ async fn changed_paths(host: &PluginHost, provider: &Provider, remote_url: &str,
         .collect()
 }
 
-/// `publishChangeEvent`: tell the project's workflow a change request was opened or updated.
 #[allow(clippy::too_many_arguments)]
 async fn publish_change_event(
     reach: &Reach<'_>,
@@ -370,7 +355,6 @@ async fn publish_change_event(
     Ok(())
 }
 
-/// `workflowNodeIdForAgent(db, projectId, ENGINEERING_AGENT)`: the project's Engineering node, where its change events come from.
 pub(crate) async fn engineering_node_id(db: &PgPool, project_id: &str) -> sqlx::Result<Option<String>> {
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?.flatten();
     let engineering = builtin_node_containers().iter().find(|container| container.capability == "engineering").map(|container| container.id.to_string());
@@ -385,12 +369,12 @@ pub(crate) async fn engineering_node_id(db: &PgPool, project_id: &str) -> sqlx::
     }))
 }
 
-/// `recordChangeFailure`: the change request could not be opened or updated; the run's outcome stands.
+/// The run's outcome stands.
 pub async fn record_change_failure(db: &PgPool, run_id: &str, workstream_id: &str, error: &str, automatic: bool) -> anyhow::Result<()> {
     append(db, workstream_id, &[("change.failed", json!({ "runId": run_id, "error": error, "automatic": automatic }))], "worker").await
 }
 
-/// `autoOpenChange`: open the pull request when a run finishes, or push to the open one.
+/// Opens the pull request when a run finishes, or pushes to the open one.
 pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, diffstat: Option<DiffStat>) -> anyhow::Result<()> {
     let db = reach.db;
     let Some(repo_id) = present(ws, "repo_id") else { return Ok(()) };
@@ -437,7 +421,6 @@ fn settled(change: &Map<String, Value>) -> bool {
     js::truthy(change.get("merged")) || matches!(change.get("state").and_then(Value::as_str), Some("closed" | "merged" | "locked"))
 }
 
-/// `closeSupersededChangeRequest`: close the open change request of a workstream that will not go ahead.
 async fn close_superseded_change_request(reach: &Reach<'_>, ws: &Row, comment: &str, actor_id: &str) -> anyhow::Result<Option<Value>> {
     let stored = parse_stored_change(ws.get("pr_status").cloned());
     if stored.as_ref().is_some_and(settled) {
@@ -465,7 +448,7 @@ async fn close_superseded_change_request(reach: &Reach<'_>, ws: &Row, comment: &
     Ok(Some(closed))
 }
 
-/// `releaseCheckouts`: remove a finished workstream's checkouts here and on the workers, unless a run is still in flight.
+/// Unless a run is still in flight.
 pub(crate) async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Result<()> {
     let workstream_id = text(ws, "id");
     let active: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id = $1 and status in ('leased','running','recovering') limit 1")
@@ -494,17 +477,17 @@ pub(crate) async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Re
     Ok(())
 }
 
-/// `setArchived(id, true)`: stop its runs, release its checkouts, record it, and close its change request.
+/// Stops its runs, releases its checkouts, records it, and closes its change request.
 pub async fn archive(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reason: &str, close_comment: Option<&str>) -> anyhow::Result<Result<Value, String>> {
     archive_closing(reach, workstream_id, actor_id, reason, Some(close_comment)).await
 }
 
-/// [`archive`] that leaves its change request open, for a workstream another one continues.
+/// For a workstream another one continues.
 pub async fn archive_keeping_change(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reason: &str) -> anyhow::Result<Result<Value, String>> {
     archive_closing(reach, workstream_id, actor_id, reason, None).await
 }
 
-/// `close`: the change request is closed with this comment (or the default one); `None` keeps it open.
+/// `None` keeps the change request open; `Some(None)` uses the default comment.
 async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reason: &str, close: Option<Option<&str>>) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -538,12 +521,11 @@ async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str,
     Ok(Ok(result))
 }
 
-/// `setArchived(id, false)` after a hand-off that could not start: the workstream shows again.
+/// After a hand-off that could not start: the workstream shows again.
 pub async fn restore(db: &PgPool, workstream_id: &str, actor_id: &str) -> anyhow::Result<()> {
     append(db, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await
 }
 
-/// Run one of [`COMMANDS`].
 pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands::CommandInput, actor_id: &str) -> anyhow::Result<Value> {
     use autopilot_contracts::commands::CommandInput;
     let outcome = match command {
@@ -566,14 +548,13 @@ pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands:
     })
 }
 
-/// The workstream's change request as a forge reads it.
 struct LinkedChange {
     provider: Provider,
     repo: Value,
     number: i64,
 }
 
-/// What `markChangeRequestReady` and `fixConflicts` both check first; the refusal wording is each caller's.
+/// The refusal wording is each caller's.
 async fn linked_for(reach: &Reach<'_>, ws: &Row, no_remote: &str, no_number: &str) -> anyhow::Result<Result<LinkedChange, String>> {
     let Some(repo_id) = present(ws, "repo_id") else { return Ok(Err("No repository linked to this workstream".into())) };
     let repo = row(reach.db, "repos", repo_id).await?;
@@ -590,7 +571,6 @@ fn unavailable(label: &str, status: &Value) -> Option<String> {
     (!js::truthy(status.get("available"))).then(|| format!("{label} is unavailable: {}", js::to_string(status.get("detail")).unwrap_or_else(|| "undefined".into())))
 }
 
-/// `markChangeRequestReady`: take the linked draft out of draft state on the forge.
 pub async fn mark_ready(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let Some(ws) = row(reach.db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
     let linked = match linked_for(reach, &ws, "This repository has no remote with a draft change request", "This workstream has a change-request link but no PR/MR number.").await? {
@@ -617,7 +597,6 @@ pub async fn mark_ready(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) 
     Ok(Ok(json!({ "change": change, "message": message })))
 }
 
-/// `fixConflicts`: a follow-up run whose job is to make the conflicting branch mergeable again.
 pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -687,7 +666,6 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
     Ok(Ok(result))
 }
 
-/// What the agent's `autopilot pr open` sends (`requestOpenChange`'s reading of the body).
 #[derive(Default)]
 pub struct ChangeRequestInput {
     pub title: Option<String>,
@@ -712,7 +690,7 @@ impl ChangeRequestInput {
     }
 }
 
-/// `investigationPullRequestBlock`: a ticket's investigation run never opens a pull request.
+/// A ticket's investigation run never opens a pull request.
 fn investigation_pull_request_block(task: Option<&Row>, workstream_id: &str) -> Option<&'static str> {
     let investigation = crate::domain::repeat_report::investigation_from_row(task?);
     (investigation.get("workstreamId").and_then(Value::as_str) == Some(workstream_id)).then_some(
@@ -720,9 +698,7 @@ fn investigation_pull_request_block(task: Option<&Row>, workstream_id: &str) -> 
     )
 }
 
-/// `requestChange`: the agent's pull-request title and description, recorded
-/// for the completion to open once the platform has committed the run's work.
-/// A `CommandResult`: `Err` is the refusal.
+/// Recorded for the completion to open once the platform has committed the run's work; `Err` is the refusal.
 pub async fn request_change(reach: &Reach<'_>, token: &str, input: ChangeRequestInput) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let finished = "The run has already finished; it cannot accept a pull request request";

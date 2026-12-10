@@ -1,5 +1,4 @@
-//! The core domain vocabulary: statuses, kinds and stages,
-//! their labels, and the board's ordering rule.
+//! The core domain vocabulary: statuses, kinds, stages, their labels and the board's ordering rule.
 
 use crate::{contract, view};
 
@@ -27,8 +26,7 @@ pub enum WorkstreamStatus {
     Cancelled,
 }
 
-/// The planning-level state of a task: where it sits on the board, not the
-/// progress of the workstreams that execute it.
+/// Where a task sits on the board, not the progress of the workstreams that execute it.
 #[contract]
 pub enum ProjectTaskStatus {
     Backlog,
@@ -207,7 +205,6 @@ impl ProjectStage {
 }
 
 /// Move one id inside a complete ordered list, before or after a neighbour.
-/// The browser's optimistic update and the server's validation share it.
 pub fn reorder_project_task_ids(task_ids: &[String], moving_id: &str, before_id: Option<&str>, after_id: Option<&str>) -> Vec<String> {
     let mut rest: Vec<String> = task_ids.iter().filter(|id| *id != moving_id).cloned().collect();
     let mut index = rest.len();
@@ -224,11 +221,9 @@ pub fn reorder_project_task_ids(task_ids: &[String], moving_id: &str, before_id:
     rest
 }
 
-/// A tracker's id, as the plugin that provides it registers it (`linear`,
-/// `github`, …). Trackers are plugins, so this is a validated string.
+/// A tracker plugin's registered id (`linear`, `github`, …).
 pub type ProjectIntegrationProvider = String;
 
-/// `ProjectIntegrationProvider`'s schema.
 pub fn project_integration_provider_schema() -> crate::schema::Schema {
     crate::schema::Schema::string().trim().regex(
         "^[a-z0-9][a-z0-9._-]{0,39}$",
@@ -293,9 +288,7 @@ pub enum WorkspaceMode {
     Forge,
 }
 
-/// Why a forge refused a push: the branch moved, the credential, a GitHub
-/// Actions workflow change without that scope, a branch rule or hook, or
-/// anything else.
+/// Why a forge refused a push.
 #[contract]
 pub enum PushRefusalKind {
     BranchMoved,
@@ -305,8 +298,7 @@ pub enum PushRefusalKind {
     Other,
 }
 
-/// How a message sent while a turn is running is delivered: `queue` waits for
-/// the turn to end; `steer` stops it and is delivered next.
+/// `queue` waits for the running turn to end; `steer` stops it and is delivered next.
 #[contract]
 pub enum ChatDeliveryMode {
     Queue,

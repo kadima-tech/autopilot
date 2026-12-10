@@ -1,12 +1,8 @@
-//! Icons drawn from SVG: the A2UI basic catalog's set (Material Symbols,
-//! see `assets/icons/a2ui/NOTICE.md`), served to GPUI through [`asset`] by
-//! the application's `AssetSource`, and [`path_icon`] for an icon given as
-//! SVG path data. Both take the colour of the text around them.
+//! The icons are Material Symbols; see `assets/icons/a2ui/NOTICE.md`.
 
 use gpui::{img, prelude::*, px, svg, AnyElement, Image, ImageFormat, ObjectFit};
 use std::sync::Arc;
 
-/// Where the catalog's icons live among the assets.
 const PREFIX: &str = "icons/a2ui/";
 
 const A2UI: &[(&str, &[u8])] = &[
@@ -161,14 +157,12 @@ const A2UI: &[(&str, &[u8])] = &[
     ),
 ];
 
-/// The asset path of A2UI icon `name`, when there is one.
 pub fn a2ui_path(name: &str) -> Option<String> {
     A2UI.iter()
         .any(|(icon, _)| *icon == name)
         .then(|| format!("{PREFIX}{name}.svg"))
 }
 
-/// The bytes of an asset this crate provides, for an `AssetSource`.
 pub fn asset(path: &str) -> Option<&'static [u8]> {
     let name = path.strip_prefix(PREFIX)?.strip_suffix(".svg")?;
     A2UI.iter()
@@ -176,13 +170,10 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
-/// The asset paths this crate provides.
 pub fn assets() -> impl Iterator<Item = String> {
     A2UI.iter().map(|(name, _)| format!("{PREFIX}{name}.svg"))
 }
 
-/// An `AssetSource` with only this crate's assets, for an application
-/// that has none of its own (the examples).
 pub struct Assets;
 
 impl gpui::AssetSource for Assets {
@@ -198,7 +189,6 @@ impl gpui::AssetSource for Assets {
     }
 }
 
-/// A2UI icon `name` at `size`, tinted `tint`; `None` for a name without one.
 pub fn a2ui(name: &str, size: f32, tint: u32) -> Option<AnyElement> {
     let path = a2ui_path(name)?;
     Some(
@@ -211,8 +201,7 @@ pub fn a2ui(name: &str, size: f32, tint: u32) -> Option<AnyElement> {
     )
 }
 
-/// An SVG document drawing `path` (path data on a 24×24 grid, Material's
-/// convention) filled with `fill`.
+/// `path` is on a 24×24 grid, Material's convention.
 pub fn path_document(path: &str, fill: u32) -> String {
     let escaped = path
         .replace('&', "&amp;")
@@ -225,7 +214,6 @@ pub fn path_document(path: &str, fill: u32) -> String {
     )
 }
 
-/// An icon given as SVG path data, at `size`, filled `fill`.
 pub fn path_icon(path: &str, size: f32, fill: u32) -> AnyElement {
     let image = Arc::new(Image::from_bytes(
         ImageFormat::Svg,

@@ -1,7 +1,3 @@
-//! One server per data directory. Port of `acquireDataDirLock` in
-//! `apps/plugin-host/src/db/index.ts`, over the same `autopilot.lock` file, so a
-//! TypeScript API and this server refuse each other too.
-
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -29,8 +25,7 @@ impl DataDirLock {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let path = dir.join("autopilot.lock");
         let me = std::process::id() as i32;
-        // Exclusive create, so two processes starting together cannot both
-        // read a stale lock and both take it.
+        // Exclusive create, so two processes cannot both take a stale lock.
         for attempt in 0.. {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
@@ -51,8 +46,7 @@ impl DataDirLock {
             }
             let _ = std::fs::remove_file(&path);
         }
-        // A racer that judged the same stale lock may have removed ours;
-        // whoever's pid is in the file after the dust settles owns it.
+        // A racer may have removed ours; the pid left in the file owns it.
         std::thread::sleep(Duration::from_millis(150));
         if owner(&path) != Some(me) {
             bail!("Another Autopilot process took {} while this one was starting.", path.display());

@@ -1,6 +1,3 @@
-//! Claude Code on the worker: the adapter that drives `claude -p`, its
-//! account, plan usage and model list. The definition is the plugin's own
-//! `definition.json`, which the control plane registers too.
 
 mod adapter;
 mod approvals;
@@ -58,7 +55,6 @@ impl WorkerHarness for Claude {
     }
 }
 
-/// The plugin `autopilot.harness-claude`.
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-claude", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Claude)] }
 }

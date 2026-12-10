@@ -1,13 +1,3 @@
-//! `/api/stream` as the TypeScript route sent it.
-//!
-//! Writes are made against a fresh control plane, and the ordered messages a
-//! client receives must be those recorded in
-//! `tests/fixtures/parity/live/stream.json`: the opening, what each write
-//! publishes (TypeScript commands and routes, Rust commands, chat rows,
-//! workstream events with their projection, note captures and hints), a
-//! burst, and what a reconnecting client is replayed. Generated ids and
-//! timestamps are masked.
-
 mod support;
 
 use std::time::{Duration, Instant};
@@ -26,7 +16,7 @@ const QUIET: Duration = Duration::from_millis(1500);
 const BURST: usize = 40;
 const WORKSTREAMS: usize = 4;
 
-/// One SSE frame: its id (`"seq"` when it is the message's own seq) and its message.
+/// One SSE frame: its id is `"seq"` when it is the message's own seq.
 fn frame_value(id: Option<&str>, data: &str) -> Value {
     let message: Value = serde_json::from_str(data).unwrap_or_else(|_| Value::String(data.to_string()));
     let id = match id {
@@ -37,8 +27,6 @@ fn frame_value(id: Option<&str>, data: &str) -> Value {
     json!({ "id": id, "message": message })
 }
 
-/// Ids the shared masking does not know (`ncap_…`), the data directory and
-/// the server's own platform are masked here.
 fn masked(value: &Value, data_dir: &str) -> Value {
     match normalize(value, true) {
         Value::String(text) if text.starts_with("ncap_") => json!("<generated>"),
@@ -62,7 +50,6 @@ fn without_seqs(value: &Value) -> Value {
     }
 }
 
-/// Where two recordings first part, for a readable failure.
 fn first_difference(expected: &Value, actual: &Value, path: String) -> Option<String> {
     match (expected, actual) {
         (Value::Object(a), Value::Object(b)) => {
@@ -82,7 +69,6 @@ fn short(value: &Value) -> String {
     if text.chars().count() > 600 { format!("{}…", text.chars().take(600).collect::<String>()) } else { text }
 }
 
-/// An open `/api/stream`: its response headers, and each frame (comments as `{ "comment": … }`) as it arrives.
 struct Stream {
     headers: Value,
     frames: mpsc::UnboundedReceiver<Value>,
@@ -132,7 +118,6 @@ async fn open(server: &Server, query: &str, headers: &[(&str, &str)]) -> Stream 
 }
 
 impl Stream {
-    /// Frames until `done` holds for one, then until the stream is quiet.
     async fn until(&mut self, what: &str, mut done: impl FnMut(&Value) -> bool) -> Vec<Value> {
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut frames = Vec::new();
@@ -185,7 +170,6 @@ async fn ok(server: &Server, method: &str, path: &str, body: Option<Value>) {
     assert!(status < 300, "{method} {path}: {status} {answer}");
 }
 
-/// Everything one control plane's stream sent, step by step.
 async fn record() -> Option<Vec<(String, Value)>> {
     let database = Database::open().await?;
     let server = start(&database.data_dir(), &database.url).await;
@@ -198,37 +182,30 @@ async fn record() -> Option<Vec<(String, Value)>> {
     let opening = stream.until("the snapshot", is_snapshot).await;
     steps.push(("opening".into(), json!(opening)));
 
-    // A TypeScript route: a workstream event and its projection.
     ok(&server, "POST", "/api/workstreams/ws_stream/archive", None).await;
     let frames = stream.until("the archived workstream", |frame| frame["message"]["workstream"]["archived"] == true).await;
     steps.push(("typescript archive".into(), json!(frames)));
 
-    // A Rust command: the same through `append_workstream`.
     ok(&server, "POST", "/api/commands", Some(command("workstream.unarchive", json!({ "workstreamId": "ws_stream" })))).await;
     let frames = stream.until("the restored workstream", |frame| frame["message"]["workstream"]["archived"] == false).await;
     steps.push(("rust unarchive".into(), json!(frames)));
 
-    // A Rust chat row and the planning hint after it.
     ok(&server, "PATCH", "/api/projects/proj_stream/memories/mem_stream", Some(json!({ "expectedRevision": 1, "retire": false, "reason": "Stream" }))).await;
     let frames = stream.until("the planning hint", |frame| frame["message"]["kind"] == "planning").await;
     steps.push(("rust chat row".into(), json!(frames)));
 
-    // A TypeScript command whose view is sent whole: the capture, then its routing.
     ok(&server, "POST", "/api/commands", Some(command("note.capture", json!({ "title": "Streamed", "body": "Something about the stream" })))).await;
     let frames = stream.until("the routed capture", |frame| frame["message"]["kind"] == "note-capture" && frame["message"]["capture"]["status"] != "pending").await;
     steps.push(("typescript capture".into(), json!(last_capture(frames))));
 
-    // Rust hints.
     ok(&server, "POST", "/api/commands", Some(command("projectTask.skipDesign", json!({ "taskId": "ptask_stream", "reason": "Stream" })))).await;
     let frames = stream.until("the projects hint", |frame| frame["message"]["kind"] == "projects").await;
     steps.push(("rust hints".into(), json!(frames)));
 
-    // A TypeScript hint.
     ok_any(&server, "/api/mcp-oauth/callback?state=nope").await;
     let frames = stream.until("the projects hint", |frame| frame["message"]["kind"] == "projects").await;
     steps.push(("typescript hint".into(), json!(frames)));
 
-    // A burst from this server: rows and hints in one transaction keep their order.
     let mut tx = db.begin().await.unwrap();
     for index in 0..BURST {
         let payload = json!({ "kind": "corrected", "reason": format!("burst {index}") });
@@ -243,7 +220,6 @@ async fn record() -> Option<Vec<(String, Value)>> {
     assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "rows out of order: {seqs:?}");
     steps.push(("rust burst".into(), json!(frames)));
 
-    // A burst from the TypeScript API: concurrent archives; each row comes before its workstream's view.
     let archives = (0..WORKSTREAMS).map(|index| {
         let server = &server;
         async move { ok(server, "POST", &format!("/api/workstreams/ws_burst_{index}/archive"), None).await }
@@ -264,8 +240,7 @@ async fn record() -> Option<Vec<(String, Value)>> {
         let view = frames.iter().position(|frame| frame["message"]["workstream"]["id"] == id.as_str()).unwrap();
         assert!(row < view, "{id}'s view overtook its row");
     }
-    // Concurrent transactions commit in any order, so their seqs differ between
-    // runs: what each sent is compared, not how they interleave.
+    // Concurrent transactions commit in any order: compare what each sent, not how they interleave.
     let mut sorted: Vec<Value> = frames.iter().map(without_seqs).collect();
     sorted.sort_by_key(|frame| {
         let message = &frame["message"];
@@ -294,7 +269,6 @@ async fn record() -> Option<Vec<(String, Value)>> {
     steps.push(("rust unarchives".into(), json!(restored)));
     drop(stream);
 
-    // Reconnecting: from `Last-Event-ID`, `?cursor=` (the later wins), and a cursor that is no number.
     let middle = last - 3;
     for (name, query, headers) in [
         ("last-event-id", String::new(), vec![("last-event-id", middle.to_string())]),
@@ -307,7 +281,6 @@ async fn record() -> Option<Vec<(String, Value)>> {
         let frames = resumed.until("the snapshot", is_snapshot).await;
         steps.push((format!("reconnect with {name}"), json!(frames)));
     }
-    // Its replay query fails, so neither replay nor snapshot is sent; live messages still are.
     let mut fractional = open(&server, "?cursor=1.5", &[]).await;
     let mut frames = fractional.until("the retry", |frame| frame.get("comment").is_some()).await;
     ok_any(&server, "/api/mcp-oauth/callback?state=nope").await;
@@ -327,17 +300,13 @@ async fn record() -> Option<Vec<(String, Value)>> {
     Some(steps.into_iter().map(|(step, value)| (step, masked(&value, &data_dir))).collect())
 }
 
-/// Each capture change is announced as a pointer that the bridge republishes
-/// with the row as it is when read, so how many intermediate snapshots (a
-/// `pending` before the `filed`) arrive depends on timing. Keep the last
-/// capture frame and everything else in order.
+/// How many intermediate capture snapshots arrive depends on timing, so only the last is kept.
 fn last_capture(frames: Vec<Value>) -> Vec<Value> {
     let is_capture = |frame: &Value| frame["message"]["kind"] == "note-capture";
     let last = frames.iter().rposition(is_capture);
     frames.into_iter().enumerate().filter(|(index, frame)| !is_capture(frame) || Some(*index) == last).map(|(_, frame)| frame).collect()
 }
 
-/// A GET whose answer does not matter, only what it publishes.
 async fn ok_any(server: &Server, path: &str) {
     server.http.get(format!("{}{path}", server.base)).send().await.expect("request");
 }
@@ -351,7 +320,6 @@ async fn the_stream_is_as_the_typescript_route_sent_it() {
     if mode("live/stream") == Mode::Record {
         return compare_transcript("stream", &steps);
     }
-    // A difference is reported where it is, inside a step's frames.
     let typescript = recorded_transcript("stream");
     let mut failures = Vec::new();
     for (expected, actual) in typescript.iter().zip(&steps) {

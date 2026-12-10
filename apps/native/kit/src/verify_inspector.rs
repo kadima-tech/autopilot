@@ -1,9 +1,3 @@
-//! The command inspector beside a finished ticket's Activity: the run, build
-//! and test steps of the work, each with its command, where it runs and what
-//! the worker established, and a control that runs it on this machine and
-//! shows the live output. A step the worker did not run is marked unverified;
-//! a failing step shows its real output and claims nothing.
-
 use crate::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::checks;
@@ -17,9 +11,7 @@ use gpui::{
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// How often a running step's output is read.
 const POLL: Duration = Duration::from_millis(500);
-/// Lines of a step's output kept on screen.
 const LOG_LINES: usize = 200;
 
 enum Load {
@@ -35,9 +27,7 @@ pub struct VerifyInspector {
     load: Load,
     selected: String,
     logs: BTreeMap<String, StepLog>,
-    /// The step whose start request is in flight.
     starting: Option<String>,
-    /// The step waiting for the user's confirmation.
     confirming: Option<String>,
     error: Option<String>,
 }
@@ -56,8 +46,6 @@ impl VerifyInspector {
         }
     }
 
-    /// Point the inspector at a workstream. The same work keeps its steps and
-    /// output; other work starts clean. `refresh` reads the steps again.
     pub fn show(&mut self, workstream_id: &str, refresh: bool, cx: &mut Context<Self>) {
         let changed = self.workstream_id != workstream_id;
         if changed {
@@ -113,7 +101,6 @@ impl VerifyInspector {
         cx.notify();
     }
 
-    /// Run a step, after confirming one that is long-running or destructive.
     fn request_run(&mut self, step: &VerifyStep, cx: &mut Context<Self>) {
         if step.confirm.is_some() {
             self.confirming = Some(step.id.clone());
@@ -153,7 +140,6 @@ impl VerifyInspector {
         cx.notify();
     }
 
-    /// Read a running step's output until it finishes.
     fn poll(&mut self, step_id: String, cx: &mut Context<Self>) {
         let Some(log) = self.logs.get(&step_id) else {
             return;
@@ -241,8 +227,6 @@ impl VerifyInspector {
             .child(code_block(step.command.clone()))
             .child(hint_text("Runs in"))
             .child(mono(format!("This machine · {}", reply.directory(step))))
-            // Where it stands is the step's row above; a local failure also
-            // says what it means.
             .when(
                 log.is_some_and(|log| matches!(log.run.status.as_str(), "failed" | "error")),
                 |el| {
@@ -407,7 +391,6 @@ impl Render for VerifyInspector {
             });
         div()
             .id("verify-inspector")
-            // Shrinks before the work beside it does, down to a readable width.
             .flex_shrink()
             .w(px(400.))
             .min_w(px(280.))

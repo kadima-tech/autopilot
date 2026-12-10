@@ -1,7 +1,3 @@
-//! The GitHub plugin's routes, served while it is enabled: the connection's
-//! OAuth device flow and repository picker, the app's bug reporter, and the
-//! native app's dev builds.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::js;
@@ -32,8 +28,7 @@ fn bad_request(message: &str) -> Response {
     error(StatusCode::BAD_REQUEST, message)
 }
 
-/// Whether this server can start GitHub's device flow, and the install's
-/// already-authorized account (login and scopes, never the token).
+/// The account's login and scopes, never the token.
 async fn oauth_status(State(state): State<AppState>) -> Response {
     if !enabled(&state).await {
         return plugin_turned_off();

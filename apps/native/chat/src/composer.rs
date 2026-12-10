@@ -1,11 +1,3 @@
-//! The one composer: a single, top-aligned text box. Its key hints only rest
-//! over an empty, unfocused field, out of flow so focusing never moves the
-//! text. The bottom left is one group of quiet selects (the shared
-//! `HarnessPicker`'s instance and model, then the surface's policy and tool
-//! approval) and the bottom right carries Attach and the send controls.
-//! It knows nothing about which chat it is in; the source supplies the live
-//! choices and the view performs writes.
-
 use crate::keymap::{Phase, Rules, SendMode};
 use crate::source::HarnessChoice;
 use crate::write::WriteState;
@@ -33,13 +25,9 @@ type DropFiles = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
 type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 const DROP_GROUP: &str = "chat-composer-drop";
-/// Below this width the tray tightens its padding and drops the long hint
-/// wording; the layout itself stays the same so nothing reflows unexpectedly.
 const NARROW: Pixels = px(700.);
 
-/// The composer's images, where the spec takes them: the strip and refusal
-/// the chat renders, and what Attach, a drop and a paste do. `on_paste`
-/// returns whether the clipboard held images (and so took the paste).
+/// `on_paste` returns whether the clipboard held images and so took the paste.
 pub struct ComposerImages {
     pub strip: Option<AnyElement>,
     pub error: Option<AnyElement>,
@@ -48,13 +36,10 @@ pub struct ComposerImages {
     pub on_paste: TakePaste,
 }
 
-/// A choice between a few named policies, shown in the composer's bottom row
-/// (Planning's autonomy: Review changes, Manage board, Delegate within
-/// limits). `selected` is `None` until the saved value is known.
+/// `selected` is `None` until the saved value is known.
 #[derive(Clone)]
 pub struct PolicyControl {
     pub labels: Vec<SharedString>,
-    /// What the policy governs.
     pub tooltip: SharedString,
     pub selected: Option<usize>,
     pub on_select: SelectPolicy,
@@ -62,8 +47,7 @@ pub struct PolicyControl {
 
 pub const STOP_KEY: &str = "stop";
 
-/// Focus handles owned by the chat view, so the controls stay in the tab
-/// order across renders. The text field owns index 0.
+/// The text field owns tab index 0.
 #[derive(Clone)]
 pub struct ComposerFocus {
     pub selector: FocusHandle,
@@ -92,25 +76,17 @@ impl ComposerFocus {
     }
 }
 
-/// A harness/model choice and how it is changed.
 struct HarnessControl {
     choice: HarnessChoice,
     on_instance: PickInstance,
     on_model: PickModel,
 }
 
-/// What the four zones hold, derived once and used by the renderer. Keeping
-/// this pure makes the layout contract testable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposerPlan {
-    /// The single text-entry zone is present (a locked chat shows its note
-    /// in the same place).
     pub text_box: bool,
-    /// Top right: the shipped control/shorthand hints.
     pub hints: String,
-    /// Bottom left: the effective harness and model.
     pub selector: Option<String>,
-    /// Bottom right: Attach, Stop, Send now and Send, in that order.
     pub actions: Vec<&'static str>,
     pub send_enabled: bool,
 }
@@ -172,21 +148,16 @@ impl Composer {
         }
     }
 
-    /// What a locked chat says in place of the field.
     pub fn locked_text(mut self, text: impl Into<SharedString>) -> Self {
         self.locked = text.into();
         self
     }
 
-    /// Attach, drop and paste images, with the strip above the field.
     pub fn images(mut self, images: Option<ComposerImages>) -> Self {
         self.images = images;
         self
     }
 
-    /// A harness and model the user can change through the source's existing
-    /// selection path.
-    /// A choice with `fixed` set shows its values disabled, with the reason.
     pub fn harness(
         mut self,
         choice: Option<HarnessChoice>,
@@ -201,7 +172,6 @@ impl Composer {
         self
     }
 
-    /// The tool-approval choice beside the picker; `None` hides it.
     pub fn auto_approve(
         mut self,
         state: Option<bool>,
@@ -211,27 +181,21 @@ impl Composer {
         self
     }
 
-    /// A policy choice beside the picker; `None` hides it.
     pub fn policy(mut self, policy: Option<PolicyControl>) -> Self {
         self.policy = policy;
         self
     }
 
-    /// A saved model the live list no longer reports. The composer keeps the
-    /// value visible and disables Send rather than substituting one.
     pub fn blocked(mut self, error: Option<String>) -> Self {
         self.blocked = error.map(Into::into);
         self
     }
 
-    /// A model that could not be verified because the catalog was unavailable.
     pub fn advisory(mut self, note: Option<String>) -> Self {
         self.advisory = note.map(Into::into);
         self
     }
 
-    /// The zone contents for this render. Public so the placement contract is
-    /// unit-tested rather than asserted by eye.
     pub fn plan(&self) -> ComposerPlan {
         let locked = self.rules.phase == Phase::Locked;
         let selector = self
@@ -267,14 +231,10 @@ impl Composer {
     }
 }
 
-/// The hint text that may rest over an empty, unfocused field. Once the field
-/// is focused or holds text the hints step aside; the overlay itself is out of
-/// flow, so this never changes the writing area's geometry.
 fn resting_hints(hints: &str, focused: bool, has_text: bool, narrow: bool) -> Option<&str> {
     (!hints.is_empty() && !focused && !has_text && !narrow).then_some(hints)
 }
 
-/// A bottom-row select in the harness picker's inline style.
 fn row_select(id: &'static str, focus: FocusHandle, tab_index: isize) -> Select {
     Select::new(id)
         .compact()
@@ -452,9 +412,6 @@ impl RenderOnce for Composer {
                 })
             })
             .children(strip)
-            // Hints are a resting affordance, not part of the writing area.
-            // The overlay is out of flow, so focusing the field changes no
-            // geometry, and once there is text they step aside entirely.
             .when_some(
                 resting_hints(&plan.hints, input_focused, self.has_text, narrow),
                 |el, hints| {

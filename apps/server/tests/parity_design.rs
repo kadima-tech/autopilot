@@ -1,10 +1,4 @@
-//! Design reviews answer as recorded: `GET /api/design/reviews`,
-//! `GET /api/design/reviews/:id`, `design.count.set` and
-//! `design.direction.decide` (`tests/support/parity.rs`; `docs/server.md`
-//! says how a group is recorded).
-//!
-//! Every review is seeded already linked to a design ticket, so the legacy
-//! migration the reads run first has nothing to do.
+//! Reviews are seeded already linked to a design ticket, so the reads' legacy migration does nothing.
 
 mod support;
 
@@ -30,7 +24,6 @@ async fn design_reviews_answer_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// One row from JSON, every column the object leaves out taken from `defaults`.
 async fn insert(db: &sqlx::PgPool, table: &str, defaults: &Value, fields: Value) {
     let mut row = defaults.clone();
     row.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());

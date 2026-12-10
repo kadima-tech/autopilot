@@ -1,7 +1,3 @@
-/**
- * Reading the checkout: the one place that knows where the repository root is
- * and which folders are never source (dependencies, build output, runtime data).
- */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,7 +66,6 @@ export function walk(dir: string, accept: (file: string) => boolean = () => true
   return found.sort();
 }
 
-/** Immediate sub-folders of `dir`, sorted. */
 export function folders(dir: string): string[] {
   if (!isDirectory(dir)) return [];
   return readdirSync(abs(dir), { withFileTypes: true })

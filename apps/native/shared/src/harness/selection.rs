@@ -1,8 +1,3 @@
-//! One harness/model selection for every surface: an instance (harness ×
-//! account) and a model, with its defaults, validation and request fields,
-//! and the [`PickerView`] the GPUI picker renders. A surface differs only in
-//! its [`PickerSpec`].
-
 use super::catalog::{
     catalog_for_adapter, model_options, model_short_label, model_support, refresh_label,
     status_notes, ModelSupport, NoteTone,
@@ -16,31 +11,26 @@ use super::{harness_for, normalize_model, HARNESS_DEFAULT_MODEL, SCRIPTED};
 use crate::api::{Harness, ModelCatalog, Runtime};
 use std::collections::BTreeMap;
 
-/// The instance row a selection holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum InstanceChoice {
     /// The surface's default: "Project default", "Auto", "Same as this run".
     #[default]
     Default,
-    /// A harness instance, by `harnessInstanceKey`.
     Instance(String),
     Scripted,
 }
 
-/// How the harness default travels: `default`, or `adapter/default` where
-/// the server would otherwise read it as another harness's model.
+/// `adapter/default` where the server would otherwise read `default` as another harness's model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelWire {
     Bare,
     Qualified,
 }
 
-/// What one surface offers.
 #[derive(Debug, Clone)]
 pub struct PickerSpec {
     pub default_label: Option<String>,
-    /// The harness the default row's models belong to; `None` leaves the
-    /// model to the server.
+    /// `None` leaves the model to the server.
     pub default_adapter: Option<String>,
     /// Shown instead of the model select while the default row is chosen.
     pub default_hint: Option<String>,
@@ -67,8 +57,7 @@ pub const NODE_CHOICE_HINT: &str = "Choosing a harness saves it with the workflo
 pub const NOT_SET_PROJECT: &str = "Not set — auto-routing uses the harness default";
 
 impl PickerSpec {
-    /// A chat composer: the project default, then each instance the project
-    /// allows; the server resolves the default's harness and model.
+    /// The server resolves the default's harness and model.
     pub fn chat() -> Self {
         Self {
             default_label: Some(PROJECT_DEFAULT.to_owned()),
@@ -83,7 +72,6 @@ impl PickerSpec {
         }
     }
 
-    /// New task: Auto, the allowed instances, then Scripted.
     pub fn new_task() -> Self {
         Self {
             default_label: Some(AUTO_LABEL.to_owned()),
@@ -96,8 +84,6 @@ impl PickerSpec {
         }
     }
 
-    /// "Continue in new workstream": the run's own instance, the allowed
-    /// instances, then Scripted.
     pub fn fork(same_label: String, session_adapter: Option<String>) -> Self {
         Self {
             default_label: Some(same_label),
@@ -109,8 +95,7 @@ impl PickerSpec {
         }
     }
 
-    /// A planning ticket's worker choice: the project default first, then the
-    /// allowed instances. The scripted test double is not a worker choice.
+    /// The scripted test double is not a worker choice.
     pub fn task_choice() -> Self {
         Self {
             default_label: Some(PROJECT_DEFAULT.to_owned()),
@@ -123,8 +108,7 @@ impl PickerSpec {
         }
     }
 
-    /// A workflow plugin step's harness: the project default first, then the
-    /// allowed instances. Like a ticket's worker, the test double is not offered.
+    /// The scripted test double is not offered.
     pub fn node_choice() -> Self {
         Self {
             default_hint: Some(NODE_CHOICE_HINT.to_owned()),
@@ -132,7 +116,6 @@ impl PickerSpec {
         }
     }
 
-    /// A project's account and model for one harness (the Harnesses tab).
     pub fn project_harness(adapter: &str) -> Self {
         Self {
             default_label: None,
@@ -144,15 +127,13 @@ impl PickerSpec {
     }
 }
 
-/// Everything a selection reads: the app-wide catalog state and the policy
-/// of the project in scope.
 #[derive(Clone, Copy)]
 pub struct PickerContext<'a> {
     pub harnesses: &'a [Harness],
     pub runtimes: &'a [Runtime],
     pub policy: &'a HarnessPolicy,
     pub spec: &'a PickerSpec,
-    /// Unix seconds, for the catalog's freshness line.
+    /// Unix seconds.
     pub now: i64,
 }
 
@@ -171,7 +152,6 @@ impl PickerContext<'_> {
     }
 }
 
-/// The request fields a selection sends.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RequestFields {
     pub adapter: Option<String>,
@@ -181,8 +161,7 @@ pub struct RequestFields {
 }
 
 impl RequestFields {
-    /// Adds the chosen harness, model and account to a `task.create`
-    /// payload; what is not chosen is left to routing.
+    /// What is not chosen is left to routing.
     pub fn insert_into(self, payload: &mut serde_json::Map<String, serde_json::Value>) {
         if let Some(adapter) = self.adapter {
             payload.insert("adapter".into(), adapter.into());
@@ -196,7 +175,6 @@ impl RequestFields {
     }
 }
 
-/// The model half of the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelPart {
     Select {
@@ -206,28 +184,22 @@ pub enum ModelPart {
         /// Only the harness default can apply (the server picks the harness).
         locked: bool,
     },
-    /// No model applies; the sentence says why.
     Hint(String),
 }
 
-/// What the picker renders for a selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
     pub instance_labels: Vec<String>,
-    /// The same rows for a tight row: no usage, and the account only where
-    /// a harness is offered on several.
+    /// No usage, and the account only where a harness is offered on several.
     pub instance_short_labels: Vec<String>,
     pub instance_choices: Vec<InstanceChoice>,
     pub instance_selected: Option<usize>,
-    /// The chosen instance, short (no usage).
     pub instance_label: String,
-    /// The harness whose catalog applies; empty when none does.
+    /// Empty when no catalog applies.
     pub adapter: String,
     pub model: ModelPart,
-    /// The chosen model, short.
     pub model_label: String,
     pub notes: Vec<(NoteTone, String)>,
-    /// Refresh / Retry, when a live catalog applies.
     pub refresh: Option<&'static str>,
     pub blocking: Option<String>,
     pub advisory: Option<String>,
@@ -240,8 +212,7 @@ impl PickerView {
     }
 }
 
-/// An instance and a model, chosen together so a new harness never inherits
-/// the previous harness's model.
+/// Chosen together so a new harness never inherits the previous harness's model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HarnessSelection {
     pub choice: InstanceChoice,
@@ -268,8 +239,7 @@ impl HarnessSelection {
         }
     }
 
-    /// The project's default harness on its assigned account and saved model,
-    /// when the project names one that is offered; else the surface default.
+    /// The surface default unless the project names a harness that is offered.
     pub fn project_default(ctx: &PickerContext) -> Self {
         let options = ctx.options();
         let preferred = ctx.policy.default_harness.as_deref().and_then(|adapter| {
@@ -289,8 +259,7 @@ impl HarnessSelection {
         }
     }
 
-    /// The instance and model a run or turn used. A run without a recorded
-    /// account ran on the project's assigned one when there is one.
+    /// A run without a recorded account ran on the project's assigned one.
     pub fn from_run(
         ctx: &PickerContext,
         adapter: &str,
@@ -320,7 +289,7 @@ impl HarnessSelection {
         ctx.options().into_iter().find(|o| &o.key == key)
     }
 
-    /// The harness the model belongs to; empty when the server decides.
+    /// Empty when the server decides.
     pub fn adapter(&self, ctx: &PickerContext) -> String {
         match &self.choice {
             InstanceChoice::Default => ctx.spec.default_adapter.clone().unwrap_or_default(),
@@ -332,8 +301,7 @@ impl HarnessSelection {
         }
     }
 
-    /// Choosing another instance resets the model: the one last picked
-    /// for it, else the project's saved model, else the surface's reset.
+    /// Resets the model: the one last picked for the instance, else the project's saved model, else the surface's reset.
     pub fn choose(&mut self, choice: InstanceChoice, ctx: &PickerContext) {
         if choice == self.choice {
             return;
@@ -378,7 +346,6 @@ impl HarnessSelection {
         }
     }
 
-    /// A model that could not be verified because the list is unavailable.
     /// A warning only: a provider outage must not block a saved choice.
     pub fn advisory(&self, ctx: &PickerContext) -> Option<String> {
         match self.support(ctx) {
@@ -387,7 +354,6 @@ impl HarnessSelection {
         }
     }
 
-    /// The fields to send, or the sentence that blocks the send.
     pub fn request(&self, ctx: &PickerContext) -> Result<RequestFields, String> {
         if let Some(message) = self.blocking_error(ctx) {
             return Err(message);
@@ -418,9 +384,7 @@ impl HarnessSelection {
         Ok(fields)
     }
 
-    /// A pinned choice (a ticket's worker, a workflow step's harness): `None`
-    /// on the surface's default row, else the fields to store, which always
-    /// name a harness.
+    /// `None` on the surface's default row; the stored fields always name a harness.
     pub fn pinned(&self, ctx: &PickerContext) -> Result<Option<RequestFields>, String> {
         if self.choice == InstanceChoice::Default {
             return Ok(None);
@@ -449,8 +413,7 @@ impl HarnessSelection {
             choices.push(InstanceChoice::Instance(option.key.clone()));
         }
         let adapter = self.adapter(ctx);
-        // A chosen instance the fleet or the project no longer offers stays
-        // visible as such, never swapped for another.
+        // An instance no longer offered stays visible as such, never swapped for another.
         let missing = match &self.choice {
             InstanceChoice::Instance(key) if !options.iter().any(|o| &o.key == key) => {
                 let profile = key.split_once(':').map(|(_, p)| p);

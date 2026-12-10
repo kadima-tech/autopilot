@@ -1,8 +1,3 @@
-//! [`PathField`]: a text field that also takes a folder, dropped onto it or
-//! chosen with its button. It holds whatever was typed (a path or anything
-//! else the caller accepts, such as a URL); what the text means is the
-//! caller's business.
-
 use crate::button::Button;
 use crate::text_input::TextInput;
 use crate::theme::{color, theme};
@@ -12,7 +7,7 @@ use gpui::{
 };
 use std::path::PathBuf;
 
-/// A folder arrived by drop or from the picker; the field already shows it.
+/// The field already shows the folder.
 pub struct FolderPicked(pub PathBuf);
 
 pub struct PathField {
@@ -22,7 +17,6 @@ pub struct PathField {
 
 impl EventEmitter<FolderPicked> for PathField {}
 
-/// The folder picker "Choose…" opens.
 fn picker_options() -> PathPromptOptions {
     PathPromptOptions {
         files: false,
@@ -40,7 +34,6 @@ impl PathField {
         }
     }
 
-    /// The text field, for reading what was typed and observing edits.
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
     }
@@ -50,7 +43,6 @@ impl PathField {
         cx.notify();
     }
 
-    /// The first folder among what was dropped; a dropped file stands for the folder it is in.
     fn dropped_folder(paths: &[PathBuf]) -> Option<PathBuf> {
         paths
             .iter()

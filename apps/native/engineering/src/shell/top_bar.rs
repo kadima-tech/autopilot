@@ -1,9 +1,3 @@
-//! The top navbar: the selected project's views as tabs, the search field
-//! that opens the command palette, and the trailing controls (Capture). The
-//! tabs list a project's sub-views from its workflow
-//! (`autopilot_shared::navigation`); All Projects, the rail's home tile, has
-//! none. The projects themselves are in the rail (`project_rail`).
-
 use autopilot_shared::present::palette::SEARCH_PLACEHOLDER;
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, theme};
@@ -14,21 +8,17 @@ use std::rc::Rc;
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnView = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-/// The navbar's height.
 pub const TOP_BAR_HEIGHT: f32 = 46.;
 
-/// What the navbar's controls do. The window owns the state.
 pub struct TopBarActions {
     pub on_view: OnView,
-    /// Open the command palette.
     pub on_search: OnPress,
 }
 
 #[derive(IntoElement)]
 pub struct TopBar {
-    /// The selected project's views, by label and route id.
+    /// Label and route id.
     views: Vec<(SharedString, String)>,
-    /// The entry of `views` on show.
     active: Option<usize>,
     actions: TopBarActions,
     trailing: Vec<AnyElement>,
@@ -48,7 +38,6 @@ impl TopBar {
         }
     }
 
-    /// A control after the search field (the Capture button).
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing.push(element.into_any_element());
         self

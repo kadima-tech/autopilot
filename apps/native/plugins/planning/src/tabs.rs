@@ -1,7 +1,3 @@
-//! The Planning screen's tabs besides the conversation (History,
-//! Breakouts, Board, Plan; Notes is `note.rs`). Each reads the
-//! same endpoint as its web counterpart.
-
 use super::PlanningScreen;
 use autopilot_kit::cards::{self, hint, title};
 use autopilot_kit::screen::{section_head, tab_body};

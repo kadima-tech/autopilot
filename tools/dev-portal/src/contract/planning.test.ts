@@ -1,4 +1,3 @@
-// The planning area (docs/api/planning.yaml) against the running API.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract } from "./harness";
@@ -8,7 +7,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   const projectId = "proj_notes";
   /** Board state is created with commands, sent directly: commands are the core area's to check. */
 
-  // The workspace and its PM conversations.
   assert.equal((await api.call("get", "/api/projects/{projectId}/planning", { params: { projectId } })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{projectId}/planning", { params: { projectId: "nope" } })).status, 404);
   const created = await api.call("post", "/api/projects/{projectId}/planning", { params: { projectId }, body: { title: "Q1 roadmap" } });
@@ -31,7 +29,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await api.call("post", "/api/planning/conversations/{id}/stop", { params: { id: pm } })).status, 200);
   assert.equal((await api.call("post", "/api/planning/conversations/{id}/stop", { params: { id: "pconv_missing" } })).status, 404);
 
-  // The design canvas's conversations: the project's own and a design ticket's.
   const canvas = (body: unknown, project = projectId) => api.call("post", "/api/projects/{projectId}/planning/canvas", { params: { projectId: project }, body });
   assert.equal((await canvas({})).status, 200);
   const feature = await api.run("projectTask.create", { projectId, title: "Export screen", needsDesign: true });
@@ -43,7 +40,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await canvas({ designTaskId: "ptask_missing" })).status, 404);
   assert.equal((await canvas({}, "nope")).status, 404);
 
-  // Proposals: an MCP client proposes starting a worker, which lands pending in the external-agents conversation.
   const task = await api.run("projectTask.create", { projectId, title: "Add search", objective: "Search notes by title" });
   const client = await api.call("post", "/api/mcp/clients", { body: { name: "Contract test", projectId } });
   const propose = async (requestKey: string) => {
@@ -71,7 +67,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await decide(external, second, { decision: "apply" })).status, 400, "a worker-start proposal starts one worker");
   assert.equal((await message(external, { text: "Hello", requestId: "msg-4" })).status, 400, "the external-agents conversation hosts no turn");
 
-  // Breakouts.
   const breakout = (id: string, body: unknown) => api.call("post", "/api/planning/conversations/{id}/breakouts", { params: { id }, body });
   const opened = await breakout(pm, { title: "Login", problem: "Work out how users sign in." });
   assert.equal(opened.status, 200);
@@ -85,7 +80,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await giveBack(opened.body.breakout.id, { summary: "Again" })).status, 400, "a breakout returns once");
   assert.equal((await giveBack("pbreakout_missing", { summary: "Lost" })).status, 404);
 
-  // Refinement sessions over rough notes.
   const exportNote = await api.run("projectNote.create", { projectId, title: "Export", body: "Users want to export notes as Markdown." });
   const tagsNote = await api.run("projectNote.create", { projectId, title: "Tags", body: "Tag notes." });
   const refine = (id: string, body: unknown) => api.call("post", "/api/planning/conversations/{id}/refinements", { params: { id }, body });
@@ -113,7 +107,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await decideRefinement(pm, sessionId, { decision: "apply" })).status, 404, "the session is held by its breakout");
   assert.equal((await decideRefinement("pconv_missing", sessionId, { decision: "apply" })).status, 404);
 
-  // Settings.
   const settings = (body: unknown, project = projectId) => api.call("put", "/api/projects/{projectId}/planning/settings", { params: { projectId: project }, body });
   assert.equal((await settings({ autonomy: "board", autoContinue: false })).status, 200);
   assert.equal((await settings({ autonomy: "wild" })).status, 400);
@@ -131,7 +124,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await supervise({ text: "Prioritise export", requestKey: "sup-5", projectId })).status, 500);
   assert.equal((await api.call("post", "/api/supervisor/stop")).status, 200);
 
-  // Voice mode.
   const speak = (body: unknown) => api.call("post", "/api/voice/messages", { body });
   assert.equal((await speak({ text: "What needs me?", requestKey: "voice-1", view: { screen: "planning", projectId } })).status, 200);
   assert.equal((await speak({ text: "", requestKey: "voice-2" })).status, 400);

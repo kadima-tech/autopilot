@@ -1,17 +1,4 @@
-//! NVIDIA OpenShell integration.
-//!
-//! Every harness ships its own sandbox, and those sandboxes are frequently
-//! the reason tool use fails. OpenShell moves the boundary outside the agent:
-//! the harness runs unprivileged inside a Landlock/seccomp sandbox with a
-//! default-deny network, and can run with its internal sandbox disabled.
-//!
-//! The CLI is the integration surface. A run is
-//! create (detached, no-keep) → upload worktree → exec harness → download → delete.
-//! The platform still owns the commit: only the working tree is synced back,
-//! and the host's `.git` is never overwritten.
-//!
-//! OpenShell has no Windows build: there only detection is reachable, and
-//! the run half below is compiled but unused.
+//! OpenShell has no Windows build: there only detection is reachable.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::path::{Path, PathBuf};
@@ -41,7 +28,6 @@ const CACHE_TTL: Duration = Duration::from_secs(30);
 static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b").unwrap());
 
 const DEFAULT_HOSTS: [&str; 32] = [
-    // Model APIs.
     "api.anthropic.com",
     "console.anthropic.com",
     "api.openai.com",
@@ -56,14 +42,12 @@ const DEFAULT_HOSTS: [&str; 32] = [
     "api.together.xyz",
     "huggingface.co",
     "cdn-lfs.huggingface.co",
-    // Source hosting.
     "github.com",
     "api.github.com",
     "codeload.github.com",
     "objects.githubusercontent.com",
     "github-releases.githubusercontent.com",
     "raw.githubusercontent.com",
-    // Package registries.
     "registry.npmjs.org",
     "registry.yarnpkg.com",
     "pypi.org",
@@ -78,10 +62,8 @@ const DEFAULT_HOSTS: [&str; 32] = [
     "security.ubuntu.com",
 ];
 
-/// The uploaded tree and every harness's working directory.
 const SANDBOX_WORKDIR: &str = "/sandbox/workspace";
-/// A writable home for harness state, outside the uploaded worktree so it is
-/// never synced back or committed.
+/// Outside the uploaded worktree so it is never synced back or committed.
 const SANDBOX_HOME: &str = "/tmp/autopilot-home";
 
 struct State {
@@ -117,8 +99,7 @@ fn first_line(text: &str) -> Option<String> {
     crate::models::clean_lines(text).into_iter().next().map(|line| autopilot_contracts::js::truncate(&line, 300))
 }
 
-/// Is there a usable OpenShell CLI *and gateway* on this machine? A CLI with
-/// no gateway cannot create a sandbox, so it is reported `broken`.
+/// A CLI with no gateway cannot create a sandbox, so it is reported `broken`.
 pub async fn detect_openshell(force: bool) -> DetectedSandbox {
     if !force {
         if let Some((at, sandbox)) = state().cache.clone() {
@@ -142,8 +123,7 @@ pub async fn detect_openshell(force: bool) -> DetectedSandbox {
     let candidates = match crate::env::raw_var("AUTOPILOT_OPENSHELL_BIN") {
         Some(binary) if is_executable(Path::new(&binary)) => vec![PathBuf::from(binary)],
         Some(_) => Vec::new(),
-        // The installer may use the snap on Linux; /snap/bin is not on every
-        // service's PATH.
+        // /snap/bin is not on every service's PATH.
         None => which_all("openshell", &[PathBuf::from("/snap/bin"), home_dir().join(".cargo/bin")]),
     };
     let remember = |sandbox: DetectedSandbox, verified: Option<String>| {
@@ -198,12 +178,10 @@ pub async fn detect_openshell(force: bool) -> DetectedSandbox {
     remember(ready, Some(binary))
 }
 
-/// The executable detection proved works.
 pub fn openshell_binary() -> String {
     crate::env::raw_var("AUTOPILOT_OPENSHELL_BIN").or_else(|| state().verified.clone()).unwrap_or_else(|| "openshell".into())
 }
 
-/// Cheap change signature so the runtime only re-registers when something moved.
 pub fn sandbox_signature(sandbox: Option<&DetectedSandbox>) -> String {
     match sandbox {
         Some(sandbox) => format!(
@@ -220,7 +198,6 @@ fn setting_text(ctx: &AdapterContext, key: &str) -> Option<String> {
     setting(ctx, key).map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
 }
 
-/// Enabled per harness profile, or fleet-wide through the environment.
 pub fn openshell_enabled(ctx: &AdapterContext) -> bool {
     if setting_flag(ctx, "openshell") {
         return true;
@@ -242,9 +219,6 @@ fn yaml_host(host: &str) -> Option<String> {
     (!clean.is_empty() && clean.chars().all(|ch| ch.is_ascii_alphanumeric() || "*._-".contains(ch))).then(|| clean.to_owned())
 }
 
-/// The policy for one run: the default-deny network plus a small explicit set
-/// of model, source and registry hosts. Anything else is a deliberate profile
-/// setting or a checked-in policy file.
 async fn policy_for(ctx: &AdapterContext) -> anyhow::Result<String> {
     if let Some(explicit) = setting_text(ctx, "openshellPolicy").or_else(|| crate::env::raw_var("AUTOPILOT_OPENSHELL_POLICY")) {
         let file = if Path::new(&explicit).is_absolute() { PathBuf::from(&explicit) } else { ctx.worktree.join(&explicit) };
@@ -344,14 +318,8 @@ async fn run_cli(args: &[String], timeout: Duration, ignore_failure: bool, env: 
     Ok(out)
 }
 
-/* ------------------------------------------------------------------ */
-/* Filesystem sync                                                     */
-/* ------------------------------------------------------------------ */
 
-/// Make the uploaded tree a self-contained repository: a linked worktree's
-/// `.git` is a file pointing outside the tree, so it is replaced with a
-/// private repository, and the per-run harness state is carried into
-/// `.git/autopilot` where the adapters expect it.
+/// A linked worktree's `.git` is a file pointing outside the tree, so it is replaced with a private repository.
 #[cfg(unix)]
 async fn prepare_sandbox_repo(upload: &Path, git_dir: &Path) -> anyhow::Result<()> {
     let dot_git = upload.join(".git");
@@ -373,8 +341,6 @@ async fn prepare_sandbox_repo(upload: &Path, git_dir: &Path) -> anyhow::Result<(
     Ok(())
 }
 
-/// Mirror the sandbox's working tree back onto the host worktree, skipping
-/// `.git`: the platform owns the repository and the commit.
 #[cfg(unix)]
 fn sync_tree(src: &Path, dest: &Path) -> std::io::Result<()> {
     let names: Vec<std::ffi::OsString> = std::fs::read_dir(src)?.filter_map(Result::ok).map(|entry| entry.file_name()).collect();
@@ -412,8 +378,7 @@ fn sync_entry(src: &Path, dest: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     if source.is_file() {
-        // Replace rather than write through: the destination could be a link
-        // that would otherwise mutate a host file outside the worktree.
+        // Replace rather than write through: the destination could be a link to a host file outside the worktree.
         remove(dest);
         std::fs::copy(src, dest)?;
         set_mode(dest, mode_of(&source));
@@ -421,9 +386,6 @@ fn sync_entry(src: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/* ------------------------------------------------------------------ */
-/* Run                                                                 */
-/* ------------------------------------------------------------------ */
 
 fn replace_all(value: &str, from: &str, to: &str) -> String {
     if from.is_empty() || from == "/" {
@@ -452,7 +414,6 @@ struct SandboxEnvEntry {
     from_env: bool,
 }
 
-/// The sandbox's environment, in insertion order, at most 120 entries.
 #[derive(Default)]
 struct SandboxEnv {
     entries: Vec<SandboxEnvEntry>,
@@ -481,7 +442,6 @@ fn sandbox_env(worktree: &Path, env: &Env, git_dir: &Path) -> Vec<SandboxEnvEntr
     values.put("TMPDIR", Some("/tmp".into()));
     values.put("CI", Some(env.get("CI").cloned().unwrap_or_else(|| "1".into())));
     values.put("NO_COLOR", Some(env.get("NO_COLOR").cloned().unwrap_or_else(|| "1".into())));
-    // The sandbox home is empty, so git needs an identity for in-sandbox commits.
     for (key, value) in [
         ("GIT_AUTHOR_NAME", "Autopilot"),
         ("GIT_AUTHOR_EMAIL", "agent@localhost"),
@@ -526,9 +486,6 @@ fn locate_downloaded_workspace(dir: &Path) -> PathBuf {
     dir.to_path_buf()
 }
 
-/// Run one harness command inside a fresh OpenShell sandbox, with the same
-/// contract as a local run: newline-delimited stdout, a stderr tail and the
-/// exit status.
 #[cfg(unix)]
 pub async fn run_harness_in_openshell(
     ctx: &AdapterContext,
@@ -569,8 +526,7 @@ pub async fn run_harness_in_openshell(
         let entries = sandbox_env(&ctx.worktree, env, &git_dir);
         let secret_env: Vec<(String, String)> =
             entries.iter().filter(|entry| entry.from_env).map(|entry| (entry.key.clone(), entry.value.clone())).collect();
-        // Environment is set on the sandbox, not on `exec`: putting a token in
-        // argv would leak it to every local process.
+        // Putting a token in argv would leak it to every local process.
         let mut create: Vec<String> = [
             "sandbox", "create", "--name", &name, "--from", &image, "--policy", &policy_path.display().to_string(), "--label",
         ]
@@ -590,8 +546,7 @@ pub async fn run_harness_in_openshell(
                 .iter()
                 .map(|s| (*s).to_owned()),
         );
-        // Cleanup is attempted even when create fails halfway: deleting a name
-        // that was never created is a no-op.
+        // Deleting a name that was never created is a no-op.
         created = true;
         run_cli(&create, CREATE_TIMEOUT, false, &secret_env).await?;
 
@@ -627,8 +582,7 @@ pub async fn run_harness_in_openshell(
                 ["sandbox", "download", &name, SANDBOX_WORKDIR, &download.display().to_string()].iter().map(|s| (*s).to_owned()).collect();
             run_cli(&download_args, TRANSFER_TIMEOUT, false, &[]).await?;
             let downloaded = locate_downloaded_workspace(&download);
-            // The baseline `.git` proves this is the tree that was uploaded; a
-            // partial transfer must not be mirrored over the host worktree.
+            // A partial transfer must not be mirrored over the host worktree.
             if !downloaded.join(".git").is_dir() {
                 bail!("OpenShell download did not contain the workspace repository; refusing to mirror it back");
             }
@@ -683,9 +637,7 @@ fn tempdir(prefix: &str) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Delete every sandbox this process still holds, synchronously: the worker
-/// is exiting, and a sandbox left behind keeps a container and its
-/// credentials around indefinitely.
+/// A sandbox left behind keeps a container and its credentials around indefinitely.
 pub fn reap_sandboxes() {
     let names = std::mem::take(&mut state().active);
     for name in names {

@@ -1,14 +1,11 @@
-//! Ids and image references.
-
 use serde_json::Value;
 
 use crate::contract;
 
-/// Images are attached when a task is created or a steering message is sent.
+/// Images per new task or steering message.
 pub const MAX_ATTACHMENTS: usize = 6;
 pub const MAX_ATTACHMENT_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 16 * 1024 * 1024;
-/// A run may publish a gallery's worth of screenshots, but not an unlimited dump.
 pub const MAX_RUN_IMAGES: usize = 12;
 
 /// A stored image, referenced by id from the event log.
@@ -29,8 +26,7 @@ pub struct AttachmentData {
     pub data: String,
 }
 
-/// An image produced by an agent run rather than supplied by the user. The
-/// caption is what makes a screenshot readable on a completed task.
+/// An image produced by an agent run rather than supplied by the user.
 #[contract]
 pub struct ImageOutput {
     #[contract(flatten)]
@@ -39,15 +35,11 @@ pub struct ImageOutput {
     pub caption: String,
 }
 
-/// Read one image reference from an untrusted event payload.
 pub fn parse_image_output(value: &Value) -> Option<ImageOutput> {
     crate::parse_opt(value)
 }
 
-/// Read a gallery of image references from an untrusted event payload.
-///
-/// Malformed entries are dropped rather than failing the whole run, and a
-/// duplicate id never paints the same image twice.
+/// Malformed entries and duplicate ids are dropped.
 pub fn parse_image_outputs(value: &Value) -> Vec<ImageOutput> {
     let Some(items) = value.as_array() else { return Vec::new() };
     let mut seen = std::collections::HashSet::new();

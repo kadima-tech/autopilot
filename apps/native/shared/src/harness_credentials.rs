@@ -1,10 +1,3 @@
-//! Harness credentials in the native app.
-//!
-//! The scheme (sealed vault-key wraps, credential AEAD, recovery) and the wire
-//! shapes are `autopilot_contracts::harness_credentials`, shared with the API
-//! and the worker; this module re-exports them and adds the app's own parts:
-//! the credential spec read from a served harness, and preparing a rotation.
-
 use zeroize::Zeroize;
 
 pub use autopilot_contracts::computers::{ComputerRole, ComputerView, InstallableHarness};
@@ -17,13 +10,7 @@ pub use autopilot_contracts::vault_settings::{
     VaultRotationRecipientRef, VaultRotationView, VaultSettingsView,
 };
 
-/* ------------------------------------------------------------------ */
-/* Credential catalogue                                                */
-/* ------------------------------------------------------------------ */
-
-/// One headless credential kind, as the harness declares it (its first vault
-/// credential method). Built from the definition the API serves, never from a
-/// table in the app.
+/// Built from the definition the API serves, never from a table in the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialSpec {
     pub harness_id: String,
@@ -33,12 +20,10 @@ pub struct CredentialSpec {
     pub placeholder: String,
     pub help: String,
     pub max_length: usize,
-    /// How the value can be produced automatically, when the harness declares it.
     pub sign_in: Option<crate::harness::definition::SignInSpec>,
 }
 
 impl CredentialSpec {
-    /// The harness's vault credential, if its definition declares one.
     pub fn for_harness(harness: &crate::api::Harness) -> Option<Self> {
         let definition = harness.definition.as_ref()?;
         let method = definition.vault_method()?;
@@ -61,16 +46,9 @@ impl CredentialSpec {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Settings input                                                      */
-/* ------------------------------------------------------------------ */
-
-/// The limits offered for how many agents a computer runs at once.
 pub const AGENT_LIMITS: [i64; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 
-/// The choices for one computer's limit: "follow the default" first, then
-/// [`AGENT_LIMITS`], plus the current setting when it is not one of them.
-/// Returns the labels, the value each stands for, and the one selected.
+/// "Follow the default" first, plus the current setting when it is not one of [`AGENT_LIMITS`].
 pub fn agent_limit_choices(
     setting: Option<i64>,
     effective: i64,
@@ -97,25 +75,16 @@ pub fn agent_limit_choices(
     (labels, values, selected)
 }
 
-/// A pasted token or key as it should be stored. Copying one a terminal
-/// wrapped over several lines brings its line breaks and indentation along,
-/// and a credential stored with them is rejected by the vendor. No token or
-/// key contains white space, so all of it is removed.
+/// Vendors reject a credential with the line breaks a terminal wrap adds, and none contains white space.
 pub fn pasted_secret(value: &str) -> String {
     value.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/* ------------------------------------------------------------------ */
-/* Vault-key rotation                                                  */
-/* ------------------------------------------------------------------ */
-
-/// One ciphertext to re-encrypt, with its stable row id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialToRotate {
     pub id: String,
     pub ciphertext: CredentialCiphertext,
-    /// What the ciphertext is bound to: [`CREDENTIAL_AAD`] for a credential or
-    /// a broker account, `project_vault_aad` for a project vault file.
+    /// [`CREDENTIAL_AAD`] for a credential or broker account, `project_vault_aad` for a vault file.
     pub aad: String,
 }
 
@@ -141,8 +110,6 @@ impl CredentialToRotate {
     }
 }
 
-/// Open each ciphertext under the old key and seal it again under the new
-/// one, bound to the same AAD.
 fn reencrypt(
     old_vault_key: &str,
     new_vault_key: &str,
@@ -161,7 +128,6 @@ fn reencrypt(
         .collect()
 }
 
-/// One device that should receive the new vault key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RotationRecipient {
     pub kind: VaultRecipientKind,
@@ -170,7 +136,6 @@ pub struct RotationRecipient {
     pub public_key: String,
 }
 
-/// The result of a local rotation, ready for the one command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRotation {
     /// The new key; the caller persists it only after the command succeeds.
@@ -178,16 +143,12 @@ pub struct PreparedRotation {
     pub recovery_wrap: RecoveryWrap,
     pub recipients: Vec<VaultRecipient>,
     pub credentials: Vec<RotatedCredential>,
-    /// Broker refresh tokens, re-encrypted under the same new key.
     pub broker_accounts: Vec<RotatedCredential>,
-    /// Project vault files, re-encrypted under the same new key.
     pub project_files: Vec<RotatedCredential>,
-    /// Environment access credentials, re-encrypted under the same new key.
     pub access_grants: Vec<RotatedCredential>,
 }
 
-/// Re-encrypt every credential under a fresh vault key and re-wrap it for every
-/// remaining approved device. No plaintext or key leaves this function.
+/// No plaintext or key leaves this function.
 pub fn prepare_vault_rotation(
     old_vault_key: &str,
     recovery_key: &str,
@@ -230,7 +191,6 @@ mod tests {
     use autopilot_contracts::project_vault::{decrypt_project_vault_file, encrypt_project_vault_file};
     use serde::Deserialize;
 
-    /// The parts of the shared credential vectors the app's own tests need.
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Vectors {
@@ -280,7 +240,6 @@ mod tests {
         assert_eq!(labels[0], "Default");
         assert_eq!(values[selected], Some(8));
 
-        // A limit set some other way is still shown, in order.
         let (labels, values, selected) = agent_limit_choices(Some(5), 5);
         assert_eq!(values[selected], Some(5));
         assert_eq!(labels[selected], "5");
@@ -300,7 +259,6 @@ mod tests {
 
     #[test]
     fn a_credential_spec_comes_from_the_served_definition_for_any_harness() {
-        // A harness the app has never heard of: its declaration is enough.
         let harness: crate::api::Harness = serde_json::from_value(serde_json::json!({
             "id": "acme",
             "name": "Acme Agent",
@@ -368,7 +326,6 @@ mod tests {
         assert_eq!(prepared.access_grants.len(), 1);
         assert_eq!(prepared.recipients.len(), 1);
 
-        // The remaining device opens the new key and reads the new ciphertext.
         let opened =
             open_sealed_vault_key(&prepared.recipients[0].envelope, &v.recipient_a.secret_key)
                 .expect("the new key opens on the remaining device");
@@ -386,8 +343,6 @@ mod tests {
             v.credential.plaintext
         );
 
-        // A vault file keeps its binding: it opens under the new key for its
-        // own path only, and the ciphertext the old key made no longer opens.
         let rotated_file = &prepared.project_files[0];
         assert_eq!(rotated_file.id, "pvf_1");
         assert_eq!(
@@ -399,8 +354,6 @@ mod tests {
         assert!(decrypt_project_vault_file(&v.vault_key, &rotated_file.ciphertext, file).is_err());
         assert!(decrypt_project_vault_file(&opened, &stored.ciphertext, file).is_err());
 
-        // The old key cannot read the rotated value, and the recovery key still
-        // restores the new vault key.
         assert!(
             decrypt_harness_credential(&v.vault_key, &prepared.credentials[0].ciphertext).is_err()
         );

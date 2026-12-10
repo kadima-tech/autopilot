@@ -1,9 +1,3 @@
-//! Settings › External access: every environment grant an agent holds, in one
-//! sortable table, with approval and revocation on each row. It reads the
-//! control plane's grant records and calls the existing approve (the approval
-//! resolver) and revoke operations; the wording and ordering live in
-//! `autopilot_shared::access_inventory`.
-
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::access_inventory::{
     approve_title, arranged, count_line, encrypt_grant_credential, revoke_title, AccessEntry, GrantStatus, SortKey, EMPTY,
@@ -19,7 +13,6 @@ use gpui::{
     SharedString, Window,
 };
 
-/// What the confirmation dialog is for.
 #[derive(Clone)]
 enum Confirm {
     Approve(AccessEntry),
@@ -40,9 +33,7 @@ pub struct AccessPanel {
     busy: bool,
     dialog_error: Option<String>,
     note: Option<String>,
-    /// Investigation targets and rules, shown below the environment grants.
     investigations: Entity<crate::investigate::InvestigatePanel>,
-    /// The issued credential pasted into an open grant's detail, before it is encrypted and stored.
     credential: Entity<TextInput>,
 }
 
@@ -127,7 +118,6 @@ impl AccessPanel {
         }
     }
 
-    /// Approve or decline the waiting request, or revoke the grant, then read again.
     fn commit(&mut self, approve: bool, cx: &mut Context<Self>) {
         let Some(confirm) = self.confirm.clone() else { return };
         if self.busy {
@@ -171,12 +161,10 @@ impl AccessPanel {
                             format!("Declined access to {label}.")
                         });
                         this.refresh(cx);
-                        // The conversation that asked reflects the decision.
                         cx.emit(ScreenEvent::Refresh);
                     }
                     Err(error) => {
                         this.dialog_error = Some(error.message());
-                        // A request that changed before the decision shows its new state.
                         this.refresh(cx);
                     }
                 }
@@ -185,7 +173,6 @@ impl AccessPanel {
         cx.notify();
     }
 
-    /// Encrypt the pasted credential with this app's vault key and store it on the grant.
     fn store_credential(&mut self, entry: &AccessEntry, cx: &mut Context<Self>) {
         if self.busy {
             return;

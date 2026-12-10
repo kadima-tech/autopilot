@@ -1,11 +1,4 @@
-//! The terminal routes (`domain/terminals.rs`), ported from
-//! `apps/api/src/routes.ts`: list and open shells per workstream or
-//! repository, stream a shell's output as server-sent events, and post its
-//! input, resizes and closing. Every terminal lives in this process.
-//!
-//! Opening one first prepares the checkout (`ensureHomeCheckout`,
-//! `ensureMainCheckout`) under the mirror's lock, fetching with the forge's
-//! credential from the plugin host.
+//! Every terminal lives in this process.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -48,7 +41,6 @@ async fn exists(state: &AppState, table: &str, id: &str) -> Result<bool, sqlx::E
     Ok(found.is_some())
 }
 
-/// The prepared checkout's directory, or why it could not be made.
 async fn checkout(state: &AppState, scope: &TerminalScope) -> Result<String, Box<Response>> {
     let mirrors = Mirrors { db: &state.db, data_dir: &state.config.data_dir, hub: Some(&state.hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
     let refused = |message: String| Box::new(json_response(StatusCode::BAD_REQUEST, &json!({ "error": message })));
@@ -137,8 +129,7 @@ fn frame(value: &impl serde::Serialize) -> Bytes {
     Bytes::from(format!("data: {}\n\n", serde_json::to_string(value).unwrap_or_default()))
 }
 
-/// A replay of the recent output, then each message until the shell exits;
-/// a terminal that already exited replays its exit and closes at once.
+/// A terminal that already exited replays its exit and closes at once.
 async fn output(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(Subscription { terminal, data, messages }) = state.terminals.subscribe(&id) else {
         return Response::builder()

@@ -1,6 +1,3 @@
-//! Which views the window shows: the plugins this build carries, the views
-//! the layout names, and the intents routed between them.
-
 use super::{missing, AppWindow, ImportProjects, OpenView, ShowView, KEY_CONTEXT};
 use crate::capture::ToggleCapture;
 use crate::{bug_report, capture, palette, updates};
@@ -11,8 +8,6 @@ use autopilot_shared::present::ProjectScope;
 use gpui::{App, Context, KeyBinding, Menu, MenuItem, Window};
 use serde_json::Value;
 
-/// Every plugin compiled into this build (the built-in ones and `extra`, the
-/// installed ones this computer's build added), and the key bindings they declare.
 pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     let mut registry = Registry::default();
     registry.install(&autopilot_plugin_engineering::EngineeringPlugin);
@@ -32,17 +27,14 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     (registry, bindings)
 }
 
-/// Bind every key afresh: the app's own, the plugins' and the layout's view
-/// shortcuts. A layout change calls this again, so a shortcut the layout no
-/// longer assigns stops working.
+/// A layout change calls this again, so a shortcut the layout no longer assigns stops working.
 fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     use super::{FocusList, ShowActivity, ShowChanges};
     use crate::{CloseWindow, OpenPreferences, Quit};
 
     cx.clear_key_bindings();
     autopilot_ui::init(cx);
-    // Plain keys navigate only while neither the composer nor a terminal is
-    // focused: a shell types them.
+    // Plain keys navigate only while neither the composer nor a terminal is focused: a shell types them.
     let terminal = autopilot_kit::terminal_panel::CONTEXT;
     let desktop = autopilot_kit::kept_desktop_panel::CONTEXT;
     let list = format!("{KEY_CONTEXT} && !TextInput && !{terminal} && !{desktop}");
@@ -74,7 +66,6 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     }));
 }
 
-/// The app menus; the View menu lists the layout's main-window views.
 fn menus(config: &WorkspaceConfig) -> Vec<Menu> {
     use crate::{CloseWindow, OpenPreferences, Quit};
 
@@ -128,9 +119,6 @@ impl AppWindow {
         &self.app(cx).config
     }
 
-    /// The layout changed (or is first applied): menus and shortcuts follow
-    /// it, and a view whose contribution it replaced or removed is dropped
-    /// so the next show creates the new one.
     pub(super) fn apply_layout(&mut self, cx: &mut Context<Self>) {
         let config = self.config(cx).clone();
         rebind_keys(&config, &self.plugin_bindings, cx);
@@ -151,8 +139,7 @@ impl AppWindow {
         }
     }
 
-    /// A newly served configuration. Nothing happens when it is the one on
-    /// show, which is every reconnect.
+    /// Nothing happens when it is the one on show, which is every reconnect.
     pub(super) fn set_config(
         &mut self,
         config: WorkspaceConfig,
@@ -176,15 +163,12 @@ impl AppWindow {
         self.save_state(cx);
     }
 
-    /// Show the view the window starts on: `wanted` when the layout has it.
     pub(super) fn show_start_view(
         &mut self,
         wanted: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A project tab opens on `wanted` when it is one of the project's
-        // sub-views, else where that project was left (Planning at first).
         if self.app(cx).scope.project_id().is_some() {
             let listed = wanted.and_then(|id| {
                 autopilot_shared::navigation::find(&self.nav_views(cx), id).map(|view| view.id().to_owned())
@@ -201,9 +185,6 @@ impl AppWindow {
             }
             return;
         }
-        // All Projects is the portfolio alone: it opens there unless `wanted`
-        // names a view outside every project (a project's sub-view, such as
-        // the old All Work, needs a project).
         let config = self.config(cx);
         let wanted = wanted.filter(|id| {
             autopilot_shared::navigation::find(&self.nav_views(cx), id).is_some()
@@ -235,8 +216,6 @@ impl AppWindow {
         })
     }
 
-    /// The view for a layout entry, created on first use. A contribution
-    /// this build has no code for gets a notice in its place.
     fn ensure_view(&mut self, entry: &LayoutView, window: &mut Window, cx: &mut Context<Self>) {
         if self.views.contains_key(&entry.id) {
             return;
@@ -270,8 +249,7 @@ impl AppWindow {
         );
     }
 
-    /// Show a view by its layout id. A view the layout places in Preferences
-    /// opens that window instead and leaves the main window where it is.
+    /// A view the layout places in Preferences opens that window instead.
     pub(super) fn show_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.nav_entry(id, cx) else {
             return;
@@ -303,8 +281,6 @@ impl AppWindow {
         self.views.get(&self.active).map(|open| open.view.as_ref())
     }
 
-    /// Open the Preferences window (or bring it forward) on the view the
-    /// layout places there.
     pub fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.config(cx).resolved.preferences_view().cloned() else {
             return;
@@ -318,7 +294,7 @@ impl AppWindow {
         self.preferences = crate::preferences::open(self.preferences.take(), element, capture, size, cx);
     }
 
-    /// Hand an intent to the view on show. `false` when it does not handle it.
+    /// `false` when the view does not handle it.
     pub(super) fn tell_active(
         &mut self,
         intent: Intent,
@@ -329,15 +305,11 @@ impl AppWindow {
             .is_some_and(|view| view.handle(&intent, window, cx))
     }
 
-    /// Route an intent: select its project, show the view the layout assigns
-    /// to it, and hand it over.
     pub(super) fn dispatch(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(scope) = intent.scope.clone() {
             self.set_scope(scope, cx);
         }
-        // A saved workflow names its own nodes. An intent one of them handles
-        // opens that node; an intent a node could handle, but this project
-        // left out, opens nothing. An empty workflow still uses the layout.
+        // An intent a node could handle but this project left out opens nothing; an empty workflow uses the layout.
         let routed = {
             let config = self.config(cx);
             let project = self.app(cx).scope.project_id().map(str::to_owned);
@@ -374,7 +346,6 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Show the view that handles `intent`, without sending it.
     pub(super) fn show_handler(&mut self, intent: &str, window: &mut Window, cx: &mut Context<Self>) {
         let target = self
             .config(cx)

@@ -1,9 +1,3 @@
-//! New task on the board: a title, a description and the column the card
-//! lands in, posting the same `projectTask.create` the PM's tool uses. It
-//! creates a card only; no worker starts. Tab stays inside the dialog, Return
-//! in the title (or ⌘Return anywhere) creates, Escape cancels, and a refusal
-//! shows in place with what was typed kept.
-
 use autopilot_kit::{screen, WriteStatus};
 use autopilot_shared::api::{run_command, ApiClient};
 use autopilot_shared::design::{ProjectTask, BOARD_COLUMNS};
@@ -20,7 +14,6 @@ use gpui::{
 
 pub enum NewTaskEvent {
     Close,
-    /// The task was created; `tasks` is the board read after it.
     Created { tasks: Vec<ProjectTask> },
 }
 
@@ -49,8 +42,6 @@ impl NewTaskDialog {
         let description =
             cx.new(|cx| TextInput::new(NEW_TASK_DESCRIPTION_PLACEHOLDER, cx).multiline(6));
         window.focus(&title.focus_handle(cx));
-        // Return in the title creates; in the description Return is a
-        // newline and only ⌘Return creates.
         let on_title = |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
             if matches!(event, InputEvent::Submit { .. }) {
                 this.submit(cx)
@@ -86,7 +77,6 @@ impl NewTaskDialog {
         }
     }
 
-    /// Escape cancels; Tab and Shift-Tab cycle title, description, column.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => {
@@ -153,7 +143,6 @@ impl NewTaskDialog {
                 this.status.busy = false;
                 match result {
                     Ok((Ok(_), Some(tasks))) => cx.emit(NewTaskEvent::Created { tasks }),
-                    // Created, but the re-read failed: the board reloads itself.
                     Ok((Ok(_), None)) => cx.emit(NewTaskEvent::Created { tasks: Vec::new() }),
                     Ok((Err(error), _)) => this.status.error = Some(error),
                     Err(error) => this.status.error = Some(error.message()),

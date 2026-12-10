@@ -1,10 +1,3 @@
-//! A project's planning answers as the TypeScript planning routes did
-//! (`domain/planning_projects.rs`): what Planning opens on
-//! (`GET /api/projects/:id/planning`), a new PM thread (`POST`), the canvas
-//! agent's conversation for the project and for a design ticket, started
-//! fresh (`POST …/planning/canvas`), and saving the settings
-//! (`PUT …/planning/settings`), with every refusal and the rows each leaves.
-
 mod support;
 
 use serde_json::json;
@@ -55,7 +48,6 @@ async fn a_projects_planning_answers_as_recorded() {
     check.same("GET", "/api/projects/proj_missing/planning", None).await;
     check.same("GET", "/api/projects/proj_pm/planning", None).await;
 
-    // A new PM thread.
     check.same("POST", "/api/projects/proj_pm/planning", Some(json!({}))).await;
     check.same("POST", "/api/projects/proj_pm/planning", Some(json!({ "title": "  Launch  " }))).await;
     check.same("POST", "/api/projects/proj_pm/planning", Some(json!({ "title": "   " }))).await;
@@ -64,7 +56,6 @@ async fn a_projects_planning_answers_as_recorded() {
     check.same("POST", "/api/projects/proj_missing/planning", Some(json!({}))).await;
     observe_rows(&mut check, "rows after the PM threads").await;
 
-    // The canvas agent's conversation: the project's, then a design ticket's.
     check.same("POST", "/api/projects/proj_pm/planning/canvas", Some(json!({}))).await;
     check.same("POST", "/api/projects/proj_pm/planning/canvas", Some(json!({ "title": "Another title" }))).await;
     check.same("POST", "/api/projects/proj_pm/planning/canvas", Some(json!({ "title": "Release page agent", "designTaskId": "ptask_screens" }))).await;
@@ -78,7 +69,6 @@ async fn a_projects_planning_answers_as_recorded() {
     check.same("POST", "/api/projects/proj_missing/planning/canvas", Some(json!({}))).await;
     observe_rows(&mut check, "rows after the canvas conversations").await;
 
-    // The settings.
     let settings = json!({ "autonomy": "board", "adapter": "claude", "model": "sonnet", "instructions": "Keep tickets small.", "maxWorkers": 3, "autoContinue": false });
     check.same("PUT", "/api/projects/proj_pm/planning/settings", Some(settings.clone())).await;
     check.same("PUT", "/api/projects/proj_other/planning/settings", Some(json!({}))).await;
@@ -96,10 +86,6 @@ async fn a_projects_planning_answers_as_recorded() {
     database.close().await;
 }
 
-/// The canvas plugin opens its agent's conversation by asking its own app for
-/// The canvas plugin's `POST /api/canvas/:projectId/agent` opens the
-/// project's canvas conversation through the same `open_canvas` as
-/// `POST …/planning/canvas`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_canvas_plugin_opens_its_agent_conversation() {
     let Some(database) = Database::open().await else { return };

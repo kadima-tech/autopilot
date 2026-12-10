@@ -1,8 +1,3 @@
-//! A checkout on this computer: telling a folder from a remote URL, reading
-//! what git knows about it, and pushing it to a new remote. Everything here
-//! runs `git` on the machine that has the folder; the control plane is only
-//! ever told the remote and where the folder is.
-//!
 //! The git calls block, so callers run them off the UI thread.
 
 pub use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
@@ -16,7 +11,6 @@ use std::time::{Duration, Instant};
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Whether the repository field holds a folder rather than a remote URL.
 pub fn is_local_path(value: &str) -> bool {
     let value = value.trim();
     let mut chars = value.chars();
@@ -33,9 +27,7 @@ pub fn is_local_path(value: &str) -> bool {
         || drive
 }
 
-/// The folder a typed or dropped value names: `~` expanded against `home`,
-/// `file://` (percent-encoded, as a drop from a browser gives it) decoded.
-/// `None` when it is not a local path, or needs a home that is not known.
+/// `file://` values are percent-decoded, as a drop from a browser gives them.
 pub fn local_path(value: &str, home: Option<&Path>) -> Option<PathBuf> {
     let value = value.trim();
     if !is_local_path(value) {
@@ -54,7 +46,6 @@ pub fn local_path(value: &str, home: Option<&Path>) -> Option<PathBuf> {
     Some(PathBuf::from(value))
 }
 
-/// [`local_path`] against this user's home directory.
 pub fn local_path_here(value: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     local_path(value, home.as_deref())
@@ -83,7 +74,6 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Why a folder could not be read as a checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckoutError {
     NotAFolder(PathBuf),
@@ -121,7 +111,6 @@ impl fmt::Display for CheckoutError {
     }
 }
 
-/// What one git command answered.
 pub struct GitOutput {
     pub success: bool,
     pub stdout: Vec<u8>,
@@ -148,7 +137,6 @@ fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8
     })
 }
 
-/// Run git in `dir`, never prompting, killed after `timeout`.
 pub fn run_git(
     dir: &Path,
     args: &[&str],
@@ -205,15 +193,12 @@ fn answer(dir: &Path, args: &[&str]) -> Result<Option<String>, CheckoutError> {
     Ok(output.success.then(|| output.text()).filter(|text| !text.is_empty()))
 }
 
-/// Work on the default branch that the remote does not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unpushed {
     Commits(usize),
-    /// The branch has never been pushed.
     Branch,
 }
 
-/// What git knows about a checkout on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
     /// The top of the working tree, which may be above the folder chosen.
@@ -227,7 +212,6 @@ pub struct Checkout {
     pub unpushed: Option<Unpushed>,
 }
 
-/// Read a folder as a checkout. Blocks on git; run it off the UI thread.
 pub fn inspect(path: &Path) -> Result<Checkout, CheckoutError> {
     if !path.is_dir() {
         return Err(CheckoutError::NotAFolder(path.to_path_buf()));
@@ -285,8 +269,7 @@ fn unpushed(root: &Path, branch: &str) -> Result<Option<Unpushed>, CheckoutError
     Ok((count > 0).then_some(Unpushed::Commits(count)))
 }
 
-/// `github.com/acme/web-app` for an SSH or HTTPS remote; the
-/// remote as written when it has another shape.
+/// `github.com/acme/web-app` for SSH or HTTPS remotes; other shapes as written.
 pub fn remote_label(remote: &str) -> String {
     let trimmed = remote.trim().trim_end_matches('/');
     let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
@@ -305,7 +288,6 @@ pub fn remote_label(remote: &str) -> String {
     format!("{host}/{}", path.trim_start_matches('/'))
 }
 
-/// The note under the summary when the folder holds work the remote lacks.
 pub fn unpushed_note(checkout: &Checkout) -> Option<String> {
     let branch = &checkout.default_branch;
     Some(match checkout.unpushed? {
@@ -320,7 +302,6 @@ pub fn unpushed_note(checkout: &Checkout) -> Option<String> {
     })
 }
 
-/// `github.com/acme/web-app · main · 2 local config files found`.
 pub fn summary(checkout: &Checkout, config_files: Option<usize>) -> String {
     let mut parts = vec![
         match &checkout.origin {
@@ -340,9 +321,7 @@ pub fn summary(checkout: &Checkout, config_files: Option<usize>) -> String {
     parts.join(" · ")
 }
 
-/// Push every branch of the checkout to a new, empty remote, then record the
-/// remote as `origin` when the checkout has none. A failed push changes
-/// nothing in the checkout.
+/// A failed push changes nothing in the checkout.
 pub fn push_branches(
     root: &Path,
     remote_url: &str,
@@ -376,7 +355,6 @@ pub fn push_branches(
     Ok(())
 }
 
-/// What to tell the user when the repository exists but the push did not happen.
 pub fn push_failed_message(remote_url: &str, detail: &str) -> String {
     format!(
         "The repository was created at {remote_url}, but pushing this folder to it failed: {detail} \
@@ -416,7 +394,6 @@ pub(crate) mod testing {
         }
     }
 
-    /// Run git in `dir` with a fixed identity, failing the test on an error.
     pub fn git(dir: &Path, args: &[&str]) -> String {
         let env = [
             ("GIT_AUTHOR_NAME", "Test"),
@@ -432,7 +409,6 @@ pub(crate) mod testing {
         output.text()
     }
 
-    /// A repository on `branch` with one commit.
     pub fn repository(dir: &Path, branch: &str) {
         git(dir, &["init", "--quiet", "--initial-branch", branch]);
         std::fs::write(dir.join("README.md"), "hello\n").unwrap();

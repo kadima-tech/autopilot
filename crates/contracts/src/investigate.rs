@@ -1,13 +1,5 @@
-//! Investigation.
-//!
-//! An agent looks where the user's problem happens: a computer, or an app on
-//! one. Commands follow Claude Code's permission model (allow, ask and deny
-//! rules; deny beats ask beats allow; reads inside the approved target and a
-//! built-in set of read-only commands never ask; compound commands are
-//! checked part by part; modes ask, accept reads and bypass).
-//!
-//! `fixtures/investigate.json` holds inputs with their frozen answers, and
-//! the tests below hold this module to them.
+//! Investigation: an agent looks where the user's problem happens, a computer or an app on one.
+//! Commands follow Claude Code's permission model: deny beats ask beats allow, compound commands are checked part by part.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -25,10 +17,6 @@ pub const INVESTIGATE_APPROVAL_ACTIONS: &[&str] = &["investigate_target", "inves
 pub fn is_investigate_approval_action(action: &str) -> bool {
     INVESTIGATE_APPROVAL_ACTIONS.contains(&action)
 }
-
-/* ------------------------------------------------------------------ */
-/* Reach, levels and modes                                             */
-/* ------------------------------------------------------------------ */
 
 /// Where an approval applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -208,10 +196,6 @@ pub fn investigation_hook_decision(exit_code: Option<i64>) -> InvestigationBehav
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Rules                                                               */
-/* ------------------------------------------------------------------ */
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InvestigationRule {
     pub behavior: InvestigationBehavior,
@@ -385,10 +369,6 @@ pub fn path_in_investigation_scope(path: &str, scope: &[String]) -> bool {
     scope.iter().any(|entry| !entry.trim().is_empty() && path_rule_matches(Some(entry), path))
 }
 
-/* ------------------------------------------------------------------ */
-/* Read-only commands                                                  */
-/* ------------------------------------------------------------------ */
-
 pub fn read_only_file_commands() -> &'static [String] {
     constant_table!("READ_ONLY_FILE_COMMANDS", Vec<String>)
 }
@@ -434,8 +414,7 @@ fn value_flags(program: &str) -> &'static [&'static str] {
     }
 }
 
-/// The arguments of a file reader that name files: the words after the
-/// program that are not a flag, a flag's value, a count, or a pattern.
+/// The words after the program that are not a flag, a flag's value, a count, or a pattern.
 fn file_arguments(words: &[String]) -> Vec<String> {
     let program = words.first().map(String::as_str).unwrap_or_default();
     let valued = value_flags(program);
@@ -460,10 +439,6 @@ fn file_arguments(words: &[String]) -> Vec<String> {
     }
     out
 }
-
-/* ------------------------------------------------------------------ */
-/* Live systems                                                        */
-/* ------------------------------------------------------------------ */
 
 /// What a command does to a live system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -612,8 +587,7 @@ fn sql_patterns() -> &'static SqlPatterns {
     })
 }
 
-/// Whether a query only reads: every statement starts like a read and no
-/// word that changes anything appears outside a literal or comment.
+/// Whether every statement starts like a read and no writing word appears outside a literal or comment.
 pub fn sql_is_read(sql: &str) -> bool {
     let p = sql_patterns();
     let trimmed = sql.trim();
@@ -729,8 +703,7 @@ fn gh_api_effect(words: &[String]) -> LiveEffect {
     methods_read(flag_values(words, &["-X"], &["--method"]))
 }
 
-/// What one command of a compound does to a live system, or None when it is
-/// not a client this module knows.
+/// What one command of a compound does to a live system; None for a client this module does not know.
 pub fn live_command_effect(words: &[String]) -> Option<LiveEffect> {
     let program = program_name(words);
     Some(match program {
@@ -776,8 +749,7 @@ pub fn is_investigation_env_var(name: &str) -> bool {
         && !["PATH", "HOME", "SHELL", "USER", "PWD"].contains(&name)
 }
 
-/// How a run asks for access to an environment no grant covers yet: it
-/// proposes an agent identity of its own, which the user approves and sets up.
+/// How a run proposes an agent identity of its own for an environment no grant covers yet.
 pub const PROPOSE_ACCESS_COMMAND: &str = r#"autopilot investigate propose --environment "<org / project / environment>" --kind "<a database, an API, a cloud project>" --identity "<agent identity to create>" --setup <manual|pull_request|both> [--step "<owner>: <what they do>"]... [--found "<how access is managed today>"]"#;
 
 pub const CONTROL_PLANE_TARGET_NAME: &str = "Autopilot control plane";
@@ -795,10 +767,6 @@ pub fn control_plane_view_labels() -> BTreeMap<&'static str, &'static str> {
 
 pub const LIVE_WRITE_REASON: &str = "Writes to a live system: always asks";
 pub const LIVE_READ_REASON: &str = "Reads a live system through approved access";
-
-/* ------------------------------------------------------------------ */
-/* The decision                                                        */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -977,7 +945,6 @@ fn folder_read_rule(path: &str) -> String {
     }
 }
 
-/// Decide one investigation call.
 pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationCheck {
     use InvestigationBehavior::*;
     if input.op == InvestigationOp::Read {
@@ -1024,14 +991,9 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
     InvestigationCheck { decision, parts, prefix, write }
 }
 
-/* ------------------------------------------------------------------ */
-/* Output                                                              */
-/* ------------------------------------------------------------------ */
-
 pub const INVESTIGATION_OUTPUT_LIMIT: usize = 16_000;
 pub const REDACTED: &str = "[redacted]";
 
-/// Redact secrets from command output.
 pub fn redact_secrets(text: &str, known: &[String]) -> String {
     let p = patterns();
     let mut out = text.to_owned();
@@ -1057,10 +1019,6 @@ pub fn cap_investigation_output(text: &str, limit: usize) -> String {
     format!("[… {} earlier characters not kept]\n{}", length - limit, crate::js::slice(text, length - limit, length))
 }
 
-/* ------------------------------------------------------------------ */
-/* Read models                                                         */
-/* ------------------------------------------------------------------ */
-
 pub const INVESTIGATION_TARGET_KINDS: &[&str] = &["computer", "app", "system", "control_plane", "login"];
 
 pub fn investigation_target_kind_labels() -> BTreeMap<&'static str, &'static str> {
@@ -1072,12 +1030,12 @@ pub fn investigation_target_kind_label(kind: &str) -> &'static str {
     investigation_target_kind_labels().get(kind).copied().unwrap_or("App")
 }
 
-/// A stored target kind, or `app` for anything else (`investigationTargetKind`).
+/// A stored target kind, or `app` for anything else.
 pub fn investigation_target_kind(value: &str) -> &'static str {
     INVESTIGATION_TARGET_KINDS.iter().copied().find(|kind| *kind == value).unwrap_or("app")
 }
 
-/// A stored reach, read leniently: anything but `project` is `computer` (`investigationReach`).
+/// A stored reach, read leniently: anything but `project` is `computer`.
 pub fn investigation_reach(value: Option<&str>) -> InvestigationReach {
     if value == Some("project") {
         InvestigationReach::Project
@@ -1086,12 +1044,12 @@ pub fn investigation_reach(value: Option<&str>) -> InvestigationReach {
     }
 }
 
-/// The paths a target covers, which its reads stay inside (`investigationTargetPaths`).
+/// The paths a target covers, which its reads stay inside.
 pub fn investigation_target_paths(logs: &[String], data_dir: Option<&str>) -> Vec<String> {
     logs.iter().map(String::as_str).chain(data_dir).filter(|path| !path.trim().is_empty()).map(str::to_owned).collect()
 }
 
-/// One investigation target as Settings › Access lists it (`InvestigationTargetView`).
+/// One investigation target as Settings › Access lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvestigationTargetView {
@@ -1126,7 +1084,7 @@ pub struct InvestigationTargetView {
     pub created_at: String,
 }
 
-/// One investigation rule as Settings › Access lists it (`InvestigationRuleView`).
+/// One investigation rule as Settings › Access lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvestigationRuleView {

@@ -1,25 +1,4 @@
-//! Worker workspaces encrypted at rest.
-//!
-//! Everything a worker checks out (bare repository caches, worktrees, run
-//! artifacts, delivered credentials, scratch turns) lives under one
-//! encrypted volume in the worker's data directory:
-//!
-//! ```text
-//! <dataDir>/workspace.vault   the ciphertext at rest (macOS: an AES-256 sparsebundle; Linux: gocryptfs)
-//! <dataDir>/workspace         where it is mounted while the worker runs
-//! ```
-//!
-//! The volume passphrase is derived (HKDF-SHA256) from the runtime's own
-//! X25519 device key, the key the control plane approves and revokes. There
-//! is no second key store: an approved worker unlocks transparently at
-//! start, and a machine without that key reads nothing.
-//!
-//! Losing the device key loses the data: a checkout is a cache of the forge
-//! or control plane. `AUTOPILOT_WORKSPACE_ENCRYPTION=reset` deletes an
-//! unreadable volume, creates a fresh one for the new key, and the worker
-//! re-clones; unpushed work on that machine is lost. When the control plane
-//! refuses this runtime, [`revoke`] unmounts and deletes the volume. See
-//! docs/worker-encryption.md.
+//! Worker checkouts live in one encrypted volume whose passphrase is derived from the runtime's device key; see docs/worker-encryption.md.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,7 +16,6 @@ use crate::state::Shared;
 
 pub const WORKSPACE_KEY_INFO: &str = "autopilot.workspace.at-rest.v1";
 
-/// The directories a checkout keeps under the data directory; migrated into the volume.
 pub const WORKSPACE_DIRS: [&str; 3] = ["repos", "worktrees", "scratch"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +30,7 @@ pub enum EncryptionMode {
     Reset,
 }
 
-/// `AUTOPILOT_WORKSPACE_ENCRYPTION`, `auto` when unset.
+/// `auto` when unset.
 pub fn encryption_mode(value: Option<&str>) -> anyhow::Result<EncryptionMode> {
     let value = value.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).unwrap_or_else(|| "auto".into());
     Ok(match value.as_str() {
@@ -64,7 +42,7 @@ pub fn encryption_mode(value: Option<&str>) -> anyhow::Result<EncryptionMode> {
     })
 }
 
-/// The volume passphrase for a device key (raw X25519 secret, base64url).
+/// `secret_key` is the raw X25519 secret, base64url.
 pub fn derive_passphrase(secret_key: &str) -> anyhow::Result<String> {
     if secret_key.is_empty() {
         bail!("no device key to derive the workspace key from");
@@ -75,23 +53,19 @@ pub fn derive_passphrase(secret_key: &str) -> anyhow::Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(okm))
 }
 
-/// One encrypted-volume implementation. The passphrase is only ever passed on stdin.
+/// The passphrase is only ever passed on stdin.
 #[async_trait]
 pub trait VolumeDriver: Send + Sync {
     fn kind(&self) -> &'static str;
     async fn available(&self) -> bool;
-    /// Ciphertext at `container` already exists.
     fn exists(&self, container: &Path) -> bool;
     async fn create(&self, container: &Path, passphrase: &str) -> anyhow::Result<()>;
     /// Fails when the passphrase is wrong.
     async fn mount(&self, container: &Path, mount_point: &Path, passphrase: &str) -> anyhow::Result<()>;
-    /// Something is mounted at `mount_point` already.
     fn is_mounted(&self, mount_point: &Path) -> bool;
     async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()>;
-    /// Delete the ciphertext.
     async fn destroy(&self, container: &Path) -> anyhow::Result<()>;
-    /// Host disk the ciphertext occupies; `None` when it shrinks by itself as
-    /// files are deleted.
+    /// `None` when the ciphertext shrinks by itself as files are deleted.
     fn allocated(&self, _container: &Path) -> Option<u64> {
         None
     }
@@ -99,20 +73,17 @@ pub trait VolumeDriver: Send + Sync {
     fn used(&self, _mount_point: &Path) -> Option<u64> {
         None
     }
-    /// Give that space back to the host. Runs unmounted.
+    /// Runs unmounted.
     async fn compact(&self, _container: &Path, _passphrase: &str) -> anyhow::Result<()> {
         Ok(())
     }
-    /// The mounted volume was made in a format that cannot give space back,
-    /// so it is rebuilt as a fresh one.
+    /// The volume's format cannot give space back, so it is rebuilt as a fresh one.
     fn outdated(&self, _mount_point: &Path) -> bool {
         false
     }
-    /// Copy everything in one mounted volume into another.
     async fn copy_volume(&self, _from: &Path, _to: &Path) -> anyhow::Result<()> {
         bail!("this volume is never rebuilt")
     }
-    /// Move the ciphertext.
     async fn rename(&self, _from: &Path, _to: &Path) -> anyhow::Result<()> {
         bail!("this volume is never rebuilt")
     }
@@ -130,7 +101,6 @@ fn text(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// A mount point sits on another device than the directory it is in.
 fn mounted_at(mount_point: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -148,8 +118,7 @@ fn mounted_at(mount_point: &Path) -> bool {
     }
 }
 
-/// macOS: an AES-256 encrypted HFS+ sparsebundle. HFS+, not APFS: `hdiutil
-/// compact` gives back almost nothing from an APFS volume over 8 GB.
+/// HFS+, not APFS: `hdiutil compact` gives back almost nothing from an APFS volume over 8 GB.
 pub struct SparsebundleDriver;
 
 fn bundle(container: &Path) -> PathBuf {
@@ -241,7 +210,6 @@ fn statfs(path: &Path) -> Option<libc::statfs> {
     (unsafe { libc::statfs(path.as_ptr(), &mut stat) } == 0).then_some(stat)
 }
 
-/// The filesystem type mounted at `path`, such as `apfs` or `hfs`.
 fn filesystem(path: &Path) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -256,7 +224,6 @@ fn filesystem(path: &Path) -> Option<String> {
     }
 }
 
-/// Bytes free for this user on the disk holding `path`.
 fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
@@ -270,7 +237,6 @@ fn free_bytes(path: &Path) -> Option<u64> {
     }
 }
 
-/// Disk blocks the files directly in `dir` occupy.
 fn allocated_bytes(dir: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
@@ -285,8 +251,7 @@ fn allocated_bytes(dir: &Path) -> Option<u64> {
     }
 }
 
-/// Bytes in use on the APFS volume mounted at `mount_point`. Not from
-/// `statfs`: it caps free blocks at the host disk's free space.
+/// Not from `statfs`: it caps free blocks at the host disk's free space.
 fn used_bytes(mount_point: &Path) -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
@@ -311,7 +276,6 @@ fn used_bytes(mount_point: &Path) -> Option<u64> {
     }
 }
 
-/// Linux: a gocryptfs (FUSE) directory.
 pub struct GocryptfsDriver;
 
 #[async_trait]
@@ -366,7 +330,6 @@ async fn private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The platform's volume driver, `None` where there is none.
 pub fn platform_driver() -> Option<Arc<dyn VolumeDriver>> {
     match std::env::consts::OS {
         "macos" => Some(Arc::new(SparsebundleDriver)),
@@ -375,18 +338,16 @@ pub fn platform_driver() -> Option<Arc<dyn VolumeDriver>> {
     }
 }
 
-/// The directory a worker keeps its checkouts under.
 pub struct OpenWorkspace {
     pub root: PathBuf,
     pub encrypted: bool,
     driver: Option<Arc<dyn VolumeDriver>>,
-    /// This worker mounted the volume, so stopping unmounts it. A mount found
-    /// already in place may belong to a worker still running on it.
+    /// A mount found already in place may belong to a worker still running on it, so only ours is unmounted.
     owns_mount: bool,
 }
 
 impl OpenWorkspace {
-    /// Unmount a volume this worker mounted; the ciphertext stays.
+    /// The ciphertext stays.
     pub async fn close(&self) {
         if let (true, true, Some(driver)) = (self.encrypted, self.owns_mount, self.driver.as_ref()) {
             let _ = driver.unmount(&self.root).await;
@@ -406,8 +367,7 @@ fn has_plaintext_checkouts(data_dir: &Path) -> bool {
     WORKSPACE_DIRS.iter().any(|name| std::fs::read_dir(data_dir.join(name)).is_ok_and(|mut entries| entries.next().is_some()))
 }
 
-/// Move the plaintext checkouts into the volume and repair the worktree
-/// links the move broke; the plaintext goes only after both.
+/// The plaintext is removed only after both the move and the worktree-link repair.
 pub async fn migrate_into_volume(data_dir: &Path, root: &Path) -> anyhow::Result<()> {
     for name in WORKSPACE_DIRS {
         let from = data_dir.join(name);
@@ -438,11 +398,7 @@ pub async fn migrate_into_volume(data_dir: &Path, root: &Path) -> anyhow::Result
     Ok(())
 }
 
-/// Unlock (creating or migrating when needed) the encrypted workspace.
-///
-/// Fails closed: an existing volume that cannot be unlocked never falls back
-/// to plaintext, and `on` never falls back either. `auto` keeps an existing
-/// plaintext checkout as it is, with a warning that names the opt-in.
+/// Fails closed: an existing volume that cannot be unlocked never falls back to plaintext, nor does `on`.
 pub async fn open_workspace(
     data_dir: &Path,
     secret_key: &str,
@@ -529,8 +485,7 @@ pub async fn open_workspace(
     Ok(OpenWorkspace { root: mount_point, encrypted: true, driver: Some(driver), owns_mount: !already_mounted })
 }
 
-/// Deleting files inside the volume never shrinks a sparsebundle, so a worker
-/// that just mounted it compacts it once it has grown enough since the last time.
+/// Deleting files inside a sparsebundle never shrinks it.
 async fn compact_if_worthwhile(driver: &dyn VolumeDriver, data_dir: &Path, passphrase: &str, log: &(dyn Fn(&str) + Sync)) -> anyhow::Result<()> {
     let (container, mount_point, record) = (container_path(data_dir), mount_path(data_dir), compacted_record(data_dir));
     let Some(allocated) = driver.allocated(&container) else { return Ok(()) };
@@ -556,17 +511,13 @@ async fn compact_if_worthwhile(driver: &dyn VolumeDriver, data_dir: &Path, passp
     Ok(())
 }
 
-/// How big the ciphertext was right after it was last compacted.
 fn compacted_record(data_dir: &Path) -> PathBuf {
     data_dir.join("workspace.vault.compacted")
 }
 
-/// Directories a run rebuilds when they are missing, dropped before a rebuild
-/// so it copies only what cannot be fetched or rebuilt again.
+/// Dropped before a rebuild so it copies only what cannot be fetched or rebuilt again.
 const REBUILDABLE_DIRS: [&str; 2] = ["node_modules", ".pnpm-store"];
 
-/// Remove every cache directory under `dir`: one named in [`REBUILDABLE_DIRS`]
-/// or tagged with a `CACHEDIR.TAG` (Cargo's `target`, among others).
 fn prune_caches(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.filter_map(Result::ok) {
@@ -582,8 +533,7 @@ fn prune_caches(dir: &Path) {
     }
 }
 
-/// Move an outdated volume's contents into a fresh one and swap them in; the
-/// old ciphertext goes only once the new volume is mounted in its place.
+/// The old ciphertext goes only once the new volume is mounted in its place.
 async fn rebuild(driver: &dyn VolumeDriver, data_dir: &Path, passphrase: &str, log: &(dyn Fn(&str) + Sync)) -> anyhow::Result<()> {
     let (container, mount_point) = (container_path(data_dir), mount_path(data_dir));
     let (next, next_mount, old) = (data_dir.join("workspace.vault.next"), data_dir.join("workspace.next"), data_dir.join("workspace.vault.old"));
@@ -636,15 +586,12 @@ fn gib(bytes: u64) -> String {
     format!("{:.1} GiB", bytes as f64 / f64::from(1u32 << 30))
 }
 
-/// Revocation: unmount and delete the volume so the ciphertext is gone from this machine.
 pub async fn erase_workspace(data_dir: &Path, driver: Option<Arc<dyn VolumeDriver>>) -> anyhow::Result<()> {
     let Some(driver) = driver else { return Ok(()) };
     let _ = driver.unmount(&mount_path(data_dir)).await;
     driver.destroy(&container_path(data_dir)).await
 }
 
-/// A refused (revoked) device loses its checkouts: the encrypted workspace
-/// is unmounted and deleted.
 pub async fn revoke(shared: Arc<Shared>) {
     let encrypted = shared.workspace.lock().unwrap_or_else(|p| p.into_inner()).take().is_some_and(|workspace| workspace.encrypted);
     if !encrypted {
@@ -666,8 +613,7 @@ mod tests {
         URL_SAFE_NO_PAD.encode([byte; 32])
     }
 
-    /// A directory-backed driver: "ciphertext" holds the passphrase check and
-    /// a mount is a record. A wrong passphrase cannot mount; destroy removes it.
+    /// "Ciphertext" holds the passphrase check and a mount is a record.
     struct FakeDriver {
         available: bool,
         mounted: Mutex<HashMap<PathBuf, PathBuf>>,
@@ -745,7 +691,7 @@ mod tests {
     fn the_key_derives_from_the_device_key_deterministically() {
         assert_eq!(derive_passphrase(&key(1)).unwrap(), derive_passphrase(&key(1)).unwrap());
         assert_ne!(derive_passphrase(&key(1)).unwrap(), derive_passphrase(&key(2)).unwrap());
-        // The value the TypeScript worker derived, so its volumes still unlock.
+        // Fixed value: existing volumes must still unlock.
         assert_eq!(derive_passphrase(&key(1)).unwrap(), "9R9lE_2cBWHYChC26kJ4twOWpjkUKTMqoKomKznhpeQ");
         assert!(derive_passphrase("").is_err());
     }

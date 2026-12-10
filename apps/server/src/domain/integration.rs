@@ -1,11 +1,3 @@
-//! Integrating a workstream: the rule (`decideIntegration`,
-//! `apps/api/src/domain/integration.ts`) and `workstream.integrate` with what
-//! it shares with the change-request poller (`integrate`,
-//! `readSettledChange`, `reconcileMergedChange`, `recordMergedChange`,
-//! `recordIntegrated` and `publishMergedEvent` in
-//! `apps/api/src/domain/commands.ts`; `ChangeRequestSync.start` and `syncAll`
-//! in `change-sync.ts`). Forge code runs on the plugin host.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -24,10 +16,6 @@ use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
 use crate::domain::workstream_lifecycle::{append, detect, engineering_node_id, provider_of, record_change_failure, release_checkouts, row, text, Row};
 use crate::plugin_host::Provider;
 use crate::stream;
-
-/* ------------------------------------------------------------------ */
-/* The rule                                                            */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrationAction {
@@ -72,7 +60,7 @@ fn decided(action: IntegrationAction, reason: impl Into<String>) -> IntegrationD
     IntegrationDecision { action, reason: reason.into() }
 }
 
-/// `decideIntegration`: never claim a merge the provider did not perform.
+/// Never claim a merge the provider did not perform.
 pub fn decide_integration(input: &IntegrationInput<'_>) -> IntegrationDecision {
     use IntegrationAction::*;
     if input.has_change_request && !input.change_requests {
@@ -115,10 +103,6 @@ pub fn decide_integration(input: &IntegrationInput<'_>) -> IntegrationDecision {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* workstream.integrate                                                */
-/* ------------------------------------------------------------------ */
-
 fn present<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
 }
@@ -127,14 +111,13 @@ fn mirrors<'a>(reach: &'a Reach<'a>) -> Mirrors<'a> {
     Mirrors { db: reach.db, data_dir: reach.data_dir, hub: reach.hub, network_timeout_ms: GIT_NETWORK_TIMEOUT_MS }
 }
 
-/// How long `readSettledChange` waits between readings; tests shorten it.
+/// Tests shorten it.
 fn settle_delay() -> Duration {
     let configured = std::env::var("AUTOPILOT_CHANGE_SETTLE_MS").ok().and_then(|value| value.trim().parse::<u64>().ok());
     Duration::from_millis(configured.unwrap_or(1000))
 }
 
-/// `readSettledChange`: forges answer `mergeable: null` while they recompute
-/// after a push, so read until the state is known (six readings at most).
+/// Forges answer `mergeable: null` while they recompute after a push, so read until the state is known.
 async fn read_settled_change(reach: &Reach<'_>, forge: &str, repo: &Value, number: i64) -> Result<Value, String> {
     let read = || async { reach.host.forge_call(forge, "getChangeRequest", json!([repo, number])).await.map_err(|error| error.message) };
     let mut change = read().await?;
@@ -149,7 +132,6 @@ async fn read_settled_change(reach: &Reach<'_>, forge: &str, repo: &Value, numbe
     Ok(change)
 }
 
-/// `integrate`: change the real target branch, or say why not.
 pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -> Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -308,8 +290,7 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -
     Ok(Ok(json!({ "branch": ws.get("base_branch"), "sha": target_after, "mergedSha": merged_sha, "action": action.as_str() })))
 }
 
-/// `reconcileMergedChange`: the forge reports the change request merged, so
-/// the mirror's base advances (compare-and-swap) and the workstream is done.
+/// The mirror's base advances by compare-and-swap.
 pub async fn reconcile_merged_change(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, change: Option<&Value>) -> Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -360,7 +341,7 @@ pub async fn reconcile_merged_change(reach: &Reach<'_>, workstream_id: &str, act
     Ok(Ok(json!({ "branch": ws.get("base_branch"), "sha": fetched, "action": "sync-merged-pr" })))
 }
 
-/// `recordMergedChange`: the forge's merged verdict is cached before the workstream shows as done.
+/// The forge's merged verdict is cached before the workstream shows as done.
 async fn record_merged_change(reach: &Reach<'_>, ws: &Row, change: Option<&Value>, sha: &str, actor_id: &str, merge_commit_sha: Option<Value>) -> Result<()> {
     if let Some(Value::Object(change)) = change {
         let mut status: Map<String, Value> = change.clone();
@@ -379,7 +360,7 @@ async fn record_merged_change(reach: &Reach<'_>, ws: &Row, change: Option<&Value
     record_integrated(reach, ws, sha, actor_id).await
 }
 
-/// `recordIntegrated`: the branch is on its base; the workstream is done, its ticket Done, its checkouts gone.
+/// The workstream is done, its ticket Done, its checkouts gone.
 async fn record_integrated(reach: &Reach<'_>, ws: &Row, sha: &str, actor_id: &str) -> Result<()> {
     let workstream_id = text(ws, "id");
     append(reach.db, &workstream_id, &[("workstream.integrated", json!({ "branch": ws.get("base_branch"), "sha": sha }))], actor_id).await?;
@@ -391,7 +372,7 @@ async fn record_integrated(reach: &Reach<'_>, ws: &Row, sha: &str, actor_id: &st
     release_checkouts(reach, ws).await
 }
 
-/// `publishMergedEvent`: tell the workflow the change request merged; a delivery problem is recorded, never undoing the merge.
+/// A delivery problem is recorded, never undoing the merge.
 async fn publish_merged_event(reach: &Reach<'_>, ws: &Row, sha: &str) -> Result<()> {
     let workstream_id = text(ws, "id");
     let project_id = text(ws, "project_id");
@@ -427,10 +408,6 @@ async fn publish_merged_event(reach: &Reach<'_>, ws: &Row, sha: &str) -> Result<
     Ok(())
 }
 
-/* ------------------------------------------------------------------ */
-/* The change-request poller                                           */
-/* ------------------------------------------------------------------ */
-
 const DEFAULT_SYNC_MS: u64 = 30_000;
 
 fn sync_interval() -> Option<Duration> {
@@ -439,8 +416,6 @@ fn sync_interval() -> Option<Duration> {
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// `ChangeRequestSync.start`: read every linked, unfinished change request on
-/// a timer and sync the ones the forge reports merged.
 pub fn start_change_sync(core: Core) {
     let Some(interval) = sync_interval() else { return };
     tokio::spawn(async move {
@@ -462,12 +437,10 @@ fn report(reported: &mut HashMap<String, String>, workstream_id: &str, error: St
     reported.insert(workstream_id.to_string(), error);
 }
 
-/// `syncAll`: read each once; a merged one is reconciled (`onMerged`).
 async fn sync_all(core: &Core, reported: &mut HashMap<String, String>) -> Result<()> {
     let reach = core.reach();
     let ids: Vec<String> = sqlx::query_scalar(
-        // A merged change archives its workstream at once; it is still synced
-        // here until it is integrated (ticket Done, `pr.merged`, checkouts released).
+        // A merged change archives its workstream at once but is synced here until it is integrated.
         "select id from workstreams
           where (pr_url is not null or pr_number is not null) and status <> 'done'
             and (archived = false or coalesce(pr_status->>'merged', 'false') = 'true')

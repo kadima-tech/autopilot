@@ -1,4 +1,3 @@
-//! Claude Code's account, plan usage and model list.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -27,7 +26,6 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 /// Claude Code's own model-option endpoint, not the public `/v1/models`.
 const BOOTSTRAP_URL: &str = "https://api.anthropic.com/api/claude_cli/bootstrap";
 const MODELS_URL: &str = "https://api.anthropic.com/v1/models?limit=100";
-/// Claude Code loads its settings before it answers.
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn claude_plan(subscription: Option<&str>, tier: Option<&str>) -> Option<String> {
@@ -45,8 +43,7 @@ pub fn claude_plan(subscription: Option<&str>, tier: Option<&str>) -> Option<Str
     tier.map(|tier| format!("Claude {tier}"))
 }
 
-/// The signed-in email (or organisation) of a config directory. A variant
-/// must not inherit the default's `~/.claude.json`.
+/// A variant must not inherit the default's `~/.claude.json`.
 pub async fn account(dir: &Path) -> Option<String> {
     let mut candidates = vec![dir.join(".claude.json"), PathBuf::from(format!("{}.json", dir.display()))];
     if same_path(&dir.display().to_string(), &home_dir().join(".claude").display().to_string()) {
@@ -115,7 +112,6 @@ pub fn parse_claude_usage(payload: &Value, subscription: Option<&str>, tier: Opt
     }
 }
 
-/// An empty reading that still names the account's plan.
 fn with_plan(mut usage: HarnessUsage, credentials: &ClaudeOAuth) -> HarnessUsage {
     usage.subscription = credentials.subscription_type.clone();
     usage.plan = claude_plan(credentials.subscription_type.as_deref(), credentials.rate_limit_tier.as_deref());
@@ -158,12 +154,9 @@ async fn fetch_claude_usage(access_token: &str) -> autopilot_worker_kit::http::F
 }
 
 const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
-/// The cheapest model a subscription token may call, for the rate-limit header probe.
 const HEADER_PROBE_MODEL: &str = "claude-haiku-4-5";
-/// The credential kind of a `claude setup-token` token (see the definition).
 const OAUTH_TOKEN_KIND: &str = "claude_code_oauth_token";
 
-/// One unified rate-limit window from the `anthropic-ratelimit-unified-<claim>-*` headers.
 fn header_window(headers: &reqwest::header::HeaderMap, claim: &str, key: &str, label: &str, seconds: f64) -> Option<HarnessUsageWindow> {
     let get = |suffix: &str| headers.get(format!("anthropic-ratelimit-unified-{claim}-{suffix}")).and_then(|v| v.to_str().ok()).map(|v| Value::String(v.to_owned()));
     let raw = num(get("utilization").as_ref())?;
@@ -181,7 +174,6 @@ fn header_window(headers: &reqwest::header::HeaderMap, claim: &str, key: &str, l
     })
 }
 
-/// The plan's windows as the API reports them on every subscription request.
 pub fn parse_claude_rate_limit_headers(headers: &reqwest::header::HeaderMap) -> Option<HarnessUsage> {
     let windows: Vec<HarnessUsageWindow> = [
         header_window(headers, "5h", "five_hour", "5-hour window", 18000.0),
@@ -205,9 +197,7 @@ pub fn parse_claude_rate_limit_headers(headers: &reqwest::header::HeaderMap) -> 
     })
 }
 
-/// A `claude setup-token` token may only make inference requests, so the
-/// usage endpoint can refuse it. Every subscription request reports the
-/// plan's windows in its headers, so a one-token request reads them instead.
+/// A `claude setup-token` token may only make inference requests, so its windows are read from a one-token request's headers.
 async fn probe_rate_limits(access_token: &str) -> Option<HarnessUsage> {
     let body = json!({
         "model": HEADER_PROBE_MODEL,
@@ -219,7 +209,6 @@ async fn probe_rate_limits(access_token: &str) -> Option<HarnessUsage> {
     result.headers.as_ref().and_then(parse_claude_rate_limit_headers)
 }
 
-/// The allowance of a configured account's `claude setup-token` token.
 pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
     if credential.kind != OAUTH_TOKEN_KIND {
         return None;
@@ -236,9 +225,7 @@ pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageC
     Some(usage_failure("Claude", &result))
 }
 
-/// A model's name with its version. An older Claude Code names only the
-/// family ("Opus") and keeps the version in the description or the resolved
-/// model id (`claude-haiku-4-5-20251001`).
+/// An older Claude Code names only the family ("Opus") and keeps the version in the description or resolved model id.
 pub fn claude_model_label(label: &str, description: Option<&str>, resolved_model: Option<&str>) -> String {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+(\.\d+)*").unwrap());
     static RESOLVED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?$").unwrap());
@@ -260,9 +247,7 @@ pub fn claude_model_label(label: &str, description: Option<&str>, resolved_model
     label.to_owned()
 }
 
-/// The models Claude Code itself offers the signed-in account, from its
-/// `initialize` answer. `default` is the account's configured model, which
-/// the picker already offers as the harness default.
+/// `default` is the account's configured model, which the picker already offers as the harness default.
 pub fn parse_cli_models(payload: &Value) -> Vec<HarnessModel> {
     let rows = payload.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut models = Vec::new();
@@ -283,7 +268,6 @@ pub fn parse_cli_models(payload: &Value) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-/// Claude Code caches extra model options in its app-state file.
 pub fn parse_cached_models(payload: &Value) -> Vec<HarnessModel> {
     let mut models = Vec::new();
     for key in ["additionalModelOptionsCache", "modelAccessCache"] {
@@ -313,8 +297,6 @@ pub fn parse_cached_models(payload: &Value) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-/// What the model probe reads beyond the shared probe: Claude's own CLI and
-/// its stored sign-in. Tests replace both.
 #[async_trait]
 pub trait ClaudeSources: Send + Sync {
     async fn cli_models(&self, binary: &str, env: &Env) -> Option<Value>;
@@ -334,13 +316,10 @@ impl ClaudeSources for LiveClaude {
     }
 }
 
-/// Ask Claude Code which models it offers, the way its own SDK does: start it
-/// in stream mode and send an `initialize` control request. No prompt is
-/// sent, so nothing is spent. `None` when it does not answer.
+/// No prompt is sent, so nothing is spent.
 pub async fn ask_cli_models(binary: &str, env: &Env) -> Option<Value> {
     let mut child = tokio::process::Command::new(binary)
         .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
-        // A scratch directory: no project's settings or hooks for an account question.
         .current_dir(std::env::temp_dir())
         .env_clear()
         .envs(env)
@@ -381,8 +360,7 @@ fn catalog(status: HarnessModelStatus, models: Vec<HarnessModel>, stale: bool, d
 
 pub async fn models(harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe, sources: &dyn ClaudeSources) -> HarnessModelCatalog {
     let dir = config_path.map(config_dir).unwrap_or_else(ambient_config_dir);
-    // Claude Code is the authority on what it offers this account; the
-    // endpoint below returns only additional options, so it is the fallback.
+    // The endpoint below returns only additional options, so it is the fallback.
     let mut env = process_env();
     if config_path.is_some() {
         env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
@@ -393,7 +371,6 @@ pub async fn models(harness: &DetectedHarness, config_path: Option<&Path>, probe
     if !reported.is_empty() {
         return ok_catalog(reported);
     }
-    // The default directory keeps its app state beside it, variants inside.
     let cached = probe.read_json(&app_state_file(&dir)).await.map(|payload| parse_cached_models(&payload)).unwrap_or_default();
     let api_key = autopilot_worker_kit::env::var("ANTHROPIC_API_KEY");
     let access_token = sources.oauth(&dir).await.map(|oauth| oauth.access_token);

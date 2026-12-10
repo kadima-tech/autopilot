@@ -44,6 +44,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm lint:comments
       - run: pnpm --filter "./plugins/*" test
 
   # The contracts crate, the source of the wire contract. Its tests replay the

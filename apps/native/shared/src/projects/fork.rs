@@ -1,7 +1,3 @@
-//! "Continue in new workstream" (`DetailPane.tsx`): when it is offered, the
-//! dialog's wording, its instance and model ([`PickerSpec::fork`]) and the
-//! `workstream.forkTranscript` payload.
-
 use crate::api::{Harness, Run, Workstream};
 use crate::harness::instances::find_instance;
 use crate::harness::{
@@ -17,17 +13,14 @@ pub const STOPPED_TITLE: &str = "This run stopped.";
 pub const STOPPED_BODY: &str = "If the harness session cannot be resumed, continue in a new workstream seeded with this one's transcript.";
 pub const FALLBACK_ERROR: &str = "Could not start a new workstream from this transcript.";
 
-/// The header button: any workstream whose run is not active and that is not archived.
 pub fn offered(ws: &Workstream) -> bool {
     !ws.archived && !ws.latest_run.as_ref().is_some_and(Run::is_active)
 }
 
-/// The "This run stopped." banner, as the control plane presents it.
 pub fn stopped(ws: &Workstream) -> bool {
     crate::branch::presentation(ws).stopped
 }
 
-/// The run's harness, else the imported session's.
 pub fn session_adapter(ws: &Workstream) -> Option<&str> {
     ws.latest_run
         .as_ref()
@@ -43,8 +36,6 @@ pub fn session_model(ws: &Workstream) -> Option<&str> {
         .or_else(|| ws.imported_session.as_ref()?.model.as_deref())
 }
 
-/// "Same as this run (Claude Code · work)" when the run names its account,
-/// else "Same as this run (claude)".
 pub fn same_label(ws: &Workstream, harnesses: &[Harness]) -> String {
     let Some(adapter) = session_adapter(ws) else {
         return "Same as this run".to_owned();
@@ -60,7 +51,6 @@ pub fn same_label(ws: &Workstream, harnesses: &[Harness]) -> String {
     }
 }
 
-/// The dialog's state: the selection against the run's own instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkDraft {
     pub workstream_id: String,
@@ -69,7 +59,6 @@ pub struct ForkDraft {
 }
 
 impl ForkDraft {
-    /// Opens on the run's instance and model, as the web does.
     pub fn new(ws: &Workstream) -> Self {
         Self {
             workstream_id: ws.id.clone(),
@@ -90,9 +79,7 @@ impl ForkDraft {
         )
     }
 
-    /// `workstream.forkTranscript`, or the sentence the web shows instead.
-    /// "Same as this run" sends neither adapter nor profile; an instance
-    /// sends its profile, `""` for the ambient config.
+    /// "Same as this run" sends neither adapter nor profile; a `""` profile is the ambient config.
     pub fn payload(&self, ctx: &PickerContext) -> Result<Value, String> {
         let fields = self.selection.request(ctx)?;
         let mut payload = Map::new();

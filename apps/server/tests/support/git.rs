@@ -1,5 +1,3 @@
-//! Running git in the tests, with a fixed identity and clock and no user configuration.
-
 #![allow(dead_code)]
 
 use std::path::Path;

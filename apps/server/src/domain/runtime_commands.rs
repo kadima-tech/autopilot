@@ -1,9 +1,3 @@
-//! The commands that ask a worker to change its own machine and wait for it:
-//! installing OpenShell (`sandbox.install`) or a harness CLI
-//! (`harness.install`), and re-reading the model lists
-//! (`harness.models.refresh`). Port of those cases of
-//! `CommandService.execute`, through the worker hub.
-
 use autopilot_contracts::commands::CommandInput;
 use serde_json::{json, Value};
 

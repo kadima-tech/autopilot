@@ -1,10 +1,3 @@
-//! Design tickets: skipping a ticket's design gate
-//! (`projectTask.skipDesign`), the stored intent and mode as views read them,
-//! and moving legacy reviews into tickets; also the built-in Design and
-//! Canvas containers' `design.requested` handler (`ensureDesignTicket`),
-//! asking the workflow for a design ticket and turning the gate back on. Port
-//! of `apps/plugin-host/src/domain/design-tickets.ts`.
-
 use autopilot_contracts::commands::ProjectTaskSkipDesign;
 use autopilot_contracts::design_review::design_mode_definitions;
 use autopilot_contracts::js;
@@ -49,9 +42,7 @@ pub async fn ensure_legacy_design_reviews_migrated(db: &PgPool) -> anyhow::Resul
     Ok(())
 }
 
-/// A legacy review attached to a feature becomes that feature's design
-/// ticket; one with no ticket gets an implementation ticket and a design
-/// ticket. Idempotent: migrated rows no longer match. How many moved.
+/// Idempotent: migrated rows no longer match. Returns how many moved.
 pub async fn migrate_legacy_design_reviews(db: &PgPool) -> anyhow::Result<usize> {
     let rows = sqlx::query(&format!("select r.*, t.kind as linked_kind {LEGACY_REVIEWS} order by r.created_at asc")).fetch_all(db).await?;
     for row in &rows {
@@ -64,14 +55,14 @@ async fn task_row(db: &PgPool, id: &str) -> sqlx::Result<Option<Map<String, Valu
     Ok(sqlx::query("select * from project_tasks where id = $1").bind(id).fetch_optional(db).await?.as_ref().map(node_row))
 }
 
-/// The linked ticket when it is not itself a design ticket.
+/// `None` when the linked ticket is itself a design ticket.
 async fn feature_ticket(db: &PgPool, id: Option<&Value>) -> sqlx::Result<Option<Map<String, Value>>> {
     let Some(id) = js::to_string(id) else { return Ok(None) };
     let candidate = task_row(db, &id).await?;
     Ok(candidate.filter(|task| ticket_kind(task) != "design"))
 }
 
-/// `String(row.kind ?? "feature")`.
+/// Defaults to `"feature"`.
 pub fn ticket_kind(row: &Map<String, Value>) -> String {
     js::to_string(row.get("kind")).unwrap_or_else(|| "feature".to_string())
 }
@@ -175,8 +166,7 @@ async fn migrate_legacy_review(db: &PgPool, review: &Map<String, Value>) -> anyh
     Ok(())
 }
 
-/// Only a feature that is actually blocked can be skipped, so an approved or
-/// pinned design is never overwritten; the design ticket and review stay.
+/// Only a feature that is actually blocked can be skipped, so an approved or pinned design is never overwritten.
 pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor: &str) -> sqlx::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let Some(task) = sqlx::query("select * from project_tasks where id = $1 for update").bind(&input.task_id).fetch_optional(&mut *tx).await? else {
@@ -204,7 +194,7 @@ pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor:
     Ok(Ok(json!({ "taskId": input.task_id })))
 }
 
-/// `setDesignTicketStatus`: move a design ticket to `status`, last in that column.
+/// Last in that column.
 pub async fn set_design_ticket_status(conn: &mut sqlx::PgConnection, task_id: &str, status: &str) -> sqlx::Result<()> {
     let Some(task) = sqlx::query("select kind, status from project_tasks where id = $1").bind(task_id).fetch_optional(&mut *conn).await? else {
         return Ok(());
@@ -222,7 +212,6 @@ pub async fn set_design_ticket_status(conn: &mut sqlx::PgConnection, task_id: &s
     Ok(())
 }
 
-/// The pinned spec a G3 handoff attaches to the implementation ticket.
 pub struct PinnedSpec<'a> {
     pub id: &'a str,
     pub version: i64,
@@ -230,8 +219,7 @@ pub struct PinnedSpec<'a> {
     pub mode: &'a str,
 }
 
-/// `attachPinnedSpecToImplementation`: the review's implementation ticket
-/// (created once when the review predates the link) gets the pinned spec.
+/// Creates the implementation ticket once when the review predates the link.
 pub async fn attach_pinned_spec_to_implementation(conn: &mut sqlx::PgConnection, review: &Map<String, Value>, spec: &PinnedSpec<'_>) -> sqlx::Result<String> {
     let review_id = js_text(review.get("id"));
     let mut target: Option<Map<String, Value>> = None;

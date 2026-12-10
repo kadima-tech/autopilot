@@ -1,10 +1,3 @@
-//! A project's playbook: reading it (`projectPlaybook`), reading it into a
-//! run's brief (`playbookRecords`, `playbookPrompt`, `playbookRecordPrompt`)
-//! and an agent's entry (`autopilot playbook set`, `recordPlaybookEntry`).
-//! Port of those in `apps/plugin-host/src/domain/project-playbook.ts`, which keeps
-//! the rest (keeping the agent marks on an operator's save, the reviewer's
-//! Verify command) and its own copies for the TypeScript run start.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::js;
@@ -22,7 +15,7 @@ const FIELDS: &[&str] = &[
 ];
 const MAX_FIELD: usize = 20_000;
 
-/// `projectPlaybook`: each entry the configuration sets, trimmed and capped; a blank one is absent.
+/// Trimmed and capped; a blank entry is absent.
 pub fn project_playbook(configuration: &Value) -> HashMap<&'static str, String> {
     let parsed;
     let value = match configuration {
@@ -57,7 +50,7 @@ pub struct RecordedEntry {
     pub replaced: bool,
 }
 
-/// `asObject`: an object, or JSON text of one; anything else is empty.
+/// An object, or JSON text of one; anything else is empty.
 fn as_object(value: Option<&Value>) -> Map<String, Value> {
     match value {
         Some(Value::Object(map)) => map.clone(),
@@ -101,7 +94,7 @@ pub fn record_playbook_entry(configuration: Option<&Value>, input: &Map<String, 
     Ok(RecordedEntry { configuration: Value::Object(next), field, replaced })
 }
 
-/// The playbook's entries in prompt order, with their labels.
+/// Prompt order.
 pub const LABELS: &[(&str, &str)] = &[
     ("toolchains", "Toolchains"),
     ("setup", "Install dependencies"),
@@ -117,8 +110,7 @@ pub const LABELS: &[(&str, &str)] = &[
     ("rules", "Rules for agents"),
 ];
 
-/// `keepPlaybookRecords`: an operator's save keeps an agent's mark on each
-/// entry whose text it did not change.
+/// An operator's save keeps an agent's mark on each entry whose text it did not change.
 pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<String, Value> {
     let mut out = next;
     let before_root = as_object(Some(previous));
@@ -145,8 +137,7 @@ pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<
     out
 }
 
-/// `playbookRecords`: the agent-recorded entries of a playbook, by field, each
-/// `{ by: "agent", runId, workstreamId, at, note? }`.
+/// By field, each `{ by: "agent", runId, workstreamId, at, note? }`.
 pub fn playbook_records(configuration: &Value) -> Map<String, Value> {
     let root = as_object(Some(configuration));
     let raw = as_object(as_object(root.get(PLAYBOOK_KEY)).get(RECORDED_KEY));
@@ -171,7 +162,7 @@ pub fn playbook_records(configuration: &Value) -> Map<String, Value> {
     out
 }
 
-/// `playbookPrompt`: the playbook as prompt text, or empty when the project has none.
+/// Empty when the project has none.
 pub fn playbook_prompt(playbook: &HashMap<&'static str, String>, records: &Map<String, Value>) -> String {
     let lines: Vec<String> = LABELS
         .iter()
@@ -191,8 +182,7 @@ pub fn playbook_prompt(playbook: &HashMap<&'static str, String>, records: &Map<S
     }
 }
 
-/// `playbookRecordPrompt`: what an engineering run is told about keeping the
-/// playbook, naming the entries the project still lacks.
+/// Names the entries the project still lacks.
 pub fn playbook_record_prompt(playbook: &HashMap<&'static str, String>) -> String {
     let missing: Vec<&str> = ["run", "test", "capture"].into_iter().filter(|field| !playbook.contains_key(field)).collect();
     let state = if missing.is_empty() {

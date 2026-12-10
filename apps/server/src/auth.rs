@@ -1,9 +1,3 @@
-//! Operator authentication. Port of `apps/api/src/domain/auth.ts`.
-//!
-//! With no `AUTOPILOT_API_TOKEN` the control plane is open and must bind to
-//! loopback. With one, every `/api` route outside the public list needs the
-//! token as a bearer or the session cookie derived from it.
-
 use std::time::Duration;
 
 use autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
@@ -30,11 +24,9 @@ pub const AUTH_REQUIRED_HEADER: &str = "x-autopilot-auth";
 pub struct AuthConfig {
     /// Operator token for the native app and API clients. `None` disables auth.
     pub api_token: Option<String>,
-    /// Shared enrollment secret a runtime presents in its hello. Defaults to the API token.
     pub worker_token: Option<String>,
 }
 
-/// `NAME_FILE`'s contents, else `NAME`: an operator secret kept out of the database.
 pub fn secret(read: &impl Fn(&str) -> Option<String>, name: &str) -> anyhow::Result<Option<String>> {
     if let Some(file) = read(&format!("{name}_FILE")).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
         let value = std::fs::read_to_string(&file)
@@ -78,7 +70,6 @@ pub fn is_loopback_host(host: &str) -> bool {
         && parts[1..].iter().all(|p| (1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Fail closed: a control plane reachable from the network must have a token.
 pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     if is_loopback_host(host) || config.api_token.is_some() {
         return Ok(());
@@ -88,21 +79,18 @@ pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     )
 }
 
-/// A fresh 256-bit secret, URL-safe, for a link between this server and a process it starts.
 pub fn random_secret() -> String {
     let mut secret = [0u8; 32];
     getrandom::getrandom(&mut secret).expect("the OS random source is available");
     base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
 }
 
-/// Constant time for equal lengths, like `crypto.timingSafeEqual`.
+/// Constant time for equal lengths.
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Whether a worker's hello token is accepted: the shared enrollment secret
-/// when auth is on, otherwise the runtime row's own token.
 pub fn worker_authorized(config: &AuthConfig, presented: &str, stored_token: Option<&str>) -> bool {
     if config.api_token.is_some() {
         return config.worker_token.as_deref().is_some_and(|token| safe_equal(presented, token));
@@ -110,14 +98,13 @@ pub fn worker_authorized(config: &AuthConfig, presented: &str, stored_token: Opt
     stored_token.is_some_and(|token| safe_equal(presented, token))
 }
 
-/// Rotating the API token invalidates every session derived from it.
 pub fn session_value(api_token: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(api_token.as_bytes()).expect("HMAC takes any key length");
     mac.update(b"autopilot-session-v1");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
-/// `decodeURIComponent`, or `None` where JavaScript would throw.
+/// `decodeURIComponent` semantics: `None` for input it rejects.
 pub fn decode_uri_component(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -149,9 +136,7 @@ fn bearer(value: Option<&str>) -> Option<&str> {
     value?.strip_prefix("Bearer ").map(str::trim)
 }
 
-/// Routes that stay reachable without the operator token. The agent tool,
-/// planning tool, voice tool, MCP and git (lease token) endpoints carry their
-/// own scoped bearer tokens.
+/// Routes reachable without the operator token; the tool, MCP and git endpoints check their own scoped tokens.
 pub fn is_public_route(method: &Method, uri: &str) -> bool {
     let pathname = uri.split('?').next().unwrap_or("");
     if !pathname.starts_with("/api/") && pathname != "/api" {
@@ -237,12 +222,9 @@ pub fn authorize(method: &Method, uri: &str, headers: &HeaderMap, config: &AuthC
     AuthDecision::Denied
 }
 
-/// The stable owner identity resolved by operator authentication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActingProfile(pub String);
 
-/// Legacy operator credentials and locally open access belong to the default
-/// profile. Scoped public endpoints retain their own authorization checks.
 pub fn acting_profile(decision: AuthDecision) -> Option<ActingProfile> {
     match decision {
         AuthDecision::Denied | AuthDecision::Forbidden => None,
@@ -285,7 +267,6 @@ pub fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// The answer to a request the operator check refuses, or `None` when it may go on.
 pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Response> {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
     refusal(authorize(request.method(), &uri, request.headers(), config))
@@ -308,7 +289,6 @@ fn refusal(decision: AuthDecision) -> Option<Response> {
     }
 }
 
-/// The check every route this server owns runs before its handler.
 pub async fn require_operator(
     State(state): State<AppState>,
     mut request: Request,
@@ -323,8 +303,7 @@ pub async fn require_operator(
     if let Some(response) = refusal(decision) {
         return response;
     }
-    // A scoped token's route (a run's agent tools, git, MCP) acts as what its
-    // token names; only operator routes act as the profile the client chose.
+    // A scoped token's route acts as what its token names, not the profile the client chose.
     if acting_profile(decision).is_some() && !is_public_route(request.method(), request.uri().path()) {
         match requested_profile(&state, request.headers()).await {
             Ok(profile) => {
@@ -336,9 +315,6 @@ pub async fn require_operator(
     next.run(request).await
 }
 
-/// The profile an accepted operator request acts as: the one its
-/// [`PROFILE_HEADER`](crate::profile_scope::PROFILE_HEADER) names, or the
-/// default profile.
 async fn requested_profile(state: &AppState, headers: &HeaderMap) -> Result<ActingProfile, Box<Response>> {
     let requested = header_str(headers, crate::profile_scope::PROFILE_HEADER);
     crate::profile_scope::resolve(&state.db, requested).await.map(ActingProfile)

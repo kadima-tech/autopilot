@@ -1,9 +1,6 @@
-//! Small inline labels: status pills, tags, counts, keycaps and mono text.
-
 use crate::theme::{color, text, theme, MONO_FONT};
 use gpui::{div, prelude::*, px, App, FontWeight, SharedString, Window};
 
-/// `.pill.<status>`: a rounded status label in the status's colours.
 #[derive(IntoElement)]
 pub struct Pill {
     status: SharedString,
@@ -11,8 +8,6 @@ pub struct Pill {
 }
 
 impl Pill {
-    /// `status` picks the colours (`running`, `needs_action`…); unknown
-    /// statuses get the neutral pill.
     pub fn new(status: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self {
             status: status.into(),
@@ -38,7 +33,6 @@ impl RenderOnce for Pill {
     }
 }
 
-/// A quiet `--panel-3` tag (`conductor`).
 #[derive(IntoElement)]
 pub struct Tag {
     label: SharedString,
@@ -66,8 +60,6 @@ impl RenderOnce for Tag {
     }
 }
 
-/// Who is speaking, above their message: `YOU`, `ASSISTANT`,
-/// `DESIGN AGENT · BRIEF`.
 pub fn role_label(label: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_size(text::small())
@@ -77,16 +69,12 @@ pub fn role_label(label: impl Into<SharedString>) -> gpui::Div {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CountTone {
-    /// `.count`: how many items a group holds.
     #[default]
     Neutral,
-    /// `.count.attention`: items that need the user.
     Attention,
-    /// Amber: open attention items on a workstream row.
     Warning,
 }
 
-/// A rounded count badge (`.count`).
 #[derive(IntoElement)]
 pub struct Count {
     value: usize,
@@ -129,7 +117,6 @@ impl RenderOnce for Count {
     }
 }
 
-/// `.kbd`: a keyboard shortcut (`⌘K`).
 #[derive(IntoElement)]
 pub struct Keycap {
     keys: SharedString,
@@ -157,7 +144,6 @@ impl RenderOnce for Keycap {
     }
 }
 
-/// `.mono`: branches, SHAs, origins. Takes the surrounding text colour.
 #[derive(IntoElement)]
 pub struct Mono {
     text: SharedString,

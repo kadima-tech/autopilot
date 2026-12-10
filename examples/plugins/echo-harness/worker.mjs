@@ -1,5 +1,4 @@
-// The worker's half. It runs inside the worker process, which is why the
-// manifest asks for "worker:execute" and installing it needs that approved.
+// Runs inside the worker process, which is why the manifest asks for "worker:execute".
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -26,7 +25,6 @@ async function adapter(ctx) {
 export default {
   setup(host) {
     host.harnesses.define(echo);
-    // The module's id is the harness's id.
     host.harnesses.module({ id: echo.id, adapter });
   },
 };

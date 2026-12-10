@@ -1,12 +1,4 @@
-// Build the WebAssembly plugins in this repository: each example's server
-// half (examples/plugins/*/server) into `<example>/server.wasm`, the file its
-// manifest names, and the runner's test probe.
-//
-//   node scripts/wasm-plugins.mjs
-//
-// Needs the wasm32-wasip2 target. A checkout with a project-local rustup in
-// `.toolchains/` (gitignored) uses it; otherwise `cargo` on PATH must have the
-// target installed (`rustup target add wasm32-wasip2`).
+// Builds each example's server half into `<example>/server.wasm` and the runner's test probe; needs the wasm32-wasip2 target.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,11 +11,7 @@ function mainRoot() {
   return path.dirname(common);
 }
 
-/**
- * The cargo to run and its environment: the project-local toolchain when
- * there is one (called by its path, so a system cargo earlier on PATH is not
- * picked), so a system Rust without the target still builds these.
- */
+/** The project-local toolchain by path when there is one, so a system cargo earlier on PATH is not picked. */
 function toolchain() {
   const local = [repoRoot, mainRoot()].map((root) => path.join(root, ".toolchains")).find((dir) => fs.existsSync(path.join(dir, "cargo/bin/cargo")));
   if (!local) return { cargo: "cargo", env: process.env };
@@ -32,7 +20,6 @@ function toolchain() {
   return { cargo: path.join(local, "cargo/bin/cargo"), env };
 }
 
-/** Each crate to build, and where its component goes. */
 function plugins() {
   const examples = path.join(repoRoot, "examples/plugins");
   const found = fs

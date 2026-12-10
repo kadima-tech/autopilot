@@ -1,9 +1,3 @@
-//! The one composer keymap and its rules, a port of the web's
-//! `chat/keymap.ts` and `ChatComposer.tsx`: Enter sends (or queues behind a
-//! running turn), Shift+Enter inserts a newline, ⌘Enter sends now,
-//! interrupting the turn where the spec allows. The text field already drops
-//! an Enter that commits an IME composition.
-
 use autopilot_shared::chat::ComposerSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,14 +19,10 @@ impl Phase {
     }
 }
 
-/// How a message is delivered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendMode {
-    /// Nothing is running: start a turn.
     Send,
-    /// Delivered when the running turn ends.
     Queue,
-    /// Stop the running turn and apply this message now.
     Interrupt,
 }
 
@@ -41,7 +31,6 @@ impl SendMode {
         self == SendMode::Interrupt
     }
 
-    /// The write key the composer's pending state is tracked under.
     pub fn key(self) -> &'static str {
         match self {
             SendMode::Interrupt => "send-now",
@@ -50,7 +39,6 @@ impl SendMode {
     }
 }
 
-/// What the composer may do in `phase` under `spec`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rules {
     pub phase: Phase,
@@ -70,7 +58,6 @@ impl Rules {
         }
     }
 
-    /// Whether a send is possible at all with this draft.
     pub fn sendable(&self, has_text: bool, pending: bool) -> bool {
         has_text
             && !pending
@@ -81,8 +68,6 @@ impl Rules {
             }
     }
 
-    /// The delivery for Enter (`now == false`) or ⌘Enter, or `None` when that
-    /// key does nothing right now.
     pub fn submit(&self, now: bool) -> Option<SendMode> {
         match self.phase {
             Phase::Locked => None,
@@ -93,7 +78,6 @@ impl Rules {
         }
     }
 
-    /// `composerKeyHint`. Empty while locked.
     pub fn hint(&self) -> String {
         if self.phase == Phase::Locked {
             return String::new();
@@ -120,13 +104,11 @@ impl Rules {
         }
     }
 
-    /// The Send/Queue button shows unless Stop replaces it.
     pub fn shows_primary(&self) -> bool {
         self.phase != Phase::Running || self.can_queue || !self.can_stop
     }
 }
 
-/// The web's `hasContent`: text, or images where the spec takes them.
 pub fn has_content(draft: &str, spec: &ComposerSpec, images: usize) -> bool {
     !draft.trim().is_empty() || (spec.attachments && images > 0)
 }

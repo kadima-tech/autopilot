@@ -1,6 +1,3 @@
-//! `GET /api/settings`, and saving them with `PUT`/`POST`, which runs the
-//! `app.settings.update` command.
-
 use axum::extract::State;
 use axum::routing::get;
 

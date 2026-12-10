@@ -1,6 +1,4 @@
-//! The runner as the server starts it (the plugin channel on fd 3), with the
-//! probe plugin (`tests/probe`, built by `scripts/wasm-plugins.mjs`) trying
-//! each of the sandbox's walls.
+//! The probe plugin (`tests/probe`, built by `scripts/wasm-plugins.mjs`) tries each of the sandbox's walls.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -17,7 +15,6 @@ struct Runner {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next: u64,
-    /// The plugin's storage, as the server would keep it.
     storage: HashMap<(String, String), Value>,
     logs: Vec<String>,
 }

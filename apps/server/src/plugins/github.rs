@@ -1,13 +1,3 @@
-//! GitHub (`autopilot.github`): GitHub Issues as a tracker (`tracker`,
-//! `sync`), the forge (pull requests, comparisons, git's credential, GitHub
-//! Actions, deployments, the repository catalog), the install's GitHub
-//! account and its OAuth device flow, the PM's repository search, the app's
-//! bug reporter and its dev-build reader. Same shape as
-//! every forge on purpose: the control plane calls a forge by method
-//! (`NativeForge::call`), so nothing outside this module names GitHub.
-//!
-//! Every request goes through [`api::Http`], so the tests answer for GitHub.
-
 pub mod account;
 pub mod api;
 pub mod app_releases;
@@ -35,10 +25,9 @@ use crate::plugin_host::ToolCaller;
 use crate::plugins::native::{NativeForge, NativePlugin, NativeTool, NativeTracker, WorkflowCall};
 
 pub const GITHUB_PLUGIN_ID: &str = "autopilot.github";
-/// Autopilot's own repository: where bug reports are filed and the app's builds are published.
 pub const AUTOPILOT_REPOSITORY: &str = "kadima-tech/autopilot";
 
-/// `githubWebBase`: the web host that goes with an API base (`https://github.com`, or the GitHub Enterprise host).
+/// The web host that goes with an API base (`https://github.com`, or the GitHub Enterprise host).
 pub fn web_base(api_base_url: &str) -> String {
     let base = api_base_url.trim_end_matches('/');
     if base == api::GITHUB_API_URL {

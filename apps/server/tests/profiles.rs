@@ -1,4 +1,3 @@
-//! Profile migration and identity against the real embedded database/server.
 mod support;
 
 use autopilot_contracts::profiles::{DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME};
@@ -53,8 +52,7 @@ async fn default_profile_and_upgrade_preserve_identity() {
     for (table, nullable, default) in columns {
         assert_eq!(nullable, "NO", "{table}");
         assert!(default.contains(DEFAULT_PROFILE_ID), "{table}");
-        // A database from before profiles has neither the column nor the
-        // trigger that fills it from the parent.
+        // A database from before profiles has neither the column nor its trigger.
         sqlx::raw_sql(&format!("drop trigger if exists autopilot_owner on {table}; alter table {table} drop column owner_profile_id"))
             .execute(&pool)
             .await

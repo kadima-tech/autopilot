@@ -1,10 +1,4 @@
-//! Commands inside a macOS guest, over SSH on the host-only network.
-//!
-//! The guest images Autopilot uses (Cirrus Labs' macOS images) sign in
-//! `admin` automatically and accept the same password over SSH; the guest
-//! is reachable only from this computer. The system `ssh` reads the
-//! password from an askpass helper, so no key or credential is written into
-//! the guest or the checkout.
+//! The guest images auto-sign-in `admin` with the same SSH password, answered by askpass so no key is written anywhere.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -13,11 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Result};
 use autopilot_worker_kit::command::{self, CommandOptions, CommandOutput};
 
-/// The account the guest image signs in automatically.
 pub const GUEST_USER: &str = "admin";
 const GUEST_PASSWORD: &str = "admin";
 
-/// The askpass helper that answers ssh's password prompt.
 fn askpass() -> Result<&'static PathBuf> {
     static ASKPASS: OnceLock<PathBuf> = OnceLock::new();
     if let Some(path) = ASKPASS.get() {
@@ -35,7 +27,7 @@ fn askpass() -> Result<&'static PathBuf> {
     Ok(ASKPASS.get_or_init(|| path))
 }
 
-/// Run `script` through the guest's shell as the signed-in user.
+/// As the signed-in user.
 pub async fn ssh(ip: &str, script: &str, timeout: Duration) -> Result<CommandOutput> {
     let askpass = askpass()?.display().to_string();
     let target = format!("{GUEST_USER}@{ip}");
@@ -58,7 +50,6 @@ pub async fn ssh(ip: &str, script: &str, timeout: Duration) -> Result<CommandOut
     Ok(command::output("/usr/bin/ssh", &args, CommandOptions { env, timeout: Some(timeout), stdin: Some(b""), ..Default::default() }).await)
 }
 
-/// Wait until the guest answers over SSH and its desktop session is up.
 pub async fn wait_ready(ip: &str, within: Duration) -> Result<()> {
     let deadline = Instant::now() + within;
     let mut last = String::from("no answer yet");
@@ -75,15 +66,11 @@ pub async fn wait_ready(ip: &str, within: Duration) -> Result<()> {
     Err(anyhow!("the desktop did not finish starting within {} seconds ({last})", within.as_secs()))
 }
 
-/// Quote a string for the guest's POSIX shell.
 pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// The guest script that copies `source` (a path in the shared checkout) out
-/// of the share and opens it in the signed-in session. A bare executable is
-/// wrapped in a minimal app bundle first, so it gets a window and a Dock icon
-/// as the user would see it; `args` reach the app as its arguments.
+/// A bare executable is wrapped in a minimal app bundle first, so it gets a window and a Dock icon.
 pub fn open_script(source: &str, args: &[String]) -> Result<String> {
     let name = source.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).ok_or_else(|| anyhow!("name a file or app to open"))?;
     let mut script = String::from("set -e; mkdir -p \"$HOME/Applications\"; ");
@@ -120,7 +107,7 @@ pub fn open_script(source: &str, args: &[String]) -> Result<String> {
     Ok(script)
 }
 
-/// What a guest command printed, capped for the agent.
+/// Capped for the agent.
 pub fn command_output(out: &CommandOutput, limit: usize) -> String {
     let mut text = out.stdout.clone();
     if !out.stderr.trim().is_empty() {
@@ -139,7 +126,6 @@ pub fn command_output(out: &CommandOutput, limit: usize) -> String {
     text
 }
 
-/// Refuse an `exec` the guest could not even start.
 pub fn ensure_ran(out: &CommandOutput) -> Result<()> {
     if out.spawn_failed {
         bail!("could not run ssh on this computer: {}", out.stderr.trim());

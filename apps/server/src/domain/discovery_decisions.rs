@@ -1,16 +1,3 @@
-//! A person decides on what discovery found, with the plugin host and the
-//! worker hub both Rust: `projectTask.decideDiscovery` (split the ticket or
-//! accept the risk) and `projectTask.chooseDiscoveryOption` (one of the
-//! approaches, or their own), and the Project Lead acting on a split
-//! (`work.state_changed`). Port of `decideDiscovery` and
-//! `chooseDiscoveryOption` in `apps/api/src/domain/discovery.ts` and of
-//! `decideProjectTaskDiscovery`, `chooseProjectTaskDiscoveryOption` and
-//! `answerDiscoveryChoice` of `CommandService`, which keep them for their
-//! TypeScript callers.
-//!
-//! Messaging a workstream (the chat engine) is still asked of the TypeScript
-//! API over the worker hub's link.
-
 use anyhow::Result;
 use autopilot_contracts::commands::{parse_command, CommandInput, ProjectTaskChooseDiscoveryOption, ProjectTaskDecideDiscovery};
 use autopilot_contracts::discovery::{
@@ -30,15 +17,11 @@ use crate::domain::ids::new_id;
 use crate::domain::{board_commands, store, workstream_lifecycle};
 use crate::stream;
 
-/// How a split's packages become tickets.
 pub enum Packages<'a> {
-    /// `projectTask.create`, as a person's decision makes them.
     Command,
-    /// The Project Lead's own rows, each naming its repository.
     Lead { project_id: &'a str },
 }
 
-/// What `decideDiscovery` answers.
 pub struct Decided {
     pub discovery: ProjectTaskDiscovery,
     pub message: String,
@@ -46,7 +29,6 @@ pub struct Decided {
     pub split: bool,
 }
 
-/// `discoveryDecisionBlock`.
 pub(crate) fn decision_block(discovery: Option<&ProjectTaskDiscovery>, split: bool) -> Option<String> {
     let Some(discovery) = discovery else { return Some("This ticket has no discovery to decide.".into()) };
     match discovery.status.as_str() {
@@ -115,9 +97,7 @@ async fn create_package(reach: &Reach<'_>, packages: &Packages<'_>, task: &Map<S
     }
 }
 
-/// `decideDiscovery`: a split creates the packages as backlog tickets and
-/// starts nothing; accepting the risk records the risks accepted. The
-/// caller starts the work for an accepted risk.
+/// The caller starts the work for an accepted risk.
 pub async fn decide_discovery(
     reach: &Reach<'_>,
     task_id: &str,
@@ -193,7 +173,6 @@ pub async fn decide_discovery(
 }
 
 impl Decided {
-    /// `DiscoveryDecisionResult`, as a workflow handler answers it.
     pub fn to_value(&self) -> Value {
         json!({
             "ok": true,
@@ -220,7 +199,6 @@ pub(crate) async fn append(reach: &Reach<'_>, workstream_id: &str, events: &[(&s
     Ok(())
 }
 
-/// The board's start after a person decided on discovery's result: straight to engineering.
 async fn start_after(reach: &Reach<'_>, task_id: &str, actor: &str) -> Result<Value> {
     let overrides = Overrides { from_workflow: true, ..Overrides::default() };
     let mut result = Map::new();
@@ -235,7 +213,6 @@ async fn start_after(reach: &Reach<'_>, task_id: &str, actor: &str) -> Result<Va
     Ok(Value::Object(result))
 }
 
-/// `projectTask.decideDiscovery`.
 pub async fn decide(reach: &Reach<'_>, payload: &ProjectTaskDecideDiscovery, actor: &str) -> Result<Result<Value, String>> {
     let db = reach.db;
     let task = sqlx::query("select * from project_tasks where id = $1").bind(&payload.task_id).fetch_optional(db).await?;
@@ -281,7 +258,7 @@ pub async fn decide(reach: &Reach<'_>, payload: &ProjectTaskDecideDiscovery, act
     Ok(Ok(start_after(reach, &payload.task_id, actor).await?))
 }
 
-/// `chooseDiscoveryOption`: the choice settles discovery on the ticket; the caller tells the run.
+/// The caller tells the run.
 async fn choose_option(reach: &Reach<'_>, task_id: &str, option: Option<i64>, text: Option<&str>, actor: &str) -> Result<Result<(ProjectTaskDiscovery, String), String>> {
     let task = sqlx::query("select * from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
     let current = task.as_ref().map(crate::db::node_row).and_then(|row| discovery_from_row(&row));
@@ -304,7 +281,6 @@ async fn choose_option(reach: &Reach<'_>, task_id: &str, option: Option<i64>, te
     Ok(Ok((next, format!("Discovery · You chose {line}. The agent continues with it."))))
 }
 
-/// `discoveryChoiceAnswer` for an approved choice: what the agent is told.
 fn choice_answer(discovery: &ProjectTaskDiscovery, note: Option<&str>) -> String {
     match &discovery.choice {
         Some(choice) => discovery_choice_brief(&discovery.options, &discovery.constraints, choice.option.map(|option| option as f64), &choice.text),
@@ -315,15 +291,12 @@ fn choice_answer(discovery: &ProjectTaskDiscovery, note: Option<&str>) -> String
     }
 }
 
-/// Continue the work in a workstream with the user's message (`messageToWorkstream`, the chat engine's).
 pub(crate) async fn message_workstream(reach: &Reach<'_>, workstream_id: &str, text: &str, actor: &str) -> Result<Result<(), String>> {
     let sent = Box::pin(crate::domain::board_start::execute_command(reach, "workstream.message", json!({ "workstreamId": workstream_id, "text": text }), actor)).await?;
     Ok(if sent["ok"] == Value::Bool(true) { Ok(()) } else { Err(js::to_string(sent.get("error")).unwrap_or_default()) })
 }
 
-/// `answerDiscoveryChoice`: the user answered the choice its run waits on.
-/// An approved choice settles discovery on the ticket; when the run ended
-/// without it, the choice continues the work as the user's message.
+/// When the run ended without an approved choice, the choice continues the work as the user's message.
 pub(crate) async fn answer_choice(
     reach: &Reach<'_>,
     approval: &sqlx::postgres::PgRow,
@@ -378,7 +351,6 @@ pub(crate) async fn answer_choice(
     }
 }
 
-/// `projectTask.chooseDiscoveryOption`.
 pub async fn choose(reach: &Reach<'_>, payload: &ProjectTaskChooseDiscoveryOption, actor: &str) -> Result<Result<Value, String>> {
     let note = payload.text.as_deref().map(js::trim).filter(|text| !text.is_empty());
     let waiting = sqlx::query(

@@ -1,7 +1,4 @@
-//! Editing the saved layout: what can be placed, and the changes the Layout
-//! settings make before sending `layout.save`. Every function works on the
-//! layout as saved ([`WorkspaceConfig::layout`]), never the resolved one, so a
-//! view kept for a disabled plugin survives an unrelated edit.
+//! Every edit works on the saved layout, never the resolved one, so a view kept for a disabled plugin survives.
 
 use crate::layout::{
     contribution_ref, Layout, LayoutView, PluginManifest, WorkspaceConfig, KIND_COMMAND, KIND_VIEW,
@@ -9,18 +6,15 @@ use crate::layout::{
 };
 use std::collections::BTreeSet;
 
-/// A view contribution the layout can place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewChoice {
     pub reference: String,
     pub title: String,
-    /// The plugin's name, to tell two views with the same title apart.
+    /// Tells two views with the same title apart.
     pub plugin: String,
 }
 
 impl ViewChoice {
-    /// The choice in a list: the view's title, with its plugin when the two
-    /// differ.
     pub fn label(&self) -> String {
         if self.title == self.plugin {
             self.title.clone()
@@ -30,9 +24,7 @@ impl ViewChoice {
     }
 }
 
-/// Whether this computer lacks the code for something a plugin contributes
-/// to the client. `has` answers for one contribution, by kind and reference;
-/// kinds the client does not render are not asked about.
+/// Kinds the client does not render are not asked about.
 pub fn missing_here(manifest: &PluginManifest, has: impl Fn(&str, &str) -> bool) -> bool {
     manifest
         .contributes
@@ -46,11 +38,9 @@ pub fn missing_here(manifest: &PluginManifest, has: impl Fn(&str, &str) -> bool)
         })
 }
 
-/// The contribution kinds the native client has code for. A view's own tabs
-/// are part of the view, so `tab` is asked about only for other plugins'.
+/// A view's own tabs are part of the view, so `tab` is asked about only for other plugins'.
 const CLIENT_KINDS: [&str; 3] = [KIND_VIEW, KIND_COMMAND, KIND_WIDGETS];
 
-/// Every view an enabled plugin provides.
 pub fn view_choices(config: &WorkspaceConfig) -> Vec<ViewChoice> {
     config
         .plugins
@@ -71,7 +61,6 @@ pub fn view_choices(config: &WorkspaceConfig) -> Vec<ViewChoice> {
         .collect()
 }
 
-/// One thing that can fill a slot, and whether the layout shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotEntry {
     pub reference: String,
@@ -81,8 +70,6 @@ pub struct SlotEntry {
     pub required: bool,
 }
 
-/// A slot and everything that can fill it: what the layout shows first, in
-/// its order, then what it leaves out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotChoices {
     pub slot: String,
@@ -94,8 +81,6 @@ fn owner(reference: &str) -> &str {
     reference.split('/').next().unwrap_or(reference)
 }
 
-/// What a slot is called in the settings: the palette by name, a view's slot
-/// by its plugin and slot id.
 fn slot_label(config: &WorkspaceConfig, slot: &str) -> String {
     if slot == PALETTE_SLOT {
         return "Command palette".to_owned();
@@ -112,9 +97,7 @@ fn slot_label(config: &WorkspaceConfig, slot: &str) -> String {
     }
 }
 
-/// The entries the layout shows in `slot`, in order. A slot whose owner's
-/// tabs are all unlisted shows every one of them (`Layout::slot_tabs`), so
-/// those come first here too, ahead of what other plugins add.
+/// A slot whose owner's tabs are all unlisted shows every one of them, ahead of what other plugins add.
 fn shown_entries(
     config: &WorkspaceConfig,
     slot: &str,
@@ -143,7 +126,6 @@ fn shown_entries(
         .collect()
 }
 
-/// Every slot an enabled plugin's contributions name, with its candidates.
 pub fn slot_choices(config: &WorkspaceConfig) -> Vec<SlotChoices> {
     let mut slots: Vec<String> = Vec::new();
     let mut candidates: Vec<(String, String, String)> = Vec::new();
@@ -220,8 +202,7 @@ fn shown_in(choices: &SlotChoices) -> Vec<String> {
         .collect()
 }
 
-/// Show or hide one entry of a slot. The slot's list is written out in full,
-/// so what was shown by default stays shown.
+/// The slot's list is written out in full, so what was shown by default stays shown.
 pub fn set_slot_entry(layout: &mut Layout, choices: &SlotChoices, reference: &str, shown: bool) {
     let mut entries = shown_in(choices);
     entries.retain(|entry| entry != reference);
@@ -257,8 +238,7 @@ fn main_positions(layout: &Layout) -> Vec<usize> {
         .collect()
 }
 
-/// Move a main-window view one place earlier (`-1`) or later (`1`) among the
-/// main-window views.
+/// One place earlier (`-1`) or later (`1`) among the main-window views.
 pub fn move_view(layout: &mut Layout, id: &str, delta: isize) {
     let main = main_positions(layout);
     let Some(at) = main.iter().position(|ix| layout.views[*ix].id == id) else {
@@ -273,15 +253,13 @@ pub fn move_view(layout: &mut Layout, id: &str, delta: isize) {
     layout.views.swap(main[at], main[to]);
 }
 
-/// Whether a view can be removed: the main window keeps at least one.
+/// The main window keeps at least one.
 pub fn can_remove_view(layout: &Layout, id: &str) -> bool {
     let main = main_positions(layout);
     main.len() > 1 && main.iter().any(|ix| layout.views[*ix].id == id)
 }
 
-/// Take a view out of the main window. Intents it received are dropped (the
-/// control plane hands each to another view that handles it), and the
-/// default moves on if this was it.
+/// Its intents go to another view that handles them; the default moves on if this was it.
 pub fn remove_view(layout: &mut Layout, id: &str) {
     if !can_remove_view(layout, id) {
         return;
@@ -295,8 +273,7 @@ pub fn remove_view(layout: &mut Layout, id: &str) {
     }
 }
 
-/// Put another contribution behind a view. Its id, place and shortcut stay,
-/// so links, the saved view and muscle memory still land there.
+/// Its id, place and shortcut stay, so links and the saved view still land there.
 pub fn set_view_contribution(layout: &mut Layout, id: &str, reference: &str) {
     if let Some(view) = layout.views.iter_mut().find(|view| view.id == id) {
         view.contribution = reference.to_owned();
@@ -312,9 +289,7 @@ pub fn set_default_view(layout: &mut Layout, id: &str) {
     }
 }
 
-/// Add a view for `reference` at the end of the main window and return its
-/// id: the contribution's plugin, shortened, made unique. The intents it
-/// handles that no view receives yet are routed to it.
+/// The id is the contribution's plugin, shortened and made unique; unclaimed intents it handles are routed to it.
 pub fn add_view(layout: &mut Layout, config: &WorkspaceConfig, reference: &str) -> Option<String> {
     let (_, contribution) = config.contribution(reference)?;
     if contribution.kind != KIND_VIEW {

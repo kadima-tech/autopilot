@@ -1,10 +1,4 @@
-//! The forge credential a turn holds, and its renewal.
-//!
-//! A lease carries the forge's git credential as it was when the lease was
-//! granted. A forge token can expire while the agent works, so before a later
-//! forge command the worker asks the control plane, with its lease's run
-//! token, for the credential as it is now. The answer is sealed to this
-//! runtime's key, like the one in the lease.
+//! A forge token can expire while the agent works, so later commands ask the control plane for a fresh one, sealed to this runtime's key.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -13,28 +7,22 @@ use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::harness_credentials::SealedBoxEnvelope;
 use serde_json::{json, Value};
 
-/// How old a held credential may be before a forge command asks for a new
-/// one. The control plane renews a token only in its last minute and caches
-/// its answer for half of that, so 30 seconds is all a sealed token promises.
+/// The control plane renews only in a token's last minute and caches its answer for half of that.
 pub const FORGE_ACCESS_MAX_AGE: Duration = Duration::from_secs(30);
 
 const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where and as whom this lease renews its forge credential.
 #[derive(Clone)]
 pub struct ForgeAccessRenewal {
     pub url: String,
-    /// The lease's run token.
     pub token: String,
-    /// This runtime's secret key, which opens the sealed answer.
+    /// Opens the sealed answer.
     pub secret_key: String,
 }
 
 pub enum Renewed {
     Fresh(ForgeGitAccess),
-    /// The control plane predates renewal, or the lease names no way to ask.
     Unsupported,
-    /// The control plane answered and did not issue one; its reason.
     Refused(String),
 }
 
@@ -46,7 +34,7 @@ pub struct ForgeCredential {
 }
 
 impl ForgeCredential {
-    /// The lease's own credential, never renewed.
+    /// Never renewed.
     pub fn leased(access: Option<ForgeGitAccess>) -> Self {
         Self::renewable(access, None, Box::new(|_| {}))
     }
@@ -76,9 +64,7 @@ impl ForgeCredential {
         (held.0.clone(), held.1.elapsed())
     }
 
-    /// The credential for a forge command that starts now: the held one while
-    /// it is young, otherwise a renewed one. A renewal that fails leaves the
-    /// held one in use, and the forge's own answer decides.
+    /// A renewal that fails leaves the held one in use, and the forge's own answer decides.
     pub async fn current(&self) -> Option<ForgeGitAccess> {
         let (access, age) = self.held();
         if age <= self.max_age {
@@ -90,7 +76,6 @@ impl ForgeCredential {
         }
     }
 
-    /// Ask the control plane for the credential as it is now, and hold it.
     pub async fn renew(&self) -> Renewed {
         let Some(renewal) = self.renewal.as_ref() else { return Renewed::Unsupported };
         let response = match autopilot_worker_kit::http::client().post(&renewal.url).bearer_auth(&renewal.token).json(&json!({})).timeout(RENEW_TIMEOUT).send().await {
@@ -130,13 +115,11 @@ pub mod testing {
 
     use super::*;
 
-    /// A credential made of one environment variable.
     pub fn access(name: &str, value: &str) -> ForgeGitAccess {
         ForgeGitAccess { env: [(name.to_owned(), value.to_owned())].into_iter().collect(), config: Vec::new() }
     }
 
-    /// A control plane that answers every renewal request with `answer`
-    /// (status and JSON body), counting the requests and keeping the last one.
+    /// Counts the requests and keeps the last one.
     pub struct FakeControlPlane {
         pub url: String,
         pub requests: Arc<AtomicUsize>,
@@ -168,7 +151,6 @@ pub mod testing {
             Self { url, requests, last_request }
         }
 
-        /// One that issues `fresh`, sealed to `public_key`.
         pub async fn issuing(fresh: &ForgeGitAccess, public_key: &str) -> Self {
             let envelope = seal_forge_git_access(fresh, public_key).unwrap();
             Self::answering(200, json!({ "ok": true, "access": envelope })).await

@@ -1,6 +1,3 @@
-//! The card an item that needs the user takes: an approval, a question, a
-//! failed run. One look for every chat and feature.
-
 use autopilot_ui::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 
@@ -9,14 +6,12 @@ pub struct AttentionCard {
     label: SharedString,
     title: SharedString,
     detail: Option<SharedString>,
-    /// Every line of the detail, instead of two clamped lines.
     full_detail: bool,
     urgent: bool,
     actions: Vec<AnyElement>,
 }
 
 impl AttentionCard {
-    /// `label` names the kind of item (`approval`, `clarification`…).
     pub fn new(label: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
@@ -34,8 +29,6 @@ impl AttentionCard {
         self
     }
 
-    /// Show the detail line by line and in full: for a decision whose every
-    /// line matters, such as which credential goes into which file.
     pub fn full_detail(mut self, full: bool) -> Self {
         self.full_detail = full;
         self

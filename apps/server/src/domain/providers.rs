@@ -1,10 +1,3 @@
-//! The forge registry, read side, and what every forge shares. Port of
-//! `providerForRemote` (`apps/plugin-host/src/domain/providers/index.ts`) and
-//! of `remoteHost`, `parseRepoSlug`, `unifiedPatch`, `refPath` and `execTool`
-//! (`providers/types.ts`). Forges are plugins, native or in the plugin host;
-//! which ones are in effect is read from `plugin_runtime`
-//! (`plugins::plugins_in_effect`).
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::views::ForgeInEffect;
@@ -14,10 +7,9 @@ use sqlx::PgPool;
 use crate::domain::repo_manager::WriteError;
 use crate::domain::worker_hub::WorkerHub;
 
-/// The platform's own fallback, for a repository no forge owns.
 pub const LOCAL_PROVIDER: &str = "local";
 
-/// The host of `git@host:owner/name` or of a URL (with its port, as `URL#host`).
+/// Keeps the port, as `URL#host` does.
 pub fn remote_host(remote_url: Option<&str>) -> Option<String> {
     static SSH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^@]+@([^:]+):").unwrap());
     let remote_url = remote_url.filter(|url| !url.is_empty())?;
@@ -32,7 +24,6 @@ pub fn remote_host(remote_url: Option<&str>) -> Option<String> {
     })
 }
 
-/// `parseRepoSlug`: `owner/name` of `git@host:owner/name(.git)` or of a URL's path.
 pub fn parse_repo_slug(remote_url: Option<&str>) -> Option<String> {
     static SSH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^@]+@[^:]+:(.+)$").unwrap());
     let remote_url = remote_url.filter(|url| !url.is_empty())?;
@@ -46,7 +37,7 @@ pub fn parse_repo_slug(remote_url: Option<&str>) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-/// One file of a forge's comparison: its paths and the hunks, without the file header (`ComparedFile`).
+/// Hunks without the file header.
 pub struct ComparedFile<'a> {
     pub path: &'a str,
     pub previous_path: Option<&'a str>,
@@ -54,7 +45,7 @@ pub struct ComparedFile<'a> {
     pub hunks: &'a str,
 }
 
-/// `unifiedPatch`: a `git diff` style patch from per-file hunks, which is how forges return a comparison.
+/// Forges return a comparison as per-file hunks.
 pub fn unified_patch(files: &[ComparedFile<'_>]) -> String {
     files
         .iter()
@@ -70,20 +61,18 @@ pub fn unified_patch(files: &[ComparedFile<'_>]) -> String {
         .join("\n")
 }
 
-/// `refPath`: a branch or sha as a URL path, keeping the slashes of `ws/name`.
+/// Keeps the slashes of `ws/name`.
 pub fn ref_path(reference: &str) -> String {
     reference.split('/').map(crate::auth::encode_uri_component).collect::<Vec<_>>().join("/")
 }
 
-/// What a command a forge runs answered (`execTool`).
 pub struct ToolOutput {
     pub ok: bool,
     pub stdout: String,
     pub stderr: String,
 }
 
-/// `execTool`: run a CLI without a shell and never fail; a command that could
-/// not start or ran out of time is `ok: false` with why in `stderr`.
+/// Never fails: a command that could not start or ran out of time is `ok: false` with why in `stderr`.
 pub async fn exec_tool(command: &str, args: &[&str], timeout: std::time::Duration, env: &[(String, String)]) -> ToolOutput {
     let mut child = tokio::process::Command::new(command);
     child.args(args).envs(env.iter().map(|(name, value)| (name, value))).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).kill_on_drop(true);
@@ -99,7 +88,6 @@ pub async fn exec_tool(command: &str, args: &[&str], timeout: std::time::Duratio
     }
 }
 
-/// A forge's `push`: `branch` of the repository at `repo_path` to `target` on `remote_url`, with git's credential in `env`.
 pub async fn push_branch(repo_path: &str, branch: &str, remote_url: &str, target: &str, env: &[(String, String)]) -> Result<(), String> {
     let refspec = format!("{branch}:{target}");
     let result = exec_tool("git", &["-C", repo_path, "push", remote_url, &refspec], std::time::Duration::from_secs(120), env).await;
@@ -111,9 +99,7 @@ pub async fn push_branch(repo_path: &str, branch: &str, remote_url: &str, target
     Err(format!("git push failed: {}", lines[lines.len().saturating_sub(3)..].join(" ")))
 }
 
-/// The id of the provider that owns a remote: an explicit choice of a provider
-/// in effect wins; otherwise the first forge whose host pattern matches, else
-/// the local fallback.
+/// An explicit choice of a provider in effect wins; otherwise the first forge whose host matches, else the local fallback.
 pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, explicit: Option<&str>) -> String {
     if let Some(explicit) = explicit.filter(|id| !id.is_empty()) {
         if explicit == LOCAL_PROVIDER || forges.iter().any(|forge| forge.id == explicit) {
@@ -130,9 +116,7 @@ pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, e
         .map_or_else(|| LOCAL_PROVIDER.to_string(), |forge| forge.id.clone())
 }
 
-/// `forgeGitEnv`: what git needs to reach `remote_url`. The local fallback has
-/// no credential; a forge's comes from its plugin, asked for each operation and
-/// never stored, from the plugin host.
+/// A forge's credential comes from its plugin for each operation and is never stored.
 pub async fn forge_git_env(db: &PgPool, hub: Option<&WorkerHub>, remote_url: &str) -> Result<Vec<(String, String)>, WriteError> {
     let forges = crate::plugins::plugins_in_effect(db).await.map_err(|err| WriteError::Failed(err.to_string()))?.forges;
     if provider_for_remote(&forges, Some(remote_url), None) == LOCAL_PROVIDER {

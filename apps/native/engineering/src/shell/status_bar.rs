@@ -1,14 +1,3 @@
-//! The status bar: connection health on the left, one combined harness and
-//! allowance control beside it, then the voice mode control, and the online
-//! runtimes on the right. The
-//! combined control shows the active instance's plan and its daily/weekly
-//! windows in one line; pressing it opens the allowance of every harness
-//! instance in an anchored popover.
-//!
-//! Occasional actions do not live here: Report bug is in the command palette
-//! and the Help menu, the event cursor is not shown at all, and the control
-//! plane's origin is in the connection tooltip.
-
 use autopilot_shared::present::Tone;
 use autopilot_shared::harness::instances::AllowanceMeter;
 use autopilot_shared::usage::HarnessHealth;
@@ -18,23 +7,16 @@ use autopilot_ui::{tooltip, DotTone, Meter, StatusDot};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 use std::rc::Rc;
 
-/// A status-bar control's press handler.
 pub type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The combined harness + allowance control: the active instance's name,
-/// model, health and its own plan and windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HarnessSegment {
     pub label: String,
     pub model: Option<String>,
     pub health: HarnessHealth,
     pub detail: String,
-    /// The full plan/windows sentence for the tooltip, or a plain statement
-    /// that the instance reported none.
     pub allowance: String,
-    /// The plan-free text used when there is no meter to draw.
     pub compact: String,
-    /// The visual meters: percentages as bars, balances as money left.
     pub meters: Vec<AllowanceMeter>,
     pub allowance_tone: Tone,
     /// The age of a reading that could not be refreshed (`read 12m ago`).
@@ -54,7 +36,6 @@ impl HarnessSegment {
         text_
     }
 
-    /// Healthy is the default, so only a problem needs a word beside the dot.
     fn health_word(&self) -> Option<&'static str> {
         (self.health != HarnessHealth::Healthy).then(|| self.health.label())
     }
@@ -70,8 +51,6 @@ impl HarnessSegment {
     }
 }
 
-/// The voice mode control: a dot, the state in words and a ▾. Pressing it
-/// opens the voice popover.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceSegment {
     pub label: String,
@@ -104,7 +83,6 @@ pub enum Connection {
     Cached(String),
     Live,
     Reconnecting(String),
-    /// The control plane has not answered yet.
     Offline(String),
 }
 
@@ -119,13 +97,10 @@ impl Connection {
         }
     }
 
-    /// The web store's connection word.
     pub fn label(&self) -> &'static str {
         self.dot().1
     }
 
-    /// Live is the default, so its word is redundant beside the dot; a
-    /// connecting, reconnecting or offline state still says so in words.
     fn word(&self) -> Option<String> {
         match self {
             Connection::Live => None,
@@ -150,13 +125,10 @@ pub struct StatusBar {
     pub note: Option<SharedString>,
     pub harness: Option<HarnessSegment>,
     pub on_harness: Option<OnPress>,
-    /// The anchored allowance panel, rendered above the combined control.
     pub usage_popover: Vec<AnyElement>,
     pub voice: Option<VoiceSegment>,
     pub on_voice: Option<OnPress>,
-    /// The anchored voice panel, rendered above the voice control.
     pub voice_popover: Vec<AnyElement>,
-    /// The standing Report bug action at the right end.
     pub report: Option<AnyElement>,
 }
 
@@ -182,9 +154,6 @@ impl RenderOnce for StatusBar {
             Some(problem) => format!("Control plane: {origin} · {problem}"),
             None => format!("Control plane: {origin}"),
         };
-        // The connection dot is gone; while live and healthy the bar starts
-        // with the harness. A non-live state still says its word, and the
-        // tooltip keeps the control plane's origin reachable.
         let connection_block = (connection_word.is_some() || problem.is_some()).then(|| {
             div()
                 .id("status-connection")
@@ -334,7 +303,6 @@ impl RenderOnce for StatusBar {
             .flex()
             .items_center()
             .gap(px(10.))
-            // Part of the chrome around the content card, like the rail.
             .px(px(16.))
             .bg(color(base.panel))
             .text_size(text::small())
@@ -367,8 +335,6 @@ impl RenderOnce for StatusBar {
     }
 }
 
-/// One window in the compact bar: a labelled bar for a percentage, or the
-/// balance line for a credit-metered harness. No numbers in the bar itself.
 fn compact_meter(meter: AllowanceMeter) -> AnyElement {
     let base = theme().base;
     match meter.percent {

@@ -1,17 +1,10 @@
-//! The live model catalog, ported from `apps/web/src/lib/models.ts`
-//! (`safeCatalog`, `catalogForAdapter`, `modelSupport`, `catalogFreshness`) and the option and status rules of `ModelPicker.tsx`.
-//!
-//! A harness row's catalog is preferred while it has models; otherwise the
-//! best catalog an online runtime reported in `capabilities.harnesses` (or
-//! the legacy flat `capabilities.models`) is used. Absence is an explicit
-//! unavailable state, never an empty success.
+//! A harness row's catalog wins while it has models, else the best online runtime report; absence is an explicit unavailable state.
 
 use super::{normalize_model, HARNESS_DEFAULT_MODEL};
 use crate::api::{Harness, HarnessModel, ModelCatalog, Runtime};
 use crate::present::{plural, relative_time};
 use serde_json::{json, Map, Value};
 
-/// `emptyHarnessModelCatalog`.
 pub fn empty_catalog(detail: &str) -> ModelCatalog {
     ModelCatalog {
         status: "unavailable".to_owned(),
@@ -56,7 +49,7 @@ fn safe_model(value: &Value) -> Option<HarnessModel> {
     })
 }
 
-/// `safeCatalog`: coerce a runtime report into the daemon's shape.
+/// Coerces a runtime report into the daemon's shape.
 pub fn safe_catalog(value: Option<&Value>, detail: Option<&str>) -> ModelCatalog {
     let Some(row) = value.and_then(Value::as_object) else {
         return empty_catalog(
@@ -141,7 +134,6 @@ fn legacy_catalog(adapter: &str, models: Option<&Value>) -> Option<ModelCatalog>
     })
 }
 
-/// `catalogForAdapter`: the freshest catalog the app has for one adapter.
 pub fn catalog_for_adapter(
     harnesses: &[Harness],
     runtimes: &[Runtime],
@@ -170,8 +162,7 @@ pub fn catalog_for_adapter(
             }
             from_runtimes.push(safe_catalog(row.get("models"), None));
         }
-        // A runtime that predates per-harness catalogs still reports the flat
-        // model list; it is a real source, not a fabricated one.
+        // A runtime that predates per-harness catalogs still reports the flat model list.
         if from_runtimes.is_empty() {
             if let Some(legacy) = legacy_catalog(id, caps.get("models")) {
                 from_runtimes.push(legacy);
@@ -199,14 +190,11 @@ pub fn catalog_for_adapter(
     })
 }
 
-/// How a catalog reads in the picker's status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogState {
-    /// A live list.
     Ready,
     /// The last known list; the provider refresh failed.
     Stale,
-    /// No list at all.
     Unavailable,
     /// Not ok, but not empty either: a partial or unusable report.
     Unusable,
@@ -224,7 +212,6 @@ pub fn catalog_state(catalog: &ModelCatalog) -> CatalogState {
     }
 }
 
-/// `modelSupport`: whether a saved choice is still offered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelSupport {
     Unset,
@@ -276,14 +263,12 @@ pub fn model_support(adapter: &str, value: &str, catalog: &ModelCatalog) -> Mode
     ))
 }
 
-/// One option of the model select: the stored value and its label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelOption {
     pub value: String,
     pub label: String,
 }
 
-/// The name a model goes by: its label, else its id.
 fn model_name(model: &HarnessModel) -> &str {
     if model.label.is_empty() {
         &model.id
@@ -292,8 +277,6 @@ fn model_name(model: &HarnessModel) -> &str {
     }
 }
 
-/// A model's row in the select: its name, marked when the harness reports
-/// it as the default.
 pub fn model_option_label(model: &HarnessModel) -> String {
     let name = model_name(model);
     if model.default {
@@ -303,7 +286,6 @@ pub fn model_option_label(model: &HarnessModel) -> String {
     }
 }
 
-/// The short name a trigger or status line shows for a stored value.
 pub fn model_short_label(adapter: &str, value: &str, catalog: &ModelCatalog) -> String {
     match normalize_model(value, adapter) {
         None => "Not set".to_owned(),
@@ -317,9 +299,7 @@ pub fn model_short_label(adapter: &str, value: &str, catalog: &ModelCatalog) -> 
     }
 }
 
-/// `ModelPicker`'s options in its order: not set (when allowed, or while
-/// nothing is chosen), an unsupported saved value (kept, never substituted),
-/// the harness default, then the live list.
+/// Not set (when allowed or nothing is chosen), an unsupported saved value (kept, never substituted), the harness default, then the live list.
 pub fn model_options(
     adapter: &str,
     catalog: &ModelCatalog,
@@ -361,7 +341,6 @@ pub fn model_options(
     options
 }
 
-/// `catalogFreshness`.
 pub fn catalog_freshness(catalog: &ModelCatalog, now: i64) -> String {
     if catalog_state(catalog) == CatalogState::Unavailable {
         return "Not checked".to_owned();
@@ -380,7 +359,6 @@ pub fn catalog_freshness(catalog: &ModelCatalog, now: i64) -> String {
     }
 }
 
-/// How a status line reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteTone {
     Error,
@@ -388,8 +366,7 @@ pub enum NoteTone {
     Dim,
 }
 
-/// `ModelCatalogStatus`: the choice's problem, then the list's state. Empty
-/// without a harness, where an error would be noise.
+/// Empty without a harness, where an error would be noise.
 pub fn status_notes(
     adapter: &str,
     catalog: &ModelCatalog,
@@ -438,7 +415,6 @@ pub fn status_notes(
     notes
 }
 
-/// "Retry" when the list is missing or stale, else "Refresh".
 pub fn refresh_label(catalog: &ModelCatalog) -> &'static str {
     match catalog_state(catalog) {
         CatalogState::Unavailable | CatalogState::Stale => "Retry",
@@ -446,7 +422,6 @@ pub fn refresh_label(catalog: &ModelCatalog) -> &'static str {
     }
 }
 
-/// `harness.models.refresh` for an adapter, as the web's `refreshHarnessModels`.
 pub fn refresh_payload(harnesses: &[Harness], adapter: &str) -> Value {
     let mut payload = Map::new();
     if let Some(harness) = harnesses

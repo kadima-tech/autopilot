@@ -1,13 +1,4 @@
-//! Smart-HTTP access to the control plane's bare mirrors for `git` transport
-//! workers, through `git http-backend`: a port of `apps/plugin-host/src/domain/git-http.ts`
-//! for workstream lease tokens, which are `leases` rows, and a Verify step's
-//! checkout lease tokens (`checkout_leases`, read-only; `domain/checkout_provisioning.rs`).
-//! Any other token is refused (`routes/git.rs`).
-//!
-//! Fetches see only the lease's refs, pushes may write only its push ref (the
-//! pre-receive hook, `GIT_PRE_RECEIVE_HOOK`), and the token stops working when
-//! the lease ends, expires or is re-granted. A push has no side effect here:
-//! the completion reads the pushed ref.
+//! The token stops working when the lease ends, expires or is re-granted; a push has no side effect here.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -25,7 +16,6 @@ use sqlx::{PgPool, Row};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, OnceCell};
 
-/// What one lease token may do on one repository's mirror.
 pub struct GitGrant {
     pub run_id: String,
     /// The workstream branch; advertised to pushes so they send only new objects.
@@ -60,14 +50,13 @@ impl GitService {
     }
 }
 
-/// Compare two tokens in constant time.
 pub fn same_token(left: &str, right: &str) -> bool {
     let a = Sha256::digest(left.as_bytes());
     let b = Sha256::digest(right.as_bytes());
     a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Where `git http-backend` lives, or `None` when this git has none.
+/// `None` when this git has none.
 pub async fn find_http_backend() -> Option<PathBuf> {
     static BACKEND: OnceCell<Option<PathBuf>> = OnceCell::const_new();
     BACKEND
@@ -83,7 +72,7 @@ pub async fn find_http_backend() -> Option<PathBuf> {
         .clone()
 }
 
-/// `DATA_DIR/git-hooks` with the pre-receive hook in it, written once (the TypeScript API writes the same file).
+/// Written once.
 pub async fn hooks_dir(data_dir: &Path) -> Result<PathBuf, String> {
     static HOOKS: OnceCell<Result<PathBuf, String>> = OnceCell::const_new();
     HOOKS
@@ -104,7 +93,7 @@ pub async fn hooks_dir(data_dir: &Path) -> Result<PathBuf, String> {
         .clone()
 }
 
-/// The bearer token, or a Basic password (what git credential helpers send).
+/// A Basic password is what git credential helpers send.
 pub fn presented_token(headers: &HeaderMap) -> Option<String> {
     let header = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or("");
     let token = if let Some(bearer) = header.strip_prefix("Bearer ") {
@@ -121,14 +110,14 @@ pub fn presented_token(headers: &HeaderMap) -> Option<String> {
     (!token.is_empty()).then_some(token)
 }
 
-/// The repository id of `<repoId>.git`, when it is a plain name.
+/// Only when it is a plain name.
 pub fn repo_id_of(repo: &str) -> Option<&str> {
     let id = repo.strip_suffix(".git")?;
     let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
     (plain && !id.starts_with('.')).then_some(id)
 }
 
-/// The smart protocol's service for a request, or `None` for any other path (the dumb protocol is never served).
+/// The dumb protocol is never served.
 pub fn service_for(method: &str, rest: &str, query: &str) -> Option<GitService> {
     if method == "GET" && rest == "info/refs" {
         let service = url::form_urlencoded::parse(query.as_bytes()).find(|(name, _)| name == "service").map(|(_, value)| value);
@@ -149,8 +138,6 @@ fn js_text(git: &Value, key: &str) -> String {
     }
 }
 
-/// `WorkstreamTurnSource.authorizeGit`: the grant of a held, unexpired
-/// workstream lease's token on its own repository, or `None`.
 pub async fn authorize_workstream(db: &PgPool, token: &str, repo_id: &str) -> sqlx::Result<Option<GitGrant>> {
     let row = sqlx::query(
         "select l.run_id, l.git, l.expires_at > now() as live from leases l
@@ -202,7 +189,6 @@ pub fn text(status: StatusCode, message: &str) -> Response {
     (status, [(header::CONTENT_TYPE, "text/plain")], message.to_string()).into_response()
 }
 
-/// One served request.
 pub struct GitRequest<'a> {
     pub repos_dir: &'a Path,
     pub hooks_dir: &'a Path,
@@ -216,7 +202,7 @@ pub struct GitRequest<'a> {
     pub grant: &'a GitGrant,
 }
 
-/// The CGI head `git http-backend` wrote: where it ends and the separator's length.
+/// Where it ends and the separator's length.
 fn head_end(head: &[u8]) -> Option<(usize, usize)> {
     let find = |needle: &[u8]| head.windows(needle.len()).position(|window| window == needle);
     match (find(b"\r\n\r\n"), find(b"\n\n")) {
@@ -251,8 +237,7 @@ fn keep_tail(text: &mut String, max: usize) {
     }
 }
 
-/// Run `git http-backend` for one request: the request body streams into it
-/// and its output streams back, never buffered whole.
+/// The request body and output stream through, never buffered whole.
 pub async fn serve(request: GitRequest<'_>, body: Body) -> Response {
     let header_text = |name: header::HeaderName| request.headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
     let config = backend_config(request.service, request.grant, request.hooks_dir);

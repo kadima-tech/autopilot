@@ -1,28 +1,20 @@
-//! CI as every forge reports it (`providers/ci.ts`): the shared statuses,
-//! the limits a forge reads within, and the rules that turn a forge's answer
-//! into runs, checks and log states. A native forge builds its CI answers
-//! from these; `repository_ci` reads them the same way.
-
 use autopilot_contracts::js;
 use serde_json::Value;
 
 use crate::plugin_host::process::CallError;
 
-/// How many runs of a branch's history are listed (`BRANCH_RUNS`).
 pub const BRANCH_RUNS: usize = 20;
-/// The largest page a forge is asked for when every run of a commit is read (`COMMIT_RUNS_PAGE`).
 pub const COMMIT_RUNS_PAGE: usize = 100;
-/// Pages read for one commit before giving up (`COMMIT_RUNS_PAGES`).
+/// Pages read for one commit before giving up.
 pub const COMMIT_RUNS_PAGES: usize = 10;
-/// Jobs of one run whose logs are read (`RUN_LOG_JOBS`).
+/// Jobs of one run whose logs are read.
 pub const RUN_LOG_JOBS: usize = 30;
 
-/// A forge's refusal to read CI (`CiError`): `failure` is `no_connection`, `denied` or `refused`.
+/// `failure` is `no_connection`, `denied` or `refused`.
 pub fn ci_error(failure: &str, message: impl Into<String>) -> CallError {
     CallError { message: message.into(), name: Some("CiError".into()), state: Some(failure.into()) }
 }
 
-/// `ciFailureForStatus`: a forge's HTTP refusal as the failure a client can name.
 pub fn ci_failure_for_status(status: u16) -> &'static str {
     match status {
         401 => "no_connection",
@@ -31,7 +23,7 @@ pub fn ci_failure_for_status(status: u16) -> &'static str {
     }
 }
 
-/// `logStateForStatus`: 410 expired, 401/403 not permitted, anything else absent.
+/// 410 expired, 401/403 not permitted, anything else absent.
 pub fn log_state_for_status(status: u16) -> &'static str {
     match status {
         410 => "expired",
@@ -44,12 +36,11 @@ pub fn status_of(run: &Value) -> &str {
     run.get("status").and_then(Value::as_str).unwrap_or_default()
 }
 
-/// `isFinal`: a status that will not change.
 pub fn is_final(status: &str) -> bool {
     status != "running" && status != "pending"
 }
 
-/// `rollupStatus`: any failure fails it, then running, then pending.
+/// Any failure fails it, then running, then pending.
 pub fn rollup_status(checks: &[Value]) -> &'static str {
     let has = |status: &str| checks.iter().any(|check| status_of(check) == status);
     if has("failed") {
@@ -69,14 +60,14 @@ pub fn rollup_status(checks: &[Value]) -> &'static str {
     }
 }
 
-/// `secondsBetween`: whole seconds from `start` to `end`, when both are times in order.
+/// Whole seconds, when both are times in order.
 pub fn seconds_between(start: Option<&str>, end: Option<&str>) -> Option<f64> {
     let from = js::parse_date_ms(start.filter(|at| !at.is_empty())?)?;
     let to = js::parse_date_ms(end.filter(|at| !at.is_empty())?)?;
     (to >= from).then(|| ((to - from) / 1000.0).round())
 }
 
-/// `runSeconds`: a finished run from start to end, a running one from start to `now_ms`.
+/// A finished run from start to end, a running one from start to `now_ms`.
 pub fn run_seconds(status: &str, start: Option<&str>, end: Option<&str>, now_ms: f64) -> Option<f64> {
     let start = start.filter(|at| !at.is_empty())?;
     if status == "running" {
@@ -85,7 +76,7 @@ pub fn run_seconds(status: &str, start: Option<&str>, end: Option<&str>, now_ms:
     seconds_between(Some(start), end)
 }
 
-/// `mergeRuns`: each run once (the first list that has it wins), newest first, at most `limit`.
+/// Each run once (the first list that has it wins), newest first, at most `limit`.
 pub fn merge_runs(lists: Vec<Vec<Value>>, limit: Option<usize>) -> Vec<Value> {
     let mut seen: Vec<Value> = Vec::new();
     for run in lists.into_iter().flatten() {

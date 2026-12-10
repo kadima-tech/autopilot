@@ -1,9 +1,4 @@
-//! One worker per data directory.
-//!
-//! Two workers on one data directory share its encrypted workspace mount, and
-//! the one that stops first unmounts it under the other's running agents. The
-//! lock is the operating system's (flock / LockFileEx), so a worker that
-//! crashes releases it with its process.
+//! Two workers on one data directory would unmount the encrypted workspace under each other; an OS lock is released when its process crashes.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -12,7 +7,7 @@ use anyhow::{anyhow, Context};
 
 pub const LOCK_FILE: &str = "worker.lock";
 
-/// Held for the worker's lifetime; dropping it (or exiting) releases the data directory.
+/// Dropping it (or exiting) releases the data directory.
 pub struct InstanceLock {
     _file: File,
 }
@@ -48,8 +43,7 @@ mod tests {
         let refused = acquire(dir.path()).err().expect("the second worker is refused");
         assert!(refused.to_string().contains("another worker is already running"), "{refused}");
         drop(first);
-        // A process another test spawns at this moment shares the lock until
-        // it execs, so allow it a moment to let go.
+        // A process another test spawns now shares the lock until it execs.
         let started = std::time::Instant::now();
         while let Err(err) = acquire(dir.path()) {
             assert!(started.elapsed() < std::time::Duration::from_secs(5), "the data directory is free once the first worker stops: {err}");

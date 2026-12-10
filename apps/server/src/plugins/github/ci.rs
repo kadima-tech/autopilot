@@ -1,7 +1,3 @@
-//! GitHub Actions and other check suites (`CiSource`), read with the token the
-//! forge holds. A workflow run is a run, a check run is a check, and a job's
-//! steps are its steps.
-
 use autopilot_contracts::js;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
@@ -27,7 +23,7 @@ fn or_null(value: Option<&Value>) -> Value {
     value.cloned().unwrap_or(Value::Null)
 }
 
-/// `githubCheckStatus`: GitHub splits a check's state into a status and, once complete, a conclusion.
+/// GitHub splits a check's state into a status and, once complete, a conclusion.
 pub fn check_status(status: Option<&str>, conclusion: Option<&str>) -> &'static str {
     match status {
         Some("in_progress") => return "running",
@@ -55,7 +51,6 @@ fn seconds(value: Option<f64>) -> Value {
     value.map_or(Value::Null, js::number_value)
 }
 
-/// `githubRun`: a workflow run as a run.
 pub fn github_run(run: &Value, now_ms: f64) -> Value {
     let (raw, conclusion) = (text(run, "status"), text(run, "conclusion"));
     let status = check_status(raw, conclusion);
@@ -76,7 +71,6 @@ pub fn github_run(run: &Value, now_ms: f64) -> Value {
     })
 }
 
-/// `githubCheck`: a check run as a check.
 pub fn github_check(run: &Value, now_ms: f64) -> Value {
     let status = check_status(text(run, "status"), text(run, "conclusion"));
     let started_at = text(run, "started_at");
@@ -116,7 +110,7 @@ impl GitHub<'_> {
         serde_json::from_str(&reply.body).map_err(|err| CallError::new(err.to_string()))
     }
 
-    /// A job's log; one that cannot be read says why instead of failing the run.
+    /// One that cannot be read says why instead of failing the run.
     async fn job_log(&self, target: &str, job: &Value) -> Result<(Value, &'static str), CallError> {
         let id = encode_uri_component(&js::to_string(job.get("id")).unwrap_or_else(|| "undefined".into()));
         let reply = self.ci_get(&format!("/repos/{target}/actions/jobs/{id}/logs")).await?;

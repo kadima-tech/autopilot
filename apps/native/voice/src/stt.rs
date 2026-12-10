@@ -1,6 +1,3 @@
-//! Speech to text: one trait, four engines the user picks between in
-//! Settings › Voice. Each says in Settings where the audio goes.
-
 use crate::audio::Clip;
 use crate::sherpa::SherpaStt;
 use autopilot_shared::voice::models::manifest;
@@ -12,14 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub trait SpeechToText: Send + Sync {
-    /// The words in `clip`; empty when it holds none.
     fn transcribe(&self, clip: &Clip) -> Result<String, Failure>;
-    /// Do the slow part of the first transcription ahead of it.
     fn warm(&self) {}
 }
 
-/// The engine the settings choose. `models` is where the voice models are
-/// kept.
 pub fn engine(settings: &VoiceSettings, models: Option<&Path>) -> Box<dyn SpeechToText> {
     match settings.engine {
         SttEngine::Offline | SttEngine::OfflineLarge => Box::new(OfflineStt {
@@ -35,20 +28,15 @@ pub fn engine(settings: &VoiceSettings, models: Option<&Path>) -> Box<dyn Speech
     }
 }
 
-/// The loaded offline model. Loading it is the slow part of a transcription,
-/// so it is kept from the first use until [`unload`].
 static LOADED: Mutex<Option<(SttEngine, Arc<SherpaStt>)>> = Mutex::new(None);
 
-/// Let go of the offline model; the next clip loads it again.
 pub fn unload() {
     *LOADED.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// A downloaded speech model, run on this Mac. Audio never leaves memory.
+/// Audio never leaves memory.
 pub struct OfflineStt {
-    /// Where the voice models are kept.
     pub root: Option<PathBuf>,
-    /// Which of the offline models.
     pub engine: SttEngine,
 }
 
@@ -77,7 +65,6 @@ impl SpeechToText for OfflineStt {
     }
 }
 
-/// A file only this user can read, removed when dropped.
 struct PrivateWav(PathBuf);
 
 impl PrivateWav {
@@ -109,11 +96,9 @@ impl Drop for PrivateWav {
     }
 }
 
-/// The user's own command, run through `sh` with the path of a 16-bit mono
-/// WAV as its last argument; its stdout is the transcript.
+/// Runs through `sh` with a 16-bit mono WAV path as its last argument; stdout is the transcript.
 pub struct CommandStt {
     pub command: Option<String>,
-    /// Where the WAV is staged.
     pub dir: PathBuf,
 }
 
@@ -153,8 +138,7 @@ impl SpeechToText for CommandStt {
     }
 }
 
-/// A hosted provider, with the key in the Keychain. Settings already stores
-/// the provider and the key; sending audio to it is a later step.
+/// Sending audio to the provider is a later step.
 pub struct ApiKeyStt(pub SttProvider);
 
 impl SpeechToText for ApiKeyStt {
@@ -166,9 +150,7 @@ impl SpeechToText for ApiKeyStt {
     }
 }
 
-/// Apple's recogniser, with on-device recognition required: the request
-/// fails rather than leave this Mac. macOS only runs it while Dictation is
-/// switched on.
+/// macOS only runs on-device recognition while Dictation is switched on.
 pub struct AppleStt;
 
 impl SpeechToText for AppleStt {
@@ -205,20 +187,16 @@ pub mod apple {
     /// The wake phrase, the models and the reply voice are English.
     const LOCALE: &str = "en-US";
     const ANSWER_WITHIN: Duration = Duration::from_secs(30);
-    /// How long the system's permission prompt may stay open.
     const DECIDE_WITHIN: Duration = Duration::from_secs(120);
     /// `kAFAssistantErrorDomain` "No speech detected".
     const NO_SPEECH: isize = 1110;
 
-    /// What macOS calls Dictation being switched off in System Settings.
     const DICTATION_DISABLED: (&str, isize) = ("kLSRErrorDomain", 201);
 
     const NOT_BUNDLED: &str = "macOS Dictation needs Autopilot to run as its app bundle (start it with `pnpm native`). Choose the offline model in Voice settings otherwise.";
     const NO_ENGLISH: &str = "macOS Dictation has no English recogniser that runs on this Mac. Add English in System Settings › Keyboard › Dictation, or choose the offline model in Voice settings.";
 
-    /// What a recognition task's error means for the user. The code is not in
-    /// Apple's headers, so its wording, "Siri and Dictation are disabled",
-    /// is matched too.
+    /// The code is not in Apple's headers, so its wording is matched too.
     pub fn failure(domain: &str, code: isize, description: &str) -> Failure {
         let said = description.to_lowercase();
         if (domain, code) == DICTATION_DISABLED
@@ -230,15 +208,13 @@ pub mod apple {
         }
     }
 
-    /// macOS kills a process that asks for speech recognition without this
-    /// key, so an unbundled development binary must never ask.
+    /// macOS kills a process that asks for speech recognition without this key.
     pub fn usage_described() -> bool {
         NSBundle::mainBundle()
             .objectForInfoDictionaryKey(ns_string!("NSSpeechRecognitionUsageDescription"))
             .is_some()
     }
 
-    /// Whether recognition is allowed, asking the user the first time.
     fn authorize() -> Result<(), Failure> {
         if !usage_described() {
             return Err(Failure::DictationUnavailable(NOT_BUNDLED.into()));
@@ -309,8 +285,7 @@ pub mod apple {
         let task = unsafe {
             request.setRequiresOnDeviceRecognition(true);
             request.setShouldReportPartialResults(false);
-            // Its default is the main queue; a private one answers even when
-            // the caller is the only thing keeping the main thread busy.
+            // A private queue answers even when the caller keeps the main thread busy.
             recognizer.setQueue(&NSOperationQueue::new());
             recognizer.recognitionTaskWithRequest_resultHandler(&request, &handler)
         };
@@ -428,8 +403,6 @@ mod tests {
         );
     }
 
-    /// Reads the recogniser's state without asking for anything: no prompt,
-    /// no audio.
     #[cfg(target_os = "macos")]
     #[test]
     fn an_unbundled_binary_never_asks_for_speech_recognition() {

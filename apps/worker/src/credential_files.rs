@@ -1,10 +1,4 @@
-//! `credential.file.write`: one credential the user approved, written into a
-//! running turn's checkout.
-//!
-//! The value arrives sealed to this runtime's key and is opened here, in
-//! memory. It is handed to the run's redactor before the file is written, so
-//! nothing the run reports afterwards can carry it, and the answer names the
-//! path and size only. A run this worker is not running gets nothing.
+//! Opened in memory and handed to the run's redactor before the file is written; the answer names the path and size only.
 
 use autopilot_contracts::harness_credentials::open_sealed_value;
 use autopilot_contracts::worker::{CredentialFileWrite, WorkspaceExecResult};
@@ -16,7 +10,6 @@ fn answer(request: &CredentialFileWrite, ok: bool, detail: String) -> WorkspaceE
     WorkspaceExecResult { request_id: request.request_id.clone(), ok, detail, output: None, screenshot: None, checkout: None, exit_code: None }
 }
 
-/// The checkout of the run's turn in flight on this worker, if any.
 fn checkout(shared: &Shared, run_id: &str) -> Option<RunCheckout> {
     shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).values().find(|checkout| checkout.run_id == run_id).cloned()
 }
@@ -33,7 +26,7 @@ async fn write(checkout: &RunCheckout, request: &CredentialFileWrite, secret_key
     let Some(value) = opened.filter(|value| !value.is_empty()) else {
         return answer(request, false, format!("{} could not be opened on this computer; approve it for the vault again. Nothing was written.", request.credential));
     };
-    // Redacted first: from here on the value can be in the checkout, and so in anything the agent prints.
+    // Redacted first: from here on the value can be in anything the agent prints.
     (checkout.redact)(&value);
     if value.trim() != value {
         (checkout.redact)(value.trim());

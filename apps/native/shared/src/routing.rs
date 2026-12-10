@@ -1,18 +1,7 @@
-//! Routing policies as the native app edits them.
-//!
-//! The graph shape and the node-kind descriptors mirror
-//! `packages/contracts/src/routing.ts`. Validation and evaluation are *not*
-//! reimplemented here: the canvas, the ordered form and the dry-run strip all
-//! post the same draft to the control plane, which owns the one semantics.
-//! This module only carries the data, the pure graph edits (add / connect /
-//! move / remove), and the layout helpers the canvas needs.
+//! Validation and evaluation belong to the control plane; this module only carries the data and pure graph edits.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-
-/* ------------------------------------------------------------------ */
-/* Node-kind descriptors (served by the control plane)                 */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -94,10 +83,6 @@ pub fn kind_of<'a>(kinds: &'a [NodeKind], id: &str) -> Option<&'a NodeKind> {
     kinds.iter().find(|kind| kind.id == id)
 }
 
-/* ------------------------------------------------------------------ */
-/* Policy                                                              */
-/* ------------------------------------------------------------------ */
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Position {
@@ -159,7 +144,6 @@ impl Selection {
     }
 }
 
-/// What a PUT/POST carries: the policy fields a client may author.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyDraft {
@@ -205,8 +189,7 @@ impl Policy {
         kinds.iter().find(|kind| kind.id == node.kind)
     }
 
-    /// A new node placed on the next free grid cell. The id is stable for the
-    /// life of the node; edges and routing records point at it.
+    /// The id is stable for the life of the node; edges and routing records point at it.
     pub fn add_node(&mut self, kind: &NodeKind) -> String {
         let position = Position {
             x: 40.0 + ((self.nodes.len() % 4) as f64) * 250.0,
@@ -215,8 +198,6 @@ impl Policy {
         self.add_node_at(kind, position)
     }
 
-    /// A new node with its top-left at `position`, where the user right-clicked
-    /// or dropped a line.
     pub fn add_node_at(&mut self, kind: &NodeKind, position: Position) -> String {
         let mut n = self.nodes.len() + 1;
         loop {
@@ -260,8 +241,6 @@ impl Policy {
         }
     }
 
-    /// Whether an input already has the edge (merging into one input is
-    /// allowed for a fallback; a single output may only fan out once).
     pub fn edge_from_output(&self, node: &str, port: &str) -> Option<&Edge> {
         self.edges
             .iter()
@@ -275,9 +254,7 @@ impl Policy {
             .collect()
     }
 
-    /// Connect two declared, type-compatible ports. The control plane repeats
-    /// this check; doing it here keeps the canvas from creating an obviously
-    /// wrong draft and explains the refusal next to the control.
+    /// The control plane repeats this check.
     pub fn connect(
         &mut self,
         kinds: &[NodeKind],
@@ -341,8 +318,6 @@ impl Policy {
         self.edges.retain(|edge| edge.id != edge_id);
     }
 
-    /// The ordered walk the form shows: breadth-first from the start, then any
-    /// node that is not connected yet so editing can still repair it.
     pub fn ordered_nodes(&self, kinds: &[NodeKind]) -> Vec<&Node> {
         let start = self
             .nodes
@@ -378,7 +353,6 @@ impl Policy {
         order
     }
 
-    /// Nodes in topological order for the list; falls back to insertion order.
     pub fn reorder(&mut self, id: &str, delta: isize) {
         let Some(index) = self.nodes.iter().position(|node| node.id == id) else {
             return;
@@ -407,8 +381,7 @@ impl Policy {
         (min_x, min_y, max_x, max_y)
     }
 
-    /// A zoom that keeps the whole policy in view, clamped like a person would
-    /// expect from Fit (never larger than 100%).
+    /// Never larger than 100%.
     pub fn fit_zoom(&self, viewport_width: f64, viewport_height: f64) -> f64 {
         if self.nodes.is_empty() || viewport_width <= 0.0 || viewport_height <= 0.0 {
             return 1.0;
@@ -421,10 +394,6 @@ impl Policy {
             .clamp(0.4, 1.0)
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Validation / dry-run reports (server-authored)                      */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -517,10 +486,6 @@ impl DryRunReport {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Live catalog                                                        */
-/* ------------------------------------------------------------------ */
-
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CatalogModel {
@@ -551,7 +516,6 @@ impl CatalogEntry {
     }
 }
 
-/// Qualified `adapter/model` values with a readable label, for a model picker.
 pub fn model_options(
     catalog: &[CatalogEntry],
     allowed: Option<&[String]>,
@@ -586,10 +550,6 @@ pub fn harness_options(catalog: &[CatalogEntry]) -> Vec<(String, String)> {
         .map(|entry| (entry.adapter.clone(), entry.adapter.clone()))
         .collect()
 }
-
-/* ------------------------------------------------------------------ */
-/* Sample context                                                      */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

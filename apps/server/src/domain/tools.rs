@@ -1,15 +1,3 @@
-//! The shared tool library: definitions, their versions, grants and the
-//! secrets a definition may name. Port of the management half of
-//! `apps/plugin-host/src/domain/tools.ts`.
-//!
-//! Checking a run's access (`checkToolAccess`, `leaseHasPinnedTools`) is
-//! here too, for the agent tool routes, registering plugin tools, for the
-//! plugin host, and resolving and pinning a workstream lease's tools
-//! (`resolveLeaseToolGrants`, `pinLeaseTools`), for the grant. A plugin
-//! tool's usage, its `available` answer and the agents' instructions are
-//! plugin code, so the caller passes them in. Seeding the catalog at boot
-//! (`seed_tool_catalog`) reads the same `builtin-tools.json` as the TypeScript.
-
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, Result};
@@ -30,13 +18,11 @@ use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
 use crate::plugins::plugin_tools_in_effect;
 
-/// The runtime id a tool's handler maps to: a core handler, or a tool a
-/// plugin in effect registered.
 pub fn runtime_handler_for(key: &str, plugin_tools: &HashSet<String>) -> Option<String> {
     (CORE_TOOL_HANDLERS.contains(&key) || plugin_tools.contains(key)).then(|| key.to_string())
 }
 
-/// A JSON object, or one an old row stored as a string.
+/// Older rows stored the object as a string.
 fn as_record(value: &Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map.clone(),
@@ -52,8 +38,7 @@ fn parameter_type(value: Option<&Value>) -> ToolParameterType {
     js::to_string(value).and_then(|text| serde_json::from_value(json!(text)).ok()).unwrap_or_default()
 }
 
-/// Stored parameters, read leniently: any object is a parameter, and its
-/// fields are coerced the way `String(...)` and `Boolean(...)` would.
+/// Any object is a parameter, and its fields are coerced the way JS `String(...)` and `Boolean(...)` would.
 fn as_parameters(value: &Value) -> Result<Vec<ToolParameter>> {
     let parsed = match value {
         Value::String(text) if text.is_empty() => Value::Array(Vec::new()),
@@ -90,7 +75,6 @@ fn scope_kind(text: &str) -> ToolScopeKind {
     if text == "project" { ToolScopeKind::Project } else { ToolScopeKind::Role }
 }
 
-/// A grant row joined with its definition's key.
 fn map_grant(row: &PgRow, projects: &HashMap<String, String>) -> ToolGrantView {
     let kind: String = row.get("scope_kind");
     let scope_id: String = row.get("scope_id");
@@ -139,8 +123,7 @@ fn definition_id_for_key(key: &str) -> String {
     id
 }
 
-/// A definition may name a secret, never contain one. Parameters are a call
-/// contract (names, types, descriptions); values live in the secret store.
+/// A definition may name a secret, never contain one; values live in the secret store.
 fn validate_secret_shape(secret_ref: Option<&str>, parameters: &[ToolParameter]) -> Result<()> {
     if let Some(reference) = secret_ref.filter(|text| !text.is_empty()) {
         if !is_tool_secret_ref(reference) {
@@ -161,13 +144,11 @@ async fn load_tool_definition_by_key(db: &PgPool, key: &str) -> sqlx::Result<Opt
     sqlx::query("select * from tool_definitions where key = $1").bind(key).fetch_optional(db).await
 }
 
-/// The acting profile's project names, by id.
 pub async fn project_names(db: &PgPool) -> sqlx::Result<HashMap<String, String>> {
     let rows = sqlx::query("select id, name from projects where owner_profile_id = $1").bind(crate::profile_scope::current()).fetch_all(db).await?;
     Ok(rows.iter().map(|row| (row.get("id"), row.get("name"))).collect())
 }
 
-/// What a view needs that is the same for every definition in one read.
 pub struct ViewContext {
     pub project_id: Option<String>,
     pub projects: HashMap<String, String>,
@@ -180,8 +161,7 @@ impl ViewContext {
     }
 }
 
-/// One view with all versions and grants. A secret is reported as available
-/// or not, never read out.
+/// A secret is reported as available or not, never read out.
 pub async fn map_tool_definition_view(db: &PgPool, row: &PgRow, context: &ViewContext) -> Result<ToolDefinitionView> {
     let id: String = row.get("id");
     let versions = sqlx::query("select * from tool_versions where tool_id = $1 order by version desc")
@@ -214,7 +194,6 @@ pub async fn map_tool_definition_view(db: &PgPool, row: &PgRow, context: &ViewCo
         created_at: iso(row.get::<DateTime<Utc>, _>("created_at")),
         updated_at: iso(row.get::<DateTime<Utc>, _>("updated_at")),
         versions: versions.iter().map(map_version).collect::<Result<_>>()?,
-        // A project grant shows only for the acting profile's projects.
         grants: grants
             .iter()
             .filter(|grant| grant.get::<String, _>("scope_kind") != "project" || context.projects.contains_key(&grant.get::<String, _>("scope_id")))
@@ -290,12 +269,10 @@ pub struct UpdateToolResult {
     pub tool: ToolDefinitionView,
     pub previous_version: i64,
     pub current_version: i64,
-    /// Live grants still pinned to an older version.
     pub affected_grants: i64,
 }
 
-/// Append a version. Existing grants keep the version they were pinned to, so
-/// a running worker is not silently changed.
+/// Existing grants keep the version they were pinned to, so a running worker is not silently changed.
 pub async fn update_tool_definition(db: &PgPool, id: &str, patch: &ToolDefinitionUpdate) -> Result<UpdateToolResult> {
     let Some(existing) = load_tool_definition_row(db, id).await? else { bail!("Unknown tool definition.") };
     let key: String = existing.get("key");
@@ -448,9 +425,7 @@ pub async fn revoke_tool_grant(db: &PgPool, grant_id: &str) -> Result<ToolGrantV
     Ok(map_grant(updated.as_ref().unwrap_or(&row), &project_names(db).await?))
 }
 
-/// The grants that actually apply to an agent. A project grant is more
-/// specific than a role grant, so it wins for that tool; a revoked grant is
-/// absent. Each reads the version its grant pinned.
+/// A project grant wins over a role grant for that tool; a revoked grant is absent.
 pub async fn effective_tool_grants(db: &PgPool, project_id: &str, role: &str) -> sqlx::Result<Vec<EffectiveToolGrant>> {
     let rows = sqlx::query(
         "select g.*, d.key, v.name, v.description, v.permission, v.secret_ref, d.handler
@@ -495,41 +470,30 @@ pub async fn effective_tool_grants(db: &PgPool, project_id: &str, role: &str) ->
     Ok(grants)
 }
 
-/// The route every plugin tool is called through, followed by the tool's key.
+/// Followed by the tool's key.
 pub const PLUGIN_TOOL_PATH: &str = "/api/agent/tools/call";
 
-/// The route a harness asks whether it may run a tool call.
 pub const TOOL_APPROVAL_PATH: &str = "/api/agent/tools/approval";
 
-/// A plugin tool in effect, as a lease sees it: what the agent is told, and
-/// whether the project can use it now (its plugin's `available`).
 #[derive(Clone, Debug)]
 pub struct PluginLeaseTool {
     pub usage: Option<String>,
     pub available: bool,
 }
 
-/// What `resolveLeaseToolGrants` is asked for.
 pub struct LeaseToolInput<'a> {
     pub project_id: &'a str,
     pub role: &'a str,
-    /// The control plane's base URL, for the one endpoint every plugin tool is called through.
     pub api_base_url: Option<&'a str>,
-    /// The run's endpoint for each runtime handler; `None` when it has none.
     pub endpoints: Vec<(&'a str, Option<String>)>,
-    /// The plugin tools in effect, by key.
     pub plugin_tools: &'a HashMap<String, PluginLeaseTool>,
-    /// What the plugins in effect add to this role's instructions (`agentInstructions`).
     pub instructions: Vec<String>,
 }
 
-/// `ResolvedToolGrants`.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedLeaseTools {
-    /// Only tools with a live grant and a runtime endpoint for this run.
     pub grants: Vec<LeaseToolGrant>,
-    /// Every effective grant, including ones this run has no endpoint for.
     pub effective: Vec<EffectiveToolGrant>,
     pub instructions: Vec<String>,
 }
@@ -540,7 +504,6 @@ impl ResolvedLeaseTools {
     }
 }
 
-/// `encodeURIComponent`.
 fn encode_uri_component(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
@@ -553,8 +516,7 @@ fn encode_uri_component(text: &str) -> String {
     out
 }
 
-/// `resolveLeaseToolGrants`: the lease's tool set. Endpoints are keyed by
-/// runtime handler, so a granted tool the run cannot use is not advertised.
+/// Endpoints are keyed by runtime handler, so a granted tool the run cannot use is not advertised.
 pub async fn resolve_lease_tool_grants(db: &PgPool, input: &LeaseToolInput<'_>) -> Result<ResolvedLeaseTools> {
     let effective = effective_tool_grants(db, input.project_id, input.role).await?;
     let mut grants = Vec::new();
@@ -579,8 +541,7 @@ pub async fn resolve_lease_tool_grants(db: &PgPool, input: &LeaseToolInput<'_>) 
     Ok(ResolvedLeaseTools { grants, effective, instructions: input.instructions.clone() })
 }
 
-/// `pinLeaseTools`: snapshot the advertised definitions on the lease, so a
-/// later library edit does not change what it carries.
+/// Snapshots the advertised definitions on the lease, so a later library edit does not change what it carries.
 pub async fn pin_lease_tools(db: &PgPool, lease_id: &str, resolved: &ResolvedLeaseTools) -> Result<()> {
     for grant in &resolved.effective {
         if grant.handler.is_none() || !resolved.grants.iter().any(|entry| entry.id == grant.key) {
@@ -619,14 +580,12 @@ pub async fn pin_lease_tools(db: &PgPool, lease_id: &str, resolved: &ResolvedLea
     Ok(())
 }
 
-/// Whether a lease predates the shared library and has no pinned tool rows.
 pub async fn lease_has_pinned_tools(db: &PgPool, lease_id: &str) -> sqlx::Result<bool> {
     let count: i64 = sqlx::query_scalar("select count(*) from tool_leases where lease_id = $1").bind(lease_id).fetch_one(db).await?;
     Ok(count > 0)
 }
 
-/// Why a run may not call a tool now, or `None` when it may. Revocation is
-/// checked against current grants, not the lease's pins.
+/// Revocation is checked against current grants, not the lease's pins.
 pub async fn check_tool_access(db: &PgPool, lease_id: &str, project_id: &str, role: &str, tool_key: &str) -> sqlx::Result<Option<String>> {
     let pinned: Option<i32> = sqlx::query_scalar("select version from tool_leases where lease_id = $1 and tool_key = $2")
         .bind(lease_id)
@@ -640,9 +599,7 @@ pub async fn check_tool_access(db: &PgPool, lease_id: &str, project_id: &str, ro
     Ok((!live).then(|| "This tool's access has been revoked.".into()))
 }
 
-/// The names of secrets a definition may reference, never their values.
-/// Integration refs come from the project's integration config, so the
-/// library introduces no second credential store.
+/// Integration refs come from the project's integration config, so the library introduces no second credential store.
 pub async fn tool_secret_refs(db: &PgPool, project_id: Option<&str>) -> sqlx::Result<Vec<ToolSecretRefView>> {
     let mut refs: Vec<ToolSecretRefView> = TOOL_ENV_SECRET_NAMES
         .iter()
@@ -684,8 +641,7 @@ fn env_secret(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|value| js::trim(&value).to_string()).filter(|value| !value.is_empty())
 }
 
-/// Resolve a secret reference for availability checks. The value must never
-/// leave the server in a route's answer; views carry only a boolean.
+/// The value must never leave the server in a route's answer; views carry only a boolean.
 pub async fn resolve_tool_secret(db: &PgPool, project_id: Option<&str>, reference: &str) -> sqlx::Result<Option<String>> {
     match parse_tool_secret_ref(reference) {
         None => Ok(None),
@@ -710,7 +666,6 @@ pub async fn resolve_tool_secret(db: &PgPool, project_id: Option<&str>, referenc
     }
 }
 
-/// A tool a plugin in effect registered, as the plugin host collects it.
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginToolEntry {
@@ -729,10 +684,7 @@ pub struct PluginToolEntry {
     pub roles: Vec<String>,
 }
 
-/// `registerPluginTools`: add each plugin tool to the library, granted to the
-/// roles it asks for the first time it is seen. After that the library row is
-/// the operator's: a role that never had a grant row is granted, a revoked
-/// grant keeps its row and stays revoked.
+/// Granted to its roles only the first time it is seen; after that a revoked grant stays revoked.
 pub async fn register_plugin_tools(db: &PgPool, tools: &[PluginToolEntry]) -> Result<()> {
     for tool in tools {
         let input = json!({
@@ -813,7 +765,6 @@ pub async fn register_plugin_tools(db: &PgPool, tools: &[PluginToolEntry]) -> Re
 
 const SEED_KEY: &str = "toolCatalogSeedVersion";
 
-/// `parseSeedVersion`: the stored marker as a number, 0 when it is none.
 fn seed_version(value: Option<&Value>) -> f64 {
     let number = |value: &Value| match value {
         Value::Number(number) => number.as_f64(),
@@ -830,9 +781,7 @@ fn seed_version(value: Option<&Value>) -> f64 {
     read.filter(|value| value.is_finite()).unwrap_or(0.0)
 }
 
-/// `seedToolCatalog`: install the built-in catalog once per seed version,
-/// adding a role grant only where that tool and role have no row at all, so
-/// a revoked grant is never resurrected.
+/// Adds a role grant only where that tool and role have no row at all, so a revoked grant is never resurrected.
 pub async fn seed_tool_catalog(db: &PgPool) -> Result<()> {
     let seed = autopilot_contracts::database::builtin_tool_seed();
     let marker: Option<Value> = sqlx::query_scalar("select value from app_settings where key = $1").bind(SEED_KEY).fetch_optional(db).await?;

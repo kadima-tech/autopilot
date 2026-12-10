@@ -1,7 +1,3 @@
-//! Environment access grants: a project's grants, the install-wide inventory
-//! Settings › External access shows, revoking one, storing its issued
-//! credential and completing a setup step.
-
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};

@@ -1,7 +1,4 @@
-/**
- * The MCP reference: the tools, their input schemas and the scopes, read from
- * `MCP_TOOLS` and `MCP_SCOPES` in the contracts.
- */
+/** Read from `MCP_TOOLS` and `MCP_SCOPES` in the contracts. */
 import { MCP_DEFAULT_SCOPES, MCP_SCOPE_LABELS, MCP_SCOPES, MCP_TOOLS, type McpToolDefinition } from "@autopilot/contracts";
 import { code, firstSentence, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows } from "./schema";

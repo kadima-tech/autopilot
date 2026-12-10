@@ -58,7 +58,7 @@ fn design_artifact_template(stage: DesignStage, format: &str) -> Value {
     base
 }
 
-/// `designOutputContract`: an exact template first, then the rules a template cannot show.
+/// An exact template first, then the rules a template cannot show.
 pub fn design_output_contract(stage: DesignStage, format: &str) -> String {
     let mut rules = vec![
         format!(

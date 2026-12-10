@@ -1,7 +1,4 @@
-//! Where a note belongs: the deterministic, lexical router of
-//! `apps/plugin-host/src/domain/note-capture.ts` (`parseNoteShorthands`,
-//! `matchProjectReference`, `routeNote`, `loadRouteProjects`). The PM's note
-//! tool (`pm_notes.rs`) and the capture tray (`note_capture.rs`) file through it.
+//! A deterministic, lexical router; the PM's note tool and the capture tray file through it.
 
 use std::sync::LazyLock;
 
@@ -98,8 +95,7 @@ fn shorthand_matches(project: &RouteProject, token: &str) -> bool {
         .any(|alias| alias == &normalized || alias.split('-').any(|part| part == normalized) || normalized.split('-').any(|part| part == alias))
 }
 
-/// An explicit destination, matched as a `#shorthand` is: an id wins, then a
-/// complete alias, then whole-word alias matches; two matches stay ambiguous.
+/// An id wins, then a complete alias, then whole-word alias matches; two matches stay ambiguous.
 pub fn match_project_reference<'a>(reference: &str, projects: &'a [RouteProject]) -> (Option<&'a RouteProject>, Vec<&'a RouteProject>) {
     let raw = js::trim(reference).trim_start_matches('#');
     let normalized = normalize(raw);
@@ -204,8 +200,7 @@ fn candidates(scored: &[Scored<'_>]) -> Vec<NoteRouteCandidate> {
     scored.iter().filter(|item| item.score > 0.0).take(5).map(candidate).collect()
 }
 
-/// Where a note belongs (`routeNote`): an explicit shorthand is
-/// authoritative; otherwise only a confident content match files it.
+/// An explicit shorthand is authoritative; otherwise only a confident content match files it.
 pub fn route_note(body: &str, projects: &[RouteProject]) -> NoteRouteDecision {
     let shorthand = parse_note_shorthands(body).into_iter().next();
     let decision = |filed: Option<String>, confidence: f64, reason: String, candidates: Vec<NoteRouteCandidate>| NoteRouteDecision {
@@ -263,8 +258,7 @@ pub fn route_note(body: &str, projects: &[RouteProject]) -> NoteRouteDecision {
 /// A project's id, name, slug, description and one more text column (its organization or stage).
 pub type ProjectFacts = (String, Option<String>, Option<String>, Option<String>, Option<String>);
 
-/// Every project of `owner` with its repositories' names, in board order
-/// (`loadRouteProjects`). A note is only ever routed within its profile.
+/// In board order; a note is only ever routed within its profile.
 pub async fn load_route_projects(db: &PgPool, owner: &str) -> sqlx::Result<Vec<RouteProject>> {
     let projects: Vec<ProjectFacts> = sqlx::query_as(
         "select id, name, slug, description, organization from projects where owner_profile_id = $1 order by sort_order asc, created_at asc",

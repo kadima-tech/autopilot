@@ -1,18 +1,11 @@
-//! The rules of a window screenshot: the command-line flags that ask for one,
-//! when a window has stopped changing, and
-//! where a web preview's own snapshot goes in it. The capture itself is
-//! `autopilot_ui::harness`.
-
 pub use autopilot_platform::screenshot::{Blank, Stats};
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The flags every binary with a screenshot mode takes.
 pub const CAPTURE_USAGE: &str =
     "--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]";
 
-/// What `--capture` and its companions asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureFlags {
     pub path: Option<PathBuf>,
@@ -20,13 +13,11 @@ pub struct CaptureFlags {
     pub delay: Duration,
     /// Quit once the capture is done: status 0 with a PNG, 1 without.
     pub exit: bool,
-    /// Never show the window. The capture reads the app's own frame, so
-    /// nothing needs to be on screen.
+    /// The capture reads the app's own frame, so nothing needs to be on screen.
     pub hidden: bool,
 }
 
 impl CaptureFlags {
-    /// The app: the window stays open unless `--exit-after-capture`.
     pub fn app() -> Self {
         Self {
             path: None,
@@ -36,7 +27,6 @@ impl CaptureFlags {
         }
     }
 
-    /// A fixture example: a capture is all the run is for, so it exits.
     pub fn fixture() -> Self {
         Self {
             path: None,
@@ -46,7 +36,6 @@ impl CaptureFlags {
         }
     }
 
-    /// Take `arg` if it is a capture flag, reading its value from `next`.
     /// `Ok(false)` leaves the argument to the caller.
     pub fn accept(
         &mut self,
@@ -70,7 +59,6 @@ impl CaptureFlags {
         Ok(true)
     }
 
-    /// The capture to run, if one was asked for.
     pub fn request(&self) -> Option<CaptureRequest> {
         self.path.clone().map(|path| CaptureRequest {
             path,
@@ -79,8 +67,6 @@ impl CaptureFlags {
         })
     }
 
-    /// Whether the window is to stay off screen: only a run that captures can
-    /// do without one.
     pub fn hide_window(&self) -> bool {
         self.hidden && self.path.is_some()
     }
@@ -100,24 +86,19 @@ pub fn bgra_to_rgba(pixels: &mut [u8]) {
     }
 }
 
-/// The most frames a capture draws while it waits for the window to settle.
 pub const MAX_SETTLE_FRAMES: usize = 20;
-/// The pause after each frame, for the GPU to finish it and for late glyphs,
-/// images and loads to ask for another.
+/// Lets the GPU finish a frame and late glyphs, images and loads ask for another.
 pub const SETTLE_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settled {
-    /// Draw another frame.
     Wait,
     /// Two frames in a row were pixel-identical: the window is at rest.
     Still,
-    /// The frames never repeated within the bound (an animation, a clock):
-    /// the last one is the capture.
+    /// Never repeated within the bound (an animation, a clock); the last frame is the capture.
     Moving,
 }
 
-/// Decides when a window has stopped changing, from a digest of each frame.
 #[derive(Debug, Clone)]
 pub struct Settle {
     max_frames: usize,
@@ -156,14 +137,13 @@ impl Settle {
     }
 }
 
-/// A frame's digest for [`Settle`] (FNV-1a over its bytes).
+/// FNV-1a over the bytes.
 pub fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
 }
 
-/// The note on a capture of a window that never came to rest.
 pub fn moving_note(frames: usize) -> String {
     format!(
         "the window was still changing after {frames} frames (an animation or a live clock); \
@@ -171,7 +151,7 @@ pub fn moving_note(frames: usize) -> String {
     )
 }
 
-/// A rectangle in image pixels; it may reach outside the image.
+/// In image pixels; it may reach outside the image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PixelRect {
     pub x: i64,
@@ -181,7 +161,7 @@ pub struct PixelRect {
 }
 
 impl PixelRect {
-    /// A rectangle given in window points, at `scale` pixels per point.
+    /// At `scale` pixels per point.
     pub fn from_points(x: f32, y: f32, width: f32, height: f32, scale: f32) -> Self {
         let left = (x * scale).round() as i64;
         let top = (y * scale).round() as i64;
@@ -194,10 +174,7 @@ impl PixelRect {
     }
 }
 
-/// Draw `source` (RGBA, `source_width` wide) into `dest` stretched over
-/// `bounds`, keeping only what falls inside `clip` and the image: a web
-/// preview's snapshot, placed where the window shows it. Returns how many
-/// pixels were written.
+/// Returns how many pixels were written.
 pub fn overlay(
     dest: &mut [u8],
     dest_width: u32,
@@ -238,7 +215,6 @@ pub fn overlay(
     written
 }
 
-/// The note on a capture whose web preview could not be drawn into it.
 pub fn preview_missing_note(bounds: PixelRect, reason: &str) -> String {
     format!(
         "the web preview at {},{} ({}x{} px) is NOT in this image: {reason}",

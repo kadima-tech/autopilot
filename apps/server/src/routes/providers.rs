@@ -1,7 +1,3 @@
-//! Where changes can go, read live from the forge plugins: `GET
-//! /api/providers` and `GET /api/forges/repository-owners`. Port of the
-//! routes in `apps/api/src/routes.ts`, answered through the plugin host.
-
 use std::collections::HashMap;
 
 use axum::extract::{Query, State};

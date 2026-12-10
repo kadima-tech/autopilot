@@ -1,8 +1,4 @@
-//! Computers: what Settings shows instead of keys.
-//!
-//! One machine can hold several identities (the app's device key, a worker's
-//! runtime key). Settings groups them by the machine id both report, falling
-//! back to the short host name for older clients.
+//! Computers: Settings groups a machine's keys by machine id, falling back to the short host name for older clients.
 
 use std::collections::BTreeMap;
 
@@ -34,15 +30,13 @@ pub struct ComputerView {
     pub last_seen: Option<String>,
     /// Pending if any key waits, approved if any key is approved, else rejected or removed.
     pub approval_state: ClientDeviceApprovalState,
-    /// Harness names a worker on this computer can run right now: installed,
-    /// and signed in here or through an account.
+    /// Installed, and signed in here or through an account.
     #[contract(default)]
     pub harnesses: Vec<String>,
     /// Harnesses a worker here lacks but can install itself.
     #[contract(default)]
     pub installable: Vec<InstallableHarness>,
-    /// Harnesses installed here that cannot run yet: no sign-in on this
-    /// computer and no account covers them. Never in `harnesses`.
+    /// Installed but with no sign-in here and no covering account; never in `harnesses`.
     #[contract(default)]
     pub sign_in: Vec<InstallableHarness>,
     /// Features this install offers that do not work on this computer's OS, with the reason.
@@ -67,8 +61,7 @@ pub fn platform_aliases() -> &'static BTreeMap<String, String> {
     crate::constant_table!("PLATFORM_ALIASES", BTreeMap<String, String>)
 }
 
-/// `process.platform` for an OS name in either spelling: what a worker
-/// reports for `std::env::consts::OS`, and the key of the tables below.
+/// `process.platform` for an OS name in either spelling; the key of the platform tables.
 pub fn process_platform(os: &str) -> String {
     let value = os.trim();
     platform_aliases().get(value).cloned().unwrap_or_else(|| value.to_owned())
@@ -88,8 +81,7 @@ pub fn os_labels() -> &'static BTreeMap<String, String> {
     crate::constant_table!("OS_LABELS", BTreeMap<String, String>)
 }
 
-/// What does not work on each OS, keyed by `process.platform`; the table is
-/// `PLATFORM_LIMITS` in the generated constants.
+/// Keyed by `process.platform`.
 pub fn platform_limit_table() -> &'static BTreeMap<String, Vec<PlatformLimit>> {
     crate::constant_table!("PLATFORM_LIMITS", BTreeMap<String, Vec<PlatformLimit>>)
 }
@@ -140,9 +132,7 @@ pub struct RuntimeHarnessSummary {
 /// Version prefix so the derivation can change without colliding with old ids.
 const MACHINE_ID_DOMAIN: &str = "autopilot-machine-v1:";
 
-/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw OS id
-/// (macOS `IOPlatformUUID`, Windows `MachineGuid`, Linux `/etc/machine-id`). The raw id never leaves
-/// the machine.
+/// `mach_` + 20 hex digits of SHA-256 over the raw OS id (`IOPlatformUUID`, `MachineGuid`, `/etc/machine-id`), which never leaves the machine.
 pub fn machine_id_from_raw(raw: &str) -> Option<String> {
     let normalized = raw.trim().to_lowercase();
     if normalized.is_empty() {
@@ -187,9 +177,7 @@ fn summary_state(keys: &[VaultDeviceView]) -> ClientDeviceApprovalState {
     ClientDeviceApprovalState::Removed
 }
 
-/// Group keys into computers. A key without a machine id joins a computer
-/// that has one when their short host names match. Workers come first, then
-/// computers by name.
+/// A key without a machine id joins one with the same short host name; workers first, then by name.
 pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap<String, RuntimeHarnessSummary>) -> Vec<ComputerView> {
     let mut machine_by_host = BTreeMap::new();
     for key in keys {
@@ -294,9 +282,7 @@ pub const DEFAULT_AGENTS_PER_COMPUTER: i64 = 4;
 /// The most a computer may be set to run at once.
 pub const MAX_AGENTS_PER_COMPUTER: i64 = 64;
 
-/// How many agents a computer runs at once: the limit set for it in the app,
-/// else what its worker asks for, else the deployment's default, else
-/// [`DEFAULT_AGENTS_PER_COMPUTER`]. There is no limit per account or harness.
+/// The app's limit, else the worker's ask, else the deployment default, else [`DEFAULT_AGENTS_PER_COMPUTER`].
 pub fn agents_per_computer(setting: Option<&serde_json::Value>, capabilities: Option<&serde_json::Value>, deployment_default: Option<&serde_json::Value>) -> i64 {
     let whole = |value: Option<&serde_json::Value>| {
         let value = value.filter(|value| !value.is_null() && value.as_str() != Some(""))?;

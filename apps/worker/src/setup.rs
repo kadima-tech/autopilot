@@ -1,11 +1,4 @@
-//! Installing a checkout's dependencies before the agent starts.
-//!
-//! A new worktree has nothing installed. Leaving that to the agent meant a
-//! run could skip it and report its checks as unverified, so the worker does
-//! it: the playbook's `setup` command, or one worked out from the lockfile.
-//! It runs again only when the lockfile (or the command) changes; the
-//! fingerprint of the last install is kept in the worktree's own git dir.
-//! The outcome reaches the agent as a note, and a failure names its error.
+//! Installs a checkout's dependencies before the agent starts; reruns only when the lockfile or command changes.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -15,12 +8,10 @@ use autopilot_contracts::command_line::split_command_line;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 
-/// How long an install may take before it is given up.
 const SETUP_LIMIT: Duration = Duration::from_secs(15 * 60);
-/// The end of the output kept for a failure.
 const OUTPUT_TAIL: usize = 1500;
 
-/// Lockfiles and the install each one implies, first match wins.
+/// First match wins.
 const DETECTED: &[(&str, &str)] = &[
     ("pnpm-lock.yaml", "pnpm install --frozen-lockfile --prefer-offline"),
     ("bun.lock", "bun install --frozen-lockfile"),
@@ -30,19 +21,16 @@ const DETECTED: &[(&str, &str)] = &[
     ("uv.lock", "uv sync --frozen"),
 ];
 
-/// What an install did, for the agent and the run's activity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setup {
-    /// No playbook command and no known lockfile.
     Nothing,
-    /// The last install in this worktree used the same lockfile and command.
     UpToDate { command: String },
     Installed { command: String },
     Failed { command: String, error: String },
 }
 
 impl Setup {
-    /// The line the agent reads at the top of its task; `None` when there is nothing to say.
+    /// `None` when there is nothing to say.
     pub fn note(&self) -> Option<String> {
         match self {
             Setup::Nothing => None,
@@ -56,7 +44,6 @@ impl Setup {
     }
 }
 
-/// The install command for `worktree`: the playbook's, else the one its lockfile implies.
 pub fn command_for(worktree: &Path, explicit: Option<&str>) -> Option<String> {
     if let Some(command) = explicit.map(str::trim).filter(|command| !command.is_empty()) {
         return Some(command.to_owned());
@@ -64,7 +51,6 @@ pub fn command_for(worktree: &Path, explicit: Option<&str>) -> Option<String> {
     DETECTED.iter().find(|(lockfile, _)| worktree.join(lockfile).is_file()).map(|(_, command)| (*command).to_owned())
 }
 
-/// What decides whether an install is still current: the command and every lockfile present.
 fn fingerprint(worktree: &Path, command: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(command.as_bytes());
@@ -77,13 +63,12 @@ fn fingerprint(worktree: &Path, command: &str) -> String {
     hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Where the last install's fingerprint is kept: in the worktree's own git dir, never in the checkout.
+/// In the worktree's own git dir, never in the checkout.
 async fn marker(worktree: &Path) -> Option<PathBuf> {
     let dir = autopilot_worker_kit::git::git(worktree, &["rev-parse", "--absolute-git-dir"]).await.ok()?;
     Some(PathBuf::from(dir.trim()).join("autopilot-setup"))
 }
 
-/// Install `worktree`'s dependencies unless the last install there is still current.
 pub async fn prepare(worktree: &Path, explicit: Option<&str>, env: &[(String, String)], on_progress: &(dyn Fn(&str) + Sync)) -> Setup {
     let Some(command) = command_for(worktree, explicit) else { return Setup::Nothing };
     let print = fingerprint(worktree, &command);

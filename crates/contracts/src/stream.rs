@@ -1,26 +1,11 @@
-//! Messages published through Postgres for the server's `/api/stream`
-//!.
-//!
-//! A writer sends `NOTIFY` on [`STREAM_NOTIFY_CHANNEL`] inside the transaction
-//! that made the change, so a rolled-back write is never announced. Payloads
-//! stay small (Postgres caps them at 8000 bytes): a stored chat or workstream
-//! row travels as a pointer to its `seq`, a refreshed workstream projection as
-//! its id, and a refresh hint as it is. The server listens on this channel
-//! and on [`STREAM_API_NOTIFY_CHANNEL`], where the built-in plugin host
-//! publishes.
-//!
-//! A `runtime-control` message is not for clients: `cancel-run` and
-//! `release-workspaces` tell the worker hub to reach the workers.
+//! Messages published through Postgres `NOTIFY` for the server's `/api/stream`, sent inside the writing
+//! transaction so a rolled-back write is never announced; stored rows travel as pointers to their `seq`.
 
 use serde_json::{json, Map, Value};
 
 use crate::contract;
 
 pub const STREAM_NOTIFY_CHANNEL: &str = "autopilot_stream";
-
-/// Where the built-in plugin host publishes what its plugins announce
-/// (`forwardToStream`), whole or as a pointer.
-pub const STREAM_API_NOTIFY_CHANNEL: &str = "autopilot_stream_api";
 
 /// Postgres refuses a payload of 8000 bytes or more.
 pub const STREAM_NOTIFY_MAX_BYTES: usize = 7999;
@@ -74,7 +59,7 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     Value::Object(message)
 }
 
-/// `{ kind: "chat", surface, id }`: one chat changed without a new row (`ChatEngine.changed`).
+/// `{ kind: "chat", surface, id }`: one chat changed without a new row.
 pub fn chat_hint(surface: &str, id: &str) -> Value {
     json!({ "kind": "chat", "surface": surface, "id": id })
 }
@@ -100,7 +85,7 @@ pub fn release_workspaces(workstream_ids: &[String]) -> Value {
     json!({ "kind": "runtime-control", "action": RuntimeControlAction::ReleaseWorkspaces.as_str(), "workstreamIds": workstream_ids })
 }
 
-/// A notification's payload as the listener reads it (`readBridgedMessage`).
+/// A notification's payload as the listener reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgedMessage {
     /// For the worker hub, never for clients; the normalised message.
@@ -165,8 +150,6 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
         _ => None,
     }
 }
-
-/* What `/api/stream` sends a client. */
 
 /// A stored workstream row.
 pub fn event_message(event: &crate::events::StoredEvent) -> Value {
@@ -242,7 +225,6 @@ mod tests {
             Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))
         );
         assert_eq!(read_bridged_message(r#"{"kind":"runtime-control","action":"release-workspaces","workstreamIds":[]}"#), None);
-        // The runtime decisions and the vault push the former TypeScript API acted on are no longer sent.
         for retired in [
             r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r"}"#,
             r#"{"kind":"runtime-control","action":"push-vault"}"#,

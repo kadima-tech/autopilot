@@ -1,4 +1,3 @@
-// System and session (docs/api/system.yaml) against the running API.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract, type CallOptions } from "./harness";
@@ -21,7 +20,6 @@ test("system and session routes answer as documented", async (t) => {
   const api = await contract(t, ["system"], { AUTOPILOT_API_TOKEN: TOKEN });
   const call = (method: string, path: string, options: CallOptions = {}) => api.call(method, path, { token: TOKEN, ...options });
 
-  // Public routes: health and the session, without and with credentials.
   assert.equal((await api.call("get", "/api/health")).status, 200);
   assert.deepEqual((await api.call("get", "/api/auth/session")).body, { required: true, authenticated: false, profileId: null });
   assert.deepEqual((await call("get", "/api/auth/session")).body, { required: true, authenticated: true, profileId: "profile_default" });
@@ -42,14 +40,12 @@ test("system and session routes answer as documented", async (t) => {
   assert.equal(updates.body.behind, false);
   assert.ok(updates.body.error, "a checkout without origin reports why it could not fetch");
 
-  // Settings, through both write methods.
   assert.equal((await call("get", "/api/settings")).status, 200);
   assert.equal((await call("put", "/api/settings", { body: { autoUpdate: false } })).status, 200);
   assert.equal((await call("post", "/api/settings", { body: { autoUpdate: true } })).status, 200);
   assert.equal((await call("put", "/api/settings", { body: { harnessFallbackOrder: "claude" } })).status, 400);
   assert.equal((await call("post", "/api/settings", { body: {} })).status, 400);
 
-  // A queued run to read back.
   const { runId, workstreamId } = await api.run("task.create", { projectId: "proj_notes", title: "Contract run", objective: "Read back" }, { token: TOKEN });
 
   const usage = await call("get", "/api/usage", { query: { projectId: "proj_notes", period: "week" } });
@@ -57,7 +53,6 @@ test("system and session routes answer as documented", async (t) => {
   assert.equal(usage.body.usage.totals.runs, 1);
   assert.equal((await call("get", "/api/usage", { query: { projectId: "nope" } })).status, 404);
 
-  // Diagnostics.
   assert.equal((await call("get", "/api/debug/leases")).status, 200);
   const projection = await call("get", "/api/debug/projection/{id}", { params: { id: workstreamId } });
   assert.equal(projection.body.workstream.id, workstreamId);

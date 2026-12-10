@@ -1,11 +1,7 @@
-//! What the input components do with what the user does: pure rules the
-//! view calls, so they are tested without a window.
-
 use super::functions::{self, Moment};
 use serde_json::{json, Value};
 
-/// The slider value at `fraction` (0 to 1) along its track, snapped to
-/// `steps` equal divisions when the component asks for them.
+/// `fraction` is 0 to 1.
 pub fn slider_value(min: f64, max: f64, steps: Option<i64>, fraction: f64) -> f64 {
     let fraction = fraction.clamp(0.0, 1.0);
     let span = max - min;
@@ -18,7 +14,6 @@ pub fn slider_value(min: f64, max: f64, steps: Option<i64>, fraction: f64) -> f6
     (value * 1e9).round() / 1e9
 }
 
-/// Where `value` sits along the track, 0 to 1.
 pub fn slider_fraction(min: f64, max: f64, value: f64) -> f64 {
     if max <= min {
         0.0
@@ -27,7 +22,6 @@ pub fn slider_fraction(min: f64, max: f64, value: f64) -> f64 {
     }
 }
 
-/// A number as JSON: an integer when it is one.
 pub fn number_json(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         json!(value as i64)
@@ -36,8 +30,6 @@ pub fn number_json(value: f64) -> Value {
     }
 }
 
-/// The selection after the user toggles `value`: one option at a time for
-/// `mutuallyExclusive`, a set for `multipleSelection`.
 pub fn toggle_choice(selected: &[String], value: &str, multiple: bool) -> Vec<String> {
     if !multiple {
         return vec![value.to_owned()];
@@ -51,8 +43,6 @@ pub fn toggle_choice(selected: &[String], value: &str, multiple: bool) -> Vec<St
     }
 }
 
-/// The options a `filterable` picker shows: a case-insensitive substring
-/// match on the labels. Returns indices into `options`.
 pub fn filter_options(options: &[(String, String)], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     options
@@ -63,7 +53,6 @@ pub fn filter_options(options: &[(String, String)], query: &str) -> Vec<usize> {
         .collect()
 }
 
-/// What to type into a `DateTimeInput`, as a hint.
 pub fn datetime_hint(date: bool, time: bool) -> &'static str {
     match (date, time) {
         (true, true) => "YYYY-MM-DD HH:MM",
@@ -72,9 +61,7 @@ pub fn datetime_hint(date: bool, time: bool) -> &'static str {
     }
 }
 
-/// The ISO 8601 string for what the user typed, or why it is not valid yet.
-/// The date picker and the time picker each write their own part: a date
-/// alone is `YYYY-MM-DD`, a time alone `HH:MM:SS`, both `YYYY-MM-DDTHH:MM:SS`.
+/// A date alone is `YYYY-MM-DD`, a time alone `HH:MM:SS`, both `YYYY-MM-DDTHH:MM:SS`.
 pub fn datetime_iso(text: &str, date: bool, time: bool) -> Result<String, String> {
     let text = text.trim();
     let moment = Moment::parse(text).ok_or_else(|| format!("Use {}", datetime_hint(date, time)))?;
@@ -84,7 +71,6 @@ pub fn datetime_iso(text: &str, date: bool, time: bool) -> Result<String, String
     Ok(datetime_value(&moment, date, time))
 }
 
-/// The ISO 8601 value of a `DateTimeInput` showing `moment`'s fields.
 pub fn datetime_value(moment: &Moment, date: bool, time: bool) -> String {
     let day = format!("{:04}-{:02}-{:02}", moment.year, moment.month, moment.day);
     let clock = format!("{:02}:{:02}:{:02}", moment.hour, moment.minute, moment.second);
@@ -95,27 +81,22 @@ pub fn datetime_value(moment: &Moment, date: bool, time: bool) -> String {
     }
 }
 
-/// What the picker starts from: the input's value, else `today` at 09:00.
 pub fn datetime_start(iso: &str, today: &Moment) -> Moment {
     Moment::parse(iso).unwrap_or(Moment { hour: 9, ..Moment::date(today.year, today.month, today.day) })
 }
 
-/// `moment` with the clock moved by `minutes`, wrapping within its day.
 pub fn shift_clock(moment: &Moment, minutes: i64) -> Moment {
     let now = i64::from(moment.hour) * 60 + i64::from(moment.minute);
     let next = (now + minutes).rem_euclid(24 * 60);
     Moment { hour: (next / 60) as u32, minute: (next % 60) as u32, second: 0, ..*moment }
 }
 
-/// The month `delta` months from `year`-`month`.
 pub fn shift_month(year: i64, month: u32, delta: i64) -> (i64, u32) {
     let index = year * 12 + i64::from(month) - 1 + delta;
     (index.div_euclid(12), (index.rem_euclid(12) + 1) as u32)
 }
 
-/// A month as calendar rows of seven days, the week starting on
-/// `first_weekday` (0 for Sunday); `None` pads before the 1st and after the
-/// last day.
+/// `first_weekday` is 0 for Sunday; `None` pads before the 1st and after the last day.
 pub fn month_grid(year: i64, month: u32, first_weekday: usize) -> Vec<[Option<u32>; 7]> {
     let lead = (Moment::date(year, month, 1).weekday() + 7 - first_weekday % 7) % 7;
     let days = functions::days_in_month(year, month);
@@ -126,14 +107,12 @@ pub fn month_grid(year: i64, month: u32, first_weekday: usize) -> Vec<[Option<u3
         .collect()
 }
 
-/// Whether day `day` of `year`-`month` can be picked within `min` and `max`.
 pub fn day_in_range(year: i64, month: u32, day: u32, min: &str, max: &str) -> bool {
     let key = |m: &Moment| (m.year, m.month, m.day);
     let this = (year, month, day);
     Moment::parse(min).is_none_or(|min| this >= key(&min)) && Moment::parse(max).is_none_or(|max| this <= key(&max))
 }
 
-/// How an ISO value reads in the field.
 pub fn datetime_display(iso: &str, date: bool, time: bool) -> String {
     let Some(m) = Moment::parse(iso) else {
         return iso.to_owned();
@@ -147,7 +126,7 @@ pub fn datetime_display(iso: &str, date: bool, time: bool) -> String {
     }
 }
 
-/// Whether `iso` is within `min` and `max` (either may be empty).
+/// Either bound may be empty.
 pub fn datetime_in_range(iso: &str, min: &str, max: &str) -> bool {
     let key = |text: &str| {
         Moment::parse(text).map(|m| (m.year, m.month, m.day, m.hour, m.minute, m.second))

@@ -1,5 +1,4 @@
-//! A forge credential for git: environment variables and
-//! per-command git configuration, sealed to one runtime's key.
+//! A forge credential for git: environment variables and per-command git configuration, sealed to one runtime's key.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -27,11 +26,7 @@ fn config_count<'a>(base: impl IntoIterator<Item = (&'a str, &'a str)>) -> usize
         .unwrap_or(0)
 }
 
-/// Environment that adds `entries` to git's configuration for one command.
-///
-/// Entries go after any `GIT_CONFIG_*` entries `base` already holds, so a
-/// caller's own per-command configuration is kept. The result holds only the
-/// variables to add, not `base`.
+/// Entries go after the `GIT_CONFIG_*` entries `base` holds; the result holds only the variables to add.
 pub fn git_config_env<'a>(entries: &[GitConfigEntry], base: impl IntoIterator<Item = (&'a str, &'a str)>) -> IndexMap<String, String> {
     let start = config_count(base);
     let mut env = IndexMap::new();
@@ -43,8 +38,7 @@ pub fn git_config_env<'a>(entries: &[GitConfigEntry], base: impl IntoIterator<It
     env
 }
 
-/// Split an environment into its `GIT_CONFIG_*` entries, in order, and the
-/// other variables, so the entries can be re-added after another process's own.
+/// Splits out the `GIT_CONFIG_*` entries, in order, so they can be re-added after another process's own.
 pub fn split_git_config_env(env: &IndexMap<String, String>) -> ForgeGitAccess {
     let mut rest = IndexMap::new();
     let mut indexed: Vec<(u64, GitConfigEntry)> = Vec::new();
@@ -66,9 +60,7 @@ pub fn split_git_config_env(env: &IndexMap<String, String>) -> ForgeGitAccess {
     ForgeGitAccess { env: rest, config: indexed.into_iter().map(|(_, entry)| entry).collect() }
 }
 
-/// What a worker needs to reach a forge with git: the forge's credential as
-/// environment variables and git configuration (credential helpers, URL
-/// rewrites). It travels sealed to the runtime's key (`LeaseGitForge::access`).
+/// Environment variables and git configuration (credential helpers, URL rewrites); travels sealed as `LeaseGitForge::access`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeGitAccess {
     pub env: IndexMap<String, String>,
@@ -81,8 +73,7 @@ pub fn seal_forge_git_access(access: &ForgeGitAccess, recipient_public_key: &str
     seal_bytes_for_recipient(&json, recipient_public_key, None)
 }
 
-/// Open a sealed forge credential with the runtime's secret key. Malformed
-/// members are dropped.
+/// Malformed members are dropped.
 pub fn open_forge_git_access(envelope: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<ForgeGitAccess, String> {
     let bytes = open_sealed_value(envelope, recipient_secret_key)?;
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| "the forge credential is not JSON".to_owned())?;
@@ -114,8 +105,7 @@ pub fn forge_git_access_env<'a>(access: &ForgeGitAccess, base: impl IntoIterator
     env
 }
 
-/// A human name from a remote URL: `git@github.com:acme/notes.git` and
-/// `https://github.com/acme/notes` both become "notes".
+/// `git@github.com:acme/notes.git` and `https://github.com/acme/notes` both become "notes".
 pub fn repository_name_from_remote(remote_url: Option<&str>) -> Option<String> {
     let raw = remote_url.unwrap_or_default().trim();
     if raw.is_empty() {

@@ -1,9 +1,3 @@
-//! Where a workstream's branch stands, in one word: ready to merge, merge
-//! conflicts, CI failing, no branch, and the states between. The selector
-//! draws it as each row's leading glyph, and the header's next-step button
-//! takes its colour (and, when CI fails, its action) from it, so the state
-//! is said once, where it can be acted on.
-
 use crate::actions::{ActionKind, PrimaryAction};
 use crate::api::{ChangeRequest, Workstream};
 use autopilot_contracts::views::WorkstreamKind;
@@ -11,14 +5,11 @@ use crate::present::{glyph, StateMark, Tone};
 use autopilot_contracts::change_request::ChangeRequestStatus;
 use autopilot_contracts::workstream_presentation::{workstream_presentation, PresentationInput, PresentationTone, WorkstreamPresentation};
 
-/// The state the control plane decided (`workstreamPresentation`); the app adds only its glyph and buttons.
 pub use autopilot_contracts::workstream_presentation::WorkstreamState as BranchState;
 
-/// What marks an investigation wherever a workstream is listed or shown: it reports findings to the PM and has no branch or change request.
 pub const INVESTIGATION_BADGE: &str = "Investigation · no PR";
 
-/// The mark that says which step of the workflow a workstream is, wherever it
-/// is listed or shown, or `None` for engineering, which looks as it always has.
+/// `None` for engineering.
 pub fn kind_badge(ws: &Workstream) -> Option<&'static str> {
     match ws.kind() {
         WorkstreamKind::Work => None,
@@ -27,9 +18,7 @@ pub fn kind_badge(ws: &Workstream) -> Option<&'static str> {
     }
 }
 
-/// How the header names a hand-off, read from `ws`'s side: `incoming` for a
-/// workstream that handed control to it (`previous`), else one it handed
-/// control to (`next`).
+/// `incoming` for a workstream that handed control to `ws`, else one `ws` handed control to.
 pub fn link_label(relation: &str, incoming: bool) -> &'static str {
     match (relation, incoming) {
         ("continue", true) => "Continues",
@@ -41,11 +30,9 @@ pub fn link_label(relation: &str, incoming: bool) -> &'static str {
     }
 }
 
-/// The glyph for merge conflicts: two lines that do not meet.
 pub const CONFLICT_GLYPH: &str = "≠";
 
-/// How the workstream is shown: as the control plane sent it, else from the
-/// same contract rules (a view from an older control plane, or the cache).
+/// Falls back to the contract rules for a view from an older control plane or the cache.
 pub fn presentation(ws: &Workstream) -> WorkstreamPresentation {
     ws.presentation.clone().unwrap_or_else(|| {
         workstream_presentation(&PresentationInput {
@@ -58,13 +45,11 @@ pub fn presentation(ws: &Workstream) -> WorkstreamPresentation {
             ci: ws.ci.clone(),
             attention_count: ws.attentions.len() as i64,
             latest_run_status: ws.latest_run.as_ref().map(|run| run.status.clone()),
-            // Every read-only step reports rather than merges, as the control plane decides it.
             investigation: ws.kind().read_only(),
         })
     })
 }
 
-/// Where the workstream's branch stands.
 pub fn branch_state(ws: &Workstream) -> BranchState {
     presentation(ws).state
 }
@@ -97,7 +82,6 @@ pub fn tone_of(tone: PresentationTone) -> Tone {
     }
 }
 
-/// The selector's glyph, the header's next-step button and its colour for a state.
 pub trait BranchMarks {
     fn mark(self) -> StateMark;
     fn action(self, action: Option<PrimaryAction>) -> Option<PrimaryAction>;
@@ -119,8 +103,7 @@ impl BranchMarks for BranchState {
         StateMark::new(glyph, self.label(), tone_of(self.tone()))
     }
 
-    /// CI failing turns a merge into "view the failing runs", since merging
-    /// over a red build is the forge's call, not the default.
+    /// CI failing turns a merge into "view the failing runs"; merging over a red build is the forge's call.
     fn action(self, action: Option<PrimaryAction>) -> Option<PrimaryAction> {
         let label = self.label().to_owned();
         action.map(|action| match (self, action.kind) {
@@ -152,7 +135,6 @@ impl BranchMarks for BranchState {
     }
 }
 
-/// A button colour, named by what the step means rather than by how it looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonTone {
     Plain,

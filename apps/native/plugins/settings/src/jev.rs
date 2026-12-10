@@ -1,5 +1,4 @@
-//! Settings › Harness defaults: the install-wide Jev key. Projects without a
-//! key of their own route models with it, and voice mode answers through it.
+//! Projects without a Jev key of their own route models with the install-wide key; voice mode answers through it.
 
 use autopilot_kit::jev_key::{JevKeyChanged, JevKeyField};
 use autopilot_kit::screen::{self, section_head};
@@ -11,7 +10,6 @@ use gpui::{div, prelude::*, px, Context, Entity, Subscription, Window};
 
 pub struct InstallJevPanel {
     client: ApiClient,
-    /// Whether a key exists, once the control plane has said.
     jev: Option<InstallJevView>,
     field: Entity<JevKeyField>,
     _changed: Subscription,

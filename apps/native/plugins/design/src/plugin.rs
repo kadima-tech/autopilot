@@ -1,5 +1,3 @@
-//! The Design view as the host sees it.
-
 use super::{preview, DesignScreen};
 use autopilot_kit::screen;
 use autopilot_kit::OtherTabs;
@@ -14,9 +12,7 @@ use gpui::{AnyView, App, Context, Entity, Window};
 use serde_json::Value;
 
 pub const PLUGIN: &str = "autopilot.design";
-/// The slot the tab strip fills.
 const TABS_SLOT: &str = "tabs";
-/// The slot other plugins add Design chat widgets to.
 const CHAT_SLOT: &str = "chat";
 
 pub struct DesignPlugin;

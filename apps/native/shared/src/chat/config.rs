@@ -1,20 +1,14 @@
-//! A configuration request in a chat: the destination, scope and masked
-//! presence a widget shows, and the wording the protected reply uses.
-//!
-//! The value is never part of this type. It goes straight from the masked
-//! field to the control plane and the conversation only ever sees the status
-//! metadata the server projects.
+//! The value is never part of these types; the conversation only sees the status the server projects.
 
 use crate::de;
 use serde_json::Value;
 
 /// The one indicator a stored secret ever shows in the transcript.
 pub const CONFIGURATION_MASK: &str = "••••••••";
-/// Mirrors `MAX_CONFIGURATION_VALUE` in the contracts.
+/// Must match `MAX_CONFIGURATION_VALUE` in the contracts.
 pub const MAX_CONFIGURATION_VALUE: usize = 16 * 1024;
 
-/// Where a requested value lives. Project is the default; account is shared
-/// only when the user deliberately chooses it.
+/// Account is shared only when the user deliberately chooses it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ConfigurationScope {
     #[default]
@@ -40,7 +34,6 @@ impl ConfigurationScope {
         }
     }
 
-    /// The scope control's label.
     pub fn label(self) -> &'static str {
         match self {
             ConfigurationScope::Project => "This project",
@@ -48,7 +41,6 @@ impl ConfigurationScope {
         }
     }
 
-    /// What choosing this scope means, stated before the value is submitted.
     pub fn hint(self) -> &'static str {
         match self {
             ConfigurationScope::Project => "Only this project can use it",
@@ -57,7 +49,6 @@ impl ConfigurationScope {
     }
 }
 
-/// The request as the server projected it into the `config.request` widget.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigurationRequestView {
     pub id: String,
@@ -76,7 +67,6 @@ pub struct ConfigurationRequestView {
 }
 
 impl ConfigurationRequestView {
-    /// Parse `{ "request": { … } }`, the widget data the projection emits.
     pub fn from_data(data: &Value) -> Option<Self> {
         let request = data.get("request")?;
         let id = de::text_at(request, "id");
@@ -110,7 +100,6 @@ impl ConfigurationRequestView {
         self.status == "revoked"
     }
 
-    /// A missing required value is why the card needs attention.
     pub fn required_now(&self) -> bool {
         self.required && !self.is_set()
     }
@@ -120,7 +109,6 @@ impl ConfigurationRequestView {
         self.value_scope.unwrap_or(self.requested_scope)
     }
 
-    /// What the card's one button says for this state.
     pub fn action_label(&self) -> &'static str {
         if self.is_set() {
             "Replace or revoke"
@@ -129,7 +117,6 @@ impl ConfigurationRequestView {
         }
     }
 
-    /// The destination line, shown before submission.
     pub fn destination_line(&self) -> String {
         match self.name.is_empty() {
             true => "the project's credential store".to_owned(),
@@ -138,7 +125,7 @@ impl ConfigurationRequestView {
         }
     }
 
-    /// A short status line that never contains the value.
+    /// Never contains the value.
     pub fn status_text(&self, now: i64) -> String {
         if self.is_set() {
             let mut parts = vec![self
@@ -171,7 +158,6 @@ impl ConfigurationRequestView {
         }
     }
 
-    /// The input refuses an empty value, and caps what the server accepts.
     pub fn validate(&self, value: &str) -> Option<String> {
         if value.trim().is_empty() {
             return Some("Enter a value before saving.".to_owned());
@@ -182,14 +168,11 @@ impl ConfigurationRequestView {
         None
     }
 
-    /// What the protected reply says it will do with the submitted value.
     pub fn submit_line(&self, scope: ConfigurationScope) -> String {
         format!("Saving to {} · {}", self.destination_line(), scope.hint())
     }
 }
 
-/// The two commands the protected reply sends. Kept here so the native API
-/// and the API tests agree on the payload shape.
 pub fn save_payload(request_id: &str, value: &str, scope: ConfigurationScope) -> Value {
     serde_json::json!({ "requestId": request_id, "value": value, "scope": scope.as_str() })
 }

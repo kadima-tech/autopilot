@@ -1,9 +1,3 @@
-//! A rough note from anywhere: the quick-capture dialog (`CaptureWorkspace`),
-//! the persistent prompt for notes Autopilot could not place
-//! (`CapturePrompt`), the dialog that resolves them (`CaptureResolve`) and the
-//! toast for a filed note (`CaptureNotice`). The wording, payloads and status
-//! rules are `autopilot_shared::capture`.
-
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::capture::{self as rules, NoteCapture, Status};
@@ -23,7 +17,6 @@ actions!(capture, [ToggleCapture, CloseCapture]);
 
 const CONTEXT: &str = "Capture";
 
-/// ⌘⇧M from any screen; Escape closes whichever capture dialog is open.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("cmd-shift-m", ToggleCapture, Some("Engineering")),
@@ -31,7 +24,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// The top bar's Capture button, with the count of notes awaiting a project.
 pub fn trigger(
     awaiting: usize,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -45,7 +37,6 @@ pub fn trigger(
 
 pub struct CaptureCenter {
     client: ApiClient,
-    /// Where focus goes back to when a dialog closes.
     host_focus: FocusHandle,
     focus: FocusHandle,
     captures: Vec<NoteCapture>,
@@ -62,7 +53,6 @@ pub struct CaptureCenter {
     _input: Vec<Subscription>,
 }
 
-/// "Open note": show this project's Notes on the Planning screen.
 pub struct OpenNotes(pub String);
 
 impl EventEmitter<OpenNotes> for CaptureCenter {}
@@ -120,7 +110,6 @@ impl CaptureCenter {
             cx,
             |client| rules::list(&client),
             |this, result, _| {
-                // A failed read keeps what the stream already delivered.
                 if let Ok(captures) = result {
                     this.captures = captures;
                 }
@@ -142,8 +131,6 @@ impl CaptureCenter {
             _ => {}
         }
     }
-
-    /* Quick capture ---------------------------------------------------- */
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
@@ -214,8 +201,6 @@ impl CaptureCenter {
         );
         cx.notify();
     }
-
-    /* Resolve ---------------------------------------------------------- */
 
     fn open_resolve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.resolve_open = true;
@@ -307,8 +292,6 @@ impl CaptureCenter {
         cx.notify();
     }
 
-    /* Notice ----------------------------------------------------------- */
-
     fn expire_notice(&mut self, id: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -351,8 +334,6 @@ impl CaptureCenter {
         }
         self.dismiss_notice(cx);
     }
-
-    /* Rendering -------------------------------------------------------- */
 
     fn render_quick(&self, cx: &mut Context<Self>) -> AnyElement {
         let can_submit = rules::can_submit(self.input.read(cx).text());
@@ -658,7 +639,6 @@ impl Render for CaptureCenter {
         } else {
             None
         };
-        // Bottom right above the status bar; the dialogs anchor to the window.
         div()
             .absolute()
             .right(px(16.))

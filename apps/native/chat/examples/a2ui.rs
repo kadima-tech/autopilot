@@ -1,12 +1,3 @@
-//! A planning conversation with A2UI v1.0 surfaces in the agent's answers: a
-//! decision card, a choice, a form and the rest of the basic catalog.
-//!
-//!   cargo run -p autopilot-chat --example a2ui [-- --capture out.png] [--picker] [--answered] [--transcript conversation.json]
-//!
-//! `--transcript conversation.json` draws a recorded conversation instead: a
-//! JSON array of `{"role": "user" | "agent", "text": "…"}`, such as a real
-//! agent's answers to the `ui.a2ui` instructions.
-
 use autopilot_shared::chat::a2ui::BASIC_CATALOG_ID;
 use serde_json::{json, Value};
 use autopilot_chat::{chat_view, widgets, ChatSource, ChatViewModel, Outcome, SendMode};
@@ -51,8 +42,6 @@ impl ChatSource for Fixed {
     fn load_older(&mut self, _: &mut Context<Self>) {}
 }
 
-/// The app's root styling around the chat, or around the launch kit alone
-/// with its date picker open (`--picker`).
 struct Root(AnyView);
 
 impl Render for Root {
@@ -70,7 +59,6 @@ impl Render for Root {
     }
 }
 
-/// A view with room around it.
 struct Padded(AnyView);
 
 impl Render for Padded {
@@ -79,7 +67,6 @@ impl Render for Padded {
     }
 }
 
-/// A fenced block of A2UI v1.0 messages, as an agent writes it.
 fn fence(messages: Value) -> String {
     format!("```a2ui\n{}\n```", serde_json::to_string_pretty(&messages).unwrap_or_default())
 }
@@ -101,7 +88,6 @@ fn create(id: &str, components: Vec<Value>, data: Value) -> Value {
         "components": components, "dataModel": data}})
 }
 
-/// A decision card: one button per decision.
 fn scope_surface() -> String {
     let event = |name: &str, said: &str| json!({"event": {"name": name, "userMessage": said}});
     let mut components = vec![
@@ -116,7 +102,6 @@ fn scope_surface() -> String {
     fence(json!([create("rollout_scope", components, json!({}))]))
 }
 
-/// A choice: pick one, then send. The button is disabled until a pick.
 fn timing_surface() -> String {
     let required = json!([{"condition": {"@call": "required", "args": {"value": {"@path": "/when"}}}, "message": "Choose a review time first."}]);
     let action = json!({"event": {"name": "choose_review", "userMessage": {"@call": "formatString", "args": {"value": "Chose ${/when/0}"}},
@@ -134,7 +119,6 @@ fn timing_surface() -> String {
     fence(json!([create("review_timing", components, json!({"when": []}))]))
 }
 
-/// A form: bound fields, checks, and the data model in the action's context.
 fn details_surface() -> String {
     let checks = json!([{"condition": {"@call": "required", "args": {"value": {"@path": "/details/priority"}}}, "message": "Pick a review priority."}]);
     let action = json!({"event": {"name": "send_rollout_details", "userMessage": "Sent rollout details",
@@ -155,8 +139,6 @@ fn details_surface() -> String {
     fence(json!([create("rollout_details", components, json!({"details": {"priority": [], "notes": "", "after": ""}}))]))
 }
 
-/// The rest of the catalog: a template list, tabs, a slider, a checkbox, a
-/// date, icons and a divider, bound to one data model.
 fn catalog_surface() -> String {
     let components = vec![
         json!({"id": "root", "component": "Card", "child": "tabs"}),
@@ -188,7 +170,6 @@ fn catalog_surface() -> String {
     fence(json!([create("rollout_catalog", components, data)]))
 }
 
-/// Media, icons, a date-and-time picker and locale formatting.
 fn media_surface() -> String {
     const MEDIA: &str = "https://interactive-examples.mdn.mozilla.net/media";
     let icon = |id: &str, name: &str| json!({"id": id, "component": "Icon", "name": name});
@@ -224,7 +205,6 @@ fn media_surface() -> String {
     fence(json!([create("launch_kit", components, data)]))
 }
 
-/// A later message changing an earlier surface, and one that is not valid.
 fn update_message() -> String {
     fence(json!([
         {"version": "1.0", "updateDataModel": {"surfaceId": "rollout_catalog", "path": "/settings/budget", "value": 30}}
@@ -272,7 +252,6 @@ fn model() -> ChatViewModel {
     }
 }
 
-/// A recorded conversation, from `--transcript`.
 fn transcript(path: &str) -> ChatViewModel {
     let raw = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("could not read {path}: {error}"));
     let messages: Vec<Value> = serde_json::from_str(&raw).unwrap_or_else(|error| panic!("{path} is not a JSON array: {error}"));

@@ -1,8 +1,3 @@
-//! Pure presentation helpers for native views.
-//!
-//! These mirror the former workbench wording (WorkstreamList, DetailPane,
-//! DiffView) so a screen reads the same as the implementation it replaced.
-
 use crate::api::{NumStat, Workstream};
 use std::ops::Range;
 
@@ -49,24 +44,19 @@ pub fn status_label(status: &str) -> &str {
     }
 }
 
-/// The work is ready to review or waiting in the merge queue: the sidebar's
-/// Review & Merge group, and when the verification panel opens by itself.
 pub fn awaiting_review(status: &str) -> bool {
     matches!(status, "ready_for_review" | "ready_to_merge")
 }
 
-/// A search box's query as [`contains_needle`] compares it: trimmed, lower case.
 pub fn search_needle(query: &str) -> String {
     query.trim().to_lowercase()
 }
 
-/// Whether any of `fields` contains `needle`, ignoring case. An empty
-/// needle matches everything; the caller passes it trimmed and lowercased.
+/// An empty needle matches everything; the caller passes it trimmed and lowercased.
 pub fn contains_needle(fields: &[&str], needle: &str) -> bool {
     needle.is_empty() || fields.iter().any(|field| field.to_lowercase().contains(needle))
 }
 
-/// The English plural suffix for `count`: `""` for one, `"s"` otherwise.
 pub fn plural<N: PartialEq + From<u8>>(count: N) -> &'static str {
     if count == N::from(1) {
         ""
@@ -75,13 +65,11 @@ pub fn plural<N: PartialEq + From<u8>>(count: N) -> &'static str {
     }
 }
 
-/// `"1 file"`, `"3 files"`.
 pub fn count_noun(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", plural(count))
 }
 
-/// Up to two capitals standing for a name: an assignee's avatar, a project's
-/// tile in the rail. "Ada Lovelace" is "AL", "ada" is "AD", blank is "?".
+/// "Ada Lovelace" is "AL", "ada" is "AD", blank is "?".
 pub fn initials(name: &str) -> String {
     let parts: Vec<&str> = name.split_whitespace().collect();
     match parts.as_slice() {
@@ -96,7 +84,6 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-/// The web's `statusTone`: the dot or chip colour for a workstream status.
 pub fn workstream_tone(status: &str) -> Tone {
     match status {
         "done" | "running" => Tone::Green,
@@ -107,8 +94,7 @@ pub fn workstream_tone(status: &str) -> Tone {
     }
 }
 
-/// Seconds since the Unix epoch for an ISO-8601 UTC timestamp as produced by
-/// `Date.toISOString()` (`2026-01-01T12:00:00.000Z`). Offsets are honoured.
+/// Seconds since the Unix epoch; offsets are honoured.
 pub fn parse_iso_seconds(iso: &str) -> Option<i64> {
     let iso = iso.trim();
     if iso.len() < 19 {
@@ -155,8 +141,7 @@ pub fn now_seconds() -> i64 {
         .unwrap_or(0)
 }
 
-/// The chat's duration buckets between two ISO-8601 timestamps. Empty when
-/// either side is unreadable or the span is not positive.
+/// Empty when either side is unreadable or the span is not positive.
 pub fn format_duration(from: &str, to: &str) -> String {
     let (Some(start), Some(end)) = (parse_iso_seconds(from), parse_iso_seconds(to)) else {
         return String::new();
@@ -164,8 +149,6 @@ pub fn format_duration(from: &str, to: &str) -> String {
     format_elapsed(start, end)
 }
 
-/// The chat's duration buckets for a span that is still running. Clients tick
-/// this once a second while an activity burst is live.
 pub fn format_elapsed(start: i64, end: i64) -> String {
     if end <= start {
         return String::new();
@@ -185,7 +168,6 @@ pub fn format_elapsed(start: i64, end: i64) -> String {
     format!("{}h {}m", minutes / 60, minutes % 60)
 }
 
-/// Same buckets as the web `relativeTime`.
 pub fn relative_time(iso: &str, now: i64) -> String {
     let Some(then) = parse_iso_seconds(iso) else {
         return String::new();
@@ -208,7 +190,7 @@ pub fn relative_time(iso: &str, now: i64) -> String {
     format!("{}d ago", (h as f64 / 24.0).round() as i64)
 }
 
-/// `HH:MM` in the machine's local time, like the web's `toLocaleTimeString`.
+/// `HH:MM` in the machine's local time.
 pub fn clock(iso: &str) -> String {
     match parse_iso_seconds(iso) {
         Some(seconds) => clock_at_offset(seconds, local_offset_seconds(seconds)),
@@ -216,7 +198,7 @@ pub fn clock(iso: &str) -> String {
     }
 }
 
-/// The calendar date of a day count since the Unix epoch (Howard Hinnant's civil-from-days).
+/// Howard Hinnant's civil-from-days.
 pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -256,7 +238,6 @@ pub fn clock_seconds(iso: &str) -> String {
     }
 }
 
-/// How old something read at `iso` is, in words: "43 minutes", "2 hours".
 pub fn age_words(iso: &str, now: i64) -> String {
     let Some(then) = parse_iso_seconds(iso) else {
         return String::new();
@@ -281,9 +262,7 @@ pub fn age_in_words(seconds: i64) -> String {
     }
 }
 
-/// A state at a glance: a glyph whose shape carries the state without its
-/// colour, a short label, and the tone it is coloured in. The workstream
-/// header and the selector say work and CI state in this one vocabulary.
+/// The glyph's shape carries the state without its colour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateMark {
     pub glyph: &'static str,
@@ -297,7 +276,6 @@ impl StateMark {
     }
 }
 
-/// The glyphs of [`StateMark`]: each state family has its own shape.
 pub mod glyph {
     /// Done well: passed, merged.
     pub const DONE: &str = "●";
@@ -313,7 +291,6 @@ pub mod glyph {
     pub const NONE: &str = "○";
 }
 
-/// Where a branch's change request lives, for how it is named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forge {
     GitHub,
@@ -323,7 +300,6 @@ pub enum Forge {
 }
 
 impl Forge {
-    /// The forge of a provider id (`github`, `gitlab`, `local`, …).
     pub fn of(provider: Option<&str>) -> Self {
         match provider.unwrap_or_default() {
             "github" => Self::GitHub,
@@ -332,7 +308,6 @@ impl Forge {
         }
     }
 
-    /// "PR #412" / "MR !77": how the forge names a change request.
     pub fn change_ref(self, number: i64) -> String {
         match self {
             Self::GitLab => format!("MR !{number}"),
@@ -342,7 +317,6 @@ impl Forge {
     }
 }
 
-/// The forge a workstream's change request lives on: its own provider, else its repository's.
 pub fn workstream_forge(ws: &Workstream) -> Forge {
     Forge::of(ws.pr_provider.as_deref().or(ws.repo_provider.as_deref()))
 }
@@ -352,8 +326,7 @@ pub fn clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
     format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)
 }
 
-/// The local UTC offset in effect at `utc_seconds` (so DST is per instant),
-/// from the C library's zone database.
+/// Per instant, so DST applies, from the C library's zone database.
 #[cfg(unix)]
 pub fn local_offset_seconds(utc_seconds: i64) -> i64 {
     let time = utc_seconds as libc::time_t;
@@ -371,9 +344,7 @@ pub fn local_offset_seconds(_utc_seconds: i64) -> i64 {
     0
 }
 
-/// A status word and its reason on one line: `Resumed · from the last
-/// checkpoint`. A reason that already opens with the word (`Paused on the
-/// 5-hour limit…`) is the whole line, so the word is never said twice.
+/// A reason that already opens with the word is the whole line, so the word is never said twice.
 pub fn lead_with_reason(lead: &str, reason: &str) -> String {
     let reason = reason.trim();
     if reason.is_empty() {
@@ -385,8 +356,6 @@ pub fn lead_with_reason(lead: &str, reason: &str) -> String {
     }
 }
 
-/// Markdown as one line of plain prose for a header: code blocks and rules
-/// dropped, list items and headings run together.
 pub fn summary_line(markdown: &str) -> String {
     use crate::markdown::{parse, plain, Block};
     fn collect(blocks: &[Block], out: &mut Vec<String>) {
@@ -414,7 +383,6 @@ pub fn summary_line(markdown: &str) -> String {
     short(&line, 300)
 }
 
-/// The detail header's "sessionAdapter / model" line.
 pub fn session_label(workstream: &Workstream) -> Option<String> {
     if let Some(run) = &workstream.latest_run {
         let model = run
@@ -444,10 +412,6 @@ pub enum Tone {
     Accent,
 }
 
-/// `text` on one line (whitespace runs collapsed), at most `max` characters:
-/// a longer one keeps `max - 1` and ends in "…".
-/// The text as one paragraph: every run of whitespace, line breaks
-/// included, becomes a single space.
 pub fn one_paragraph(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -514,7 +478,6 @@ fn hunk_starts(header: &str) -> (u32, u32) {
     (old, new)
 }
 
-/// Parse a unified `git diff` patch into a flat, render-ready line list.
 pub fn parse_patch(patch: &str) -> ParsedDiff {
     let mut parsed = ParsedDiff::default();
     let (mut old, mut new) = (0u32, 0u32);
@@ -615,8 +578,7 @@ pub fn parse_patch(patch: &str) -> ParsedDiff {
 }
 
 impl ParsedDiff {
-    /// The rows of one file: its header through the line before the next file.
-    /// None when the patch carries no hunks for it (a binary or left-out file).
+    /// `None` when the patch carries no hunks for it (a binary or left-out file).
     pub fn file_lines(&self, path: &str) -> Option<Range<usize>> {
         let index = self.files.iter().position(|file| file.path == path)?;
         let start = self.files[index].first_line;
@@ -631,17 +593,12 @@ pub struct DiffFileEntry {
     pub path: String,
     pub additions: i64,
     pub deletions: i64,
-    /// The patch carries rows for this file, so it can be shown; a binary or
-    /// left-out file is still listed but has no textual diff.
     pub has_patch: bool,
 }
 
-/// The files to list. `numstat` includes binary files the patch has no hunks
-/// for, so it is preferred; a response without it falls back to the patch's
-/// own headers.
+/// Prefers `numstat`, which lists binary files the patch has no hunks for.
 pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFileEntry> {
-    // A file header alone is not a textual diff: binary and rename-only files
-    // have one, and the forge may have left every hunk out.
+    // Binary and rename-only files have a header, and the forge may have left every hunk out.
     let has_patch = |path: &str| {
         parsed
             .file_lines(path)
@@ -662,9 +619,7 @@ pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFi
     let mut entries: Vec<DiffFileEntry> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for file in numstat {
-        // `git --numstat` spells a rename `old => new`; the patch header and
-        // the per-file rows already name the new path, so the parse below is
-        // the entry to keep.
+        // The patch already names the new path, so the parsed entry is the one to keep.
         if file.path.contains(" => ") {
             continue;
         }
@@ -691,8 +646,6 @@ pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFi
     entries
 }
 
-/// The file to show after a refresh: the one that was open while it still
-/// exists, otherwise the first. A refresh never moves the reader elsewhere.
 pub fn keep_diff_file(current: Option<&str>, files: &[DiffFileEntry]) -> Option<String> {
     current
         .and_then(|path| files.iter().find(|file| file.path == path))
@@ -794,8 +747,7 @@ mod tests {
             "2h 7m"
         );
 
-        // A live tick measures from the stored start to each new "now"; it
-        // never goes backwards when the next event is late.
+        // A live tick never goes backwards when the next event is late.
         assert_eq!(format_elapsed(0, 5), "5s");
         assert_eq!(format_elapsed(0, 65), "1m 5s");
         assert_eq!(format_elapsed(0, 3600), "1h 0m");
@@ -899,7 +851,6 @@ mod tests {
     }
 }
 
-/// Standard tab-strip keyboard navigation. The UI supplies focus handles.
 pub fn tab_key_index(current: usize, count: usize, key: &str) -> Option<usize> {
     if count == 0 {
         return None;

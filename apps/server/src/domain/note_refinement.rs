@@ -1,5 +1,4 @@
-//! Refinement sessions: port of `apps/api/src/domain/note-refinement.ts`. The
-//! sessions' breakouts are `planning_refinement.rs`.
+//! The sessions' breakouts are `planning_refinement.rs`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +16,7 @@ use crate::db::{iso, stored_json, stored_object};
 use crate::domain::ids::new_id;
 use crate::domain::project_notes::{self, known, ticket_links, NoteFilter};
 
-/// A JSON list column as strings (`jsonList`); anything else is empty.
+/// A JSON list column as strings; anything else is empty.
 fn json_list(value: Option<Value>) -> Vec<String> {
     match value.as_ref().map(stored_json) {
         Some(Value::Array(items)) => items.iter().map(|item| autopilot_contracts::js::to_string(Some(item)).unwrap_or_else(|| "null".into())).collect(),
@@ -33,7 +32,7 @@ fn string_field(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(str::to_string)
 }
 
-/// A session is complete once no draft waits and every note is dismissed or promoted (`refreshRefinementSessionState`).
+/// A session is complete once no draft waits and every note is dismissed or promoted.
 pub async fn refresh_refinement_session_state(db: &PgPool, session_id: &str) -> sqlx::Result<()> {
     let pending: i64 = sqlx::query_scalar(
         "select count(*) from planning_actions where status = 'pending' and action->>'kind' = 'refine_note' and action->>'sessionId' = $1",
@@ -51,7 +50,6 @@ pub async fn refresh_refinement_session_state(db: &PgPool, session_id: &str) -> 
     Ok(())
 }
 
-/// Close every session in a conversation whose refinement is complete, when a turn there ends (`closeCompletedRefinementSessions`).
 pub async fn close_completed_refinement_sessions(db: &PgPool, conversation_id: &str) -> sqlx::Result<()> {
     let open: Vec<String> = sqlx::query_scalar("select id from note_refinement_sessions where conversation_id = $1 and status = 'open'")
         .bind(conversation_id)
@@ -63,8 +61,7 @@ pub async fn close_completed_refinement_sessions(db: &PgPool, conversation_id: &
     Ok(())
 }
 
-/// Reopen a conversation's closed sessions, as a follow-up reopens a finished
-/// workstream, unless another open session now holds one of their notes (`reopenRefinementSessions`).
+/// Unless another open session now holds one of their notes.
 pub async fn reopen_refinement_sessions(tx: &mut sqlx::PgConnection, conversation_id: &str) -> sqlx::Result<()> {
     sqlx::query(
         "update note_refinement_sessions s
@@ -83,9 +80,7 @@ pub async fn reopen_refinement_sessions(tx: &mut sqlx::PgConnection, conversatio
     Ok(())
 }
 
-/// Every refinement session in one PM conversation, newest first. Proposals
-/// are read from `planning_actions` by `sessionId`; the session tables carry
-/// only scope and per-note state.
+/// Proposals are read from `planning_actions` by `sessionId`; the session tables carry only scope and per-note state.
 pub async fn list_refinement_sessions(db: &PgPool, project_id: &str, conversation_id: &str) -> anyhow::Result<Vec<NoteRefinementSession>> {
     let sessions = sqlx::query(
         "select * from note_refinement_sessions where project_id = $1 and conversation_id = $2 order by created_at desc, id desc",
@@ -199,8 +194,7 @@ pub async fn list_refinement_sessions(db: &PgPool, project_id: &str, conversatio
         .collect()
 }
 
-/// The notes a refinement may cover: the named ones (each must exist), or up
-/// to twelve unrefined ones (`scopeNotesForRefinement`).
+/// The named notes (each must exist), or up to twelve unrefined ones.
 pub async fn scope_notes_for_refinement(db: &PgPool, project_id: &str, note_ids: Option<&[String]>) -> anyhow::Result<Result<Vec<ProjectNoteView>, String>> {
     if let Some(ids) = note_ids.filter(|ids| !ids.is_empty()) {
         let mut notes = Vec::new();
@@ -240,12 +234,10 @@ pub fn unique(ids: &[String]) -> Vec<&String> {
     seen
 }
 
-/// One session of a conversation (`getRefinementSession`).
 pub async fn get_refinement_session(db: &PgPool, project_id: &str, conversation_id: &str, session_id: &str) -> anyhow::Result<Option<NoteRefinementSession>> {
     Ok(list_refinement_sessions(db, project_id, conversation_id).await?.into_iter().find(|session| session.id == session_id))
 }
 
-/// One session by id, from whichever conversation holds it (`getRefinementSessionById`).
 pub async fn get_refinement_session_by_id(db: &PgPool, project_id: &str, session_id: &str) -> anyhow::Result<Option<NoteRefinementSession>> {
     let conversation: Option<String> = sqlx::query_scalar("select conversation_id from note_refinement_sessions where id = $1 and project_id = $2")
         .bind(session_id)
@@ -258,7 +250,6 @@ pub async fn get_refinement_session_by_id(db: &PgPool, project_id: &str, session
     }
 }
 
-/// Where a live session lives and which notes it holds (`OpenRefinement`).
 pub struct OpenRefinement {
     pub id: String,
     pub conversation_id: String,
@@ -266,7 +257,6 @@ pub struct OpenRefinement {
     pub note_ids: Vec<String>,
 }
 
-/// Live sessions that already cover any of `note_ids` (`openRefinementsForNotes`).
 pub async fn open_refinements_for_notes(db: &PgPool, project_id: &str, note_ids: &[String]) -> anyhow::Result<Vec<OpenRefinement>> {
     if note_ids.is_empty() {
         return Ok(Vec::new());
@@ -328,7 +318,6 @@ pub async fn create_refinement_session(db: &PgPool, project_id: &str, conversati
         .ok_or_else(|| anyhow::anyhow!("The refinement session could not be read back."))
 }
 
-/// What the discussion did to one draft (`recordDraftRevision`).
 pub async fn record_draft_revision(db: &PgPool, session_id: &str, action_id: &str, kind: &str, reason: &str, fields: &[&str], related: &[String]) -> sqlx::Result<()> {
     sqlx::query("insert into note_refinement_revisions(id, session_id, action_id, kind, reason, fields, related_action_ids) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)")
         .bind(new_id("nrev"))
@@ -343,7 +332,7 @@ pub async fn record_draft_revision(db: &PgPool, session_id: &str, action_id: &st
     Ok(())
 }
 
-/// Every open session item of a note becomes promoted once a ticket exists (`markNotePromotedInRefinements`).
+/// Every open session item of a note becomes promoted once a ticket exists.
 pub async fn mark_note_promoted_in_refinements(db: &PgPool, note_id: &str) -> sqlx::Result<()> {
     sqlx::query("update note_refinement_items set state = 'promoted', reason = '', updated_at = now() where note_id = $1 and state <> 'dismissed'")
         .bind(note_id)
@@ -352,8 +341,7 @@ pub async fn mark_note_promoted_in_refinements(db: &PgPool, note_id: &str) -> sq
     Ok(())
 }
 
-/// Dismiss one note from a session; the note is soft-hidden with the reason
-/// (`dismissNoteInRefinement`). The note as it is afterwards.
+/// The note is soft-hidden with the reason; answers the note as it is afterwards.
 pub async fn dismiss_note_in_refinement(
     db: &PgPool,
     project_id: &str,
@@ -423,7 +411,7 @@ pub async fn dismiss_note_in_refinement(
     })
 }
 
-/// Lower-cased words of four letters or more, without filler (`tokens`).
+/// Lower-cased words of four letters or more, without filler.
 fn tokens(value: &str) -> HashSet<String> {
     const SKIP: [&str; 9] = ["this", "that", "with", "from", "into", "should", "would", "when", "then"];
     value
@@ -442,9 +430,7 @@ fn ticket_kind(kind: Option<&str>) -> &'static str {
     }
 }
 
-/// The scoped read a PM gets before proposing: the notes with their bodies,
-/// the tickets they produced, related open tickets, and the conventions
-/// (`loadRefinementContext`).
+/// The notes with their bodies, the tickets they produced, related open tickets, and the conventions.
 pub async fn load_refinement_context(db: &PgPool, project_id: &str, session: &NoteRefinementSession, conventions: &str) -> anyhow::Result<Value> {
     let mut notes = Vec::new();
     for item in &session.notes {

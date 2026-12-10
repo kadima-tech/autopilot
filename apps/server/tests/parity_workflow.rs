@@ -1,13 +1,3 @@
-//! The board commands that ask the project's workflow for a design ticket
-//! answer as recorded ("The plugin host" in `docs/server.md`):
-//! `projectTask.create` (with and without Needs design, a refused design
-//! configuration, a workflow that routes `design.requested` to Canvas with
-//! its own breadth), turning a skipped design gate back on, and creating and
-//! updating a ticket from a refinement proposal, with the tickets, design
-//! tickets and reviews each leaves, held to the answers the TypeScript
-//! commands gave. A second group holds the board's starts (drops, edits and
-//! discovery decisions).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -37,7 +27,6 @@ async fn run(db: &PgPool, statements: &[&str]) {
     }
 }
 
-/// A Canvas node and a Design node asking for two directions both receive `design.requested` from the Project Lead.
 const CANVAS_WORKFLOW: &str = r#"{"workflow": {"entry": "lead", "nodes": [
   {"id": "lead", "title": "Project Lead", "plugin": "autopilot.planning", "agent": "autopilot.planning/pm", "order": 0, "lead": true},
   {"id": "sketch", "title": "Canvas", "plugin": "autopilot.canvas", "agent": "autopilot.canvas/agent", "order": 1},
@@ -169,12 +158,8 @@ async fn board(server: &Server, db: &PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The board's starts (`projectTask.reorder`, `update`, `decideDiscovery`,
-/// `chooseDiscoveryOption`) with both the plugin host and the worker hub on one
-/// side or the other ("What the board's starts and the grant still need").
 const STARTS: &str = "workflow_starts";
 
-/// A design review's id and a workstream branch's suffix are generated.
 fn mask_generated(value: &Value) -> Value {
     static REVIEW: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^dreview_[0-9a-f]{10}$").unwrap());
     static BRANCH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(agent/.*)-[0-9a-f]{5}$").unwrap());
@@ -209,7 +194,6 @@ async fn starts_answer_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// A saved workflow with only the Project Lead: `ticket.ready` still reaches engineering.
 const NO_ENGINEERING: &str = r#"{"workflow": {"entry": "lead", "nodes": [
   {"id": "lead", "title": "Project Lead", "plugin": "autopilot.planning", "agent": "autopilot.planning/pm", "order": 0, "lead": true}], "links": []}}"#;
 

@@ -1,10 +1,4 @@
-//! The task details view's model, in the design's order: who the ticket is
-//! (title and meta line), where it stands (a status line, what happens next
-//! and the one action that moves it on), what blocks it, the brief, the one
-//! primary result for its phase, and the rail of follow-ups, linked work and
-//! recent activity. It only reads what the board and the ticket's own read
-//! carry; it starts, merges and approves nothing, and every refusal stays the
-//! server's.
+//! Reads only what the board and the ticket carry; it starts, merges and approves nothing.
 
 use crate::design::{ProjectTask, TaskWorkstream};
 use crate::planning::discovery::{discovery_of, headline};
@@ -16,7 +10,6 @@ use crate::ci::observed_mark;
 use crate::images::AttachmentRef;
 use crate::present::{age_words, now_seconds, plural, workstream_tone, Tone};
 
-/// Which designed state the view is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailState {
     Backlog,
@@ -54,7 +47,6 @@ impl DetailState {
     }
 }
 
-/// One thing waiting on the user: what it is and exactly what is needed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocker {
     pub title: String,
@@ -62,12 +54,10 @@ pub struct Blocker {
     pub tone: Tone,
 }
 
-/// Something the view can offer. A disabled one carries its reason.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetailAction {
     pub key: &'static str,
     pub label: String,
-    /// `Some` when the action cannot run, and why.
     pub unavailable: Option<String>,
     pub direction: isize,
 }
@@ -77,33 +67,26 @@ pub struct RunLine {
     pub title: String,
     pub status: String,
     pub tone: Tone,
-    /// The harness and model the latest run on this workstream recorded.
     pub harness: Option<String>,
 }
 
-/// A pull request a workstream opened, with what is known of its checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestLine {
-    /// "PR #312 · open".
     pub label: String,
     pub url: Option<String>,
     /// "Checks · Passed"; "Checks unavailable" when CI was never read.
     pub checks: String,
     pub checks_tone: Tone,
-    /// The observed CI in words ("passed", "in progress"), when it was read.
     pub checks_word: Option<String>,
-    /// Whether the observed CI is still running or pending.
     pub checks_running: bool,
 }
 
-/// Where a linked reference opens: its owning surface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkTarget {
     Task(String),
     Workstream(String),
 }
 
-/// One piece of work the ticket links to: its design, or one of its workstreams.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedWork {
     pub title: String,
@@ -112,24 +95,20 @@ pub struct LinkedWork {
     pub tone: Tone,
     /// `None` is shown as "No PR yet": a workstream with no pull request.
     pub pull_request: Option<PullRequestLine>,
-    /// Whether this is a workstream (and so says "No PR yet" without one).
     pub is_workstream: bool,
     pub open: Option<LinkTarget>,
 }
 
-/// A recent change on the ticket's work, newest first.
+/// Newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityLine {
     pub age: String,
     pub text: String,
 }
 
-/// The status line's one action: what moves the ticket on from here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryAction {
-    /// Open a URL the ticket's work produced ("Review PR #312").
     Open { label: String, url: String },
-    /// The handoff: review the first follow-up for project memory.
     SaveFollowUp,
 }
 
@@ -149,72 +128,52 @@ impl ResultKind {
     }
 }
 
-/// The primary result section. Nothing delivered yet says so and shows no
-/// empty gallery.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResultSection {
     pub kind: ResultKind,
-    /// The result in a sentence: the run's summary, or discovery's.
     pub summary: Option<String>,
-    /// Discovery's state ("Needs you · Decide how to proceed").
     pub status: Option<(String, Tone)>,
     /// "2 files · +5 −0"; for a finished ticket with none, says so.
     pub changes: Option<(String, Tone)>,
     pub pull_request: Option<PullRequestLine>,
     pub screenshots: Vec<AttachmentRef>,
-    /// The run's visual-evidence decision when it attached no screenshots.
     pub visual_note: Option<(String, Tone)>,
-    /// Shown instead of a result when nothing has been delivered.
     pub empty: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDetail {
     pub title: String,
-    /// The meta line under the title: kind, tracker, owner, design link.
     pub meta: Vec<String>,
     pub state: DetailState,
-    /// Discovery's wording or the state's, with the observed checks of the
-    /// work under review.
     pub status_line: String,
-    /// What happens next, in a sentence; `None` once the ticket is closed.
+    /// `None` once the ticket is closed.
     pub next: Option<String>,
-    /// A discovery or investigation state the status line cannot hold.
     pub note: Option<String>,
     pub primary: Option<PrimaryAction>,
     pub blockers: Vec<Blocker>,
     pub result: ResultSection,
-    /// Recommendations the engineering streams left at sign-off, newest first,
-    /// without repeats. Optional: empty means none were left, never a blocker.
+    /// Newest first, without repeats; never blockers.
     pub follow_ups: Vec<String>,
-    /// The design and the workstreams, each with its pull request and checks.
     pub linked: Vec<LinkedWork>,
-    /// The newest workstream updates.
     pub activity: Vec<ActivityLine>,
-    /// Whether to point at the project's saved memory: a finished ticket's
-    /// lessons are kept there, so it is the place to review what to remember.
     pub memory_link: bool,
     pub actions: Vec<DetailAction>,
     /// Newest first; the view folds all but the first few.
     pub runs: Vec<RunLine>,
 }
 
-/// Activity lines shown.
 const ACTIVITY_SHOWN: usize = 5;
 
-/// The narrowest window that keeps the rail beside the results; narrower
-/// windows (the design's 900px frame) stack it below them.
 pub const RAIL_BESIDE_MIN_WIDTH: f32 = 1100.;
 
 pub fn rail_beside(window_width: f32) -> bool {
     window_width >= RAIL_BESIDE_MIN_WIDTH
 }
 
-/// How much of a long brief shows before "Show full brief".
 pub const BRIEF_FOLD_CHARS: usize = 1600;
 
-/// The brief as a person reads it: the objective without the comments the
-/// platform keeps in it (a pinned spec's `<!-- design-spec:… -->`).
+/// Strips platform comments such as a pinned spec's `<!-- design-spec:… -->`.
 pub fn brief_text(objective: &str) -> Option<String> {
     let mut out = String::with_capacity(objective.len());
     let mut rest = objective;
@@ -230,8 +189,6 @@ pub fn brief_text(objective: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// The part of `brief` shown while folded, cut at a paragraph or line end,
-/// and whether anything was left out.
 pub fn folded_brief(brief: &str) -> (&str, bool) {
     if brief.len() <= BRIEF_FOLD_CHARS {
         return (brief, false);
@@ -249,7 +206,6 @@ pub fn folded_brief(brief: &str) -> (&str, bool) {
     (brief[..end].trim_end(), true)
 }
 
-/// The pull request a workstream opened, read from what the board carries.
 fn pull_request_of(ws: &TaskWorkstream, now: i64) -> Option<PullRequestLine> {
     let number = ws
         .change_request
@@ -288,12 +244,10 @@ fn pull_request_of(ws: &TaskWorkstream, now: i64) -> Option<PullRequestLine> {
     Some(PullRequestLine { label, url, checks, checks_tone, checks_word, checks_running })
 }
 
-/// The newest pull request the ticket's work opened.
 fn newest_pull_request(task: &ProjectTask, now: i64) -> Option<PullRequestLine> {
     task.workstreams.iter().find_map(|ws| pull_request_of(ws, now))
 }
 
-/// "PR #312", from its label.
 fn pr_name(pr: &PullRequestLine) -> &str {
     pr.label.split(" · ").next().unwrap_or("the pull request")
 }
@@ -403,7 +357,6 @@ fn primary_action(task: &ProjectTask, state: DetailState, follow_ups: &[String],
     }
 }
 
-/// The newest workstream in `status`, if any (workstreams arrive newest first).
 fn any_ws<'a>(task: &'a ProjectTask, status: &str) -> Option<&'a TaskWorkstream> {
     task.workstreams.iter().find(|ws| ws.status == status)
 }
@@ -503,9 +456,7 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
     list
 }
 
-/// The discovery or investigation state in a sentence, when it has one.
 fn note_line(task: &ProjectTask) -> Option<String> {
-    // A repeat report investigates before anything else runs on it.
     if let Some(line) = investigation::now_line(task) {
         return Some(line.to_owned());
     }
@@ -518,7 +469,6 @@ fn note_line(task: &ProjectTask) -> Option<String> {
     Some(line.to_owned())
 }
 
-/// Whether any workstream delivered something to show as a result.
 fn delivered(task: &ProjectTask) -> bool {
     task.stats.files_changed > 0
         || task.workstreams.iter().any(|ws| {
@@ -530,8 +480,6 @@ fn delivered(task: &ProjectTask) -> bool {
 }
 
 fn result_section(task: &ProjectTask, state: DetailState, now: i64) -> ResultSection {
-    // Discovery's recommendation is the result until implementation
-    // delivers; after that it stays reachable through its run.
     if let Some(d) = discovery_of(task).filter(|d| d.open || !delivered(task)) {
         let summary = d.summary.trim();
         return ResultSection {
@@ -632,9 +580,7 @@ fn meta(task: &ProjectTask) -> Vec<String> {
     out
 }
 
-/// What a follow-up's review sheet is for. Both go to the project manager
-/// only when the user sends them: saving uses project memory as it is, and
-/// planning never schedules work silently.
+/// Both go to the project manager only when the user sends them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FollowUpKind {
     Save,
@@ -642,7 +588,6 @@ pub enum FollowUpKind {
 }
 
 impl FollowUpKind {
-    /// The rail's link and the sheet's title.
     pub fn title(self) -> &'static str {
         match self {
             FollowUpKind::Save => "Save to project memory",
@@ -664,7 +609,6 @@ impl FollowUpKind {
         }
     }
 
-    /// What the rail says once it was sent; never "saved" before memory says so.
     pub fn sent(self) -> &'static str {
         match self {
             FollowUpKind::Save => "Sent to the project manager to save in project memory",
@@ -673,8 +617,6 @@ impl FollowUpKind {
     }
 }
 
-/// The message the project manager receives for a reviewed follow-up;
-/// `None` when the note is empty.
 pub fn follow_up_message(kind: FollowUpKind, ticket: &str, note: &str) -> Option<String> {
     let note = note.trim();
     if note.is_empty() {
@@ -691,7 +633,6 @@ pub fn task_detail(task: &ProjectTask) -> TaskDetail {
     task_detail_at(task, now_seconds())
 }
 
-/// [`task_detail`] with the current time given, so ages and CI reads are testable.
 pub fn task_detail_at(task: &ProjectTask, now: i64) -> TaskDetail {
     let state = detail_state(task);
     let follow_ups = follow_ups(task);

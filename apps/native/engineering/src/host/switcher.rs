@@ -1,10 +1,3 @@
-//! The anchored, searchable project switcher at the end of the project rail.
-//!
-//! It lists every project in the catalog, marks the ones whose tab is already
-//! open, and opens a project on click or Enter. Search is the project filter's
-//! name / organisation / slug / repository match. Opening here only changes
-//! navigation: the tab set, the selected project and the screen's scope.
-
 use autopilot_shared::api::Project;
 use autopilot_shared::present::palette::step_active;
 use autopilot_shared::present::{OpenProjects, SwitcherItem};
@@ -25,8 +18,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("escape", CloseSwitcher, Some(CONTEXT))]
 }
 
-/// A project the user picked. The host decides what opening it means; this
-/// element already closed itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitcherEvent {
     Open(String),
@@ -39,7 +30,6 @@ pub struct ProjectSwitcher {
     last_query: String,
     active: usize,
     expanded: bool,
-    /// Where focus returns when the panel closes.
     host_focus: FocusHandle,
     _typed: Subscription,
     _entered: Subscription,
@@ -82,7 +72,6 @@ impl ProjectSwitcher {
         }
     }
 
-    /// Replace the catalog and the open set after a snapshot or a tab change.
     pub fn set_data(&mut self, projects: Vec<Project>, open: Vec<String>, cx: &mut Context<Self>) {
         self.projects = projects;
         self.open = OpenProjects::from_ids(open);
@@ -91,7 +80,6 @@ impl ProjectSwitcher {
         cx.notify();
     }
 
-    /// Show the panel and focus its search field, as the rail's open tile does.
     pub fn open_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.last_query.clear();
         self.active = 0;
@@ -205,7 +193,6 @@ impl Render for ProjectSwitcher {
                 .into_any_element()
         };
 
-        // A rail tile like the projects above it.
         let trigger = crate::shell::project_rail::tile("project-switcher-toggle", self.expanded, "+")
             .text_size(px(16.))
             .font_weight(gpui::FontWeight::NORMAL)

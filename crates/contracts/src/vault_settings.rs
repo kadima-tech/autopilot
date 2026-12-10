@@ -42,7 +42,7 @@ pub struct VaultDeviceView {
     pub host: Option<String>,
     pub os: Option<String>,
     pub arch: Option<String>,
-    /// `machineIdFromRaw` of the OS hardware id; groups keys into one computer.
+    /// `machine_id_from_raw` of the OS hardware id; groups keys into one computer.
     pub machine_id: Option<String>,
     pub public_key: Option<String>,
     pub fingerprint: Option<String>,

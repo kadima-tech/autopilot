@@ -1,6 +1,3 @@
-//! "Report bug": what the window shows and the computer it runs on, gathered
-//! for the report, with the failed call it starts from when there is one.
-
 use super::AppWindow;
 use autopilot_shared::bug_report::{self as rules, Environment, FailingCall, Here, Shown, Snapshot};
 use autopilot_shared::surface::Route;

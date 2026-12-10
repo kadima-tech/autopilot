@@ -1,7 +1,4 @@
-//! Workstream reads: the list (`?archived=1` reads the archive), one
-//! workstream, its events, newest page first, paging back with `before`
-//! (a seq) and `limit` (1–2000, default 500), and the ticket its latest run
-//! started from (`task-snapshot`).
+//! Events page back newest first with `before` (a seq) and `limit` (1–2000, default 500).
 
 use std::collections::HashMap;
 
@@ -29,7 +26,7 @@ async fn one(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult
     })
 }
 
-/// `Number(text)`, kept only when finite and truncated, as the TypeScript route read it.
+/// Kept only when finite, truncated.
 fn finite(text: &str) -> Option<f64> {
     let value = js_string_to_number(text);
     value.is_finite().then(|| value.trunc())

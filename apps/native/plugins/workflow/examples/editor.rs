@@ -1,24 +1,3 @@
-//! The workflow canvas on the stub graph, for a capture.
-//!
-//!   cargo run -p autopilot-plugin-workflow --example editor -- --capture out.png --capture-hidden
-//!   cargo run -p autopilot-plugin-workflow --example editor -- --menu --capture menu.png --capture-hidden
-//!   … --node design      the inspector for a node, with its options
-//!   … --link planning    the inspector for the first line out of a node
-//!   … --drop design      the Add menu after a line from a node is dropped on empty canvas
-//!   … --tall               a 1280x1400 window, for an inspector with many options
-//!   … --steps --fleet-harness <id> --node review
-//!                               a workflow with the Review and Discovery plugin steps,
-//!                               on a project whose worker default is that harness · opus;
-//!                               Review has no choice, so it shows the default it runs on
-//!   … --ci                 CI through Engineering: Main branch CI → Engineering, and
-//!                               Engineering's ci.failed looped back to Engineering
-//!   … --ci --menu          the Add node menu, the CI trigger first
-//!   … --ci --node engineering   Engineering's CI retries option
-//!   … --ci --node main     Main branch CI's attribution option
-//!   … --steps --fleet-harness <id> --node discovery
-//!                               Discovery's saved choice (`--discovery-harness`, default
-//!                               `unavailable`, which the fleet does not offer)
-
 use autopilot_plugin_workflow::{PreviewFixture, PreviewState, WorkflowScreen};
 use autopilot_shared::api::{ApiClient, Harness, Project};
 use autopilot_shared::layout::{InstalledPlugin, WorkspaceConfig};
@@ -72,13 +51,11 @@ fn view_labels(workflow: &ProjectWorkflow, plugins: &[InstalledPlugin]) -> Vec<S
     views.into_iter().map(|view| view.title).collect()
 }
 
-/// A built-in server plugin as the control plane lists it, from its own manifest.
 fn plugin(manifest: &str) -> InstalledPlugin {
     let manifest: Value = serde_json::from_str(manifest).expect("plugin.json parses");
     serde_json::from_value(json!({ "manifest": manifest, "enabled": true, "builtin": true })).expect("an installed plugin")
 }
 
-/// The default workflow with Discovery before Engineering and Review after it.
 fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     let mut workflow = serde_json::to_value(default_project_workflow()).expect("workflow serialises");
     let nodes = workflow["nodes"].as_array_mut().expect("nodes");
@@ -93,8 +70,6 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     serde_json::from_value(workflow).expect("a workflow")
 }
 
-/// The default workflow with CI going through Engineering: Main branch CI
-/// sends a red main into it, and its own `ci.failed` loops back to it.
 fn with_ci() -> ProjectWorkflow {
     let mut workflow = serde_json::to_value(default_project_workflow()).expect("workflow serialises");
     let nodes = workflow["nodes"].as_array_mut().expect("nodes");
@@ -131,7 +106,6 @@ fn steps_fixture(fleet_harness: &str, discovery_harness: &str) -> PreviewFixture
     }
 }
 
-/// One harness this computer offers, with its models.
 fn fleet(id: &str) -> Vec<Harness> {
     serde_json::from_value(json!([{
         "id": id, "name": "Fixture harness", "installed": true, "status": "ready", "adapter": id,

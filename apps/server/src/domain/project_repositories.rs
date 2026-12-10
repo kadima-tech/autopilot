@@ -1,9 +1,4 @@
-//! Creating a project and adding a repository to one (`project.create`,
-//! `project.addRepository`), and creating an empty repository on a forge
-//! (`forge.repository.create`). Port of `createProject`, `addRepository`,
-//! `prepareRepository` and `createForgeRepository` in
-//! `apps/api/src/domain/commands.ts`: which forge owns a remote, the forge's
-//! repository catalog and its git credential are the plugin host's.
+//! Which forge owns a remote, the forge's repository catalog and its git credential are the plugin host's.
 
 use autopilot_contracts::commands::{ForgeRepositoryCreate, ProjectAddRepository, ProjectCreate, ProjectUpdate, RepositoryInput};
 use autopilot_contracts::domain::ProjectStage;
@@ -52,7 +47,7 @@ fn has_identity(input: &RepositoryInput) -> bool {
         || input.local_checkout.is_some()
 }
 
-/// `projectRepositoryInputs`: `repository` first, then `repositories`, else the flat form.
+/// `repository` first, then `repositories`, else the flat form.
 fn project_repository_inputs(payload: &ProjectCreate) -> Vec<RepositoryInput> {
     let mut list: Vec<RepositoryInput> = payload.repository.iter().cloned().chain(payload.repositories.iter().cloned()).collect();
     if list.is_empty() && (present(payload.remote_url.as_deref()).is_some() || present(payload.source_path.as_deref()).is_some()) {
@@ -67,14 +62,13 @@ fn project_repository_inputs(payload: &ProjectCreate) -> Vec<RepositoryInput> {
     list.into_iter().filter(has_identity).collect()
 }
 
-/// git's failure in the three lines that say why, as the TypeScript side reports it.
+/// Git's failure in the three lines that say why.
 fn last_lines(message: &str) -> String {
     let lines: Vec<&str> = message.split('\n').collect();
     lines[lines.len().saturating_sub(3)..].join(" ")
 }
 
-/// `prepareRepository`: resolve one repository and seed its mirror when it is
-/// local; a forge repository is cloned only once a workstream needs it.
+/// A forge repository is cloned only once a workstream needs it.
 async fn prepare_repository(
     reach: &Reach<'_>,
     project_id: &str,
@@ -132,7 +126,7 @@ async fn prepare_repository(
     })
 }
 
-/// `insertRepository`: the row and, when it was added from a checkout, where that checkout is.
+/// When it was added from a checkout, where that checkout is gets recorded too.
 async fn insert_repository(conn: &mut PgConnection, repo: &PreparedRepository) -> sqlx::Result<()> {
     sqlx::query(
         "insert into repos (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
@@ -154,14 +148,11 @@ async fn insert_repository(conn: &mut PgConnection, repo: &PreparedRepository) -
     Ok(())
 }
 
-/// What node-postgres puts in a failed query's `message`.
 fn database_message(error: &sqlx::Error) -> String {
     error.as_database_error().map_or_else(|| error.to_string(), |db| db.message().to_string())
 }
 
-/// `project.update`: the row, keeping the stored workflow and the agent's
-/// playbook marks; turning on tool auto-approval releases the project's
-/// waiting tool calls (`releasePendingToolApprovals`).
+/// Keeps the stored workflow and the agent's playbook marks; turning on tool auto-approval releases the project's waiting tool calls.
 pub async fn update_project(reach: &Reach<'_>, payload: &ProjectUpdate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(project) = sqlx::query("select name, description, stage, configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await? else {
@@ -215,7 +206,6 @@ pub async fn update_project(reach: &Reach<'_>, payload: &ProjectUpdate, actor_id
     Ok(Ok(json!({ "projectId": payload.project_id, "project": load_project_view(db, &payload.project_id).await? })))
 }
 
-/// `project.create`: the project row, then its repositories as a collection (none, one or several).
 pub async fn create_project(reach: &Reach<'_>, payload: &ProjectCreate) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let name = js::trim(&payload.name).to_string();
@@ -286,7 +276,6 @@ pub async fn create_project(reach: &Reach<'_>, payload: &ProjectCreate) -> anyho
     })))
 }
 
-/// `project.addRepository`: one more repository for an existing project.
 pub async fn add_repository(reach: &Reach<'_>, payload: &ProjectAddRepository) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let project: Option<(String, String)> =
@@ -330,9 +319,7 @@ pub async fn add_repository(reach: &Reach<'_>, payload: &ProjectAddRepository) -
     })))
 }
 
-/// `forge.repository.create`: an empty private repository on a forge, and
-/// the calling device's sealed push credential for it. Nothing is linked to
-/// a project: the app adds the repository once its push has landed.
+/// Nothing is linked to a project: the app adds the repository once its push has landed.
 pub async fn create_forge_repository(reach: &Reach<'_>, payload: &ForgeRepositoryCreate) -> anyhow::Result<Result<Value, String>> {
     if !reach.host.creates_repositories(&payload.forge) {
         return Ok(Err(format!("The forge \"{}\" cannot create repositories here.", payload.forge)));

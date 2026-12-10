@@ -1,27 +1,14 @@
-//! The per-run commit file limit: what the worker refuses, how the refusal
-//! reads, and the approval that lets one run of the workstream commit past it.
-//!
-//! The limit exists so a run never commits `node_modules`, a cargo `target/`
-//! or another generated tree. A legitimate large change (bringing the base into
-//! an old branch, say) is refused the same way; the user can then approve one
-//! run of that workstream to commit it. The worker formats the refusal with
-//! [`CommitLimitRefusal::message`] and the control plane reads it back with
-//! [`CommitLimitRefusal::parse`], so the wording exists once.
-
-/// Files one ordinary run may commit, unless the runtime sets
-/// `AUTOPILOT_MAX_COMMIT_FILES`.
+//! The per-run commit file limit, which keeps generated trees out of commits; an approval lets one run commit past it.
+/// Overridden by `AUTOPILOT_MAX_COMMIT_FILES` on the runtime.
 pub const DEFAULT_MAX_COMMIT_FILES: usize = 1000;
 
-/// The approval a run refused for its size opens on its workstream. Approving
-/// it lets the next run of that workstream commit beyond the limit, once.
+/// Approving it lets the next run of that workstream commit beyond the limit, once.
 pub const COMMIT_LIMIT_ACTION: &str = "commit_limit";
 
 /// How many of the largest directories a refusal names.
 pub const LARGEST_DIRECTORIES_SHOWN: usize = 5;
 
-/// Directory names that only ever hold generated or cached files. Under an
-/// approved override, a directory with one of these names that the branch
-/// does not track yet is still left out of the commit, and the run says so.
+/// Untracked directories with these names stay out of the commit even under an approved override.
 pub const GENERATED_DIRECTORY_NAMES: [&str; 16] = [
     "node_modules",
     "target",
@@ -47,7 +34,6 @@ const MAY_COMMIT: &str = " one run may commit. Largest directories: ";
 const ADVICE: &str = ". Remove generated, cache or data directories from the worktree or add them to .gitignore, then retry. \
                       If the change is legitimate, approve committing it from the workstream; the next run commits it.";
 
-/// A change refused for its size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLimitRefusal {
     pub files: usize,
@@ -76,7 +62,6 @@ impl CommitLimitRefusal {
         Some(Self { files: files.parse().ok()?, limit: limit.parse().ok()?, largest: parse_directory_list(list) })
     }
 
-    /// The approval card's title.
     pub fn approval_title(&self) -> String {
         format!("Commit {} files, over the {}-file limit?", self.files, self.limit)
     }
@@ -104,9 +89,7 @@ fn directory_list(largest: &[(String, usize)]) -> String {
     largest.iter().map(|(dir, count)| format!("{dir} ({count})")).collect::<Vec<_>>().join(", ")
 }
 
-/// `dir (count), dir (count)` back into its entries. An entry ends at the
-/// first ` (<digits>)` followed by `, ` or the end, so a directory name with
-/// parentheses or commas in it still reads back.
+/// An entry ends at the first ` (<digits>)` followed by `, ` or the end, so names with parentheses or commas survive.
 fn parse_directory_list(list: &str) -> Vec<(String, usize)> {
     let mut entries = Vec::new();
     let mut rest = list;
@@ -160,8 +143,7 @@ fn has_generated_directory(dir: &str) -> bool {
     dir.split('/').any(|segment| GENERATED_DIRECTORY_NAMES.contains(&segment))
 }
 
-/// The generated directory `path` sits in, up to and including it
-/// (`crates/app/target/`), or `None` when it is in none.
+/// The generated directory `path` sits in, up to and including it (`crates/app/target/`).
 pub fn generated_directory(path: &str) -> Option<String> {
     let segments: Vec<&str> = path.split('/').collect();
     let (_, dirs) = segments.split_last()?;

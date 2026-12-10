@@ -1,8 +1,3 @@
-//! What the server reads from its environment, read once at start.
-//!
-//! The variable names are the ones the TypeScript API used, so an existing
-//! `.env`, compose file or cluster manifest keeps working unchanged.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -19,20 +14,17 @@ pub struct Config {
     pub auth: AuthConfig,
     /// The URL runs and tools reach this control plane on.
     pub public_url: String,
-    /// The binary that runs an installed WebAssembly plugin
-    /// (`AUTOPILOT_PLUGIN_RUNNER`, default `autopilot-plugin-runner` beside this server).
+    /// `AUTOPILOT_PLUGIN_RUNNER`, default `autopilot-plugin-runner` beside this server.
     pub plugin_runner: PathBuf,
 }
 
-/// `autopilot-plugin-runner` beside this server's binary, as a build or an image puts it.
 pub fn default_plugin_runner() -> PathBuf {
     let name = format!("autopilot-plugin-runner{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(&name))).unwrap_or_else(|| PathBuf::from(name))
 }
 
 impl Config {
-    /// This server on this machine, for its own child processes: the bound
-    /// address, or loopback when it listens on every interface.
+    /// Loopback when this server listens on every interface.
     pub fn local_url(&self) -> String {
         let host = match self.host.as_str() {
             "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
@@ -47,9 +39,6 @@ fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
-/// The checkout this binary belongs to: `AUTOPILOT_REPO_ROOT`, else the first
-/// directory above the working directory or the executable that holds the
-/// pnpm workspace.
 pub fn find_repo_root() -> Option<PathBuf> {
     if let Some(root) = var("AUTOPILOT_REPO_ROOT") {
         return Some(PathBuf::from(root));

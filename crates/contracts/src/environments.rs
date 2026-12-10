@@ -1,5 +1,4 @@
-//! Environment inventory and guarded production releases.
-//! Missing readings stay `unknown`; old readings stay visible but `stale`.
+//! Environment inventory and guarded production releases; missing readings stay `unknown`, old ones `stale`.
 
 use crate::{contract, view};
 
@@ -264,8 +263,7 @@ pub struct ReleaseCandidateView {
     pub features: Vec<EnvironmentCandidateFeature>,
 }
 
-/// What one entry of a release's record is: the tracked deployment status
-/// read before or after, a pre-release check, or a step of the runbook.
+/// The deployment status read before or after, a pre-release check, or a runbook step.
 #[contract]
 pub enum ReleaseStepKind {
     Status,
@@ -382,7 +380,6 @@ pub fn candidate_label(candidate: &ReleaseCandidateView) -> String {
     candidate.version.clone().filter(|version| !version.is_empty()).unwrap_or_else(|| "No merged change is ready".to_string())
 }
 
-/// One line for a blocker.
 pub fn environment_blocker_line(blocker: &EnvironmentBlocker) -> String {
     format!("{}: {}", blocker.label, blocker.detail)
 }

@@ -35,8 +35,7 @@ pub struct PlanningSettings {
     pub model: Option<String>,
     #[contract(max = 6000)]
     pub instructions: Option<String>,
-    /// No longer enforced: a project may use every agent slot its computers
-    /// offer ("Agents at once"). Kept so saved settings still parse.
+    /// Unused; kept so saved settings still parse.
     #[contract(min = 1, max = 8, default = 2)]
     pub max_workers: i64,
     #[contract(default = true)]
@@ -108,8 +107,7 @@ pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &
     }
 }
 
-/// A decision is only meaningful with a reason. Runs when the parsed action
-/// carries `designDecision`.
+/// A decision is only meaningful with a reason.
 fn validate_design_decision(value: &Value) -> Vec<Issue> {
     let Some(object) = value.as_object() else { return Vec::new() };
     if !object.contains_key("designDecision") {
@@ -173,9 +171,8 @@ pub struct DelegateAction {
     pub repo_id: Option<String>,
     #[contract(default = Risk::Low)]
     pub risk: Risk,
-    /// An explicit worker harness/account/model for this delegation. Omitted
-    /// means the ticket's saved choice, then the project's worker default;
-    /// `model` and `profile_id` need `adapter`.
+    /// Explicit worker harness/account/model; omitted means the ticket's saved choice, then the
+    /// project's worker default. `model` and `profile_id` need `adapter`.
     #[contract(trim, min = 1, max = 80)]
     pub adapter: Option<String>,
     #[contract(trim, min = 1, max = 160)]
@@ -240,9 +237,7 @@ pub struct AddRepositoryAction {
     pub visibility: Option<RepositoryVisibility>,
 }
 
-/// Add, rename, relink or remove one of the project's applications. Linking a
-/// repository or removing an application always waits for approval;
-/// `application_name` and `repo_name` are filled when it is proposed.
+/// Add, rename, relink or remove an application; linking a repository or removing one always waits for approval.
 #[contract]
 pub struct SaveApplicationAction {
     #[contract(trim, min = 1, max = 64)]
@@ -272,10 +267,7 @@ pub struct CreateRepositoryAction {
     pub description: Option<String>,
 }
 
-/// The workstream a PM workstream control names: archive, unarchive, stop,
-/// retry or fix conflicts, each the same command as the workstream header's
-/// control. `workstream_title` is filled by the control plane when it is
-/// proposed, so the approval card names it.
+/// Archive, unarchive, stop, retry or fix conflicts on a workstream, as its header control does.
 #[contract]
 pub struct WorkstreamTargetAction {
     #[contract(id)]
@@ -312,9 +304,8 @@ pub struct MessageWorkstreamAction {
     pub text: String,
 }
 
-/// Start a read-only investigation engineer for evidence the PM cannot get
-/// itself. It runs as a workstream with no branch, checkout or change request;
-/// its findings return to the PM's conversation as a message that starts a turn.
+/// Start a read-only investigation engineer for evidence the PM cannot get itself; its findings
+/// return to the PM's conversation as a message that starts a turn.
 #[contract]
 pub struct StartInvestigationAction {
     #[contract(trim, min = 1, max = 20000)]
@@ -332,12 +323,8 @@ pub struct StartInvestigationAction {
     /// Filled by the control plane from `computer`.
     #[contract(min = 1, max = 120)]
     pub runtime_id: Option<String>,
-    /// An explicit harness, model and account for the investigation, as
-    /// delegate takes them from context.harnesses. Omitted means the project's
-    /// worker default, then normal routing; `model` and `profile_id` need
-    /// `adapter`. An unavailable choice fails the action with its reason, or,
-    /// with the project's harness fallback on, runs on another allowed harness
-    /// with a "Fell back to" note.
+    /// Explicit harness, model and account; omitted means the project's worker default, then normal
+    /// routing. `model` and `profile_id` need `adapter`.
     #[contract(trim, min = 1, max = 80)]
     pub adapter: Option<String>,
     #[contract(trim, min = 1, max = 160)]
@@ -346,9 +333,7 @@ pub struct StartInvestigationAction {
     pub profile_id: Option<String>,
 }
 
-/// Resolve an open discovery: split the ticket (as suggested or adjusted) or
-/// accept the risk and continue. `task_title` is filled by the control plane
-/// when it is proposed, so the approval card names the ticket.
+/// Resolve an open discovery: split the ticket or accept the risk and continue.
 #[contract]
 pub struct DecideDiscoveryAction {
     #[contract(id)]
@@ -492,8 +477,7 @@ pub struct PlanningConversation {
     pub kind: Option<PlanningConversationKind>,
 }
 
-/// `Closed`: every refinement session the breakout works is complete; a
-/// reply reopens them.
+/// `Closed`: every refinement session the breakout works is complete; a reply reopens them.
 #[contract]
 pub enum PlanningBreakoutStatus {
     Open,
@@ -693,8 +677,7 @@ pub struct NoteRefinementSession {
 /// Harness file readers cut a single line at 2,000 characters.
 pub const PLANNING_CONTEXT_MAX_LINE_LENGTH: usize = 2_000;
 
-/// Break lines longer than `max` (UTF-16 units) near whitespace, preserving
-/// every character and never splitting a surrogate pair.
+/// Break lines longer than `max` UTF-16 units near whitespace, never splitting a surrogate pair.
 pub fn wrap_planning_context(text: &str, max: usize) -> String {
     let width = max.max(2);
     let mut out: Vec<String> = Vec::new();

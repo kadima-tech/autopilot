@@ -1,6 +1,3 @@
-//! The Planning screen's toolbar (its tabs, a breakout's problem and the
-//! breakout actions), and the note when there is no conversation.
-
 use super::PlanningScreen;
 use autopilot_kit::screen::{toolbar, ScreenEvent};
 use autopilot_shared::planning::BreakoutState;
@@ -39,7 +36,6 @@ impl PlanningScreen {
                     .into_any_element(),
             );
         }
-        // The project's deployments, on every tab: the Release button and each environment's status.
         actions.extend(self.release_button(cx));
         let deployments = self.render_deployments(cx);
         let tabs = Tabs::new("planning-tabs")
@@ -94,7 +90,6 @@ impl PlanningScreen {
         toolbar(Some(below), actions).into_any_element()
     }
 
-    /// The Conversation tab with no conversation yet.
     pub(super) fn render_no_conversation(&self, cx: &mut Context<Self>) -> AnyElement {
         let text = if self.loading || self.overview.is_none() {
             match &self.error {
@@ -123,9 +118,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// All Work: Planning is per project, so it asks for one. The Head of
-    /// Product, which this tab used to show, is named with its new home so
-    /// nobody is left looking for it here.
     pub(super) fn render_all_work(&self, cx: &mut Context<Self>) -> AnyElement {
         let picks = self.projects.iter().map(|(id, name)| {
             let id = id.clone();

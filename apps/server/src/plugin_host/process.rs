@@ -1,15 +1,4 @@
-//! One plugin process and the protocol it speaks: the one
-//! `apps/plugin-host/src/plugins/isolated.ts` speaks to `plugin-process.mjs`.
-//!
-//! The process is Node, started with an IPC channel on fd 3
-//! (`NODE_CHANNEL_FD`), which is how `child_process.fork` connects a child:
-//! Node then gives it `process.send` and `process.on("message")` and frames
-//! each message as one line of JSON. Both sides send
-//! `{ kind: "request", id, method, params }` and answer with
-//! `{ kind: "response", id, result }` or `{ …, error }`; the plugin side also
-//! sends `{ kind: "log", message }`. A process that does not answer in time
-//! is killed, and one that exits fails every call in flight; the next call
-//! starts it again.
+//! One JSON message per line on fd 3; a process that does not answer in time is killed and the next call starts it again.
 
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -26,11 +15,8 @@ use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, Notify};
 
-/// The fd Node reads its IPC channel from.
 const CHANNEL_FD: i32 = 3;
 
-/// A call the plugin refused or could not answer, with the error's class
-/// (`RepositoryCatalogError`) and `state` when the plugin side gave them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallError {
     pub message: String,
@@ -50,12 +36,10 @@ impl std::fmt::Display for CallError {
     }
 }
 
-/// What the control plane answers when the plugin asks it something.
 pub type Serve = Arc<dyn Fn(String, Value) -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, CallError>>>>>;
 
-/// A started process: its channel, the calls waiting on it, and whether it still runs.
 struct Connection {
     out: mpsc::UnboundedSender<Value>,
     waiting: Waiting,
@@ -74,7 +58,6 @@ impl Connection {
     }
 }
 
-/// How to start the process, and what to call it in logs.
 pub struct Launch {
     pub name: String,
     pub command: Box<dyn Fn() -> Result<Command, String> + Send + Sync>,
@@ -104,7 +87,7 @@ impl PluginProcess {
         self.current.lock().await.as_ref().is_some_and(|connection| connection.alive.load(Ordering::SeqCst))
     }
 
-    /// The running process, started when there is none. `true` when it was started by this call.
+    /// `true` when this call started it.
     pub async fn connection(&self) -> Result<bool, CallError> {
         let mut current = self.current.lock().await;
         if current.as_ref().is_some_and(|connection| connection.alive.load(Ordering::SeqCst)) {
@@ -238,7 +221,6 @@ impl PluginProcess {
         Ok(Arc::new(Connection { out, waiting, alive, ready, is_ready, pid }))
     }
 
-    /// Ask the process something; it is started first when it is not running.
     pub async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
         self.connection().await?;
         let connection = self.current.lock().await.clone().ok_or_else(|| CallError::new("The plugin is not running"))?;
@@ -275,7 +257,6 @@ impl PluginProcess {
         }
     }
 
-    /// Kill the process; the calls in flight fail.
     pub async fn stop(&self) {
         let Some(connection) = self.current.lock().await.take() else { return };
         if let Some(pid) = connection.pid.filter(|_| connection.alive.load(Ordering::SeqCst)) {
@@ -321,9 +302,7 @@ mod tests {
 
     use super::*;
 
-    /// A plugin process in a few lines of Node: `echo` asks the control plane
-    /// `double` first, `fail` refuses with a typed error, `crash` exits and
-    /// `hang` is never answered.
+    /// `echo` asks the control plane `double` first, `fail` refuses with a typed error, `crash` exits, `hang` never answers.
     const SCRIPT: &str = r#"
 let next = 1; const waiting = new Map();
 const ask = (method, params) => new Promise((resolve, reject) => { const id = next++; waiting.set(id, { resolve, reject }); process.send({ kind: "request", id, method, params }); });

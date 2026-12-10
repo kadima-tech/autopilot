@@ -1,35 +1,25 @@
-//! One tool call as a transcript row: its title, its meta text and what it
-//! expands into. A lenient reader over the `ToolCallView` the control plane
-//! projects (`toolCallView` in `packages/contracts/src/chat.ts`); nothing here
-//! reconstructs content the call did not record.
+//! Nothing here reconstructs content the call did not record.
 
 use super::{ChatEntry, WidgetKind};
 use crate::present::{count_noun, format_elapsed};
 use serde_json::Value;
 
-/// The caption under a read excerpt.
 pub const EXCERPT_CAPTION: &str = "Recorded read excerpt · not the entire file";
-/// The nested row under an edit's diff.
 pub const CHANGE_CONTEXT: &str = "Change context";
 
-/// What a command's output lays out when its row opens, so a
-/// 64,000-character output never costs more than this to render.
+/// So a 64,000-character output never costs more than this to render.
 pub const PREVIEW: Limit = Limit {
     lines: 20,
     chars: 4_000,
 };
-/// The bound of a read excerpt, and of the output behind the nested
-/// "Output" row.
 pub const FULL: Limit = Limit {
     lines: 400,
     chars: 24_000,
 };
-/// The bound of the command itself after `$`.
 pub const COMMAND: Limit = Limit {
     lines: 8,
     chars: 1_000,
 };
-/// Diff rows shown before the rest is counted instead of drawn.
 pub const DIFF_ROWS: usize = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,10 +32,8 @@ pub struct Limit {
 pub enum ToolContent {
     /// `output` is what the call printed, even when empty.
     Recorded,
-    /// Nothing was captured.
     Missing,
-    /// An intent-only surface: command, output, range and edit are absent on
-    /// purpose, which is not the same as not recorded.
+    /// Absent on purpose, which is not the same as not recorded.
     Withheld,
 }
 
@@ -57,36 +45,27 @@ pub struct ToolEdit<'a> {
     pub diff: &'a str,
 }
 
-/// The mono text after a row's title.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolMeta {
     /// `+A −D` of an edit, shown in green and red before `text`.
     pub changes: Option<(i64, i64)>,
-    /// `8s · exit 0`, `lines 84–91 · 2s`, `content not recorded`, `running`.
     pub text: String,
     pub failed: bool,
 }
 
-/// What a row expands into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolBody<'a> {
-    /// Nothing to expand: a withheld call, or one with nothing to show.
     None,
-    /// `$ command` and what it printed. `finished` is false while it runs.
     Command {
         command: Option<&'a str>,
         output: &'a str,
         finished: bool,
     },
-    /// The lines a read returned, numbered from `start`.
     Excerpt { start: i64, output: &'a str },
-    /// A unified diff.
     Edit(ToolEdit<'a>),
-    /// The call recorded no content; the sentence says so.
     NotRecorded(String),
 }
 
-/// A `tool.call` entry's widget data, read in place.
 #[derive(Debug, Clone, Copy)]
 pub struct ToolCall<'a> {
     data: &'a Value,
@@ -103,7 +82,6 @@ fn basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// `8s`, `1m 24s`; under a second is `<1s`.
 pub fn duration_text(ms: i64) -> String {
     match format_elapsed(0, ms / 1000) {
         text if text.is_empty() => "<1s".to_owned(),
@@ -136,13 +114,11 @@ impl<'a> ToolCall<'a> {
         self.data.get("ok") != Some(&Value::Bool(false))
     }
 
-    /// The call was announced and its result has not arrived.
     pub fn started(&self) -> bool {
         self.text("status") == "started"
     }
 
-    /// A payload from before the contract carried `content` is recorded when
-    /// it has output and missing otherwise.
+    /// Payloads predating `content` count as recorded when they have output.
     pub fn content(&self) -> ToolContent {
         match self.text("content") {
             "recorded" => ToolContent::Recorded,
@@ -169,7 +145,7 @@ impl<'a> ToolCall<'a> {
         self.text("output")
     }
 
-    /// The 1-based inclusive lines a read returned.
+    /// 1-based, inclusive.
     pub fn range(&self) -> Option<(i64, i64)> {
         let range = self.data.get("range")?;
         let (start, end) = (number(range.get("start"))?, number(range.get("end"))?);
@@ -195,8 +171,6 @@ impl<'a> ToolCall<'a> {
         )
     }
 
-    /// `Bash · inspect conversation widgets`, or the name alone when the
-    /// surface withholds the intent.
     pub fn title(&self) -> String {
         let intent = match self.text("intent").trim() {
             "" => self.edit().map(|edit| basename(edit.path)).unwrap_or(""),
@@ -209,8 +183,7 @@ impl<'a> ToolCall<'a> {
         }
     }
 
-    /// `running` is a started call in a burst that is still live; the row
-    /// adds the live clock itself.
+    /// `running` means the burst is still live; the row adds the live clock itself.
     pub fn meta(&self, running: bool) -> ToolMeta {
         let content = self.content();
         let changes = self
@@ -296,7 +269,6 @@ impl<'a> ToolCall<'a> {
         }
     }
 
-    /// The sentence behind the nested "Output" row.
     pub fn outcome(&self) -> String {
         let subject = if self.command().is_some() {
             "Command"
@@ -310,14 +282,12 @@ impl<'a> ToolCall<'a> {
         }
     }
 
-    /// The edited file's full path, when the title shows less than that.
     pub fn change_context(&self) -> Option<&'a str> {
         let path = self.edit()?.path;
         (!path.is_empty() && !self.title().ends_with(path)).then_some(path)
     }
 }
 
-/// `Output · 2 lines`, the nested row under a command block.
 pub fn output_summary(output: &str) -> String {
     match output.lines().count() {
         0 => "Output · empty".to_owned(),
@@ -325,18 +295,14 @@ pub fn output_summary(output: &str) -> String {
     }
 }
 
-/// Text cut to what a block lays out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Clipped {
     pub text: String,
-    /// Whole lines left out.
     pub more_lines: usize,
-    /// The last shown line was cut short.
     pub cut: bool,
 }
 
 impl Clipped {
-    /// The line that says what was left out, if anything was.
     pub fn note(&self) -> Option<String> {
         if self.more_lines > 0 {
             Some(format!("… {}", count_noun(self.more_lines, "more line")))
@@ -348,7 +314,7 @@ impl Clipped {
     }
 }
 
-/// The first lines of `text` within `limit`, with tabs as four spaces.
+/// Tabs become four spaces.
 pub fn clip(text: &str, limit: Limit) -> Clipped {
     let mut clipped = Clipped::default();
     let (mut shown, mut budget) = (0usize, limit.chars);
@@ -377,8 +343,7 @@ pub fn clip(text: &str, limit: Limit) -> Clipped {
     clipped
 }
 
-/// `84→let x`, `84\tlet x`, `84|let x`, `84: let x`: the worker's
-/// `NUMBERED_LINE`.
+/// Must match the worker's `NUMBERED_LINE`.
 fn numbered(line: &str) -> Option<(i64, &str)> {
     let rest = line.trim_start();
     let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -387,8 +352,6 @@ fn numbered(line: &str) -> Option<(i64, &str)> {
     matches!(after.next()?, '→' | '|' | ':' | '\t').then(|| (number, after.as_str()))
 }
 
-/// A read's lines with their file line numbers. Output a read tool already
-/// numbered keeps its own numbers; anything else counts up from `start`.
 pub fn excerpt(start: i64, output: &str) -> Vec<(i64, &str)> {
     let own_numbers = output
         .lines()
@@ -409,7 +372,6 @@ pub fn excerpt(start: i64, output: &str) -> Vec<(i64, &str)> {
         .collect()
 }
 
-/// The excerpt as one block of text: `84  let nested = ctx.nested();`.
 pub fn excerpt_text(start: i64, output: &str) -> String {
     let lines = excerpt(start, output);
     let width = lines
@@ -486,7 +448,6 @@ mod tests {
                 finished: false
             }
         );
-        // The burst ended without a result: no longer running, nothing recorded.
         assert_eq!(call.meta(false).text, "content not recorded · exit 0");
         assert!(matches!(call.body(false), ToolBody::NotRecorded(_)));
         let bare = json!({ "name": "Read", "status": "started", "content": "missing" });
@@ -608,7 +569,6 @@ mod tests {
             [(84, "let a;"), (85, "let b;")]
         );
         assert_eq!(excerpt(3, "3\tx\n4\ty"), [(3, "x"), (4, "y")]);
-        // `12: foo` in a file that starts elsewhere is content, not numbering.
         assert_eq!(excerpt(1, "12: foo"), [(1, "12: foo")]);
     }
 

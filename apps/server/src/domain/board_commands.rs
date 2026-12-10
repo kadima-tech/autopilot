@@ -1,10 +1,3 @@
-//! The board commands that ask the project's workflow for a design ticket
-//! (`design.requested`): `projectTask.create`, `projectTask.reenableDesign`,
-//! `projectNote.refineCreate` and `refineUpdate`; and the two that may start
-//! a ticket through the board's start (`board_start`): `projectTask.update`
-//! and `projectTask.reorder`. Port of those cases of `CommandService` in
-//! `apps/api/src/domain/commands.ts`.
-
 use anyhow::Result;
 use autopilot_contracts::applications::project_application;
 use autopilot_contracts::commands::{CommandInput, ProjectNoteRefineCreate, ProjectNoteRefineUpdate, ProjectTaskCreate, ProjectTaskReorder, ProjectTaskUpdate};
@@ -51,9 +44,7 @@ async fn hint(reach: &Reach<'_>, kinds: &[StreamHintKind], notes: Option<&str>) 
     Ok(())
 }
 
-/// `projectTask.create`. A Needs-design ticket asks the workflow for its
-/// design ticket; a refused request removes the feature again, since the
-/// two are one planning gesture.
+/// A refused design request removes the feature again, since the two are one planning gesture.
 pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTaskCreate) -> Result<Result<Value, String>> {
     let db = reach.db;
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await?;
@@ -122,7 +113,6 @@ pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTask
     Ok(Ok(result))
 }
 
-/// What a refinement proposal's ticket says, or why it cannot be made.
 fn refinement_objective(title: &str, outcome: &str, boundaries: &str, criteria: &str, decision: DesignDecision, reason: &str) -> Result<String, String> {
     let (title, outcome, boundaries, criteria, reason) = (js::trim(title), js::trim(outcome), js::trim(boundaries), js::trim(criteria), js::trim(reason));
     if title.is_empty() {
@@ -144,8 +134,7 @@ fn refinement_objective(title: &str, outcome: &str, boundaries: &str, criteria: 
     Ok(objective)
 }
 
-/// Ask for the design ticket inside the refinement's transaction, so a
-/// refused request rolls the ticket and the note back with it.
+/// Inside the refinement's transaction, so a refused request rolls the ticket and the note back with it.
 async fn design_in(reach: &Reach<'_>, tx: &mut PgConnection, project_id: &str, task_id: &str, title: &str) -> Result<Result<(), String>> {
     let input = json!({ "featureTaskId": task_id, "title": format!("Design: {title}"), "context": null, "inTransaction": true });
     let outcome = request_design_ticket(reach, Some(tx), project_id, input).await?;
@@ -159,8 +148,7 @@ async fn answer(reach: &Reach<'_>, project_id: &str, note_id: &str, task_id: &st
     Ok(json!({ "projectId": project_id, "noteId": note_id, "taskId": task_id, "note": note, "task": task }))
 }
 
-/// `projectNote.refineCreate`: one ticket from an approved proposal, linked
-/// to the note, which is archived pointing at it.
+/// The note is archived pointing at the new ticket.
 async fn refine_create(reach: &Reach<'_>, payload: &ProjectNoteRefineCreate) -> Result<Result<Value, String>> {
     let (project_id, note_id) = (&payload.project_id, &payload.note_id);
     let title = js::trim(&payload.title).to_string();
@@ -236,7 +224,7 @@ async fn refine_create(reach: &Reach<'_>, payload: &ProjectNoteRefineCreate) -> 
     Ok(Ok(answer(reach, project_id, note_id, &task_id).await?))
 }
 
-/// `projectNote.refineUpdate`: the ticket already linked to the note changes in place.
+/// The ticket already linked to the note changes in place.
 async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> Result<Result<Value, String>> {
     let (project_id, note_id, task_id) = (&payload.project_id, &payload.note_id, &payload.task_id);
     let title = js::trim(&payload.title).to_string();
@@ -280,7 +268,7 @@ async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> 
             return Ok(Err(error));
         }
     } else if needs_design == Some(true) {
-        // "Not required" clears Needs design and its gate, as `projectTask.update` does.
+        // "Not required" clears Needs design and its gate.
         if let Err(error) = clear_design_ticket(&mut tx, task_id).await? {
             return Ok(Err(error));
         }
@@ -293,7 +281,7 @@ fn column_text(row: &Map<String, Value>, key: &str) -> Option<String> {
     row.get(key).filter(|value| !value.is_null()).and_then(|value| js::to_string(Some(value)))
 }
 
-/// `value?.trim() || null` for a payload field, else the stored column.
+/// The trimmed payload field (empty is null), else the stored column.
 fn edited(value: &Option<String>, row: &Map<String, Value>, key: &str) -> Option<String> {
     match value {
         None => column_text(row, key),
@@ -301,7 +289,7 @@ fn edited(value: &Option<String>, row: &Map<String, Value>, key: &str) -> Option
     }
 }
 
-/// As [`edited`], for a field whose null clears it.
+/// For a field whose null clears it.
 fn edited_nullable(value: &Option<Option<String>>, row: &Map<String, Value>, key: &str) -> Option<String> {
     match value {
         None => column_text(row, key),
@@ -309,15 +297,12 @@ fn edited_nullable(value: &Option<Option<String>>, row: &Map<String, Value>, key
     }
 }
 
-/// Insert `value` under `key` when it is present, as a TypeScript object literal leaves out `undefined`.
 fn put(input: &mut Map<String, Value>, key: &str, value: Option<Value>) {
     if let Some(value) = value {
         input.insert(key.into(), value);
     }
 }
 
-/// `projectTask.update`. A design ticket moved to In Progress from its editor starts its design loop.
-/// A ticket moved to another column: signal it (`signal.ticket.moved`).
 async fn ticket_moved(db: &sqlx::PgPool, task_id: &str, from: &str, to: &str, actor: &str) -> Result<()> {
     use crate::domain::signals::{record_now, Signal, SignalKind};
     let signal = Signal {
@@ -499,8 +484,7 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
     Ok(Ok(Value::Object(result)))
 }
 
-/// `projectTask.reorder`: a full destination column. A drop into In Progress
-/// (or a drag within it, which retries a refused start) starts the ticket.
+/// A drop into In Progress (or a drag within it, which retries a refused start) starts the ticket.
 pub async fn reorder_project_task(reach: &Reach<'_>, payload: &ProjectTaskReorder, actor: &str) -> Result<Result<Value, String>> {
     let db = reach.db;
     let previous: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(&payload.task_id).fetch_optional(db).await?;

@@ -1,13 +1,4 @@
-//! The technical debt plugin (`autopilot.tech-debt`), native in the server.
-//!
-//! Installing it adds no node to any project: a project opts in by listing
-//! `autopilot.tech-debt/post-merge` (linked from Engineering's `pr.merged`)
-//! and `autopilot.tech-debt/scanner`. A debt agent writes `debt.json`; each
-//! finding becomes an item that outlives the turn, and each turn a check, so a
-//! run that found nothing still says it looked. Nothing here emits an event
-//! and every handler catches its own failure, so a debt node can be skipped or
-//! fail without holding up a ticket or a merge. The Project Lead reads the
-//! record and, only after asking the user, solves or reprioritises an item.
+//! The technical debt plugin (`autopilot.tech-debt`): never emits an event and handlers catch their own failures, so a debt node cannot hold up a ticket or a merge.
 
 use anyhow::Result;
 use autopilot_contracts::js;
@@ -27,9 +18,8 @@ use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 pub const TECH_DEBT_PLUGIN_ID: &str = "autopilot.tech-debt";
 pub const POST_MERGE_AGENT: &str = "autopilot.tech-debt/post-merge";
 pub const SCANNER_AGENT: &str = "autopilot.tech-debt/scanner";
-/// The platform's event for a merged change request.
 const MERGED_EVENT: &str = "pr.merged";
-/// The event that starts a codebase scan; a workflow link or the Project Lead sends it.
+/// A workflow link or the Project Lead sends it.
 const SCAN_EVENT: &str = "debt.scan_requested";
 
 const ITEMS: &str = "items";
@@ -44,7 +34,6 @@ const OUTPUT: &str = concat!(
     " Report real debt only: a finding names a place and a cost. Do not pad the list, do not repeat one problem as several findings, and rank by what hurts most (critical: breaks or blocks work soon; high: slows every change; medium: a known annoyance; low: tidy-up). Never change the code, never open a pull request and never start work: you only report.",
 );
 
-/// What the post-merge agent is told; the wording belongs to this plugin.
 const POST_MERGE_INSTRUCTIONS: [&str; 3] = [
     "You are the technical debt reviewer for a change that has just merged. You are given the merged change's code diff and the transcript of the agent that wrote it.",
     "From the transcript, identify shortcuts the agent took: things it skipped, stubbed, hard-coded, left half done, worked around or said it would come back to. From the diff, identify technical debt the change created or revealed: duplicated logic, missing tests for new behaviour, leaky abstractions, dead code, TODOs, brittle assumptions, or older debt the change had to work around.",
@@ -67,7 +56,6 @@ fn priority_rank(priority: &str) -> usize {
     PRIORITIES.iter().position(|known| *known == priority).unwrap_or(PRIORITIES.len())
 }
 
-/// One finding as the agent writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebtFinding {
@@ -81,7 +69,7 @@ pub struct DebtFinding {
     pub origin: Option<String>,
 }
 
-/// The agent's `debt.json`: `checked` is true when it read what it was given.
+/// `checked` is true when the agent read what it was given.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DebtOutput {
     pub checked: bool,
@@ -90,7 +78,6 @@ pub struct DebtOutput {
     pub could_not_inspect: Vec<String>,
 }
 
-/// Where an item or check came from, and the ticket and run to link back to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebtSource {
@@ -109,7 +96,6 @@ pub struct DebtSource {
     pub url: Option<String>,
 }
 
-/// What the Project Lead asked the user about an item, and when the user answered.
 pub type DebtProposal = UserQuestion;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,7 +121,7 @@ pub struct DebtItem {
     pub proposal: Option<DebtProposal>,
 }
 
-/// One turn's record: `checked` read everything, `incomplete` some, `failed` none.
+/// `checked` read everything, `incomplete` some, `failed` none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebtCheck {
@@ -167,7 +153,6 @@ fn parse_finding(value: &Value) -> Option<DebtFinding> {
     })
 }
 
-/// `DebtOutputSchema`: the agent's `debt.json`, or none when it does not parse.
 pub fn parse_output(value: &Value) -> Option<DebtOutput> {
     let list = |name: &str, max: usize| list_field(value, name, max);
     Some(DebtOutput {
@@ -183,7 +168,6 @@ pub fn item_id(project_id: &str, location: &str, title: &str) -> String {
     node_kit::digest_id("debt", &format!("{project_id}\n{}\n{}", location.to_lowercase(), title.to_lowercase()))
 }
 
-/// The ticket brief that solving an item starts from.
 pub fn debt_ticket_brief(item: &DebtItem) -> Value {
     let from = if item.source.kind == "merge" {
         let url = item.source.url.as_deref().map(|url| format!(" ({url})")).unwrap_or_default();
@@ -195,7 +179,7 @@ pub fn debt_ticket_brief(item: &DebtItem) -> Value {
     json!({ "title": js::truncate(&format!("Resolve technical debt: {}", item.title), 300), "objective": objective })
 }
 
-/// The plugin's own storage, keyed `<project>:<id>` as the TypeScript plugin kept it.
+/// Keyed `<project>:<id>`.
 pub struct DebtStore<'a>(NativeStorage<'a>);
 
 impl<'a> DebtStore<'a> {
@@ -211,7 +195,7 @@ impl<'a> DebtStore<'a> {
         PendingTurns(NativeStorage { db: self.0.db, plugin_id: TECH_DEBT_PLUGIN_ID })
     }
 
-    /// Every item of a project, most urgent first, then newest; entries that no longer parse are skipped.
+    /// Most urgent first, then newest; entries that no longer parse are skipped.
     pub async fn items(&self, project_id: &str) -> Result<Vec<DebtItem>> {
         let mut items: Vec<DebtItem> = self.entries(ITEMS, project_id).await?;
         items.sort_by(|a, b| priority_rank(&a.priority).cmp(&priority_rank(&b.priority)).then_with(|| b.created_at.cmp(&a.created_at)));
@@ -226,7 +210,7 @@ impl<'a> DebtStore<'a> {
         self.0.put(ITEMS, &format!("{}:{}", item.project_id, item.id), serde_json::to_value(item)?).await
     }
 
-    /// The newest checks of a project, newest first.
+    /// Newest first.
     pub async fn checks(&self, project_id: &str) -> Result<Vec<DebtCheck>> {
         let mut checks: Vec<DebtCheck> = self.entries(CHECKS, project_id).await?;
         checks.sort_by(|a, b| b.at.cmp(&a.at));
@@ -238,7 +222,6 @@ impl<'a> DebtStore<'a> {
         self.0.put(CHECKS, &format!("{}:{}", check.project_id, check.id), serde_json::to_value(check)?).await
     }
 
-    /// What a queued turn needs to remember until the worker answers.
     pub async fn remember_turn(&self, project_id: &str, source: &DebtSource) -> Result<()> {
         self.pending().remember(project_id, &source.turn_id, source).await
     }
@@ -252,9 +235,6 @@ impl<'a> DebtStore<'a> {
     }
 }
 
-/// Queue one debt turn on the node's own harness, else the project's worker
-/// default, and remember where it came from so its result can be recorded.
-/// A harness that cannot run is an error the caller reports.
 async fn queue_debt_turn(db: &PgPool, turn: NodeTurn, node: Option<&ProjectWorkflowNode>, mut source: DebtSource) -> Result<std::result::Result<String, String>> {
     let project_id = turn.project_id.clone();
     let id = match node_kit::queue_node_turn(db, turn, node, "Technical debt").await? {
@@ -266,8 +246,6 @@ async fn queue_debt_turn(db: &PgPool, turn: NodeTurn, node: Option<&ProjectWorkf
     Ok(Ok(id))
 }
 
-/// `pr.merged` reached a project's post-merge debt node: read the code the
-/// merged change request changed and queue the debt turn ([`queue_merged`]).
 pub async fn on_merged(reach: &Reach<'_>, project_id: &str, payload: &Value, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let diff = match text(payload, "remoteUrl") {
         Some(remote) => {
@@ -280,9 +258,7 @@ pub async fn on_merged(reach: &Reach<'_>, project_id: &str, payload: &Value, nod
     queue_merged(reach.db, project_id, payload, diff, node).await
 }
 
-/// Queue the agent that looks for shortcuts and debt in a merged change: the
-/// workstream's transcript and the change's diff (`diff`, none when the change
-/// names no remote). A node that cannot start says why.
+/// `diff` is none when the change names no remote.
 pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: Option<std::result::Result<Value, String>>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let workstream_id = text(payload, "workstreamId");
     let title = text(payload, "title").unwrap_or_else(|| "the merged change".into());
@@ -329,8 +305,7 @@ pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: 
     queue_debt_turn(db, turn, node, source).await
 }
 
-/// Start a codebase scan: one agent that reads the project's repositories on
-/// its own, outside any ticket run. `scope` narrows it to an area.
+/// Runs outside any ticket run; `scope` narrows it to an area.
 pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let readable = node_kit::project_remotes(db, project_id).await?;
     if readable.is_empty() {
@@ -353,9 +328,7 @@ pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node
     queue_debt_turn(db, turn, node, source).await
 }
 
-/// The worker finished a debt turn: record what it found and that it
-/// checked. A failed or unreadable turn is a failed check and nothing else.
-/// Never emits an event, so a debt node cannot hold up what it follows.
+/// A failed or unreadable turn is a failed check and nothing else.
 pub async fn record_debt_turn(db: &PgPool, result: &Value, default_origin: &str, now: &str) -> Result<Option<DebtCheck>> {
     let store = DebtStore::new(db);
     let (project_id, turn_id) = (text(result, "projectId").unwrap_or_default(), text(result, "turnId").unwrap_or_default());
@@ -451,22 +424,17 @@ fn describe(item: &DebtItem) -> Value {
     out
 }
 
-/// Whether the project added either debt node.
 async fn opted_in(db: &PgPool, project_id: &str) -> Result<bool> {
     Ok(project_node(db, project_id, POST_MERGE_AGENT).await?.is_some() || project_node(db, project_id, SCANNER_AGENT).await?.is_some())
 }
 
-/// Whether a project is offered a debt tool: scanning needs the scan node, the rest either debt node.
+/// Scanning needs the scan node; the other tools either debt node.
 pub async fn debt_tool_available(db: &PgPool, tool_id: &str, project_id: &str) -> bool {
     let answer = if tool_id == "scan" { project_node(db, project_id, SCANNER_AGENT).await.map(|node| node.is_some()) } else { opted_in(db, project_id).await };
     answer.unwrap_or(false)
 }
 
-/// One of the Project Lead's debt tools. Reading and scanning are free.
-/// Solving or prioritising is two steps: `ask` records the question, and
-/// `act` refuses until the user has sent a message in that conversation after
-/// it. Even then `act` starts nothing: a solve hands back the ticket brief for
-/// `planning.action`, whose approval and autonomy rules apply as usual.
+/// Solving or prioritising refuses until the user answered the recorded question, and then only hands back a ticket brief for `planning.action`.
 pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &ToolCaller, now: &str) -> Result<Value> {
     let store = DebtStore::new(db);
     let project_id = caller.project_id.as_str();
@@ -564,7 +532,6 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
     }
 }
 
-/// `autopilot.tech-debt` in the native registry.
 pub struct TechDebtPlugin;
 
 impl NativePlugin for TechDebtPlugin {
@@ -710,7 +677,6 @@ mod tests {
     #[test]
     fn an_item_id_ignores_case_and_matches_the_typescript_digest() {
         assert_eq!(item_id("proj_1", "src/A.ts", "Slow"), item_id("proj_1", "src/a.ts", "slow"));
-        // sha1("proj_1\nsrc/db.ts\nslow query"), as node:crypto computes it.
         let digest = Sha1::digest("proj_1\nsrc/db.ts\nslow query");
         let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         assert_eq!(item_id("proj_1", "src/db.ts", "Slow query"), format!("debt_{}", &hex[..16]));

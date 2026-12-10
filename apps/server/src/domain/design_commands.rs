@@ -1,7 +1,3 @@
-//! The design commands: `design.ticket.start`, `design.review.start`,
-//! `design.stage.run`, `design.prototype.run`, `design.message.send`,
-//! `design.design.pick` and `design.gate.decide`.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -44,7 +40,7 @@ impl<'a> Design<'a> {
         Design { db: hub.db(), hub, data_dir }
     }
 
-    /// `designStageExecution`: the queue with the current-product collector.
+    /// The queue with the current-product collector.
     fn queue(&self) -> Execution<'a> {
         Execution::Enqueue { collector: Some(self.hub), data_dir: self.data_dir }
     }
@@ -124,7 +120,7 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
     })
 }
 
-/// A stage's answer: the board and projects re-read when it touched them.
+/// The board and projects re-read when the stage touched them.
 async fn stage_answer(db: &PgPool, outcome: Result<StageOutcome, String>) -> Result<Value> {
     Ok(match outcome {
         Ok(outcome) => {
@@ -144,7 +140,7 @@ async fn run_stage(design: &Design<'_>, input: &DesignStageRun) -> Outcome {
     run_design_stage(design.db, request, design.queue()).await
 }
 
-/// `design.message.send`: the design chat's `send`, without a request key.
+/// The design chat's `send`, without a request key.
 async fn send_through_chat(hub: &WorkerHub, input: &DesignMessageSend) -> Result<Value> {
     let outgoing = crate::domain::chat_engine::Outgoing {
         text: input.text.clone(),
@@ -164,7 +160,7 @@ async fn send_through_chat(hub: &WorkerHub, input: &DesignMessageSend) -> Result
     })
 }
 
-/// The design chat handler's `enqueue`: the reply runs the next stage (`sendDesignMessageNow`).
+/// The reply runs the next stage.
 pub async fn send_from_chat(hub: &WorkerHub, data_dir: &Path, review_id: &str, text: &str, attachments: &[Value], choice: (Option<&str>, Option<&str>, Option<&str>)) -> Result<Result<Value, String>> {
     let text = js::trim(text);
     if text.is_empty() && attachments.is_empty() {
@@ -190,7 +186,7 @@ pub async fn send_from_chat(hub: &WorkerHub, data_dir: &Path, review_id: &str, t
     })
 }
 
-/// `sendDesignMessage`: the reply becomes the notes of the next meaningful stage.
+/// The reply becomes the notes of the next meaningful stage.
 async fn send_design_message(design: &Design<'_>, review_id: &str, text: &str, attachments: Vec<ImageInput>, choice: (Option<&str>, Option<&str>, Option<&str>)) -> Outcome {
     let Some(review) = review_value(design.db, review_id).await? else { return Ok(Err("Unknown design review".into())) };
     if review["status"] == "handed_off" {
@@ -211,7 +207,7 @@ async fn send_design_message(design: &Design<'_>, review_id: &str, text: &str, a
     run_design_stage(design.db, request, design.queue()).await
 }
 
-/// `startDesignTicket`: run the design ticket's next runnable stage.
+/// Run the design ticket's next runnable stage.
 pub async fn start_design_ticket(design: &Design<'_>, input: &DesignTicketStart) -> Outcome {
     let db = design.db;
     let Some(ticket) = row(db, "select * from project_tasks where id = $1", &input.task_id).await? else {
@@ -266,7 +262,7 @@ pub async fn start_design_ticket(design: &Design<'_>, input: &DesignTicketStart)
     run_design_stage(db, request, design.queue()).await
 }
 
-/// `startDesignReview`: a feature's design ticket and review, grounded.
+/// A feature's design ticket and review, grounded.
 async fn start_design_review(design: &Design<'_>, input: &DesignReviewStart) -> Result<Result<Option<Value>, String>> {
     let db = design.db;
     if row(db, "select id from projects where id = $1", &input.project_id).await?.is_none() {
@@ -347,7 +343,7 @@ fn trimmed_or(note: &str, fallback: String) -> String {
     }
 }
 
-/// `pickDesignOption`: G2 on the picked design, its spec compiled here, and G3 pinning it.
+/// G2 on the picked design, its spec compiled here, and G3 pinning it.
 async fn pick_design_option(design: &Design<'_>, input: &DesignDesignPick, actor_id: &str) -> Result<Result<Option<Value>, String>> {
     let db = design.db;
     let Some(review) = review_value(db, &input.review_id).await? else { return Ok(Err("Unknown design review".into())) };
@@ -404,7 +400,7 @@ async fn pick_design_option(design: &Design<'_>, input: &DesignDesignPick, actor
     decide_design_gate(db, &decision, actor_id).await
 }
 
-/// `runDesignPrototype`: G2 on the direction when it is not chosen yet, then a clickable spec.
+/// G2 on the direction when it is not chosen yet, then a clickable spec.
 async fn run_design_prototype(design: &Design<'_>, input: &DesignPrototypeRun) -> Outcome {
     let db = design.db;
     let Some(review) = review_value(db, &input.review_id).await? else { return Ok(Err("Unknown design review".into())) };
@@ -466,7 +462,7 @@ async fn run_design_prototype(design: &Design<'_>, input: &DesignPrototypeRun) -
     run_design_stage(db, request, design.queue()).await
 }
 
-/// `design.gate.decide`: the decision, then the stage it opens (or the rejected stage again).
+/// The decision, then the stage it opens (or the rejected stage again).
 async fn decide_gate(design: &Design<'_>, input: &DesignGateDecide, actor_id: &str) -> Result<Value> {
     let db = design.db;
     let decision = GateDecision {

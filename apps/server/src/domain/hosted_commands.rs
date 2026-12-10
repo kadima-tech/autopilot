@@ -1,8 +1,3 @@
-//! The commands that call forge or tracker code or deliver workflow events
-//! whose handlers are plugin code: creating projects and repositories,
-//! starting work, and the board commands that ask the project's workflow for
-//! a design ticket (`design.requested`).
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -27,17 +22,13 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineUpdate",
 ];
 
-/// Commands that resolve approvals, fork a workstream's transcript, or ask a worker to run a reviewer's step, which need the worker hub.
+/// These need the worker hub.
 pub const APPROVING_COMMANDS: &[&str] = &["project.update", "workstream.forkTranscript", "workstream.verify"];
 
-/// The commands that may start a ticket through the board's start, which
-/// counts the connected computers' slots, so they need the worker hub.
+/// The board's start counts the connected computers' slots, so these need the worker hub.
 pub const BOARD_START_COMMANDS: &[&str] = &["projectTask.update", "projectTask.reorder", "projectTask.decideDiscovery", "projectTask.chooseDiscoveryOption"];
 
-/// Whether this server runs one request with the plugin host: one of
-/// [`COMMANDS`], or, with this server's hub owning the runs, a board start
-/// command, a design command, or a command on a chat whose turns are
-/// granted here (the design chat's `chat.stop`).
+/// With this server's hub owning the runs, board start, design and here-granted chat commands run here too.
 pub fn runs_here(kind: &str, payload: Option<&Value>, hub: Option<&WorkerHub>) -> bool {
     if COMMANDS.contains(&kind) {
         return true;
@@ -50,7 +41,6 @@ pub fn runs_here(kind: &str, payload: Option<&Value>, hub: Option<&WorkerHub>) -
             || kind == "chat.stop" && payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str) == Some("design"))
 }
 
-/// What these commands reach besides the database.
 pub struct Reach<'a> {
     pub db: &'a PgPool,
     pub data_dir: &'a std::path::Path,
@@ -58,8 +48,7 @@ pub struct Reach<'a> {
     pub hub: Option<&'a WorkerHub>,
 }
 
-/// An owned [`Reach`], for work that outlives one request: a plugin
-/// handler's call back into this server.
+/// For work that outlives one request: a plugin handler's call back into this server.
 #[derive(Clone)]
 pub struct Core {
     pub db: PgPool,
@@ -81,8 +70,7 @@ fn answer(outcome: Result<Value, String>) -> Value {
     }
 }
 
-/// A command that may call a plugin or the TypeScript API answers a failure
-/// as a refusal, as `CommandService.execute` caught every throw.
+/// A failure is answered as a refusal.
 fn answer_or_refuse(outcome: anyhow::Result<Result<Value, String>>) -> Value {
     match outcome {
         Ok(outcome) => answer(outcome),

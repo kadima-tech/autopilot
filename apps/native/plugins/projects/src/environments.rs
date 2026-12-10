@@ -1,7 +1,3 @@
-//! The project page's Environments tab: the declared inventory, the state a
-//! provider last reported, the production candidate and its blockers, and the
-//! guarded release with a confirmation that names the target and version.
-
 use super::{empty, panel, prose, ProjectsScreen, WriteStatus};
 use autopilot_kit::release;
 use autopilot_kit::screen::{self, ScreenEvent};
@@ -25,13 +21,8 @@ use gpui::{
 };
 use serde_json::Value;
 
-/* -------------------------------------------------------------------- */
-/* Tab                                                                   */
-/* -------------------------------------------------------------------- */
-
 impl ProjectsScreen {
-    /// Read the ledger for the open project. One request in flight; a refresh
-    /// asked for meanwhile runs once after it lands.
+    /// One request in flight; a refresh asked for meanwhile runs once after it lands.
     pub(super) fn load_environments(&mut self, cx: &mut Context<Self>) {
         let Some(project_id) = self.open.clone() else {
             return;
@@ -62,8 +53,6 @@ impl ProjectsScreen {
         );
     }
 
-    /// Ask the control plane to look at the project's repositories again for
-    /// environments and the release flow that deploys them.
     fn detect_environments(&mut self, cx: &mut Context<Self>) {
         let Some(project_id) = self.open.clone() else {
             return;
@@ -338,7 +327,6 @@ impl ProjectsScreen {
                     .take(8)
                     .enumerate()
                     .map(|(at, release)| {
-                        // The newest release shows what its agent reported.
                         div()
                             .flex()
                             .flex_col()
@@ -540,13 +528,8 @@ fn feature_row(feature: &CandidateFeature) -> AnyElement {
         .into_any_element()
 }
 
-/* -------------------------------------------------------------------- */
-/* Dialog                                                                */
-/* -------------------------------------------------------------------- */
-
 pub(super) enum EnvironmentDialogEvent {
     Close,
-    /// A declaration or release was accepted; the screen re-reads the ledger.
     Changed,
 }
 
@@ -560,7 +543,6 @@ pub(super) enum EnvironmentDialogMode {
     Declare {
         project_id: String,
         existing: Option<EnvironmentView>,
-        /// The project's applications an environment can belong to.
         repositories: Vec<Repository>,
     },
 }
@@ -625,7 +607,6 @@ impl EnvironmentDialog {
                 existing.repository_id.clone().unwrap_or_default(),
                 existing.release_flow.clone().unwrap_or_default(),
             ),
-            // A new environment starts on the project's only application, when it has one.
             EnvironmentDialogMode::Declare { repositories, .. } if repositories.len() == 1 => {
                 (repositories[0].id.clone(), Default::default())
             }
@@ -673,7 +654,6 @@ impl EnvironmentDialog {
         let mut inputs = Vec::new();
         inputs.push(cx.observe(&confirm, |_, _, cx| cx.notify()));
         inputs.push(cx.observe(&name, |_, _, cx| cx.notify()));
-        // The kind select is rendered from `self.kind`; nothing observes it.
 
         Self {
             client,

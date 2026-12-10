@@ -1,5 +1,3 @@
-//! The workstream chat's composer, the contracts' `WORKSTREAM_COMPOSER`.
-
 use super::{ComposerPlaceholder, ComposerSpec};
 
 pub fn workstream_composer() -> ComposerSpec {

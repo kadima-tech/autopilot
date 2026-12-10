@@ -1,8 +1,4 @@
-//! Shared tool management.
-//!
-//! The routes are project-editor shaped: the library is install-wide, while a
-//! read includes this project's secret availability and grants. Definitions
-//! and grants never return a secret value; only a ref and a boolean.
+//! Definitions and grants never return a secret value, only a ref and a boolean.
 
 use std::collections::HashMap;
 
@@ -19,7 +15,6 @@ use crate::state::AppState;
 
 type Params = HashMap<String, String>;
 
-/// The body as the contract reads it (`req.body ?? {}`), or the first issue as a 400.
 fn parse<T: autopilot_contracts::Contract>(body: &Value) -> Result<T, ApiError> {
     autopilot_contracts::parse_or_empty(Some(body)).map_err(|err| ApiError::bad_request(err.message()))
 }

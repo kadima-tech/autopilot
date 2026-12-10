@@ -1,7 +1,4 @@
-/**
- * JSON Schema (from zod's `z.toJSONSchema`, or an MCP tool's `inputSchema`)
- * turned into the rows of a field table.
- */
+/** From zod's `z.toJSONSchema` or an MCP tool's `inputSchema`. */
 import { z } from "zod";
 
 export type JsonSchema = Record<string, any>;
@@ -78,10 +75,7 @@ function objectMembers(schema: JsonSchema): JsonSchema | null {
   return null;
 }
 
-/**
- * One row per field, nested objects (and arrays of objects) flattened as
- * `parent.child` / `parent[].child` down to `depth` levels.
- */
+/** Nested objects (and arrays of objects) flatten as `parent.child` / `parent[].child` down to `depth` levels. */
 export function fieldRows(
   schema: JsonSchema,
   docs: Map<string, string> = new Map(),

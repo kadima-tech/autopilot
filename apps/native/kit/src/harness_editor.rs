@@ -1,9 +1,3 @@
-//! The harness editor: which harness instances (accounts) a project may use,
-//! its default harness and, per assigned harness, its account and model in
-//! the shared picker, saved with `project.update` as the web does. A removed
-//! model is never substituted; Save stays disabled until the user picks a
-//! supported one.
-
 use crate::panel::{empty, panel};
 use crate::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, Harness, Project};
@@ -24,35 +18,26 @@ use autopilot_ui::{hint_text, Banner, Button, Checkbox, Field, HarnessPicker, Se
 use autopilot_shared::api::ApiClient;
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, EventEmitter, FontWeight, Render, SharedString, Window};
 
-/// Every account of every ready harness: the tab's cards.
 fn account_options(ready: &[&Harness]) -> Vec<HarnessInstanceOption> {
     ready.iter().flat_map(|h| harness_accounts(h)).collect()
 }
 use serde_json::{json, Map, Value};
 
-/// The stand-in project id the tab uses while it edits the global defaults.
 const DEFAULTS_ID: &str = "__harness_defaults__";
 
-/// The editor's unsaved draft and save state.
 #[derive(Default)]
 struct HarnessEdit {
     project_id: String,
     draft: Option<HarnessDraft>,
     status: crate::WriteStatus,
-    /// Editing the global defaults instead of the project.
     global: bool,
-    /// The global harness defaults, once read.
     defaults: Option<Map<String, Value>>,
     defaults_error: Option<String>,
 }
 
-/// One harness editor: for a project (with "This project / All projects"), or
-/// for the defaults alone (Preferences → Harness defaults). The same controls
-/// edit both; a project saves only what differs from the defaults.
 pub struct HarnessEditor {
     client: ApiClient,
     harnesses: Vec<Harness>,
-    /// `None` edits the defaults only.
     project: Option<Project>,
     edit: HarnessEdit,
 }
@@ -78,7 +63,6 @@ impl HarnessEditor {
         cx.notify();
     }
 
-    /// The project after a refresh; a different project starts a fresh draft.
     pub fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         if self.project.as_ref().map(|current| current.id.as_str()) != Some(project.id.as_str()) {
             self.edit = HarnessEdit { defaults: self.edit.defaults.take(), ..Default::default() };
@@ -87,7 +71,6 @@ impl HarnessEditor {
         cx.notify();
     }
 
-    /// Instances assigned in the draft, for the project tab's count.
     pub fn assigned_count(&self) -> usize {
         match &self.project {
             Some(project) => self.harness_assigned(&self.harness_scope(project)),
@@ -99,19 +82,15 @@ impl HarnessEditor {
         ready_harnesses(&self.harnesses)
     }
 
-    /// Every harness the control plane lists, which an unset policy allows.
     fn known(&self) -> Vec<String> {
         known_adapters(&self.harnesses)
     }
 
-    /// A project compares its draft with the global defaults, so it cannot
-    /// save before they are read: against an empty stand-in, an override
-    /// could be dropped and a disabled harness enabled.
+    /// Against an empty stand-in for unread defaults, an override could be dropped and a disabled harness enabled.
     fn can_save(&self, project: &Project) -> bool {
         project.id == DEFAULTS_ID || self.edit.defaults.is_some()
     }
 
-    /// The global defaults as a project, so every control edits them unchanged.
     fn defaults_project(&self) -> Project {
         let defaults = self.edit.defaults.clone().unwrap_or_default();
         Project {
@@ -123,7 +102,6 @@ impl HarnessEditor {
         }
     }
 
-    /// What the tab edits: the project, or the defaults in the global scope.
     fn harness_scope(&self, project: &Project) -> Project {
         if self.edit.global {
             self.defaults_project()
@@ -132,7 +110,6 @@ impl HarnessEditor {
         }
     }
 
-    /// Read the global defaults once; the project scope compares against them.
     fn load_harness_defaults(&mut self, cx: &mut Context<Self>) {
         if self.edit.defaults.is_some() {
             return;
@@ -163,7 +140,6 @@ impl HarnessEditor {
         cx.notify();
     }
 
-    /// The draft being edited for `project`, or one read from its effective policy.
     fn harness_draft(&self, project: &Project) -> HarnessDraft {
         match &self.edit.draft {
             Some(draft) if self.edit.project_id == project.id => draft.clone(),
@@ -171,7 +147,6 @@ impl HarnessEditor {
         }
     }
 
-    /// The tab's count: instances assigned in the draft.
     fn harness_assigned(&self, project: &Project) -> usize {
         let draft = self.harness_draft(project);
         let ready = self.ready();
@@ -225,8 +200,7 @@ impl HarnessEditor {
         let ready = self.ready();
         let known = self.known();
         let (command, payload, saved) = if global {
-            // The defaults store what differs from the built-in values, so an
-            // unset harness list keeps meaning "every harness".
+            // The defaults store only what differs from the built-in values, so an unset harness list keeps meaning every harness.
             let (configuration, saved) = harness::save_overrides(
                 &project.configuration,
                 &HarnessPolicy::default(),
@@ -240,7 +214,6 @@ impl HarnessEditor {
                 .collect();
             ("app.settings.update", json!({ "harnessDefaults": defaults }), saved)
         } else {
-            // A project stores only what differs from the defaults.
             let inherited = HarnessPolicy::read(&self.edit.defaults.clone().unwrap_or_default());
             let (configuration, saved) =
                 harness::save_overrides(&project.configuration, &inherited, &draft, &ready, &known);
@@ -267,7 +240,6 @@ impl HarnessEditor {
                             this.edit.draft = Some(saved);
                         }
                         if global {
-                            // Every project's inherited values change; read them again.
                             this.edit.defaults = None;
                             this.load_harness_defaults(cx);
                         }
@@ -289,7 +261,6 @@ impl HarnessEditor {
         cx.notify();
     }
 
-    /// "This project / All projects" and, for a project, what it overrides.
     fn harness_scope_bar(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let global = self.edit.global;
@@ -351,7 +322,6 @@ impl HarnessEditor {
         bar.into_any_element()
     }
 
-    /// The harness controls for a project, or for the defaults (a stand-in project).
     fn harness_editor(
         &mut self,
         project: &Project,

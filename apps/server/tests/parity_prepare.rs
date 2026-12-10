@@ -1,10 +1,3 @@
-//! Preparing a `mirror` workstream's repository before its first lease
-//! (`prepareWorkstream`): a fresh clone of the remote, the branch at the
-//! latest base and its fork point recorded, then the lease; and a remote that
-//! cannot be cloned failing the queued run with the clone's words. The same
-//! whether the TypeScript API prepares it, this server does with the Rust run
-//! lifecycle, or there is no TypeScript API at all.
-
 mod support;
 
 use std::sync::LazyLock;

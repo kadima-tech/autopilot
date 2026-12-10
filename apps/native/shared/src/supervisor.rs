@@ -1,5 +1,4 @@
-//! Portfolio data and routing state. GPUI only renders this model; dispatch
-//! uses an explicit destination, never the project whose source is inspected.
+//! Dispatch uses an explicit destination, never the project whose source is inspected.
 use crate::api::{ApiClient, ApiResult};
 use crate::chat::{ComposerPlaceholder, ComposerSpec};
 use serde::{Deserialize, Serialize};
@@ -32,8 +31,6 @@ pub struct Project {
     pub initiatives: Vec<Initiative>,
     pub initiatives_signed_off: usize,
 }
-/// A project's major initiative as the Head of Product tracks it: the outcome
-/// and its standing, without the PM's items, phases or evidence.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Initiative {
@@ -77,8 +74,7 @@ pub struct Destination {
     pub source_seq: Option<i64>,
 }
 
-/// A failed network write may already have reached its PM. Freeze the exact
-/// text, request key and destination until it has been reconciled by retry.
+/// A failed write may already have reached its PM, so its text, key and destination stay frozen until a retry reconciles it.
 #[derive(Debug, Default)]
 pub struct Routing {
     pub destination: Option<Destination>,
@@ -169,14 +165,11 @@ pub fn condition_status(condition: &str) -> &'static str {
         _ => "unknown",
     }
 }
-/// The projects that track initiatives, in portfolio order, and how many
-/// initiatives are open across them.
 pub fn with_initiatives(projects: &[Project]) -> (Vec<&Project>, usize) {
     let tracked: Vec<&Project> = projects.iter().filter(|p| !p.initiatives.is_empty()).collect();
     let open = tracked.iter().map(|p| p.initiatives.len()).sum();
     (tracked, open)
 }
-/// The line under a project's name on the Initiatives tab.
 pub fn initiatives_summary(project: &Project) -> String {
     let open = project.initiatives.len();
     let mut text = format!("{open} open initiative{}", if open == 1 { "" } else { "s" });
@@ -197,7 +190,6 @@ pub fn delivery_label(state: &str) -> &str {
 pub fn composer() -> ComposerSpec {
     ComposerSpec {
         stop: true,
-        // `CHAT_SPECS.supervisor.composer`: any harness and model the app allows.
         harness_picker: true,
         placeholder: ComposerPlaceholder {
             idle: "Ask about any project, or tell me what a PM should do".into(),

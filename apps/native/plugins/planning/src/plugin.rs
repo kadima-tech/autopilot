@@ -1,5 +1,3 @@
-//! The Planning view as the host sees it.
-
 use super::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_kit::OtherTabs;
@@ -15,9 +13,7 @@ use gpui::{AnyView, App, Context, Entity, Window};
 use serde_json::Value;
 
 pub const PLUGIN: &str = "autopilot.planning";
-/// The slot the tab row fills.
 const TABS_SLOT: &str = "tabs";
-/// The slot other plugins add Planning chat widgets to.
 const CHAT_SLOT: &str = "chat";
 
 pub struct PlanningPlugin;
@@ -54,8 +50,6 @@ impl Plugin for PlanningPlugin {
     }
 }
 
-/// The tab row, the projects for the picker, the selected project tab and the
-/// workstreams for the active-work panel.
 fn sync(screen: &mut PlanningScreen, app: &Workspace, cx: &mut Context<PlanningScreen>) {
     let projects =
         present::filter_projects(&app.projects, &ProjectFilters::default(), &app.workstreams)
@@ -118,7 +112,6 @@ impl View for PlanningView {
                 }
                 intents::NOTES_OPEN => {
                     screen.show_notes(cx);
-                    // A note reference opens that note.
                     if let Some(id) = intent.text("id") {
                         screen.open_note(id.to_owned(), cx);
                     }
@@ -135,7 +128,6 @@ impl View for PlanningView {
                         screen.set_tab(tab, cx);
                     }
                 }
-                // ⌘N on the board is its own task dialog, not the host's.
                 intents::NEW_ITEM => {
                     if screen.tab() == PlanningTab::Board {
                         screen.show_new_task("backlog", window, cx)

@@ -1,11 +1,3 @@
-//! References in rendered text: the directory every chat surface resolves
-//! ids against, how the ids it cannot name are looked up, and where a click
-//! on one goes: a design task to the view that shows design tasks, any other
-//! task to its project's board, a workstream (or one of its runs) to the
-//! workstream, a planning action to the PM conversation it was proposed in,
-//! a note to the project's notes. "Report" on a failed call goes to the
-//! window's bug reporter.
-
 use super::data::Inbound;
 use super::AppWindow;
 use autopilot_plugin::{intents, Intent};
@@ -52,9 +44,7 @@ pub(super) fn link_handler(
 }
 
 impl AppWindow {
-    /// Re-read the tasks so references show current titles. A failed first
-    /// read leaves references unavailable rather than loading forever; a
-    /// failed later read keeps the titles already known.
+    /// A failed first read leaves references unavailable; a failed later read keeps the known titles.
     pub(super) fn load_tasks(&mut self, cx: &mut Context<Self>) {
         if !self.task_read.start() {
             return;
@@ -78,7 +68,6 @@ impl AppWindow {
         );
     }
 
-    /// Look up the ids layouts queued since the last lookup, in one batch.
     pub(super) fn look_up_references(&mut self, cx: &mut Context<Self>) {
         let wanted = self.tasks.borrow_mut().take_wanted();
         self.look_up(wanted, cx);
@@ -102,7 +91,6 @@ impl AppWindow {
         }
     }
 
-    /// Show a workstream, run, planning action or note where it lives.
     pub(super) fn open_reference(
         &mut self,
         reference: &Reference,
@@ -131,8 +119,6 @@ impl AppWindow {
         self.dispatch(intent, window, cx);
     }
 
-    /// Show a task where its kind lives. `highlight` rides along for the
-    /// view to mark what was meant.
     pub(super) fn open_task(
         &mut self,
         id: &str,
@@ -157,8 +143,7 @@ impl AppWindow {
         self.dispatch(intent, window, cx);
     }
 
-    /// Development harness (`--open-task ID`): the ticket's own page rather
-    /// than its card on the board, so a capture shows what the page offers.
+    /// For the development harness's `--open-task ID`.
     pub(crate) fn open_task_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.tasks.borrow().get(id).cloned() else {
             return;

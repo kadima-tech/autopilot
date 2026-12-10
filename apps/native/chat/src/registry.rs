@@ -1,11 +1,3 @@
-//! Widgets render chat entries; the registry picks one per entry.
-//!
-//! Every entry dispatches on one kind: a widget entry on its `WidgetKind`,
-//! the rest on [`kinds`] (prompt, answer, line, thinking, activity). A
-//! feature registers the widgets it needs on top of the built-ins, and
-//! anything without a widget gets the fallback, so an unknown kind still
-//! shows up instead of vanishing.
-
 use crate::clock::ActivityClock;
 pub use crate::widgets::{A2uiStore, Reply};
 use crate::write::WriteState;
@@ -19,7 +11,6 @@ use gpui::{AnyElement, App, Entity, Window};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Dispatch kinds for entries that are not widgets.
 pub mod kinds {
     pub const PROMPT: &str = "prompt";
     pub const ANSWER: &str = "answer";
@@ -29,7 +20,6 @@ pub mod kinds {
     pub const UNKNOWN: &str = "unknown";
 }
 
-/// The kind an entry dispatches on.
 pub fn entry_kind(entry: &ChatEntry) -> &str {
     match (entry.kind, &entry.widget) {
         (ChatEntryKind::Widget, Some(widget)) => widget.kind.as_str(),
@@ -48,32 +38,21 @@ type Decide = Rc<dyn Fn(&str, &str, &mut Window, &mut App)>;
 type KeyAction = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type OpenImages = Rc<dyn Fn(Vec<AttachmentRef>, usize, &mut Window, &mut App)>;
 
-/// What a widget can ask its chat to do.
 #[derive(Clone)]
 pub struct ChatActions {
-    /// Resolve a target (`ChatSource::decide`).
     pub decide: Decide,
-    /// Expand or collapse the entry with this key.
     pub toggle: KeyAction,
-    /// Focus the composer to answer this question.
     pub answer: KeyAction,
-    /// Open the image viewer on a gallery at an index.
     pub open_images: OpenImages,
-    /// Open the protected reply for one configuration request. Only an
-    /// explicit click takes this path; a new request never changes the input.
+    /// Only an explicit click calls this; a new request never changes the input.
     pub begin_config: BeginConfig,
-    /// Send text as the user's message: how an A2UI widget returns input.
     pub reply: Reply,
-    /// The A2UI widget views, kept across renders.
     pub a2ui: A2uiStore,
-    /// The chat this is, so a failed call can be reported with where it
-    /// happened. `None` for a fixture.
     pub chat: Option<ChatRef>,
 }
 
 pub type BeginConfig = Rc<dyn Fn(ConfigurationRequestView, &mut Window, &mut App)>;
 
-/// Everything a widget needs to render one entry.
 pub struct WidgetCx<'a> {
     pub registry: &'a WidgetRegistry,
     pub links: &'a LinkHandler,
@@ -81,17 +60,10 @@ pub struct WidgetCx<'a> {
     pub open_decisions: &'a HashSet<String>,
     pub expanded: &'a HashSet<String>,
     pub actions: &'a ChatActions,
-    /// Rendering inside another entry (an expanded activity group).
     pub nested: bool,
-    /// Rendering in the pinned area above the composer, where actionable
-    /// items take their full card; the transcript keeps a one-line record.
     pub pinned: bool,
-    /// Live elapsed times, one per activity entry and running tool call, owned by the chat view
-    /// so a tick repaints only that row.
     pub clocks: &'a HashMap<String, Entity<ActivityClock>>,
-    /// Which entries carry a speaker label, and which.
     pub labels: &'a RoleLabels,
-    /// The transcript's text selection, where the surface offers one.
     pub selection: Option<&'a TranscriptSelection>,
 }
 
@@ -124,7 +96,6 @@ impl WidgetCx<'_> {
 }
 
 pub trait ChatWidget {
-    /// The kind this widget renders (`approval`, `run.status`, `prompt`…).
     fn kind(&self) -> &'static str;
 
     fn render(
@@ -149,7 +120,6 @@ impl WidgetRegistry {
         }
     }
 
-    /// Add `widget` for its kind, replacing any widget registered before.
     pub fn register(&mut self, widget: impl ChatWidget + 'static) -> &mut Self {
         self.widgets.insert(widget.kind(), Rc::new(widget));
         self

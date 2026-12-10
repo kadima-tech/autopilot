@@ -1,20 +1,4 @@
-//! A workstream's stages: Discovery, its implementation and Review, read from
-//! what each step already records. New in this server; the TypeScript API
-//! has no twin (see `autopilot_contracts::stages`).
-//!
-//! - Discovery is the ticket's discovery record (`project_tasks.discovery`),
-//!   written by an engineering run or by a discovery node, plus that node's
-//!   agent turn (`node_turns.project_task_id`) while it is queued or running.
-//!   A ticket a split created shows the discovery of the ticket it came from.
-//! - Implementation is the workstream's runs.
-//! - Review is the agent turns of a review node on the workstream.
-//! - Technical debt is the agent turns of a post-merge debt node on the
-//!   workstream; what it found is its `debt.json`.
-//!
-//! A node turn's step is its container's capability, never a plugin's name,
-//! so another plugin providing `discovery` or `review` shows the same way. A
-//! capability on the project's workflow that has not run yet is a pending
-//! stage, which is how a node placed on the canvas is visible before it runs.
+//! A node turn's step is its container's capability, never a plugin's name; a workflow capability not yet run is a pending stage.
 
 use autopilot_contracts::stages::{
     WorkStage, WorkStageEntry, WorkStageKind, WorkStageReport, WorkStageSection, WorkStageState, WorkStageTicket,
@@ -30,9 +14,6 @@ pub const DISCOVERY: &str = "discovery";
 pub const REVIEW: &str = "review";
 pub const TECH_DEBT: &str = "debt.post_merge";
 
-/* ------------------------------------------------------------------ */
-/* What the stages are read from                                       */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkstreamFacts {
@@ -40,7 +21,7 @@ pub struct WorkstreamFacts {
     pub pr_number: Option<i64>,
 }
 
-/// A ticket's discovery record, read leniently: the TypeScript side owns it.
+/// Read leniently.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscoveryRecord {
@@ -75,7 +56,7 @@ pub struct DiscoveryDecision {
 }
 
 impl DiscoveryRecord {
-    /// The stored JSON, or `None` when it is absent or not a record.
+    /// `None` when absent or not a record.
     pub fn parse(value: Option<&Value>) -> Option<DiscoveryRecord> {
         let value = value?;
         let parsed = match value {
@@ -87,7 +68,6 @@ impl DiscoveryRecord {
     }
 }
 
-/// A ticket's discovery as the stage reads it.
 #[derive(Debug, Clone, Default)]
 pub struct TicketDiscovery {
     pub title: String,
@@ -132,9 +112,6 @@ pub struct StageFacts {
     pub workflow: Vec<String>,
 }
 
-/* ------------------------------------------------------------------ */
-/* Assembly                                                            */
-/* ------------------------------------------------------------------ */
 
 fn entry(at: Option<DateTime<Utc>>, text: impl Into<String>) -> WorkStageEntry {
     WorkStageEntry { at: iso_opt(at), text: text.into() }
@@ -212,10 +189,8 @@ fn turn_log(turn: &TurnFacts, title: &str, done: Option<String>) -> Vec<WorkStag
     log
 }
 
-/* Discovery --------------------------------------------------------- */
 
-/// What a settled record concluded: its state, heading, list line and the
-/// word the log ends with.
+/// State, heading, list line and the word the log ends with.
 fn discovery_verdict(record: &DiscoveryRecord, created: usize) -> (WorkStageState, String, String, &'static str) {
     let packages = record.packages.len();
     match record.status.as_str() {
@@ -336,7 +311,6 @@ fn discovery_stage(facts: &StageFacts) -> Option<WorkStage> {
     })
 }
 
-/* Implementation ---------------------------------------------------- */
 
 fn implementation_stage(facts: &StageFacts) -> WorkStage {
     let title = "Implementation";
@@ -392,7 +366,6 @@ fn implementation_stage(facts: &StageFacts) -> WorkStage {
     stage(WorkStageKind::Implementation, title, state, headline, detail, at, log, report)
 }
 
-/* Review ------------------------------------------------------------ */
 
 /// The review agent's `verdict.json`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -485,7 +458,6 @@ fn outcome_word(outcome: &str) -> &'static str {
     }
 }
 
-/* Technical debt --------------------------------------------------- */
 
 /// The debt agent's `debt.json`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -516,7 +488,7 @@ fn debt_output(output: Option<&Value>) -> Option<DebtOutput> {
     (!output.summary.trim().is_empty()).then_some(output)
 }
 
-/// The priorities in the order they are listed, most urgent first.
+/// Most urgent first.
 const DEBT_PRIORITIES: [(&str, &str); 4] = [("critical", "Critical"), ("high", "High"), ("medium", "Medium"), ("low", "Low")];
 
 fn debt_sections(output: &DebtOutput) -> Vec<WorkStageSection> {
@@ -534,8 +506,7 @@ fn debt_sections(output: &DebtOutput) -> Vec<WorkStageSection> {
     sections
 }
 
-/// The technical debt check after the merge. A failure here is a stage's
-/// state and nothing more: it never holds up the ticket or the merge.
+/// A failure here never holds up the ticket or the merge.
 fn tech_debt_stage(facts: &StageFacts) -> Option<WorkStage> {
     let title = "Technical debt";
     let pr = change_ref(facts.workstream.pr_number);
@@ -585,7 +556,7 @@ fn tech_debt_stage(facts: &StageFacts) -> Option<WorkStage> {
     Some(stage(WorkStageKind::TechDebt, title, state, headline, Some(detail), at, turn_log(turn, "Debt check", done), Some(report)))
 }
 
-/// Every stage, in the order the work passes them.
+/// In the order the work passes them.
 pub fn assemble(facts: &StageFacts) -> Vec<WorkStage> {
     let mut stages = Vec::new();
     stages.extend(discovery_stage(facts));
@@ -595,9 +566,6 @@ pub fn assemble(facts: &StageFacts) -> Vec<WorkStage> {
     stages
 }
 
-/* ------------------------------------------------------------------ */
-/* Reading                                                             */
-/* ------------------------------------------------------------------ */
 
 type TicketRow = (String, String, String, Option<Value>);
 type When = DateTime<Utc>;
@@ -620,8 +588,6 @@ async fn ticket_discovery(db: &PgPool, row: TicketRow) -> sqlx::Result<Option<Ti
     Ok(Some(TicketDiscovery { title, record, created }))
 }
 
-/// What the stages of `workstream_id` are read from, or `None` when there is
-/// no such workstream.
 pub async fn load_stage_facts(db: &PgPool, workstream_id: &str) -> sqlx::Result<Option<StageFacts>> {
     let workstream: Option<(String, String, Option<String>, Option<i32>)> =
         sqlx::query_as("select id, project_id, project_task_id, pr_number from workstreams where id = $1")

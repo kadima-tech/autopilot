@@ -1,14 +1,9 @@
-// The projects area (docs/api/projects.yaml) against the running API.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer, type Server } from "node:http";
 import { contract } from "./harness";
 
-/**
- * A local MCP server that is its own authorization server, with the spec's
- * metadata, dynamic registration and a token endpoint, so the API's sign-in
- * and callback run for real.
- */
+/** Its own authorization server (spec metadata, dynamic registration, token endpoint), so sign-in and callback run for real. */
 async function oauthMcpServer(): Promise<{ url: string; close(): Promise<void> }> {
   const server: Server = createServer((req, res) => {
     const path = (req.url ?? "").split("?")[0];
@@ -48,7 +43,6 @@ test("project routes answer as documented", async (t) => {
   const project = { id: "proj_notes" };
   const unknown = { id: "proj_missing" };
 
-  // Projects and what hangs off them.
   assert.equal((await api.call("get", "/api/projects")).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}", { params: unknown })).status, 404);
@@ -66,7 +60,6 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/projects/{id}/services", { params: unknown })).status, 404);
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: unknown })).status, 404);
 
-  // The workflow: read the default, save it back, and refuse what is invalid.
   const workflow = await api.call("get", "/api/projects/{id}/workflow", { params: project });
   assert.equal(workflow.body.source, "default");
   assert.equal((await api.call("get", "/api/projects/{id}/workflow", { params: unknown })).status, 404);
@@ -95,7 +88,6 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/projects/{id}/integrations/github/oauth/start", { params: unknown, body: {} })).status, 400);
   assert.equal((await api.call("post", "/api/projects/{id}/integrations/github/oauth/{flowId}/poll", { params: { ...project, flowId: "ghflow_missing" } })).status, 400);
 
-  // Tickets.
   const created = await api.command("projectTask.create", { projectId: project.id, title: "Pin notes", objective: "Let a note be pinned." });
   const taskId: string = created.body.result.task.id;
   assert.equal((await api.call("get", "/api/project-tasks")).body.tasks.length, 1);
@@ -103,7 +95,6 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/project-tasks/{id}", { params: { id: taskId } })).body.task.objective, "Let a note be pinned.");
   assert.equal((await api.call("get", "/api/project-tasks/{id}", { params: { id: "ptask_missing" } })).status, 404);
 
-  // Notes.
   const note = await api.command("projectNote.create", { projectId: project.id, title: "Pinning", body: "Pin notes to the top." });
   const noteId: string = note.body.result.note.id;
   const notes = "/api/projects/{projectId}/notes";

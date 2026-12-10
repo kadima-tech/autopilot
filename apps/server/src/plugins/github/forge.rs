@@ -1,12 +1,3 @@
-//! GitHub as a forge (`forge.ts`, `forge-git-auth.ts`): pull requests,
-//! comparisons, git's credential, and the CI, deployment and repository
-//! sources beside them.
-//!
-//! Credentials, first usable wins: a token in the environment (`GITHUB_TOKEN`
-//! / `GH_TOKEN`), the GitHub connection made in the app, then the `gh` CLI. The
-//! same token authenticates REST and git transport (`gitEnv`), so a pull
-//! request is never opened for a branch that could not be pushed.
-
 use std::future::Future;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -30,27 +21,20 @@ use crate::plugins::native::{no_such_method, NativeForge};
 const NOT_AUTHENTICATED: &str = "GitHub is not authenticated";
 /// GitHub returns at most this many files for a comparison, and no way to page them.
 const COMPARE_FILE_LIMIT: usize = 300;
-/// How long a probed identity is used before it is checked again.
 const IDENTITY_TTL: Duration = Duration::from_secs(30);
 
 const TOKEN_VAR: &str = "AUTOPILOT_GITHUB_TOKEN";
-/// npm and pnpm read a registry's token from `npm_config_//<host>/:_authToken`,
-/// so private GitHub Packages install with the connection's token, sent there and nowhere else.
+/// npm and pnpm read a registry's token from `npm_config_//<host>/:_authToken`.
 pub const GITHUB_PACKAGES_AUTH_VAR: &str = "npm_config_//npm.pkg.github.com/:_authToken";
 const GITHUB_HTTPS: &str = "https://github.com/";
 const GITHUB_SSH_PREFIXES: [&str; 2] = ["git@github.com:", "ssh://git@github.com/"];
 
-/// `isGithubRemote`: an HTTPS or SSH github.com remote.
 pub fn is_github_remote(remote_url: Option<&str>) -> bool {
     let url = js::trim(remote_url.unwrap_or_default()).to_lowercase();
     url.starts_with(GITHUB_HTTPS) || GITHUB_SSH_PREFIXES.iter().any(|prefix| url.starts_with(prefix))
 }
 
-/// `githubGitEnv`: environment that makes git, and `gh`, authenticate to
-/// github.com with `token`. An empty helper first clears inherited helpers
-/// (a keychain holding another account would otherwise answer first), then a
-/// helper reads the token from the environment at call time; SSH remotes are
-/// rewritten to HTTPS. Entries go after `base`'s own `GIT_CONFIG_*` entries.
+/// An empty helper first clears inherited helpers (a keychain may hold another account); SSH remotes become HTTPS.
 pub fn github_git_env<'a>(token: &str, base: impl IntoIterator<Item = (&'a str, &'a str)>) -> IndexMap<String, String> {
     let helper = "credential.https://github.com.helper".to_string();
     let mut entries = vec![
@@ -66,8 +50,7 @@ pub fn github_git_env<'a>(token: &str, base: impl IntoIterator<Item = (&'a str, 
     env
 }
 
-/// `mergeMethodsFor`: the methods the repository allows (merge, squash,
-/// rebase), then those whose setting is unknown; never one it disallows.
+/// Allowed methods first, then those whose setting is unknown; never a disallowed one.
 pub fn merge_methods_for(settings: &Value) -> Vec<&'static str> {
     let allowed = [("merge", settings.get("allow_merge_commit")), ("squash", settings.get("allow_squash_merge")), ("rebase", settings.get("allow_rebase_merge"))];
     let mut methods: Vec<&'static str> = allowed.iter().filter(|(_, allow)| *allow == Some(&Value::Bool(true))).map(|(method, _)| *method).collect();
@@ -79,7 +62,7 @@ pub fn merge_methods_for(settings: &Value) -> Vec<&'static str> {
     }
 }
 
-/// `refusesMergeMethod`: GitHub refused the merge method itself (not the pull request), so another may succeed.
+/// GitHub refused the merge method itself, not the pull request, so another may succeed.
 pub fn refuses_merge_method(status: u16, message: &str) -> bool {
     static METHOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)\b(merge commits|squash merges|rebase merges)\b.*\bnot allowed\b|linear history|must not contain merge commits").unwrap());
     (status == 405 || status == 422) && METHOD.is_match(message)
@@ -103,21 +86,17 @@ fn mergeable_state(pull: &Value, merged: bool) -> String {
     }
 }
 
-/// The token GitHub accepted and the login it belongs to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Identity {
     pub token: String,
     pub login: String,
 }
 
-/// Where a call's identity comes from; the tests give a fixed one.
 pub trait IdentitySource: Sync {
     fn identity(&self) -> BoxFuture<'_, Option<Identity>>;
 }
 
-/// The last identity found, used for 30 seconds. One lookup at a time:
-/// refresh tokens rotate on use, so two concurrent renewals of the app's
-/// connection would invalidate each other.
+/// One lookup at a time: refresh tokens rotate on use, so concurrent renewals would invalidate each other.
 pub struct IdentityCache(tokio::sync::Mutex<Option<(Instant, Identity)>>);
 
 impl IdentityCache {
@@ -142,14 +121,13 @@ impl Default for IdentityCache {
     }
 }
 
-/// The login a token belongs to, or none when GitHub refuses it.
 async fn login_for(http: &dyn Http, api: &str, token: &str) -> Option<String> {
     let request = Request::new("GET", format!("{api}/user")).bearer(token).header("accept", "application/vnd.github+json").header("user-agent", "autopilot");
     let reply = http.send(request).await.ok().filter(Reply::ok)?;
     Some(reply.json().get("login").and_then(Value::as_str).unwrap_or("unknown").to_string())
 }
 
-/// The first candidate token GitHub accepts. A candidate is only run when the ones before it found nothing.
+/// A candidate runs only when the ones before it found nothing.
 pub async fn probe(http: &dyn Http, api: &str, candidates: Vec<BoxFuture<'_, Option<String>>>) -> Option<Identity> {
     for candidate in candidates {
         let Some(token) = candidate.await.filter(|token| !token.is_empty()) else { continue };
@@ -184,7 +162,6 @@ impl IdentitySource for LiveIdentity<'_> {
     }
 }
 
-/// `parseRepoSlug(repo.remoteUrl) ?? repo.slug` of a `RepoRef`.
 fn repo_slug(repo: &Value) -> String {
     parse_repo_slug(repo.get("remoteUrl").and_then(Value::as_str)).or_else(|| js::to_string(repo.get("slug"))).unwrap_or_default()
 }
@@ -201,7 +178,6 @@ fn or_null(value: Option<&Value>) -> Value {
     value.filter(|value| !value.is_null()).cloned().unwrap_or(Value::Null)
 }
 
-/// GitHub's own words for a refusal: `message`, else the HTTP status.
 fn refusal(payload: &Value, status: u16) -> String {
     payload.get("message").and_then(Value::as_str).map_or_else(|| format!("HTTP {status}"), str::to_string)
 }
@@ -215,7 +191,6 @@ fn partial(files: &[Value]) -> bool {
     files.len() >= COMPARE_FILE_LIMIT || files.iter().any(|file| js::to_number(Some(file.get("changes").unwrap_or(&json!(0)))) > 0.0 && !js::truthy(file.get("patch")))
 }
 
-/// `comparisonFromFiles`: the change a comparison's files describe, in the shape every diff route answers with.
 fn comparison(files: &[Value], mut fields: Map<String, Value>) -> Value {
     let status = |file: &Value| file.get("status").and_then(Value::as_str).unwrap_or("modified").to_string();
     let path = |file: &Value| js::to_string(file.get("filename")).unwrap_or_default();
@@ -231,15 +206,12 @@ fn comparison(files: &[Value], mut fields: Map<String, Value>) -> Value {
     Value::Object(fields)
 }
 
-/// What `gitAuthFailure` is told: the project, the remote and git's error.
 pub struct GitAuthFailure<'a> {
     pub project_id: &'a str,
     pub remote_url: &'a str,
 }
 
-/// `gitAuthFailure`: a run's own git command was refused. Keep the same
-/// per-project reconnect marker the Issues sync uses, and name the account and
-/// the scope that can restore git access.
+/// Reuses the Issues sync's per-project reconnect marker.
 pub async fn git_auth_failure(db: &PgPool, input: &GitAuthFailure<'_>) -> Result<String, CallError> {
     let failed = |err: sqlx::Error| CallError::new(err.to_string());
     let rows = sqlx::query("select id, config from project_integrations where project_id = $1 and provider = 'github'").bind(input.project_id).fetch_all(db).await.map_err(failed)?;
@@ -272,13 +244,10 @@ pub async fn git_auth_failure(db: &PgPool, input: &GitAuthFailure<'_>) -> Result
     Ok(message)
 }
 
-/// The GitHub API as one call uses it.
 pub struct GitHub<'a> {
-    /// The REST API's base (`GITHUB_REST_API`).
     pub api: String,
     pub http: &'a dyn Http,
     pub identity: &'a dyn IdentitySource,
-    /// The database, for the methods that read connections.
     pub db: Option<&'a PgPool>,
     pub now_ms: f64,
 }
@@ -326,7 +295,6 @@ impl GitHub<'_> {
         }
     }
 
-    /// The identity's token, or none.
     pub(super) async fn token(&self) -> Option<String> {
         self.identity.identity().await.map(|identity| identity.token)
     }
@@ -335,7 +303,6 @@ impl GitHub<'_> {
         self.token().await.ok_or_else(|| NOT_AUTHENTICATED.to_string())
     }
 
-    /// A request to the REST API with the forge's headers.
     pub(super) fn request(&self, token: &str, method: &'static str, path: &str, body: Option<&Value>) -> Request {
         let request = Request::new(method, format!("{}{path}", self.api)).bearer(token).header("accept", "application/vnd.github+json").header("user-agent", "autopilot");
         match body {
@@ -364,8 +331,7 @@ impl GitHub<'_> {
         }
     }
 
-    /// `gitEnv`: the same token REST uses, and SSH remotes rewritten to HTTPS;
-    /// empty for other hosts or when no credential is available.
+    /// Empty for other hosts or when no credential is available.
     async fn git_env(&self, remote_url: Option<&str>) -> IndexMap<String, String> {
         if !is_github_remote(remote_url) {
             return IndexMap::new();
@@ -421,9 +387,7 @@ impl GitHub<'_> {
         }))
     }
 
-    /// GitHub keeps draft state outside the REST payload and only exposes the
-    /// transition through GraphQL; a REST `draft` update would look successful
-    /// while leaving the pull request in draft.
+    /// GitHub exposes the draft transition only through GraphQL; a REST `draft` update succeeds without effect.
     async fn mark_ready(&self, input: &Value) -> Result<Value, String> {
         let (repo, number) = (&input["repo"], js::to_number(input.get("number")));
         let slug = repo_slug(repo);
@@ -469,9 +433,7 @@ impl GitHub<'_> {
         Ok(Value::Null)
     }
 
-    /// Each repository decides which merge methods it allows; use the first it
-    /// allows, and when GitHub still refuses a method (a ruleset requiring
-    /// linear history, or settings the token cannot read) try the next one.
+    /// GitHub may still refuse an allowed method (a linear-history ruleset, unreadable settings), so the next is tried.
     async fn merge(&self, input: &Value) -> Result<Value, String> {
         let slug = repo_slug(&input["repo"]);
         let number = js::to_number(input.get("number"));
@@ -542,9 +504,7 @@ impl GitHub<'_> {
         Ok(comparison(&files, fields.as_object().cloned().unwrap_or_default()))
     }
 
-    /// A pull request's own files: GitHub's comparison is empty once the base
-    /// contains the head, so a merged pull request needs this to keep showing
-    /// its changes. Paged to the same 300-file cap as a comparison.
+    /// GitHub's comparison is empty once the base contains the head, so a merged pull request needs this; capped at 300 files.
     async fn change_request_diff(&self, remote_url: &str, number: f64) -> Result<Value, String> {
         let slug = parse_repo_slug(Some(remote_url)).ok_or_else(|| format!("Cannot parse the GitHub repository from \"{remote_url}\""))?;
         let token = self.authenticated().await?;
@@ -570,7 +530,6 @@ impl GitHub<'_> {
     }
 }
 
-/// GitHub as the forge the plugin provides.
 pub struct GitHubForge;
 
 impl NativeForge for GitHubForge {
@@ -599,7 +558,6 @@ impl NativeForge for GitHubForge {
     }
 }
 
-/// The install's GitHub token, as the bug reporter and the release reader use it (`github.token()`).
 pub async fn install_token(db: &PgPool) -> Option<String> {
     LiveIdentity { db }.identity().await.map(|identity| identity.token)
 }

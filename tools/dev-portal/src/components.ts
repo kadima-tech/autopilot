@@ -1,8 +1,4 @@
-/**
- * The component inventory: every Rust crate in the Cargo workspace, every
- * pnpm workspace package and every plugin, each with the description its own
- * manifest gives it, grouped by the areas in `docs/portal/areas.json`.
- */
+/** Grouped by the areas in `docs/portal/areas.json`. */
 import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
 import { exists, folders, read, readJson } from "./repo";

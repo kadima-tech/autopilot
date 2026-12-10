@@ -1,16 +1,3 @@
-//! The run-scoped agent tools (`/api/agent/tools/*`), called by a harness
-//! with the bearer token minted for its lease (or `token` in the body). Port
-//! of the routes in `apps/api/src/routes.ts`; the memory tool is in
-//! `routes/memory.rs`.
-//!
-//! The pull-request tools (`open-change` and its aliases, and those names on
-//! `POST /api/agent/tools`) ask the forge plugin for the provider, through
-//! the plugin host.
-//!
-//! `desktop/:op` and every investigation operation but `status` go through
-//! the worker hub: targets read its live connections, the rest run on a
-//! worker or hold watches in memory.
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -27,7 +14,6 @@ use crate::domain::virtual_desktop::{desktop_tool, DesktopCaller};
 use crate::http::{json_response, ApiResult, JsonBody};
 use crate::state::AppState;
 
-/// The body as `(req.body ?? {})` reads it.
 pub(super) fn object(body: Value) -> Map<String, Value> {
     match body {
         Value::Object(map) => map,
@@ -35,18 +21,17 @@ pub(super) fn object(body: Value) -> Map<String, Value> {
     }
 }
 
-/// The token of an `Authorization: Bearer …` header.
 pub(super) fn bearer(headers: &HeaderMap) -> Option<String> {
     let header = headers.get("authorization").and_then(|value| value.to_str().ok())?;
     header.strip_prefix("Bearer ").map(|token| js::trim(token).to_string())
 }
 
-/// The run token: a bearer header, or `token` in the body for simple clients.
+/// A bearer header, or `token` in the body for simple clients.
 pub(super) fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
     bearer(headers).unwrap_or_else(|| body.get("token").and_then(Value::as_str).map(|token| js::trim(token).to_string()).unwrap_or_default())
 }
 
-/// `toolResultStatus`: a refusal naming the token is a 401, any other a 400.
+/// A refusal naming the token is a 401, any other a 400.
 fn answer(result: anyhow::Result<ToolAnswer>) -> ApiResult {
     let answer = result?;
     let status = match &answer {
@@ -133,8 +118,6 @@ async fn discovery_status(State(state): State<AppState>, headers: HeaderMap, Jso
     answer(agent_tools::discovery_access_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await)
 }
 
-/// `autopilot investigate <op>`: `status` reads rows; the rest run on a worker
-/// or hold watches open through the worker hub.
 async fn investigate(State(state): State<AppState>, Path(op): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let body = object(body);
     let token = run_token(&headers, &body);
@@ -151,10 +134,7 @@ async fn investigate(State(state): State<AppState>, Path(op): Path<String>, head
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
-/// `autopilot credential write|wait`: ask for one credential file write, read
-/// where it stands, and perform it once approved, through the worker hub.
-/// Only the run token's own refusals are a 401: a credential's name often
-/// says "token", so the rest are a 400 whatever they say.
+/// Only the run token's own refusals are a 401: a credential's name often says "token".
 async fn credential_file(state: &AppState, headers: &HeaderMap, op: &str, body: Map<String, Value>, approval_id: Option<String>) -> ApiResult {
     use crate::domain::credential_files;
     let finished = "The run has already finished; nothing was written";
@@ -184,7 +164,6 @@ async fn credential_file_write(State(state): State<AppState>, Path(id): Path<Str
     credential_file(&state, &headers, "write", object(body), Some(id)).await
 }
 
-/// `autopilot desktop <op>`: the run's virtual desktop, through the worker hub that holds its computer's socket.
 async fn desktop(State(state): State<AppState>, Path(op): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let body = object(body);
     let result = async {
@@ -199,8 +178,6 @@ async fn desktop(State(state): State<AppState>, Path(op): Path<String>, headers:
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
-/// A worker renews its lease's forge git credential, sealed to the leased
-/// runtime's key, through the forge plugin.
 async fn forge_access(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let body = object(body);
     let answer = crate::domain::forge_workspace::forge_access_for_run(&state.db, &state.plugin_host, &run_token(&headers, &body)).await;
@@ -228,7 +205,6 @@ async fn dispatch(State(state): State<AppState>, headers: HeaderMap, JsonBody(bo
     request_open_change(&state, &headers, &body).await.unwrap_or_else(IntoResponse::into_response)
 }
 
-/// `requestOpenChange`: the agent's pull-request request, recorded for the completion.
 async fn request_open_change(state: &AppState, headers: &HeaderMap, body: &Map<String, Value>) -> ApiResult {
     let reach = crate::domain::hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host: &state.plugin_host, hub: Some(&state.hub) };
     let input = crate::domain::workstream_lifecycle::ChangeRequestInput::from_body(body);
@@ -236,7 +212,6 @@ async fn request_open_change(state: &AppState, headers: &HeaderMap, body: &Map<S
     answer_command(answer)
 }
 
-/// A `CommandResult` with `toolResultStatus`.
 fn answer_command(answer: Result<Value, String>) -> ApiResult {
     Ok(match answer {
         Ok(result) => json_response(StatusCode::OK, &json!({ "ok": true, "result": result })),
@@ -247,7 +222,6 @@ fn answer_command(answer: Result<Value, String>) -> ApiResult {
     })
 }
 
-/// `open-change` and its aliases.
 async fn open_change(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     request_open_change(&state, &headers, &object(body)).await.unwrap_or_else(IntoResponse::into_response)
 }

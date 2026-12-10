@@ -1,7 +1,4 @@
 /*
- * Harness credentials: one scheme, defined here and ported once to
- * `apps/native/shared` for the native client.
- *
  * A headless harness credential (Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`,
  * Codex's `OPENAI_API_KEY`, or a provider key for OpenCode/Grok/DeepSeek) is
  * entered once in the native app. The app owns a random 32-byte vault key in
@@ -37,10 +34,7 @@ import { normalizeRuntimePublicKey } from "./runtime-identity";
 /**
  * The headless credential a harness accepts.
  *
- * Deliberately one kind per harness: the ticket is storage and attachment, so
- * a credential editor must not invent a provider matrix. `envVar` is what the
- * run will receive in #263; it is recorded here so the API, the native app and
- * the worker cannot disagree about the name.
+ * One kind per harness. `envVar` is the variable the run receives.
  */
 /** A vault credential kind, declared by a harness's credential method (`HarnessCredentialMethod.kind`). */
 export type HarnessCredentialKind = string;
@@ -51,7 +45,7 @@ export interface HarnessCredentialSpec {
   kind: HarnessCredentialKind;
   /** What the native form calls it. */
   label: string;
-  /** The environment variable the run receives in #263. */
+  /** The environment variable the run receives. */
   envVar: string;
   placeholder: string;
   /** One sentence next to the field. */
@@ -333,7 +327,7 @@ export async function sealBytesForRecipient(
  * This is libsodium's sealed-box construction: an ephemeral X25519 key pair,
  * BLAKE2b-24(ephemeral public key || recipient public key) as the nonce, and
  * crypto_box_easy (X25519 + XSalsa20-Poly1305). The recipient is an approved
- * runtime key from #261; an unapproved or malformed key is refused here before
+ * runtime key; an unapproved or malformed key is refused here before
  * anything is written.
  */
 export async function sealVaultKeyForRecipient(
@@ -469,7 +463,7 @@ export async function wrapVaultKeyForRecovery(
 export interface VaultRecipient {
   kind: "runtime" | "device";
   id: string;
-  /** The #261 fingerprint the envelope was sealed to, when known. */
+  /** The runtime fingerprint the envelope was sealed to, when known. */
   fingerprint: string | null;
   envelope: SealedBoxEnvelope;
 }

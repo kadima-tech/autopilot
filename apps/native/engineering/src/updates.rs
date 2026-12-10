@@ -1,10 +1,3 @@
-//! "Check for Updates…": the app's own updates. An hourly check (published
-//! builds only) opens the dialog when a newer dev build exists; the Autopilot
-//! menu runs the same check on demand and reports even when there is nothing
-//! new. Accepting installs the build over this bundle and relaunches into it;
-//! the rules, wording and the install itself are
-//! `autopilot_shared::app_update`.
-
 use autopilot_kit::screen;
 use autopilot_shared::api::{ApiClient, API_TOKEN_ENV};
 use autopilot_shared::app_update::{self as rules, BuildInfo, Check, Release};
@@ -24,7 +17,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("escape", CloseUpdates, Some(CONTEXT))]
 }
 
-/// What this app is, as `scripts/native-release.mjs` compiled it in.
+/// Compiled in by `scripts/native-release.mjs`.
 pub fn current() -> BuildInfo {
     BuildInfo::from_env(
         option_env!("AUTOPILOT_APP_VERSION"),
@@ -88,8 +81,7 @@ impl Updater {
         }
     }
 
-    /// Development harness (`--open-updates STATE`): `check` runs a real
-    /// check; the other states show `rules::preview`'s fixture.
+    /// For the development harness's `--open-updates STATE`.
     pub fn open_preview(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
         match rules::preview(state) {
             Some((current, found)) => {
@@ -105,15 +97,11 @@ impl Updater {
         }
     }
 
-    /// The menu's check: opens the dialog at once, focused so Escape closes it.
     pub fn check_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.check(true, cx);
         window.focus(&self.focus);
     }
 
-    /// Ask the control plane for the newest dev build. A `manual` check
-    /// opens the dialog at once and reports whatever it finds; an automatic
-    /// one opens it only for a newer build not already turned down.
     pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
         if matches!(self.phase, Phase::Checking | Phase::Installing(_)) {
             return;
@@ -131,8 +119,7 @@ impl Updater {
             cx,
             |client| rules::fetch(&client),
             move |this, outcome, _| {
-                // A manual check's dialog may have been closed meanwhile, and
-                // an automatic one never replaces a dialog already open.
+                // A manual check's dialog may have closed meanwhile; an automatic one never replaces an open dialog.
                 let waiting = if manual {
                     Phase::Checking
                 } else {
@@ -176,8 +163,6 @@ impl Updater {
         );
     }
 
-    /// Start the installed build once this process has exited, against the
-    /// same control plane.
     fn relaunch(&self, bundle: &std::path::Path) -> Result<(), String> {
         let executable = std::env::current_exe()
             .ok()
@@ -270,7 +255,6 @@ impl Updater {
     }
 }
 
-/// Install over the bundle this app runs from.
 fn install(
     client: &ApiClient,
     current: &BuildInfo,

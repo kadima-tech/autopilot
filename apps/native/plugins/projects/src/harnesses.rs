@@ -1,10 +1,3 @@
-//! The Harnesses tab: the shared harness editor for this project, beside the
-//! project's own Jev routing key. Earlier text: which harness instances (accounts) a project may use,
-//! its default harness and, per assigned harness, its account and model in
-//! the shared picker, saved with `project.update` as the web does. A removed
-//! model is never substituted; Save stays disabled until the user picks a
-//! supported one.
-
 use super::{columns, harness_editor::HarnessEditor, panel, prose, ProjectsScreen};
 use autopilot_kit::jev_key::{JevKeyChanged, JevKeyField};
 use autopilot_kit::screen::ScreenEvent;
@@ -16,7 +9,6 @@ use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, Window};
 use serde_json::json;
 
 impl ProjectsScreen {
-    /// The tab's account count, from the project's editor once it exists.
     pub(super) fn harness_assigned(&self, project: &Project, cx: &App) -> usize {
         match &self.harness_editor {
             Some((id, editor)) if *id == project.id => editor.read(cx).assigned_count(),
@@ -24,7 +16,6 @@ impl ProjectsScreen {
         }
     }
 
-    /// The editor for `project`, created once per opened project.
     fn harness_editor_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<HarnessEditor> {
         if let Some((id, editor)) = &self.harness_editor {
             if *id == project.id {
@@ -43,8 +34,6 @@ impl ProjectsScreen {
         editor
     }
 
-    /// The Jev key field for `project`, created once per opened project so
-    /// a key typed for one is never saved to another.
     fn routing_key_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<JevKeyField> {
         let removable = project.routing.as_ref().is_some_and(|routing| jev_key::project_removable(&routing.jev));
         let field = match &self.routing_key {

@@ -1,9 +1,4 @@
-//! The fast path of a voice message: what can be answered without the
-//! harness agent. Port of `apps/api/src/domain/voice-fast.ts`. The app
-//! answers the exact commands itself and never sends them; tier 0 here is the
-//! yes or no to a pending confirmation, tier 1 one Jev decision among the
-//! options built here. Nothing here writes: `voice.rs` carries out the action
-//! that was chosen and records the turn.
+//! Nothing here writes: `voice.rs` carries out the chosen action and records the turn.
 
 use std::collections::HashMap;
 
@@ -35,9 +30,7 @@ fn starts(word: &str, prefix: &str) -> bool {
     js::length(prefix) > 3 && word.starts_with(prefix)
 }
 
-/// `voiceMatchScore`: how well a spoken reference names an item, 0 to 1. A
-/// tracker identifier said in any form is exact; otherwise the share of the
-/// reference's words found in the title.
+/// 0 to 1: a tracker identifier said in any form is exact, else the share of the reference's words in the title.
 pub fn voice_match_score(query: &str, identifier: Option<&str>, title: &str) -> f64 {
     let identifier = compact(identifier.unwrap_or_default());
     if !identifier.is_empty() && compact(query).contains(&identifier) {
@@ -59,7 +52,7 @@ pub fn voice_match_score(query: &str, identifier: Option<&str>, title: &str) -> 
 
 const SMALL_WORDS: [&str; 17] = ["the", "and", "for", "from", "with", "that", "this", "into", "a", "an", "of", "to", "in", "on", "as", "is", "it"];
 
-/// `mentionScore`: how much of an item's title a whole utterance mentions, 0 to 0.9.
+/// 0 to 0.9.
 fn mention_score(utterance: &[String], title: &str) -> f64 {
     let named: Vec<String> = words(title).into_iter().filter(|word| !SMALL_WORDS.contains(&word.as_str())).collect();
     if named.is_empty() {
@@ -69,7 +62,7 @@ fn mention_score(utterance: &[String], title: &str) -> f64 {
     hits as f64 / named.len() as f64 * 0.9
 }
 
-/// `voiceUtterance`: what was said, lower-cased, without punctuation or filler.
+/// Lower-cased, without punctuation or filler.
 fn voice_utterance(text: &str) -> String {
     let lowered = text.to_lowercase().replace("thank you", " ");
     words(&lowered).into_iter().filter(|word| !VOICE_FILLER.contains(&word.as_str())).collect::<Vec<_>>().join(" ")
@@ -78,7 +71,7 @@ fn voice_utterance(text: &str) -> String {
 const VOICE_YES: [&str; 8] = ["yes", "yeah", "yep", "do it", "go ahead", "confirm", "approve", "sure"];
 const VOICE_NO: [&str; 8] = ["no", "nope", "dont", "do not", "cancel that", "stop", "never mind", "nevermind"];
 
-/// `voiceConfirmationReply`: "yes" or "no" when the whole utterance is one of the listed answers.
+/// "yes" or "no" when the whole utterance is one of the listed answers.
 pub fn voice_confirmation_reply(text: &str) -> Option<&'static str> {
     let said = voice_utterance(text);
     if VOICE_YES.contains(&said.as_str()) {
@@ -211,7 +204,7 @@ async fn load_voice_items(db: &PgPool, projects: &[(String, String)]) -> Result<
 
 const CANDIDATE_LIMIT: usize = 8;
 
-/// `voiceCandidates`: the items an utterance most plausibly names, best first.
+/// Best first.
 pub fn voice_candidates(text: &str, items: &[VoiceItem]) -> Vec<VoiceCandidate> {
     let said = words(text);
     let mut candidates: Vec<VoiceCandidate> = items
@@ -240,7 +233,7 @@ fn item_name(item: &VoiceItem) -> String {
     }
 }
 
-/// `currentProject`: the project a bare "the board" means: the one on screen, else the only one.
+/// The project a bare "the board" means: the one on screen, else the only one.
 fn current_project(scene: &VoiceScene<'_>) -> Option<String> {
     if let Some(shown) = scene.view_field("projectId").filter(|shown| scene.projects.iter().any(|(id, _)| id == shown)) {
         return Some(shown.to_string());
@@ -248,7 +241,6 @@ fn current_project(scene: &VoiceScene<'_>) -> Option<String> {
     (scene.projects.len() == 1).then(|| scene.projects[0].0.clone())
 }
 
-/// `spokenScreen`.
 pub fn spoken_screen(screens: &[VoiceScreen], target: &Value) -> String {
     let screen = screens.iter().find(|candidate| Some(candidate.id.as_str()) == target.get("screen").and_then(Value::as_str));
     let tab = screen.and_then(|screen| screen.tabs.iter().find(|candidate| Some(candidate.id.as_str()) == target.get("tab").and_then(Value::as_str)));
@@ -267,7 +259,7 @@ fn target_key(target: &Value) -> String {
     TARGET_KEYS.iter().filter_map(|key| target.get(*key).and_then(Value::as_str).filter(|text| !text.is_empty())).collect::<Vec<_>>().join(":")
 }
 
-/// `bare`: one sentence without its closing full stop, so it reads inside another.
+/// Without its closing full stop, so it reads inside another.
 fn bare(sentence: &str) -> &str {
     sentence.trim_end_matches(|c: char| c == '.' || js::is_whitespace(c))
 }
@@ -281,7 +273,6 @@ fn synonyms(screen: &str) -> &'static [&'static str] {
     VOICE_VIEW_SYNONYMS.iter().find(|(id, _)| *id == screen).map_or(&[], |(_, names)| names)
 }
 
-/// What a fast tier may choose for one message (`voiceOptions`).
 pub struct VoiceOptions {
     pub options: Vec<JevVoiceOption>,
     pub actions: HashMap<String, VoiceAction>,
@@ -341,9 +332,7 @@ impl VoiceOptions {
     }
 }
 
-/// `voiceOptions`: every action Jev may choose for this message, most
-/// relevant first. A key carries its ids, and `actions` is the only way a
-/// chosen key becomes an action, so Jev cannot name something not offered.
+/// Most relevant first; a chosen key becomes an action only through `actions`, so Jev cannot name something not offered.
 pub fn voice_options(scene: &VoiceScene<'_>, items: &[VoiceItem], pending: &[PendingItem], overview: &Value, screens: &[VoiceScreen]) -> VoiceOptions {
     let mut out = VoiceOptions { options: Vec::new(), actions: HashMap::new(), state: Map::new(), candidates: Vec::new() };
     let candidates = voice_candidates(&scene.text, items);
@@ -445,12 +434,11 @@ pub fn voice_options(scene: &VoiceScene<'_>, items: &[VoiceItem], pending: &[Pen
     out
 }
 
-/// `Number(score.toFixed(2))`.
 fn two_places(score: f64) -> f64 {
     format!("{score:.2}").parse().unwrap_or(score)
 }
 
-/// `voiceHint`: the candidates as the agent is told about them when a fast tier hands the message on.
+/// As the agent is told about them when a fast tier hands the message on.
 pub fn voice_hint(candidates: &[VoiceCandidate]) -> Vec<Value> {
     candidates
         .iter()
@@ -463,7 +451,7 @@ pub fn voice_hint(candidates: &[VoiceCandidate]) -> Vec<Value> {
         .collect()
 }
 
-/// `spokenPending`: how many things wait, then the newest few.
+/// How many things wait, then the newest few.
 pub fn spoken_pending(items: &[PendingItem]) -> String {
     if items.is_empty() {
         return voice_sentence("pending-none", &[]);
@@ -477,7 +465,6 @@ pub fn spoken_pending(items: &[PendingItem]) -> String {
     said.join(" ")
 }
 
-/// `spokenShow`: what is said when the app is pointed at `target`.
 pub fn spoken_show(target: &Value, description: &str) -> String {
     match target.get("kind").and_then(Value::as_str) {
         Some("approval" | "decision") => description.to_string(),
@@ -486,7 +473,6 @@ pub fn spoken_show(target: &Value, description: &str) -> String {
     }
 }
 
-/// `spokenProjectStatus`: one project's conditions and how much is running.
 pub fn spoken_project_status(project: &Value) -> String {
     let active = project["activeWork"].as_i64().unwrap_or(0);
     let work = match active {

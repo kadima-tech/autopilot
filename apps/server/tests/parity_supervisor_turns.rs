@@ -1,17 +1,3 @@
-//! The Head of Product's and the voice agent's turns are as the TypeScript
-//! hub ran them ("Supervisor and voice turns in Rust" in `docs/server.md`).
-//!
-//! One scripted worker on Claude Code, which offers the supervisor and voice
-//! roles, takes a Head of Product turn a `POST /api/supervisor/messages`
-//! started; the turn asks the PM a question through its voice tool, the PM's
-//! thread turn answers, and the reply starts the Head of Product's next turn
-//! by itself. A voice message reaches the agent (no Jev key) and is stopped,
-//! and an instruction routed to the PM queues its turn. The frames and rows
-//! must match `tests/fixtures/parity/live/supervisor-turns.json`.
-//!
-//! The `supervisor-routes` group holds the two chats' routes, with no worker
-//! online, to the TypeScript handlers' recorded answers.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -28,7 +14,6 @@ use support::{start, Database};
 static GENERATED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(sturn|slease|pturn|please|pmsg|pconv|athread|aex|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap());
-/// How long a voice turn took, which no two runs share.
 const CLOCKS: &[&str] = &["ms", "agent", "total", "fast"];
 
 
@@ -108,7 +93,6 @@ async fn post(server: &support::Server, path: &str, body: Value) -> Value {
     json!({ "status": status, "answer": answer })
 }
 
-/// The supervisor surface's turns against one control plane.
 async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -208,7 +192,6 @@ async fn supervisor_turns_are_the_same_whichever_side_runs_them() {
     compare_transcript("supervisor-turns", &transcript().await);
 }
 
-/// The two chats' routes with no worker online: each answer and the chat rows it leaves.
 #[tokio::test(flavor = "multi_thread")]
 async fn supervisor_routes() {
     let Some(database) = Database::open().await else { return };

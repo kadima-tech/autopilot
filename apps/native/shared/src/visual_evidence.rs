@@ -1,10 +1,4 @@
-//! A completed run's visual evidence, the port of
-//! `packages/contracts/src/visual-evidence.ts` the PM report card and the
-//! board card read.
-//!
-//! The server decides whether a change was visual and writes the sentence;
-//! this module only reads the record leniently and pairs it with the run's
-//! screenshots, so the report and the task say the same thing.
+//! The server decides whether a change was visual and writes the sentence; this only reads it leniently.
 
 use crate::de::text_at;
 use crate::images::{image_outputs, AttachmentRef};
@@ -12,7 +6,6 @@ use crate::present::Tone;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-/// `VisualEvidence`: the decision's status and its one-sentence wording.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VisualEvidenceView {
     /// `attached`, `missing`, `not_visual` or `no_changes`.
@@ -21,7 +14,6 @@ pub struct VisualEvidenceView {
 }
 
 impl VisualEvidenceView {
-    /// A recorded decision, or `None` when absent or unreadable.
     pub fn from_value(value: Option<&Value>) -> Option<Self> {
         let value = value.filter(|value| value.is_object())?;
         let view = Self {
@@ -31,12 +23,10 @@ impl VisualEvidenceView {
         (!view.status.is_empty() && !view.text.is_empty()).then_some(view)
     }
 
-    /// A visual change that arrived without a screenshot.
     pub fn missing(&self) -> bool {
         self.status == "missing"
     }
 
-    /// Missing evidence is a warning; every other outcome is a quiet note.
     pub fn tone(&self) -> Tone {
         if self.missing() {
             Tone::Amber
@@ -46,7 +36,6 @@ impl VisualEvidenceView {
     }
 }
 
-/// Serde reader for a `resultVisualEvidence` / `visualEvidence` field.
 pub fn de_visual_evidence<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<VisualEvidenceView>, D::Error> {
@@ -55,15 +44,12 @@ pub fn de_visual_evidence<'de, D: Deserializer<'de>>(
     )?)))
 }
 
-/// Serde reader for an `ImageOutput[]` field (`resultImages`, `images`).
 pub fn de_image_outputs<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<AttachmentRef>, D::Error> {
     Ok(image_outputs(Some(&Value::deserialize(deserializer)?)))
 }
 
-/// What a completed run left to look at: its screenshots and, when it
-/// recorded one, the visual-evidence decision.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunVisuals {
     pub images: Vec<AttachmentRef>,
@@ -71,7 +57,6 @@ pub struct RunVisuals {
 }
 
 impl RunVisuals {
-    /// Nothing to show: no screenshot and no missing-evidence warning.
     /// A non-visual or no-change decision stays off the card on purpose.
     pub fn is_quiet(&self) -> bool {
         self.images.is_empty()
@@ -81,8 +66,6 @@ impl RunVisuals {
                 .is_some_and(VisualEvidenceView::missing)
     }
 
-    /// The line under the screenshots: "+N more" when the card shows one of
-    /// several, else the missing-evidence warning, else nothing.
     pub fn note(&self, shown: usize) -> Option<(Tone, String)> {
         let hidden = self.images.len().saturating_sub(shown);
         if hidden > 0 {

@@ -1,17 +1,11 @@
-//! `.banner` and `.banner.neutral`: an inline notice under a header.
-
 use crate::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString, Window};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BannerKind {
-    /// A refusal or failure, in the server's own words.
     #[default]
     Error,
-    /// Information that does not need action.
     Neutral,
-    /// Something provisional to keep in mind (the design canvas's grounding
-    /// warning), in the attention tint.
     Warning,
 }
 
@@ -47,7 +41,6 @@ impl Banner {
         }
     }
 
-    /// A control at the trailing edge, usually a [`crate::Button`].
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
         self

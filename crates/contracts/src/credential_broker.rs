@@ -1,8 +1,4 @@
-//! Subscription credential broker: the shared vocabulary.
-//!
-//! The broker (in the API) is the only process allowed to spend a vendor
-//! refresh token; workers receive short-lived access tokens. This module holds
-//! no token and makes no vendor call.
+//! Subscription credential broker vocabulary; only the broker in the API spends a vendor refresh token, workers get short-lived access tokens.
 
 use serde_json::Value;
 
@@ -26,12 +22,7 @@ pub fn subscription_harness_name(harness_id: &str) -> String {
     harness_short_name(harness_id)
 }
 
-/* ------------------------------------------------------------------ */
-/* Billing                                                             */
-/* ------------------------------------------------------------------ */
-
-/// How a run pays, stated before the harness starts. A failed subscription
-/// refresh never switches to credits.
+/// How a run pays, stated before the harness starts; a failed subscription refresh never switches to credits.
 #[contract(derive(Default))]
 pub enum BillingMode {
     Subscription,
@@ -118,10 +109,6 @@ impl BillingEvidence {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Accounts                                                            */
-/* ------------------------------------------------------------------ */
-
 #[contract]
 pub enum BrokerAccountStatus {
     Active,
@@ -139,8 +126,7 @@ impl BrokerAccountStatus {
     }
 }
 
-/// The one in-app instruction after a refused or failed refresh. It never
-/// suggests switching to API credits.
+/// The in-app instruction after a refused or failed refresh; it never suggests API credits.
 pub fn reconnect_instruction(harness_id: &str) -> String {
     let name = subscription_harness_name(harness_id);
     format!(
@@ -205,10 +191,6 @@ pub struct BrokerSettingsView {
     pub harnesses: Vec<BrokerHarnessView>,
 }
 
-/* ------------------------------------------------------------------ */
-/* Wire shapes                                                         */
-/* ------------------------------------------------------------------ */
-
 /// The one response the mint endpoint returns. It never contains a refresh token.
 #[view]
 pub struct BrokerMintedToken {
@@ -241,10 +223,6 @@ pub struct LeaseBilling {
     pub source: BillingSource,
     pub account_id: Option<String>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Errors and budgets                                                  */
-/* ------------------------------------------------------------------ */
 
 #[contract]
 pub enum BrokerErrorCode {
@@ -291,8 +269,7 @@ pub fn broker_error_message(code: BrokerErrorCode, detail: Option<&str>) -> Stri
     }
 }
 
-/// How long a worker waits for the broker to mint a token unless the harness
-/// asks for less; a harness waits about ten seconds for a refresh reply.
+/// Unless the harness asks for less; a harness waits about ten seconds for a refresh reply.
 pub const BROKER_REFRESH_BUDGET_MS: u64 = 8_000;
 /// A minted access token is used for at most this long if the vendor omits `expires_in`.
 pub const DEFAULT_ACCESS_TOKEN_TTL_MS: u64 = 45 * 60_000;

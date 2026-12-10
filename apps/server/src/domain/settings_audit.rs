@@ -1,7 +1,4 @@
-//! The settings audit ledger (`settings_audit`): every approval, revocation
-//! and rotation is attributable. Rows are only ever appended. The TypeScript
-//! API appends to the same ledger for the writes it still makes
-//! (`apps/plugin-host/src/domain/settings-audit.ts`).
+//! Rows are only ever appended.
 
 use autopilot_contracts::js;
 use serde_json::Value;
@@ -20,7 +17,6 @@ pub struct AuditInput<'a> {
     pub detail: Value,
 }
 
-/// Append one entry, in the caller's transaction.
 pub async fn record(db: impl sqlx::PgExecutor<'_>, input: AuditInput<'_>) -> sqlx::Result<()> {
     sqlx::query(
         "insert into settings_audit (id, action, subject_kind, subject_id, subject_label, actor_id, detail)

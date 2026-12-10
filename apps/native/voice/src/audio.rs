@@ -1,12 +1,11 @@
-//! The microphone and what it records. Capture lives on its own thread (a
-//! cpal stream is not `Send`) and exists only while a [`Microphone`] does.
+//! Capture lives on its own thread because a cpal stream is not `Send`.
 
 use autopilot_shared::voice::Failure;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::mpsc::{channel, Sender};
 use std::thread::JoinHandle;
 
-/// Recorded speech, mono 16-bit, held only in memory.
+/// Mono 16-bit PCM, held only in memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clip {
     pub samples: Vec<i16>,
@@ -21,7 +20,7 @@ impl Clip {
         }
     }
 
-    /// The samples as the models take them, in -1..1.
+    /// Samples in -1..1.
     pub fn mono(&self) -> Vec<f32> {
         self.samples
             .iter()
@@ -57,7 +56,6 @@ fn to_i16(sample: f32) -> i16 {
     (sample.clamp(-1., 1.) * i16::MAX as f32) as i16
 }
 
-/// Mix interleaved frames down to mono.
 pub fn to_mono(frame_samples: &[f32], channels: usize) -> impl Iterator<Item = f32> + '_ {
     frame_samples
         .chunks(channels.max(1))
@@ -68,14 +66,11 @@ pub fn to_mono(frame_samples: &[f32], channels: usize) -> impl Iterator<Item = f
 pub struct Microphone {
     stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
-    /// The device's sample rate; what `sink` is handed.
     pub rate: u32,
 }
 
 impl Microphone {
-    /// Open the default input and hand every chunk it captures, mixed to
-    /// mono, to `sink` on the audio thread. Blocks until the stream is running
-    /// or has failed, so call it off the UI thread.
+    /// Blocks until the stream is running or has failed, so call it off the UI thread.
     pub fn open(sink: impl FnMut(Vec<f32>) + Send + 'static) -> Result<Self, Failure> {
         let (stop, stopped) = channel::<()>();
         let (ready, started) = channel::<Result<u32, Failure>>();

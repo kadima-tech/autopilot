@@ -1,11 +1,4 @@
-//! The design canvas (`autopilot.canvas`), native in the server: the
-//! document and its versions in the plugin's storage (`canvas_store`), the
-//! routes the Canvas view edits it through (`routes::canvas`), and the same
-//! operations as tools for the canvas agent. Every change is announced as a
-//! `canvas` stream hint so open views re-read.
-//!
-//! A design ticket's sub-agent works on the ticket's isolated canvas: its
-//! conversation names the ticket, and the tools resolve the canvas from it.
+//! The design canvas (`autopilot.canvas`): every change is announced as a `canvas` stream hint so open views re-read.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -26,16 +19,14 @@ use crate::domain::hosted_commands::Reach;
 use crate::plugin_host::ToolCaller;
 
 pub const CANVAS_PLUGIN_ID: &str = "autopilot.canvas";
-/// The title of the project's canvas agent conversation.
 pub const AGENT_TITLE: &str = "Design canvas";
 /// How long a capture call waits for the screenshot before it finishes in the background.
 const CAPTURE_WAIT: Duration = Duration::from_secs(45);
 /// How long a finished render is kept for the agent to collect after a capture call timed out.
 const RENDER_KEEP: Duration = Duration::from_secs(10 * 60);
-/// How much of a frame's HTML the read tool returns; the agent sends whole pages back through apply.
+/// Characters of a frame's HTML the read tool returns.
 const HTML_PREVIEW: usize = 1_500;
 
-/// The canvas store over the plugin's storage in the server's database.
 pub fn live_backend(db: &PgPool) -> LiveBackend<'_> {
     LiveBackend { storage: NativeStorage { db, plugin_id: CANVAS_PLUGIN_ID } }
 }
@@ -50,7 +41,6 @@ fn capture_tool() -> String {
     tool_key(CANVAS_PLUGIN_ID, "capture")
 }
 
-/// The operations, worded once for the apply tool's usage.
 const OPERATIONS: [&str; 13] = [
     r#"room.add {id, title, brief?, feature?, role?:"proposal"|"app", app?, application?}"#,
     "room.update {room, title?, brief?, feature?, app?}",
@@ -67,8 +57,7 @@ const OPERATIONS: [&str; 13] = [
     "node.remove {frame, node}",
 ];
 
-/// Where frames go, worded once for the apply tool's usage and a ticket's
-/// note: the agent places frames freely; the canvas only keeps them apart.
+/// The agent places frames freely; the canvas only keeps them apart.
 fn placement() -> String {
     let screen = json!({ "id": "root", "type": "box", "width": DESIGN_WIDTH, "height": DESIGN_HEIGHT });
     let (_, tall) = autopilot_contracts::canvas::frame_size("design", Some(&screen));
@@ -81,8 +70,7 @@ fn placement() -> String {
     .join(" ")
 }
 
-/// How the app room is built: every screen rebuilt from canvas elements, the
-/// screenshot only a reference the agent looks at.
+/// Every screen is rebuilt from canvas elements; the screenshot is only a reference.
 fn app_discovery() -> String {
     [
         r#"Mapping the app: the app room shows the product as it is, each screen rebuilt as a design frame from canvas elements so every part can be selected; never put a screenshot or HTML page in it. Create it with room.add id "app", role "app" when missing. One app room per application; a proposal gives its app room id as app."#.to_string(),
@@ -94,9 +82,7 @@ fn app_discovery() -> String {
     .join(" ")
 }
 
-/// How a design ticket's sub-agent works on its isolated canvas: rounds as
-/// rooms, proposals in them. The canvas agent's instructions are at the
-/// host's limit, so the read tool returns this as the ticket's note.
+/// The canvas agent's instructions are at the host's limit, so the read tool returns this as the ticket's note.
 pub fn ticket_rounds() -> String {
     let read = read_tool();
     [
@@ -112,7 +98,6 @@ pub fn ticket_rounds() -> String {
     .join(" ")
 }
 
-/// What the canvas agent is told, on top of the platform's canvas agent rules.
 pub fn agent_instructions() -> String {
     [
         format!(r#"The design canvas is your shared workspace with the user. Read it first with {}; change it only with {}. Role "app" rooms hold the product as it is; "proposal" rooms are directions for a feature."#, read_tool(), apply_tool()),
@@ -124,9 +109,6 @@ pub fn agent_instructions() -> String {
     .join(" ")
 }
 
-/* Design tickets ---------------------------------------------------------------- */
-
-/// Open design tickets: not done or cancelled.
 pub const OPEN_TICKETS: &str = "t.kind='design' and t.status not in ('done','cancelled')";
 
 pub const TICKET_ROWS: &str = "select t.id,t.title,t.status,f.title as feature,
@@ -134,7 +116,6 @@ pub const TICKET_ROWS: &str = "select t.id,t.title,t.status,f.title as feature,
     (select pc.id from planning_conversations pc where pc.kind='canvas' and pc.design_task_id=t.id) as conversation_id
   from project_tasks t left join project_tasks f on f.id=t.design_for_task_id";
 
-/// A design ticket as [`TICKET_ROWS`] reads it.
 pub struct TicketRow {
     pub id: String,
     pub title: String,
@@ -164,21 +145,17 @@ impl TicketRow {
     }
 }
 
-/// The design ticket a canvas works on, with what its design context names.
 pub struct TargetTicket {
     pub id: String,
     pub title: String,
     pub hints: Vec<String>,
 }
 
-/// Which canvas a tool call works on: the project's, or the design ticket's isolated one its conversation is for.
 pub struct CanvasTarget {
     pub key: String,
     pub ticket: Option<TargetTicket>,
 }
 
-/// `canvasTarget`: a design ticket's isolated canvas when the conversation is
-/// that ticket's sub-agent, else the project's canvas.
 pub async fn canvas_target(db: &PgPool, project_id: &str, conversation_id: Option<&str>) -> Result<CanvasTarget> {
     let project = CanvasTarget { key: project_id.to_string(), ticket: None };
     let Some(conversation_id) = conversation_id else { return Ok(project) };
@@ -188,9 +165,7 @@ pub async fn canvas_target(db: &PgPool, project_id: &str, conversation_id: Optio
     Ok(CanvasTarget { key: ticket_canvas_key(project_id, &row.id), ticket: Some(TargetTicket { hints: row.hints(), id: row.id, title: row.title }) })
 }
 
-/* What the tools return ---------------------------------------------------------- */
-
-/// A frame as the read tool returns it: HTML pages and data URIs shortened.
+/// HTML pages and data URIs are shortened.
 fn shown(frame: &CanvasFrame) -> Value {
     let mut value = serde_json::to_value(frame).unwrap_or(Value::Null);
     let html = frame.html.encode_utf16().count();
@@ -203,8 +178,7 @@ fn shown(frame: &CanvasFrame) -> Value {
     value
 }
 
-/// `appGrounding`: the app screens a design ticket affects, then any its
-/// sub-agent asked for, whole; every other app screen by id and name.
+/// Affected and requested screens whole; every other app screen by id and name.
 pub async fn app_grounding(store: &CanvasStore<'_>, target: &CanvasTarget, requested: &[String]) -> Result<Value> {
     let doc = store.read(canvas_project(&target.key)).await?;
     let frames = app_frames(&doc.rooms, &doc.frames);
@@ -225,7 +199,6 @@ pub async fn app_grounding(store: &CanvasStore<'_>, target: &CanvasTarget, reque
     Ok(grounding)
 }
 
-/// The document as the read tool returns it; a ticket's canvas with its rounds and app grounding.
 pub fn readable(doc: &CanvasDoc, ticket: Option<&TargetTicket>, app: Option<Value>) -> Value {
     let mut out = Map::new();
     if let Some(ticket) = ticket {
@@ -254,7 +227,6 @@ fn issues(prefix: &str, path: &str, message: &str) -> Value {
     json!({ "error": format!("The {prefix} is not valid: {path}: {message}") })
 }
 
-/// `ReadInput`: on a ticket's canvas, more app screens to read whole.
 fn read_screens(input: &Value) -> Result<Vec<String>, Value> {
     let Some(screens) = input.get("screens").filter(|screens| !screens.is_null()) else { return Ok(Vec::new()) };
     let Some(list) = screens.as_array() else { return Err(issues("read", "screens", "Expected an array")) };
@@ -270,7 +242,6 @@ fn read_screens(input: &Value) -> Result<Vec<String>, Value> {
         .collect()
 }
 
-/// Apply an agent's batch and say what happened in the words the tools return.
 pub async fn apply_as_agent(store: &CanvasStore<'_>, target: &CanvasTarget, ops: &Value, title: Option<&str>) -> Result<Value> {
     match store.apply(&target.key, ops, "agent", title, false, target.ticket.is_some()).await {
         Ok(ApplyOutcome::Pending { canvas, summary }) => Ok(json!({ "state": "pending", "revision": canvas.revision, "summary": summary, "note": "Waiting for the user to apply it in the Canvas view." })),
@@ -281,11 +252,9 @@ pub async fn apply_as_agent(store: &CanvasStore<'_>, target: &CanvasTarget, ops:
     }
 }
 
-/* Capture ------------------------------------------------------------------------- */
-
 type Rendered = Option<Result<Arc<Vec<u8>>, String>>;
 
-/// A screen render, shared by the calls that ask for the same screen while it runs and kept a while after.
+/// Shared by calls that ask for the same screen while it runs, and kept a while after.
 pub struct Render {
     result: watch::Receiver<Rendered>,
     done: Option<Instant>,
@@ -295,7 +264,6 @@ pub type Renders = Mutex<HashMap<String, Render>>;
 
 static RENDERS: LazyLock<Renders> = LazyLock::new(Default::default);
 
-/// A file name for a screen's reference: its route or name as letters, digits and dashes.
 pub fn reference_name(screen: &str) -> String {
     let mut slug = String::new();
     for c in screen.to_lowercase().chars() {
@@ -309,7 +277,7 @@ pub fn reference_name(screen: &str) -> String {
     format!("{}.png", if slug.is_empty() { "screen" } else { &slug })
 }
 
-/// The tool result carrying a render: the PNG as a file the `autopilot tool` command writes beside the agent.
+/// The PNG goes as a file the `autopilot tool` command writes beside the agent.
 fn reference_result(screen: &str, png: &[u8]) -> Value {
     json!({
         "screen": screen,
@@ -318,7 +286,6 @@ fn reference_result(screen: &str, png: &[u8]) -> Value {
     })
 }
 
-/// The render for `key`: the one running or kept, else a new one `start` begins.
 fn rendering(renders: &'static Renders, key: &str, start: impl FnOnce() -> BoxFuture<'static, Result<Vec<u8>, String>>) -> watch::Receiver<Rendered> {
     let mut entries = renders.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     entries.retain(|_, kept| kept.done.is_none_or(|done| done.elapsed() <= RENDER_KEEP));
@@ -350,8 +317,6 @@ fn rendering(renders: &'static Renders, key: &str, start: impl FnOnce() -> BoxFu
     result
 }
 
-/// The capture tool's answer: the render when it finishes within `wait`, else
-/// a note to call again for it.
 pub async fn capture_screen(renders: &'static Renders, key: &str, screen: &str, wait: Duration, start: impl FnOnce() -> BoxFuture<'static, Result<Vec<u8>, String>>) -> Value {
     let mut result = rendering(renders, key, start);
     let finished = tokio::time::timeout(wait, async { result.wait_for(Option::is_some).await.ok().and_then(|done| done.clone()) }).await;
@@ -362,7 +327,6 @@ pub async fn capture_screen(renders: &'static Renders, key: &str, screen: &str, 
     }
 }
 
-/// `CaptureInput`: the screen to render.
 fn capture_input(input: &Value) -> Result<String, Value> {
     match input.get("screen").and_then(Value::as_str).map(str::trim) {
         Some(screen) if !screen.is_empty() && screen.encode_utf16().count() <= 200 => Ok(screen.to_string()),
@@ -387,8 +351,6 @@ async fn capture(reach: &Reach<'_>, input: &Value, caller: &ToolCaller) -> Value
     })
     .await
 }
-
-/* The plugin ----------------------------------------------------------------------- */
 
 const ROLES: &[&str] = &["canvas"];
 

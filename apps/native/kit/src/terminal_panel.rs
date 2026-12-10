@@ -1,13 +1,3 @@
-//! The integrated terminal: real shells in the Engineering view (in the
-//! selected workstream's checkout) and the Planning view (in each
-//! repository's main-branch checkout), several at once.
-//!
-//! The control plane owns the shell processes; this panel follows each one's
-//! output into a terminal emulator (`autopilot_shared::terminal`), draws its
-//! screen and sends the keys, pastes and resizes back. Every shell the panel
-//! opens or adopts is closed when the app quits or the panel is dropped, so
-//! none outlives the app.
-
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::terminal::{
     encode_key, encode_paste, exit_note, follow, grid_for, Frame, KeyPress, Outgoing, Paint,
@@ -24,20 +14,18 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// The key context of a focused terminal.
 pub const CONTEXT: &str = "Terminal";
 
-/// The keys the app binds that a shell needs for itself. Bound in the
-/// terminal's context so they reach the shell instead of the app.
+/// Bound in the terminal's context so these keys reach the shell instead of the app.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("escape", NoAction {}, Some(CONTEXT))]
 }
 
 const FONT_SIZE: f32 = 12.;
 const LINE_HEIGHT: f32 = 16.;
-/// The screen's inner padding on each side, border included.
+/// Inner padding on each side, border included.
 const PADDING: f32 = 7.;
-/// The grid a shell opens at before the panel has been drawn.
+/// (cols, rows) before the panel has been drawn.
 const FIRST_GRID: (u16, u16) = (100, 30);
 
 struct Session {
@@ -45,39 +33,30 @@ struct Session {
     info: TerminalInfo,
     screen: Screen,
     writer: Writer,
-    /// `Some` once the shell has ended, with its exit code.
     ended: Option<Option<i64>>,
-    /// The output stream dropped and is being retried.
     reconnecting: Option<String>,
-    /// `None` for a fixture, which has no shell behind it.
     _stream: Option<TerminalStream>,
     _task: Task<()>,
 }
 
 pub struct TerminalPanel {
     client: ApiClient,
-    /// The places a shell can open, with their labels: one for a
-    /// workstream, one per repository in Planning.
     scopes: Vec<(TerminalScope, String)>,
     scope: usize,
     sessions: Vec<Session>,
-    /// The session on show (by id); the first of the scope's when unset.
+    /// The first of the scope's sessions when unset.
     active: Option<String>,
-    /// Scopes whose existing shells have been looked up.
     listed: HashSet<TerminalScope>,
     opening: bool,
     error: Option<String>,
     focus: FocusHandle,
     want_focus: bool,
-    /// The drawing area's size in pixels, as last painted.
     viewport: Rc<Cell<(f32, f32)>>,
-    /// The width of one character cell, measured while drawing.
     cell_width: f32,
 }
 
 impl TerminalPanel {
     pub fn new(client: ApiClient, cx: &mut Context<Self>) -> Self {
-        // Closing happens on the way out, before the process ends.
         cx.on_app_quit(|this, _| {
             this.close_all(true);
             async {}
@@ -99,8 +78,6 @@ impl TerminalPanel {
         }
     }
 
-    /// Point the panel at the places a shell can open. The shells already
-    /// open keep running; the ones of these scopes are shown.
     pub fn show(&mut self, scopes: Vec<(TerminalScope, String)>, cx: &mut Context<Self>) {
         if self.scopes == scopes {
             return;
@@ -117,8 +94,6 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// Show shells with their screens as given, without a control plane
-    /// behind them, for a fixture rendering of the panel.
     pub fn show_fixture(
         &mut self,
         scopes: Vec<(TerminalScope, String)>,
@@ -158,7 +133,6 @@ impl TerminalPanel {
             .collect()
     }
 
-    /// The session on show: the chosen one while it is in this scope.
     fn current(&self) -> Option<usize> {
         let visible = self.visible();
         visible
@@ -176,8 +150,6 @@ impl TerminalPanel {
         grid_for(width - 2.0 * PADDING, height - 2.0 * PADDING, self.cell_width, LINE_HEIGHT)
     }
 
-    /// Shells that are still open on the control plane in `scope` (from an
-    /// earlier run of the app) join the panel, so none is left behind.
     fn adopt_existing(&mut self, scope: TerminalScope, cx: &mut Context<Self>) {
         if !self.listed.insert(scope.clone()) {
             return;
@@ -238,7 +210,6 @@ impl TerminalPanel {
         .detach();
     }
 
-    /// Follow a shell: its output feeds a screen, its input goes back in order.
     fn attach(&mut self, scope: TerminalScope, info: TerminalInfo, cx: &mut Context<Self>) {
         let (sender, receiver) = async_channel::unbounded::<TerminalUpdate>();
         let id = info.id.clone();
@@ -250,7 +221,6 @@ impl TerminalPanel {
         let followed = id.clone();
         let task = cx.spawn(async move |this, cx| {
             while let Ok(first) = receiver.recv().await {
-                // Everything that arrived while the screen was busy is one redraw.
                 let mut batch = vec![first];
                 while let Ok(more) = receiver.try_recv() {
                     batch.push(more);
@@ -305,7 +275,6 @@ impl TerminalPanel {
         }
     }
 
-    /// Fit the shell on show to the area it is drawn in.
     fn fit(&mut self) {
         let (cols, rows) = self.grid();
         let Some(ix) = self.current() else { return };
@@ -328,8 +297,6 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// End every shell this panel follows, so none outlives the app. `wait`
-    /// holds the caller until the control plane has answered.
     fn close_all(&mut self, wait: bool) {
         let ids = self.sessions.drain(..).map(|s| s.info.id.clone()).collect();
         terminal_close(&self.client, ids, wait);
@@ -340,7 +307,6 @@ impl TerminalPanel {
         let modifiers = &keystroke.modifiers;
         let Some(ix) = self.current() else { return };
         if modifiers.platform {
-            // Command-V pastes; every other command shortcut is the app's.
             if keystroke.key == "v" {
                 if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     let session = &mut self.sessions[ix];
@@ -458,7 +424,6 @@ impl TerminalPanel {
         let base = theme().base;
         let weak = cx.entity().downgrade();
         let viewport = self.viewport.clone();
-        // The drawing area reports its size, and the shell is resized to fit.
         let measure = canvas(
             move |bounds, _, cx| {
                 let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -594,8 +559,7 @@ fn paint(paint: Paint, default: u32) -> Hsla {
     }
 }
 
-/// One screen row: its runs as one line of text, styled by highlights, so
-/// the monospace grid stays aligned.
+/// One text line per row keeps the monospace grid aligned.
 fn row(runs: &[Run]) -> AnyElement {
     let base = theme().base;
     let mut line = String::new();
@@ -638,8 +602,6 @@ fn row(runs: &[Run]) -> AnyElement {
         .into_any_element()
 }
 
-/// Ask the control plane to end `ids`, on threads of their own; `wait` holds
-/// the caller until each has answered.
 fn terminal_close(client: &ApiClient, ids: Vec<String>, wait: bool) {
     let threads: Vec<_> = ids
         .into_iter()

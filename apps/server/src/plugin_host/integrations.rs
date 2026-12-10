@@ -1,7 +1,3 @@
-//! `project.integration.save`, `delete` and `sync`: the cases of
-//! `CommandService.execute`, with the tracker's own checks and passes called
-//! through the plugin host.
-
 use anyhow::Result;
 use autopilot_contracts::commands::{ProjectIntegrationRef, ProjectIntegrationSave, ProjectIntegrationSync};
 use autopilot_contracts::stream::StreamHintKind;
@@ -21,8 +17,7 @@ async fn hints(db: &PgPool, kinds: &[StreamHintKind]) -> Result<()> {
     Ok(())
 }
 
-/// Checked by the tracker (`parseConfig`) before it is stored, so a malformed
-/// setting is a save error rather than a failed sync later.
+/// Checked before it is stored, so a malformed setting is a save error rather than a failed sync later.
 pub async fn save(host: &PluginHost, input: &ProjectIntegrationSave) -> Result<Value> {
     let db = &host.db;
     let trackers = crate::plugins::plugins_in_effect(db).await?.trackers;

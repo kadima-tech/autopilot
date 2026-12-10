@@ -1,6 +1,3 @@
-//! The control plane's build and its updates: `GET /api/version` and
-//! `GET /api/updates` (`domain/app_update.rs`).
-
 use axum::extract::State;
 use axum::routing::get;
 use axum::Router;

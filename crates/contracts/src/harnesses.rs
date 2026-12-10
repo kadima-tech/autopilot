@@ -1,8 +1,4 @@
-//! What a harness is, and the registry of the harnesses in effect.
-//!
-//! A harness is a plugin: its definition is registered when the plugin is in
-//! effect, so the contracts know no harness by name. Every table that lists
-//! harnesses is read from the registry when it is needed, never computed once.
+//! What a harness is, and the registry of the harnesses in effect; the contracts know no harness by name.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
@@ -100,8 +96,7 @@ pub struct HarnessLocalLogin {
     pub home_env: String,
 }
 
-/// Where the credential and its identity live in a vendor login file. Each
-/// list is tried in order.
+/// Where the credential and its identity live in a vendor login file; each list is tried in order.
 #[view]
 pub struct HarnessSignInFields {
     pub secret: Vec<String>,
@@ -112,8 +107,7 @@ pub struct HarnessSignInFields {
     pub plan: Option<Vec<String>>,
 }
 
-/// How Autopilot obtains a credential by running the vendor CLI in a private
-/// throwaway home.
+/// How Autopilot obtains a credential by running the vendor CLI in a private throwaway home.
 #[view]
 pub struct HarnessSignInSpec {
     /// argv; the first entry is the harness binary.
@@ -128,16 +122,12 @@ pub struct HarnessSignInSpec {
     pub output_pattern: Option<String>,
     #[contract(optional)]
     pub terminal: Option<bool>,
-    /// A device-code sign-in: a regular expression over the CLI's output that
-    /// finds the page where the user approves it (the code is in the URL or
-    /// printed beside it). The app opens that page and shows the code; the CLI
-    /// needs no browser or terminal of its own.
+    /// A device-code sign-in: a regular expression over the CLI's output finding the approval page the app opens.
     #[contract(optional)]
     pub verification_url_pattern: Option<String>,
 }
 
-/// Where a refreshed id token names the account and plan: a claim holding an
-/// object with these keys.
+/// Where a refreshed id token names the account and plan: a claim holding an object with these keys.
 #[view]
 pub struct HarnessBrokerIdentity {
     pub claim: String,
@@ -251,13 +241,11 @@ fn registry() -> &'static RwLock<Arc<Vec<HarnessDefinition>>> {
     &REGISTRY
 }
 
-/// The harnesses in effect, in catalog order. A snapshot: a later
-/// [`set_harness_definitions`] does not change it.
+/// A snapshot in catalog order; a later [`set_harness_definitions`] does not change it.
 pub fn harness_definitions() -> Arc<Vec<HarnessDefinition>> {
     registry().read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Replace the harnesses in effect (when the plugins in effect change).
 /// Catalog order is each definition's `catalogOrder`, then the order given.
 pub fn set_harness_definitions(definitions: Vec<HarnessDefinition>) {
     let mut ordered = definitions;
@@ -324,8 +312,7 @@ pub fn harness_broker_method(id: &str) -> Option<HarnessCredentialMethod> {
     harness_definition(id)?.credentials().iter().find(|method| method.storage == CredentialStorage::Broker).cloned()
 }
 
-/// Adapters in default chat fallback order: ranked harnesses first, then the
-/// rest of the catalog in order.
+/// Ranked harnesses first, then the rest of the catalog in order.
 pub fn harness_fallback_order() -> Vec<String> {
     let definitions = harness_definitions();
     let driven: Vec<_> = definitions.iter().filter(|definition| definition.spec.adapter.is_some()).collect();
@@ -345,9 +332,7 @@ pub fn harness_definitions_from_json(json: &str) -> Result<Vec<HarnessDefinition
     serde_json::from_str(json)
 }
 
-/// Read a harness plugin's `definition.json`: one definition or a list of
-/// them. The worker and the control plane both load the built-in plugins'
-/// files through this.
+/// A harness plugin's `definition.json` holds one definition or a list of them.
 pub fn plugin_harness_definitions(json: &str) -> Result<Vec<HarnessDefinition>, serde_json::Error> {
     match serde_json::from_str::<Value>(json)? {
         Value::Array(items) => items.into_iter().map(serde_json::from_value).collect(),
@@ -418,8 +403,7 @@ pub fn common_harness_settings() -> Vec<HarnessSettingField> {
     ]
 }
 
-/// The built-in plugins' definitions, frozen, for tests that need real
-/// harness data.
+/// The built-in plugins' definitions, frozen, for tests that need real harness data.
 #[cfg(test)]
 pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../data/fixtures/harness-definitions.json");
 

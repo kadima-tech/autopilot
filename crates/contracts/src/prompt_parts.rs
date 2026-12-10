@@ -1,5 +1,4 @@
-//! Prompt parts and their fixed layout. The texts come
-//! from the generated constants; only the layout is code.
+//! Prompt parts and their fixed layout; the texts come from the generated constants.
 
 use crate::constants;
 use crate::design_review::DesignHandoffReference;
@@ -46,8 +45,7 @@ pub enum PromptPartId {
     UiA2ui,
 }
 
-/// Where an agent leaves the message for the platform's commit, relative to
-/// its worktree. `.autopilot/` is scratch the platform never commits.
+/// Relative to the worktree; `.autopilot/` is scratch the platform never commits.
 pub const COMMIT_MESSAGE_FILE: &str = ".autopilot/commit-message";
 
 pub fn autopilot_rules() -> &'static str {
@@ -105,8 +103,7 @@ pub fn a2ui_prompt() -> &'static str {
     constants::text("A2UI_PROMPT")
 }
 
-/// Static prompt text by part; `design.handoff` is rendered from the pinned
-/// design and `context.file` has no text.
+/// Static prompt text by part; `design.handoff` is rendered from the pinned design and `context.file` has no text.
 pub fn prompt_part(part: PromptPartId) -> Option<&'static str> {
     constants::value("PROMPT_PARTS").get(part.as_str()).and_then(serde_json::Value::as_str)
 }
@@ -151,8 +148,7 @@ pub struct PromptContext<'a> {
     pub workspace: Option<PromptWorkspace<'a>>,
 }
 
-/// What a run is told about the plugin tools it was granted; nothing when it
-/// has none, so a run without plugins gets the prompt it always got.
+/// What a run is told about its granted plugin tools; empty when it has none.
 pub fn plugin_tools_prompt(tools: &[PluginToolUsage]) -> String {
     if tools.is_empty() {
         return String::new();
@@ -172,9 +168,7 @@ pub struct ComposedPrompt {
     pub combined: String,
 }
 
-/// Lay out the granted prompt parts for a run. Parts select what is included;
-/// the layout is fixed per role, and tool parts are gated on the run actually
-/// having that tool.
+/// Parts select what is included; the layout is fixed per role and a tool part needs the run to have that tool.
 pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPrompt {
     use PromptPartId as P;
     let has = |part: PromptPartId| parts.contains(&part);
@@ -213,7 +207,6 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
             _ => None,
         };
         let rules = with_a2ui(prompt_part(role).unwrap_or_default().to_string());
-        // `[...].join("\n\n")` renders a missing title or objective as "".
         let mut pieces: Vec<&str> = Vec::new();
         if let Some(tools) = tools.filter(|part| has(*part)) {
             pieces.push(prompt_part(tools).unwrap_or_default());
@@ -271,8 +264,7 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
             design,
         }),
     ];
-    // The exception comes after the portable PR contract, the last word on
-    // this run's narrower git permission.
+    // After the portable PR contract, so it is the last word on this run's narrower git permission.
     if conflict_fix {
         combined.extend([String::new(), conflict_fix_rules().to_string()]);
     }

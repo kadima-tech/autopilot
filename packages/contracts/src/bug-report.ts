@@ -99,7 +99,7 @@ export const bugReportRequestSchema = z.object({
     .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, "The screenshot must be a PNG, JPEG or WebP data URL")
     .nullable()
     .optional(),
-  /** Earlier reports of the same symptom ("still fails after #573"), by issue number. */
+  /** Earlier reports of the same symptom ("still fails after the fix"), by issue number. */
   earlierIssues: z.array(z.number().int().positive()).max(BUG_REPORT_MAX_EARLIER).default([]),
 });
 

@@ -1,8 +1,3 @@
-//! Start this computer's runtime with the app: the worker shipped beside the
-//! app's executable runs as its child against the same control plane, is
-//! started again when it stops, and is stopped when the app quits. The rules
-//! are in `autopilot_shared::local_runtime`.
-
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::bug_report::Here;
 use autopilot_shared::local_runtime as rules;
@@ -17,7 +12,6 @@ struct State {
     stopping: bool,
 }
 
-/// The app's runtime while it is supervised; [`LocalRuntime::stop`] ends it.
 #[derive(Clone)]
 pub struct LocalRuntime {
     state: Arc<Mutex<State>>,
@@ -27,8 +21,6 @@ fn log(message: &str) {
     eprintln!("[native] {message}");
 }
 
-/// Start supervising the shipped worker, or `None` (with the reason logged)
-/// when this app does not run one.
 pub fn start(api: &str, token: Option<&str>, harness: bool) -> Option<LocalRuntime> {
     let setting = std::env::var(rules::LOCAL_WORKER_ENV).ok();
     let launched = autopilot_shared::local_plugins::launched_by_script();
@@ -68,8 +60,6 @@ fn another_worker_running() -> bool {
         .unwrap_or(false)
 }
 
-/// Whether the app's control plane lists this computer online; `None` when
-/// it could not be asked.
 fn online_here(api: &str, token: Option<&str>) -> Option<bool> {
     let client =
         ApiClient::with_timeout(api, Duration::from_secs(10)).with_token(token.map(str::to_owned));
@@ -84,9 +74,7 @@ fn online_here(api: &str, token: Option<&str>) -> Option<bool> {
     Some(rules::online_here(&Here::detect(), &runtimes))
 }
 
-/// What the app found about other workers on this computer.
 enum Other {
-    /// None runs here.
     None,
     /// One runs here and serves the app's control plane.
     Serving,
@@ -105,8 +93,7 @@ fn other_worker(api: &str, token: Option<&str>) -> Other {
     }
 }
 
-/// The user's login-shell `PATH`: an app opened from the Finder gets a bare
-/// one, and the harness CLIs (and the node they run on) live on the user's.
+/// An app opened from the Finder gets a bare `PATH`; the harness CLIs live on the login shell's.
 fn login_shell_path() -> Option<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
     let mut child = Command::new(shell)
@@ -199,7 +186,6 @@ impl LocalRuntime {
         }
     }
 
-    /// Run the worker until it exits; `None` when it could not be started.
     fn run_once(&self, worker: &Path, api: &str, env: &[(String, String)]) -> Option<String> {
         let mut command = Command::new(worker);
         command.envs(env.iter().cloned()).stdin(Stdio::null());
@@ -245,8 +231,6 @@ impl LocalRuntime {
         }
     }
 
-    /// Stop the worker, giving it [`rules::STOP_GRACE`] to release its runs,
-    /// so a relaunched app finds no worker left behind.
     pub fn stop(&self) {
         let child = {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());

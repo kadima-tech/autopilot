@@ -1,10 +1,3 @@
-//! Every autopilot-ui component in its states, on one screen.
-//!
-//!   cargo run -p autopilot-ui --example gallery [-- --capture out.png]
-//!
-//! The controls are live: tabs, segments, groups and the list (click, or
-//! focus it and use ↓/j ↑/k) change state, and the field takes text.
-
 use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme, UI_FONT};
 use autopilot_ui::disclosure::nested;

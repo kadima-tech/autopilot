@@ -1,12 +1,7 @@
-//! A unified diff, one fixed-height row per line: file headers with their
-//! totals, hunk headers, and added, removed and context lines with both line
-//! numbers. The Changes tab and an edit in the transcript draw the same rows.
-
 use crate::theme::{color, text, theme, MONO_FONT};
 use autopilot_shared::present::{DiffLineKind, ParsedDiff};
 use gpui::{div, prelude::*, px, AnyElement, FontWeight};
 
-/// Every row's height, for a virtualised list of them.
 pub const DIFF_ROW_HEIGHT: f32 = 19.0;
 
 pub fn diff_row(parsed: &ParsedDiff, ix: usize) -> AnyElement {

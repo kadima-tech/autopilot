@@ -1,9 +1,4 @@
-//! A PM status report (`pm.report`), the port of
-//! `packages/contracts/src/pm-reports.ts` the native client renders.
-//!
-//! The server writes every sentence of a report; this module only reads the
-//! payload leniently and lays out the lines the card shows, so the card and
-//! the contract's plain-text form say the same thing.
+//! The server writes every sentence of a report; this module only lays out the lines.
 
 use crate::de::text_at;
 use crate::images::image_outputs;
@@ -15,21 +10,16 @@ pub struct PmReportView {
     pub title: String,
     pub happened: String,
     pub means: String,
-    /// "Your action: …"; empty for an informational report.
     pub user_action: String,
-    /// "I can: …", or empty when the PM only reports.
     pub pm_handles: String,
-    /// "Only you can: …", or empty when nothing is escalated.
     pub escalated: String,
     pub workstream_title: String,
     pub decision_required: bool,
     pub terse: bool,
-    /// A completed run's screenshots and visual-evidence decision.
     pub visuals: RunVisuals,
 }
 
 impl PmReportView {
-    /// The pill status for the report's disposition.
     pub fn pill_status(&self) -> &'static str {
         if self.decision_required {
             "needs_action"
@@ -46,7 +36,7 @@ impl PmReportView {
         }
     }
 
-    /// One line for a terse report, matching `pmReportText`.
+    /// Must match the contract's `pmReportText`.
     pub fn line(&self) -> String {
         format!("{}: {}", self.title, self.happened)
     }
@@ -74,7 +64,7 @@ fn sentence(prefix: &str, items: Vec<String>) -> String {
     }
 }
 
-/// Read a report from a `pm.report` widget's data (`{ report }`) or the raw payload.
+/// Accepts `{ report }` widget data or the raw payload.
 pub fn pm_report(data: &Value) -> PmReportView {
     let report = if data.get("report").is_some() {
         &data["report"]

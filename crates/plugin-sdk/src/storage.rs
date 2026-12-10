@@ -1,5 +1,4 @@
-//! The plugin's own data: JSON values in named collections. No other
-//! plugin's data, and no table of Autopilot's, is reachable through it.
+//! No other plugin's data, and no table of Autopilot's, is reachable through it.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;

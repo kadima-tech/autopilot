@@ -1,6 +1,3 @@
-//! The repositories a GitHub account can reach, and creating one
-//! (`listGithubRepositories`, `createGithubRepository`, `listGithubRepositoryOwners`).
-
 use autopilot_contracts::js;
 use serde_json::{json, Value};
 
@@ -12,7 +9,6 @@ const PAGE_SIZE: usize = 100;
 const PAGE_LIMIT: usize = 10;
 pub const MAX_REPOSITORIES: usize = PAGE_SIZE * PAGE_LIMIT;
 
-/// `GithubRepositorySummary`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Repository {
     pub full_name: String,
@@ -40,7 +36,7 @@ impl Repository {
     }
 }
 
-/// `GithubRepositoryList`: `truncated` when the page cap stopped the read before GitHub ran out.
+/// `truncated` when the page cap stopped the read before GitHub ran out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RepositoryList {
     pub repositories: Vec<Repository>,
@@ -73,8 +69,7 @@ fn repository(node: &Value) -> Option<Repository> {
     })
 }
 
-/// Repositories the connected account can see, for the link picker: up to
-/// 1,000, filtered by `query` (name or description) on the server.
+/// Up to 1,000, filtered by `query` (name or description) on the server.
 pub async fn list(http: &dyn Http, credential: &Credential, query: Option<&str>, max: Option<usize>) -> Result<RepositoryList, GithubError> {
     let query = js::trim(query.unwrap_or_default()).to_lowercase();
     let max = max.map_or(MAX_REPOSITORIES, |max| max.clamp(1, MAX_REPOSITORIES));
@@ -107,7 +102,6 @@ pub async fn list(http: &dyn Http, credential: &Credential, query: Option<&str>,
     Ok(RepositoryList { repositories, truncated })
 }
 
-/// What a new repository is (`{ owner?, name, visibility, description? }`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewRepository {
     pub owner: String,
@@ -127,8 +121,7 @@ impl NewRepository {
     }
 }
 
-/// Create a repository under the connected account, or under an organization
-/// it can create repositories in. GitHub's own refusal is passed on as given.
+/// GitHub's own refusal is passed on as given.
 pub async fn create(http: &dyn Http, credential: &Credential, input: &NewRepository) -> Result<Repository, GithubError> {
     let mut endpoint = "/user/repos".to_string();
     if !input.owner.is_empty() {
@@ -145,7 +138,7 @@ pub async fn create(http: &dyn Http, credential: &Credential, input: &NewReposit
     repository(&payload).ok_or_else(|| GithubError::new("GitHub created the repository but returned an unexpected answer"))
 }
 
-/// The accounts a repository can be created under: the connected login first, then its organisations.
+/// The connected login first, then its organisations.
 pub async fn owners(http: &dyn Http, credential: &Credential) -> Result<Vec<String>, GithubError> {
     let viewer = api_request(http, credential, "/user", "GET", None).await?;
     let organisations = api_request(http, credential, "/user/orgs?per_page=100", "GET", None).await?;

@@ -1,9 +1,3 @@
-//! New task: the web's `NewTaskDialog` (title, objective with images, risk,
-//! the harness instance and model picker, project and repository) posting
-//! `task.create`.
-//! Images come from the file picker, a drop of files on the objective, or a
-//! pasted image.
-
 use crate::WriteStatus;
 use crate::screen;
 use autopilot_shared::api::{run_command, ApiClient, Project};
@@ -29,8 +23,6 @@ use std::path::PathBuf;
 
 pub enum NewTaskEvent {
     Close,
-    /// The request went out and the dialog stepped aside at once; it comes
-    /// back with the error if the task could not be created.
     Submitted,
     Created {
         project: String,
@@ -47,8 +39,6 @@ pub struct NewTaskDialog {
     objective: Entity<TextInput>,
     images: DraftImages,
     status: WriteStatus,
-    /// The title being created: the dialog is out of the way, and returns
-    /// with its draft intact if the creation fails.
     creating: Option<String>,
     _inputs: Vec<Subscription>,
 }
@@ -100,7 +90,6 @@ impl NewTaskDialog {
         cx.notify();
     }
 
-    /// The draft's selection and its payload or view, against the catalog.
     fn with_picker<T>(
         &self,
         cx: &gpui::App,
@@ -183,8 +172,6 @@ impl NewTaskDialog {
         cx.notify();
     }
 
-    /// The creation failed: the dialog returns as the user left it, with
-    /// the reason, so nothing typed is lost.
     fn roll_back(&mut self, error: String, cx: &mut Context<Self>) {
         self.creating = None;
         self.status.error = Some(error);
@@ -225,7 +212,7 @@ impl NewTaskDialog {
         cx.notify();
     }
 
-    /// Enter in the objective is a newline, as in the web's textarea.
+    /// Enter in the objective inserts a newline instead of submitting.
     fn objective_enter(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         if self.objective.read(cx).is_composing() {
             return;
@@ -472,7 +459,6 @@ impl Render for NewTaskDialog {
     }
 }
 
-/// What shows while a submitted task is being created.
 fn creating_note(title: &str) -> String {
     if title.is_empty() {
         "Creating task…".to_owned()

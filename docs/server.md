@@ -172,12 +172,8 @@ Postgres:
   `tests/parity_workstream_events.rs` holds every projected row to a
   recording first made when the TypeScript `EventStore` folded the same
   events to the same rows.
-- `autopilot_stream_api` was where the Node plugin host published; nothing
-  writes to it now, though the server still listens. A message there is whole
-  (`{ kind: "message", message }`) when it fits, else a pointer (a row by
-  `seq`, a workstream or note capture by id) that the server reads back.
 
-**The server listens on both channels on one connection**
+**The server listens on the channel on one connection**
 (`StreamHub::listen`, before it accepts requests), so Postgres delivers them
 in commit order. One task reads each notification
 (`autopilot_contracts::stream::read_bridged_message`), skips the messages

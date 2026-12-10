@@ -1,7 +1,3 @@
-//! What an agent did besides its tool calls, one line each: a progress note,
-//! a commit and a test result. They fill the expanded activity group on
-//! every surface.
-
 use super::tone_line;
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;

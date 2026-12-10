@@ -1,6 +1,3 @@
-//! `.group` / `.group-head`: a titled section that opens and closes, like the
-//! sidebar's status groups.
-
 use crate::badge::{Count, CountTone};
 use crate::events::ToggleHandler;
 use crate::theme::{color, text, theme};
@@ -9,9 +6,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// A group head with a chevron, a label and an optional count, and its body
-/// while open. Controlled: render it with the open state you keep and flip
-/// that state in [`Collapsible::on_toggle`].
 #[derive(IntoElement)]
 pub struct Collapsible {
     id: ElementId,
@@ -55,19 +49,16 @@ impl Collapsible {
         self
     }
 
-    /// Drop the hairline above the head (the first group in a column).
     pub fn first(mut self) -> Self {
         self.divider = false;
         self
     }
 
-    /// A control after the count, such as an add button.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing = Some(element.into_any_element());
         self
     }
 
-    /// Called with the state the user asked for.
     pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));
         self

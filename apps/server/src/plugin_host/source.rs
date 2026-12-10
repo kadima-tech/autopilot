@@ -1,6 +1,3 @@
-//! Where an installed plugin's code lives, fetching it, and packaging its
-//! worker half for workers. Port of `apps/plugin-host/src/plugins/source.ts`.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,15 +9,12 @@ const PACKAGE_MAX_FILES: usize = 200;
 const PACKAGE_MAX_BYTES: usize = 2 * 1024 * 1024;
 const PACKAGE_SKIPS: &[&str] = &[".git", "node_modules", "target"];
 
-/// `readPluginFiles`: a plugin's folder as files a worker writes out and
-/// loads, base64, bounded so a plugin cannot make every worker download a
-/// repository's worth of data. `skip` is one file left out, by its path in the folder.
+/// Bounded so a plugin cannot make every worker download a repository's worth of data; `skip` is a path in the folder.
 pub fn read_plugin_files(dir: &Path, skip: Option<&str>) -> Result<Vec<Value>, String> {
     let skip = skip.map(|path| path.trim_start_matches("./").to_string());
     let walk_skip = skip.as_deref();
     fn walk(dir: &Path, relative: &str, skip: Option<&str>, files: &mut Vec<Value>, bytes: &mut usize) -> Result<(), String> {
         let mut entries = std::fs::read_dir(dir.join(relative)).and_then(Iterator::collect::<std::io::Result<Vec<_>>>).map_err(|err| err.to_string())?;
-        // In name order, as Node's `readdir` (libuv's `scandir`) lists them.
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -91,7 +85,6 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// Where an installed plugin's code lives on the control plane.
 pub fn plugin_dir(data_dir: &Path, id: &str, source: &PluginSource) -> Option<PathBuf> {
     match source.kind.as_str() {
         "path" => Some(resolve(source.path.as_deref().unwrap_or_default())),
@@ -130,8 +123,7 @@ async fn git(staging: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Fetch one revision of a git source into `dir`, without the control plane's
-/// environment or credential helpers: a plugin source must be readable without credentials.
+/// Without the control plane's environment or credential helpers: a plugin source must be readable without credentials.
 async fn fetch_git(url: &str, rev: &str, dir: &Path) -> Result<(), String> {
     let staging = PathBuf::from(format!("{}.fetching", dir.display()));
     let _ = tokio::fs::remove_dir_all(&staging).await;
@@ -156,8 +148,7 @@ async fn fetch_git(url: &str, rev: &str, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Make a source's code present on the control plane and read its manifest,
-/// with its `source` replaced by the one it was fetched from.
+/// Its `source` is replaced by the one it was fetched from.
 pub async fn fetch_plugin(data_dir: &Path, source: &PluginSource) -> Result<PluginManifest, String> {
     let dir = match source.kind.as_str() {
         "path" => {

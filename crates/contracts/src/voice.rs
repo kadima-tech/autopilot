@@ -1,5 +1,4 @@
-//! Voice mode: the voice chat on the supervisor surface, what it
-//! can point at, and the message the app posts.
+//! Voice mode: the voice chat on the supervisor surface, what it can point at, and the message the app posts.
 
 use crate::schema::{Issue, PathSegment};
 use crate::workspace::{enabled_contributions, InstalledPlugin, Layout, ViewPlacement};
@@ -240,9 +239,7 @@ pub const VOICE_VIEW_SYNONYMS: &[(&str, &[&str])] = &[
     ("projects", &["project list", "portfolio"]),
 ];
 
-/// What voice says in the same words whether the app or the server answers, with `{…}` for what the speaker fills
-/// in. A target's sentence names it; "Showing …" is that sentence with its first letter lowered. `view` and `tab`
-/// are said as they are.
+/// What voice says, with `{…}` for what the speaker fills in; "Showing …" is a target's sentence with its first letter lowered.
 pub const VOICE_SENTENCES: &[(&str, &str)] = &[
     ("project", "The project {project}."),
     ("board", "The board of {project}."),
@@ -288,12 +285,10 @@ impl VoiceVia {
 
 pub const VOICE_TOOLS: &[&str] = &["status", "pending", "show", "instruct_pm", "start_work", "stop_work", "decide"];
 
-/// The Head of Product's tools: it reads any project, directs and asks its
-/// PM, and never starts, stops or approves anything itself.
+/// The Head of Product's tools: it reads any project, directs and asks its PM, and never starts, stops or approves anything.
 pub const HEAD_OF_PRODUCT_TOOLS: &[&str] = &["status", "pending", "instruct_pm", "ask_pm"];
 
-/// `SUPERVISOR_CHAT_TOOLS`: the prefix one chat on the supervisor surface
-/// calls its tools by, and those tools.
+/// The prefix one chat on the supervisor surface calls its tools by, and those tools.
 pub fn supervisor_chat_tools(chat_id: &str) -> Option<(&'static str, &'static [&'static str])> {
     match chat_id {
         VOICE_CHAT_ID => Some(("voice", VOICE_TOOLS)),
@@ -302,7 +297,7 @@ pub fn supervisor_chat_tools(chat_id: &str) -> Option<(&'static str, &'static [&
     }
 }
 
-/// `SUPERVISOR_TOOL_USAGE[tool]`: what the agent is told about one of its tools.
+/// What the agent is told about one of its tools.
 pub fn supervisor_tool_usage(tool: &str) -> &'static str {
     crate::constants::value("SUPERVISOR_TOOL_USAGE").get(tool).and_then(Value::as_str).unwrap_or_default()
 }

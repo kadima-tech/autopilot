@@ -1,9 +1,3 @@
-//! `GET /api/design/capabilities?projectId=`: the output modes, reference
-//! packs and harnesses a project can use for a design review, each with why.
-//! `GET /api/design/reviews` and `GET /api/design/reviews/:id`: the reviews
-//! attached to a project, a design ticket or the feature it serves, and one
-//! review in full.
-
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};

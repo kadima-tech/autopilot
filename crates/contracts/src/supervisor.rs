@@ -1,5 +1,4 @@
-//! The operator's portfolio. It consolidates PM reports and
-//! routes instructions; it grants no runtime or PM access.
+//! The operator's portfolio: consolidates PM reports and routes instructions, granting no runtime or PM access.
 
 use crate::pm_reports::PmReport;
 use crate::schema::Issue;
@@ -56,9 +55,7 @@ pub enum SupervisorCoverage {
     Partial,
 }
 
-/// One of a project's major initiatives as the Head of Product tracks it: the
-/// outcome and where it stands, one level above the PM's view. Items, phases
-/// and evidence stay with the project's PM.
+/// One of a project's major initiatives as the Head of Product tracks it; items, phases and evidence stay with the PM.
 #[view]
 pub struct SupervisorInitiative {
     pub id: String,

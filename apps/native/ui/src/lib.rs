@@ -1,31 +1,3 @@
-//! Autopilot's native component library (GPUI).
-//!
-//! Every native surface builds from these pieces so a button, a pill or a
-//! focused field looks and behaves the same everywhere, and matches the web
-//! workbench (`DESIGN.md`). Components are builders in GPUI's own style
-//! (`Button::new(id, "Approve").primary().pending(busy).on_click(…)`), are
-//! controlled (they render the state they are given and report intent through
-//! [`events`] handlers), and take every colour from [`theme`].
-//!
-//! - [`theme`]: colours, radii and the type scale; the only place a colour
-//!   literal lives. Built on `autopilot_shared::theme`.
-//! - Controls: [`Button`], [`Tabs`], [`Segmented`], [`Collapsible`],
-//!   [`SelectableList`], [`TextInput`], [`Select`], [`Checkbox`], [`Chip`].
-//! - Display: [`Pill`], [`Tag`], [`Count`], [`Keycap`], [`StatusDot`],
-//!   [`StageBadge`], [`CheckRow`] (a check's status row), [`mono`], [`Banner`], [`EmptyNote`], [`Panel`],
-//!   [`markdown`], and [`web_preview`] (live HTML, on macOS).
-//! - Layout: [`Resizable`] (a sidebar or panel with a draggable edge), [`Dialog`] (a modal over the window), [`Field`] and
-//!   [`KeyedList`] (a virtualized list for long, variable-height rows).
-//! - Images: [`attachments`] (a draft's images and their strip), [`images`]
-//!   (`/api/attachments/:id` read once per id, thumbnails) and
-//!   [`ImageViewer`] (the full image over the window).
-//! - [`HarnessPicker`]: the harness-instance and model selects every surface
-//!   uses, over the app-wide [`HarnessCatalog`].
-//! - [`harness`]: window capture and synthetic input for end-to-end checks.
-//!
-//! Call [`init`] once at startup to register key bindings, and
-//! `use autopilot_ui::prelude::*` for the builder traits.
-
 pub mod attachments;
 pub mod badge;
 pub mod banner;
@@ -104,7 +76,6 @@ pub mod prelude {
     pub use crate::choice::ChoiceBuilder;
 }
 
-/// Register the library's key bindings.
 pub fn init(cx: &mut gpui::App) {
     cx.bind_keys(text_input::bindings());
     cx.bind_keys(list::bindings(list::CONTEXT));
