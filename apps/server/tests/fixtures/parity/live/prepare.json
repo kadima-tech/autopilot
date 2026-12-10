@@ -70,6 +70,7 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "projectId": "proj_prep",
         "resumeSessionId": null,
         "runId": "run_prep",
         "task": {

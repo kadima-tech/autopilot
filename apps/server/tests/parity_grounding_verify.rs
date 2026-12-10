@@ -205,7 +205,7 @@ async fn live(server: &Server, db: &PgPool, t: &mut Transcript) {
     let install_id = std::fs::read_to_string(&probe).unwrap().trim().to_string();
     worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
     worker.listen(SETTLE).await;
-    t.step("from this machine it shares the data directory and releases nothing", &mut worker, Value::Null);
+    t.step("from this machine it shares the data directory and releases only service assignments", &mut worker, Value::Null);
 
     let failing = answered(
         server,
