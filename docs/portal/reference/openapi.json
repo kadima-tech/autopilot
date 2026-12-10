@@ -2030,7 +2030,7 @@
             "items": {
               "type": "number"
             },
-            "description": "Earlier reports of the same symptom (\"still fails after #573\"), by issue number."
+            "description": "Earlier reports of the same symptom (\"still fails after the fix\"), by issue number."
           }
         },
         "required": [
@@ -10359,7 +10359,7 @@
           "control_plane",
           "login"
         ],
-        "description": "A computer, an app on one, a live system reached through a #398 grant, the Autopilot control plane itself, or one of the user's logins on a computer (`gcloud`, `aws`, …), approved on first use.",
+        "description": "A computer, an app on one, a live system reached through an access grant, the Autopilot control plane itself, or one of the user's logins on a computer (`gcloud`, `aws`, …), approved on first use.",
         "x-generated": "typescript"
       },
       "InvestigationTargetState": {
@@ -22599,7 +22599,7 @@
                     "null",
                     "string"
                   ],
-                  "description": "The #261 fingerprint the envelope was sealed to, when known."
+                  "description": "The runtime fingerprint the envelope was sealed to, when known."
                 }
               },
               "required": [

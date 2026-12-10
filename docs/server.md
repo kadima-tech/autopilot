@@ -59,8 +59,7 @@ which still has the step:
   the native PostgreSQL 17 engine cannot open; that build copied them over
   (its `maintenance.ts` and `export-to-postgres.ts`, since removed).
 - **An older build's chat tables** (`planning_events`, `planning_turns`,
-  `design_executions`), which that build moved into the chat store
-  (`migrateChatStore`, `migrateChatTurns`).
+  `design_executions`), which that build moved into the chat store.
 
 The engine's PostgreSQL runtime is unpacked once into the system temp
 directory. macOS's temp cleaner can later remove its files, so a runtime
@@ -170,8 +169,7 @@ Postgres:
   caller's transaction, under the workstream's advisory lock
   (`pg_advisory_xact_lock(hashtextextended(id, 0))`).
   `tests/parity_workstream_events.rs` holds every projected row to a
-  recording first made when the TypeScript `EventStore` folded the same
-  events to the same rows.
+  recording.
 
 **The server listens on the channel on one connection**
 (`StreamHub::listen`, before it accepts requests), so Postgres delivers them
@@ -236,7 +234,7 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   sends every approved socket a fresh `vault.update`).
 - **The workspace mode.** `hello.ok` names the hub's probe
   (`DATA_DIR/install-id`), and the worker's `workspace.probe` is answered
-  here (`WorkerHub::on_probe`, a port of `modeFor`): `shared` when it read
+  here (`WorkerHub::on_probe`, a port of `mode_for`): `shared` when it read
   the same id, else `git` when it advertised the git transport and this git
   has `http-backend`, else `none` (connected, no leases). A connection that
   just became `git` is sent `desktops.release` (when it runs desktops) and
@@ -299,7 +297,7 @@ cancellations and releases the hub relays (`live/hub-relays`).
 ### Mirror writes
 
 A repository's bare mirror (`DATA_DIR/repos/<repoId>.git`) is written by
-`repo_manager::Mirrors`: clone, config rewrite, `setRemote`, branch and base
+`repo_manager::Mirrors`: clone, config rewrite, `set_remote`, branch and base
 fetches, fast-forward. Every write holds the mirror's Postgres advisory
 lock, `pg_advisory_lock(MIRROR_LOCK_KEY)` over the mirror's directory name
 (the key is in the contracts), for the whole git command.
@@ -308,7 +306,7 @@ not one per waiting request. A holder dropped mid-write closes its
 connection rather than return it to the pool, which releases the lock.
 
 A fetch or clone needs the remote's credential. The local fallback has none;
-for a remote a forge owns (`plugin_runtime`'s forges, as `providerForRemote`)
+for a remote a forge owns (`plugin_runtime`'s forges, as `provider_for_remote`)
 the plugin host lends that forge's git environment for the one command
 (`PluginHost::try_forge_git_env`); the server never stores it.
 
@@ -351,11 +349,11 @@ computer skipped, and completions freeing slots.
 
 ### A workstream run's lifecycle
 
-- **The grant** (`domain/workstream_grant.rs`, a port of `claimRun`,
-  `claimCandidate` and `grant`): the waits a candidate is refused for, the
+- **The grant** (`domain/workstream_grant.rs`, a port of `claim_run`,
+  `claim_candidate` and `grant`): the waits a candidate is refused for, the
   account's credential (`harness_credentials::lease_credential_for`), the
   workspace mode and its `workstream.workspace.chosen` event, the harness
-  still being allowed (`assertStillRunnable`), the checkout (a fresh base,
+  still being allowed (`assert_still_runnable`), the checkout (a fresh base,
   `Mirrors::reset_to` under the mirror lock, the `worktrees` row), the `git`
   block of a mirror or forge lease with the forge credential sealed by the
   plugin host (`sealed_forge_access`), the project's vault files and MCPs,
@@ -367,8 +365,8 @@ computer skipped, and completions freeing slots.
   discovery prompts, the memory injection, the context snapshot
   (`run_context_snapshot.rs`), the `leases` row, the checkpoint, and
   `run.leased` (and `run.resumed` for a recovered run). A failure fails the
-  run as `failUnleasedRun` did (a missing design keeps its code).
-- **Preparing a `mirror` workstream's repository** (`prepareWorkstream`:
+  run as `fail_unleased_run` did (a missing design keeps its code).
+- **Preparing a `mirror` workstream's repository** (`prepare_workstream`:
   the mirror, a fresh base and the branch with its fork point) runs in the
   background (`domain/workstream_prepare.rs`), once per workstream at a
   time, and wakes dispatch when the clone is done; a failure fails the
@@ -376,22 +374,22 @@ computer skipped, and completions freeing slots.
   `workstream.workspace.failed`. What a restart left unprepared resumes at
   start. `tests/parity_prepare.rs` holds a clone and a failed one to the
   TypeScript API's (`live/prepare`).
-- **Events** (`domain/workstream_turns.rs`, a port of `onEvent`): fenced,
+- **Events** (`domain/workstream_turns.rs`, a port of `on_event`): fenced,
   then stored with `store::append_workstream` before the worker's next frame
   is read, with the run's fetched base, the project MCP report and its
   `projects` hint, the checkpoint fold (`observe_checkpoint_event`) and the
   harness session row.
-- **The completion** (`domain/run_completion.rs`, a port of `completeRun`):
+- **The completion** (`domain/run_completion.rs`, a port of `complete_run`):
   the lease is ended by the fence, so its git token stops working before the
   pushed ref is read; the pushed commit is fast-forwarded into the
-  workstream's home (`integratePushed`), in a task of its own so the
+  workstream's home (`integrate_pushed`), in a task of its own so the
   worker's heartbeats keep flowing. Then, in that task: a refused forge
   credential becomes the forge's reconnect note (`gitAuthFailure` on the
   plugin host, `forge.call` with `db`); a forge workspace's pushed head; who
   holds unpushed commits; the usage; a steering interrupt's partial work
   committed and fast-forwarded; a conflict fix checked against the fetched
   base (`check_merge`); the diff and the fast-forward; a usage-limit pause
-  (`domain/usage_limit.rs`, `decideRunPause`); the run row; the screenshot
+  (`domain/usage_limit.rs`, `decide_run_pause`); the run row; the screenshot
   capture (the project's capture command run in the checkout through
   `workspace.exec` on the run's computer, `publish_run_image`); the
   completion event with its images, visual evidence and follow-ups; a
@@ -421,8 +419,8 @@ pausing on a usage limit.
 
 #### Messages to a workstream
 
-A message to a workstream's agent (`domain/workstream_messages.rs`, a port
-of `messageWorkstream`, `stopForSteering` and `interruptWorkstreamRun`)
+A message to a workstream's agent (`domain/workstream_messages.rs`:
+`message_workstream` and `stop_for_steering`)
 stores its images and the `user.message` (with an agent thread's `from` and
 `agentThread`), then queues the message behind the active run, stops the run
 for it, or starts the follow-up run (`tasks::start_continuation`). The
@@ -430,7 +428,7 @@ workstream chat's writes run in the chat engine (`chat_engine.rs`, with the
 workstream handler): `chat.send`, `chat.stop` (a steer keeps the run's work,
 a stop is `run.cancel`), `chat.pending.deliver`, a steering
 `chat.pending.update`, the `workstream.message` command (a send without a
-request key) and the boot's `resumePending`. Discovery's answers, the CI
+request key) and the boot's `resume_pending`. Discovery's answers, the CI
 responder's message and an agent thread's question to a worker
 (`agent_threads::ask_worker`) call it directly.
 `tests/parity_last_paths.rs` drives a scripted worker through a workstream
@@ -451,19 +449,18 @@ events each leaves.
 #### Integrating a workstream
 
 `workstream.integrate` (`domain/integration.rs`): the rule
-(`decide_integration`, a port of `decideIntegration` with its tests), the
+(`decide_integration`, a port of `decide_integration` with its tests), the
 base fetched under the mirror lock, the change request read, pushed to and
-read again until the forge has settled (`readSettledChange`: six readings, a
+read again until the forge has settled (`read_settled_change`: six readings, a
 second apart, or `AUTOPILOT_CHANGE_SETTLE_MS`), merged through
 `mergeChangeRequest` on the plugin host, the mirror's base fast-forwarded
 (compare-and-swap) and the workstream recorded as integrated: the forge's
-merged reading (`change.observed`, with the forge's `mergedState` from its
+merged reading (`change.observed`, with the forge's `merged_state` from its
 descriptor), `workstream.integrated`, the ticket moved to Done, `pr.merged`
 delivered to the workflow and the checkouts released. A local repository
 fast-forwards its mirror.
 
-The change-request poller (`start_change_sync`, a port of
-`ChangeRequestSync.start` and `syncAll`): every `AUTOPILOT_CHANGE_SYNC_MS`
+The change-request poller (`start_change_sync`): every `AUTOPILOT_CHANGE_SYNC_MS`
 (30 s by default, 0 off) it reads each linked, unfinished change request
 (`change_sync::read_change`) and syncs the ones the forge reports merged
 (`reconcile_merged_change`); a repeated error is logged once.
@@ -473,7 +470,7 @@ The change-request poller (`start_change_sync`, a port of
 The agent's `autopilot pr open` (`POST /api/agent/tools/open-change`,
 `open-pull-request`, `open-pr`, `pr` and those names on
 `POST /api/agent/tools`; `workstream_lifecycle::request_change`, a port of
-`requestChange`): the run token and the `pr.open` grant, the investigation
+`request_change`): the run token and the `pr.open` grant, the investigation
 run's and an open discovery's refusals, an already open change request, the
 forge's `detect`, the title, the reproduction proved against the ticket's
 discovery (`discovery::prove_reproduction` over the contracts'
@@ -484,12 +481,12 @@ change request (`open_change_for`, which pushes and calls
 
 #### Resolving approvals
 
-`approval.resolve` (`domain/approval_resolution.rs`, a port of
-`resolveApproval` and what it calls: `answerDiscoveryAccess`,
-`answerDiscoveryChoice`, the investigation module's `resolveApproval`,
-`precheckAccessApproval` and `resolveAccessApproval`,
-`appendApprovalEvents`, `setProjectAutoApprove` and
-`releasePendingToolApprovals`). Every kind is handled: an execution approval
+`approval.resolve` (`domain/approval_resolution.rs`: `resolve_approval`
+and what it calls: `answer_discovery_access`, the investigation module's
+`resolve_approval`,
+`precheck_access_approval` and `resolve_access_approval`,
+`append_approval_events`, `set_project_auto_approve` and
+`release_pending_tool_approvals`). Every kind is handled: an execution approval
 queues or cancels its run (and wakes dispatch), a tool approval checks its
 run or chat turn is still live and may store an "always allow" rule or
 switch the project to auto-approve and release its other pending tool calls,
@@ -510,7 +507,7 @@ pub async fn resolve_approval(
 ) -> anyhow::Result<Result<(), String>>; // Err(message) is the command's refusal
 ```
 
-It answers what the TypeScript `resolveApproval` answered (`Ok(())` for
+It answers what the TypeScript `resolve_approval` answered (`Ok(())` for
 `{ ok: true }`, `Err` with its wording), so `chat.decide` and the board's
 handlers call it. When a discovery answer arrives after its run ended, the
 answer is sent to the workstream as the user's message
@@ -518,8 +515,8 @@ answer is sent to the workstream as the user's message
 
 ### A design turn's lifecycle
 
-This server is the design turn source (`domain/design_agent.rs`, a port of
-`DesignAgentService` over `domain/turn_store.rs`).
+This server is the design turn source (`domain/design_agent.rs`, over
+`domain/turn_store.rs`).
 
 - **The grant**, when dispatch reaches the `design` source: the oldest
   queued `chat_turns` row whose harness the computer offers; a closed design
@@ -529,7 +526,7 @@ This server is the design turn source (`domain/design_agent.rs`, a port of
   row; then `claim_turn` (a new epoch, a run token for tool approvals), the
   billing and broker capability on the turn (`credential_broker::bill_turn`),
   the reviewer's images, the grounding pack's screenshots
-  (`design_grounding.rs`, `deliverDesignGrounding`), up to eight earlier
+  (`design_grounding.rs`, `deliver_design_grounding`), up to eight earlier
   images, the playbook and the scratch workspace. The hub sends the frame
   and announces the chat.
 - **Heartbeats and events** are fenced against the row (`fence_turn`, which
@@ -537,16 +534,16 @@ This server is the design turn source (`domain/design_agent.rs`, a port of
   `run.progress` sets the turn's progress.
 - **The completion** (`design_agent::complete`): the fence locks the turn's
   row until the turn is finished; the questions a turn stopped on
-  (`design_artifact_errors.rs`, the port of `parseHarnessQuestions` with
+  (`design_artifact_errors.rs`, the port of `parse_harness_questions` with
   zod's issues read back into the same sentences) finish it waiting for
   answers; an artifact is repaired, validated and recorded by the stage
-  engine (`design_stage.rs`, the port of `runDesignStage`) as a `harness-v2`
+  engine (`design_stage.rs`, the port of `run_design_stage`) as a `harness-v2`
   version with its prototype link and grounding
   (`attach_grounding_to_artifact`); a Critique that needs no gate queues the
   Directions turn. Then dispatch runs.
 - **The stage engine** (`design_stage.rs`) is the one every design command
   uses: the locks, the mode and pack checks, the design surface's
-  `resolveHarness` (`harness_resolver::resolve_design_harness`, over the
+  harness (`harness_resolver::resolve_design_harness`, over the
   harnesses qualified for the mode and pack that have an account) and the
   account check, then either the queued turn (the turn and the reviewer's
   message in one write, its objective the prompt, the output contract
@@ -651,7 +648,7 @@ TypeScript routes' recorded answers (`tests/parity_planning_projects.rs`).
   the chat (`hashtextextended('chat-delivery:<surface>:<id>', 0)`) held for
   the whole delivery; a crashed holder's connection releases it. A turn's
   end delivers the next pending message (`chat_engine::turn_ended`), and
-  `resumePending` runs at boot.
+  `resume_pending` runs at boot.
 - **A planning page** reads its transcript, then reconciles the project's
   delegations (`reconcile_delegations`: stale, started and duplicate
   worker-start proposals become `superseded`, each with its
@@ -673,12 +670,12 @@ start nothing to the TypeScript engine's recorded answers.
 `domain/planning_turns.rs`, with the engine:
 
 - **Dispatch** leases them when the round-robin reaches the `planning`
-  source (`planning_turns::claim`, a port of `lease` and `canvasLease`): the
+  source (`planning_turns::claim`, a port of `lease` and `canvas_lease`): the
   account check, the credential for this runtime (a turn whose credential
   cannot travel here waits, `waiting` on the row), the claim on the
   `chat_turns` row, the harness session to resume, the memory selection, the
   project context and the turn brief (`domain/planning_context.rs`, a port
-  of `readContext` and `planning-brief.ts`), the tool grants, billing and the
+  of `read_context` and `planning-brief.ts`), the tool grants, billing and the
   broker capability, the project's MCPs and the canvas agent's forge
   checkout.
 - **Lease messages** are fenced on the row (`turn_store::fence_turn`) and
@@ -696,7 +693,7 @@ start nothing to the TypeScript engine's recorded answers.
   `planning_context`, `plan`, `focus`, `note` through `pm_notes.rs` and the
   lexical router `note_routing.rs`, `memory` with `memory::assess`,
   `config`, `initiative`, `refine`, `ask`, `action`), applying and
-  dismissing an action (`applyAction`: tickets, worker starts, workstreams,
+  dismissing an action (`apply_action`: tickets, worker starts, workstreams,
   repositories, applications and MCPs, each through its command,
   `board_start::execute_command`; applications serialize in this process
   and the row's `applying` claim keeps one from being applied twice),
@@ -705,9 +702,9 @@ start nothing to the TypeScript engine's recorded answers.
   (`agent_threads::ask`) starts a PM's answering turn; a worker's follow-up
   run is `workstream_messages::message_workstream` with the thread on the
   message.
-- **A worker's answer** (`agent_threads::listen_for_run_ends`, a port of
-  `AgentThreads.start` and `runEnded`): the server listens on both stream
-  channels for a workstream run's end. The run a question was started for
+- **A worker's answer** (`agent_threads::listen_for_run_ends` and
+  `run_ended`): the server listens on the stream channel for a workstream
+  run's end. The run a question was started for
   (or the first run started after it was asked) answers it with its last
   agent message, or fails it with why the run ended; the asking PM's or Head
   of Product's next turn starts (`wake_asker`), and the worker's next
@@ -982,14 +979,14 @@ leaves (`tests/fixtures/parity/environments.json`).
   `project.update` turning on tool auto-approval releases the project's
   waiting tool calls through `approval_resolution`.
 - **`forge.repository.create`**: `forge.call repositories.create` on the
-  forge, then `sealedForgeAccess` (`PluginHost::sealed_forge_access`: the
+  forge, then `sealed_forge_access` (`PluginHost::sealed_forge_access`: the
   forge's `gitEnv` sealed to the device's key with the contracts'
   `seal_forge_git_access`). A forge reports whether it has a repository
   catalog (`repositories` in its descriptor).
 - **`task.create`, `task.retry`** (`domain/tasks.rs`): the routing policy
   (`routing::resolve_policy_route`), the fresh workstream turn of the
-  harness resolver with its fallback order, `resolveHarnessAccount` and
-  `checkHarnessAccess` (`domain/harness_resolver.rs`), Jev's model choice
+  harness resolver with its fallback order, `resolve_harness_account` and
+  `check_harness_access` (`domain/harness_resolver.rs`), Jev's model choice
   (`jev_routing::choose_model_with_jev`), the ticket's and the project's
   worker choice (`task_worker.rs`), attachments, the application's
   repository (`applications.rs`), the execution approval, and on a retry the
@@ -1009,7 +1006,7 @@ paused, a parked and a re-routed run, with the rows and events each leaves
 #### Workflow dispatch
 
 A workflow event is delivered by `domain/workflow_dispatch.rs` (a port of
-`deliverWorkflowEvent`): the project's stored workflow, the contracts'
+`deliver_workflow_event`): the project's stored workflow, the contracts'
 `route_workflow_event` (each delivery carries its `from` and `to` nodes),
 then for each delivery
 
@@ -1019,7 +1016,7 @@ then for each delivery
    design ticket rolls back with it), Engineering's `ticket.ready` (a
    package discovery judged ready, or a red default branch opening a ticket
    and releasing its approval) and `ci.failed` (`domain/ci_responder.rs`, a
-   port of `handleBranchFailed` with `branchFixMessage` and `redactSecrets`:
+   port of `handle_branch_failed` with `branch_fix_message` and `redact_secrets`:
    the engineer is told in its workstream), and Planning's
    `work.state_changed` (a split creates the packages; a block asks the user
    through the planning service);
@@ -1042,8 +1039,8 @@ breadth.
 
 #### The board's starts and node turns
 
-- **The start** (`domain/board_start.rs`, a port of `autoStartProjectTaskNow`,
-  `startProjectTask`, `recordProjectTaskStart` and `capacityRefusal`): the
+- **The start** (`domain/board_start.rs`: `auto_start`,
+  `start_project_task` and `capacity_refusal`): the
   active-work guard, `ticket.ready` at the workflow's entry and
   `discovery_gate`, the design and discovery blocks
   (`project_task_start.rs`), the agent slots (`dispatch::capacity_refusal`:
@@ -1061,7 +1058,7 @@ breadth.
   `decideDiscovery` and `chooseDiscoveryOption` in
   `discovery_decisions.rs`, with the contracts' `discovery_choice` and
   `discovery_choice_problem`. A blocked verdict asks the user for what its
-  blockers name (`discovery_requests.rs`, a port of `requestForTicket` with
+  blockers name (`discovery_requests.rs`, a port of `request_for_ticket` with
   the planning service's flows: the configuration request and the
   add-repository proposal). Archiving the discovery workstream after a
   decision is `workstream_lifecycle::archive`.
@@ -1091,7 +1088,7 @@ discovery plugin records on the ticket, and an expiry.
 `plugin_host/integrations.rs`, `domain/project_integrations.rs` and
 `domain/integration_sync.rs`. Saving checks the provider is a tracker in
 effect and runs its `parseConfig` through `tracker.call`, writes the row
-(merging the config, as `mergeIntegrationConfig`) and publishes that row's
+(merging the config, as `merge_integration_config`) and publishes that row's
 view before answering with it. Deleting writes the row only. A sync
 (`project.integration.sync`, `POST
 /api/projects/:id/integrations/:integrationId/sync`) dispatches the
@@ -1120,8 +1117,8 @@ callback's code exchange) against a stub authorization server.
    host, but the harness registry reads built-in plugins only
    (`plugins::harnesses_in_effect`).
 2. **The canvas capture tool** (`design_grounding::render_screen`) does not
-   try the calling workstream's own checkout, as `playbookScreenCapture`
-   did: the canvas agent runs in a planning conversation, which has none.
+   try the calling workstream's own checkout: the canvas agent runs in a
+   planning conversation, which has none.
 3. `PUT /api/routing/selection` writes the project's *effective*
    configuration back, resolving the global harness defaults into the
    project's own, as the TypeScript route did. It should be fixed and
