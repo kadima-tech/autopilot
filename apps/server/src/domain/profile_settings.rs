@@ -13,6 +13,9 @@ pub const HARNESS_DEFAULTS: &str = "harnessDefaults";
 /// The order harnesses are tried in when a project's is unavailable.
 pub const HARNESS_FALLBACK_ORDER: &str = "harnessFallbackOrder";
 
+/// What each workstream type may read and write.
+pub const WORKSTREAM_PERMISSIONS: &str = "workstreamPermissions";
+
 /// Every setting of `owner`, as `(key, value)`.
 pub async fn all(db: impl PgExecutor<'_>, owner: &str) -> sqlx::Result<Vec<(String, Value)>> {
     sqlx::query_as("select key, value from profile_settings where owner_profile_id = $1").bind(owner).fetch_all(db).await

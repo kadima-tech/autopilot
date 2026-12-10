@@ -1258,6 +1258,9 @@ pub struct AppSettings {
     /// Harness setup every project inherits unless it overrides a value.
     #[contract(optional)]
     pub harness_defaults: Option<HarnessSettings>,
+    /// What each workstream type may read and write; absent allows everything.
+    #[contract(optional)]
+    pub workstream_permissions: Option<crate::workstream_permissions::WorkstreamPermissions>,
     /// Whether a Jev key is available to everything that spans projects (voice); never the key.
     #[contract(optional)]
     pub jev: Option<InstallJevView>,

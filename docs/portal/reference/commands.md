@@ -1025,6 +1025,7 @@ This records G2 for the option, compiles the spec from it and pins the spec into
 | `autoUpdate` | boolean |  |  |  |
 | `harnessFallbackOrder` | array of string |  |  | At most 32 items. |
 | `harnessDefaults` | map of any |  |  | Replaces the global harness defaults; validated by `parse_harness_defaults`. |
+| `workstreamPermissions` | map of any |  |  | Replaces what each workstream type may read and write; validated by `parse_workstream_permissions`. An empty object restores the unrestricted default. |
 | `jevApiKey` | string \| null |  |  | The install-wide Jev key: write-only; null or empty revokes it. |
 
 ### app.update

@@ -317,6 +317,8 @@ pub struct NodeDetails {
     pub harness_choice: bool,
     /// `None` runs on the project default.
     pub harness: Option<ProjectWorkflowNodeHarness>,
+    /// The workstream type the node's workstreams are, whose permissions apply to them.
+    pub workstream_kind: Option<crate::workstream_permissions::WorkstreamKind>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -801,6 +803,7 @@ impl WorkflowCanvas {
             sends: offer.map(|offer| offer.emits.clone()).unwrap_or_default(),
             harness_choice: offer.is_some_and(|offer| offer.harness_choice),
             harness: node.harness.clone(),
+            workstream_kind: offer.and_then(|offer| crate::workstream_permissions::kind_of_capability(&offer.capability)),
             options: offer
                 .map(|offer| {
                     offer

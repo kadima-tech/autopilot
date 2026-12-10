@@ -85,6 +85,7 @@ fn ci_fixture() -> PreviewFixture {
         plugins: vec![plugin(include_str!("../../../../../plugins/ci-responder/plugin.json"))],
         workflow: Some(with_ci()),
         project: None,
+        ..Default::default()
     }
 }
 
@@ -103,6 +104,11 @@ fn steps_fixture(fleet_harness: &str, discovery_harness: &str) -> PreviewFixture
             }))
             .expect("a project"),
         ),
+        permissions: serde_json::from_value(json!({
+            "review": { "areas": { "repositories": { "write": false }, "tools": { "write": false } } },
+            "discovery": { "default": "deny", "areas": { "memory": { "read": true }, "repositories": { "read": true } } }
+        }))
+        .expect("permissions"),
     }
 }
 

@@ -2031,6 +2031,13 @@
           ],
           "description": "Harness setup every project inherits unless it overrides a value."
         },
+        "workstreamPermissions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/KindPermissions"
+          },
+          "description": "What each workstream type may read and write; absent allows everything."
+        },
         "jev": {
           "allOf": [
             {
@@ -2064,6 +2071,11 @@
           "type": "object",
           "additionalProperties": {},
           "description": "Replaces the global harness defaults; validated by `parse_harness_defaults`."
+        },
+        "workstreamPermissions": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Replaces what each workstream type may read and write; validated by `parse_workstream_permissions`. An empty object restores the unrestricted default."
         },
         "jevApiKey": {
           "anyOf": [
@@ -2224,6 +2236,18 @@
         "approvalId",
         "decision"
       ]
+    },
+    "AreaPermission": {
+      "type": "object",
+      "properties": {
+        "read": {
+          "type": "boolean"
+        },
+        "write": {
+          "type": "boolean"
+        }
+      },
+      "description": "An area's read and write settings; `true` allows, `false` denies, absent follows the type's default."
     },
     "AttachmentData": {
       "type": "object",
@@ -14102,6 +14126,27 @@
         "timeoutMs"
       ]
     },
+    "KindPermissions": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PermissionDefault"
+            }
+          ],
+          "description": "What an area without its own setting gets; absent means `allow`."
+        },
+        "areas": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/AreaPermission"
+          },
+          "description": "Per area, keyed by the area's wire name."
+        }
+      },
+      "description": "One workstream type's permissions."
+    },
     "Layout": {
       "type": "object",
       "properties": {
@@ -17143,6 +17188,35 @@
         "confidence",
         "shorthand"
       ]
+    },
+    "PermissionAccess": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ],
+      "description": "Whether the workstream takes from an area or changes it."
+    },
+    "PermissionArea": {
+      "type": "string",
+      "enum": [
+        "repositories",
+        "memory",
+        "tools",
+        "environments",
+        "investigation",
+        "credentials",
+        "desktop"
+      ],
+      "description": "A part of the system a running workstream reaches through Autopilot."
+    },
+    "PermissionDefault": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "description": "What an area allows when it has no setting of its own: `allow` is a deny-list, `deny` an allow-list."
     },
     "PlanningAction": {
       "type": "object",

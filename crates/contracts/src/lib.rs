@@ -72,6 +72,7 @@ pub mod stages;
 pub mod stream;
 pub mod supervisor;
 pub mod workstream_attention;
+pub mod workstream_permissions;
 pub mod workstream_presentation;
 pub mod tool_approval;
 pub mod tools;

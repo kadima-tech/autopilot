@@ -9,6 +9,7 @@ pub mod nav;
 pub mod new_task;
 pub mod other_tabs;
 pub mod panel;
+pub mod permissions;
 pub mod planning_chat;
 pub mod pm_report;
 pub mod project_ci;

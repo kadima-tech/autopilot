@@ -154,6 +154,7 @@ pub mod workstream_steps;
 pub mod workstream_prepare;
 pub mod seed;
 pub mod workstream_lifecycle;
+pub mod workstream_permissions;
 pub mod workstream_transcript;
 pub mod workstream_messages;
 pub mod workstream_turns;

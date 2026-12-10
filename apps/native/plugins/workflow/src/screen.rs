@@ -1,4 +1,5 @@
 use autopilot_kit::graph_paint::{paint_arrow, paint_dashed};
+use autopilot_kit::permissions::compact;
 use autopilot_kit::screen;
 use autopilot_plugin::Workspace;
 use autopilot_shared::api::{ApiClient, Project};
@@ -13,6 +14,7 @@ use autopilot_shared::projects::workflow_editor::{
     LinkDetails, MenuAction, MenuTarget, NodeDetails, NodeOption, NodeOptionKind, NodeRole, Selection, WorkflowCanvas,
     NODE_H, NODE_W,
 };
+use autopilot_shared::workstream_permissions::WorkstreamPermissions;
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::harness_picker;
@@ -54,6 +56,7 @@ pub struct PreviewFixture {
     pub plugins: Vec<InstalledPlugin>,
     pub workflow: Option<autopilot_shared::projects::workflow::ProjectWorkflow>,
     pub project: Option<Project>,
+    pub permissions: WorkstreamPermissions,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,6 +76,7 @@ pub struct WorkflowScreen {
     project: Option<Project>,
     offers: Vec<ContainerOffer>,
     canvas: WorkflowCanvas,
+    permissions: WorkstreamPermissions,
     loading: bool,
     saving: bool,
     generation: u64,
@@ -99,6 +103,7 @@ impl WorkflowScreen {
         screen.offers = offers;
         screen.project_name = fixture.project.as_ref().map(|project| project.name.clone()).unwrap_or_default();
         screen.project = fixture.project;
+        screen.permissions = fixture.permissions;
         let menu = |target, catalog, from| OpenMenu { local_x: 36., local_y: 36., world_x: 0., world_y: 0., target, catalog, from };
         match state {
             PreviewState::Plain => {}
@@ -126,6 +131,7 @@ impl WorkflowScreen {
             project: None,
             offers: Vec::new(),
             canvas,
+            permissions: WorkstreamPermissions::new(),
             loading: false,
             saving: false,
             generation: 0,
@@ -177,6 +183,12 @@ impl WorkflowScreen {
         let Some(id) = self.project_id.clone() else { return };
         let generation = self.generation;
         self.loading = true;
+        screen::fetch(
+            &client,
+            cx,
+            |client| client.workstream_permissions(),
+            |this, result, _| this.permissions = result.unwrap_or_default(),
+        );
         screen::fetch(
             &client,
             cx,
@@ -887,6 +899,9 @@ impl WorkflowScreen {
             .child(event_chips(&node.accepts, "Nothing"))
             .child(section_title("Sends"))
             .child(event_chips(&node.sends, "Nothing"));
+        if let Some(kind) = node.workstream_kind {
+            column = column.child(section_title("Permissions")).child(compact(kind, &self.permissions)).child(hint_text("Change them in Settings → Access."));
+        }
         if let Some(lead) = &node.reports_to {
             column = column.child(section_title(format!("Reports to {lead}")));
             let none = ActionChoice { event: "No report".into(), accepted: true };
