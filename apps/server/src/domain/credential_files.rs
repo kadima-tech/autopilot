@@ -3,7 +3,7 @@
 use anyhow::Result;
 use autopilot_contracts::credential_files::{
     credential_file_approval_detail, credential_file_path_error, credential_file_written_note, credential_name_error, CredentialFileRequest,
-    CREDENTIAL_FILE_ACTION, CREDENTIAL_FILE_APPROVE, CREDENTIAL_FILE_DECLINE, CREDENTIAL_FILE_TITLE, MAX_CREDENTIAL_REASON,
+    CREDENTIAL_FILE_ACTION, CREDENTIAL_FILE_APPROVE, CREDENTIAL_FILE_DECLINE, CREDENTIAL_FILE_TITLE, CREDENTIAL_FILE_TOOL, MAX_CREDENTIAL_REASON,
 };
 use autopilot_contracts::harness_credentials::seal_bytes_for_recipient;
 use autopilot_contracts::js;
@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::db::stored_json;
 use crate::domain::access_grants::{append_note, request_approval};
 use crate::domain::agent_tools::{js_string, text_field, AgentRun, Refusal, ToolAnswer};
-use crate::domain::configuration::load_configuration_value;
+use crate::domain::configuration::{load_configuration_value, stored_credential_names};
 use crate::domain::settings_audit::{self, AuditInput};
 use crate::domain::worker_hub::{self, WorkerHub};
 
@@ -40,8 +40,10 @@ pub async fn request(db: &PgPool, run: &AgentRun, input: &Map<String, Value>) ->
     };
     let mut tx = db.begin().await?;
     if load_configuration_value(&mut tx, &run.project_id, &name).await?.is_none() {
+        let stored = stored_credential_names(db, &run.project_id).await?;
+        let available = if stored.is_empty() { "None is stored yet.".to_string() } else { format!("Stored: {}.", stored.join(", ")) };
         return Ok(Err(Refusal::needs(
-            format!("No credential named {name} is in this project's credential store, so nothing was asked. Ask the user to store it there, then request it again."),
+            format!("No credential named {name} is in this project's credential store, so nothing was asked. {available} Ask the user to store {name} there, then request it again."),
             format!("Store {name} in the project's credential store"),
         )));
     }
@@ -258,16 +260,65 @@ pub async fn resolve(db: &PgPool, approval: &Map<String, Value>, approved: bool,
     Ok(())
 }
 
-/// Offered only when the run holds the tool.
-pub fn credential_file_prompt() -> String {
-    r#"
+/// Always part of the brief, so a run knows whether the vault capability exists, which names it covers and how to ask, instead of guessing it has no access.
+/// Names only: a value never appears in a brief.
+pub fn credential_file_prompt(held: bool, names: &[String]) -> String {
+    let stored = if names.is_empty() {
+        "No credential is stored for this project yet. If the work needs one, say which name it needs and ask the user to store it in the project's credential store (Settings, Credentials); then request it as below.".to_string()
+    } else {
+        format!("Credentials stored for this project (names only, you are never shown a value): {}.", names.join(", "))
+    };
+    if !held {
+        return format!(
+            r#"
+
+## Credentials in the project credential store
+
+{stored}
+
+This run does not hold the tool that writes a stored credential into a file, so you cannot use one here. That is a limit of this run, not proof the credential is missing: do not say you have no access to the vault. If the work needs one, name the credential and the file, say this run was not granted the credential tool, and ask the user to start an engineering run (or grant the `{CREDENTIAL_FILE_TOOL}` tool) so it can be requested."#
+        );
+    }
+    format!(
+        r#"
 
 ## A credential the work needs in a file
 
-When the work needs a value from the project credential store in a file (for example a token to encrypt into a SOPS secrets file), ask for it instead of telling the user to do it by hand:
+{stored}
+
+When the work needs a value from the project credential store in a file (for example a token to encrypt into a SOPS secrets file), ask for it instead of telling the user to do it by hand, and never say you have no access to it:
 
     autopilot credential write --name <CREDENTIAL_NAME> --path <file in this checkout> --reason "<why the work needs it>"
 
-The user approves each write, seeing the credential, the file and this run; nothing is written until they do, and a declined request writes nothing. The command waits for the answer (`autopilot credential wait <id>` keeps waiting) and writes the file once approved. You are never shown the value: use the file without printing it (for example `sops set secrets.enc.yaml '["token"]' "\"$(cat <file>)\""`), never commit it (pushes that contain it are refused), and do not ask for the same write twice."#
-        .to_string()
+The user approves each write, seeing the credential, the file and this run; nothing is written until they do, and a declined request writes nothing. The command waits for the answer (`autopilot credential wait <id>` keeps waiting) and writes the file once approved. A name that is not stored is refused with what to ask the user for. You are never shown the value: use the file without printing it (for example `sops set secrets.enc.yaml '["token"]' "\"$(cat <file>)\""`), never commit it (pushes that contain it are refused), and do not ask for the same write twice. Reading the vault in general is not offered: only the one named credential, for the approved purpose."#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_holding_the_tool_is_told_the_names_and_how_to_ask() {
+        let brief = credential_file_prompt(true, &["CM_TOKEN".to_string(), "DEPLOY_KEY".to_string()]);
+        assert!(brief.contains("CM_TOKEN, DEPLOY_KEY"), "{brief}");
+        assert!(brief.contains("autopilot credential write --name"), "{brief}");
+        assert!(brief.contains("never say you have no access"), "{brief}");
+    }
+
+    #[test]
+    fn a_run_with_nothing_stored_is_told_what_to_ask_the_user_for() {
+        let brief = credential_file_prompt(true, &[]);
+        assert!(brief.contains("No credential is stored for this project yet"), "{brief}");
+        assert!(brief.contains("autopilot credential write --name"), "{brief}");
+    }
+
+    #[test]
+    fn a_run_without_the_tool_is_told_why_and_how_to_get_it() {
+        let brief = credential_file_prompt(false, &["CM_TOKEN".to_string()]);
+        assert!(brief.contains("CM_TOKEN"), "{brief}");
+        assert!(!brief.contains("autopilot credential write"), "{brief}");
+        assert!(brief.contains("was not granted the credential tool") && brief.contains(CREDENTIAL_FILE_TOOL), "{brief}");
+        assert!(brief.contains("do not say you have no access to the vault"), "{brief}");
+    }
 }
