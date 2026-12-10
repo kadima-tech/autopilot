@@ -389,7 +389,17 @@
                   "workstreamId": "ws_up"
                 }
               },
-              "test": " pnpm test "
+              "test": " pnpm test ",
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                }
+              ]
             },
             "workflow": {
               "edges": [],
@@ -421,7 +431,17 @@
                   "workstreamId": "ws_up"
                 }
               },
-              "test": " pnpm test "
+              "test": " pnpm test ",
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                }
+              ]
             },
             "workflow": {
               "edges": [],
@@ -508,7 +528,17 @@
                   "workstreamId": "ws_up"
                 }
               },
-              "test": " pnpm test "
+              "test": " pnpm test ",
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                }
+              ]
             },
             "workflow": {
               "edges": [],
@@ -558,7 +588,24 @@
                   "workstreamId": "ws_up"
                 }
               },
-              "test": "pnpm test"
+              "test": "pnpm test",
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm build --release",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "build"
+                }
+              ]
             },
             "workflow": {
               "edges": [],
@@ -590,7 +637,24 @@
                   "workstreamId": "ws_up"
                 }
               },
-              "test": "pnpm test"
+              "test": "pnpm test",
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm build --release",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "build"
+                }
+              ]
             },
             "workflow": {
               "edges": [],
@@ -698,7 +762,24 @@
                   "workstreamId": "ws_up"
                 }
               },
-              "test": "pnpm test"
+              "test": "pnpm test",
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm build --release",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "build"
+                }
+              ]
             },
             "workflow": {
               "edges": [],
@@ -736,7 +817,32 @@
           "configuration": {
             "autoApproveTools": true,
             "keep": 4.0,
-            "playbook": {},
+            "playbook": {
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm build --release",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm test",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "test"
+                }
+              ]
+            },
             "workflow": {
               "edges": [],
               "nodes": [],
@@ -758,7 +864,32 @@
           "effectiveConfiguration": {
             "autoApproveTools": true,
             "keep": 4.0,
-            "playbook": {},
+            "playbook": {
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm build --release",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm test",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "test"
+                }
+              ]
+            },
             "workflow": {
               "edges": [],
               "nodes": [],
@@ -856,7 +987,32 @@
           "configuration": {
             "autoApproveTools": true,
             "keep": 4.0,
-            "playbook": {},
+            "playbook": {
+              "history": [
+                {
+                  "after": "pnpm build --release",
+                  "at": "<generated>",
+                  "before": "pnpm build",
+                  "by": "user",
+                  "change": "replaced",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm build --release",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "build"
+                },
+                {
+                  "at": "<generated>",
+                  "before": "pnpm test",
+                  "by": "user",
+                  "change": "removed",
+                  "field": "test"
+                }
+              ]
+            },
             "workflow": {
               "edges": [],
               "nodes": [],

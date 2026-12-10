@@ -17395,6 +17395,25 @@
               "properties": {
                 "kind": {
                   "type": "string",
+                  "const": "save_playbook"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/SavePlaybookAction"
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
                   "const": "archive_workstream"
                 }
               },
@@ -18084,6 +18103,24 @@
         "reason"
       ],
       "description": "Something that does not work on an operating system, and why."
+    },
+    "PlaybookReplaced": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "field",
+        "text"
+      ],
+      "description": "One hand-written playbook entry and its current text."
     },
     "PluginClient": {
       "type": "object",
@@ -27641,6 +27678,75 @@
         "transport"
       ],
       "description": "Add (no `mcp_id`) or change one of the project's MCP servers: the same configuration the MCPs tab saves. Credentials are never part of it."
+    },
+    "SavePlaybookAction": {
+      "type": "object",
+      "properties": {
+        "toolchains": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "setup": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "runFake": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "runReal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "test": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "capture": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "rules": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "Conventions, secrets handling, cost and legal rules every agent follows."
+        },
+        "overwrites": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "maxItems": 16,
+          "description": "Filled when it is proposed: the entries the user wrote by hand that this would replace."
+        },
+        "replaced": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PlaybookReplaced"
+          },
+          "maxItems": 16,
+          "description": "Filled when it is proposed: what those entries say now, so the card shows what would be replaced."
+        }
+      },
+      "description": "Save entries of the project playbook, the same settings field the playbook editor saves. Only the entries given change. An entry the user wrote by hand waits for approval before it is replaced. Credential values are refused."
     },
     "SealedBoxEnvelope": {
       "type": "object",

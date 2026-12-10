@@ -1041,7 +1041,11 @@ pub fn revision_line(revision: &Value) -> String {
 }
 
 pub fn action_title(action: &Value) -> String {
-    action_target(&action["action"], &[], "Project change")
+    let input = &action["action"];
+    if text_at(input, "kind") == "save_playbook" {
+        return action_label(input, "");
+    }
+    action_target(input, &[], "Project change")
 }
 
 pub fn action_target(input: &Value, tasks: &[(String, String)], fallback: &str) -> String {
@@ -1114,6 +1118,8 @@ pub fn apply_label(action: &Value) -> &'static str {
         "decide_discovery" => "Accept risk & continue",
         "refine_note" if text_at(input, "intent") == "update" => "Update ticket",
         "refine_note" => "Create ticket",
+        "save_playbook" if !array(input, "replaced").is_empty() => "Replace my entries",
+        "save_playbook" => "Save playbook",
         _ => "Apply change",
     }
 }
@@ -1142,6 +1148,7 @@ fn action_label(input: &Value, target: &str) -> String {
         "refine_note" => format!("Create ticket from note: {target}"),
         "add_repository" => format!("Link repository {}", text_at(input, "fullName")),
         "save_application" => application_label(input),
+        "save_playbook" => "Save the project playbook".to_owned(),
         "create_repository" => {
             let owner = text_at(input, "owner");
             let name = text_at(input, "name");
@@ -1150,6 +1157,31 @@ fn action_label(input: &Value, target: &str) -> String {
         }
         _ => "Project change".to_owned(),
     }
+}
+
+pub fn playbook_action_lines(input: &Value) -> Vec<String> {
+    use crate::projects::playbook::ENTRIES;
+    let label = |field: &str| {
+        ENTRIES
+            .iter()
+            .find(|entry| entry.field == field)
+            .map_or(field.to_owned(), |entry| entry.label.to_owned())
+    };
+    let mut lines: Vec<String> = ENTRIES
+        .iter()
+        .filter_map(|entry| {
+            let value = text_at(input, entry.field);
+            (!value.is_empty()).then(|| format!("{}: {value}", entry.label))
+        })
+        .collect();
+    for entry in array(input, "replaced") {
+        lines.push(format!(
+            "Replaces what you wrote for {}: {}",
+            label(&text_at(entry, "field")),
+            text_at(entry, "text")
+        ));
+    }
+    lines
 }
 
 fn application_label(input: &Value) -> String {
@@ -1750,6 +1782,14 @@ mod tests {
             json!({ "action": { "kind": "refine_note", "intent": "update", "title": "N" } });
         assert_eq!(apply_label(&refine), "Update ticket");
         assert_eq!(action_title(&json!({ "action": {} })), "Project change");
+        let playbook = json!({ "kind": "save_playbook", "test": "cargo test", "replaced": [{ "field": "test", "text": "make check" }] });
+        assert_eq!(action_operation(&playbook, &[]), "Save the project playbook");
+        assert_eq!(action_title(&json!({ "action": playbook })), "Save the project playbook");
+        assert_eq!(
+            playbook_action_lines(&playbook),
+            vec!["Run the tests: cargo test", "Replaces what you wrote for Run the tests: make check"]
+        );
+        assert_eq!(apply_label(&json!({ "action": playbook })), "Replace my entries");
 
         let payload =
             json!({ "ok": true, "action": { "kind": "create_task", "title": "Ship it" } });

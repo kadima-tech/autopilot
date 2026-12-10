@@ -5,6 +5,7 @@ use autopilot_shared::chat::ChatEntry;
 use autopilot_shared::de::text_at;
 use autopilot_shared::planning::{
     action_kind, action_title, apply_label, discovery_action_line, discovery_action_packages,
+    playbook_action_lines,
     draft_parts, outcome_title, pending_proposals, refinement_pill, revision_line, BreakoutState,
     PlanningTarget, APPLY, DISMISS, OPEN,
 };
@@ -117,6 +118,9 @@ impl ChatWidget for Action {
                             },
                         )),
                 )
+            })
+            .when(text_at(input, "kind") == "save_playbook", |el| {
+                el.children(playbook_action_lines(input).into_iter().map(cards::dim))
             })
             .when(text_at(input, "kind") == "refine_note", |el| {
                 el.child(hint(

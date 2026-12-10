@@ -86,6 +86,25 @@
         {
           "configuration": {
             "playbook": {
+              "history": [
+                {
+                  "after": "cargo test",
+                  "at": "<generated>",
+                  "before": "pnpm test",
+                  "by": "agent",
+                  "change": "replaced",
+                  "field": "test",
+                  "ref": "run_live"
+                },
+                {
+                  "after": "pnpm dev",
+                  "at": "<generated>",
+                  "by": "agent",
+                  "change": "added",
+                  "field": "run",
+                  "ref": "run_live"
+                }
+              ],
               "recorded": {
                 "run": {
                   "by": "agent",
