@@ -568,6 +568,10 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
     }
     project_out.insert("applications".into(), Value::Array(pm_applications(db, project_id).await?));
     project_out.extend(pm_mcps(db, project_id).await?);
+    project_out.insert(
+        "playbook".into(),
+        crate::domain::planning_playbook::state(db, project_id).await?,
+    );
 
     let mut out = Map::new();
     out.insert("repositorySync".into(), repository_sync);

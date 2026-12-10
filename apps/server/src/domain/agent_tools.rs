@@ -179,7 +179,7 @@ pub async fn record_playbook(db: &PgPool, token: &str, body: &Map<String, Value>
     let project = sqlx::query("select id, configuration from projects where id = $1").bind(&run.project_id).fetch_optional(db).await?;
     let Some(project) = project else { return Ok(Err(Refusal::new("Unknown project"))) };
     let configuration: Option<Value> = project.try_get("configuration")?;
-    let source = project_playbook::RecordSource { run_id: &run.run_id, workstream_id: &run.workstream_id, at: &js::now_iso() };
+    let source = project_playbook::RecordSource { by: "agent", run_id: &run.run_id, workstream_id: &run.workstream_id, at: &js::now_iso() };
     let recorded = match project_playbook::record_playbook_entry(configuration.as_ref(), body, &source) {
         Ok(recorded) => recorded,
         Err(error) => return Ok(Err(Refusal::new(error))),

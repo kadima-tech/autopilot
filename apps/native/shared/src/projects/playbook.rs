@@ -42,12 +42,15 @@ pub const ENTRIES: [Entry; 10] = [
 pub const TITLE: &str = "Playbook";
 pub const INTRO: &str = "How to run, test and screenshot this project. Every agent starts a run with it, and the Check tab runs these commands in a workstream's checkout. An agent that works out a missing command records it here; an entry it recorded says so until you change it.";
 pub const UNSET: &str = "Not set";
+pub const CHANGES_TITLE: &str = "Recent changes";
+pub const RECENT_CHANGES: usize = 5;
 pub const SAVE: &str = "Save playbook";
 pub const SAVED: &str = "Playbook saved. Runs started from now on begin with it.";
 pub const SAVE_FAILED: &str = "Could not save the playbook.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
+    pub by_pm: bool,
     pub run_id: String,
     pub at: String,
     pub note: Option<String>,
@@ -70,10 +73,13 @@ pub fn recorded(configuration: &Map<String, Value>, field: &str) -> Option<Recor
         .get("recorded")?
         .get(field)?
         .as_object()?;
-    if mark.get("by").and_then(Value::as_str) != Some("agent") {
-        return None;
-    }
+    let by_pm = match mark.get("by").and_then(Value::as_str)? {
+        "agent" => false,
+        "pm" => true,
+        _ => return None,
+    };
     Some(Recorded {
+        by_pm,
         run_id: mark.get("runId")?.as_str()?.to_owned(),
         at: mark.get("at")?.as_str()?.to_owned(),
         note: mark
@@ -87,11 +93,52 @@ pub fn recorded(configuration: &Map<String, Value>, field: &str) -> Option<Recor
 
 /// `when` is the time as the screen words it.
 pub fn recorded_line(recorded: &Recorded, when: &str) -> String {
-    let base = format!("Recorded by an agent ({}) {when}.", recorded.run_id);
+    let who = if recorded.by_pm {
+        "the project manager"
+    } else {
+        "an agent"
+    };
+    let base = format!("Recorded by {who} ({}) {when}.", recorded.run_id);
     match &recorded.note {
         Some(note) => format!("{base} Its note: {note}"),
         None => base,
     }
+}
+
+/// Newest first; `when` words a time the way the screen does.
+pub fn recent_changes(
+    configuration: &Map<String, Value>,
+    limit: usize,
+    when: impl Fn(&str) -> String,
+) -> Vec<String> {
+    let Some(history) = playbook(configuration)
+        .and_then(|playbook| playbook.get("history"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    history
+        .iter()
+        .rev()
+        .filter_map(|change| {
+            let field = change.get("field")?.as_str()?;
+            let label = ENTRIES
+                .iter()
+                .find(|entry| entry.field == field)
+                .map_or(field, |entry| entry.label);
+            let who = match change.get("by")?.as_str()? {
+                "pm" => "the project manager",
+                "agent" => "an agent",
+                _ => "you",
+            };
+            let verb = change.get("change")?.as_str()?;
+            Some(format!(
+                "{label}: {verb} by {who} {}",
+                when(change.get("at")?.as_str()?)
+            ))
+        })
+        .take(limit)
+        .collect()
 }
 
 /// `drafts` pairs with [`ENTRIES`].
@@ -170,8 +217,43 @@ mod tests {
         );
         assert_eq!(recorded(&configuration, "test"), None);
         assert_eq!(recorded(&configuration, "run"), None);
-        let bare = Recorded { run_id: "run_1".into(), at: String::new(), note: None };
-        assert_eq!(recorded_line(&bare, "just now"), "Recorded by an agent (run_1) just now.");
+        let bare = Recorded {
+            by_pm: false,
+            run_id: "run_1".into(),
+            at: String::new(),
+            note: None,
+        };
+        assert_eq!(
+            recorded_line(&bare, "just now"),
+            "Recorded by an agent (run_1) just now."
+        );
+    }
+
+    #[test]
+    fn the_pms_mark_and_the_recent_changes_are_worded() {
+        let configuration = config(json!({ "playbook": {
+            "recorded": { "run": { "by": "pm", "runId": "turn_3", "at": "2026-12-01T10:00:00Z" } },
+            "history": [
+                { "field": "run", "change": "added", "by": "pm", "at": "2026-12-01T10:00:00Z" },
+                { "field": "test", "change": "replaced", "by": "user", "at": "2026-12-02T10:00:00Z" }
+            ]
+        } }));
+        assert_eq!(
+            recorded_line(&recorded(&configuration, "run").unwrap(), "now"),
+            "Recorded by the project manager (turn_3) now."
+        );
+        assert_eq!(
+            recent_changes(&configuration, 5, |at| format!("at {at}")),
+            vec![
+                "Run the tests: replaced by you at 2026-12-02T10:00:00Z",
+                "Run the application: added by the project manager at 2026-12-01T10:00:00Z"
+            ]
+        );
+        assert_eq!(
+            recent_changes(&configuration, 1, |_| String::new()).len(),
+            1
+        );
+        assert!(recent_changes(&config(json!({})), 5, |_| String::new()).is_empty());
     }
 
     #[test]

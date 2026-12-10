@@ -20,7 +20,7 @@ use crate::domain::planning::{self, ALREADY_STARTED, SUPERSEDED_BY_NEWER};
 use crate::domain::planning_turns::{self, Conversation};
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{agent_threads, applications, board_start, discovery, note_refinement, project_mcps, project_tasks};
+use crate::domain::{agent_threads, applications, board_start, discovery, note_refinement, planning_playbook, project_mcps, project_tasks};
 
 pub const PENDING_APPROVAL_MESSAGE: &str = "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.";
 pub const TASK_NOT_IN_PROJECT: &str = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
@@ -118,6 +118,10 @@ fn application_needs_approval(action: &Map<String, Value>) -> bool {
     kind_of(action) == "save_application" && (action.contains_key("repoId") || action.get("remove") == Some(&Value::Bool(true)))
 }
 
+fn playbook_needs_approval(action: &Map<String, Value>) -> bool {
+    kind_of(action) == "save_playbook" && action.get("overwrites").and_then(Value::as_array).is_some_and(|fields| !fields.is_empty())
+}
+
 fn applies_itself(action: &Map<String, Value>, autonomy: PlanningAutonomy) -> bool {
     let kind = kind_of(action);
     if kind == "delegate" {
@@ -125,6 +129,7 @@ fn applies_itself(action: &Map<String, Value>, autonomy: PlanningAutonomy) -> bo
     }
     !is_repository_action(kind)
         && !application_needs_approval(action)
+        && !playbook_needs_approval(action)
         && (autonomy == PlanningAutonomy::Delegate || (autonomy == PlanningAutonomy::Board && !starts_worker(kind)))
 }
 
@@ -472,6 +477,10 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
     }
     if kind == "save_application" {
         resolve_application_proposal(db, &t.project_id, &mut action).await?;
+    }
+    if kind == "save_playbook" {
+        let overwrites = planning_playbook::overwrites(db, &t.project_id, &action).await?;
+        action.insert("overwrites".into(), json!(overwrites));
     }
     if kind == "save_mcp" {
         let fields: ProjectMcpFields = serde_json::from_value(Value::Object(action.clone()))?;
@@ -1114,6 +1123,9 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
         None => format!("planning:{conversation_id}"),
     };
     let ran = async {
+        if kind == "save_playbook" {
+            return planning_playbook::save(db, &project_id, &text(&a, "turn_id"), &text(&a, "reason"), &action).await;
+        }
         Ok::<Value, anyhow::Error>(match command_for(p, id, &a, &action, task.as_ref(), target.as_ref()).await? {
             Some((command, payload)) => board_start::execute_command(&p.reach, command, payload, &command_actor).await?,
             None => create_and_link_repository(p, &project_id, &action, &command_actor).await?,

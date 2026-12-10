@@ -114,9 +114,21 @@ impl Render for PlaybookEditor {
                 .child(Field::new(entry.label, field.clone()).hint(entry.hint))
                 .children(recorded.map(|mark| hint_text(rules::recorded_line(&mark, &relative_time(&mark.at, now)))))
         });
+        let recent = rules::recent_changes(&self.configuration, rules::RECENT_CHANGES, |at| {
+            relative_time(at, now)
+        });
+        let changes = (!recent.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(hint_text(rules::CHANGES_TITLE))
+                .children(recent.into_iter().map(hint_text))
+        });
         panel(rules::TITLE, None, Vec::new())
             .child(prose(rules::INTRO))
             .children(self.status.banners())
+            .children(changes)
             .child(div().flex().flex_col().gap(px(12.)).children(entries))
             .children(problem.map(Banner::error))
             .child(

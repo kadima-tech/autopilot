@@ -237,6 +237,37 @@ pub struct AddRepositoryAction {
     pub visibility: Option<RepositoryVisibility>,
 }
 
+pub const PLAYBOOK_MAX_COMMAND: usize = 2_000;
+pub const PLAYBOOK_MAX_PROSE: usize = 20_000;
+
+/// Save entries of the project playbook, the same settings field the playbook editor saves. Only the entries given
+/// change. An entry the user wrote by hand waits for approval before it is replaced. Credential values are refused.
+#[contract]
+pub struct SavePlaybookAction {
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_PROSE)]
+    pub toolchains: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub setup: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub run: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub run_fake: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub run_real: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub build: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub test: Option<String>,
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_COMMAND)]
+    pub capture: Option<String>,
+    /// Conventions, secrets handling, cost and legal rules every agent follows.
+    #[contract(trim, min = 1, max = PLAYBOOK_MAX_PROSE)]
+    pub rules: Option<String>,
+    /// Filled when it is proposed: the entries the user wrote by hand that this would replace.
+    #[contract(max = 16, items(max = 40))]
+    pub overwrites: Option<Vec<String>>,
+}
+
 /// Add, rename, relink or remove an application; linking a repository or removing one always waits for approval.
 #[contract]
 pub struct SaveApplicationAction {
@@ -361,6 +392,8 @@ pub enum PlanningActionInput {
     CreateRepository(CreateRepositoryAction),
     #[contract(rename = "save_application")]
     SaveApplication(SaveApplicationAction),
+    #[contract(rename = "save_playbook")]
+    SavePlaybook(SavePlaybookAction),
     #[contract(rename = "archive_workstream")]
     ArchiveWorkstream(WorkstreamTargetAction),
     #[contract(rename = "unarchive_workstream")]
