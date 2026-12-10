@@ -55,6 +55,7 @@ pub mod payloads;
 pub mod planning;
 pub mod pm_reports;
 pub mod profiles;
+pub mod redaction;
 pub mod pr_skill;
 pub mod project_mcps;
 pub mod project_services;

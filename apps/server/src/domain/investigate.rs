@@ -1171,7 +1171,7 @@ impl Investigate<'_> {
         let (progress, mut lines) = tokio::sync::mpsc::unbounded_channel::<String>();
         let collector = {
             let shared = shared.clone();
-            tokio::spawn(async move {
+            crate::profile_scope::spawn(async move {
                 while let Some(line) = lines.recv().await {
                     let mut watch = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     watch.lines.push(redact(&line));
@@ -1186,7 +1186,7 @@ impl Investigate<'_> {
         let (db, hub) = (self.db.clone(), self.hub.clone());
         let command = if path.is_empty() { given } else { watch_log_command(&path) };
         let finished = Finished { target: target.clone(), subject, mode, decision, op: format!("watch {op_name}") };
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             let cwd = target.details.cwd();
             let answer = hub
                 .investigate_exec(InvestigateRequest {

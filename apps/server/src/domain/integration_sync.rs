@@ -109,7 +109,7 @@ pub fn poll_interval(read: impl Fn(&str) -> Option<String>) -> Option<Duration> 
 /// Poll every enabled tracker connection until the host is dropped.
 pub fn start_polling(db: PgPool, host: &Arc<PluginHost>, every: Duration) {
     let host = Arc::downgrade(host);
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

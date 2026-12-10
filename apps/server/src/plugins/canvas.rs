@@ -296,7 +296,7 @@ fn rendering(renders: &'static Renders, key: &str, start: impl FnOnce() -> BoxFu
     entries.insert(key.to_string(), Render { result: result.clone(), done: None });
     let work = start();
     let key = key.to_string();
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         let outcome = work.await;
         {
             let mut entries = renders.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -221,7 +221,7 @@ impl StepRuns {
         let stdout = child.stdout.take().map(|out| self.clone().pump(id.clone(), out));
         let stderr = child.stderr.take().map(|err| self.clone().pump(id.clone(), err));
         let runs = self.clone();
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             let out_rest = match stdout {
                 Some(task) => task.await.unwrap_or_default(),
                 None => String::new(),
@@ -238,7 +238,7 @@ impl StepRuns {
 
     /// Answers what its decoder still held.
     fn pump<R: AsyncRead + Unpin + Send + 'static>(self: Arc<Self>, id: String, mut pipe: R) -> tokio::task::JoinHandle<String> {
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             let mut decoder = Utf8Stream::default();
             let mut chunk = vec![0u8; 64 * 1024];
             loop {
@@ -299,7 +299,7 @@ impl StepRuns {
             run.status = "stopping";
             signal_group(pid, libc::SIGTERM);
             let (runs, id) = (self.clone(), id.to_string());
-            tokio::spawn(async move {
+            crate::profile_scope::spawn(async move {
                 tokio::time::sleep(KILL_AFTER).await;
                 if runs.runs().get(&id).is_some_and(|run| run.pid == Some(pid)) {
                     signal_group(pid, libc::SIGKILL);

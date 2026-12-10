@@ -347,7 +347,7 @@ pub struct ActivityWriter {
 impl ActivityWriter {
     pub fn start(db: PgPool, workstream_id: String) -> ActivityWriter {
         let (writes, mut queue) = mpsc::unbounded_channel::<(Option<ActivityPatch>, Option<oneshot::Sender<()>>)>();
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             while let Some((patch, done)) = queue.recv().await {
                 let written = match &patch {
                     Some(patch) => sqlx::query(

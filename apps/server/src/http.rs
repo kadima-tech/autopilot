@@ -2,6 +2,7 @@ use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
+use autopilot_contracts::redaction::redact_credentials;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -23,8 +24,11 @@ pub fn ok(value: &impl Serialize) -> Response {
     json_response(StatusCode::OK, value)
 }
 
+/// `{ ok: false, error }`, the shape every API error has. A credential an
+/// error happens to quote (a vendor's echo, a failed command line) never
+/// leaves in it ([`redact_credentials`]).
 pub fn error(status: StatusCode, message: &str) -> Response {
-    json_response(status, &json!({ "ok": false, "error": message }))
+    json_response(status, &json!({ "ok": false, "error": redact_credentials(message, &[]) }))
 }
 
 pub fn fastify_error(status: StatusCode, code: Option<&str>, message: &str) -> Value {
@@ -74,14 +78,14 @@ impl IntoResponse for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> ApiError {
-        eprintln!("[server] database error: {err}");
+        eprintln!("[server] database error: {}", redact_credentials(&err.to_string(), &[]));
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
     }
 }
 
 impl From<anyhow::Error> for ApiError {
     fn from(err: anyhow::Error) -> ApiError {
-        eprintln!("[server] {err:#}");
+        eprintln!("[server] {}", redact_credentials(&format!("{err:#}"), &[]));
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
     }
 }

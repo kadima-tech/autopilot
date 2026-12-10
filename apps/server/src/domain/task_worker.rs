@@ -144,8 +144,16 @@ pub struct NodeTurnHarness {
     pub fell_back: Option<String>,
 }
 
-/// A harness that cannot run is the sentence the step reports, never a quiet switch to another harness.
+/// The step's own choice from the workflow screen, else the
+/// project worker default, checked as a ticket's worker choice is. A harness
+/// that cannot run is the sentence the step reports (`step` names it, such as
+/// "Discovery"), never a quiet switch to another harness. Chosen acting as
+/// the project's profile, from its own accounts and defaults.
 pub async fn node_turn_harness(db: &PgPool, project_id: &str, node: Option<&autopilot_contracts::project_workflow::ProjectWorkflowNode>, step: &str) -> anyhow::Result<Result<NodeTurnHarness, String>> {
+    crate::profile_scope::for_owner(db, project_id, node_turn_harness_as_owner(db, project_id, node, step)).await?
+}
+
+async fn node_turn_harness_as_owner(db: &PgPool, project_id: &str, node: Option<&autopilot_contracts::project_workflow::ProjectWorkflowNode>, step: &str) -> anyhow::Result<Result<NodeTurnHarness, String>> {
     use autopilot_contracts::node_harness::{node_harness_choice, node_harness_missing, NodeHarnessSource};
     let configuration: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
     let Some(configuration) = configuration else { return Ok(Err(format!("{step} cannot find this project."))) };
