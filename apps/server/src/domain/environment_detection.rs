@@ -1,9 +1,4 @@
-//! Finding a repository's environments and release flow from what CI and the
-//! forge already record. Port of `environment-detection.ts` and the signal
-//! types of `providers/deployments.ts`. Pure: signals in, findings out. Each
-//! finding names its evidence and a confidence, and a signal that is absent
-//! is never guessed. Workflow files are read line by line on purpose: no YAML
-//! dependency, and the same reading as before.
+//! Pure: a signal that is absent is never guessed. Workflow files are read line by line to avoid a YAML dependency.
 
 use std::sync::LazyLock;
 
@@ -13,7 +8,6 @@ use indexmap::IndexSet;
 use regex::Regex;
 use serde::Deserialize;
 
-/// One deployment of a commit to a named environment, as the forge recorded it (`DeploymentRecord`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeploymentRecord {
@@ -48,7 +42,7 @@ pub struct RepoRelease {
     pub tag: String,
 }
 
-/// Everything detection looks at for one repository (`DeploymentSignals`). Missing signals are empty.
+/// Missing signals are empty.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeploymentSignals {
@@ -64,7 +58,7 @@ pub struct DeploymentSignals {
     pub config_files: Vec<String>,
 }
 
-/// `HOSTING_CONFIG_FILES`: hosting and deploy config a repository's root can carry, by file name.
+/// Hosting and deploy config a repository's root can carry, by file name.
 pub fn hosting_for(file: &str) -> Option<&'static str> {
     Some(match file {
         "vercel.json" => "Vercel",
@@ -121,7 +115,7 @@ static DEPLOY_STEPS: LazyLock<Regex> = LazyLock::new(|| {
 });
 const DEFAULT_BRANCHES: &[&str] = &["main", "master"];
 
-/// `environmentKindForName`: the kind a forge environment name stands for, or `None` for an unrecognised one.
+/// `None` for an unrecognised name.
 pub fn environment_kind_for_name(name: &str) -> Option<EnvironmentKind> {
     let trimmed = js::trim(name);
     if PRODUCTION_NAME.is_match(trimmed) {
@@ -160,7 +154,6 @@ fn unquote(value: &str) -> String {
     js::trim(&QUOTES.replace_all(&without_comment, "")).to_string()
 }
 
-/// `line.search(/\S/)`: where the first non-whitespace character is, if any.
 fn indent_of(line: &str) -> Option<usize> {
     line.chars().position(|ch| !js::is_whitespace(ch))
 }
@@ -193,7 +186,6 @@ fn list_under(lines: &[&str], from: usize) -> Vec<String> {
     items.into_iter().filter(|item| !item.is_empty()).collect()
 }
 
-/// `readWorkflow`: what a GitHub Actions workflow file says about how and when it deploys.
 pub fn read_workflow(file: &RepoWorkflowFile) -> WorkflowReading {
     static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?mR)^name:\s*(.+)$"));
     static PUSH: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*push\s*:"));
@@ -298,10 +290,7 @@ fn rank(confidence: EnvironmentConfidence) -> usize {
 
 const BY_RANK: [EnvironmentConfidence; 3] = [EnvironmentConfidence::Low, EnvironmentConfidence::Medium, EnvironmentConfidence::High];
 
-/// `detectEnvironments`: the production, staging and preview environments a
-/// repository's signals support, most reliable reading first. At most one
-/// finding per kind: the strongest signal is the primary and the others are
-/// kept as its evidence.
+/// Most reliable first, at most one per kind: the strongest signal is primary, the others its evidence.
 pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironment> {
     let mut candidates: Vec<Candidate> = Vec::new();
     let workflows: Vec<WorkflowReading> = signals.workflows.iter().map(read_workflow).filter(|reading| reading.deploys).collect();
@@ -310,7 +299,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         workflows.iter().find(|reading| reading.environments.iter().any(|name| name.to_lowercase() == environment.to_lowercase()))
     };
 
-    // 1. The forge's own deployment environments and records.
     let mut named: IndexSet<&str> = signals.environments.iter().map(String::as_str).collect();
     named.extend(signals.deployments.iter().map(|deployment| deployment.environment.as_str()));
     for environment in named {
@@ -339,7 +327,7 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         });
     }
 
-    // 2. Deployment workflows: their triggers say what marks a release.
+    // Deployment workflows: their triggers say what marks a release.
     for reading in &workflows {
         let file = file_name(&reading.path);
         let source = format!("{} workflow", reading.name);
@@ -397,7 +385,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         }
     }
 
-    // 3. Release tags and published releases.
     let release_tags: Vec<&RepoTag> = signals.tags.iter().filter(|tag| SEMVER_TAG.is_match(&tag.name)).collect();
     if !signals.releases.is_empty() || !release_tags.is_empty() {
         let latest_tag = signals.releases.first().map(|release| release.tag.clone()).or_else(|| release_tags.first().map(|tag| tag.name.clone()));
@@ -418,7 +405,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         });
     }
 
-    // 4. Branch-to-deploy conventions.
     for branch in &signals.branches {
         let kind = environment_kind_for_name(branch);
         let Some(kind) = kind.filter(|kind| matches!(kind, EnvironmentKind::Production | EnvironmentKind::Staging)) else { continue };
@@ -435,7 +421,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         });
     }
 
-    // 5. Hosting config in the repository.
     for file in &signals.config_files {
         let Some(host) = hosting_for(file) else { continue };
         candidates.push(Candidate {
@@ -485,7 +470,7 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
     found
 }
 
-/// `tagMatches`: whether a tag name matches a release pattern (`v*`, `release-*`, or an exact name).
+/// Patterns are `v*`, `release-*`, or an exact name.
 pub fn tag_matches(pattern_text: Option<&str>, tag: &str) -> bool {
     let value = pattern_text.map(js::trim).unwrap_or_default();
     if value.is_empty() {

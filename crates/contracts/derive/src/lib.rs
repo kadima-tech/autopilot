@@ -1,10 +1,9 @@
 //! `#[contract]` and `#[view]`: one definition per contract type.
 //!
 //! A contract type is written once, as a Rust struct or enum. The attribute
-//! gives it its serde shape (camelCase fields, the TypeScript optional/null
-//! rules) and, for `#[contract]`, a zod-compatible [`Schema`] that validates and
-//! normalises untrusted JSON exactly as zod did when the contract was TypeScript. Nothing
-//! else declares the fields a second time.
+//! gives it its serde shape (camelCase fields, optional/null rules) and, for
+//! `#[contract]`, a zod-compatible [`Schema`] that validates and normalises
+//! untrusted JSON.
 //!
 //! Field rules (`#[contract(...)]` on a field):
 //!
@@ -21,8 +20,7 @@
 //! - shape: `rename = "wire"`, `flatten` (merge another contract's fields).
 //!
 //! In `#[view]` (a read model the API returns) `Option<T>` is `T | null`, always
-//! serialised; `optional` marks a TypeScript `field?:` that is omitted when
-//! absent. Views have no schema: they are produced, not validated.
+//! serialised; `optional` marks a field omitted when absent. Views have no schema.
 //!
 //! [`Schema`]: ../autopilot_contracts/schema/enum.Schema.html
 
@@ -66,18 +64,13 @@ fn expand(mode: Mode, attr: TokenStream, item: TokenStream) -> TokenStream {
     result.unwrap_or_else(|err| err.to_compile_error()).into()
 }
 
-/* ------------------------------------------------------------------ */
-/* Options                                                             */
-/* ------------------------------------------------------------------ */
-
 #[derive(Default)]
 struct ContainerOptions {
     rename_all: Option<String>,
     refine: Option<Path>,
     tag: Option<String>,
     untagged: bool,
-    /// Extra derives the type needs (`Eq`, `Default`, `Hash`), so the macro
-    /// stays the one place that lists the standard ones.
+    /// Extra derives the type needs (`Eq`, `Default`, `Hash`).
     derives: Vec<Path>,
 }
 
@@ -250,10 +243,6 @@ fn field_options(attrs: &mut Vec<Attribute>) -> syn::Result<FieldOptions> {
     Ok(options)
 }
 
-/* ------------------------------------------------------------------ */
-/* Types                                                               */
-/* ------------------------------------------------------------------ */
-
 enum Kind {
     Str,
     Bool,
@@ -378,10 +367,6 @@ fn base_schema(kind: &Kind, checks: &[Check], options: &FieldOptions, span: Span
     })
 }
 
-/* ------------------------------------------------------------------ */
-/* Naming (serde's own conversions)                                    */
-/* ------------------------------------------------------------------ */
-
 fn field_wire_name(ident: &str, rename_all: &str) -> String {
     let ident = ident.trim_start_matches("r#");
     match rename_all {
@@ -432,10 +417,6 @@ fn variant_wire_name(ident: &str, rename_all: &str) -> String {
         _ => ident.to_string(),
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Structs                                                             */
-/* ------------------------------------------------------------------ */
 
 fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
     if !input.generics.params.is_empty() {
@@ -488,8 +469,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             }
             _ => {}
         }
-        // Defaults are produced by a named function so serde and the schema
-        // share the one expression.
+        // A named function so serde and the schema share the one default expression.
         let default_value = match &opts.default {
             Some(Some(expr)) => {
                 let helper = format_ident!("__contract_default_{}_{}", name, ident.to_string().trim_start_matches("r#"));
@@ -618,10 +598,6 @@ fn field_base(kind: &Kind, opts: &FieldOptions, span: Span) -> syn::Result<Token
     }
     Ok(base)
 }
-
-/* ------------------------------------------------------------------ */
-/* Enums                                                               */
-/* ------------------------------------------------------------------ */
 
 fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
     let k = krate();

@@ -1,10 +1,3 @@
-//! A worker writes a named credential from the project credential store into
-//! a file of its checkout only after the user approves that exact transfer:
-//! the approval names the credential, the file and the run; an unapproved or
-//! declined request sends nothing to the worker; an approved one is sent once,
-//! sealed to the run's computer; and the value is in no answer, event,
-//! approval, audit entry or frame the control plane writes in the clear.
-
 mod support;
 
 use autopilot_contracts::harness_credentials::{create_vault_key, open_sealed_value, sealed_box_public_key_for, SealedBoxEnvelope};
@@ -29,7 +22,6 @@ async fn resolve(server: &Server, approval: &str, decision: &str) {
     assert_eq!(status, 200, "{answer}");
 }
 
-/// Every place the control plane stores what a run, an approval or the audit says.
 async fn stored_text(db: &PgPool) -> String {
     let mut text = String::new();
     for sql in [
@@ -71,7 +63,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     worker.received.clear();
     let mut answers: Vec<Value> = Vec::new();
 
-    // A credential the store does not hold, or a path outside the checkout, is refused before anyone is asked.
     let (status, missing) = tool(&server, "", json!({ "name": "NOT_STORED", "path": "secrets/token" })).await;
     assert_eq!(status, 400, "{missing}");
     assert!(missing["needsYou"].as_str().unwrap().contains("NOT_STORED"), "{missing}");
@@ -86,7 +77,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     let asked: i64 = sqlx::query_scalar("select count(*) from approvals").fetch_one(&db).await.unwrap();
     assert_eq!(asked, 0, "nothing was asked");
 
-    // The request: an approval naming the credential, the file and the run, asked again only once.
     let request = json!({ "name": "CM_IDIN_MERCHANT_TOKEN", "path": "secrets/idin.token", "reason": "Encrypt it into secrets.enc.yaml" });
     let (status, first) = tool(&server, "", request.clone()).await;
     assert_eq!(status, 200, "{first}");
@@ -105,17 +95,14 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     assert_eq!(event["scope"]["alwaysAsk"], true);
     answers.extend([first, again]);
 
-    // Unapproved: nothing is written and nothing reaches the worker.
     let (status, early) = tool(&server, &format!("/{declined_id}/write"), json!({})).await;
     assert_eq!(status, 400, "{early}");
     assert!(early["error"].as_str().unwrap().contains("not approved"), "{early}");
-    // Cannot be remembered: each write asks again.
     let (_, remembered) = server
         .call("POST", "/api/commands", Some(&command("approval.resolve", json!({ "approvalId": declined_id, "decision": "approved", "remember": true }))))
         .await;
     assert_eq!(remembered["ok"], false, "{remembered}");
 
-    // Declined: nothing is written, and the decline is audited.
     resolve(&server, &declined_id, "denied").await;
     let (_, status_answer) = tool(&server, &format!("/{declined_id}/status"), json!({})).await;
     assert_eq!(status_answer["result"]["decision"], "declined", "{status_answer}");
@@ -125,7 +112,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     assert!(worker.received.iter().all(|frame| frame["type"] != "credential.file.write"), "{:?}", worker.received);
     answers.extend([early, status_answer, refused]);
 
-    // Approved: written once, sealed to this computer, and audited with who approved it.
     let (_, second) = tool(&server, "", request.clone()).await;
     let approval_id = second["result"]["approvalId"].as_str().unwrap().to_string();
     assert_ne!(approval_id, declined_id, "a declined request is not reused");
@@ -153,7 +139,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     assert_eq!(written["result"]["written"], true);
     assert_eq!(written["result"]["path"], "secrets/idin.token");
 
-    // Once: the approval is spent.
     let (status, twice) = tool(&server, &format!("/{approval_id}/write"), json!({})).await;
     assert_eq!(status, 400, "{twice}");
     assert!(twice["error"].as_str().unwrap().contains("already used"), "{twice}");
@@ -161,7 +146,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     assert_eq!(worker.received.iter().filter(|frame| frame["type"] == "credential.file.write").count(), 1, "sent once");
     answers.extend([second, approved, written, twice]);
 
-    // The access/audit view lists the transfer and the decline.
     let (status, settings) = server.call("GET", "/api/vault/settings", None).await;
     assert_eq!(status, 200, "{settings}");
     let audit = settings["audit"].as_array().unwrap();
@@ -178,7 +162,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
         .unwrap();
     assert_eq!(note, 1, "the run's activity says what was written, by name");
 
-    // No leak: no answer, event, approval or audit entry holds the value.
     for answer in &answers {
         assert!(!answer.to_string().contains(VALUE), "an answer leaked the value: {answer}");
     }

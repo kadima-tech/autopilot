@@ -1,15 +1,9 @@
-//! Which write actions a workstream offers, and the `/api/commands` payloads
-//! they send. Mirrors the former workbench `workspaceAction` and the readiness
-//! helpers in `packages/contracts`, so the view offers the same next step for
-//! the same state.
-
 use crate::api::{Attention, ChangeRequest, Project, Provider, Workstream};
 use serde_json::{json, Value};
 
-/// `ChangeRequestReadiness` from the contracts.
 pub use autopilot_contracts::change_request::ChangeRequestReadiness as Readiness;
 
-/// Higher is safer; see `mostRestrictiveChange`.
+/// Higher is safer.
 fn rank(readiness: Readiness) -> u8 {
     match readiness {
         Readiness::Merged => 6,
@@ -24,7 +18,6 @@ pub fn is_draft(change: &ChangeRequest) -> bool {
     readiness(Some(change)) == Readiness::Draft
 }
 
-/// The contracts' readiness, read from the app's lenient change request.
 pub fn readiness(change: Option<&ChangeRequest>) -> Readiness {
     match change {
         Some(change) => autopilot_contracts::change_request::readiness_of(
@@ -37,8 +30,7 @@ pub fn readiness(change: Option<&ChangeRequest>) -> Readiness {
     }
 }
 
-/// Keep the safer of two readings so a late, older answer cannot turn a
-/// blocked PR green again.
+/// So a late, older answer cannot turn a blocked PR green again.
 pub fn most_restrictive<'a>(
     left: Option<&'a ChangeRequest>,
     right: Option<&'a ChangeRequest>,
@@ -72,7 +64,6 @@ pub fn blocker(change: &ChangeRequest, noun: &str) -> Option<String> {
     )
 }
 
-/// The number of a linked PR/MR, preferring the stored number over the URL.
 pub fn change_number(pr_number: Option<i64>, pr_url: Option<&str>) -> Option<i64> {
     autopilot_contracts::change_request::change_request_number(pr_number.map(|n| n as f64), pr_url)
 }
@@ -87,7 +78,7 @@ pub enum ActionKind {
     MarkReady,
     FixConflicts,
     OpenChange,
-    /// Open the branch's CI: what a merge becomes while CI fails. Sends no command.
+    /// What a merge becomes while CI fails; sends no command.
     ViewCi,
 }
 
@@ -96,7 +87,6 @@ pub struct PrimaryAction {
     pub kind: ActionKind,
     pub label: String,
     pub disabled: bool,
-    /// Why the action is unavailable, or what it will do.
     pub title: Option<String>,
 }
 
@@ -118,7 +108,6 @@ fn unavailable(kind: ActionKind, label: impl Into<String>, why: String) -> Optio
     })
 }
 
-/// Everything `primary_action` reads, derived from the read models.
 #[derive(Debug, Clone)]
 pub struct ActionContext<'a> {
     pub status: &'a str,
@@ -132,13 +121,11 @@ pub struct ActionContext<'a> {
     pub noun: &'static str,
     pub has_review_provider: bool,
     pub can_open_change: bool,
-    /// The finished run committed nothing, so there is no branch to review.
     pub made_no_changes: bool,
 }
 
 impl<'a> ActionContext<'a> {
-    /// `live` is the detail's own `/change` read; the cached reading on the
-    /// workstream is used too, whichever is more restrictive.
+    /// `live` is the detail's own `/change` read; the more restrictive of it and the cached reading wins.
     pub fn new(
         ws: &'a Workstream,
         project: Option<&'a Project>,
@@ -198,7 +185,6 @@ impl<'a> ActionContext<'a> {
     }
 }
 
-/// The one primary next step for a workstream, or None when there is none.
 pub fn primary_action(cx: &ActionContext) -> Option<PrimaryAction> {
     use ActionKind::*;
     let no_run = || "There is no failed run to retry.".to_owned();
@@ -306,12 +292,10 @@ pub fn primary_action(cx: &ActionContext) -> Option<PrimaryAction> {
     }
 }
 
-/// A `/api/commands` call: the same `type` and payload the web sends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Command {
     pub kind: &'static str,
     pub payload: Value,
-    /// Shown when the server refuses without an error message.
     pub fallback_error: String,
 }
 
@@ -332,8 +316,6 @@ impl Command {
         )
     }
 
-    /// Decide an investigation approval: its reach, whether "don't ask again"
-    /// writes an allow rule, and the user's instructions when they say no.
     pub fn resolve_investigation(
         approval_id: &str,
         approved: bool,
@@ -355,8 +337,6 @@ impl Command {
         Self::new("approval.resolve", payload, "Could not resolve the approval.")
     }
 
-    /// Choose one of the approaches discovery offered (a discovery choice):
-    /// the agent continues with option `number`.
     pub fn choose_option(approval_id: &str, number: u32) -> Self {
         Self::new(
             "approval.resolve",
@@ -365,8 +345,6 @@ impl Command {
         )
     }
 
-    /// Answer an approval that asks the user something (an agent's access
-    /// request): approve it with the user's words, which the agent reads.
     pub fn answer_approval(approval_id: &str, answer: &str) -> Self {
         Self::new(
             "approval.resolve",
@@ -375,7 +353,6 @@ impl Command {
         )
     }
 
-    /// Approve a tool approval and allow matching calls in this project from now on.
     pub fn always_allow(approval_id: &str) -> Self {
         Self::new(
             "approval.resolve",
@@ -384,8 +361,7 @@ impl Command {
         )
     }
 
-    /// Approve a tool approval and switch its project to auto-approve, which
-    /// also releases every tool call already waiting there.
+    /// Auto-approve also releases every tool call already waiting in the project.
     pub fn auto_approve(approval_id: &str) -> Self {
         Self::new(
             "approval.resolve",
@@ -419,7 +395,6 @@ impl Command {
         )
     }
 
-    /// Stop whatever turn is active in `chat`.
     pub fn stop(chat: &crate::chat::ChatRef) -> Self {
         Self::new(
             "chat.stop",
@@ -428,8 +403,7 @@ impl Command {
         )
     }
 
-    /// Keep `harness` as the chat's harness from its next turn on, for every
-    /// client; no adapter returns it to the default routing.
+    /// No adapter returns the chat to the default routing.
     pub fn select_harness(
         chat: &crate::chat::ChatRef,
         harness: &crate::harness::RequestFields,
@@ -446,7 +420,6 @@ impl Command {
         )
     }
 
-    /// Send the command: its result, else the server's refusal, else the fallback.
     pub fn run(self, client: &crate::api::ApiClient) -> Result<Option<Value>, String> {
         crate::api::run_command(client, self.kind, self.payload, &self.fallback_error)
     }
@@ -459,7 +432,6 @@ impl Command {
         )
     }
 
-    /// Give up the commits one computer holds unpushed, so the next run may start elsewhere.
     pub fn discard_unpushed(workstream_id: &str) -> Self {
         Self::new(
             "workstream.unpushed.discard",
@@ -488,7 +460,6 @@ impl Command {
         )
     }
 
-    /// The command behind a primary action. Approve needs the approval id.
     pub fn for_action(kind: ActionKind, ws: &Workstream, noun: &str) -> Option<Self> {
         let id = json!({ "workstreamId": ws.id });
         let run = ws.latest_run.as_ref().map(|run| run.id.as_str());
@@ -522,7 +493,6 @@ impl Command {
     }
 }
 
-/// The confirmation the web shows after a successful command, if any.
 pub fn success_note(
     kind: &str,
     result: Option<&Value>,

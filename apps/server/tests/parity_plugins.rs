@@ -1,14 +1,3 @@
-//! The plugin host answers as recorded: what a reload publishes
-//! (`plugin_runtime`, the tool library), the `plugin.*` commands with their
-//! refusals, and the forge reads moved through it (`GET /api/providers`, `GET
-//! /api/forges/repository-owners`), held to the answers the TypeScript
-//! runtime gave (see `docs/server.md`, "The plugin host").
-//!
-//! The built-in plugins run for real. Their network is stubbed the way the
-//! plugin tests stub it: GitLab is pointed at a local server (`GITLAB_HOST`),
-//! GitHub has no credential, and `gh` and `glab` on the `PATH` are scripts
-//! that fail, so nothing reaches a real forge.
-
 mod support;
 
 use std::path::PathBuf;
@@ -21,7 +10,6 @@ use support::{failing_clis, repo_root, start_with, Database, Server};
 
 const GROUP: &str = "plugins";
 
-/// Answers every request as GitLab's `/api/v4/user` would for a valid token.
 async fn gitlab_stub() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -75,8 +63,6 @@ async fn plugins_answer_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// What differs between machines and runs but is not under test: the stub's
-/// port and where the checkout is.
 struct Masks {
     port: u16,
     root: PathBuf,
@@ -98,7 +84,6 @@ async fn step(check: &mut Check<'_>, masks: &Masks, method: &str, path: &str, bo
     answer
 }
 
-/// `GET /api/workspace`: what the last reload published.
 async fn workspace(check: &mut Check<'_>, masks: &Masks) {
     step(check, masks, "GET", "/api/workspace", None).await;
 }
@@ -162,7 +147,6 @@ async fn plugins(server: &Server, db: &sqlx::PgPool, masks: &Masks) -> Vec<Strin
         step(&mut check, masks, "POST", "/api/commands", Some(command(kind, payload))).await;
     }
 
-    // A client-only plugin: nothing to fetch or run.
     step(
         &mut check,
         masks,
@@ -176,7 +160,6 @@ async fn plugins(server: &Server, db: &sqlx::PgPool, masks: &Masks) -> Vec<Strin
     .await;
     published(&mut check, db, masks, "installing a client-only plugin").await;
 
-    // An installed plugin with server code runs in its own process.
     step(&mut check, masks, "POST", "/api/commands", Some(command("plugin.install", json!({ "source": { "kind": "path", "path": hello } })))).await;
     published(&mut check, db, masks, "installing Hello").await;
     library(&mut check, db, "installing Hello").await;

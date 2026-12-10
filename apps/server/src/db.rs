@@ -1,17 +1,4 @@
-//! The database: a real Postgres when `DATABASE_URL` is set (the cluster),
-//! otherwise PGlite embedded in the data directory.
-//!
-//! Embedded PGlite runs in multi-process mode, which serves real sessions on a
-//! private unix socket. That is what lets the TypeScript API this server
-//! supervises share the database during the port: it is handed the socket's
-//! URL as its `DATABASE_URL`, exactly as it is handed the cluster's.
-//!
-//! The embedded engine is PostgreSQL 17 compiled natively. The WebAssembly
-//! PGlite the TypeScript API used writes PostgreSQL 18 files, which 17 cannot
-//! open, so the native files live beside them in `pgdata-native`. Builds that
-//! still had the TypeScript API copied a WASM install in at its first start;
-//! this one refuses an install that was never copied. The old `pgdata` is
-//! never written.
+//! Embedded PGlite is native PostgreSQL 17 in `pgdata-native`; the WebAssembly install's PostgreSQL 18 `pgdata` is never written.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,7 +11,6 @@ use sqlx::PgPool;
 use crate::config::Config;
 use crate::lock::{is_process_alive, DataDirLock};
 
-/// Connections this server keeps. The TypeScript API keeps its own pool of 10.
 const POOL_SIZE: u32 = 10;
 
 pub const NATIVE_DIR: &str = "pgdata-native";
@@ -32,7 +18,6 @@ pub const WASM_DIR: &str = "pgdata";
 
 pub struct Database {
     pub pool: PgPool,
-    /// What another process connects to, for the TypeScript API.
     pub url: String,
     embedded: Option<Embedded>,
 }
@@ -42,21 +27,15 @@ struct Embedded {
     _lock: DataDirLock,
 }
 
-/// The embedded engine is started for this data directory, and stays there.
 pub fn native_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(NATIVE_DIR)
 }
 
-/// A data directory the WebAssembly PGlite wrote and nothing has moved yet.
 pub fn has_unmoved_wasm_data(data_dir: &Path) -> bool {
     data_dir.join(WASM_DIR).join("PG_VERSION").is_file() && !native_dir(data_dir).join("PG_VERSION").is_file()
 }
 
-/// A postmaster left running on our files by a server that was killed.
-///
-/// The data-directory lock is already ours, so no live Autopilot server owns
-/// it. Its pid is checked to still be a postgres before it is stopped, since a
-/// pid can be reused by an unrelated process.
+/// The pid is checked to still be a postgres before it is stopped, since pids get reused.
 async fn stop_orphan_postmaster(dir: &Path) {
     let Ok(contents) = std::fs::read_to_string(dir.join("postmaster.pid")) else { return };
     let Some(pid) = contents.lines().next().and_then(|line| line.trim().parse::<i32>().ok()) else { return };
@@ -81,7 +60,7 @@ async fn stop_orphan_postmaster(dir: &Path) {
     eprintln!("[server] the old database process (pid {pid}) did not stop; starting may fail");
 }
 
-/// Start the engine on the native files; the caller holds the lock.
+/// The caller holds the data-directory lock.
 async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     stop_orphan_postmaster(dir).await;
     crate::pglite_runtime::repair();
@@ -92,8 +71,7 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
         extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
         ..MultiProcessOptions::default()
     };
-    // Recovery knobs for a database that will not start after an unclean
-    // shutdown: skip damaged pages instead of refusing every query.
+    // Skip damaged pages after an unclean shutdown instead of refusing every query.
     if std::env::var("AUTOPILOT_DB_RECOVERY").as_deref() == Ok("1") {
         eprintln!("[db] recovery mode: damaged pages will be zeroed");
         options.start_params =
@@ -158,9 +136,7 @@ impl Database {
     }
 }
 
-/// `bootSchema`: the tables, then every migration, then the indexes (an index
-/// may name a column only a migration adds). Every statement is a no-op once
-/// applied.
+/// Indexes go last: one may name a column only a migration adds.
 pub async fn apply_schema(pool: &PgPool) -> Result<()> {
     use autopilot_contracts::database::{migrations, split_schema, SCHEMA};
     let (tables, indexes) = split_schema(SCHEMA);
@@ -176,12 +152,8 @@ pub async fn apply_schema(pool: &PgPool) -> Result<()> {
 
 const CHAT_STORE_BACKFILL_MARKER: &str = "chat_store.workstream_backfill";
 const BACKFILL_RANGE: i64 = 5000;
-/// Tables an older build kept chats and turns in, moved by `migrateChatStore`
-/// and `migrateChatTurns` in the TypeScript API.
 const LEGACY_CHAT_TABLES: [&str; 3] = ["planning_events", "planning_turns", "design_executions"];
 
-/// The workstream half of `migrateChatStore`: give every workstream event its
-/// chat columns, in primary-key ranges, then record that it is done.
 async fn backfill_workstream_chat(pool: &PgPool) -> Result<()> {
     let done: Option<i32> = sqlx::query_scalar("select 1 from schema_markers where id = $1").bind(CHAT_STORE_BACKFILL_MARKER).fetch_optional(pool).await?;
     if done.is_some() {
@@ -219,7 +191,6 @@ async fn backfill_workstream_chat(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// The legacy chat tables still in this database, which only the TypeScript API moves.
 pub async fn unmoved_chat_tables(pool: &PgPool) -> Result<Vec<&'static str>> {
     let mut found = Vec::new();
     for table in LEGACY_CHAT_TABLES {
@@ -231,9 +202,6 @@ pub async fn unmoved_chat_tables(pool: &PgPool) -> Result<Vec<&'static str>> {
     Ok(found)
 }
 
-/// `bootDatabase`: the schema, the workstream chat backfill and the tool
-/// catalog's seed. Moving an older build's planning chats and turns
-/// (`unmoved_chat_tables`) stays with the TypeScript API.
 pub async fn boot_database(pool: &PgPool) -> Result<()> {
     apply_schema(pool).await?;
     backfill_workstream_chat(pool).await.context("backfilling the workstream chat columns")?;
@@ -241,8 +209,6 @@ pub async fn boot_database(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Timestamps as JavaScript's `Date#toISOString` writes them: milliseconds,
-/// truncated, always `Z`. Every view the TypeScript API served used it.
 pub fn iso(value: chrono::DateTime<chrono::Utc>) -> String {
     value.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
@@ -251,7 +217,6 @@ pub fn iso_opt(value: Option<chrono::DateTime<chrono::Utc>>) -> Option<String> {
     value.map(iso)
 }
 
-/// A JSON column as the TypeScript API read it: JSON text is parsed (`null` when it is not JSON).
 pub fn stored_json(value: &serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::String(text) => serde_json::from_str(text).unwrap_or(serde_json::Value::Null),
@@ -259,7 +224,6 @@ pub fn stored_json(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// A JSON column read as an object; anything else is empty.
 pub fn stored_object(value: Option<serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
     match value.as_ref().map(stored_json) {
         Some(serde_json::Value::Object(map)) => map,
@@ -267,7 +231,7 @@ pub fn stored_object(value: Option<serde_json::Value>) -> serde_json::Map<String
     }
 }
 
-/// Postgres' text form of a binary `numeric`, which is what node-postgres returns.
+/// Postgres' text form of a binary `numeric`.
 fn numeric_text(bytes: &[u8]) -> Option<String> {
     let word = |at: usize| bytes.get(at..at + 2).map(|pair| i16::from_be_bytes([pair[0], pair[1]]));
     let (count, weight, sign, scale) = (word(0)? as usize, word(2)? as i64, word(4)? as u16, word(6)? as usize);
@@ -297,8 +261,7 @@ fn numeric_text(bytes: &[u8]) -> Option<String> {
     Some(text)
 }
 
-/// A row as node-postgres returns it to `select *`: `bigint` and `numeric`
-/// as strings, `json` parsed, timestamps as `Date` (serialised ISO).
+/// `bigint` and `numeric` as strings, `json` parsed, timestamps as ISO strings.
 pub fn node_row(row: &sqlx::postgres::PgRow) -> serde_json::Map<String, serde_json::Value> {
     use serde_json::{json, Value};
     use sqlx::{Column, Row, TypeInfo, ValueRef};

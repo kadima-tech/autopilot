@@ -1,6 +1,3 @@
-//! `autopilot-server`: the Autopilot control plane. The library is the
-//! server; this binary reads the configuration and runs it.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,7 +35,6 @@ async fn run() -> Result<()> {
         return Err(err);
     }
     autopilot_server::domain::app_update::init(&config.data_dir).await;
-    // The demo project a fresh install starts with.
     if let Err(err) = autopilot_server::domain::seed::ensure_seed(&database.pool, &config.data_dir).await {
         eprintln!("[server] could not seed the demo project: {err:#}");
     }
@@ -159,9 +155,6 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
-/// The schema, before anything reads the database. A database with an older
-/// build's chat tables, which only the TypeScript API moved, is refused
-/// rather than opened half-migrated.
 async fn prepare_database(database: &Database) -> Result<()> {
     autopilot_server::db::boot_database(&database.pool).await.context("applying the database schema")?;
     let unmoved = autopilot_server::db::unmoved_chat_tables(&database.pool).await?;

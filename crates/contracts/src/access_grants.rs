@@ -1,5 +1,4 @@
-//! Retained access to an external environment: its constants. The control plane owns the
-//! behaviour; the native app reads the labels from the approval's scope.
+//! Retained access to an external environment; the native app reads these labels from the approval's scope.
 
 pub const ACCESS_APPROVAL_ACTIONS: &[&str] = &["access_identity", "access_write", "access_followup"];
 
@@ -7,7 +6,6 @@ pub const ACCESS_SETUP_MODES: &[&str] = &["pull_request", "manual", "both"];
 
 pub const ACCESS_WRITE_NEVER_RETAINED: &str = "Future writes each require explicit approval.";
 
-/// Grant state to its label.
 pub fn access_grant_state_labels() -> std::collections::BTreeMap<&'static str, &'static str> {
     [
         ("awaiting_identity", "Awaiting identity approval"),
@@ -20,7 +18,7 @@ pub fn access_grant_state_labels() -> std::collections::BTreeMap<&'static str, &
     .collect()
 }
 
-/// A step the user owns; `credential` is satisfied when the credential is in the vault (`AccessSetupStep`).
+/// A step the user owns; `credential` is satisfied when the credential is in the vault.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct AccessSetupStep {
     pub id: String,
@@ -31,22 +29,21 @@ pub struct AccessSetupStep {
     pub done: bool,
 }
 
-/// The steps not done yet (`remainingSetupSteps`).
 pub fn remaining_setup_steps(steps: &[AccessSetupStep]) -> Vec<&AccessSetupStep> {
     steps.iter().filter(|step| !step.done).collect()
 }
 
-/// The exact next step as one sentence, `None` when nothing remains (`nextSetupStepText`).
+/// The exact next step as one sentence, `None` when nothing remains.
 pub fn next_setup_step_text(steps: &[AccessSetupStep]) -> Option<String> {
     remaining_setup_steps(steps).first().map(|step| format!("{}: {}", step.owner, step.text))
 }
 
-/// The fields both access moments show (`accessGrantFields`).
+/// The fields both access moments show.
 pub fn access_grant_fields(id: &str, environment: &str, identity: &str, state: &str) -> String {
     format!("Environment: {environment}\nAgent identity: {identity}\nGrant: {id} · {state}")
 }
 
-/// A stable key for an environment name, so a re-proposal finds the same grant (`accessEnvironmentKey`).
+/// A stable key for an environment name, so a re-proposal finds the same grant.
 pub fn access_environment_key(environment: &str) -> String {
     let mut key = String::new();
     let mut gap = false;
@@ -64,7 +61,7 @@ pub fn access_environment_key(environment: &str) -> String {
     crate::js::truncate(&key, 120)
 }
 
-/// One grant as the app reads it, never its ciphertext (`AccessGrantView`).
+/// One grant as the app reads it, never its ciphertext.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessGrantView {
@@ -84,7 +81,7 @@ pub struct AccessGrantView {
     pub created_at: String,
 }
 
-/// One write approved through a grant (`AccessInventoryWrite`).
+/// One write approved through a grant.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessInventoryWrite {
@@ -94,7 +91,7 @@ pub struct AccessInventoryWrite {
     pub approved_at: Option<String>,
 }
 
-/// One row of Settings › External access (`AccessInventoryEntry`).
+/// One row of Settings › External access.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessInventoryEntry {

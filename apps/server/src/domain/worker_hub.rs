@@ -1,16 +1,4 @@
-//! The worker hub: it holds every worker's
-//! socket, admits a `hello` (token, device key, approval, a second process
-//! under one runtime id), keeps the `runtimes` row online, sends `hello.ok`
-//! with the vault copy, acts on the operator's decisions and pushes the
-//! vault. It owns the workstream leases' fence, renewal, heartbeats, expiry,
-//! adoption and rebuild at boot (`domain/lease_fence.rs`), and dispatch
-//! (`domain/dispatch.rs`), decides each connection's workspace mode from its
-//! `workspace.probe`, and sends `desktop.exec` for the virtual desktop routes
-//! (`domain/virtual_desktop.rs`), `workspace.exec` for the Verify step,
-//! grounding captures and run captures, and `investigate.exec` and
-//! `investigate.stop` for the investigation tool (`domain/investigate.rs`),
-//! taking each answer and streamed line. It grants runs and turns and takes
-//! their events and completion; see "The worker hub" in `docs/server.md`.
+//! Holds every worker's socket: admission, leases, dispatch and the requests this server sends workers; see "The worker hub" in `docs/server.md`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,7 +7,7 @@ use std::time::Duration;
 
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
-use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL};
+use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
 use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
@@ -45,14 +33,12 @@ use crate::ws::{self, Message, Socket};
 const DUPLICATE_PING: Duration = Duration::from_secs(3);
 /// A second worker process under a connected runtime id; the worker backs off on it.
 const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
-/// How long a closed socket waits for the worker's close reply, as the `ws` package did.
+/// How long a closed socket waits for the worker's close reply.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often expiry looks again while a lease is held, and while none is.
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
-/// How often dispatch runs with no wake, so a missed one strands nothing (`DISPATCH_SWEEP_MS`).
+/// How often dispatch runs with no wake, so a missed one strands nothing.
 const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
-/// The heartbeat interval `hello.ok` gives a worker with no TypeScript API to say it (`HEARTBEAT_MS`).
 const HEARTBEAT_MS: u64 = 5000;
 const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,46 +60,35 @@ struct Conn {
     closing: bool,
 }
 
-/// The connection that holds a runtime id.
 struct Live {
     conn: u64,
     approved: bool,
     incarnation: Option<String>,
     /// The first connection under this id since it was last free: dispatch visits runtimes in this order.
     since: u64,
-    /// The kinds of virtual desktop it runs `desktop.exec` for; empty when it runs none.
     desktop_kinds: Vec<String>,
     /// How it reaches the workspace (`shared`, `git` or `none`); `None` until it answers the probe.
     mode: Option<&'static str>,
-    /// What it advertised in `capabilities.workspaces`.
     transports: Vec<String>,
-    /// It takes forge-workspace leases (`capabilities.forgeWorkspace`).
     forge_workspace: bool,
-    /// It can prepare a checkout for `workspace.exec` (`capabilities.checkoutOnDemand`).
     checkout_on_demand: bool,
-    /// It advertised `capabilities.investigate`: it runs `investigate.exec`.
     investigate: bool,
-    /// It opens grant credentials for live-system investigation commands.
     investigate_live: bool,
-    /// It writes an approved credential into a run's checkout (`capabilities.credentialFiles`).
     credential_files: bool,
 }
 
 impl Live {
-    /// `leasable`, less the socket check: approved, in a mode that takes leases.
     fn takes_leases(&self) -> bool {
         self.approved && matches!(self.mode, Some("shared" | "git"))
     }
 }
 
-/// The workspace probe a worker answers, and whether this control plane serves git to one that cannot see its data directory.
 struct WorkspaceAccess {
-    /// `DATA_DIR/install-id` and the id in it (`ensureInstallId`).
+    /// `DATA_DIR/install-id` and the id in it.
     probe: Option<(String, String)>,
     git_transport: bool,
 }
 
-/// A connected, approved runtime that takes leases, as `verifyRuntimes` lists it.
 #[derive(Debug, Clone)]
 pub struct VerifyRuntime {
     pub runtime_id: String,
@@ -125,7 +100,6 @@ pub struct VerifyRuntime {
     pub public_key: Option<String>,
 }
 
-/// One `workspace.exec` for [`WorkerHub::exec_in_workspace`].
 pub struct ExecRequest<'a> {
     /// The computer to run on while it is connected; otherwise `rt_local` or the first connected one.
     pub runtime_id: Option<&'a str>,
@@ -140,20 +114,16 @@ pub struct ExecRequest<'a> {
     pub timeout_ms: u64,
     /// Prepare the checkout first; only for a computer that advertised `checkoutOnDemand`.
     pub checkout: Option<Value>,
-    /// Told each progress line the computer sends before its result.
     pub on_progress: Option<Progress>,
 }
 
-/// A request's progress lines, as they arrive.
 pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
 
-/// How many finished workstreams a connecting `git` runtime is told to release.
 const FINISHED_RELEASE_LIMIT: i64 = 2000;
 /// How long a playbook command may run before the request gives up; the worker kills it first. A checkout lease lasts as long.
 pub const WORKSPACE_EXEC_TIMEOUT_MS: u64 = 15 * 60 * 1000;
 
-/// `ensureInstallId`: a random id in the data directory. A runtime that can
-/// read the same value at the same path shares this filesystem.
+/// A runtime that reads the same id at the same path shares this filesystem.
 async fn ensure_install_id(data_dir: &std::path::Path) -> std::io::Result<(String, String)> {
     let mut resolved = std::path::PathBuf::new();
     for part in data_dir.components() {
@@ -181,16 +151,12 @@ async fn ensure_install_id(data_dir: &std::path::Path) -> std::io::Result<(Strin
 struct State {
     conns: HashMap<u64, Conn>,
     live: HashMap<String, Live>,
-    /// The worker halves of the installed plugins, as the plugin host packaged them.
     plugins: Value,
-    /// Where the next fair claim starts.
     cursor: usize,
-    /// Requests this server sent a worker (`desktop.exec`), by request id, until its result arrives.
     runtime_requests: HashMap<String, RuntimeWaiter>,
 }
 
 impl State {
-    /// The connection holding a runtime id, while it is open.
     fn open(&self, runtime_id: &str) -> Option<(String, u64)> {
         self.live
             .get(runtime_id)
@@ -198,7 +164,6 @@ impl State {
             .map(|live| (runtime_id.to_string(), live.conn))
     }
 
-    /// `rt_local` while it is connected, else the runtime connected longest.
     fn preferred(&self) -> Option<(String, u64)> {
         self.open("rt_local").or_else(|| {
             self.live
@@ -216,28 +181,22 @@ pub struct WorkerHub {
     state: Mutex<State>,
     next_conn: AtomicU64,
     dispatch_wanted: Notify,
-    /// What granting runs and taking their events needs.
     runs: RunContext,
-    /// The investigation watches the runs hold open, which live as long as the sockets they stream from.
+    /// Investigation watches, which live as long as the sockets they stream from.
     pub(crate) investigations: crate::domain::investigate::Watches,
-    /// The workspace probe and the git transport, set before workers connect.
+    /// Set before workers connect.
     access: OnceLock<WorkspaceAccess>,
-    /// This hub, for work it starts in the background.
     me: std::sync::Weak<WorkerHub>,
-    /// The workstreams whose repository is being prepared (`workstream_prepare`).
     preparing: Mutex<std::collections::HashSet<String>>,
 }
 
-/// What the workstream run lifecycle needs: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
 pub struct RunContext {
     pub data_dir: std::path::PathBuf,
     pub public_url: String,
     pub plugin_host: Arc<crate::plugin_host::PluginHost>,
 }
 
-/// `preserveLastKnownCatalogs`: the incoming capabilities are authoritative,
-/// except that a harness whose model list failed keeps its last usable list,
-/// and account usage (sent on its own message) survives a re-register.
+/// A harness whose model list failed keeps its last usable list, and account usage survives a re-register.
 pub fn preserve_last_known_catalogs(previous: &Value, next: &Value) -> Value {
     let object_of = |value: &Value| -> Map<String, Value> {
         let parsed = match value {
@@ -293,18 +252,15 @@ struct RuntimeWaiter {
     runtime_id: String,
     doing: String,
     done: oneshot::Sender<ExecAnswer>,
-    /// Each `workspace.exec.progress` line, for a request that streams.
     progress: Option<Progress>,
 }
 
-/// How a request waits: under a given id, and with a listener for its streamed lines.
 #[derive(Default)]
 struct Waiting {
     request_id: Option<String>,
     progress: Option<Progress>,
 }
 
-/// One `investigate.exec` for [`WorkerHub::investigate_exec`].
 pub struct InvestigateRequest<'a> {
     pub runtime_id: &'a str,
     pub command: &'a str,
@@ -319,7 +275,6 @@ pub struct InvestigateRequest<'a> {
     pub progress: Option<mpsc::UnboundedSender<String>>,
 }
 
-/// A worker's `workspace.exec.result`, as `RuntimeRequestResult` reads it.
 #[derive(Debug, Clone, Default)]
 pub struct ExecAnswer {
     pub ok: bool,
@@ -348,8 +303,6 @@ impl ExecAnswer {
     }
 }
 
-/// One `desktop.exec` for [`WorkerHub::desktop_exec`].
-/// One approved credential for [`WorkerHub::credential_file_write`].
 pub struct CredentialFileRequest<'a> {
     pub runtime_id: &'a str,
     pub run_id: &'a str,
@@ -370,7 +323,7 @@ pub struct DesktopRequest<'a> {
     pub timeout_ms: u64,
 }
 
-/// `advertisedDesktopKinds`: a worker from before kinds advertised only `desktop` and runs macOS ones.
+/// A worker from before kinds advertised only `desktop` and runs macOS ones.
 fn advertised_desktop_kinds(capabilities: Option<&Value>) -> Vec<String> {
     if capabilities.and_then(|caps| caps.get("desktop")) != Some(&Value::Bool(true)) {
         return Vec::new();
@@ -381,7 +334,7 @@ fn advertised_desktop_kinds(capabilities: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// `advertisedTransports`: a worker that names none shares the data directory.
+/// A worker that names no transport shares the data directory.
 fn advertised_transports(capabilities: Option<&Value>) -> Vec<String> {
     match capabilities.and_then(|caps| caps.get("workspaces")).and_then(Value::as_array) {
         None => vec!["shared".into()],
@@ -389,7 +342,6 @@ fn advertised_transports(capabilities: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// `String(value ?? fallback)`.
 fn text_or(value: Option<&Value>, fallback: &str) -> String {
     js::to_string(value).unwrap_or_else(|| fallback.to_string())
 }
@@ -410,9 +362,7 @@ impl WorkerHub {
         })
     }
 
-    /// `configureAccess` with `ensureInstallId`: the probe a worker reads to
-    /// show it shares this data directory, and whether git is served to one
-    /// that does not. Before workers connect.
+    /// Before workers connect.
     pub async fn configure_workspace(&self, data_dir: &std::path::Path) {
         let probe = match ensure_install_id(data_dir).await {
             Ok(probe) => Some(probe),
@@ -433,8 +383,6 @@ impl WorkerHub {
         self.access.get().is_some_and(|access| access.git_transport)
     }
 
-    /// `modeFor`: the shared data directory when the worker can see it,
-    /// otherwise git when both sides support it, otherwise no leases.
     fn mode_for(&self, transports: &[String], install_id: Option<&str>) -> &'static str {
         match self.probe() {
             None => "shared",
@@ -448,12 +396,10 @@ impl WorkerHub {
         &self.runs
     }
 
-    /// Ask for a dispatch pass.
     pub fn wake(&self) {
         self.dispatch_wanted.notify_one();
     }
 
-    /// Prepare a `mirror` workstream's repository in the background; dispatch is woken when it is ready.
     pub(crate) fn prepare_workstream(&self, workstream_id: &str) {
         if let Some(hub) = self.me.upgrade() {
             crate::domain::workstream_prepare::prepare(hub, workstream_id.to_string());
@@ -473,7 +419,6 @@ impl WorkerHub {
         &self.db
     }
 
-    /// Tell the worker holding a turn ended here to stop it; its slot is free.
     pub(crate) fn cancel_turn(&self, runtime_id: &str, turn_id: &str) {
         let conn = self.state().live.get(runtime_id).map(|live| live.conn);
         if let Some(conn) = conn {
@@ -486,8 +431,6 @@ impl WorkerHub {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A merged, archived or discarded workstream's kept virtual desktop goes
-    /// with it, on whichever approved computer runs desktops (`releaseWorkspaces`).
     pub fn release_desktops(&self, workstream_ids: &[String]) {
         if workstream_ids.is_empty() {
             return;
@@ -506,10 +449,7 @@ impl WorkerHub {
         }
     }
 
-    /// A worker answered the workspace probe: how it takes leases from now
-    /// on. One that just became `git` is told which finished workstreams to
-    /// release (it may have been away when they finished), and the TypeScript
-    /// hub, which builds the grants this server does not, hears the mode.
+    /// One that just became `git` is told which finished workstreams to release; it may have been away when they finished.
     async fn on_probe(&self, conn: u64, runtime_id: &str, message: &Value) {
         let install_id = message.get("installId").and_then(Value::as_str);
         let (mode, previous, approved, desktops) = {
@@ -561,7 +501,7 @@ impl WorkerHub {
         self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": ids }));
     }
 
-    /// `verifyRuntimes`: the approved, connected runtimes that take leases, the local one first.
+    /// The local runtime first.
     pub async fn verify_runtimes(&self) -> anyhow::Result<Vec<VerifyRuntime>> {
         let mut open: Vec<(String, u64, VerifyRuntime)> = {
             let state = self.state();
@@ -613,7 +553,6 @@ impl WorkerHub {
         }
     }
 
-    /// A lease this server ended: the chat is announced and the slot is free for dispatch.
     fn released(&self, frame: Value) {
         let workstream_id = frame["workstreamId"].as_str().unwrap_or_default().to_string();
         if !workstream_id.is_empty() {
@@ -636,10 +575,7 @@ impl WorkerHub {
         self.send(conn, &json!({ "type": "error", "message": message }));
     }
 
-    /// A lease message the fence refused: the error that makes the worker
-    /// abandon that turn. It echoes the refused message's run, lease and
-    /// epoch, so a worker running a newer lease of the same run (granted
-    /// after an outage) abandons only the old turn.
+    /// Echoes the refused run, lease and epoch, so a worker on a newer lease of the same run abandons only the old turn.
     fn stale(&self, conn: u64, refused: &Value) {
         let run = js::to_string(refused.get("runId")).unwrap_or_else(|| "undefined".into());
         let mut frame = json!({ "type": "error", "message": format!("stale lease epoch for run {run}") });
@@ -651,7 +587,6 @@ impl WorkerHub {
         self.send(conn, &frame);
     }
 
-    /// Whether the socket answers a ping in time.
     async fn answers(&self, conn: u64) -> bool {
         let (done, answered) = oneshot::channel();
         {
@@ -665,7 +600,6 @@ impl WorkerHub {
         matches!(tokio::time::timeout(DUPLICATE_PING, answered).await, Ok(Ok(())))
     }
 
-    /// Hold one worker's socket until it closes.
     pub async fn serve_worker(self: Arc<Self>, socket: Socket) {
         let conn = self.next_conn.fetch_add(1, Ordering::SeqCst);
         let (out, mut outgoing) = mpsc::unbounded_channel();
@@ -764,9 +698,7 @@ impl WorkerHub {
         }
     }
 
-    /// Fence and renew a workstream lease message. A stale one writes
-    /// nothing and gets the error that makes the worker abandon the run; a
-    /// heartbeat is answered here. True when the message is current.
+    /// True when the message is current; a heartbeat is answered here.
     async fn fenced(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) -> bool {
         let outcome = async {
             let Some(lease) = lease_fence::fence_lease(&self.db, runtime_id, &Fence::of(message)).await? else { return Ok(None) };
@@ -788,10 +720,7 @@ impl WorkerHub {
         }
     }
 
-    /// A design turn's lease message (`design_agent`): heartbeats and events
-    /// are fenced and stored before the worker's next frame is read; a
-    /// completion is recorded in a task of its own, then the slot is free
-    /// (`released`) and dispatch runs.
+    /// Events are stored before the next frame is read; a completion runs in its own task.
     async fn design_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         if kind != LeaseMessageKind::Complete {
             match design_agent::on_message(&self.db, runtime_id, &message).await {
@@ -816,7 +745,7 @@ impl WorkerHub {
         });
     }
 
-    /// End the design turns no worker can still be running after a restart; once this server grants them.
+    /// End the design turns no worker can still be running after a restart.
     pub async fn recover_turns(&self) {
         match design_agent::recover(&self.db).await {
             Ok(0) => {}
@@ -831,10 +760,7 @@ impl WorkerHub {
         self.recover_chat_turns().await;
     }
 
-    /// A workstream run's event or completion, taken here (`workstream_turns`).
-    /// Events are stored before the next frame is read, so they keep the
-    /// worker's order; a completion is fenced in order, then finished in its
-    /// own task so the worker's heartbeats keep flowing meanwhile.
+    /// Events are stored before the next frame is read to keep the worker's order; a completion finishes in its own task so heartbeats keep flowing.
     async fn run_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         let fence = Fence::of(&message);
         let fenced = match kind {
@@ -865,9 +791,7 @@ impl WorkerHub {
         });
     }
 
-    /// A plugin node turn's heartbeat, event or completion (`NodeTurnSource`).
-    /// A completion hands the result to the node's plugin in a task of its
-    /// own, then frees its slot.
+    /// A completion hands the result to the node's plugin in its own task.
     async fn node_message(self: &Arc<Self>, conn: u64, runtime_id: &str, host: &Arc<PluginHost>, agent: &str, kind: LeaseMessageKind, message: Value) {
         let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
         if !host.handles_turns(agent) {
@@ -901,15 +825,11 @@ impl WorkerHub {
         }
     }
 
-    /// A node turn left its runtime: the slot is free.
     fn node_released(&self, runtime_id: &str) {
         self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
     }
 
-    /// A planning, breakout or canvas turn's heartbeat, event or completion
-    /// (`planning_turns::handle`). Events are stored before the next frame is
-    /// read; a completion runs in its own task, since it may deliver the
-    /// chat's next message.
+    /// A completion runs in its own task, since it may deliver the chat's next message.
     async fn planning_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         let hub = self.clone();
         let runtime_id = runtime_id.to_string();
@@ -931,8 +851,6 @@ impl WorkerHub {
         }
     }
 
-    /// A Head of Product or voice turn's heartbeat, event or completion
-    /// (`supervisor_turns::handle`), as `planning_message` takes a planning one.
     async fn supervisor_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         let hub = self.clone();
         let runtime_id = runtime_id.to_string();
@@ -954,19 +872,17 @@ impl WorkerHub {
         }
     }
 
-    /// A chat turn left its runtime: the slot is free and the chat hears it changed.
     fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
         self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
     }
 
-    /// A planning turn was granted here: the chat's clients refetch.
     pub(crate) async fn chat_turn_leased(&self, surface: &str, chat_id: &str) {
         if let Err(err) = planning_turns::chat_changed(&self.db, surface, chat_id).await {
             eprintln!("[server] announcing a {surface} lease failed: {err:#}");
         }
     }
 
-    /// At boot, before any worker is admitted: end the planning turns no worker can still run, and deliver what waited behind completed ones.
+    /// At boot, before any worker is admitted.
     async fn recover_chat_turns(&self) {
         match planning_turns::recover(self).await {
             Ok(0) => {}
@@ -985,10 +901,7 @@ impl WorkerHub {
         }
     }
 
-    /// `onComplete` after the fence: the pushed commit is integrated, the run
-    /// finished (`run_completion`), then its slot is free and dispatch
-    /// wakes (`released`). `integrated` is the integration's outcome when a
-    /// taken completion is finished again after a restart that already ran it.
+    /// `integrated` is the integration's outcome when a completion is finished again after a restart that already ran it.
     async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value, integrated: Option<Option<String>>) -> anyhow::Result<()> {
         lease_fence::note_resumed(&self.db, lease).await?;
         let context = &self.runs;
@@ -1009,9 +922,7 @@ impl WorkerHub {
         finished
     }
 
-    /// Rebuild the workstream leases after a restart; before any worker is
-    /// admitted. A run whose completion was taken before the restart is
-    /// finished from it, in a task of its own as `run_message` does.
+    /// Before any worker is admitted; a run whose completion was taken before the restart is finished from it.
     pub async fn recover_leases(self: &Arc<Self>) {
         let recovered = match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
             Ok(recovered) => recovered,
@@ -1033,7 +944,6 @@ impl WorkerHub {
         }
     }
 
-    /// End leases whose time ran out, for as long as the server runs.
     pub async fn run_expiry(self: Arc<Self>) {
         loop {
             match lease_fence::expire(&self.db).await {
@@ -1240,12 +1150,11 @@ impl WorkerHub {
         self.send(conn, &json!({ "type": "plugins.update", "plugins": plugins }));
     }
 
-    /// The worker halves this server's plugin host packaged after a reload (`pushWorkerPlugins`).
     pub fn set_worker_plugins(&self, packages: Value) {
         self.replace_plugins(packages);
     }
 
-    /// Keep the worker halves and send them to every approved worker; an unapproved one gets no plugin code.
+    /// An unapproved worker gets no plugin code.
     fn replace_plugins(&self, packages: Value) {
         let approved: Vec<u64> = {
             let mut state = self.state();
@@ -1278,7 +1187,6 @@ impl WorkerHub {
         }
     }
 
-    /// The sealed vault key, credential ciphertexts and broker-held accounts for one approved runtime.
     async fn vault_delivery(&self, runtime_id: &str, fingerprint: Option<&str>) -> anyhow::Result<Map<String, Value>> {
         let mut delivery = Map::new();
         delivery.insert("vaultKey".into(), vault_envelope_for_runtime(&self.db, runtime_id, fingerprint).await?);
@@ -1287,8 +1195,7 @@ impl WorkerHub {
         Ok(delivery)
     }
 
-    /// Send every approved connection a fresh vault copy; a runtime whose wrap
-    /// is missing gets an explicit null, so a stale key cannot outlive its approval.
+    /// A runtime whose wrap is missing gets an explicit null, so a stale key cannot outlive its approval.
     pub async fn push_vault(&self) {
         let approved: Vec<(String, u64)> = {
             let state = self.state();
@@ -1317,8 +1224,7 @@ impl WorkerHub {
         }
     }
 
-    /// `cancelRun`: tell the worker holding a cancelled run's lease to stop,
-    /// keeping its work when a steering message stopped it.
+    /// Keeps the work when a steering message stopped the run.
     pub async fn cancel_run(&self, run_id: &str) -> anyhow::Result<()> {
         let holder: Option<String> =
             sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")
@@ -1357,15 +1263,12 @@ impl WorkerHub {
         }
     }
 
-    /// The open connection holding a runtime id.
     fn open_conn(&self, runtime_id: &str) -> Option<u64> {
         let state = self.state();
         state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| live.conn)
     }
 
-    /// What the stream announces that workers must hear: a cancelled run and finished workstreams reach the
-    /// workers from here, and dispatch runs when work is queued (`run.queued`,
-    /// the `planning`, `design` and `board` hints) and every five seconds.
+    /// Dispatch runs on `run.queued`, the `planning`, `design` and `board` hints, and every five seconds.
     pub async fn run_bridge(self: Arc<Self>, url: String) {
         let sweeper = self.clone();
         tokio::spawn(async move {
@@ -1378,7 +1281,7 @@ impl WorkerHub {
         loop {
             let listening = async {
                 let mut listener = sqlx::postgres::PgListener::connect(&url).await?;
-                listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
+                listener.listen(STREAM_NOTIFY_CHANNEL).await?;
                 anyhow::Ok(listener)
             };
             match listening.await {
@@ -1431,9 +1334,7 @@ impl WorkerHub {
         }
     }
 
-    /// Act on the committed approval of the live connections (all, or one
-    /// runtime's): trust an approved one, close a rejected, removed or
-    /// unapproved one.
+    /// Trust an approved connection; close a rejected, removed or unapproved one.
     pub async fn reconcile(&self, runtime_id: Option<&str>) {
         let entries: Vec<(String, u64, bool)> = self
             .state()
@@ -1484,8 +1385,7 @@ impl WorkerHub {
         self.close(conn, code, reason);
     }
 
-    /// `WorkerHub.desktopExec`: one operation on a virtual desktop, on the
-    /// computer the run (or the kept desktop) is on and nowhere else.
+    /// On the computer the run (or the kept desktop) is on and nowhere else.
     pub async fn desktop_exec(&self, request: DesktopRequest<'_>) -> ExecAnswer {
         let target = {
             let state = self.state();
@@ -1520,11 +1420,7 @@ impl WorkerHub {
         self.request_runtime(conn, request.runtime_id, &format!("running desktop {}", request.op), wait, timeout_detail, message).await
     }
 
-    /// `execInWorkspace`: run one playbook command in a workstream's checkout,
-    /// on the computer named while it is connected, else on `rt_local` or the
-    /// first connected one. A computer that keeps its own checkouts (`git`)
-    /// resolves the path itself, so `workspace` goes only to one that shares
-    /// this server's disk, unless it names a checkout on that computer.
+    /// A `git` computer resolves the path itself, so `workspace` goes only to one that shares this disk unless it names a checkout there.
     pub async fn exec_in_workspace(&self, request: ExecRequest<'_>) -> ExecAnswer {
         let target = {
             let state = self.state();
@@ -1562,9 +1458,7 @@ impl WorkerHub {
         self.request_runtime_with(conn, &target_id, &doing, (wait, timeout_detail), Waiting { request_id: None, progress: request.on_progress }, message).await
     }
 
-    /// `requestRuntime` for a request about a computer rather than a run:
-    /// the named runtime while it is connected, else `rt_local` (the
-    /// machine `pnpm dev` and the desktop app start) or the first connected.
+    /// `rt_local` is the machine `pnpm dev` and the desktop app start.
     async fn request_machine(&self, runtime_id: Option<&str>, doing: &str, nobody: &str, wait: Duration, timeout_detail: &str, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
         let target = {
             let state = self.state();
@@ -1582,7 +1476,6 @@ impl WorkerHub {
         self.request_runtime(conn, &target_id, doing, wait, timeout_detail.to_string(), message).await
     }
 
-    /// `installSandbox`: install OpenShell on a runtime's host.
     pub async fn install_sandbox(&self, runtime_id: Option<&str>) -> ExecAnswer {
         self.request_machine(
             runtime_id,
@@ -1595,7 +1488,6 @@ impl WorkerHub {
         .await
     }
 
-    /// `refreshModels`: re-read a harness's live model list (or every one's) on a runtime.
     pub async fn refresh_models(&self, harness_id: Option<&str>, runtime_id: Option<&str>) -> ExecAnswer {
         self.request_machine(
             runtime_id,
@@ -1614,7 +1506,7 @@ impl WorkerHub {
         .await
     }
 
-    /// `installHarness`: install one harness CLI on a runtime's machine; it re-registers before it answers.
+    /// The harness re-registers before it answers.
     pub async fn install_harness(&self, runtime_id: &str, harness_id: &str) -> ExecAnswer {
         self.request_machine(
             Some(runtime_id),
@@ -1627,12 +1519,11 @@ impl WorkerHub {
         .await
     }
 
-    /// `investigateUnavailable`: why a runtime cannot run investigation commands now, in words for the agent.
+    /// In words for the agent.
     pub fn investigate_unavailable(&self, runtime_id: &str) -> Option<String> {
         self.investigate_refusal(runtime_id, false)
     }
 
-    /// `investigateLiveUnavailable`: why it cannot run one with a grant's credential now.
     pub fn investigate_live_unavailable(&self, runtime_id: &str) -> Option<String> {
         self.investigate_refusal(runtime_id, true)
     }
@@ -1654,13 +1545,11 @@ impl WorkerHub {
         None
     }
 
-    /// Runtimes that are connected now, by id.
     pub fn online_runtime_ids(&self) -> std::collections::HashSet<String> {
         let state = self.state();
         state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|(id, _)| id.clone()).collect()
     }
 
-    /// `WorkerHub.investigateExec`: one investigation command on a runtime, outside any checkout.
     pub async fn investigate_exec(&self, request: InvestigateRequest<'_>) -> ExecAnswer {
         let unavailable =
             if request.credentials.is_empty() { self.investigate_unavailable(request.runtime_id) } else { self.investigate_live_unavailable(request.runtime_id) };
@@ -1698,9 +1587,7 @@ impl WorkerHub {
         self.request_runtime_with(conn, request.runtime_id, "running an investigation command", (wait, timeout_detail), waiting, message).await
     }
 
-    /// Write one approved credential, sealed to the runtime's key, into a run's
-    /// checkout on the computer the run is on and nowhere else. The answer
-    /// names the path and size; the value never comes back.
+    /// The answer names the path and size; the value never comes back.
     pub async fn credential_file_write(&self, request: CredentialFileRequest<'_>) -> ExecAnswer {
         let target = {
             let state = self.state();
@@ -1732,7 +1619,7 @@ impl WorkerHub {
         self.request_runtime(conn, request.runtime_id, "writing a credential file", CREDENTIAL_FILE_TIMEOUT, timeout_detail, message).await
     }
 
-    /// End a running `investigate_exec`; its result arrives with the output so far.
+    /// Its result arrives with the output so far.
     pub fn stop_investigation(&self, runtime_id: &str, request_id: &str) -> bool {
         let conn = {
             let state = self.state();
@@ -1743,7 +1630,6 @@ impl WorkerHub {
         true
     }
 
-    /// `requestRuntime`: send one request to a worker and wait for its result.
     async fn request_runtime(&self, conn: u64, runtime_id: &str, doing: &str, wait: Duration, timeout_detail: String, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
         self.request_runtime_with(conn, runtime_id, doing, (wait, timeout_detail), Waiting::default(), message).await
     }
@@ -1772,7 +1658,6 @@ impl WorkerHub {
         }
     }
 
-    /// The waiter for this server's request a result answers, removed from the table; `None` when it is not one of them.
     fn take_waiter(&self, runtime_id: &str, message: &Value) -> Option<RuntimeWaiter> {
         let request_id = message.get("requestId").and_then(Value::as_str)?;
         let mut state = self.state();
@@ -1782,8 +1667,7 @@ impl WorkerHub {
         state.runtime_requests.remove(request_id)
     }
 
-    /// A worker frame this server answers itself: a result for one of its own requests, a credential or allowance
-    /// report, or `broker.token`. False when it is none of those.
+    /// False when the frame is not one this server answers itself.
     async fn reported(&self, conn: u64, runtime_id: &str, message: &Value) -> bool {
         let kind = message.get("type").and_then(Value::as_str).unwrap_or_default();
         let outcome = match kind {
@@ -1819,7 +1703,7 @@ impl WorkerHub {
         true
     }
 
-    /// What an install or a model refresh changed on the worker's machine; a failed write never swallows the result.
+    /// A failed write never swallows the result.
     async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
         let written = match kind {
             "sandbox.install.result" => match message.get("sandbox").filter(|sandbox| js::truthy(Some(sandbox))) {
@@ -1841,7 +1725,7 @@ impl WorkerHub {
         Ok(())
     }
 
-    /// `answerBrokerToken`: a token for this approved connection to read one account's allowance, sent to this socket only.
+    /// Sent to this socket only.
     async fn answer_broker_token(&self, conn: u64, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
         let Some(request_id) = message.get("requestId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return Ok(()) };
         let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
@@ -1863,7 +1747,6 @@ impl WorkerHub {
         Ok(())
     }
 
-    /// Hand a progress line to this server's request it belongs to; false when it is not one of them.
     fn progressed(&self, runtime_id: &str, message: &Value) -> bool {
         let Some(request_id) = message.get("requestId").and_then(Value::as_str) else { return false };
         let progress = {
@@ -1909,7 +1792,7 @@ impl WorkerHub {
         }
     }
 
-    /// The open connections that take leases, as `(conn, runtime id, incarnation, over git)` in the order dispatch visits them.
+    /// `(conn, runtime id, incarnation, over git)` in the order dispatch visits them.
     pub(crate) fn leasing_connections(&self) -> Vec<(u64, String, Option<String>, bool)> {
         let state = self.state();
         let mut live: Vec<(&String, &Live)> = state
@@ -1921,7 +1804,6 @@ impl WorkerHub {
         live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone(), live.mode == Some("git"))).collect()
     }
 
-    /// Dispatch whenever a pass is asked for (`wake`), for as long as the server runs.
     pub async fn run_dispatch(self: Arc<Self>) {
         loop {
             self.dispatch_wanted.notified().await;

@@ -1,14 +1,4 @@
-//! The one read cache every view and chat reads through: the last-known
-//! answer of a GET, kept in memory and on disk, so a view paints what the app
-//! already holds and revalidates in the background.
-//!
-//! - Bounded: at most [`MAX_ENTRIES`] entries and [`MAX_BYTES`] of body text,
-//!   least recently used first out, in memory and in the file alike.
-//! - Safe: only [`cacheable`] paths are kept, a body that has a secret-looking
-//!   key is never kept, and the token is never written (the scope is a hash
-//!   of origin and token). A different scope, a rejected token or
-//!   [`ReadCache::clear`] drops everything.
-//! - Honest: an entry knows its age, so callers can tell cached from fresh.
+//! Never keeps a secret-looking body or the token; the scope is a hash of origin and token.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -18,20 +8,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MAX_ENTRIES: usize = 256;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
-/// How often the file is rewritten at most.
 const PERSIST_EVERY: Duration = Duration::from_secs(2);
 const FILE: &str = "read-cache.json";
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Where caches created from now on persist. Set once by the host; without it
-/// the cache is memory only.
+/// Without it the cache is memory only.
 pub fn set_dir(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
 
-/// Prefixes of the read-mostly paths worth keeping. Credentials, vaults,
-/// brokers, accounts and integration reads are not among them.
 pub fn cacheable(path: &str) -> bool {
     let route = path.split('?').next().unwrap_or(path);
     const PREFIXES: [&str; 6] = [
@@ -48,8 +34,6 @@ pub fn cacheable(path: &str) -> bool {
     if PREFIXES.iter().any(|prefix| route.starts_with(prefix)) {
         return true;
     }
-    // A project's own pages, but not what holds access: integrations,
-    // environments, tools and MCP clients stay live.
     const LIVE: [&str; 6] = [
         "integrations",
         "environments",
@@ -62,7 +46,6 @@ pub fn cacheable(path: &str) -> bool {
     matches!(parts.as_slice(), ["api", "projects", _, section, ..] if !LIVE.contains(section))
 }
 
-/// Whether a body names something that looks like a secret.
 pub fn has_secret(value: &Value) -> bool {
     match value {
         Value::Object(map) => map.iter().any(|(key, value)| {
@@ -91,7 +74,6 @@ struct Entry {
     used: u64,
 }
 
-/// A cached read: the value and how old it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cached {
     pub value: Value,
@@ -114,8 +96,7 @@ pub struct ReadCache {
 }
 
 impl ReadCache {
-    /// A cache for `scope` (a digest, never a credential), persisted under the
-    /// directory from [`set_dir`] when there is one.
+    /// `scope` is a digest, never a credential.
     pub fn new(scope: String) -> Self {
         Self::at(scope, DIR.get().map(|dir| dir.join(FILE)))
     }
@@ -143,7 +124,6 @@ impl ReadCache {
             return;
         };
         if root.get("scope").and_then(Value::as_str) != Some(self.scope.as_str()) {
-            // Another account or origin wrote it: it is not ours to show.
             let _ = std::fs::remove_file(file);
             return;
         }
@@ -175,7 +155,6 @@ impl ReadCache {
         evict(&mut inner);
     }
 
-    /// The last-known answer for `path`, however old.
     pub fn peek(&self, path: &str) -> Option<Cached> {
         let mut inner = self.lock();
         inner.tick += 1;
@@ -187,8 +166,6 @@ impl ReadCache {
         Some(Cached { value, age })
     }
 
-    /// Keep a fresh answer. Not cacheable paths and bodies with secrets are
-    /// refused (and drop an older entry for the path).
     pub fn put(&self, path: &str, value: &Value) {
         if !cacheable(path) || has_secret(value) {
             self.forget(path);
@@ -221,7 +198,6 @@ impl ReadCache {
         self.persist(false);
     }
 
-    /// Drop one path (a 404 or 403: the access is gone).
     pub fn forget(&self, path: &str) {
         let mut inner = self.lock();
         if let Some(old) = inner.entries.remove(path) {
@@ -230,8 +206,6 @@ impl ReadCache {
         }
     }
 
-    /// After a write: what is held may be out of date, so none of it counts
-    /// as fresh any more. It still paints while the refresh runs.
     pub fn mark_stale(&self) {
         let mut inner = self.lock();
         for entry in inner.entries.values_mut() {
@@ -240,7 +214,6 @@ impl ReadCache {
         inner.dirty = true;
     }
 
-    /// Sign-out, account switch or rejected token: nothing stays.
     pub fn clear(&self) {
         {
             let mut inner = self.lock();
@@ -265,7 +238,6 @@ impl ReadCache {
         self.lock().bytes
     }
 
-    /// Write the file now (`force`) or when the last write is old enough.
     pub fn persist(&self, force: bool) {
         let Some(file) = &self.file else { return };
         let text = {

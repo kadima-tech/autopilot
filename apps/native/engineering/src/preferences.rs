@@ -1,10 +1,3 @@
-//! The Preferences window: every app-wide setting, in a window of its own.
-//!
-//! Opened from the app menu (Settings…, ⌘,) or File → Preferences…, the way
-//! desktop applications do it. One window is reused: opening it again brings
-//! the existing one forward. It hosts the view the layout places in
-//! Preferences, which the main window keeps up to date.
-
 use autopilot_shared::window_capture::CaptureFlags;
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme};
@@ -32,9 +25,6 @@ impl Render for PreferencesWindow {
     }
 }
 
-/// Bring the open Preferences window forward, or open one on `screen`.
-/// `capture` is the development harness's screenshot of the new window,
-/// taken at `size` when the harness asks for one.
 pub fn open(
     existing: Option<WindowHandle<PreferencesWindow>>,
     screen: AnyView,

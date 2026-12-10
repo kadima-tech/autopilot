@@ -1,18 +1,4 @@
-//! The credential broker: the Settings read (accounts, each subscription
-//! harness's readiness and the broker's public key), connecting,
-//! reconnecting and revoking an account, recording live billing evidence,
-//! sealing the vault key to the broker, swapping its tokens in a vault
-//! rotation, and minting (`POST /api/broker/mint`): a lease's capability is
-//! checked, and the vendor's single-use refresh token is spent under a
-//! durable refresh lease with crash recovery and the access-token cache.
-//! Never a refresh token or ciphertext in an answer. The TypeScript API keeps
-//! its copy of the mint path (`mintFor` in `credential-broker.ts`) for
-//! `mintUsageToken`, which its worker hub calls over a runtime's socket, and
-//! its billing resolution for the chat turns and grants it still builds; both
-//! share these rows and the refresh lease, so the two processes never spend
-//! one lineage at once. A workstream grant built here resolves its billing
-//! and mint capability with `resolve_billing` and `issue_broker_capability`
-//! (`resolveBilling`, `issueBrokerCapability`).
+//! Subscription accounts, the sealed vault key and minting; an answer never carries a refresh token or ciphertext.
 
 use autopilot_contracts::credential_broker::{
     broker_provider_defaults, is_subscription_harness, reconnect_instruction, reconnect_reason_label, subscription_harness_name,
@@ -36,21 +22,18 @@ use crate::profile_scope::current;
 mod mint;
 pub use mint::{mint_broker_token, mint_usage_token, MintRefusal, Minted};
 
-/// The single sealed vault-key row.
 const BROKER_VAULT_ROW: &str = "broker_install";
 
 const ACCOUNT_COLUMNS: &str = "id, profile_id, harness_id, display_name, account_id, plan_type, status, status_reason, billing_evidence,
     access_expires_at, last_refresh_at, last_mint_at, revoked_at, created_at, updated_at";
 
-/// The X25519 secret that opens the sealed vault key: `AUTOPILOT_BROKER_SECRET_KEY`
-/// (or `_FILE`) as a 32-byte base64url key, never a database column.
+/// A 32-byte base64url key from `AUTOPILOT_BROKER_SECRET_KEY` (or `_FILE`), never a database column.
 fn broker_secret_key() -> Option<String> {
     let secret = auth::secret(&|name| std::env::var(name).ok(), "AUTOPILOT_BROKER_SECRET_KEY").ok().flatten()?;
     let shaped = secret.len() == 43 && secret.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
     shaped.then_some(secret)
 }
 
-/// The broker's public key, or `None` when the install has not configured a broker.
 fn broker_public_key() -> Option<String> {
     sealed_box_public_key_for(&broker_secret_key()?).ok()
 }
@@ -103,7 +86,7 @@ fn action_for(account: Option<&BrokerAccountView>) -> Option<String> {
     }
 }
 
-/// The Settings read: metadata only, no ciphertext and no token.
+/// Metadata only: no ciphertext and no token.
 pub async fn settings(db: &PgPool) -> anyhow::Result<BrokerSettingsView> {
     refresh_harness_registry(db).await?;
     let public_key = broker_public_key();
@@ -147,13 +130,13 @@ pub async fn settings(db: &PgPool) -> anyhow::Result<BrokerSettingsView> {
     })
 }
 
-/// One account as the connect and reconnect requests give it; any field may be malformed.
+/// Any field may be malformed.
 pub struct SaveAccountInput {
     pub harness_id: Value,
     pub display_name: Value,
     pub account_id: Value,
     pub plan_type: Value,
-    /// The profile this account is added as (Add account creates it first).
+    /// Add account creates the profile first.
     pub profile_id: Value,
     pub ciphertext: Value,
     pub token_endpoint: Value,
@@ -161,7 +144,7 @@ pub struct SaveAccountInput {
     pub oauth_scope: Value,
 }
 
-/// A request string trimmed and cut to `max` UTF-16 units; anything else is empty.
+/// Trimmed and cut to `max` UTF-16 units; anything else is empty.
 fn text(value: &Value, max: usize) -> String {
     value.as_str().map(|text| js::truncate(js::trim(text), max)).unwrap_or_default()
 }
@@ -180,10 +163,7 @@ async fn end_refresh_lineage(tx: &mut PgConnection, id: &str) -> sqlx::Result<()
     Ok(())
 }
 
-/// Store one subscription account, or refresh the one with the same vendor
-/// account id: re-enrolling clears its failure state and bumps the
-/// generation, so leases issued before cannot mint. Connected runtimes are
-/// sent a fresh vault in the same transaction.
+/// Re-enrolling the same vendor account clears its failure state and bumps the generation, so earlier leases cannot mint.
 pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Result<Result<BrokerAccountView, &'static str>> {
     refresh_harness_registry(db).await?;
     let Some(harness_id) = input.harness_id.as_str().filter(|id| is_subscription_harness(id)) else {
@@ -284,7 +264,7 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
     }
 }
 
-/// The stored fields a reconnect keeps unless the request replaces them, or `None` for an unknown account.
+/// The stored fields a reconnect keeps unless the request replaces them.
 pub async fn reconnect_input(db: &PgPool, id: &str, body: &Value) -> sqlx::Result<Option<SaveAccountInput>> {
     let Some(row) = sqlx::query("select harness_id, display_name, account_id, plan_type, token_endpoint, client_id, oauth_scope from broker_accounts where id = $1")
         .bind(id)
@@ -313,8 +293,7 @@ pub async fn reconnect_input(db: &PgPool, id: &str, body: &Value) -> sqlx::Resul
     }))
 }
 
-/// Change one account in a transaction that also records `action` in the
-/// ledger; `None` when there is no such account.
+/// Records `action` in the ledger in the same transaction.
 async fn change_account(db: &PgPool, id: &str, update: &str, action: &str, announce: bool) -> anyhow::Result<Option<BrokerAccountView>> {
     refresh_harness_registry(db).await?;
     let Some(row) = sqlx::query("select harness_id, display_name, account_id from broker_accounts where id = $1").bind(id).fetch_optional(db).await? else {
@@ -344,8 +323,7 @@ async fn change_account(db: &PgPool, id: &str, update: &str, action: &str, annou
     Ok(account_row(db, id).await?.map(|row| account_view(&row)).transpose()?)
 }
 
-/// Mark the account revoked and destroy its refresh-token ciphertext;
-/// connected runtimes stop reading its allowance.
+/// Destroys the refresh-token ciphertext; connected runtimes stop reading its allowance.
 pub async fn revoke_account(db: &PgPool, id: &str) -> anyhow::Result<Option<BrokerAccountView>> {
     change_account(
         db,
@@ -361,7 +339,6 @@ pub async fn revoke_account(db: &PgPool, id: &str) -> anyhow::Result<Option<Brok
     .await
 }
 
-/// The active accounts whose allowance an approved runtime reads (`brokerUsageProfiles`).
 pub async fn broker_usage_profiles(db: &PgPool) -> sqlx::Result<Vec<Value>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "select profile_id, harness_id from broker_accounts
@@ -373,9 +350,7 @@ pub async fn broker_usage_profiles(db: &PgPool) -> sqlx::Result<Vec<Value>> {
     Ok(rows.into_iter().map(|(profile_id, harness_id)| json!({ "profileId": profile_id, "harnessId": harness_id })).collect())
 }
 
-/// Record that a live billing test passed. Only this explicit operator
-/// action moves a harness from credit-backed labelling to proven; a
-/// successful mint does not prove how the vendor billed it.
+/// Only this explicit operator action proves billing; a successful mint does not prove how the vendor billed it.
 pub async fn record_billing_evidence(db: &PgPool, id: &str) -> anyhow::Result<Option<BrokerAccountView>> {
     change_account(
         db,
@@ -387,8 +362,7 @@ pub async fn record_billing_evidence(db: &PgPool, id: &str) -> anyhow::Result<Op
     .await
 }
 
-/// Store the vault key sealed to the broker's public key. The plaintext key
-/// never arrives here; the broker opens the envelope in memory when it mints.
+/// The plaintext key never arrives here; the broker opens the envelope in memory when it mints.
 pub async fn save_vault_key(db: &PgPool, envelope: &Value, fingerprint: &Value) -> anyhow::Result<Result<Option<String>, &'static str>> {
     if !is_sealed_box_envelope(envelope) {
         return Ok(Err("The sealed vault key is malformed"));
@@ -420,9 +394,7 @@ pub async fn save_vault_key(db: &PgPool, envelope: &Value, fingerprint: &Value) 
     Ok(Ok(fingerprint))
 }
 
-/// `applyBrokerRotation`: swap the re-encrypted refresh tokens in the vault
-/// rotation's transaction. The sealed vault key is dropped with the old key,
-/// so a forgotten re-seal fails closed instead of minting with a stale key.
+/// Runs in the vault rotation's transaction; the sealed vault key is dropped with the old key, so a forgotten re-seal fails closed.
 pub async fn apply_rotation(tx: &mut PgConnection, replacements: &IndexMap<String, CredentialCiphertext>) -> anyhow::Result<()> {
     for (id, ciphertext) in replacements {
         sqlx::query(
@@ -442,7 +414,6 @@ pub async fn apply_rotation(tx: &mut PgConnection, replacements: &IndexMap<Strin
 /// How a run on a harness the broker does not serve pays: whatever it signs in with.
 pub const OWN_SIGN_IN_LABEL: &str = "Harness sign-in";
 
-/// What `resolveBilling` decides from.
 pub struct ResolveBillingInput<'a> {
     pub adapter: &'a str,
     pub profile_id: Option<&'a str>,
@@ -450,8 +421,7 @@ pub struct ResolveBillingInput<'a> {
     pub project_configuration: &'a Value,
 }
 
-/// A run's billing (`{ mode, label, source, accountId }`) and the broker
-/// account a subscription run draws on (its row as `select *` reads it), or null.
+/// The account is the broker row as `select *` reads it, or null.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedBilling {
     pub billing: Value,
@@ -464,7 +434,7 @@ async fn broker_account(db: &PgPool, sql: &str, key: &str) -> sqlx::Result<Optio
     Ok(sqlx::query(sql).bind(key).bind(current()).fetch_optional(db).await?.map(|row| Value::Object(crate::db::node_row(&row))))
 }
 
-/// `accountKeyBilling`: `credits` when the profile holds an API key (a credits method).
+/// `credits` when the profile holds an API key.
 async fn account_key_billing(db: &PgPool, profile_id: Option<&str>) -> sqlx::Result<Option<BillingMode>> {
     let Some(profile_id) = profile_id else { return Ok(None) };
     let kinds: Vec<String> = sqlx::query_scalar("select kind from harness_credentials where profile_id = $1").bind(profile_id).fetch_all(db).await?;
@@ -478,9 +448,7 @@ async fn account_key_billing(db: &PgPool, profile_id: Option<&str>) -> sqlx::Res
     Ok(credits.then_some(BillingMode::Credits))
 }
 
-/// `resolveBilling`: how a run pays, decided before it is leased. Profile
-/// beats project, an absent setting is credits, and a subscription run needs
-/// a healthy broker account now; it never falls back to credits.
+/// Profile beats project, an absent setting is credits, and a subscription run needs a healthy broker account now; it never falls back to credits.
 pub async fn resolve_billing(db: &PgPool, input: &ResolveBillingInput<'_>) -> anyhow::Result<Result<ResolvedBilling, String>> {
     let profile_id = input.profile_id.filter(|id| !id.is_empty());
     let linked = match profile_id {
@@ -555,7 +523,7 @@ pub async fn resolve_billing(db: &PgPool, input: &ResolveBillingInput<'_>) -> an
     }))
 }
 
-/// `Number(account.generation ?? 1)`.
+/// Defaults to 1.
 fn generation_of(account: &Value) -> i64 {
     match account.get("generation") {
         Some(Value::Number(number)) => number.as_i64().unwrap_or(1),
@@ -564,13 +532,12 @@ fn generation_of(account: &Value) -> i64 {
     }
 }
 
-/// `issueBrokerCapability` for a workstream lease: the mint capability bound
-/// to its `leases` row; none for a credits run.
+/// Bound to the lease's `leases` row; none for a credits run.
 pub async fn issue_broker_capability(db: &PgPool, lease_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
     issue_capability(db, "leases", lease_id, billing, account).await
 }
 
-/// `billChatTurn`: a claimed turn's billing and mint capability, kept on its row in `table` (`chat_turns` or `node_turns`), or why it cannot be billed.
+/// Kept on the turn's row in `table` (`chat_turns` or `node_turns`).
 pub async fn bill_turn(db: &PgPool, table: &str, turn_id: &str, input: &ResolveBillingInput<'_>) -> anyhow::Result<Result<(Value, Option<Value>), String>> {
     match resolve_billing(db, input).await? {
         Ok(resolved) => {

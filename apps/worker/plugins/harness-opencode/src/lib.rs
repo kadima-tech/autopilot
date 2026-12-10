@@ -1,5 +1,3 @@
-//! OpenCode on the worker: `opencode run --format json`, and its CLI's own
-//! model list.
 
 mod local;
 
@@ -45,20 +43,17 @@ impl WorkerHarness for OpenCode {
     }
 }
 
-/// The plugin `autopilot.harness-opencode`.
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-opencode", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(OpenCode)] }
 }
 
-/// `opencode models` prints one `provider/model` per line; metadata lines
-/// are ignored rather than turned into fake models.
+/// Metadata lines are ignored rather than turned into fake models.
 pub fn parse_opencode_models(text: &str) -> Vec<HarnessModel> {
     static MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.:/@+-]+)$").unwrap());
     let models = clean_lines(text).iter().map(|raw| strip_bullet(raw)).filter(|line| MODEL.is_match(line)).map(|line| from_id(&line, None)).collect();
     dedupe(models)
 }
 
-/// What `opencode run --format json` gathered for the run.
 pub(crate) struct Stream {
     pub error: String,
     pub last_text: String,
@@ -72,12 +67,6 @@ impl Stream {
     }
 }
 
-/// The platform — not the harness — owns the worktree, branch and commit.
-/// OpenCode is pointed at a directory we created and told to work there.
-///
-/// Verified against `opencode run --format json`: newline-delimited events
-/// `{ type: "step_start" | "step_finish" | "text" | "tool_use" | "error", part? }`
-/// with tool state under `part.state` and errors under `error.data`.
 fn run_model(ctx: &AdapterContext) -> anyhow::Result<(String, Option<local::LocalModel>)> {
     let base = setting(ctx, "baseUrl");
     let chosen = ctx.model.trim();
@@ -94,14 +83,12 @@ fn run_model(ctx: &AdapterContext) -> anyhow::Result<(String, Option<local::Loca
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("opencode", "opencode");
     let (model, server) = run_model(ctx)?;
-    // Workstream-scoped: OpenCode keeps its sessions in XDG_DATA_HOME, so a
-    // per-run directory would make the next turn's `--session` unresolvable.
+    // Workstream-scoped: OpenCode keeps sessions in XDG_DATA_HOME, so a per-run directory would make the next `--session` unresolvable.
     let home = session_home(ctx, "opencode-home").await?;
     for dir in ["data", "cache", "state"] {
         tokio::fs::create_dir_all(home.join(dir)).await?;
     }
     ctx.step(format!("Starting OpenCode ({model})"), 1, 3);
-    // An imported profile wins over the ambient config.
     let profile_env = match ctx.profile.as_ref() {
         Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
         None => Default::default(),
@@ -174,7 +161,6 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
     }
     let part_text = || part.and_then(|p| p.get("text")).and_then(Value::as_str).unwrap_or_default().to_owned();
     if kind == "reasoning" || part.and_then(|p| p.get("type")).and_then(Value::as_str) == Some("reasoning") {
-        // Reasoning is context for the user, not the answer.
         let text = part_text();
         if !text.trim().is_empty() {
             ctx.emit("agent.thinking", json!({ "text": text }));

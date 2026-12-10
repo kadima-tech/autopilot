@@ -1,6 +1,4 @@
-//! Outbound HTTP, through `wasi:http`. Only the hosts the plugin's manifest
-//! lists in `server.network` answer; any other is refused before a
-//! connection is made.
+//! Only the hosts the manifest lists in `server.network` answer; any other is refused before a connection is made.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -10,10 +8,8 @@ use wasip2::io::streams::StreamError;
 
 use crate::Result;
 
-/// The most of a response body read.
 const BODY_MAX: usize = 16 << 20;
 
-/// A request to send.
 #[derive(Debug, Clone)]
 pub struct Request {
     pub method: String,
@@ -51,7 +47,6 @@ impl Request {
     }
 }
 
-/// What the server answered.
 #[derive(Debug, Clone)]
 pub struct Response {
     pub status: u16,
@@ -101,7 +96,6 @@ fn method_of(method: &str) -> Method {
     }
 }
 
-/// Send `request` and read the whole response.
 pub fn send(request: Request) -> Result<Response> {
     let (scheme, authority, path) = split(&request.url)?;
     let path = if path.starts_with('?') { format!("/{path}") } else { path.to_string() };

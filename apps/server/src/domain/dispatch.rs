@@ -1,14 +1,4 @@
-//! Dispatch: which connected worker has a free slot, which source's turn it
-//! gets next and, for workstream runs, which queued run. Port of
-//! `WorkerHub.dispatch`, `claimFairly` and the candidate selection of
-//! `WorkstreamTurnSource.claimNext`.
-//!
-//! Every source is granted here (`workstream_grant.rs`, `design_agent.rs`,
-//! `node_turns.rs`, `planning_turns.rs`, `supervisor_turns.rs`) in this
-//! module's order (`SOURCES`), over the workspace mode the hub keeps per
-//! connection. A slot counts the connection's active `leases` rows and the
-//! turns of every other source from their rows. See "Dispatch" in
-//! `docs/server.md`.
+//! A slot counts the connection's active `leases` rows and the turns of every other source from their rows.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,15 +18,13 @@ use crate::domain::planning_turns;
 use crate::domain::supervisor_turns::{self, SUPERVISOR};
 use crate::profile_scope;
 
-/// At most this many dispatch passes follow one wake, as `tick` drains.
 pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
 const NODE: &str = "node";
 const PLANNING: &str = "planning";
-/// The turn sources in the order `claimFairly` takes them.
 pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
-/// The runs `WorkstreamTurnSource.claimNext` considers, oldest first.
+/// Oldest first.
 const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter
    from runs r
    join workstreams w on w.id = r.workstream_id
@@ -45,7 +33,6 @@ const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter
   order by r.created_at asc
   limit 50";
 
-/// One connection that takes leases, as one pass sees it.
 struct Slot {
     conn: u64,
     runtime_id: String,
@@ -58,13 +45,11 @@ struct Slot {
     drained: bool,
 }
 
-/// The workspace modes some leasing connection takes.
 struct Fleet {
     forge: bool,
     mirror: bool,
 }
 
-/// Every connection that takes leases, with what it holds, and the fleet's workspace modes.
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     // Every turn is counted from its rows; the hub decided each connection's workspace mode.
     let connections: Vec<(u64, String, Option<String>, bool, i64)> =
@@ -121,9 +106,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     Ok((slots, fleet))
 }
 
-/// The connected computers' agent slots and the work queued for them, as
-/// `capacityRefusal` reads them (`agentSlots`, `agentCapacity`): the answer
-/// to whether a board start may add another worker now.
+/// Whether a board start may add another worker now.
 pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
     let (slots, _) = leasing_slots(hub).await?;
     if slots.is_empty() {
@@ -157,7 +140,7 @@ pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
     Ok(agent_capacity_refusal(&computers, queued))
 }
 
-/// One pass over every connection with a free slot; true when it granted anything.
+/// True when it granted anything.
 pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     let (mut slots, fleet) = leasing_slots(hub).await?;
     slots.retain(|slot| slot.active < slot.max);
@@ -190,9 +173,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     Ok(granted)
 }
 
-/// `claimFairly`: the sources round-robin from the hub's cursor; the first
-/// that grants wins and the next claim starts after it. A source that fails
-/// is skipped for this claim.
+/// Round-robin from the hub's cursor; the next claim starts after the winner, and a failing source is skipped.
 async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Value> {
     let cursor = hub.cursor();
     for offset in 0..SOURCES.len() {
@@ -217,8 +198,7 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
     None
 }
 
-/// The workstream half of `claimNext`: the oldest queued run this runtime's
-/// adapters run whose workstream has no run in flight (`workstream_grant::claim_run`).
+/// The oldest queued run this runtime runs whose workstream has no run in flight.
 async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
     let db = hub.db();
     let candidates: Vec<(String, String, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
@@ -251,9 +231,7 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
     Ok(None)
 }
 
-/// The node half of `claimNext`: the oldest queued turn this runtime's
-/// adapters run, whose container a plugin in effect handles and whose
-/// workstream has no turn in flight, granted here (`node_turns::claim_turn`).
+/// The oldest queued turn this runtime runs, whose container a plugin handles and whose workstream has no turn in flight.
 async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     let context = hub.run_context();
     let (candidates, mut busy) = node_turns::candidates(hub.db()).await?;
@@ -272,7 +250,7 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
             }
             return Ok(Some(lease));
         }
-        // A turn claimed and then failed still holds its workstream for this pass, as in `claimNext`.
+        // A turn claimed and then failed still holds its workstream for this pass.
         if let Some(id) = turn.workstream_id {
             if node_turns::was_claimed(hub.db(), &turn.id).await? {
                 busy.insert(id);
@@ -282,8 +260,6 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     Ok(None)
 }
 
-/// A planning, breakout or canvas turn leased here (`planning_turns::claim`),
-/// put the way this runtime reaches its workspace (`leaseFrame`).
 async fn claim_planning(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     let planning = planning_turns::Slot { runtime_id: &slot.runtime_id, adapters: &slot.adapters, git: slot.git, forge_workspace: slot.forge_workspace };
     let Some(mut lease) = planning_turns::claim(hub, &planning).await? else { return Ok(None) };
@@ -296,7 +272,6 @@ async fn claim_planning(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     Ok(Some(lease))
 }
 
-/// A Head of Product or voice turn leased here (`supervisor_turns::claim`), put the way this runtime reaches its workspace.
 async fn claim_supervisor(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     let supervisor = planning_turns::Slot { runtime_id: &slot.runtime_id, adapters: &slot.adapters, git: slot.git, forge_workspace: slot.forge_workspace };
     let Some(mut lease) = supervisor_turns::claim(hub, &supervisor).await? else { return Ok(None) };
@@ -308,7 +283,6 @@ async fn claim_supervisor(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>>
     Ok(Some(lease))
 }
 
-/// A design turn granted here, put the way this connection reaches the workspace.
 async fn claim_design(hub: &WorkerHub, slot: &Slot, context: &crate::domain::worker_hub::RunContext) -> Result<Option<Value>> {
     let lease_context = DesignLeaseContext { data_dir: &context.data_dir, public_url: &context.public_url };
     let mut lease = design_agent::lease(hub.db(), &lease_context, &slot.runtime_id, &slot.adapters).await?;

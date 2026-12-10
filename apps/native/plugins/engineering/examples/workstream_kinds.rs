@@ -1,12 +1,4 @@
-//! Every kind of workstream in the Engineering view, from fixtures: the
-//! selector with engineering, discovery, review, tech-debt and investigation
-//! workstreams side by side (each step's tag before its second line), and a
-//! review's header with its kind and the chain of hand-offs it sits in
-//! (Discovery → Engineering → Review, the review returning control to
-//! engineering). Rows and chain come from the same functions the view uses
-//! (`autopilot_plugin_engineering::marks`); nothing is fetched.
-//!
-//!   cargo run -p autopilot-plugin-engineering --example workstream_kinds [-- --capture out.png --capture-hidden]
+//! cargo run -p autopilot-plugin-engineering --example workstream_kinds [-- --capture out.png --capture-hidden]
 
 use autopilot_kit::nav;
 use autopilot_kit::sidebar::{Group, Sidebar};
@@ -72,7 +64,6 @@ impl Render for Root {
         let base = theme().base;
         let list = &self.0;
         let groups = sidebar_groups(list, &[], None);
-        // Every group open, so each kind's row shows.
         let saved: BTreeMap<String, bool> = groups.iter().map(|group| (group.key.key().to_owned(), true)).collect();
         let project = |_: &str| "Render pipeline".to_owned();
         let mut offset = 0;

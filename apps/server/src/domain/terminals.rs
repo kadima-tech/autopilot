@@ -1,14 +1,4 @@
-//! Port of `apps/api/src/domain/terminals.ts`: live shells in a workstream's
-//! `home` checkout or a repository's main-branch checkout.
-//!
-//! A terminal is a login shell behind a pseudo-terminal this process owns;
-//! there is no persistence layer, the process is the session. A reconnect
-//! replays the recent output; a server restart ends the shell. The shell runs
-//! in its own session, so closing the terminal (or this process dying, which
-//! closes the pty) hangs it up and leaves no orphan.
-//!
-//! Preparing the checkout writes the mirror, which stays with the TypeScript
-//! `RepoManager` (`routes/terminals.rs` asks it for the directory first).
+//! The process is the session: a reconnect replays recent output and a server restart ends the shell.
 
 use std::collections::HashMap;
 use std::io;
@@ -46,7 +36,6 @@ pub struct CreateTerminalOptions {
     pub rows: Option<f64>,
 }
 
-/// Where a shell works: a workstream's `home` checkout or a repository's main-branch checkout.
 pub enum TerminalScope {
     Workstream(String),
     Repository(String),
@@ -134,7 +123,7 @@ impl Terminal {
     }
 }
 
-/// `buffer.slice(-max)` in UTF-16 units; a cut through a surrogate pair keeps U+FFFD in its place.
+/// A cut through a surrogate pair keeps U+FFFD in its place.
 fn trim_front(buffer: &mut String, units: &mut usize, max: usize) {
     if *units <= max {
         return;
@@ -162,7 +151,7 @@ fn trim_front(buffer: &mut String, units: &mut usize, max: usize) {
     *units = max;
 }
 
-/// `StringDecoder("utf8")`: a character split across reads is held until it completes.
+/// A character split across reads is held until it completes.
 #[derive(Default)]
 struct Utf8Decoder {
     pending: Vec<u8>,
@@ -234,7 +223,6 @@ fn window(cols: i64, rows: i64) -> libc::winsize {
     libc::winsize { ws_row: rows as u16, ws_col: cols as u16, ws_xpixel: 0, ws_ypixel: 0 }
 }
 
-/// A pseudo-terminal pair at the given size: the controller and the shell's end.
 fn open_pty(cols: i64, rows: i64) -> io::Result<(OwnedFd, OwnedFd)> {
     let (mut controller, mut device) = (-1, -1);
     let mut size = window(cols, rows);
@@ -251,7 +239,6 @@ fn open_pty(cols: i64, rows: i64) -> io::Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(controller), OwnedFd::from_raw_fd(device)) })
 }
 
-/// The environment `spawnShell` gives the shell, over this process's own.
 fn shell_env(cols: i64, rows: i64) -> Vec<(&'static str, String)> {
     let term = std::env::var("TERM").ok().filter(|term| !term.is_empty() && term != "dumb");
     vec![
@@ -263,7 +250,6 @@ fn shell_env(cols: i64, rows: i64) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// `<shell> -l` in its own session with the pty as its controlling terminal.
 fn spawn_shell(shell: &str, cwd: &str, cols: i64, rows: i64) -> io::Result<(tokio::process::Child, OwnedFd)> {
     let (controller, device) = open_pty(cols, rows)?;
     let mut command = tokio::process::Command::new(shell);
@@ -389,7 +375,7 @@ impl TerminalManager {
         Self::views(Self::sorted(&self.map(), |terminal| terminal.repository_id.as_deref() == Some(repository_id)))
     }
 
-    /// Open a shell in `cwd`, which must be a directory on this machine.
+    /// `cwd` must be a directory on this machine.
     pub async fn open(&self, scope: TerminalScope, cwd: &str, options: CreateTerminalOptions) -> Result<TerminalView, String> {
         let (workstream_id, repository_id) = match scope {
             TerminalScope::Workstream(id) => (id, None),
@@ -473,7 +459,7 @@ impl TerminalManager {
         Ok(view)
     }
 
-    /// Tell a running shell its viewport changed. False: gone or exited.
+    /// False: gone or exited.
     pub fn resize(&self, id: &str, cols: f64, rows: f64) -> bool {
         let Some(terminal) = self.get(id) else { return false };
         let mut state = terminal.state();
@@ -489,7 +475,7 @@ impl TerminalManager {
         true
     }
 
-    /// Write input to a running shell. False means the terminal is gone or exited.
+    /// False means the terminal is gone or exited.
     pub fn write(&self, id: &str, data: &str) -> bool {
         let Some(terminal) = self.get(id) else { return false };
         let state = terminal.state();
@@ -499,7 +485,7 @@ impl TerminalManager {
         state.input.as_ref().is_some_and(|input| input.send(data.as_bytes().to_vec()).is_ok())
     }
 
-    /// The replay buffer and every later message, with nothing lost or repeated between them.
+    /// Nothing is lost or repeated between the replay buffer and later messages.
     pub fn subscribe(&self, id: &str) -> Option<Subscription> {
         let terminal = self.get(id)?;
         let mut state = terminal.state();
@@ -508,7 +494,6 @@ impl TerminalManager {
         Some(Subscription { terminal: terminal.view(&state), data: state.buffer.clone(), messages })
     }
 
-    /// Close the shell and end every output stream.
     pub fn close(&self, id: &str) -> bool {
         let Some(terminal) = self.map().remove(id) else { return false };
         let mut state = terminal.state();

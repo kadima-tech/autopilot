@@ -1,10 +1,5 @@
-//! Tool approvals.
-//!
-//! A request that matches an approval rule is allowed at once; anything else
-//! becomes an `approval.requested` the user decides from the app. A rule is
-//! `bash:<words>` (a command whose leading words match) or `tool:<Name>`.
-//! An intercepted GitHub operation (`github_access`) carries an `intercept`
-//! and no rule, and no rule allows it.
+//! Tool approvals: a request matching a rule (`bash:<words>` or `tool:<Name>`) is allowed at once; anything
+//! else becomes an `approval.requested`. An intercepted GitHub operation carries an `intercept` and no rule allows it.
 
 use std::sync::OnceLock;
 
@@ -316,10 +311,7 @@ impl ShellParser {
     }
 }
 
-/// Read a shell command the way the shell does, as far as a rule needs:
-/// separators and redirects inside quotes are text, a heredoc's body is input
-/// rather than commands, and `2>&1` or `>/dev/null` redirect nothing to a file.
-/// Substitution is unsafe wherever the shell would expand it.
+/// Parse a shell command as far as a rule needs: quoted separators are text, heredoc bodies are input, `2>&1` redirects to no file.
 pub fn parse_shell(command: &str) -> ShellCommand {
     let mut parser = ShellParser { chars: command.chars().collect(), segments: Vec::new(), heredocs: Vec::new(), words: Vec::new(), unsafe_: false };
     let mut i = 0;
@@ -387,8 +379,7 @@ fn shell_rule(segments: &[Vec<String>]) -> Option<String> {
     (uncovered.len() == 1).then(|| format!("bash:{}", uncovered[0]))
 }
 
-/// The rules a declared command grants, such as a playbook entry the operator
-/// wrote: its program and subcommand. A command no rule can cover grants nothing.
+/// The rules a declared command grants (its program and subcommand); a command no rule can cover grants nothing.
 pub fn command_approval_rules(command: &str) -> Vec<String> {
     let parsed = parse_shell(command);
     if parsed.unsafe_ {
@@ -479,9 +470,7 @@ pub fn tool_approval_reach(rule: Option<&str>) -> String {
     }
 }
 
-/// What the run is told when a tool call is denied: the missing grant, its
-/// scope and where to give it. `repeated` is a call the run already had denied,
-/// answered without asking the user again.
+/// What the run is told when a tool call is denied; `repeated` is a call already denied, answered without asking again.
 pub fn tool_denial_message(rule: Option<&str>, note: Option<&str>, repeated: bool) -> String {
     let note = note.map(crate::js::trim).filter(|note| !note.is_empty());
     let parts = [

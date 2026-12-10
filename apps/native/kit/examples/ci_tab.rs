@@ -1,13 +1,4 @@
-//! A workstream's CI tab, rendered from fixtures: a branch's runs and one run's full execution log, or one of the
-//! states that has none. Nothing is fetched; a live read needs a connected
-//! CI provider.
-//!
-//!   cargo run -p autopilot-kit --example ci_tab [-- --state runs] [--capture out.png]
-//!
-//! `--state` is one of runs (default), loading, unresolved, unconfigured,
-//! connection, empty, denied, stale, expired, logdenied, missing.
-//! `--width` sets the window width (default 1180). `--capture-hidden`
-//! captures without ever showing the window.
+//! cargo run -p autopilot-kit --example ci_tab [-- --state runs|loading|unresolved|unconfigured|connection|empty|denied|stale|expired|logdenied|missing] [--width 1180] [--capture out.png] [--capture-hidden]
 
 use autopilot_kit::ci_panel::CiPanel;
 use autopilot_shared::api::{ApiClient, Workstream};
@@ -21,12 +12,10 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
-/// An ISO time `minutes` ago.
 fn ago(minutes: i64) -> String {
     iso_from_millis((now_seconds() - minutes * 60) * 1000)
 }
 
-/// A run: `outcome` is its status and conclusion, `when` how many minutes ago it started and how long it took.
 fn run(
     id: &str,
     name: &str,

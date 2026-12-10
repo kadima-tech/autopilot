@@ -1,23 +1,3 @@
-//! The workflow canvas over a project's stored workflow.
-//!
-//! A project that has not saved a workflow is drawn as the default document,
-//! and edits save that document. The entry point and the Project Lead are the
-//! same node. Card positions are an extra `position` field on each node.
-//! Add node lists the built-in containers plus `kind: "node"` contributions
-//! from installed plugins. Each add, move, connection, delete or setting is
-//! one change to the document.
-//!
-//! A link carries one action (its `trigger`) that the target accepts, and may
-//! carry a response the target sends back (`response`), drawn as a return
-//! line beside it. A workflow saved before responses, with a separate link
-//! back, is shown folded into that response, which routes the same way.
-//!
-//! Every node can report back to the Project Lead, however far down a chain
-//! it sits (Planning → Discovery → Engineering → Review). A node's report is
-//! the response on the lead's link to it when there is one, and otherwise a
-//! link from the node to the lead, drawn as a return line. Deleting the
-//! lead's line to a node keeps the response as that node's report.
-
 use crate::layout::{InstalledPlugin, LayoutView, KIND_NODE};
 use crate::projects::workflow::{
     default_project_workflow, ProjectWorkflow, ProjectWorkflowSource, ProjectWorkflowView,
@@ -28,7 +8,6 @@ pub use autopilot_contracts::workflow_events::{NodeChoice, NodeOption, NodeOptio
 use autopilot_contracts::workflow_events::{builtin_node_containers, is_workflow_event, link_trigger, node_option_value, node_options};
 use serde_json::{json, Map, Value};
 
-/// The view id of the editor in a project's toggle.
 pub const VIEW_ID: &str = "workflow";
 pub const PLUGIN_ID: &str = "autopilot.workflow";
 pub const CONTRIBUTION: &str = "autopilot.workflow/view";
@@ -39,9 +18,7 @@ pub const NODE_H: f64 = 76.;
 pub const PORT_REACH: f64 = 14.;
 /// How far a line may be from the pointer and still be the one under it.
 pub const EDGE_REACH: f64 = 7.;
-/// The distance between a line and the response line beside it.
 pub const RESPONSE_GAP: f64 = 14.;
-/// How far a line's label sits from the line.
 const LABEL_OFFSET: f64 = 12.;
 /// How far a line runs straight out of a port before it bends.
 const CURVE_REACH: f64 = 60.;
@@ -83,42 +60,35 @@ pub struct CanvasNode {
     pub y: f64,
 }
 
-/// One link as drawn: its action and, when set, the response coming back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasEdge {
-    /// The link's index in the document.
     pub link: usize,
     pub from: String,
     pub to: String,
     pub action: Option<String>,
     pub response: Option<String>,
-    /// The target accepts the action (or its container is not known).
+    /// Also true when the target's container is not known.
     pub accepted: bool,
-    /// The source accepts the response (or its container is not known).
+    /// Also true when the source's container is not known.
     pub response_accepted: bool,
-    /// A line into the Project Lead: a report coming back, drawn as a return line.
+    /// The line runs into the Project Lead.
     pub report: bool,
 }
 
-/// The two lines one link can draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgePart {
     Action,
     Response,
 }
 
-/// One line in canvas coordinates, from where the event leaves to where it
-/// arrives, as the points of a curve.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgePath {
     pub link: usize,
     pub part: EdgePart,
     pub points: Vec<(f64, f64)>,
     pub label: Option<String>,
-    /// Where the label's centre sits, beside the line.
     pub label_at: (f64, f64),
     pub accepted: bool,
-    /// The line carries something back: a response, or a report into the Project Lead.
     pub returning: bool,
 }
 
@@ -131,7 +101,6 @@ impl EdgePath {
         self.points[self.points.len() - 1]
     }
 
-    /// How far `point` is from the nearest part of the line.
     pub fn distance(&self, point: (f64, f64)) -> f64 {
         self.points.windows(2).map(|pair| segment_distance(point, pair[0], pair[1])).fold(f64::INFINITY, f64::min)
     }
@@ -143,7 +112,6 @@ pub struct CanvasSnapshot {
     pub edges: Vec<CanvasEdge>,
 }
 
-/// One container the Add node menu can place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddableNode {
     pub id: String,
@@ -158,7 +126,6 @@ impl AddableNode {
     }
 }
 
-/// A container a project can opt into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerOffer {
     pub id: String,
@@ -167,21 +134,16 @@ pub struct ContainerOffer {
     pub view: Option<String>,
     pub capability: String,
     pub emits: Vec<String>,
-    /// The actions it accepts as input.
     pub subscribes: Vec<String>,
     pub options: Vec<NodeOption>,
-    /// It runs agent turns on a harness chosen per node (`node.harness`).
     pub harness_choice: bool,
 }
 
 impl ContainerOffer {
-    /// A trigger: it accepts nothing and sends what happened outside the
-    /// graph into it, such as Main branch CI.
     pub fn is_trigger(&self) -> bool {
         self.subscribes.is_empty() && !self.emits.is_empty()
     }
 
-    /// The line under its title: what a trigger sends, else its capability.
     pub fn subtitle(&self) -> String {
         if self.is_trigger() {
             format!("sends {}", self.emits.join(", "))
@@ -191,8 +153,6 @@ impl ContainerOffer {
     }
 }
 
-/// Built-in containers whose plugin is not switched off, then node
-/// contributions those plugins declared that are not already in the catalog.
 pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
     let mut offers = Vec::new();
     for container in builtin_node_containers() {
@@ -237,12 +197,10 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
     offers
 }
 
-/// The layout entry the project toggle appends for the editor.
 pub fn nav_entry() -> LayoutView {
     LayoutView::main(VIEW_ID, CONTRIBUTION)
 }
 
-/// What a right-click landed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
     Canvas,
@@ -280,7 +238,6 @@ impl MenuEntry {
     }
 }
 
-/// What the selection is. The inspector shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
     Node(String),
@@ -298,13 +255,10 @@ pub enum EditError {
     UnknownNode,
     NoTrigger,
     LeadLocked,
-    /// The target accepts none of the actions the source sends.
     NothingAccepted { from: String, to: String, accepts: Vec<String> },
-    /// The target does not accept this action.
     NotAccepted { event: String, node: String, accepts: Vec<String> },
     UnknownOption,
     BadValue,
-    /// The node's container does not run agent turns on a chosen harness.
     NoHarnessChoice,
 }
 
@@ -341,14 +295,12 @@ fn accepts_sentence(node: &str, accepts: &[String]) -> String {
     }
 }
 
-/// One action a line can carry, and whether the receiving node accepts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionChoice {
     pub event: String,
     pub accepted: bool,
 }
 
-/// What the inspector shows for a node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeDetails {
     pub id: String,
@@ -357,21 +309,16 @@ pub struct NodeDetails {
     pub lead: bool,
     pub accepts: Vec<String>,
     pub sends: Vec<String>,
-    /// Each option the container declares with the node's value.
     pub options: Vec<(NodeOption, Value)>,
-    /// The Project Lead's title. None on the lead itself.
+    /// `None` on the lead itself.
     pub reports_to: Option<String>,
-    /// What this node reports to the Project Lead, if anything.
     pub report: Option<String>,
-    /// What it could report, each marked with whether the lead accepts it.
     pub reports: Vec<ActionChoice>,
-    /// Its container runs agent turns on a harness chosen here.
     pub harness_choice: bool,
-    /// The harness chosen for it; `None` runs on the project default.
+    /// `None` runs on the project default.
     pub harness: Option<ProjectWorkflowNodeHarness>,
 }
 
-/// What the inspector shows for a line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkDetails {
     pub link: usize,
@@ -381,7 +328,7 @@ pub struct LinkDetails {
     pub response: Option<String>,
     pub actions: Vec<ActionChoice>,
     pub responses: Vec<ActionChoice>,
-    /// The line runs into the Project Lead: it is the source's report.
+    /// The line runs into the Project Lead.
     pub report: bool,
 }
 
@@ -393,7 +340,6 @@ pub enum Hit {
     Edge(usize, EdgePart),
 }
 
-/// The project's workflow as the canvas edits it. One edit changes the document once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkflowCanvas {
     workflow: ProjectWorkflow,
@@ -404,8 +350,6 @@ pub struct WorkflowCanvas {
 }
 
 impl WorkflowCanvas {
-    /// What the canvas shows for a read. An unsaved project shows the default
-    /// workflow, still editable.
     pub fn from_view(view: &ProjectWorkflowView, offers: Vec<ContainerOffer>) -> Self {
         let workflow = match view.source {
             ProjectWorkflowSource::Default => default_project_workflow().clone(),
@@ -436,8 +380,6 @@ impl WorkflowCanvas {
         &self.edges
     }
 
-    /// Containers Add node can place, triggers first. Given a node a line
-    /// was dragged from, only those that accept one of its actions.
     pub fn catalog(&self, from: Option<&str>) -> Vec<AddableNode> {
         let sends = from.and_then(|from| self.offer_for(from)).map(|offer| offer.emits.clone());
         let mut listed: Vec<AddableNode> = self
@@ -459,7 +401,6 @@ impl WorkflowCanvas {
         self.selection.as_ref()
     }
 
-    /// The selected node's id.
     pub fn selected(&self) -> Option<&str> {
         match &self.selection {
             Some(Selection::Node(id)) => Some(id),
@@ -508,9 +449,6 @@ impl WorkflowCanvas {
         Some((COLUMN_TRIGGER, top))
     }
 
-    /// Every line to draw. An action always leaves the source's output port
-    /// and enters the target's input port, wherever the cards sit. A link
-    /// with a response also draws the response running back beside it.
     pub fn edge_paths(&self) -> Vec<EdgePath> {
         let mut paths = Vec::new();
         for edge in &self.edges {
@@ -581,7 +519,6 @@ impl WorkflowCanvas {
         self.nodes.get(index).map(|node| node.id.as_str())
     }
 
-    /// What a right-click on `hit` targets, which the menu then lists entries for.
     pub fn target_at(&self, hit: Hit) -> MenuTarget {
         match hit {
             Hit::Edge(link, part) => MenuTarget::Edge(link, part),
@@ -589,7 +526,6 @@ impl WorkflowCanvas {
         }
     }
 
-    /// The right-click menu for one target.
     pub fn menu(&self, target: &MenuTarget) -> Vec<MenuEntry> {
         match target {
             MenuTarget::Canvas => vec![MenuEntry::on(MenuAction::Add, "Add node"), MenuEntry::later(MenuAction::Layout, "Auto-layout")],
@@ -618,10 +554,7 @@ impl WorkflowCanvas {
         }
     }
 
-    /// Delete what the menu targets. A node takes its lines with it; the
-    /// response line clears only the response. The lead's line to a node
-    /// that answers it becomes that node's report, so the node keeps its
-    /// route back to the lead when the line is replaced by a longer chain.
+    /// The lead's line to a node that answers it becomes that node's report.
     pub fn delete(&mut self, target: &MenuTarget) -> Result<(), EditError> {
         match target {
             MenuTarget::Canvas => return Ok(()),
@@ -660,7 +593,6 @@ impl WorkflowCanvas {
         Ok(())
     }
 
-    /// Delete the selection, as the Delete key does.
     pub fn delete_selection(&mut self) -> Result<bool, EditError> {
         let target = match self.selection.clone() {
             Some(Selection::Node(id)) => MenuTarget::Node(id),
@@ -679,16 +611,10 @@ impl WorkflowCanvas {
         true
     }
 
-    /// Whether a line from `node` dropped back on it makes a loop: it sends
-    /// something it accepts. Anywhere else a drop on itself is no edit.
     pub fn can_loop(&self, node: &str) -> bool {
         self.choices(node, node).iter().any(|choice| choice.accepted)
     }
 
-    /// Link two nodes with the first action the source sends that the target
-    /// accepts, and the first response the target sends that the source accepts.
-    /// A node links to itself only to loop back something it both sends and
-    /// accepts (Engineering's `ci.failed`); a loop carries no response.
     pub fn connect(&mut self, from: &str, to: &str) -> Result<(), EditError> {
         let looped = from == to;
         if looped && !self.can_loop(from) {
@@ -716,8 +642,7 @@ impl WorkflowCanvas {
                     || (link.from == from && link.to == to && link.response.as_deref() == Some(event))
             })
         };
-        // A line into the lead is a report. The lead's actions leave along its
-        // own lines, so one coming back here could skip the chain in between.
+        // A line back into the lead would let its tickets skip the chain in between.
         let into_lead = self.lead_id().as_deref() == Some(to);
         let response = self
             .offer_for(from)
@@ -736,8 +661,6 @@ impl WorkflowCanvas {
         Ok(())
     }
 
-    /// Place a container at `at`. Given the node a line was dragged from, the
-    /// new node is connected to it, or nothing changes.
     pub fn add_node(&mut self, offer_id: &str, at: (f64, f64), from: Option<&str>) -> Result<String, EditError> {
         let before = self.workflow.clone();
         let id = self.add(offer_id, at.0, at.1)?;
@@ -752,7 +675,6 @@ impl WorkflowCanvas {
         Ok(id)
     }
 
-    /// Change the action a line carries. The target must accept it.
     pub fn set_action(&mut self, link: usize, event: &str) -> Result<(), EditError> {
         let (from, to) = self.ends(link)?;
         let choice = self.choices(&from, &to).into_iter().find(|choice| choice.event == event);
@@ -769,7 +691,6 @@ impl WorkflowCanvas {
         Ok(())
     }
 
-    /// Set or clear the response a line's target sends back. The source must accept it.
     pub fn set_response(&mut self, link: usize, event: Option<&str>) -> Result<(), EditError> {
         let (from, to) = self.ends(link)?;
         if let Some(event) = event {
@@ -783,8 +704,6 @@ impl WorkflowCanvas {
         Ok(())
     }
 
-    /// What `node_id` reports to the Project Lead: its link to the lead, or
-    /// the response on the lead's link to it.
     pub fn report(&self, node_id: &str) -> Option<String> {
         let lead = self.lead_id()?;
         if node_id == lead {
@@ -798,9 +717,6 @@ impl WorkflowCanvas {
             .or_else(|| links.iter().find(|link| link.from == lead && link.to == node_id).and_then(|link| link.response.clone()))
     }
 
-    /// Set or clear what `node_id` reports to the Project Lead. The lead must
-    /// accept it. It rides on the lead's link to the node as the response when
-    /// that link exists, and is a link to the lead otherwise.
     pub fn set_report(&mut self, node_id: &str, event: Option<&str>) -> Result<(), EditError> {
         let lead = self.lead_id().ok_or(EditError::MissingNode)?;
         if node_id == lead {
@@ -843,7 +759,6 @@ impl WorkflowCanvas {
         Ok(())
     }
 
-    /// Store an option's value on a node. The value must be one the option allows.
     pub fn set_option(&mut self, node_id: &str, option_id: &str, value: Value) -> Result<(), EditError> {
         let option = self
             .offer_for(node_id)
@@ -859,7 +774,6 @@ impl WorkflowCanvas {
         Ok(())
     }
 
-    /// Choose the harness a plugin step runs on; `None` returns it to the project default.
     pub fn set_harness(&mut self, node_id: &str, harness: Option<ProjectWorkflowNodeHarness>) -> Result<(), EditError> {
         if !self.offer_for(node_id).is_some_and(|offer| offer.harness_choice) {
             return Err(EditError::NoHarnessChoice);
@@ -874,7 +788,6 @@ impl WorkflowCanvas {
         let node = self.workflow.nodes.iter().find(|node| node.id == id)?;
         let offer = self.offer_for(id);
         let stored = node.config.as_ref();
-        // A trigger only sends what happened outside the graph: it has nothing to report.
         let lead = self.lead_id().filter(|lead| lead != id && !offer.is_some_and(ContainerOffer::is_trigger));
         Some(NodeDetails {
             reports_to: lead.as_deref().map(|lead| self.title(lead)),
@@ -920,8 +833,7 @@ impl WorkflowCanvas {
         Ok((link.from.clone(), link.to.clone()))
     }
 
-    /// The actions `from` sends, each marked with whether `to` accepts it. A
-    /// node whose container this build does not know accepts anything.
+    /// A node whose container this build does not know accepts anything.
     fn choices(&self, from: &str, to: &str) -> Vec<ActionChoice> {
         let Some(source) = self.offer_for(from) else {
             return Vec::new();
@@ -1040,9 +952,7 @@ impl WorkflowCanvas {
     }
 }
 
-/// The container a node opted into: its `agent`, or for a document saved
-/// before that field, the container whose view it opens. A view can be
-/// shared (Discovery opens Planning's view), so it never overrides an agent.
+/// A view can be shared (Discovery opens Planning's view), so it never overrides `agent`.
 fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
     if let Some(agent) = node.agent.as_deref() {
         return offers.iter().find(|offer| offer.id == agent);
@@ -1059,7 +969,6 @@ fn clear_screenless_views(workflow: &mut ProjectWorkflow, offers: &[ContainerOff
     }
 }
 
-/// A line from `node` to the lead carrying `event`: the node's report.
 fn report_link(node: &str, lead: &str, event: &str) -> ProjectWorkflowLink {
     ProjectWorkflowLink {
         from: node.to_owned(),
@@ -1080,8 +989,6 @@ fn with_current(mut choices: Vec<ActionChoice>, current: Option<&str>) -> Vec<Ac
     choices
 }
 
-/// The lead is the entry. A document that names an entry and no lead adopts
-/// that node as the lead. The stored `entry` then names the lead.
 fn align_lead(workflow: &mut ProjectWorkflow) {
     if !workflow.nodes.iter().any(|node| node.lead) {
         if let Some(entry) = workflow.entry.clone() {
@@ -1093,11 +1000,7 @@ fn align_lead(workflow: &mut ProjectWorkflow) {
     workflow.entry = workflow.nodes.iter().find(|node| node.lead).map(|node| node.id.clone());
 }
 
-/// A pair of links between the same two nodes, one each way, becomes one
-/// link with a response. The link leaving the lead (or else the first one)
-/// stays; the other's action becomes its response. Routing is unchanged: a
-/// response travels exactly as the link back did. A link back that holds
-/// fields this build does not know, or a response already, is left alone.
+/// Routing is unchanged: a response travels exactly as the link back did.
 fn fold_return_links(workflow: &mut ProjectWorkflow) {
     let lead = workflow.entry.clone();
     let mut index = 0;
@@ -1206,8 +1109,7 @@ fn capability_name(value: &str) -> bool {
         && parts.all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_'))
 }
 
-/// The unit vector a quarter turn clockwise from `a`→`b` (down, for a line
-/// running right on screen).
+/// Clockwise on screen: down for a line running right.
 fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = (dx * dx + dy * dy).sqrt();
@@ -1218,18 +1120,11 @@ fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     }
 }
 
-/// The curve a line takes from an output port at `start` to an input port at
-/// `end`: it leaves rightwards and arrives from the left, so it stays on the
-/// ports however the cards are placed. A target behind the source is reached
-/// by looping out of the output, across the gap between the cards (or below
-/// both when they share a row) and into the input, so the line never runs
-/// through either card.
+/// A target behind the source is reached by looping around, so the line never crosses either card.
 pub fn port_curve(start: (f64, f64), end: (f64, f64)) -> Vec<(f64, f64)> {
     port_curve_with_normals(start, end).into_iter().map(|(point, _)| point).collect()
 }
 
-/// Each point of [`port_curve`] with the curve's normal there: a quarter
-/// turn clockwise from the way it runs, so level at both ports.
 fn port_curve_with_normals(start: (f64, f64), end: (f64, f64)) -> Vec<((f64, f64), (f64, f64))> {
     let pieces = if end.0 >= start.0 {
         let reach = ((end.0 - start.0) / 2.).max(CURVE_REACH);
@@ -1254,13 +1149,11 @@ fn port_curve_with_normals(start: (f64, f64), end: (f64, f64)) -> Vec<((f64, f64
             (x, y)
         };
         let steps = CURVE_STEPS / pieces.len();
-        // A later piece starts where the one before ended.
         let first = if index == 0 { 0 } else { 1 };
         points.extend((first..=steps).map(|step| {
             let t = step as f64 / steps as f64;
             let u = 1. - t;
             let point = mix([u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t]);
-            // The curve's derivative, which points the way it runs.
             let (a, b, c) = (3. * u * u, 6. * u * t, 3. * t * t);
             let along = mix([-a, a - b, b - c, c]);
             (point, normal((0., 0.), along))
@@ -1522,7 +1415,6 @@ mod tests {
         assert_eq!(line.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(), ["Edit action", "Delete line"]);
     }
 
-    /// The built-in CI plugin as the control plane lists it, from its own manifest.
     fn ci_canvas() -> WorkflowCanvas {
         let manifest: Value = serde_json::from_str(include_str!("../../../../../plugins/ci-responder/plugin.json")).unwrap();
         let ci: InstalledPlugin = serde_json::from_value(json!({ "manifest": manifest, "enabled": true, "builtin": true })).unwrap();
@@ -1539,13 +1431,11 @@ mod tests {
         assert_eq!(listed[0].subtitle, "sends ci.status_changed");
         assert!(listed.iter().all(|node| node.title != "CI fix"), "no separate fix node: Engineering takes it");
 
-        // A merge that breaks main: an external event into the same Engineering flow as a ticket.
         let main = canvas.add_node("autopilot.ci-responder/main", (0., 300.), None).unwrap();
         canvas.connect(&main, "engineering").unwrap();
         assert_eq!(canvas.workflow().links[link_index(&canvas, &main, "engineering")].trigger.as_deref(), Some("ci.status_changed"));
         assert_eq!(canvas.node_details(&main).unwrap().options[0].0.id, "attribution");
 
-        // A ticket's red branch: Engineering's ci.failed, looped back to Engineering.
         canvas.connect("engineering", "engineering").unwrap();
         let looped = &canvas.workflow().links[link_index(&canvas, "engineering", "engineering")];
         assert_eq!(looped.trigger.as_deref(), Some("ci.failed"));
@@ -1554,7 +1444,6 @@ mod tests {
         assert!(options.iter().any(|(option, value)| option.id == "ci-attempts" && value == &json!(2)));
         assert!(canvas.edge_paths().iter().any(|path| path.label.as_deref() == Some("ci.failed")), "the loop is drawn");
 
-        // Triggers stay triggers; a loop needs something the node sends and accepts.
         assert_eq!(canvas.node(&main).unwrap().role, NodeRole::Trigger);
         assert!(matches!(canvas.connect("planning", &main), Err(EditError::NothingAccepted { .. })));
         assert!(canvas.can_loop("engineering") && !canvas.can_loop("design"));
@@ -1767,7 +1656,6 @@ mod tests {
         canvas.set_option("agent", "strict", json!(true)).unwrap();
     }
 
-    /// The built-in offers plus the Discovery and Review plugins as they ship.
     fn chain_offers() -> Vec<ContainerOffer> {
         let shipped = |manifest: &str| InstalledPlugin {
             enabled: true,
@@ -1780,10 +1668,6 @@ mod tests {
         ])
     }
 
-    /// Planning → Discovery → Engineering → Review, built the way the canvas
-    /// builds it: Discovery is dropped on Planning's line, wired to
-    /// Engineering, and Planning's direct line to Engineering is deleted.
-    /// Returns the canvas, Discovery's id and Review's id.
     fn chain() -> (WorkflowCanvas, String, String) {
         let mut canvas = WorkflowCanvas::showing(preset().clone(), chain_offers());
         let discovery = canvas.add_node("autopilot.discovery/agent", (320., 400.), Some("planning")).unwrap();
@@ -1812,8 +1696,7 @@ mod tests {
         );
         assert_eq!(reaches(&canvas, "work.reported", "engineering"), ["planning"]);
 
-        // Dragging Review back onto Planning is a report, and adds no response
-        // that would send Planning's tickets straight to Review.
+        // A report adds no response that would send Planning's tickets straight to Review.
         canvas.connect(&review, "planning").unwrap();
         let back = &canvas.workflow().links[link_index(&canvas, &review, "planning")];
         assert_eq!(back.trigger.as_deref(), Some("work.state_changed"));
@@ -1822,8 +1705,7 @@ mod tests {
         assert!(reaches(&canvas, "work.state_changed", &review).contains(&"planning".to_owned()), "Review's outcome reaches the PM");
         round_trips(&canvas);
 
-        // Engineering dragged back onto Planning: Planning's tickets must not
-        // come back along it and skip Discovery.
+        // Planning's tickets must not come back along it and skip Discovery.
         let mut canvas = WorkflowCanvas::showing(preset().clone(), chain_offers());
         let discovery = canvas.add_node("autopilot.discovery/agent", (320., 400.), Some("planning")).unwrap();
         canvas.connect(&discovery, "engineering").unwrap();

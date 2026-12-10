@@ -1,7 +1,4 @@
-//! Colour tokens for native surfaces.
-//!
-//! `theme.tokens.css` pins the same `:root` values; the test reads it and
-//! fails when a value here drifts from it. Colours are `0xRRGGBB`.
+//! `theme.tokens.css` pins the same `:root` values and a test fails when they drift. Colours are `0xRRGGBB`.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tokens {
@@ -42,11 +39,10 @@ pub const DARK: Tokens = Tokens {
     radius_px: 6.0,
 };
 
-/// Native equivalents of the `--font` / `--mono` stacks.
 pub const UI_FONT: &str = ".SystemUIFont";
 pub const MONO_FONT: &str = "Menlo";
 
-/// Colours for a status pill: text, border, background (`None` = panel).
+/// Text, border, background (`None` = panel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PillColors {
     pub fg: u32,
@@ -54,7 +50,6 @@ pub struct PillColors {
     pub bg: Option<u32>,
 }
 
-/// Mirrors the `.pill.<status>` rules in `styles.css`.
 pub fn pill(status: &str, tokens: &Tokens) -> PillColors {
     let plain = PillColors {
         fg: tokens.dim,
@@ -109,7 +104,6 @@ pub fn pill(status: &str, tokens: &Tokens) -> PillColors {
     }
 }
 
-/// Mirrors `.board-column-dot.<status>` in `styles.css`.
 pub fn board_column_dot(status: &str, tokens: &Tokens) -> u32 {
     match status {
         "backlog" => 0x71828c,

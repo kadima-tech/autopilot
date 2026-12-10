@@ -1,7 +1,3 @@
-//! Unsent composer text, one draft per conversation. The chat view keeps
-//! its draft here as the user types, so leaving a screen (or opening another
-//! conversation) and coming back finds the text where it was.
-
 use super::ChatRef;
 use std::collections::HashMap;
 
@@ -11,12 +7,11 @@ pub struct Drafts {
 }
 
 impl Drafts {
-    /// The unsent text for `chat`, if any.
     pub fn get(&self, chat: &ChatRef) -> Option<&str> {
         self.by_chat.get(chat).map(String::as_str)
     }
 
-    /// Keep `text` as `chat`'s draft; a blank draft is forgotten.
+    /// A blank draft is forgotten.
     pub fn set(&mut self, chat: &ChatRef, text: &str) {
         if text.trim().is_empty() {
             self.by_chat.remove(chat);
@@ -25,8 +20,7 @@ impl Drafts {
         }
     }
 
-    /// `sent` went out: forget the draft unless the user has since written
-    /// something else into it.
+    /// Forgets the draft unless the user has since written something else into it.
     pub fn sent(&mut self, chat: &ChatRef, sent: &str) {
         if self
             .get(chat)

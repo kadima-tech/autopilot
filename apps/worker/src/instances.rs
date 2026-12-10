@@ -1,9 +1,4 @@
-//! Harness accounts and their allowances.
-//!
-//! Each identity a harness can run as (Claude keeps one config directory per
-//! account) is an instance, with the allowance its own sign-in knows about.
-//! Probes are read-only; tokens are never logged or returned, and nothing
-//! here refreshes a credential.
+//! Harness accounts and their allowances; probes are read-only, never log tokens and never refresh a credential.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,13 +31,7 @@ struct Cached {
 
 static CACHE: Mutex<Option<HashMap<String, Cached>>> = Mutex::new(None);
 
-/// How long a read answers before the provider is asked again.
-///
-/// A good reading is stable for the provider's cooldown, and a missing
-/// sign-in is asked again soon so a new login shows up quickly. A failed or
-/// rate-limited read backs off: the wait doubles with every failure in a row,
-/// from the cooldown when a last-known reading is kept, and is never shorter
-/// than the `Retry-After` the provider sent.
+/// Failed or rate-limited reads back off, doubling per failure, never shorter than the provider's `Retry-After`.
 fn next_read_in(usage: &HarnessUsage, failures: u32, kept_reading: bool, rate_limit: RateLimitNote) -> Duration {
     let failing = rate_limit.is_some() || usage.status == HarnessUsageStatus::Error;
     if !failing {
@@ -54,11 +43,7 @@ fn next_read_in(usage: &HarnessUsage, failures: u32, kept_reading: bool, rate_li
     backoff.max(asked)
 }
 
-/// One allowance read through the shared cache, so each account costs at
-/// most one provider call per wait however often the runtime rescans. A
-/// failed refresh keeps the last good numbers, marked stale with the time
-/// they were read: blanking a meter is worse than showing an older value
-/// with its age.
+/// At most one provider call per account per wait; a failed refresh keeps the last good numbers, marked stale.
 pub async fn cached_usage<F>(key: &str, probe: F) -> HarnessUsage
 where
     F: std::future::Future<Output = anyhow::Result<HarnessUsage>>,
@@ -91,9 +76,7 @@ where
     usage
 }
 
-/// Drop a cached allowance, so the next read asks the provider again. A
-/// provider that is rate limiting is still waited out: asking sooner only
-/// earns another refusal.
+/// A provider that is rate limiting is still waited out: asking sooner only earns another refusal.
 pub fn forget_usage(key: &str) {
     if let Some(cache) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         if cache.get(key).is_some_and(|cached| !cached.rate_limited || cached.at.elapsed() >= cached.ttl) {
@@ -159,8 +142,7 @@ async fn make_instance(runtime_id: &str, harness: &DetectedHarness, config_path:
     }
 }
 
-/// One instance per config directory the harness can run as, plus the ambient
-/// config when nothing was discovered: two Claude accounts are two rows.
+/// Plus the ambient config when nothing was discovered: two Claude accounts are two rows.
 pub async fn detect_instances(harnesses: &[DetectedHarness], candidates: &[HarnessConfigCandidate], runtime_id: &str) -> Vec<HarnessInstance> {
     let mut instances = Vec::new();
     for detected in harnesses.iter().filter(|h| h.installed) {
@@ -176,8 +158,7 @@ pub async fn detect_instances(harnesses: &[DetectedHarness], candidates: &[Harne
             }
             continue;
         }
-        // A machine may only have variants (~/.claude-work). The ambient config
-        // is still a runnable identity, so it keeps its own row.
+        // The ambient config is still a runnable identity even beside variants (~/.claude-work).
         let has_default = dirs.iter().any(|c| default_ref.is_some_and(|d| same_path(&c.path, &display(Some(d)))));
         if default_ref.is_some() && !has_default {
             instances.push(make_instance(runtime_id, detected, default_ref, default_ref).await);
@@ -189,7 +170,6 @@ pub async fn detect_instances(harnesses: &[DetectedHarness], candidates: &[Harne
     instances
 }
 
-/// Each instance with its allowance.
 pub async fn attach_usage(instances: Vec<HarnessInstance>) -> Vec<HarnessInstance> {
     futures::future::join_all(instances.into_iter().map(|mut instance| async move {
         instance.usage = usage_for(&instance).await;
@@ -206,7 +186,7 @@ fn word<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
-/// Change signature of one allowance: ignores probe timestamps but moves when a meter does.
+/// Ignores probe timestamps but moves when a meter does.
 pub fn usage_signature(usage: &HarnessUsage) -> String {
     let windows = usage
         .windows
@@ -236,7 +216,7 @@ pub fn usage_signature(usage: &HarnessUsage) -> String {
     .join(":")
 }
 
-/// Change signature that ignores probe timestamps but moves when a meter does.
+/// Ignores probe timestamps but moves when a meter does.
 pub fn instance_signature(instances: &[HarnessInstance]) -> String {
     let mut rows: Vec<String> = instances
         .iter()

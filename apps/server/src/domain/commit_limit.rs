@@ -1,8 +1,4 @@
-//! The per-run commit file limit, on the control plane's side: a run the
-//! worker refused for its size opens an approval on its workstream, and an
-//! approved one lets exactly one later run of that workstream commit past the
-//! limit (the lease's `commitLimitOverride`). The refusal's wording and the
-//! limit itself are `autopilot_contracts::commit_limit`; the worker enforces it.
+//! An approved commit-limit refusal lets exactly one later run of that workstream commit past the limit; the worker enforces it.
 
 use anyhow::Result;
 use autopilot_contracts::commit_limit::{CommitLimitRefusal, COMMIT_LIMIT_ACTION};
@@ -14,8 +10,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::workstream_lifecycle::{append, Row};
 
-/// What the workstream is told when the user approves: the next run commits
-/// what the refused run left, and the agent finishes from there.
+/// The next run commits what the refused run left, and the agent finishes from there.
 pub const APPROVED_MESSAGE: &str = "I approved committing this change beyond the per-run file limit, for one run. \
 The platform commits what the refused run left in the worktree when this run starts; check it is the change you meant, \
 finish anything still missing, and leave generated directories (node_modules, target, caches) out of the change.";
@@ -24,8 +19,7 @@ fn text<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
 }
 
-/// A run that failed for its size opens the approval to commit it anyway.
-/// Answers the approval's id, or `None` when `error` is no such refusal.
+/// `None` when `error` is no such refusal.
 pub async fn open_approval(db: &PgPool, run: &Row, workstream_id: &str, error: &str) -> Result<Option<String>> {
     let Some(refusal) = CommitLimitRefusal::parse(error) else { return Ok(None) };
     let run_id = text(run, "id");
@@ -66,8 +60,7 @@ pub async fn open_approval(db: &PgPool, run: &Row, workstream_id: &str, error: &
     Ok(Some(approval_id))
 }
 
-/// The user's answer. Approving records it and continues the workstream, whose
-/// next run claims the override; declining records it and changes nothing.
+/// Approving continues the workstream, whose next run claims the override; declining changes nothing.
 pub async fn resolve(reach: &Reach<'_>, approval: &Row, approved: bool, note: Option<&str>, actor_id: &str) -> Result<Result<(), String>> {
     let db = reach.db;
     let Some(approval_id) = text(approval, "id") else { return Ok(Err("Unknown approval".into())) };
@@ -91,10 +84,7 @@ pub async fn resolve(reach: &Reach<'_>, approval: &Row, approved: bool, note: Op
     crate::domain::discovery_decisions::message_workstream(reach, workstream_id, APPROVED_MESSAGE, actor_id).await
 }
 
-/// An approved override for the workstream that no other run has used: this
-/// run claims it, so one approval lets one run through. A lease granted again
-/// for the same run keeps its claim. Answers the approval's id and the
-/// subject the kept leftovers are committed under.
+/// One approval lets one run through; a lease granted again for the same run keeps its claim.
 pub async fn claim_override(db: &PgPool, workstream_id: &str, run_id: &str) -> sqlx::Result<Option<(String, String)>> {
     let claimed: Option<(String, Value)> = sqlx::query_as(
         "update approvals set scope = coalesce(scope, '{}'::jsonb) || jsonb_build_object('claimedByRunId', $2::text)

@@ -1,11 +1,3 @@
-//! "Report bug" in the status bar (`BugReportButton.tsx`), or "Report" on a
-//! failed call in a chat: the window is captured before the dialog opens, so
-//! the screenshot shows the screen being reported; the dialog takes a title,
-//! a description and the earlier issues the problem still fails after, shows
-//! the failing call, the screenshot and the context that will be attached,
-//! and files a GitHub issue through `POST /api/bug-reports`. Wording, context
-//! and the request are `autopilot_shared::bug_report`.
-
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::bug_report::{self as rules, Context as Report, Filed};
@@ -31,7 +23,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// The status bar's button.
 pub fn trigger(preparing: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let base = theme().base;
     div()
@@ -62,7 +53,6 @@ enum Phase {
     Closed,
     Preparing,
     Open,
-    /// The dialog is hidden while the window is captured again.
     Capturing,
 }
 
@@ -123,7 +113,6 @@ impl BugReporter {
                 window,
                 |this, input, event: &InputEvent, window, cx| match event {
                     InputEvent::Submit { now: true } => this.submit(window, cx),
-                    // The web's textarea: Return adds a line.
                     InputEvent::Submit { now: false } => {
                         input.update(cx, |input, cx| input.insert_newline(window, cx))
                     }
@@ -154,8 +143,6 @@ impl BugReporter {
         self.phase == Phase::Preparing
     }
 
-    /// Capture the window as it is now, then open with `report` once the
-    /// control plane's version is known.
     pub fn open(&mut self, report: Report, window: &mut Window, cx: &mut Context<Self>) {
         if self.phase != Phase::Closed {
             return;
@@ -193,7 +180,6 @@ impl BugReporter {
         });
     }
 
-    /// Capture the window as it is drawn now, then run `then`.
     fn take_shot(
         &mut self,
         window: &mut Window,
@@ -223,7 +209,6 @@ impl BugReporter {
         .detach();
     }
 
-    /// Hide the dialog, then capture the window again.
     fn retake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.phase = Phase::Capturing;
         cx.notify();

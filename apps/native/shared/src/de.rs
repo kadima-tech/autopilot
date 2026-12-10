@@ -1,5 +1,4 @@
-//! Lenient field readers. The API is local, but one malformed row must not
-//! blank a whole list (the same rule `attention.rs` applies in the shell).
+//! One malformed row must not blank a whole list.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
@@ -24,7 +23,6 @@ pub fn text(value: Option<&Value>) -> String {
     }
 }
 
-/// [`text`] of `value[key]`.
 pub fn text_at(value: &Value, key: &str) -> String {
     text(value.get(key))
 }
@@ -45,8 +43,7 @@ pub fn opt_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     })
 }
 
-/// Distinguishes an explicit `null` (`Some(None)`) from a missing field
-/// (`None`, via `#[serde(default)]`).
+/// `Some(None)` for an explicit `null`, `None` for a missing field (with `#[serde(default)]`).
 pub fn present_opt_string<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error> {

@@ -1,8 +1,3 @@
-//! A run reads any GitHub repository its sign-in reaches but changes only the
-//! project's own (`github_repository_writes`, `docs/github-access.md`): a
-//! write to a repository outside the project is refused whatever auto-approve
-//! says, and the project's own repository keeps its usual rules.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -54,7 +49,6 @@ async fn a_run_reads_a_repository_outside_the_project_but_cannot_change_it() {
     let asked: i64 = sqlx::query_scalar("select count(*) from approvals").fetch_one(&db).await.unwrap();
     assert_eq!(asked, 0, "nothing is asked");
 
-    // The project's own repository keeps its rules: an API write runs, a force push to a branch asks.
     assert_eq!(ask(&server, "gh api -X PUT repos/acme/app/contents/a.md -f message=x -f content=eA==").await, json!({ "decision": "allow" }));
     assert_eq!(ask(&server, "git push --force https://github.com/acme/app.git HEAD:feature").await["decision"], "pending");
 

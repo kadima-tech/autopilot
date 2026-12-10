@@ -1,8 +1,3 @@
-//! The default branch's CI, shown once, on the project that owns it: one row
-//! per repository with the head commit, what ran and how it went. A
-//! workstream never repeats it; its own branch's runs are in
-//! `crate::ci_panel`. Reads `GET /api/projects/:id/ci`. Read-only.
-
 use crate::marks::state_label;
 use crate::panel::{empty, panel};
 use crate::screen;
@@ -24,9 +19,7 @@ pub struct ProjectCiPanel {
     client: ApiClient,
     project_id: String,
     load: Load,
-    /// A refresh in flight while the last answer stays on screen.
     refreshing: bool,
-    /// The last refresh failed; what is shown is the earlier read.
     refresh_error: Option<String>,
     epoch: u64,
 }
@@ -43,7 +36,6 @@ impl ProjectCiPanel {
         }
     }
 
-    /// Point the panel at a project; another project reads its own CI.
     pub fn show(&mut self, project: &Project, cx: &mut Context<Self>) {
         if self.project_id != project.id {
             self.project_id = project.id.clone();

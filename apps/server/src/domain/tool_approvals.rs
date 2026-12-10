@@ -1,19 +1,4 @@
-//! A harness asking whether it may run a tool call, and polling the answer.
-//! Port of `requestToolApproval`, `toolApprovalStatus`, `toolApprovalRequester`
-//! and the approval half of `appendApprovalEvents` in
-//! `apps/api/src/domain/commands.ts`.
-//!
-//! A call covered by the project's policy, or any call in a project that
-//! auto-approves, is allowed at once; anything else becomes a pending `tool`
-//! approval the user decides in the app. A rule is decided once per run: a
-//! call whose rule is waiting shares that approval, one approved in this run
-//! is allowed, and one denied is answered again without a new card. An
-//! intercepted GitHub operation is decided first: a platform-tracked one is
-//! refused, and an approval-gated one always asks, whatever auto-approve and
-//! the rules say. Before even that, a command that would change a GitHub
-//! repository outside the project (`github_repository_writes`) is refused: a
-//! run reads any repository its sign-in reaches but works only in the
-//! project's own. Resolving one is `approval_resolution.rs`'s.
+//! Tool-call approvals: writes to repositories outside the project are refused first, then intercepted GitHub operations, then policy and auto-approve; a rule is decided once per run.
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
@@ -35,10 +20,9 @@ use crate::stream;
 
 /// The note `approval.resolve` leaves on a call auto-approve released.
 pub(crate) const AUTO_APPROVED_NOTE: &str = "auto-approved";
-/// The chats a PM, breakout or canvas turn asks from (`PLANNING_SURFACES`).
+/// The chats a PM, breakout or canvas turn asks from.
 pub(crate) const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 
-/// Where an asking run's conversation is: a workstream, a design review, or a planning chat.
 pub(crate) enum Conversation {
     Workstream(String),
     Review(String),
@@ -47,7 +31,7 @@ pub(crate) enum Conversation {
     NodeTurn,
 }
 
-/// `appendApprovalEvents`: approval events go where the asking run's conversation is, with that page's hint.
+/// Approval events go where the asking run's conversation is, with that page's hint.
 pub(crate) async fn append_approval_events(
     tx: &mut sqlx::PgConnection,
     conversation: &Conversation,
@@ -84,8 +68,7 @@ struct Requester {
     conversation: Conversation,
 }
 
-/// Who a run token belongs to: an engineering run, or a design, PM, breakout
-/// or canvas turn (whose token is on the turn).
+/// A design, PM, breakout or canvas turn's token is on the turn.
 async fn requester(db: &PgPool, token: &str, finished_error: &str) -> sqlx::Result<Result<Requester, Refusal>> {
     let refusal = match active_run_for_token(db, token, finished_error).await? {
         Ok(run) => {
@@ -137,7 +120,7 @@ fn decision(decision: &str) -> Value {
     json!({ "decision": decision })
 }
 
-/// `POST /api/agent/tools/approval`: allow, deny or ask the user.
+/// Allow, deny or ask the user.
 pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value>, input: Option<&Value>) -> Result<ToolAnswer> {
     let requester = match requester(db, token, "The run has already finished; it cannot run tools").await? {
         Ok(requester) => requester,
@@ -269,7 +252,6 @@ async fn ask(db: &PgPool, requester: &Requester, scope: Value, title: &str, deta
     Ok(json!({ "decision": "pending", "approvalId": approval_id }))
 }
 
-/// `GET /api/agent/tools/approval/:id`: the decision the harness hook is waiting on.
 pub async fn tool_approval_status(db: &PgPool, token: &str, approval_id: &str) -> Result<ToolAnswer> {
     let requester = match requester(db, token, "The run has already finished").await? {
         Ok(requester) => requester,

@@ -1,9 +1,4 @@
-/**
- * The developer portal stays true to the code: these tests fail when a
- * generated page is stale or a page names something the code no longer has.
- * `pnpm docs:check` prints the same problems; `pnpm docs:generate` fixes the
- * stale ones.
- */
+/** `pnpm docs:check` prints the same problems; `pnpm docs:generate` fixes the stale ones. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkIdentifiers, checkManifestExamples, checkPaths, checkScripts, pathExists, repoPath } from "./checks";

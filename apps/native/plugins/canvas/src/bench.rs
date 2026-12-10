@@ -1,16 +1,4 @@
-//! Measuring the canvas, for development. Nothing here runs unless one of
-//! these environment variables is set:
-//!
-//! - `AUTOPILOT_CANVAS_METER=1` prints, after each zoom or pan, how long its
-//!   frames took: from building the canvas's elements to painting the last
-//!   of them, layout and paint included.
-//! - `AUTOPILOT_CANVAS_BENCH=1` drives the canvas itself once it has opened
-//!   and settled, one step per frame: zoom in from Fit to about 5×, out to
-//!   the minimum, back to Fit, pan at Fit, zoom in to 2× Fit and pan there.
-//!   Each phase prints its frame times (`[canvas bench] …`), then `done`.
-//!   It needs no input, so it runs the same with the screen locked.
-//! - `AUTOPILOT_CANVAS_ZOOM=<factor>` zooms the first Fit by `factor` about
-//!   the canvas's centre, to capture a screen at a given zoom.
+//! Dev-only: `AUTOPILOT_CANVAS_METER=1` meters zoom and pan frames, `AUTOPILOT_CANVAS_BENCH=1` runs a scripted zoom and pan, `AUTOPILOT_CANVAS_ZOOM=<factor>` zooms the first Fit.
 
 use autopilot_shared::frame_meter::FrameMeter;
 use gpui::{canvas, prelude::*};
@@ -19,24 +7,19 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// How long the opened canvas is left to settle (layouts, stills) before
-/// the scripted run starts.
+/// Lets layouts and stills land before the scripted run starts.
 const SETTLE: Duration = Duration::from_secs(4);
-/// One scripted zoom step, about the canvas's centre.
 const ZOOM_STEP: f64 = 1.04;
-/// One scripted pan step, in screen points.
+/// Screen points.
 const PAN_STEP: f64 = 12.;
 
-/// What one frame of the scripted run does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Step {
-    /// The phase named here starts; the one before it is reported.
     Phase(&'static str),
     Zoom(f64),
     Pan(f64, f64),
 }
 
-/// The scripted run, in order.
 pub(super) fn script() -> VecDeque<Step> {
     let mut steps = VecDeque::new();
     let zoom = |steps: &mut VecDeque<Step>, name, factor, count| {
@@ -59,14 +42,11 @@ pub(super) fn script() -> VecDeque<Step> {
     steps
 }
 
-/// The canvas's frame meter and, with `AUTOPILOT_CANVAS_BENCH`, its script.
 pub(super) struct Probe {
     started: Cell<Option<Instant>>,
     frames: RefCell<FrameMeter>,
     script: RefCell<VecDeque<Step>>,
-    /// The phase being measured, once the script has started.
     phase: Cell<Option<&'static str>>,
-    /// When the canvas first showed its document, for [`SETTLE`].
     shown: Cell<Option<Instant>>,
     driving: Cell<bool>,
 }
@@ -90,14 +70,11 @@ impl Probe {
         })
     }
 
-    /// A frame starts (the canvas is rendering it).
     pub(super) fn start(&self) {
         self.started.set(Some(Instant::now()));
     }
 
-    /// The scripted run's moves for this frame, once the document has been
-    /// shown for [`SETTLE`]; `None` when there is no script (left), and an
-    /// empty list while it settles. Reports each phase as it ends.
+    /// `None` when there is no script left; empty while it settles.
     pub(super) fn moves(&self, shown: bool) -> Option<Vec<Step>> {
         let mut script = self.script.borrow_mut();
         if script.is_empty() {
@@ -129,12 +106,10 @@ impl Probe {
         Some(moves)
     }
 
-    /// Whether the scripted run has steps left.
     pub(super) fn running(&self) -> bool {
         !self.script.borrow().is_empty()
     }
 
-    /// Draw frames back to back until the scripted run is over, once.
     pub(super) fn drive(self: &Rc<Self>, window: &mut gpui::Window, cx: &mut gpui::App) {
         if self.driving.replace(true) || !self.running() {
             return;
@@ -143,7 +118,6 @@ impl Probe {
         autopilot_ui::harness::drive_frames(window, cx, move || probe.running());
     }
 
-    /// The first Fit's zoom factor, from `AUTOPILOT_CANVAS_ZOOM`.
     pub(super) fn initial_zoom() -> Option<f64> {
         std::env::var("AUTOPILOT_CANVAS_ZOOM")
             .ok()
@@ -162,7 +136,6 @@ impl Probe {
                 };
                 let mut frames = probe.frames.borrow_mut();
                 let burst = frames.record(Instant::now(), started.elapsed());
-                // A scripted run reports its phases instead of bursts.
                 if let (Some(summary), None) = (burst, probe.phase.get()) {
                     eprintln!("[canvas meter] {summary}");
                 }

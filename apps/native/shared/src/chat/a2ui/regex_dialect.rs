@@ -1,15 +1,7 @@
-//! The A2UI regex dialect: a portable subset of ECMAScript `Pattern` syntax in
-//! Unicode mode with no flags, a static safety check, and a bounded
-//! backtracking matcher. Used by the basic catalog's `regex` function.
-//!
-//! Spec: "The `regex` function" in the A2UI v1.0 protocol document. Patterns
-//! longer than 256 code points, or that could backtrack catastrophically, are
-//! rejected before matching; a value longer than 4,096 code points never
-//! matches.
+//! Patterns over 256 code points or that could backtrack catastrophically are rejected; values over 4,096 code points never match.
 
 use std::cell::Cell;
 
-/// A pattern the dialect does not allow, or one that is unsafe to run.
 pub type PatternError = String;
 
 pub const MAX_PATTERN: usize = 256;
@@ -325,7 +317,7 @@ impl Parser {
         }
     }
 
-    /// The escape after a `\`. `in_class` makes `\b` a backspace and allows `\-`.
+    /// `in_class` makes `\b` a backspace and allows `\-`.
     fn escape(&mut self, in_class: bool) -> Result<Node, PatternError> {
         let c = self.peek().ok_or("a pattern cannot end with `\\`")?;
         self.at += 1;
@@ -413,9 +405,6 @@ fn parse(pattern: &str) -> Result<Node, PatternError> {
     Ok(node)
 }
 
-// ---- static safety check ---------------------------------------------------
-
-/// Whether the node can match the empty string.
 fn nullable(node: &Node) -> bool {
     match node {
         Node::Empty | Node::Start | Node::End | Node::Boundary(_) | Node::Look { .. } => true,
@@ -427,12 +416,10 @@ fn nullable(node: &Node) -> bool {
     }
 }
 
-/// A zero-width assertion.
 fn assertion(node: &Node) -> bool {
     matches!(node, Node::Start | Node::End | Node::Boundary(_) | Node::Look { .. })
 }
 
-/// The characters a node can start a match with.
 fn first(node: &Node) -> CharSet {
     match node {
         Node::Set(set) => set.clone(),
@@ -457,7 +444,6 @@ fn first(node: &Node) -> CharSet {
     }
 }
 
-/// Every character the node can consume.
 fn chars_of(node: &Node) -> CharSet {
     match node {
         Node::Set(set) => set.clone(),
@@ -482,7 +468,6 @@ fn has_unbounded(node: &Node) -> bool {
     }
 }
 
-/// Unwrap groups that hold exactly one thing.
 fn unwrap_groups(node: &Node) -> &Node {
     match node {
         Node::Group(inner) => unwrap_groups(inner),
@@ -490,7 +475,6 @@ fn unwrap_groups(node: &Node) -> &Node {
     }
 }
 
-/// The set an unbounded-quantified atom repeats, if `node` is one.
 fn unbounded_atom(node: &Node) -> Option<CharSet> {
     match unwrap_groups(node) {
         Node::Repeat { node, max: None, .. } => Some(chars_of(node)),
@@ -540,8 +524,6 @@ fn safety(node: &Node) -> Result<(), PatternError> {
         _ => Ok(()),
     }
 }
-
-// ---- matcher -----------------------------------------------------------------
 
 struct Matcher<'a> {
     input: &'a [char],
@@ -616,12 +598,10 @@ impl Matcher<'_> {
     }
 }
 
-/// A checked pattern, ready to match.
 #[derive(Debug, Clone)]
 pub struct Pattern(Node);
 
 impl Pattern {
-    /// Parse `pattern` in the dialect and apply the safety check.
     pub fn new(pattern: &str) -> Result<Self, PatternError> {
         if pattern.chars().count() > MAX_PATTERN {
             return Err(format!("the pattern is longer than {MAX_PATTERN} code points"));
@@ -631,9 +611,7 @@ impl Pattern {
         Ok(Self(node))
     }
 
-    /// Search semantics: whether the pattern matches anywhere in `value`.
-    /// A value over 4,096 code points never matches. A match that runs past
-    /// the step budget counts as no match.
+    /// A match that runs past the step budget counts as no match.
     pub fn is_match(&self, value: &str) -> bool {
         let input: Vec<char> = value.chars().collect();
         if input.len() > MAX_VALUE {

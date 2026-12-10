@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-/*
- * A tiny fake `codex app-server` for the bridge tests.
- *
- * It speaks the same newline-delimited JSON-RPC and forces the refresh callback
- * immediately after `account/login/start`, which is the spike's observed
- * behaviour. It uses fake tokens only and never contacts a vendor.
- */
+// Forces the refresh callback right after `account/login/start`; fake tokens only.
 
 let nextId = 100;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -36,7 +30,6 @@ process.stdin.on("data", (chunk) => {
 });
 
 function handle(message) {
-  // Response to our server-initiated refresh request.
   if (message.id !== undefined && message.method === undefined) {
     const waiter = refreshWaiters.get(Number(message.id));
     if (waiter) {
@@ -76,8 +69,7 @@ function handle(message) {
       notify("thread/started", { thread: { id: "thread-fake" } });
       return;
     case "turn/start": {
-      // Codex rejects an `image` input whose url is not a data URL; a file on
-      // disk is a `localImage`.
+      // Codex rejects an `image` input whose url is not a data URL.
       for (const item of message.params?.input ?? []) {
         if (item.type === "image" && !String(item.url).startsWith("data:")) {
           send({ id: message.id, error: { code: -32600, message: "image_url must be a base64 data URL" } });

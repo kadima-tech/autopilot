@@ -1,9 +1,3 @@
-//! `autopilot desktop …`: the run's virtual desktop.
-//!
-//! Each operation posts to `<grant url>/<op>`; the control plane relays it to
-//! the worker the run is on, which owns the virtual machine. A screenshot
-//! comes back as a PNG and is written to a file the agent can look at and
-//! publish with `autopilot image add`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,7 +7,6 @@ use serde_json::{json, Map, Value};
 
 use super::{post, Auth, ToolOutcome, TOOL_FILE_DIR};
 
-/// The operation and its body, from the words after `desktop`.
 pub(super) fn parse(args: &[String]) -> Result<(String, Value, Option<PathBuf>), String> {
     let Some(op) = args.first() else {
         return Err("desktop supports start, status, screenshot, click, type, key, exec, open and stop".into());
@@ -98,7 +91,7 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value, Option<PathBuf>),
     Ok((op.clone(), Value::Object(body), out))
 }
 
-/// A path the agent gave, made absolute against its working directory, which may not be the checkout's root.
+/// The agent's working directory may not be the checkout's root.
 fn absolute(path: &str) -> String {
     let raw = Path::new(path);
     if raw.is_absolute() {
@@ -107,7 +100,7 @@ fn absolute(path: &str) -> String {
     std::env::current_dir().map(|dir| dir.join(raw).display().to_string()).unwrap_or_else(|_| path.to_owned())
 }
 
-/// How long to wait for the control plane: a little longer than the worker may take.
+/// A little longer than the worker may take.
 fn wait_for(op: &str, body: &Value) -> Duration {
     let minutes = |n: u64| Duration::from_secs(n * 60);
     match op {

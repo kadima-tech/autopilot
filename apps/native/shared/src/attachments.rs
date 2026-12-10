@@ -1,7 +1,3 @@
-//! Images attached to a command before it is sent: the limits, wording and
-//! payload of the former workbench `useAttachments` and `MAX_ATTACHMENT*` from
-//! `packages/contracts`.
-
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -9,11 +5,10 @@ pub const MAX_ATTACHMENTS: usize = 6;
 pub const MAX_ATTACHMENT_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 
-/// A file or pasted image the user offered, before the limits are applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub name: String,
-    /// `image/…` (or another type) as a browser would report it; empty when unknown.
+    /// Empty when unknown.
     pub mime_type: String,
     pub bytes: Vec<u8>,
 }
@@ -43,7 +38,6 @@ impl Candidate {
     }
 }
 
-/// The type a browser reports for a file name, by extension.
 pub fn mime_for(name: &str) -> &'static str {
     let ext = Path::new(name)
         .extension()
@@ -65,7 +59,6 @@ pub fn mime_for(name: &str) -> &'static str {
     }
 }
 
-/// An image accepted into the draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub name: String,
@@ -88,8 +81,7 @@ pub fn payload(items: &[Attachment]) -> Value {
     Value::Array(items.iter().map(Attachment::payload).collect())
 }
 
-/// `useAttachments().add`: the candidates that fit beside `existing`, and
-/// the last refusal in the web's words. `None` keeps the current message.
+/// `None` keeps the current message.
 pub fn admit(
     existing: &[Attachment],
     candidates: Vec<Candidate>,
@@ -144,7 +136,6 @@ pub fn admit(
     (next, Some(error))
 }
 
-/// `formatSize`.
 pub fn format_size(bytes: usize) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");

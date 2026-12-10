@@ -1,4 +1,3 @@
-//! Profile migration and identity against the real embedded database/server.
 mod support;
 
 use autopilot_contracts::profiles::{DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME};
@@ -22,6 +21,7 @@ const OWNED: &[&str] = &[
     "broker_accounts",
     "credential_vaults",
     "note_captures",
+    "settings_audit",
 ];
 
 #[tokio::test]
@@ -43,7 +43,7 @@ async fn default_profile_and_upgrade_preserve_identity() {
             "active".into()
         )
     );
-    let columns: Vec<(String, String, String)> = sqlx::query_as("select table_name, is_nullable, column_default from information_schema.columns where column_name = 'owner_profile_id' and table_schema = 'public' order by table_name").fetch_all(&pool).await.unwrap();
+    let columns: Vec<(String, String, String)> = sqlx::query_as("select table_name, is_nullable, column_default from information_schema.columns where column_name = 'owner_profile_id' and table_schema = 'public' and table_name <> 'profile_settings' order by table_name").fetch_all(&pool).await.unwrap();
     let mut expected = OWNED.to_vec();
     expected.sort();
     assert_eq!(
@@ -53,14 +53,13 @@ async fn default_profile_and_upgrade_preserve_identity() {
     for (table, nullable, default) in columns {
         assert_eq!(nullable, "NO", "{table}");
         assert!(default.contains(DEFAULT_PROFILE_ID), "{table}");
-        // A database from before profiles has neither the column nor the
-        // trigger that fills it from the parent.
+        // A database from before profiles has neither the column nor its trigger.
         sqlx::raw_sql(&format!("drop trigger if exists autopilot_owner on {table}; alter table {table} drop column owner_profile_id"))
             .execute(&pool)
             .await
             .unwrap();
     }
-    sqlx::raw_sql("drop table profiles; insert into projects (id,name,slug) values ('old','Old','old'); insert into project_tasks (id,project_id,title) values ('ticket','old','Old ticket'); insert into harness_profiles (id,harness_id,name) values ('account','claude','Old account');").execute(&pool).await.unwrap();
+    sqlx::raw_sql("drop table profile_settings; drop table profiles; insert into projects (id,name,slug) values ('old','Old','old'); insert into project_tasks (id,project_id,title) values ('ticket','old','Old ticket'); insert into harness_profiles (id,harness_id,name) values ('account','claude','Old account');").execute(&pool).await.unwrap();
     apply_schema(&pool).await.unwrap();
     for table in ["projects", "project_tasks", "harness_profiles"] {
         let owner: String = sqlx::query_scalar(&format!("select owner_profile_id from {table}"))

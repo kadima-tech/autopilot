@@ -1,13 +1,7 @@
-//! Project tabs as a filter, a port of the former workbench `filterProjects`
-//! / `visibleProjects` / `visibleWorkstreams` and the organisation list in
-//! `ProjectTabs.tsx`.
-//!
-//! "Active" is the server's word (`Project::active`) or in-flight work; the
-//! UI never invents another definition.
+//! "Active" is the server's flag or in-flight work; the UI never invents another definition.
 
 use crate::api::{Project, Workstream};
 
-/// Statuses that make a project count as active without the server's flag.
 const IN_FLIGHT: [&str; 5] = [
     "queued",
     "running",
@@ -16,7 +10,6 @@ const IN_FLIGHT: [&str; 5] = [
     "ready_to_merge",
 ];
 
-/// The persisted tab filters (`ProjectFilters`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFilters {
     /// Empty means every organisation; several may be selected.
@@ -25,7 +18,6 @@ pub struct ProjectFilters {
     pub query: String,
 }
 
-/// Which tab is selected: All Work or one project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ProjectScope {
     #[default]
@@ -41,8 +33,7 @@ impl ProjectScope {
         }
     }
 
-    /// The scope to keep once `visible` changes: a project whose tab was
-    /// filtered away falls back to All Work, as the web store does.
+    /// A project whose tab was filtered away falls back to All Work.
     pub fn resolve(self, visible: &[&Project]) -> ProjectScope {
         match &self {
             ProjectScope::Project(id) if !visible.iter().any(|p| &p.id == id) => ProjectScope::All,
@@ -51,15 +42,13 @@ impl ProjectScope {
     }
 }
 
-/// The projects whose tabs pass `filters`, in the order given.
 pub fn filter_projects<'a>(
     projects: &'a [Project],
     filters: &ProjectFilters,
     workstreams: &[Workstream],
 ) -> Vec<&'a Project> {
     let query = filters.query.trim().to_lowercase();
-    // An organisation that disappeared from the catalog must not silently hide
-    // every tab.
+    // An organisation that disappeared from the catalog must not silently hide every tab.
     let org_filter_active = filters
         .organizations
         .iter()
@@ -107,8 +96,6 @@ pub fn filter_projects<'a>(
         .collect()
 }
 
-/// The workstreams the lists show: those in a visible project, narrowed to
-/// the selected one.
 pub fn project_filter<'a>(
     workstreams: &'a [Workstream],
     projects: &[Project],
@@ -123,7 +110,6 @@ pub fn project_filter<'a>(
         .collect()
 }
 
-/// Organisations with their project counts, alphabetically (the filter menu).
 pub fn organizations(projects: &[Project]) -> Vec<(String, usize)> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for project in projects {
@@ -133,7 +119,7 @@ pub fn organizations(projects: &[Project]) -> Vec<(String, usize)> {
             None => counts.push((org.to_owned(), 1)),
         }
     }
-    // localeCompare in the web: case folds before code points.
+    // Case folds before code points.
     counts.sort_by(|a, b| {
         a.0.to_lowercase()
             .cmp(&b.0.to_lowercase())

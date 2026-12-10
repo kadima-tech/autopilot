@@ -1,7 +1,4 @@
-/**
- * `pnpm docs:generate` writes the generated portal pages and regions;
- * `pnpm docs:check` fails when they are stale or any check finds a problem.
- */
+/** `pnpm docs:generate` writes the portal; `pnpm docs:check` fails when it is stale or a check finds a problem. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { generate, staleFiles } from "./generate";

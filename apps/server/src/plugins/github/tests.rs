@@ -1,9 +1,3 @@
-//! The GitHub plugin against a GitHub the tests answer for. Ports of
-//! `forge.test.ts`, `forge-git-auth.test.ts`, `ci.test.ts`,
-//! `deployments.test.ts`, `bug-report.test.ts`, `app-releases.test.ts` and the
-//! database-free parts of `github.test.ts` and `github-oauth.test.ts`; the
-//! database-backed ones are in `tests/github.rs`.
-
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
@@ -21,7 +15,6 @@ use super::repos::{self, NewRepository};
 use autopilot_contracts::bug_report::BUG_REPORT_MARKER;
 use autopilot_contracts::js;
 
-/// A request as sent: method, URL (with its query), JSON body, and headers.
 #[derive(Debug, Clone)]
 struct Sent {
     method: String,
@@ -48,7 +41,6 @@ impl Sent {
 
 type Answer = Box<dyn Fn(&Sent) -> (u16, Value) + Send + Sync>;
 
-/// GitHub answering each request with what `answer` returns, recording each.
 struct FakeGitHub {
     answer: Answer,
     sent: Mutex<Vec<Sent>>,
@@ -85,7 +77,6 @@ impl Http for FakeGitHub {
     }
 }
 
-/// A fixed identity, or none.
 struct Fixed(Option<Identity>);
 
 impl IdentitySource for Fixed {
@@ -115,10 +106,6 @@ async fn call(http: &FakeGitHub, method: &str, args: Value) -> Result<Value, cra
     }
     result
 }
-
-/* ------------------------------------------------------------------ */
-/* forge.test.ts                                                       */
-/* ------------------------------------------------------------------ */
 
 const PATCH: &str = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n-a\n+b\n+c\ndiff --git a/docs/new.md b/docs/new.md\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1 @@\n+hello";
 
@@ -340,10 +327,6 @@ async fn without_a_credential_the_forge_says_so() {
     assert_eq!(api.call("nope", &[]).await.unwrap_err().message, "It has no nope");
 }
 
-/* ------------------------------------------------------------------ */
-/* forge-git-auth.test.ts                                              */
-/* ------------------------------------------------------------------ */
-
 #[test]
 fn github_remotes_are_recognised_in_https_and_ssh_form() {
     assert!(is_github_remote(Some("https://github.com/kadima-tech/autopilot.git")));
@@ -354,7 +337,6 @@ fn github_remotes_are_recognised_in_https_and_ssh_form() {
     assert!(!is_github_remote(None));
 }
 
-/// Run git with an isolated global config, the way a run would with `extra`.
 fn git_with(extra: &indexmap::IndexMap<String, String>, args: &[&str], input: Option<&str>) -> String {
     use std::io::Write;
     let home = tempfile::tempdir().unwrap();
@@ -464,10 +446,6 @@ async fn concurrent_callers_share_one_lookup_and_the_first_accepted_token_wins()
     assert_eq!(api.call("gitEnv", &[json!("git@github.com:kadima-tech/autopilot.git")]).await.unwrap()["AUTOPILOT_GITHUB_TOKEN"], "gho_from_app");
     assert_eq!(api.call("gitEnv", &[json!("https://gitlab.com/a/b.git")]).await.unwrap(), json!({}));
 }
-
-/* ------------------------------------------------------------------ */
-/* ci.test.ts                                                          */
-/* ------------------------------------------------------------------ */
 
 fn by_path(answer: impl Fn(&str) -> (u16, Value) + Send + Sync + 'static) -> FakeGitHub {
     FakeGitHub::new(move |sent| answer(&sent.target()))
@@ -588,10 +566,6 @@ async fn without_a_token_ci_is_a_connection_problem_a_rejected_one_says_so_and_a
     assert_eq!(err.state.as_deref(), Some("denied"));
 }
 
-/* ------------------------------------------------------------------ */
-/* deployments.test.ts                                                 */
-/* ------------------------------------------------------------------ */
-
 #[test]
 fn deployment_statuses_map_to_the_shared_record_states() {
     assert_eq!(deployment_state(Some("success")), "success");
@@ -661,10 +635,6 @@ async fn a_repository_with_no_deployments_reads_as_empty_and_no_connection_says_
     let err = forge(&github, &nobody).call("deployments.deployments", &[json!("acme/app"), Value::Null]).await.unwrap_err();
     assert!(err.message.contains("not connected"), "{}", err.message);
 }
-
-/* ------------------------------------------------------------------ */
-/* github.test.ts: repositories, config, redaction                     */
-/* ------------------------------------------------------------------ */
 
 fn credential() -> Credential {
     Credential { token: "gho_test".into(), api_base_url: API.into() }
@@ -768,10 +738,6 @@ fn auth_messages_redact_token_shaped_values() {
     assert_eq!(reauthorization_message(None), "GitHub rejected the saved credential. Reconnect GitHub to authorize this project again.");
 }
 
-/* ------------------------------------------------------------------ */
-/* github-oauth.test.ts: settings and scopes                           */
-/* ------------------------------------------------------------------ */
-
 #[test]
 fn oauth_settings_require_a_client_id_and_derive_the_web_host_from_the_api_base() {
     assert!(parse_oauth_settings(&Env::default(), None).unwrap_err().contains("GITHUB_OAUTH_CLIENT_ID"));
@@ -799,10 +765,6 @@ fn missing_scopes_names_requested_scopes_a_connection_was_not_granted() {
     assert_eq!(missing_scopes(&scopes(&["public_repo"]), &Env::of(&[("GITHUB_OAUTH_SCOPE", "repo,read:org")])), ["repo", "read:org"]);
     assert_eq!(missing_scopes(&scopes(&["admin:org"]), &Env::of(&[("GITHUB_OAUTH_SCOPE", "read:org")])), none);
 }
-
-/* ------------------------------------------------------------------ */
-/* bug-report.test.ts                                                  */
-/* ------------------------------------------------------------------ */
 
 fn png() -> String {
     use base64::Engine;
@@ -956,7 +918,6 @@ fn stored_url() -> String {
     format!("{STORE_URL}{STORE_PATH}/shot_1")
 }
 
-/// The store's route in `routes`: the fake matches paths, so it is the store URL's path.
 fn store_post() -> String {
     format!("POST /store{STORE_PATH}")
 }
@@ -1132,10 +1093,6 @@ async fn an_earlier_issue_that_cannot_be_read_is_still_linked_with_a_warning() {
 fn a_report_error_is_a_400_for_the_request_and_a_502_for_github() {
     assert_eq!(super::bug_report::failure_message(&BugReportError::Input("bad".into()), "r"), (400, "bad".to_string()));
 }
-
-/* ------------------------------------------------------------------ */
-/* app-releases.test.ts                                                */
-/* ------------------------------------------------------------------ */
 
 fn release(build: i64) -> Value {
     let asset = format!("Autopilot-0.1.{build}-macos-arm64.zip");

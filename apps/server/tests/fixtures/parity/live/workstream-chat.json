@@ -86,6 +86,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_chat",
         "resumeSessionId": null,
         "runId": "<generated>",
         "task": {
@@ -1024,6 +1025,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_chat",
         "resumeSessionId": null,
         "runId": "<generated>",
         "task": {
@@ -1465,6 +1467,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_chat",
         "resumeSessionId": null,
         "runId": "<generated>",
         "task": {
@@ -2481,6 +2484,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_chat",
         "resumeSessionId": null,
         "runId": "<generated>",
         "task": {
@@ -6120,6 +6124,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_chat",
         "resumeSessionId": null,
         "runId": "<generated>",
         "task": {
@@ -7588,6 +7593,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_chat",
         "resumeSessionId": null,
         "runId": "<generated>",
         "task": {

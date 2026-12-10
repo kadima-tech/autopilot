@@ -1,11 +1,3 @@
-//! `autopilot credential …`: a named credential from the project credential
-//! store written into one file of the run's checkout, once the user approves
-//! that one write.
-//!
-//! `write --name … --path …` asks (`<grant url>`), waits one slice for the
-//! user's answer (`<grant url>/<id>/status`) and, once approved, has the
-//! control plane write it (`<grant url>/<id>/write`). `wait <id>` keeps
-//! waiting and writes; `write --approval <id>` writes an approved request.
 //! Nothing printed here ever holds the value: the control plane never sends it.
 
 use std::time::Duration;
@@ -14,8 +6,7 @@ use serde_json::{json, Map, Value};
 
 use super::{await_decision, json_text as text, post, take_value, Auth, ToolConfig, ToolOutcome, Waited};
 
-/// As `discovery wait`: shorter than any harness's shell-command limit, so
-/// the command is never killed mid-wait.
+/// Shorter than any harness's shell-command limit, so the command is never killed mid-wait.
 const WAIT_SLICE: Duration = Duration::from_secs(100);
 
 enum Credential {
@@ -68,7 +59,6 @@ async fn write(url: &str, id: &str, auth: &Auth) -> ToolOutcome {
     }
 }
 
-/// Wait one slice for the answer, then write when it is approved.
 async fn wait_and_write(url: &str, id: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let slice = config.approval_timeout_ms.filter(|ms| *ms > 0).map(Duration::from_millis).map_or(WAIT_SLICE, |ms| ms.min(WAIT_SLICE));
     eprintln!("autopilot: Waiting for the user to approve or decline this credential write in Autopilot…");
@@ -108,7 +98,6 @@ mod tests {
     use super::super::{run_tool_command, CONFIG_FILE};
     use super::*;
 
-    /// A control plane that answers each request in turn; records each request line and body.
     fn answering(answers: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -120,7 +109,6 @@ mod tests {
                     let (mut stream, _) = listener.accept().unwrap();
                     let mut request = Vec::new();
                     let mut buf = [0u8; 8192];
-                    // Until the headers and the body they announce have arrived.
                     loop {
                         let read = stream.read(&mut buf).unwrap();
                         request.extend_from_slice(&buf[..read]);

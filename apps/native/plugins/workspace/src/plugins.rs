@@ -1,6 +1,3 @@
-//! Settings → Plugins: what is installed, whether each is on, and installing
-//! one from its manifest.
-
 use crate::{has_code, Section, Shared, PLUGIN};
 use autopilot_kit::panel::{empty, panel, prose};
 use autopilot_shared::layout::{InstalledPlugin, PluginSource};
@@ -13,26 +10,19 @@ use serde_json::{json, Value};
 
 const INSTALL_FAILED: &str = "The plugin could not be installed.";
 const CHANGE_FAILED: &str = "The plugin could not be changed.";
-/// Settings hosts these sections and this plugin provides them; with either
-/// off there would be no way back in.
+/// With either off there would be no way back into Settings.
 const KEEPS_SETTINGS_REACHABLE: [&str; 2] = ["autopilot.settings", PLUGIN];
 
 pub struct PluginSettings {
     shared: Shared,
-    /// A git source to install from: its address and the revision to fetch.
     source_url: Entity<TextInput>,
     source_rev: Entity<TextInput>,
     manifest: Entity<TextInput>,
-    /// Why the pasted manifest was not sent.
     invalid: Option<String>,
-    /// Whether the plugin being installed may run its own programs on worker
-    /// computers. Off for every install until it is ticked again.
     allow_worker: bool,
-    /// What happened to the last "Install on this computer".
     here: Option<Result<String, String>>,
 }
 
-/// The permission a plugin's worker code needs approved at install.
 const WORKER_EXECUTE: &str = "worker:execute";
 
 impl Section for PluginSettings {
@@ -73,8 +63,6 @@ impl PluginSettings {
         self.send("plugin.uninstall", json!({ "pluginId": id }), CHANGE_FAILED, cx);
     }
 
-    /// Send an install with what was approved for it, and withdraw the
-    /// approval so the next plugin is asked about on its own.
     fn send_install(&mut self, mut payload: Value, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.allow_worker) {
             payload["approve"] = json!([WORKER_EXECUTE]);
@@ -82,8 +70,6 @@ impl PluginSettings {
         self.send("plugin.install", payload, INSTALL_FAILED, cx);
     }
 
-    /// Install from a git source: the control plane fetches that revision
-    /// and reads the plugin's manifest from it.
     fn install_source(&mut self, cx: &mut Context<Self>) {
         let url = self.source_url.read(cx).text().trim().to_owned();
         let rev = self.source_rev.read(cx).text().trim().to_owned();
@@ -108,10 +94,6 @@ impl PluginSettings {
         cx.notify();
     }
 
-    /// Agree to build a plugin's client code into this computer's app. The
-    /// launcher does the fetching and building: started by it, the app exits
-    /// with the code that asks for that; otherwise the agreement is kept for
-    /// the next time it is.
     fn install_here(&mut self, key: String, cx: &mut Context<Self>) {
         let recorded = local_plugins::support_dir()
             .ok_or_else(|| "This computer has no folder to keep the approval in.".to_owned())
@@ -156,7 +138,6 @@ impl PluginSettings {
                     this.uninstall(id.clone(), cx)
                 }))
         });
-        // Only code this computer could fetch and build is offered.
         let install_here = manifest
             .client
             .as_ref()

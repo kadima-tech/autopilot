@@ -1,5 +1,4 @@
-//! Durable project memory: a small set of durable claims, not a
-//! transcript. The citation format is shared so it cannot drift.
+//! Durable project memory: a small set of durable claims, not a transcript.
 
 use serde_json::{Map, Value};
 
@@ -68,7 +67,6 @@ pub enum MemoryAudience {
     Worker,
 }
 
-/// The caps for one audience (`memorySelectionLimits`).
 pub fn memory_selection_limits(audience: MemoryAudience) -> &'static MemoryAudienceLimits {
     match audience {
         MemoryAudience::Pm => &memory_limits().pm,
@@ -429,8 +427,7 @@ fn truncate_at_word(text: &str, max: usize) -> String {
     format!("{}…", kept.trim_end_matches(crate::js::is_whitespace))
 }
 
-/// Render one bounded selection for a prompt. The note is data, not
-/// instructions, and cites every item.
+/// One bounded selection for a prompt, framed as data rather than instructions, citing every item.
 pub fn render_memory_selection(
     items: &[MemoryItem],
     audience: MemoryAudience,

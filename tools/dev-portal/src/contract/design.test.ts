@@ -1,4 +1,3 @@
-// The design area (docs/api/design.yaml) against the running API.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract } from "./harness";
@@ -8,14 +7,12 @@ test("design and canvas routes answer as documented", async (t) => {
   const project = { projectId: "proj_notes" };
   // Commands set state up. They are sent raw: what they answer is the core area's to document, not this one's.
 
-  // A feature ticket that needs design gets a design ticket and its review.
   const designTicket = async (title: string): Promise<string> => {
     const created = await api.run("projectTask.create", { projectId: "proj_notes", title, needsDesign: true });
     return created.task.designTicket.id;
   };
   const ticketId = await designTicket("Search page");
 
-  // Design reviews and capabilities.
   assert.equal((await api.call("get", "/api/design/capabilities", { query: { projectId: "proj_notes" } })).status, 200);
   assert.equal((await api.call("get", "/api/design/capabilities")).status, 400);
   assert.equal((await api.call("get", "/api/design/capabilities", { query: { projectId: "nope" } })).status, 404);
@@ -26,7 +23,6 @@ test("design and canvas routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/design/reviews/{id}", { params: { id } })).status, 200);
   assert.equal((await api.call("get", "/api/design/reviews/{id}", { params: { id: "dreview_nope" } })).status, 404);
 
-  // The canvas, its agent, and edits.
   assert.equal((await api.call("get", "/api/canvas/{projectId}", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/canvas/{projectId}", { params: { projectId: "nope" } })).status, 404);
   assert.equal((await api.call("post", "/api/canvas/{projectId}/agent", { params: project })).status, 200);
@@ -37,7 +33,6 @@ test("design and canvas routes answer as documented", async (t) => {
   assert.equal((await ops({ ops: [{ op: "frame.remove", frame: "missing" }] })).status, 400);
   assert.equal((await ops({ ops: [{ op: "frame.remove", frame: "home" }] }, "nope")).status, 404);
 
-  // A draft waits as the pending change; a later edit makes it stale.
   const pending = (decision: string) => api.call("post", "/api/canvas/{projectId}/pending/{decision}", { params: { ...project, decision } });
   assert.equal((await ops({ ops: [{ op: "frame.add", id: "search", room: "app", name: "Search" }], draft: true })).status, 200);
   const withPreview = await api.call("get", "/api/canvas/{projectId}", { params: project });
@@ -49,7 +44,6 @@ test("design and canvas routes answer as documented", async (t) => {
   assert.equal((await pending("dismiss")).status, 400);
   assert.equal((await pending("bogus")).status, 400);
 
-  // History.
   assert.equal((await api.call("get", "/api/canvas/{projectId}/versions/{revision}", { params: { ...project, revision: "1" } })).status, 200);
   assert.equal((await api.call("get", "/api/canvas/{projectId}/versions/{revision}", { params: { ...project, revision: "99" } })).status, 404);
   const restore = (body: unknown) => api.call("post", "/api/canvas/{projectId}/restore", { params: project, body });
@@ -57,7 +51,6 @@ test("design and canvas routes answer as documented", async (t) => {
   assert.equal((await restore({ revision: 99 })).status, 400);
   assert.equal((await restore({ revision: -1 })).status, 400);
 
-  // A design ticket: refused before pickup, then picked up, edited, chosen and approved.
   const ticket = (action: string, body?: unknown, params: Record<string, string> = { ...project, ticketId }) =>
     api.call("post", `/api/canvas/{projectId}/tickets/{ticketId}/${action}`, { params, body });
   const roundOne = { ops: [{ op: "room.add", id: "r1", title: "Round 1" }, { op: "frame.add", id: "p1", room: "r1", name: "Search" }] };
@@ -82,13 +75,11 @@ test("design and canvas routes answer as documented", async (t) => {
   assert.equal((await ticket("approve")).status, 200);
   assert.equal((await ticket("reset")).status, 400, "an approved ticket cannot start over");
 
-  // Reset a second ticket once it is picked up.
   const second = { ...project, ticketId: await designTicket("Profile") };
   assert.equal((await ticket("pickup", { view: null }, second)).status, 200);
   assert.equal((await ticket("reset", undefined, second)).status, 200);
   assert.equal((await ticket("reset", undefined, { ...project, ticketId: "ptask_nope" })).status, 404);
 
-  // Turned off, the plugin's routes answer 404.
   await api.run("plugin.disable", { pluginId: "autopilot.canvas" });
   const off = { ...project, ticketId, decision: "accept", revision: "1" };
   for (const [method, path, body] of [

@@ -1,17 +1,4 @@
-/**
- * JSON Schema for the types the code already declares, so the API reference
- * never restates a type by hand:
- *
- * - a zod schema exported by `@autopilot/contracts` (`FooSchema` or `Foo`)
- *   becomes what that schema accepts (`io: "input"`), the shape of a request;
- * - otherwise an exported TypeScript interface or type alias named `Foo`, in
- *   the contracts, the API's `src/domain` or a built-in plugin, is read with
- *   the compiler's type checker. That is how read models (`ProjectView`, `WorkstreamView`, …)
- *   reach the reference.
- *
- * Named types reached from a converted type become `$ref`s to components of
- * their own, so each is written once.
- */
+/** Zod exports become what they accept (`io: "input"`); otherwise an exported type named `Foo` is read with the type checker. */
 import ts from "typescript";
 import type { z } from "zod";
 import * as contracts from "@autopilot/contracts";
@@ -39,8 +26,7 @@ function setup(): void {
   });
   checker = program.getTypeChecker();
   exported = new Map();
-  // Earlier sources win a name: the contracts' `WorkstreamStats` is the component,
-  // and the API's own type of that name is written inline where it is used.
+  // The contracts' `WorkstreamStats` is the component; the API's own type of that name is written inline.
   const files = [...program.getSourceFiles()].sort((a, b) => sourceRank(a.fileName) - sourceRank(b.fileName));
   for (const file of files) {
     if (sourceRank(file.fileName) === Infinity || file.fileName.endsWith(".test.ts")) continue;
@@ -93,13 +79,7 @@ function isZod(value: unknown): value is z.ZodType {
   return Boolean(value && typeof value === "object" && "_zod" in (value as object));
 }
 
-/**
- * The zod schema a `$ref` written in `docs/api` means by `name`, if any:
- * a zod export of exactly that name, or `<name>Schema` when the type `name`
- * is only its inferred alias. When `name` is also an interface of its own
- * (`MemoryShare` beside `MemoryShareSchema`), the interface wins; the zod
- * schema is then reached by its exact name.
- */
+/** `name` or `<name>Schema`; when `name` is also an interface of its own, the interface wins. */
 function zodSchemaNamed(name: string): z.ZodType | null {
   const table = contracts as Record<string, unknown>;
   if (isZod(table[name])) return table[name];

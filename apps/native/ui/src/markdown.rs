@@ -1,14 +1,3 @@
-//! Lays out `autopilot_shared::markdown` blocks with the workbench's
-//! `.markdown` look: 13px body, 19px line height, bold headings, mono code
-//! wells on `--bg`, accent links.
-//!
-//! What a link click does belongs to the host ([`LinkHandler`]): a hosted
-//! surface asks the shell, a standalone one asks the platform.
-//!
-//! A reference id (task, workstream, run, planning action, note) is looked up
-//! as it is laid out and shows the thing's name as a link that opens it; the
-//! id itself is only in the tooltip.
-
 use crate::selection::{self, SelectableText, TranscriptSelection};
 use crate::theme::{color, theme, MONO_FONT};
 use crate::tooltip::tooltip;
@@ -32,8 +21,6 @@ type Report = Rc<dyn Fn(FailingCall, &mut App)>;
 type OpenReference = Rc<dyn Fn(Reference, &mut App)>;
 type Wake = Rc<dyn Fn()>;
 
-/// What a click on rendered text does, and the directory references resolve
-/// against. Clones share the same live directory.
 #[derive(Clone)]
 pub struct LinkHandler {
     open_url: Open,
@@ -42,15 +29,12 @@ pub struct LinkHandler {
     open_workstream: Option<Open>,
     report: Option<Report>,
     open_reference: Option<OpenReference>,
-    /// Told when a layout queued ids for the host to look up.
     wake: Option<Wake>,
     tasks: Rc<RefCell<RefDirectory>>,
 }
 
 impl LinkHandler {
-    /// `open_url` gets the http(s) links the user clicks; only openable ones
-    /// reach it. Without [`Self::with_tasks`] and [`Self::with_references`],
-    /// references have nothing to resolve against and read as unavailable.
+    /// Only openable http(s) links reach `open_url`.
     pub fn new(open_url: impl Fn(&str, &mut App) + 'static) -> Self {
         let mut tasks = RefDirectory::default();
         tasks.set_failed();
@@ -66,8 +50,6 @@ impl LinkHandler {
         }
     }
 
-    /// Resolve references against `tasks`; `open_task` gets the id of a
-    /// clicked, resolved task reference.
     pub fn with_tasks(
         mut self,
         tasks: Rc<RefCell<RefDirectory>>,
@@ -78,9 +60,6 @@ impl LinkHandler {
         self
     }
 
-    /// Where a board reference goes, and where a workstream reference goes.
-    /// Both are optional: a surface that cannot navigate leaves the reference
-    /// inert rather than showing a link that does nothing.
     pub fn with_destinations(
         mut self,
         open_board: impl Fn(&mut App) + 'static,
@@ -91,10 +70,6 @@ impl LinkHandler {
         self
     }
 
-    /// Look up the workstreams, runs, actions and notes references name, and
-    /// open them. `wake` is told (during layout, so it only queues work) when
-    /// ids wait in the directory for the host to look up with
-    /// [`RefDirectory::take_wanted`]; `open` gets a clicked, resolved one.
     /// Call after [`Self::with_tasks`], on the directory it set.
     pub fn with_references(
         mut self,
@@ -107,8 +82,6 @@ impl LinkHandler {
         self
     }
 
-    /// Where "Report" on a failed call goes: the host's bug reporter. A
-    /// surface without one shows no Report action.
     pub fn with_report(mut self, report: impl Fn(FailingCall, &mut App) + 'static) -> Self {
         self.report = Some(Rc::new(report));
         self
@@ -118,32 +91,26 @@ impl LinkHandler {
         self.report.is_some()
     }
 
-    /// Open the bug reporter on a failed call, when this surface has one.
     pub fn report(&self, call: FailingCall, cx: &mut App) {
         if let Some(report) = &self.report {
             report(call, cx);
         }
     }
 
-    /// The resolved title of a task reference, when the directory knows it.
     pub fn task(&self, id: &str) -> Option<TaskSummary> {
         self.tasks.borrow().get(id).cloned()
     }
 
-    /// Open an http(s) URL through the host.
     pub fn open_url(&self, url: &str, cx: &mut App) {
         if markdown::is_openable(url) {
             (self.open_url)(url.trim(), cx);
         }
     }
 
-    /// A task reference's readable state: its title, `loading task…`, or
-    /// `unavailable task`. Never the raw id while the directory can answer.
     pub fn task_text(&self, id: &str) -> Option<String> {
         Some(self.tasks.borrow().label(id).into_owned())
     }
 
-    /// Open a resolved workstream, run, action or note reference.
     pub fn open_reference(&self, id: &str, cx: &mut App) {
         let item = self.tasks.borrow().item(id).cloned();
         if let (Some(item), Some(open)) = (item, &self.open_reference) {
@@ -151,7 +118,6 @@ impl LinkHandler {
         }
     }
 
-    /// Queue the ids a layout could not name, and tell the host once.
     fn want(&self, ids: &[String]) {
         if ids.is_empty() {
             return;
@@ -162,7 +128,6 @@ impl LinkHandler {
         }
     }
 
-    /// Open a task reference, when this surface can and the task is visible.
     pub fn open_task(&self, id: &str, cx: &mut App) {
         if self.tasks.borrow().get(id).is_some() {
             if let Some(open_task) = &self.open_task {
@@ -171,12 +136,10 @@ impl LinkHandler {
         }
     }
 
-    /// Whether a task reference can navigate from here.
     pub fn can_open_task(&self) -> bool {
         self.open_task.is_some()
     }
 
-    /// Whether a board or workstream reference can navigate from here.
     pub fn can_open_board(&self) -> bool {
         self.open_board.is_some()
     }
@@ -185,22 +148,18 @@ impl LinkHandler {
         self.open_workstream.is_some()
     }
 
-    /// Open the board, when this surface has one.
     pub fn open_board(&self, cx: &mut App) {
         if let Some(open_board) = &self.open_board {
             open_board(cx);
         }
     }
 
-    /// Open a workstream, when this surface can navigate to one.
     pub fn open_workstream(&self, id: &str, cx: &mut App) {
         if let Some(open_workstream) = &self.open_workstream {
             open_workstream(id, cx);
         }
     }
 
-    /// Replace every resolved reference id in a generated sentence with its
-    /// name, so a card never shows a raw id while a name exists.
     pub fn reference_labels(&self, text: &str) -> String {
         let tasks = self.tasks.borrow();
         let mut out = String::with_capacity(text.len());
@@ -236,17 +195,10 @@ impl Target {
     }
 }
 
-/// The blocks of `text`, for a flex column the caller styles. `id` keeps the
-/// element ids of clickable text unique across messages.
-///
-/// Messages are laid out in full: a transcript the native app shows is the
-/// complete transcript, not a preview that points at the web for the rest.
 pub fn render(text: &str, id: &str, on_link: &LinkHandler) -> Vec<AnyElement> {
     render_inner(text, id, on_link, None)
 }
 
-/// The same blocks, selectable and copyable as one message. `message_id` names
-/// the selection group; `id` keeps element ids unique.
 pub fn render_selectable(
     text: &str,
     id: &str,
@@ -257,8 +209,6 @@ pub fn render_selectable(
     render_inner(text, id, on_link, Some((message_id, selection)))
 }
 
-/// Render a message with selection when the chat has it, or as inert text
-/// everywhere else (a fixture, a standalone screen).
 pub fn render_message(
     text: &str,
     id: &str,
@@ -272,9 +222,7 @@ pub fn render_message(
     }
 }
 
-/// One inline link in a card or row, in the same accent/underline style as a
-/// link inside Markdown. `id` must be unique in the window; a caller that has
-/// no target should render plain text instead.
+/// `id` must be unique in the window.
 pub fn link(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -322,14 +270,10 @@ fn render_inner(
         .collect()
 }
 
-/// The blocks a message is built from. Kept as its own step so the transcript
-/// rule — no character cap, no truncation marker — is covered by a test.
 fn document(text: &str) -> Vec<Block> {
     markdown::parse(text)
 }
 
-/// A message's flat copy text, and the running offset of the block being laid
-/// out. Separators are copied but never selectable.
 struct Ctx<'a> {
     id: &'a str,
     on_link: &'a LinkHandler,
@@ -346,7 +290,6 @@ impl Ctx<'_> {
         (id.clone(), SharedString::from(id))
     }
 
-    /// Append a rendered run, returning its absolute byte offset.
     fn advance(&mut self, text: &str) -> usize {
         let base = self.offset;
         self.message.borrow_mut().push_str(text);
@@ -449,13 +392,10 @@ fn render_block(block: &Block, ctx: &mut Ctx) -> AnyElement {
             .bg(color(theme().base.line))
             .into_any_element(),
     };
-    // Keep copied text readable when a selection crosses blocks.
     ctx.separator("\n");
     rendered
 }
 
-/// Fenced or indented code. It is selectable as one block in a transcript,
-/// and otherwise keeps the exact look the screen had before selection.
 fn code(text: &str, ctx: &mut Ctx) -> AnyElement {
     let text = text.replace('\t', "    ");
     let base = ctx.advance(&text);
@@ -512,8 +452,6 @@ fn code(text: &str, ctx: &mut Ctx) -> AnyElement {
     }
 }
 
-/// A Markdown table as a quiet grid: bordered cells, a `--panel` header and
-/// equal-width columns so long text wraps instead of pushing the row offscreen.
 fn table(
     alignments: &[Alignment],
     header: &[Vec<Span>],
@@ -606,8 +544,6 @@ fn table_row(row: TableRow<'_>, ctx: &mut Ctx) -> AnyElement {
         .into_any_element()
 }
 
-/// What a span shows: its own text, or for a reference the resolved label —
-/// never the raw id.
 fn shown<'a>(span: &'a Span, tasks: &'a RefDirectory) -> (Cow<'a, str>, Option<Resolved<'a>>) {
     match span.reference.as_deref() {
         Some(id) => (tasks.label(id), Some(tasks.resolve(id))),
@@ -615,8 +551,7 @@ fn shown<'a>(span: &'a Span, tasks: &'a RefDirectory) -> (Cow<'a, str>, Option<R
     }
 }
 
-/// Merge style runs with the selection tint, splitting at every boundary so
-/// the runs stay ordered and non-overlapping (which `StyledText` requires).
+/// `StyledText` requires ordered, non-overlapping runs.
 fn merge_selection(
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     selected: Option<Range<usize>>,
@@ -701,7 +636,6 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
                 tips.push((range.clone(), item.tooltip(&tasks.task_titles()).into()));
                 Some(Target::Reference(item.id.clone()))
             }
-            // A name with nowhere to go reads as plain text.
             Some(Resolved::Task(_) | Resolved::Item(_)) => None,
             Some(resolved) => {
                 if let (Resolved::Loading(_), Some(id)) = (resolved, &span.reference) {
@@ -796,8 +730,6 @@ fn rich(spans: &[Span], ctx: &mut Ctx) -> AnyElement {
 mod tests {
     use super::*;
 
-    /// Concatenated text of every block, so a test can assert what the
-    /// transcript lays out.
     fn text(blocks: &[Block]) -> String {
         fn walk(block: &Block, out: &mut String) {
             match block {
@@ -837,7 +769,6 @@ mod tests {
         out
     }
 
-    /// What the paragraphs of `markdown` show, references resolved.
     fn shown_text(markdown: &str, tasks: &RefDirectory) -> Vec<String> {
         document(markdown)
             .iter()
@@ -901,8 +832,6 @@ mod tests {
 
     #[test]
     fn a_long_message_lays_out_in_full() {
-        // Longer than the 6,000-character preview the transcript used to cut
-        // at, with a tail that must survive to the last block.
         let body = format!("{}\n\nfinal line", "a".repeat(12_000));
         let shown = text(&document(&body));
         assert!(shown.ends_with("final line"));

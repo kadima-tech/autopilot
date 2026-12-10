@@ -1,12 +1,3 @@
-//! The planning routes: `GET /api/planning/conversations/:id` (one
-//! conversation's read model, `domain/planning.rs`), the PM's tools (`POST
-//! /api/planning/tools`), applying and dismissing actions, deciding a
-//! refinement session, opening and returning breakouts and sessions, and the
-//! `messages` and `stop` aliases of `chat.send` and `chat.stop`, and a
-//! project's planning (`domain/planning_projects.rs`: what Planning opens on,
-//! a new PM thread, the canvas agent's conversation, the settings). Port of
-//! `apps/api/src/planning-routes.ts`.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::chat::ChatSurface;
@@ -31,8 +22,6 @@ use crate::domain::{planning, planning_projects, planning_refinement, planning_t
 use crate::http::{json_response, ok, ApiError, ApiResult, BODY_LIMIT};
 use crate::state::AppState;
 
-/// `z.coerce.number().int().positive()` over `?before=`, failing with the
-/// message a thrown `ZodError` carries (its issues as indented JSON).
 fn before(text: &str) -> Result<i64, String> {
     let trimmed = autopilot_contracts::js::trim(text);
     let number = if trimmed.is_empty() { 0.0 } else { trimmed.parse::<f64>().unwrap_or(f64::NAN) };
@@ -95,11 +84,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/planning/conversations/{id}/actions/{action}", post(decide_action))
 }
 
-/* The routes that apply actions, open breakouts and sessions, and the PM's
-tools. */
-
-/// `respond`: a chat refusal keeps its status; any other failure is a 404
-/// when it says something was not found, a 401 when it names a token, else a 400.
+/// A chat refusal keeps its status; otherwise 404 when it says not found, 401 when it names a token, else 400.
 fn failure(err: anyhow::Error) -> Response {
     let status = match err.downcast_ref::<ChatError>() {
         Some(chat) if chat.status != StatusCode::BAD_REQUEST => chat.status,
@@ -133,7 +118,6 @@ fn with_ok(value: Value) -> Value {
     Value::Object(out)
 }
 
-/// Run `handle` over the request's JSON body.
 async fn planned<F>(state: AppState, request: Request, handle: F) -> Response
 where
     F: AsyncFnOnce(&Planning<'_>, Value, &axum::http::HeaderMap) -> anyhow::Result<Value>,
@@ -201,7 +185,6 @@ async fn chat_ref(p: &Planning<'_>, id: &str) -> anyhow::Result<ChatSurface> {
     Ok(planning_actions::conversation(p.db(), id).await?.surface())
 }
 
-/// `POST /api/planning/conversations/:id/messages`: `chat.send` for a PM or breakout conversation.
 async fn send(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
     planned(state, request, async |p, body, _| {
         let mut fields = Fields::new(Some(&body));
@@ -263,7 +246,6 @@ async fn send(State(state): State<AppState>, Path(id): Path<String>, request: Re
     .await
 }
 
-/// `POST /api/planning/conversations/:id/stop`: `chat.stop`.
 async fn stop(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
     planned(state, request, async |p, _, _| {
         let surface = chat_ref(p, &id).await?;
@@ -273,7 +255,6 @@ async fn stop(State(state): State<AppState>, Path(id): Path<String>, request: Re
     .await
 }
 
-/// The conversation's detail, as the decision routes check their target against it.
 async fn checked_detail(p: &Planning<'_>, id: &str) -> anyhow::Result<Value> {
     planning::detail(p.db(), id, None).await?.ok_or_else(|| planning_actions::thrown("Conversation not found"))
 }

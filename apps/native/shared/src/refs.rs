@@ -1,14 +1,4 @@
-//! References in chat text: the ids a message mentions (`ptask_…`, `ws_…`,
-//! `run_…`, `paction_…`, `pnote_…`), and what each shows once it is looked
-//! up. The id stays the key. The label is the thing's current name, or an
-//! honest placeholder ("loading workstream…", "unavailable note") while it
-//! cannot be named. Raw ids are only ever in the tooltip.
-//!
-//! Tasks come from the board read ([`RefDirectory::set`]), which a live board
-//! event repeats, so a rename shows on the next render. The other kinds are
-//! looked up on demand: laying out a message asks for the ids it cannot name
-//! ([`RefDirectory::want`]), and the host answers them in one batch through
-//! `GET /api/references` ([`ApiClient::references`]).
+//! Raw ids are only ever shown in the tooltip; a label is the thing's name or a placeholder.
 
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::de;
@@ -26,7 +16,6 @@ pub const UNAVAILABLE: &str = "unavailable task";
 /// The most ids one lookup asks for; the server refuses more.
 pub const LOOKUP_BATCH: usize = 100;
 
-/// What a reference points at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Task,
@@ -50,7 +39,6 @@ impl Kind {
         }
     }
 
-    /// How a placeholder names the kind.
     pub fn noun(self) -> &'static str {
         match self {
             Kind::Task => "task",
@@ -61,12 +49,10 @@ impl Kind {
         }
     }
 
-    /// The `kind` the server answers with.
     fn from_wire(kind: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|candidate| candidate.noun() == kind)
     }
 
-    /// The kind an id names, by its prefix.
     pub fn of(id: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|kind| id.starts_with(kind.prefix()))
     }
@@ -84,13 +70,7 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// Where the id body that starts at `from` ends, or `None` when there is none.
-///
-/// A task id is one or more `[A-Za-z0-9]` segments joined by `_` (seeded and
-/// older tasks have readable ids), with a trailing `_` left outside. The other
-/// kinds share their prefix with ordinary words (`run_tests`, `ws_url`), so
-/// their body is what the control plane generates: at least eight lowercase
-/// hex characters, ending at a word boundary.
+/// Other kinds share their prefix with words (`run_tests`), so their body must be 8+ lowercase hex characters.
 fn body_end(bytes: &[u8], from: usize, kind: Kind) -> Option<usize> {
     let mut end = from;
     if kind == Kind::Task {
@@ -109,9 +89,7 @@ fn body_end(bytes: &[u8], from: usize, kind: Kind) -> Option<usize> {
     (bounded && end - from >= 8).then_some(end)
 }
 
-/// Byte ranges of the reference ids in `text`, of every kind, in order. An
-/// id is never glued to a preceding word, so surrounding punctuation stays
-/// outside it.
+/// An id is never glued to a preceding word; surrounding punctuation stays outside it.
 pub fn find(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
@@ -138,9 +116,7 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Whether `text` is nothing but reference ids and the separators between
-/// them (`ptask_a`, `ptask_a, ptask_b`), as an agent writes an id in a code
-/// span. A command line that merely contains an id is not.
+/// As an agent writes ids in a code span; a command line that merely contains one is not.
 pub fn only_references(text: &str) -> bool {
     let found = find(text);
     if found.is_empty() {
@@ -156,7 +132,6 @@ pub fn only_references(text: &str) -> bool {
     true
 }
 
-/// What a task reference renders as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSummary {
     pub id: String,
@@ -166,7 +141,6 @@ pub struct TaskSummary {
     pub status: String,
     /// The tracker's identifier ("COR-4262"), which is how a ticket is named aloud.
     pub identifier: Option<String>,
-    /// An imported ticket the viewer has ignored.
     pub ignored: bool,
 }
 
@@ -195,12 +169,11 @@ impl TaskSummary {
             .unwrap_or_else(|| self.status.replace('_', " "))
     }
 
-    /// The hover text: what the link does, then the id for deliberate use.
     pub fn tooltip(&self) -> String {
         tooltip(self.label(), &self.status_label(), &self.id)
     }
 
-    /// The visible label. A task without a title still never shows its id.
+    /// A task without a title still never shows its id.
     pub fn label(&self) -> &str {
         match self.title.trim() {
             "" => "untitled task",
@@ -216,8 +189,6 @@ fn tooltip(label: &str, status: &str, id: &str) -> String {
     }
 }
 
-/// A workstream, run, planning action or note, as `GET /api/references`
-/// names it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Reference {
@@ -233,16 +204,13 @@ pub struct Reference {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-    /// The workstream a run belongs to.
     #[serde(deserialize_with = "de::opt_string")]
     pub workstream_id: Option<String>,
-    /// The conversation a planning action was proposed in.
     #[serde(deserialize_with = "de::opt_string")]
     pub conversation_id: Option<String>,
     /// A run's place in its workstream, from 1.
     #[serde(deserialize_with = "de::opt_number")]
     pub number: Option<i64>,
-    /// A planning action's input, which names what it does.
     pub action: Option<Value>,
 }
 
@@ -251,8 +219,7 @@ impl Reference {
         Kind::from_wire(&self.kind)
     }
 
-    /// The visible label. `tasks` names the task an action acts on when the
-    /// action itself does not.
+    /// `tasks` names the task an action acts on when the action itself does not.
     pub fn label(&self, tasks: &[(String, String)]) -> String {
         let titled = |noun: &str| match self.title.trim() {
             "" => format!("untitled {noun}"),
@@ -281,26 +248,20 @@ impl Reference {
 pub enum Resolved<'a> {
     Task(&'a TaskSummary),
     Item(&'a Reference),
-    /// Not read yet.
     Loading(Kind),
     /// Deleted, never existed, or not visible to this user.
     Unavailable(Kind),
 }
 
-/// The references the user can see, by id, shared by every chat surface.
 #[derive(Debug, Clone, Default)]
 pub struct RefDirectory {
     tasks_loaded: bool,
     tasks: HashMap<String, TaskSummary>,
-    /// Whether anyone answers [`Self::want`]. Without a lookup, a kind that
-    /// is looked up on demand is unavailable rather than loading forever.
+    /// Without a lookup, on-demand kinds are unavailable rather than loading forever.
     lookup: bool,
     items: HashMap<String, Reference>,
-    /// Looked up and not found, or the lookup failed.
     missing: HashSet<String>,
-    /// Asked for and not answered yet.
     asked: HashSet<String>,
-    /// Seen while laying out and not asked for yet.
     wanted: Vec<String>,
 }
 
@@ -313,7 +274,6 @@ impl RefDirectory {
             .collect();
     }
 
-    /// A failed board read resolves no task rather than waiting forever.
     pub fn set_failed(&mut self) {
         self.tasks_loaded = true;
     }
@@ -326,7 +286,6 @@ impl RefDirectory {
         self.tasks.values()
     }
 
-    /// The tasks as `(id, title)`, for naming the task an action acts on.
     pub fn task_titles(&self) -> Vec<(String, String)> {
         self.tasks
             .values()
@@ -354,7 +313,7 @@ impl RefDirectory {
         }
     }
 
-    /// The visible label of a reference: a name or a placeholder, never the id.
+    /// A name or a placeholder, never the id.
     pub fn label(&self, id: &str) -> Cow<'_, str> {
         match self.resolve(id) {
             Resolved::Task(task) => Cow::Borrowed(task.label()),
@@ -366,14 +325,11 @@ impl RefDirectory {
         }
     }
 
-    /// Let [`Self::want`] queue lookups: someone answers them.
     pub fn enable_lookup(&mut self) {
         self.lookup = true;
     }
 
-    /// Note ids a layout could not name. Returns whether the queue went from
-    /// empty to not, which is when the host should be told to look them up;
-    /// everything queued before it does goes in the same batch.
+    /// Returns whether the queue went from empty to not, which is when the host should look them up.
     pub fn want<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> bool {
         if !self.lookup {
             return false;
@@ -392,7 +348,6 @@ impl RefDirectory {
         was_empty && !self.wanted.is_empty()
     }
 
-    /// The queued ids, now asked for.
     pub fn take_wanted(&mut self) -> Vec<String> {
         let wanted = std::mem::take(&mut self.wanted);
         self.asked.extend(wanted.iter().cloned());
@@ -406,8 +361,6 @@ impl RefDirectory {
         ids
     }
 
-    /// The answer to a lookup of `asked`: found ones are named, the rest are
-    /// unavailable.
     pub fn answer(&mut self, asked: &[String], found: Vec<Reference>) {
         for id in asked {
             self.asked.remove(id);
@@ -420,8 +373,6 @@ impl RefDirectory {
         }
     }
 
-    /// A failed lookup: what was already named keeps its name, the rest is
-    /// unavailable until the next lookup.
     pub fn answer_failed(&mut self, asked: &[String]) {
         for id in asked {
             self.asked.remove(id);
@@ -433,8 +384,7 @@ impl RefDirectory {
 }
 
 impl ApiClient {
-    /// Name the workstreams, runs, planning actions and notes `ids` refer
-    /// to. Ids that name nothing the user can see are left out.
+    /// Ids that name nothing the user can see are left out.
     pub fn references(&self, ids: &[String]) -> ApiResult<Vec<Reference>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]

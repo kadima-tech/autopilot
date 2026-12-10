@@ -1,7 +1,3 @@
-//! `config.request`: one named value the agent needs, with its destination,
-//! scope and masked presence. The card opens the protected reply; it never
-//! shows or collects a stored value by itself.
-
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::{ChatEntry, ConfigurationRequestView};
 use autopilot_ui::mono;

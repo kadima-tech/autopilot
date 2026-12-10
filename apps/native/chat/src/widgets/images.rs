@@ -1,8 +1,3 @@
-//! Images in the transcript: the agent's published image (`ImageWidget` /
-//! `ImageGallery`), a completed run's screenshots, and a user message's
-//! attachments (`EventAttachments`, `AttachmentMentionChip`). Every thumbnail
-//! opens the chat's image viewer on its gallery.
-
 use super::tone_line;
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;
@@ -14,8 +9,6 @@ use gpui::{
     div, img, prelude::*, px, AnyElement, App, ClickEvent, ObjectFit, SharedString, Window,
 };
 
-/// `.image-gallery`: thumbnails with their captions; `compact` is the inline
-/// size an activity row uses.
 pub fn gallery(
     id: &str,
     gallery: &[AttachmentRef],
@@ -31,10 +24,7 @@ pub fn gallery(
             let picture = images::attachment(&image.id, cx);
             let open = ctx.actions.open_images.clone();
             let all = gallery.to_vec();
-            // A definite width, not just a maximum: GPUI measures a `max_w`
-            // flex item at its unwrapped caption height, so a caption that
-            // wraps paints over the next transcript row. Reserving the tile's
-            // full column width makes the wrapped lines part of its height.
+            // A definite width, not max_w: GPUI measures a max_w flex item at its unwrapped caption height.
             div()
                 .flex()
                 .flex_col()
@@ -67,8 +57,6 @@ pub fn gallery(
         .children(items)
 }
 
-/// `.event-attachments`: a user message's images not shown inline; each
-/// opens the viewer at its place in the whole message gallery.
 pub fn attachment_row(
     id: &str,
     gallery: &[AttachmentRef],
@@ -105,8 +93,6 @@ pub fn attachment_row(
     )
 }
 
-/// `.attachment-mention`: an inline `@⟦name⟧` chip, a thumbnail that opens
-/// the viewer when the image is attached, the bare name when it is not.
 pub fn mention_chip(
     id: &str,
     name: &str,
@@ -169,7 +155,6 @@ pub fn mention_chip(
     }
 }
 
-/// `image`: an image the agent published, in its own row.
 pub struct Image;
 
 impl ChatWidget for Image {
@@ -273,10 +258,6 @@ mod tests {
         }
     }
 
-    /// A wrapped caption must make its tile taller, not paint over the next
-    /// transcript row. The failed-image placeholder is 160×100 and one 15px
-    /// caption line puts the old `max_w` tile at about 118px; a caption that
-    /// wraps several times has to reserve those lines.
     #[gpui::test]
     fn a_wrapped_caption_is_part_of_the_gallery_tile(cx: &mut TestAppContext) {
         cx.update(|cx| autopilot_ui::init(cx));

@@ -1,8 +1,3 @@
-//! The app's bug reporter (`bug-report.ts`): a report becomes an issue in
-//! Autopilot's own repository, its screenshot kept in the private bug report
-//! store (`bug_report_store`), linked to the earlier reports of the same
-//! failing call.
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::bug_report::{BugReportRequest, BUG_REPORT_LABEL, BUG_REPORT_MARKER, BUG_REPORT_MAX_EARLIER, BUG_REPORT_MAX_SCREENSHOT_BYTES};
@@ -20,13 +15,10 @@ use super::bug_report_store::{self, BugReportStore};
 use super::AUTOPILOT_REPOSITORY;
 use crate::auth::encode_uri_component;
 
-/// The prefix of a symptom key (`BUG_REPORT_SYMPTOM_PREFIX`).
 pub const SYMPTOM_PREFIX: &str = "sym_";
 /// GitHub rejects issue bodies longer than 65,536 characters.
 const MAX_BODY_CHARS: usize = 65_000;
 
-/// Where reports go: `AUTOPILOT_BUG_REPORT_REPO`, else Autopilot's own; a
-/// dry run files nothing; screenshots go to the private store.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BugReportOptions {
     pub repository: String,
@@ -34,7 +26,6 @@ pub struct BugReportOptions {
     pub store: BugReportStore,
 }
 
-/// `bugReportOptionsFromEnv`, less the store, which `BugReportStore::from_process` reads.
 pub fn options_from_env(repository: Option<&str>, dry_run: Option<&str>, store: BugReportStore) -> BugReportOptions {
     let repository = repository.map(js::trim).filter(|repository| !repository.is_empty()).unwrap_or(AUTOPILOT_REPOSITORY).to_string();
     let dry_run = matches!(js::trim(dry_run.unwrap_or_default()).to_lowercase().as_str(), "1" | "true" | "yes");
@@ -47,7 +38,6 @@ impl BugReportOptions {
     }
 }
 
-/// Why a report was not filed: the request itself (a 400), or GitHub.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BugReportError {
     Input(String),
@@ -59,10 +49,6 @@ impl From<GithubError> for BugReportError {
         BugReportError::Github(err)
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Markdown                                                            */
-/* ------------------------------------------------------------------ */
 
 static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
@@ -133,7 +119,6 @@ fn caller_label(kind: &str) -> &'static str {
     }
 }
 
-/// Ids, timestamps and numbers vary between two reports of one failure.
 fn normalize_error(error: &str) -> String {
     static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}t[\d:.]+z?").unwrap());
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[a-z]+_[0-9a-f]{6,}\b").unwrap());
@@ -145,8 +130,7 @@ fn normalize_error(error: &str) -> String {
     js::slice(js::trim(&SPACE.replace_all(&numbered, " ")), 0, 500)
 }
 
-/// `bugReportSymptom`: who called, which tool, and the error with what varies
-/// between attempts taken out. Two reports of the same failure get the same key.
+/// Two reports of the same failure get the same key.
 pub fn symptom(call: &Value) -> String {
     let parts = [str_at(call, "/callerKind").unwrap_or_default().to_string(), js::trim(str_at(call, "/toolId").unwrap_or_default()).to_string(), normalize_error(str_at(call, "/error").unwrap_or_default())];
     let hash = Sha256::digest(parts.join("\n").as_bytes());
@@ -192,7 +176,6 @@ fn link(number: i64, url: &str) -> String {
     }
 }
 
-/// An earlier report of the same symptom (`BugReportEarlierAttempt`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EarlierAttempt {
     pub number: i64,
@@ -234,7 +217,6 @@ fn number_text(value: Option<&Value>) -> String {
     js::number(js::to_number(value))
 }
 
-/// `buildBugReportBody`: the issue's Markdown, under GitHub's size limit.
 pub fn build_body(description: &str, context: &Value, screenshot_url: Option<&str>, earlier: &[EarlierAttempt]) -> String {
     let mut parts: Vec<String> = vec![BUG_REPORT_MARKER.to_string()];
     let description = js::trim(description);
@@ -249,8 +231,7 @@ pub fn build_body(description: &str, context: &Value, screenshot_url: Option<&st
     if let Some(url) = screenshot_url.filter(|url| !url.is_empty()) {
         parts.push("### Screenshot".into());
         parts.push(format!("![Screenshot of the reported screen]({url})"));
-        // Kept in the private bug report store: it opens with the store's read
-        // key, which is how work started from this issue downloads it.
+        // The store's read key is how work started from this issue downloads it.
         parts.push("_Stored privately in the Autopilot bug report store; opening it needs the store's read key._".into());
     }
 
@@ -363,11 +344,6 @@ pub fn build_body(description: &str, context: &Value, screenshot_url: Option<&st
     body
 }
 
-/* ------------------------------------------------------------------ */
-/* GitHub                                                              */
-/* ------------------------------------------------------------------ */
-
-/// The screenshot's bytes and file extension, or why it cannot be used.
 fn decode_screenshot(data_url: &str) -> Result<(Vec<u8>, &'static str), BugReportError> {
     static DATA_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^data:image/(png|jpeg|webp);base64,(.+)$").unwrap());
     let invalid = || BugReportError::Input("The screenshot must be a PNG, JPEG or WebP data URL".into());
@@ -396,7 +372,6 @@ fn is_not_found(err: &GithubError) -> bool {
     NOT_FOUND.is_match(&err.message)
 }
 
-/// A repository's issues, through one credential (`createGithubClient`).
 pub struct Client<'a> {
     pub http: &'a dyn Http,
     pub credential: Credential,
@@ -418,9 +393,7 @@ impl Client<'_> {
         warnings.push(format!("{what}: {reason}"));
     }
 
-    /// `findEarlierAttempts`: the reports the user named, then the ones whose
-    /// body carries the same symptom key, each with the pull requests that
-    /// referenced it. A lookup that fails leaves the number only, with a warning.
+    /// A lookup that fails leaves the number only, with a warning.
     pub async fn earlier_attempts(&self, named: &[i64], symptom: Option<&str>, warnings: &mut Vec<String>) -> Vec<EarlierAttempt> {
         let repo_path = self.repo_path();
         let mut numbers: Vec<i64> = named.to_vec();
@@ -466,7 +439,7 @@ impl Client<'_> {
         attempts
     }
 
-    /// `ensureBugLabel`: false when the label is missing and cannot be created.
+    /// False when the label is missing and cannot be created.
     async fn ensure_bug_label(&self) -> bool {
         match self.request(&format!("{}/labels/{BUG_REPORT_LABEL}", self.repo_path()), "GET", None).await {
             Ok(_) => return true,
@@ -478,13 +451,12 @@ impl Client<'_> {
     }
 }
 
-/// How a report is filed (`BugReportDeps`, less the token, which `file` is given).
 pub struct BugReportDeps<'a> {
     pub http: &'a dyn Http,
     pub repository: String,
     pub api_base_url: Option<String>,
     pub dry_run: bool,
-    /// Where screenshots are kept privately; without a URL a report is filed without its screenshot.
+    /// Without a URL a report is filed without its screenshot.
     pub store: BugReportStore,
     pub now_iso: String,
 }
@@ -501,8 +473,7 @@ fn invalid_input(path: &[PathSegment], message: &str) -> BugReportError {
     BugReportError::Input(format!("Invalid bug report — {at}{message}"))
 }
 
-/// `fileBugReport`: validate the report, then file it (or, in a dry run, only
-/// build its body). `token` is only awaited when GitHub is called.
+/// `token` is only awaited when GitHub is called.
 pub async fn file(raw: &Value, deps: &BugReportDeps<'_>, token: impl std::future::Future<Output = Option<String>>) -> Result<Value, BugReportError> {
     let input = BugReportRequest::schema().parse(raw).map_err(|err| match err.issues.first() {
         Some(issue) => invalid_input(&issue.path, &issue.message),
@@ -577,7 +548,6 @@ pub async fn file(raw: &Value, deps: &BugReportDeps<'_>, token: impl std::future
     }))
 }
 
-/// The route's answer for a report that was not filed: a 400 for the request, a 502 naming GitHub's reason.
 pub fn failure_message(err: &BugReportError, repository: &str) -> (u16, String) {
     match err {
         BugReportError::Input(message) => (400, message.clone()),

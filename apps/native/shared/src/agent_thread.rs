@@ -1,30 +1,23 @@
-//! How an agent-to-agent exchange reads in the app (`agent_threads` in the
-//! contracts). A main conversation shows one line per exchange, naming the two
-//! agents and where it stands, never what they said; opening it shows the
-//! thread under a header that says it is between agents and names both.
+//! A main conversation shows one line per exchange, never what the agents said.
 
 use crate::chat::ChatEntry;
 use crate::present::Tone;
 pub use autopilot_contracts::agent_threads::{AgentExchangeStatus, AgentThreadMessage, AgentThreadRole, AgentThreadView};
 
-/// The header over an opened thread.
 pub const AGENT_THREAD_HEADER: &str = "Agent-to-agent conversation";
-/// What the header says about where the thread is kept.
 pub const AGENT_THREAD_NOTE: &str = "Hidden from the main conversation. Only the two agents wrote here.";
 pub const OPEN_THREAD: &str = "Open thread";
 pub const HIDE_THREAD: &str = "Hide thread";
 
-/// The thread behind an `agent.thread` entry, or `None` for one this client cannot read.
 pub fn thread_view(entry: &ChatEntry) -> Option<AgentThreadView> {
     serde_json::from_value(entry.widget.as_ref()?.data.clone()).ok()
 }
 
-/// The two agents, as the header names them: `Head of Product ↔ Atlas PM`.
+/// `Head of Product ↔ Atlas PM`.
 pub fn parties(view: &AgentThreadView) -> String {
     format!("{} ↔ {}", view.asker.name, view.answerer.name)
 }
 
-/// Where the exchange stands, in a few words.
 pub fn state(status: AgentExchangeStatus) -> &'static str {
     match status {
         AgentExchangeStatus::Waiting => "waiting until it is free",
@@ -42,17 +35,17 @@ pub fn state_tone(status: AgentExchangeStatus) -> Tone {
     }
 }
 
-/// The one line a main conversation keeps: `Head of Product asked Atlas PM a question`.
+/// `Head of Product asked Atlas PM a question`.
 pub fn line(view: &AgentThreadView) -> String {
     format!("{} asked {} a question", view.asker.name, view.answerer.name)
 }
 
-/// Who wrote a message of the thread: `ATLAS PM · AGENT`, never `YOU`.
+/// `ATLAS PM · AGENT`, never `YOU`.
 pub fn speaker(message: &AgentThreadMessage) -> String {
     crate::chat::labels::agent_label(&message.from.name)
 }
 
-/// The messages of the thread with the one this line stands for marked, oldest first.
+/// Oldest first, the one this line stands for marked.
 pub fn messages(view: &AgentThreadView) -> impl Iterator<Item = (&AgentThreadMessage, bool)> {
     view.messages.iter().map(|message| (message, message.exchange_id == view.exchange_id))
 }

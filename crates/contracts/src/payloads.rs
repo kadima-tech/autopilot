@@ -1,7 +1,4 @@
-//! The one shape behind `EventPayloads` and `CommandPayloads`: a table of
-//! `type` → payload schema, a typed union of the parsed payloads, and the
-//! parser that dispatches on `type`. [`payloads!`] declares all three from one
-//! list so the table exists once.
+//! The one shape behind `EventPayloads` and `CommandPayloads`, declared by [`payloads!`].
 
 use crate::schema::ContractError;
 

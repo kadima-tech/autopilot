@@ -1,8 +1,3 @@
-//! Harness profiles (accounts): their settings, and creating, importing
-//! (a snapshot of a config folder on this control plane's machine),
-//! editing and deleting one, and what a lease carries of one
-//! (`profilePayload`). Port of `apps/plugin-host/src/domain/harness-profiles.ts`.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -31,18 +26,15 @@ pub fn setting_fields(harness_id: &str) -> Vec<HarnessSettingField> {
     common_harness_settings().into_iter().chain(own.unwrap_or_default()).collect()
 }
 
-/// Approval fields that moved to the platform; an old profile still carries
-/// them, so saving drops them instead of refusing.
+/// Approval fields an old profile may still carry; saving drops them instead of refusing.
 const REMOVED_SETTINGS: &[&str] = &["approvalPolicy", "skipPermissions", "alwaysApprove"];
 
-/// Interactive presets a headless run cannot use; an old profile's value
-/// falls back to the field's default.
+/// Interactive presets a headless run cannot use; an old profile's value falls back to the field's default.
 fn removed_setting_value(key: &str, value: &str) -> bool {
     key == "permissionMode" && matches!(value, "manual" | "auto")
 }
 
-/// Validate and coerce settings against the harness's own fields. Unknown
-/// keys are refused: a typo would otherwise silently do nothing.
+/// Unknown keys are refused: a typo would otherwise silently do nothing.
 pub fn resolve_settings(harness_id: &str, input: Option<&Map<String, Value>>) -> Result<Map<String, Value>, String> {
     let fields = setting_fields(harness_id);
     let mut settings = Map::new();
@@ -216,7 +208,7 @@ static SECRET_PATTERN: LazyLock<Regex> =
 const TEXT_EXTENSIONS: &[&str] = &["", ".json", ".jsonc", ".md", ".toml", ".yaml", ".yml", ".txt", ".conf", ".ini", ".sh", ".zsh", ".js", ".mjs", ".cjs", ".ts"];
 const SKIP_DIRS: &[&str] = &["node_modules", ".git", "cache", "downloads", "backups", "chrome", "paste-cache", "file-history", "projects", "sessions", "debug"];
 
-/// `path.extname`, lower-cased: a leading dot names a file, not an extension.
+/// Lower-cased; a leading dot names a file, not an extension.
 fn extension(name: &str) -> String {
     let stem = name.trim_start_matches('.');
     stem.rfind('.').map(|at| stem[at..].to_lowercase()).unwrap_or_default()
@@ -235,7 +227,7 @@ impl Collected {
     }
 }
 
-/// The allowlisted configuration under a harness's config folder, three levels deep at most.
+/// Three levels deep at most.
 fn collect(allow: &ProfileFiles, root: &Path, current: &Path, depth: usize, acc: &mut Collected) -> std::io::Result<()> {
     if depth > 3 {
         return Ok(());
@@ -306,8 +298,7 @@ fn read_config(harness_id: &str, source: &Path) -> Result<(Map<String, Value>, i
     Ok((files, 0, false))
 }
 
-/// `harness.profile.import`: snapshot a config folder (or one file) on this
-/// machine as a named profile; importing the same name again refreshes it.
+/// Snapshots a config folder (or one file) on this machine; importing the same name again refreshes it.
 pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Option<&str>, settings: Option<&Map<String, Value>>) -> anyhow::Result<Result<Value, String>> {
     if !harness_catalog().iter().any(|spec| spec.id == harness_id) {
         return Ok(Err(format!("Unknown harness: {harness_id}")));

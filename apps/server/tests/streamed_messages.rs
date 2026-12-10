@@ -1,10 +1,3 @@
-//! A streamed agent message (Grok sends its answer token by token) is one
-//! row in every transcript. The worker's growing `partial` messages go
-//! through the worker socket as a real worker sends them; the control plane
-//! keeps one stored row that grows in place, and the chat view the app renders
-//! shows one entry under one key while it streams and the final text once
-//! after. A full-message harness (Codex, Claude Code) keeps a row per message.
-
 mod support;
 
 use autopilot_contracts::runtime_identity::runtime_fingerprint;
@@ -18,8 +11,7 @@ use support::{start, Database, Server};
 const WORDS: &[&str] = &["The ", "shared ", "rule ", "is ", "in ", "place."];
 const ANSWER: &str = "The shared rule is in place.";
 
-/// What the Grok adapter emits for one answer streamed a word at a time:
-/// the text so far, `partial` while it grows, then the closed message.
+/// What the Grok adapter emits for one answer streamed a word at a time.
 fn streamed(words: &[&str]) -> Vec<Value> {
     let mut text = String::new();
     let mut events: Vec<Value> = words
@@ -33,7 +25,6 @@ fn streamed(words: &[&str]) -> Vec<Value> {
     events
 }
 
-/// The agent's text entries the chat view renders, with their keys.
 async fn rendered(server: &Server, path: &str) -> Vec<(String, String)> {
     let (status, view) = server.call("GET", path, None).await;
     assert_eq!(status, 200, "{view}");

@@ -1,12 +1,9 @@
-//! Reading a reply aloud through the system voice (`say`), stoppable
-//! mid-sentence so the wake phrase can barge in.
-
 use autopilot_shared::voice::say::{chosen_voice, parse_voices, SayVoice};
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 
 pub trait TextToSpeech {
-    /// Start reading `text`; `None` where there is no voice to read it.
+    /// `None` where there is no voice to read it.
     fn speak(&self, text: &str) -> Option<Box<dyn Utterance>>;
 }
 
@@ -16,7 +13,6 @@ pub trait Utterance {
     fn stop(&mut self);
 }
 
-/// The voices `say` can use; empty where there is no `say`.
 pub fn installed_voices() -> Vec<SayVoice> {
     Command::new("say")
         .args(["-v", "?"])
@@ -27,7 +23,6 @@ pub fn installed_voices() -> Vec<SayVoice> {
         .unwrap_or_default()
 }
 
-/// `say`, in the chosen voice or the best one installed.
 pub struct Say {
     voice: Option<String>,
 }

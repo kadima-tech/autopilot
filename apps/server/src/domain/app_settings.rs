@@ -10,7 +10,7 @@ use sqlx::{PgPool, Row};
 use crate::domain::profile_settings;
 use crate::profile_scope::current;
 
-/// A string the TypeScript API stored double-encoded is read as its JSON.
+/// A double-encoded string is read as its JSON.
 fn parse_value(value: Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -63,16 +63,12 @@ pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
     Ok(settings)
 }
 
-/// The settings as a client reads them: the stored preferences and whether
-/// an install-wide Jev key is available.
 pub async fn app_settings_view(db: &PgPool) -> sqlx::Result<AppSettings> {
     let mut settings = load_app_settings(db).await?;
     settings.jev = Some(crate::domain::jev_routing::install_jev_view(db).await);
     Ok(settings)
 }
 
-/// Validate and store the settings a client changed, then answer with the
-/// settings as a client reads them. Port of `saveAppSettings`.
 pub async fn save_app_settings(
     db: &PgPool,
     input: &autopilot_contracts::commands::AppSettingsUpdate,

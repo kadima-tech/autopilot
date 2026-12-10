@@ -1,12 +1,3 @@
-//! Discovery on the ticket page, inside the Now section: what the engineering
-//! agent inspected, why it stopped (missing access, a split to decide, or
-//! approaches to choose among) and what the user can do about it. For a split:
-//! split as suggested, adjust the split, or accept the risk and proceed. For
-//! options: choose one, or write your own, which reaches the run waiting on it
-//! just as the workstream's card does. The decision is recorded on the ticket
-//! with who and when, and stays visible. Wording and rules come from the
-//! server and `autopilot_shared::planning::discovery`; this only draws them.
-
 use super::{field, read};
 use crate::PlanningScreen;
 use autopilot_chat::widgets::choice_option;
@@ -24,7 +15,7 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString};
 
-/// The most packages a split can have (the server's limit), and their labels.
+/// The server's limit on packages in a split.
 const PACKAGE_LABELS: [&str; 8] = [
     "Package 1",
     "Package 2",
@@ -36,28 +27,20 @@ const PACKAGE_LABELS: [&str; 8] = [
     "Package 8",
 ];
 
-/// Where the user is in deciding an open split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DiscoveryStep {
-    /// Reviewing the suggested packages before recording them.
     Split,
-    /// Editing the packages before recording them.
     Adjust,
-    /// Reviewing the risk that would be accepted.
     Accept,
-    /// Writing their own approach instead of one of the options.
     Own,
 }
 
-/// The discovery form's state on the open ticket.
 pub(super) struct DiscoveryForm {
     pub(super) step: Option<DiscoveryStep>,
     pub(super) busy: bool,
     pub(super) error: Option<String>,
     pub(super) evidence_open: bool,
-    /// The adjust step's title and risk inputs, one pair per package.
     pub(super) edits: Vec<(Entity<TextInput>, Entity<TextInput>)>,
-    /// The user's own approach, while they write it.
     pub(super) own: Option<Entity<TextInput>>,
 }
 
@@ -104,7 +87,6 @@ pub(super) fn dim(text_: String) -> gpui::Div {
     div().text_color(color(theme().base.dim)).child(text_)
 }
 
-/// The packages as cards that wrap: two across at desktop, one at 900px.
 fn package_cards(packages: &[PackageDraft]) -> AnyElement {
     let base = theme().base;
     div()
@@ -137,12 +119,10 @@ fn package_cards(packages: &[PackageDraft]) -> AnyElement {
 }
 
 impl PlanningScreen {
-    /// A fresh form for the ticket that was just opened.
     pub(super) fn reset_discovery(&mut self) {
         self.board.discovery = DiscoveryForm::new();
     }
 
-    /// Open the adjust step with the proposed packages as editable fields.
     fn begin_adjust(&mut self, proposed: Vec<PackageDraft>, cx: &mut Context<Self>) {
         self.board.discovery.edits = proposed
             .iter()
@@ -159,7 +139,6 @@ impl PlanningScreen {
         self.set_discovery_step(Some(DiscoveryStep::Adjust), cx);
     }
 
-    /// Open the "write your own approach" step with an empty field.
     fn begin_own(&mut self, cx: &mut Context<Self>) {
         self.board.discovery.own =
             Some(cx.new(|cx| TextInput::new("How should the agent solve it?", cx)));
@@ -172,9 +151,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Send the user's decision. The server records who and when, creates the
-    /// packages for a split and, for an accepted risk, starts the work through
-    /// the board's own start path (so worker-start approval still applies).
     fn decide_discovery(
         &mut self,
         payload: Result<serde_json::Value, &'static str>,
@@ -183,9 +159,6 @@ impl PlanningScreen {
         self.send_discovery("projectTask.decideDiscovery", DECIDE_FAILED, payload, cx);
     }
 
-    /// Send the user's choice of approach. The server hands it to the run
-    /// waiting on it, as the workstream's card would; when no run waits (the
-    /// separate Discovery step) the ticket starts with it.
     fn choose_discovery(
         &mut self,
         payload: Result<serde_json::Value, &'static str>,
@@ -194,7 +167,6 @@ impl PlanningScreen {
         self.send_discovery("projectTask.chooseDiscoveryOption", CHOOSE_FAILED, payload, cx);
     }
 
-    /// Send one discovery command; its outcome shows on the ticket.
     fn send_discovery(
         &mut self,
         command: &'static str,
@@ -235,8 +207,6 @@ impl PlanningScreen {
         );
     }
 
-    /// The discovery block of the Now section: nothing while the agent is
-    /// still inspecting (the Now line says so), else its result.
     pub(super) fn render_discovery(
         &self,
         task: &ProjectTask,
@@ -414,7 +384,6 @@ impl PlanningScreen {
         Some(body.into_any_element())
     }
 
-    /// "Inspection evidence": what was inspected and what could not be, folded.
     fn render_evidence(&self, discovery: &TaskDiscovery, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let open = self.board.discovery.evidence_open;
@@ -457,7 +426,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// The three choices of an open split.
     fn render_choices(
         &self,
         discovery: &TaskDiscovery,
@@ -493,8 +461,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// Every approach with its Choose button, then "Write your own". Choosing
-    /// sends at once, as on the workstream's card.
     fn render_options(&self, id: &str, discovery: &TaskDiscovery, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.board.discovery.busy;
         let enabled = can_choose(discovery) && !busy;
@@ -531,7 +497,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// Write your own approach, then send it.
     fn render_own(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(own) = self.board.discovery.own.clone() else {
             return div().into_any_element();
@@ -550,8 +515,6 @@ impl PlanningScreen {
         )
     }
 
-    /// The way out of a discovery that needs a person: proceed without it.
-    /// Starting the ticket again (the board's own start) re-runs discovery.
     fn render_proceed_anyway(&self, discovery: &TaskDiscovery, cx: &mut Context<Self>) -> AnyElement {
         if !can_proceed_anyway(discovery) {
             return div().into_any_element();
@@ -570,7 +533,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// Confirm a split as suggested.
     fn render_split(
         &self,
         id: &str,
@@ -590,7 +552,6 @@ impl PlanningScreen {
         )
     }
 
-    /// Edit the packages, then record the split.
     fn render_adjust(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let fields = div().flex().flex_col().gap(px(8.)).children(
             self.board
@@ -627,7 +588,6 @@ impl PlanningScreen {
         )
     }
 
-    /// Confirm accepting the risk.
     fn render_accept(
         &self,
         id: &str,
@@ -650,7 +610,6 @@ impl PlanningScreen {
         )
     }
 
-    /// One confirm step: a heading, what will be recorded, a note, Back and the record button.
     fn confirm_step(
         &self,
         title: &'static str,

@@ -1,7 +1,3 @@
-//! A project's rough notes: `GET /api/projects/:id/notes` (search and
-//! lifecycle filters run here, so the collection never ships every body) and
-//! `GET /api/projects/:id/notes/:noteId`.
-
 use autopilot_contracts::domain::ProjectNoteStatus;
 use autopilot_contracts::parse_opt;
 use axum::extract::{Path, Query, State};

@@ -1,10 +1,3 @@
-//! Design previews: an option's or spec's HTML rendered live in its card
-//! (system WebKit, see `autopilot_ui::web_preview`), the gallery of the
-//! shown set at a larger size, and the full-screen viewer (the web's
-//! `DesignProposalViewer`) with previous/next across the set. Both overlays
-//! close with Escape. Without a native web view (off macOS) HTML hands off to
-//! the former workbench.
-
 use super::DesignScreen;
 use autopilot_kit::cards::{self, hint, row, title};
 use autopilot_shared::design::preview::{
@@ -30,7 +23,7 @@ gpui::actions!(
 
 const CONTEXT: &str = "DesignOverlay";
 
-/// The overlay's keys, in a context below the window's so its Escape wins.
+/// A context below the window's, so the overlay's Escape wins.
 pub(super) fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("escape", CloseOverlay, Some(CONTEXT)),
@@ -39,7 +32,6 @@ pub(super) fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// The web's `.design-*-preview` paper colour, behind a preview as it loads.
 const PAPER: u32 = 0xf5f2ec;
 pub(super) const CARD_PREVIEW_HEIGHT: f32 = 180.;
 const GALLERY_PREVIEW_HEIGHT: f32 = 300.;
@@ -51,8 +43,6 @@ pub(super) struct Viewer {
     zoom: f32,
 }
 
-/// A placeholder in a preview's place: a written direction, or HTML where no
-/// native web view exists.
 fn preview_well(label: &str, height: f32) -> Div {
     let base = theme().base;
     div().child(
@@ -69,7 +59,6 @@ fn preview_well(label: &str, height: f32) -> Div {
     )
 }
 
-/// A live HTML preview of `height` (or filling its parent when `None`).
 fn html_frame(id: SharedString, html: &str, height: Option<f32>) -> Div {
     let frame = web_preview(id, preview_document(html)).size_full();
     div()
@@ -94,7 +83,6 @@ fn has_html(option: &DesignOption) -> bool {
 }
 
 impl DesignScreen {
-    /// An option's preview in its card: the live HTML, or the well.
     pub(super) fn option_preview(&self, option: &DesignOption, height: f32, scope: &str) -> Div {
         match option.html.as_deref() {
             Some(html) if web_preview::SUPPORTED && has_html(option) => html_frame(
@@ -106,7 +94,6 @@ impl DesignScreen {
         }
     }
 
-    /// An HTML spec's preview in the Spec tab.
     pub(super) fn spec_preview(&self, spec: &DesignVersion) -> AnyElement {
         if web_preview::SUPPORTED {
             html_frame(
@@ -120,7 +107,6 @@ impl DesignScreen {
         }
     }
 
-    /// "Full screen": the native viewer where HTML can render, else the web.
     pub(super) fn full_screen_button(
         &self,
         id: impl Into<gpui::ElementId>,
@@ -176,7 +162,6 @@ impl DesignScreen {
         }
     }
 
-    /// Escape closes the viewer, then the gallery.
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
         if self.viewer.take().is_none() {
             self.gallery = false;
@@ -202,7 +187,6 @@ impl DesignScreen {
         }
     }
 
-    /// Read the shown proposal's image once, with the client's token.
     fn load_image(&mut self, cx: &mut Context<Self>) {
         let Some(url) = self
             .viewer
@@ -239,7 +223,6 @@ impl DesignScreen {
         );
     }
 
-    /// The overlays, last in the screen; they paint over the window.
     pub(super) fn render_overlays(
         &mut self,
         review: Option<&DesignReview>,
@@ -485,7 +468,6 @@ impl DesignScreen {
         )
     }
 
-    /// A written direction at gallery size: its Markdown in a scrolling well.
     fn written_option(&self, option: &DesignOption, height: f32) -> Div {
         let Some(body) = option.body.as_deref().filter(|b| !b.trim().is_empty()) else {
             return preview_well("No visual was produced for this option.", 80.);

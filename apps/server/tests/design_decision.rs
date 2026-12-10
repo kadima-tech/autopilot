@@ -1,7 +1,3 @@
-//! Deciding "design not required" on a ticket marked Needs design clears the
-//! flag and its gate, so a worker can start without a design: from the PM's
-//! `update_task` action and from a refinement proposal updating the ticket.
-
 mod support;
 
 use autopilot_server::domain::design_handoff::prepare_design_handoff;
@@ -19,7 +15,6 @@ async fn seed(db: &PgPool, statements: &[&str]) {
     }
 }
 
-/// A project whose board starts workers without asking, and a ticket marked Needs design with no design.
 async fn seed_gated_ticket(db: &PgPool) {
     seed(db, &[
         "insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
@@ -39,12 +34,10 @@ async fn needs_design(db: &PgPool) -> (bool, String) {
     sqlx::query_as("select needs_design, objective from project_tasks where id = 'ptask_gate'").fetch_one(db).await.unwrap()
 }
 
-/// The kick-off's design gate refuses the ticket exactly when it reports "Missing design".
 async fn gate_refuses(db: &PgPool) -> bool {
     prepare_design_handoff(db, Some("ptask_gate"), None, true).await.unwrap().is_err()
 }
 
-/// Drags the ticket into In Progress and answers whether a worker started.
 async fn start(server: &Server) -> Value {
     let (status, answer) = server
         .call(

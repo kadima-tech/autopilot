@@ -1,11 +1,3 @@
-//! The Planning screen: one tabbed main panel for the project's PM and
-//! breakout conversations (the primary row is Conversation, Breakouts,
-//! Board, Notes and Memory; Decisions, History and Plan keep their records
-//! and views but are no longer in the row), and a hideable panel of the work
-//! in progress or waiting for review. The conversation is the shared chat over
-//! `/api/chat/{planning|breakout}/:id`; sends, decisions, breakouts and the
-//! autonomy policy use the routes the web's `PlanningWorkspace` uses.
-
 mod board;
 mod breakouts;
 mod conversations;
@@ -53,7 +45,6 @@ use std::rc::Rc;
 
 type Chat = Entity<ChatView<ApiChatSource>>;
 
-/// A write the screen itself makes (the chat tracks its own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Busy {
     Autonomy,
@@ -61,13 +52,11 @@ enum Busy {
     Refinement,
 }
 
-/// A read the screen loads on demand, kept per key (a project or a
-/// conversation) so a stale answer never lands on another selection.
+/// Kept per key so a stale answer never lands on another selection.
 struct Loaded<T> {
     key: String,
     value: Option<T>,
     loading: bool,
-    /// `value` is what was kept from an earlier read; fresh content is on its way.
     refreshing: bool,
     error: Option<String>,
 }
@@ -88,33 +77,22 @@ pub struct PlanningScreen {
     client: ApiClient,
     links: LinkHandler,
     registry: Rc<WidgetRegistry>,
-    /// `(id, name)` of every project, for the picker.
     projects: Vec<(String, String)>,
     project: Option<String>,
     overview: Option<PlanningOverview>,
     loading: bool,
     error: Option<String>,
-    /// The conversation last open in each project.
     remembered: BTreeMap<String, String>,
-    /// A conversation to open once the overview has it (a new breakout).
     want: Option<String>,
-    /// The project manager's conversation (or the external agents' one):
-    /// what every tab's header and composer speak to. Never a breakout.
     chat: Option<(PlanningConversation, Chat)>,
     _chat_subs: Vec<Subscription>,
-    /// The breakout open as a thread inside `chat`. Only the Conversation
-    /// tab shows it; every other tab keeps the PM thread.
     thread: Option<(PlanningConversation, Chat)>,
     _thread_subs: Vec<Subscription>,
     creating: bool,
     tab: PlanningTab,
-    /// One focus handle per primary tab, so the strip is keyboard-navigable.
-    /// The tab row, as the layout orders it.
     tabs: Vec<PlanningTab>,
     tab_focus: Vec<gpui::FocusHandle>,
-    /// The tabs other plugins contribute to the row.
     others: OtherTabs,
-    /// The tab strip's horizontal scroll; the selected tab is kept in view.
     tabs_scroll: gpui::ScrollHandle,
     workstreams: Vec<Workstream>,
     tasks: Loaded<Vec<ProjectTask>>,
@@ -123,21 +101,15 @@ pub struct PlanningScreen {
     history_before: Option<i64>,
     notes: Loaded<Vec<ProjectNote>>,
     notes_read: screen::Coalesced,
-    /// The Notes tab's search and status filter; both narrow the loaded list.
     notes_query: Entity<TextInput>,
     notes_filter: NoteFilter,
-    /// The notes ticked for a bulk refine or delete.
     notes_selected: BTreeSet<String>,
     notes_archiving: bool,
-    /// The editor pane holds a new, not yet created note.
     note_draft: bool,
-    /// The title and body last saved (or read), so an edit is told from a fill.
     note_sent: (String, String),
     /// Counts edits; a pending save only runs if no edit came after it.
     note_edits: u64,
-    /// The note opened in full, keyed by its id, and its editable fields.
     note_open: Loaded<ProjectNoteBody>,
-    /// The open note in one field: the title on its first line, as a heading.
     note_editor: Entity<TextInput>,
     note_busy: bool,
     note_error: Option<String>,
@@ -157,38 +129,26 @@ pub struct PlanningScreen {
     write_error: Option<String>,
     breakout_title: Entity<TextInput>,
     breakout_problem: Entity<TextInput>,
-    /// New breakout is open as a dialog.
     breakout_dialog: bool,
-    /// The Breakouts tab's search and status chip.
     breakout_search: Entity<TextInput>,
     breakout_filter: BreakoutFilter,
     board: board::BoardState,
-    /// The note shown beside the open refinement session's conversation.
     refined_note: usize,
-    /// The selected project, for its playbook: what a reviewer can run.
     project_record: Option<Project>,
-    /// Run the tests, run the app and take a screenshot from a ticket.
     verify: Entity<VerifyPanel>,
-    /// The Terminal tab: shells in each repository's main-branch checkout.
     terminal: Entity<TerminalPanel>,
-    /// The initiatives beside the PM conversation.
     in_flight: Entity<InFlightPanel>,
-    /// Each environment's deployment status and the release button, in the header.
     deployments: deployments::Deployments,
 }
 
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
 
 impl PlanningScreen {
-    /// The open conversation's last turn, for the status bar.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
         let (_, chat) = self.shown()?;
         chat.read(cx).source().read(cx).view().turn.clone()
     }
 
-    /// The conversation the open tab shows and its composer sends to: the
-    /// open breakout on the Breakouts tab, where it is a subview in place of
-    /// the list, and the PM thread everywhere else.
     fn shown(&self) -> Option<&(PlanningConversation, Chat)> {
         match self.tab {
             PlanningTab::Breakouts => self.thread.as_ref().or(self.chat.as_ref()),
@@ -264,7 +224,6 @@ impl PlanningScreen {
             InFlightEvent::Retry => this.load(cx),
         })
         .detach();
-        // Deployments change outside Autopilot too: read the status again now and then.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(deployments::REFRESH).await;
             if this.update(cx, |this, cx| this.load_deployments(cx)).is_err() {
@@ -348,8 +307,6 @@ impl PlanningScreen {
         self.tab
     }
 
-    /// The tab row the layout asks for. A selected row tab that left it
-    /// gives way to the first; a tab outside the row (History, Plan) stays.
     pub fn set_tabs(&mut self, tabs: Vec<PlanningTab>, cx: &mut Context<Self>) {
         if tabs == self.tabs || tabs.is_empty() {
             return;
@@ -368,7 +325,6 @@ impl PlanningScreen {
         self
     }
 
-    /// The tabs other plugins contribute, as the layout lists them.
     pub fn sync_other_tabs(&mut self, config: &WorkspaceConfig, cx: &mut Context<Self>) {
         if self.others.sync(config) {
             self.refocus(cx);
@@ -376,15 +332,12 @@ impl PlanningScreen {
         }
     }
 
-    /// One keyboard stop per tab in the row.
     fn refocus(&mut self, cx: &mut Context<Self>) {
         self.tab_focus = (0..self.tabs.len() + self.others.len())
             .map(|_| cx.focus_handle())
             .collect();
     }
 
-    /// The projects for the picker and the selected project tab (`None` is
-    /// All Work, where Planning asks for a project).
     pub fn set_projects(
         &mut self,
         projects: Vec<(String, String)>,
@@ -417,13 +370,11 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// The selected project's record, for the playbook the ticket's checks read.
     pub fn set_project_record(&mut self, project: Option<Project>, cx: &mut Context<Self>) {
         self.project_record = project;
         cx.notify();
     }
 
-    /// The snapshot's workstreams, for the active-work panel.
     pub fn set_workstreams(&mut self, workstreams: Vec<Workstream>, cx: &mut Context<Self>) {
         self.workstreams = workstreams;
         cx.notify();
@@ -449,13 +400,10 @@ impl PlanningScreen {
                 if self.tasks.value.is_some() || self.tab == PlanningTab::Board {
                     self.load_tasks(cx);
                 }
-                // A ticket's status is what its initiative items show.
                 self.load(cx);
-                // A release started or reported, or an environment changed.
                 if kind == "board" {
                     self.load_deployments(cx);
                 }
-                // A PM's save_mcp or remove_mcp, or a run's report of a server.
                 if self.mcps_should_reload(is_mcps_hint(kind)) {
                     self.load_mcps(cx);
                 }
@@ -546,7 +494,6 @@ impl PlanningScreen {
         );
     }
 
-    /// "Ask PM": the outcome goes into the PM composer, in the conversation.
     fn ask_pm(&mut self, draft: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab != PlanningTab::Conversation {
             self.set_tab(PlanningTab::Conversation, cx);
@@ -556,7 +503,6 @@ impl PlanningScreen {
         }
     }
 
-    /// A person signs an initiative off; a refusal says what is still open.
     fn sign_off_initiative(&mut self, initiative: String, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -573,7 +519,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Load what the open tab reads, the first time it is shown.
     fn load_tab(&mut self, cx: &mut Context<Self>) {
         match self.tab {
             PlanningTab::Board if self.tasks.value.is_none() => self.load_tasks(cx),
@@ -620,8 +565,7 @@ impl PlanningScreen {
             cx,
             |client| client.project_tasks(),
             move |this, result, stage, cx| {
-                // Cached content only fills an empty view: it never replaces
-                // what the screen holds, which may be newer after a write.
+                // Cached content only fills an empty view; the held one may be newer after a write.
                 if stage.refreshing() && this.tasks.value.is_some() {
                     return;
                 }
@@ -706,8 +650,6 @@ impl PlanningScreen {
                         Ok(notes) => {
                             this.notes_selected
                                 .retain(|id| notes.iter().any(|note| &note.id == id));
-                            // Like a notes app, the pane shows a note from the
-                            // start: the newest open one until another is picked.
                             let first = notes
                                 .iter()
                                 .find(|note| note.is_open())
@@ -730,7 +672,6 @@ impl PlanningScreen {
         );
     }
 
-    /// The Notes tab, where a filed capture lands.
     pub fn show_pm(&mut self, conversation: Option<String>, cx: &mut Context<Self>) {
         self.want = conversation.clone();
         self.set_tab(PlanningTab::Conversation, cx);
@@ -750,7 +691,6 @@ impl PlanningScreen {
         self.set_tab(PlanningTab::Notes, cx);
     }
 
-    /// Show the contributed tab `reference`, when the layout lists it.
     pub fn show_other(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.others.open_reference(reference, window, cx) {
             cx.emit(ScreenEvent::Changed);
@@ -758,7 +698,6 @@ impl PlanningScreen {
         }
     }
 
-    /// The Board tab with `task`'s card marked, for a task reference click.
     pub fn focus_task(&mut self, task: String, cx: &mut Context<Self>) {
         self.board.focus(task);
         self.set_tab(PlanningTab::Board, cx);
@@ -796,8 +735,6 @@ impl PlanningScreen {
         });
     }
 
-    /// The autonomy switch for the composer; only the project manager's own
-    /// thread has one.
     fn autonomy_control(&self, cx: &mut Context<Self>) -> Option<PolicyControl> {
         let (conversation, _) = self.chat.as_ref()?;
         let overview = self.overview.as_ref()?;
@@ -830,8 +767,6 @@ impl PlanningScreen {
             .unwrap_or_default()
     }
 
-    /// The Terminal tab: a shell in the main branch of each of the project's
-    /// repositories (its applications), never in a workstream's worktree.
     fn render_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
         let scopes = self
             .project_record
@@ -859,7 +794,6 @@ impl PlanningScreen {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
-            // An open breakout is the tab's subview, in place of the list.
             PlanningTab::Breakouts if self.thread.is_some() => None,
             PlanningTab::Breakouts => Some(self.render_breakouts(cx)),
             PlanningTab::Notes => Some(self.render_notes(cx)),
@@ -869,7 +803,6 @@ impl PlanningScreen {
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };
-        // New breakout shows its own refusal inside the dialog.
         let error = self
             .write_error
             .clone()
@@ -894,8 +827,6 @@ impl PlanningScreen {
             .when_some(
                 chat.filter(|_| on_own_tab && self.tab.keeps_composer()),
                 |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Breakouts) {
-                    // A refinement session has its own arrangement: notes,
-                    // conversation and drafts together.
                     Some(session) => el.child(self.render_refinement(session, chat, cx)),
                     None if self.tab == PlanningTab::Conversation => {
                         el.child(self.render_with_in_flight(chat))
@@ -924,8 +855,6 @@ impl Render for PlanningScreen {
                 .child(self.render_main(cx))
                 .into_any_element()
         };
-        // Planning works on one project. The Head of Product, who
-        // supervises every project, lives on the Projects screen.
         div().flex_1().min_h_0().min_w_0().flex().child(body).children(viewer)
     }
 }

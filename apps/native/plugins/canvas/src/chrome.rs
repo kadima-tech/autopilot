@@ -1,10 +1,3 @@
-//! The Canvas view's frame: one bar with the tabs (Agent and Canvas), on the
-//! Canvas tab its controls (Design and Wireframe, ＋ Frame, Comment, undo and
-//! redo, Play), and the project and History; under it the open tab. The
-//! Canvas tab is the canvas over the agent's composer, beside the inspector.
-//! An open design ticket replaces all of it with its isolated canvas
-//! (`ticket`), which keeps the same tabs for its sub-agent.
-
 use super::model::{CanvasTab, InspectorTab, Representation, NO_PROJECT};
 use super::{CanvasScreen, Overlay};
 use autopilot_ui::prelude::*;
@@ -17,8 +10,6 @@ use gpui::{
 const BAR_H: f32 = 46.;
 
 impl CanvasScreen {
-    /// The dropdown choosing which of the project's applications the canvas
-    /// shows; absent while the project has none.
     fn render_application_select(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if self.applications.is_empty() || self.ticket.is_some() {
             return None;
@@ -46,10 +37,7 @@ impl CanvasScreen {
 impl Render for CanvasScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
-        // The host stacks its top bar, this view and its status bar in a
-        // column: the view takes what is left between them and may shrink
-        // below its content, so the composer and the status bar stay inside
-        // the window however small it gets.
+        // The view may shrink below its content so the composer and the host's status bar stay inside the window.
         let root = div()
             .flex_1()
             .min_h_0()
@@ -131,7 +119,6 @@ impl Render for CanvasScreen {
                     )),
                 ))
         });
-        // A design ticket's isolated canvas stands in for the application canvas.
         if self.ticket.is_some() {
             return root
                 .child(self.render_isolated(error, window, cx))
@@ -174,8 +161,6 @@ impl Render for CanvasScreen {
 }
 
 impl CanvasScreen {
-    /// The Agent and Canvas tabs: the application canvas's, and an open
-    /// design ticket's, where Agent is its sub-agent's conversation.
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> Tabs {
         Tabs::new("canvas-tabs")
             .items(CanvasTab::ALL.map(CanvasTab::label))
@@ -192,7 +177,6 @@ impl CanvasScreen {
             }))
     }
 
-    /// The Canvas tab's controls, in the bar beside the tabs.
     fn render_controls(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
         let reprs = [Representation::Design, Representation::Wireframe];

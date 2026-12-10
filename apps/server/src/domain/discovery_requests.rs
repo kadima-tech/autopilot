@@ -1,9 +1,4 @@
-//! What discovery asks the user for before a ticket starts: port of
-//! `requestsOf` and `requestForTicket` (`apps/api/src/domain/discovery-requests.ts`)
-//! with the planning service's `requestForTicket`. A repository the project
-//! lacks becomes an add-repository proposal in the PM conversation, a value
-//! it lacks a configuration request; both are linked to the ticket, which
-//! `planning_actions::resume_requested_tickets` starts once all are granted.
+//! Requests are linked to the ticket, which `planning_actions::resume_requested_tickets` starts once all are granted.
 
 use anyhow::Result;
 use autopilot_contracts::configuration::ConfigurationScope;
@@ -19,7 +14,7 @@ pub enum TicketRequest {
     Config { key: String, name: String, purpose: String, scope: ConfigurationScope, secret: bool },
 }
 
-/// The requests in a blocked verdict's blockers, read leniently.
+/// Read leniently.
 pub fn requests_of(blockers: &Value) -> Vec<TicketRequest> {
     let Some(blockers) = blockers.as_array() else { return Vec::new() };
     let mut found = Vec::new();
@@ -151,8 +146,7 @@ async fn request(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[
     Ok(asked)
 }
 
-/// `ticketAccessChanged` after a value was saved: start the tickets it
-/// unblocked, when this server runs the planning flows.
+/// Starts the tickets a saved value unblocked, when this server runs the planning flows.
 pub async fn after_command(hub: Option<&crate::domain::worker_hub::WorkerHub>, kind: &str, result: &Value) {
     let Some(hub) = hub else { return };
     if kind != "config.value.save" || result["ok"] != Value::Bool(true) {

@@ -1,8 +1,3 @@
-//! Settings › External access: every environment grant across projects, with
-//! the identity request waiting on the user and the writes approved through
-//! it. Port of `listAccessInventory` and `projectAccessInventory` (for the run
-//! context snapshot) in `apps/api/src/domain/access-inventory.ts`.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::access_grants::{AccessInventoryEntry, AccessInventoryWrite};
@@ -44,7 +39,6 @@ pub async fn list_access_inventory(db: &PgPool) -> sqlx::Result<Vec<AccessInvent
     inventory(db, None).await
 }
 
-/// `projectAccessInventory`: one project's grants, for what a run could reach.
 pub async fn project_access_inventory(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<AccessInventoryEntry>> {
     inventory(db, Some(project_id)).await
 }

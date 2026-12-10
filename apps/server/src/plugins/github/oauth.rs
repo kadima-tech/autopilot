@@ -1,13 +1,4 @@
-//! GitHub's OAuth device flow for a project's connection (`github-oauth.ts`).
-//!
-//! A local install cannot keep an OAuth client secret and has no stable public
-//! callback URL. The device authorization grant is the flow built for that:
-//! the server needs only the public client id, the user approves a short code
-//! in the browser, and the access token becomes the install's GitHub account
-//! (`account.rs`). The browser never receives the device code or the token.
-//!
-//! A device code is short-lived and only useful to the user who started it, so
-//! the flows live in process memory, not the database.
+//! Device codes are short-lived and per-user, so the flows live in process memory, not the database.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -30,12 +21,10 @@ const DEFAULT_POLL_INTERVAL_SECONDS: f64 = 5.0;
 const SLOW_DOWN_SECONDS: f64 = 5.0;
 const EXPIRED_CODE: &str = "The GitHub device code expired before it was approved. Start the connection again.";
 
-/// The tracker as the integration view names it.
 pub fn tracker() -> TrackerInEffect {
     TrackerInEffect { provider: "github".into(), label: "GitHub Issues".into() }
 }
 
-/// One device-flow attempt.
 #[derive(Debug, Clone)]
 struct Flow {
     project_id: String,
@@ -78,7 +67,6 @@ async fn post_form(http: &dyn Http, url: String, values: &[(&str, &str)]) -> Res
     http.send(request).await.map_err(|err| format!("Could not reach GitHub OAuth: {err}"))
 }
 
-/// The token GitHub granted.
 struct Granted {
     access_token: String,
     scopes: Vec<String>,
@@ -142,7 +130,6 @@ fn token_config(granted: &Granted, login: Option<&str>, now_ms: f64) -> Map<Stri
 
 const CONNECTED_STATUS: &str = r#"{"state":"ok","message":null,"auth":"connected","authMessage":null}"#;
 
-/// The device flow and repository discovery for one request.
 pub struct OAuth<'a> {
     pub db: &'a PgPool,
     pub http: &'a dyn Http,
@@ -170,7 +157,6 @@ fn row_text(row: &Map<String, Value>, key: &str) -> String {
 }
 
 impl OAuth<'_> {
-    /// `start`: begin the device flow for one project's connection.
     pub async fn start(&self, project_id: &str, integration_id: Option<&str>, config: Option<&Map<String, Value>>) -> Result<Value, String> {
         let now = self.now_ms;
         with_flows(|flows| flows.retain(|_, flow| flow.expires_at_ms > now));
@@ -223,7 +209,6 @@ impl OAuth<'_> {
         }))
     }
 
-    /// `poll`: ask GitHub whether the user has approved the code yet.
     pub async fn poll(&self, project_id: &str, flow_id: &str) -> Result<Value, String> {
         let flow = with_flows(|flows| flows.get(flow_id).cloned()).filter(|flow| flow.project_id == project_id).ok_or("Unknown or expired GitHub OAuth flow")?;
         if flow.expires_at_ms <= self.now_ms {
@@ -255,8 +240,7 @@ impl OAuth<'_> {
         Ok(json!({ "state": "complete", "login": login, "scopes": granted.scopes, "integration": view }))
     }
 
-    /// The credential belongs to the GitHub account, not to this project; the
-    /// project row keeps its repository settings and uses the shared account.
+    /// The credential belongs to the GitHub account; the project row keeps only its repository settings.
     async fn store_token(&self, flow: &Flow, granted: &Granted, login: Option<&str>) -> Result<String, String> {
         save_account(self.db, &flow.api_base_url, &token_config(granted, login, self.now_ms)).await.map_err(|err| err.message)?;
         let config = without_credential(&flow.config);
@@ -281,8 +265,7 @@ impl OAuth<'_> {
         if let Some(id) = &flow.integration_id {
             return update(id.clone(), config).await?.ok_or_else(|| "The integration was removed before authorization completed".to_string());
         }
-        // A connection created while the browser flow was open is updated
-        // rather than violating the project/provider/name uniqueness.
+        // A connection created while the browser flow was open is updated, not duplicated.
         if let Some(raced) = one(self.db, FIRST_GITHUB, &[&flow.project_id]).await? {
             let mut merged = config_object(raced.get("config").unwrap_or(&Value::Null));
             merged.extend(config.clone());
@@ -301,9 +284,7 @@ impl OAuth<'_> {
         created.ok_or_else(|| "Could not save the GitHub Issues connection".to_string())
     }
 
-    /// `listRepositories`: repositories the stored credential can link, so the
-    /// browser never sends a repository string (or a token) itself. A project
-    /// without its own connection lists through the shared account.
+    /// The browser never sends a repository string (or a token) itself.
     pub async fn list_repositories(&self, project_id: &str, integration_id: Option<&str>, query: Option<&str>) -> Result<RepositoryList, super::api::GithubError> {
         let error = |message: &str| super::api::GithubError::new(message);
         let integration = match integration_id {
@@ -332,7 +313,7 @@ impl OAuth<'_> {
         }
     }
 
-    /// `account`: the install's connected GitHub account, without its token.
+    /// Without its token.
     pub async fn account(&self) -> Result<Value, String> {
         let Some(account) = load_account(self.db, GITHUB_API_URL).await.map_err(|err| err.message)? else { return Ok(Value::Null) };
         let config = parse_config(&Value::Object(account), self.env)?;

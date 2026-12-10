@@ -1,9 +1,4 @@
-//! The credential vault as Settings reads it: the vault (ciphertext and who
-//! holds a wrapped copy of its key), the stored credentials, the devices and
-//! computers that may hold it, and the audit ledger. No credential value or
-//! ciphertext is returned, except by the rotation read, which hands the
-//! native app every envelope it must re-encrypt. The writes, including the
-//! rotation itself, are in `harness_credentials`.
+//! No credential value or ciphertext is returned, except by the rotation read, which hands the native app every envelope it must re-encrypt.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -169,10 +164,7 @@ fn device_online(last_seen: Option<&str>, now: DateTime<Utc>) -> bool {
         .is_some_and(|seen| now.timestamp_millis() - seen.timestamp_millis() < DEVICE_ONLINE_MS)
 }
 
-/// Per runtime: the harnesses that can run there by name, the installed ones
-/// signed in neither there nor through an account, and the catalog harnesses
-/// it lacks that it can install. A harness that cannot tell whether it is
-/// signed in counts as signed in.
+/// A harness that cannot tell whether it is signed in counts as signed in.
 pub fn runtime_harness_summaries(runtimes: &[RuntimeView], with_accounts: &BTreeSet<String>) -> BTreeMap<String, RuntimeHarnessSummary> {
     let catalog = harness_catalog();
     runtimes

@@ -1,8 +1,3 @@
-//! Pick one of a few options: [`Tabs`] (an underlined strip that switches
-//! the pane below it) and [`Segmented`] (a compact switch, like the top
-//! bar's view picker). Both take the same builder calls through
-//! [`ChoiceBuilder`].
-
 use crate::badge::{Count, CountTone};
 use crate::events::SelectHandler;
 use crate::theme::{color, text, theme};
@@ -13,7 +8,6 @@ use gpui::{
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// The state every one-of-many control shares.
 pub struct Choices {
     id: ElementId,
     labels: Vec<SharedString>,
@@ -21,7 +15,6 @@ pub struct Choices {
     counts: BTreeMap<usize, usize>,
     focus: Vec<FocusHandle>,
     on_select: Option<SelectHandler>,
-    /// Up and Down step through the items instead of Left and Right.
     vertical: bool,
 }
 
@@ -38,7 +31,6 @@ impl Choices {
         }
     }
 
-    /// One clickable item per label, with `style(item, active)` applied.
     fn items(
         self,
         style: impl Fn(Stateful<Div>, bool) -> Stateful<Div>,
@@ -104,7 +96,6 @@ impl Choices {
     }
 }
 
-/// Builder calls shared by [`Tabs`] and [`Segmented`].
 pub trait ChoiceBuilder: Sized {
     fn choices(&mut self) -> &mut Choices;
 
@@ -120,8 +111,6 @@ pub trait ChoiceBuilder: Sized {
         self
     }
 
-    /// An attention count after item `ix` (the web's pending-decisions
-    /// badge); zero shows nothing.
     fn count(mut self, ix: usize, count: usize) -> Self {
         self.choices().counts.insert(ix, count);
         self
@@ -132,29 +121,22 @@ pub trait ChoiceBuilder: Sized {
         self
     }
 
-    /// Persistent focus handles for a keyboard-accessible tab strip.
     fn keyboard_focus(mut self, handles: Vec<FocusHandle>) -> Self {
         self.choices().focus = handles;
         self
     }
 
-    /// Called with the index of an item the user picked (not the active one).
+    /// Not called for the already-active item.
     fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.choices().on_select = Some(Rc::new(handler));
         self
     }
 }
 
-/// `.tabs-strip`: an accent underline marks the active tab. A
-/// [`Tabs::vertical`] strip is a side list, its active item marked on the
-/// left, with optional headings between items.
 #[derive(IntoElement)]
 pub struct Tabs {
     choices: Choices,
-    /// Present when the strip scrolls horizontally; the selected tab is kept
-    /// in view.
     scroll: Option<ScrollHandle>,
-    /// A vertical strip's headings, each shown above the item it names.
     headings: BTreeMap<usize, SharedString>,
 }
 
@@ -167,21 +149,16 @@ impl Tabs {
         }
     }
 
-    /// A side list: one item per row, Up and Down move between them.
     pub fn vertical(mut self) -> Self {
         self.choices.vertical = true;
         self
     }
 
-    /// A heading above item `ix` of a vertical strip.
     pub fn heading(mut self, ix: usize, label: impl Into<SharedString>) -> Self {
         self.headings.insert(ix, label.into());
         self
     }
 
-    /// Make a narrow strip scroll sideways and keep the selected tab visible,
-    /// so a long label or a narrow window cannot hide it. The caller owns the
-    /// handle so the offset survives renders.
     pub fn scrollable(mut self, handle: ScrollHandle) -> Self {
         self.scroll = Some(handle);
         self
@@ -263,8 +240,6 @@ impl RenderOnce for Tabs {
                             .text_color(color(base.text))
                     })
                     .when(!active, |el| {
-                        // No line under an idle tab, whatever surface the
-                        // strip sits on (the navbar, a view's toolbar).
                         el.border_color(gpui::transparent_black())
                             .text_color(color(base.dim))
                             .hover(move |el| el.text_color(color(base.text)))
@@ -274,7 +249,6 @@ impl RenderOnce for Tabs {
     }
 }
 
-/// `.segmented`: the active segment is `--panel-3` inside a `--panel-2` track.
 #[derive(IntoElement)]
 pub struct Segmented(Choices);
 

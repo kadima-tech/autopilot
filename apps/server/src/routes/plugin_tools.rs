@@ -1,8 +1,4 @@
-//! The plugin tool route. Port of `apps/api/src/plugins/routes.ts`.
-//!
-//! `POST /api/agent/tools/call/:key` is public like the other agent tool
-//! routes: the bearer token is the run's or turn's own, and a call is allowed
-//! only while that lease holds a live grant for the tool.
+//! Public: a call is allowed only while the bearer token's lease holds a live grant for the tool.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};

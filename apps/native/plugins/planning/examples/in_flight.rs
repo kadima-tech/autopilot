@@ -1,11 +1,3 @@
-//! The Planning "In flight" panel from fixture initiatives, for the states a
-//! capture of the running app cannot reach (an opened initiative, a signed-off
-//! one, loading and the load error).
-//!
-//!   cargo run -p autopilot-plugin-planning --example in_flight -- \
-//!     --state list|detail|detail-done|signed-off|empty|loading|error \
-//!     --capture out.png --exit-after-capture --capture-hidden
-
 use autopilot_plugin_planning::InFlightPanel;
 use autopilot_shared::initiatives::Initiative;
 use autopilot_ui::harness;
@@ -26,7 +18,6 @@ impl Render for Root {
     }
 }
 
-/// Today, `hh:mm` UTC, so the captions read as they do in the app.
 fn today(clock: &str) -> String {
     let now = autopilot_shared::present::now_seconds();
     let (y, m, d) = autopilot_shared::present::civil_from_days(now.div_euclid(86_400));

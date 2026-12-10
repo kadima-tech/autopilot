@@ -1,6 +1,3 @@
-//! The `--control` channel: [`Control`] lines on stdin, [`ControlEvent`]
-//! lines on stdout (see `autopilot_shared::surface`).
-
 use autopilot_shared::surface::{decode, encode, Control, ControlEvent};
 use std::io::{BufRead, Write};
 use std::thread;

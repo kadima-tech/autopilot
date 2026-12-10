@@ -1,9 +1,3 @@
-//! `POST /api/mcp`, the MCP protocol and its tools, answers as the TypeScript
-//! endpoint did: authentication, the JSON-RPC envelope (a batch, a
-//! notification, an unknown method), every tool with its refusals, and the
-//! audit rows and proposals each call leaves. Held to the recording made from
-//! the TypeScript API.
-
 mod support;
 
 use std::sync::LazyLock;

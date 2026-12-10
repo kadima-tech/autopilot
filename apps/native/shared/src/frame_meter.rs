@@ -1,9 +1,3 @@
-//! How long a view's frames take, summarised per interaction: the
-//! measurement behind a "the canvas is faster" claim. Frames closer together
-//! than [`PAUSE`] are one burst (a zoom, a pan); the first frame after a
-//! pause hands back the summary of the burst before it. A view turns the
-//! meter on with an environment variable ([`FrameMeter::from_env`]).
-
 use std::time::{Duration, Instant};
 
 /// A gap this long between frames ends a burst.
@@ -17,7 +11,6 @@ pub struct FrameMeter {
     last: Option<Instant>,
 }
 
-/// One burst's frame times.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameSummary {
     pub frames: usize,
@@ -38,8 +31,7 @@ impl std::fmt::Display for FrameSummary {
 }
 
 impl FrameMeter {
-    /// A meter when the environment variable `name` is set to anything but
-    /// `0` or empty; `None` (and nothing measured) otherwise.
+    /// On when `name` is set to anything but `0` or empty.
     pub fn from_env(name: &str) -> Option<Self> {
         std::env::var(name)
             .ok()
@@ -47,8 +39,7 @@ impl FrameMeter {
             .map(|_| Self::default())
     }
 
-    /// Add a frame that took `frame` and ended at `at`; after a pause, the
-    /// summary of the burst the pause ended.
+    /// After a pause, returns the summary of the burst the pause ended.
     pub fn record(&mut self, at: Instant, frame: Duration) -> Option<FrameSummary> {
         let paused = self
             .last
@@ -64,8 +55,7 @@ impl FrameMeter {
         done
     }
 
-    /// The frames recorded since the last summary, summarised now, and a
-    /// fresh start: for a scripted run that knows where its phases end.
+    /// For a scripted run that knows where its phases end.
     pub fn take(&mut self) -> Option<FrameSummary> {
         self.last = None;
         summarise(&std::mem::take(&mut self.samples))

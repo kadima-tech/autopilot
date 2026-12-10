@@ -1,8 +1,5 @@
-//! The workspace configuration: which plugins are installed
-//! and how their contributions are laid out.
-//!
-//! `crates/contracts/data/workspace.defaults.json` is the default setup; the
-//! native client and this module both read that one file.
+//! The workspace configuration: which plugins are installed and how their contributions are laid out.
+//! `crates/contracts/data/workspace.defaults.json` is the default setup.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
@@ -37,8 +34,7 @@ fn kind_schema() -> Schema {
 /// The manifest format this build writes and fully understands.
 pub const MANIFEST_VERSION: i64 = 1;
 
-/// The contribution kinds this build knows what to do with; others are kept
-/// and served untouched.
+/// The contribution kinds this build knows what to do with; others are kept and served untouched.
 pub const CONTRIBUTION_KINDS: &[&str] = &["view", "node", "tab", "panel", "widgets", "command", "status", "settings"];
 
 /// One thing a plugin adds: a view, a tab in a slot, a command, …
@@ -67,8 +63,7 @@ pub struct PluginContribution {
     pub rest: Map<String, Value>,
 }
 
-/// Where a plugin's code comes from: `builtin`, a `git` repository at a
-/// revision, a `path` on the control plane's disk, or a later kind kept as written.
+/// Where a plugin's code comes from: `builtin`, a `git` repository at a revision, a `path` on the control plane's disk, or a later kind kept as written.
 #[view]
 pub struct PluginSource {
     pub kind: String,
@@ -124,8 +119,7 @@ pub enum PluginServerRuntime {
     Node,
     /// Code compiled into the server. Only a built-in plugin can be native.
     Native,
-    /// A WebAssembly component (`entry`, built with `autopilot-plugin-sdk`)
-    /// the plugin runner runs in its sandbox.
+    /// A WebAssembly component (`entry`, built with `autopilot-plugin-sdk`) the plugin runner runs in its sandbox.
     Wasm,
 }
 
@@ -148,8 +142,7 @@ pub struct PluginServer {
     pub runtime: Option<PluginServerRuntime>,
     #[contract(min = 1)]
     pub api: i64,
-    /// The hosts a WebAssembly server half may send HTTP requests to; it
-    /// reaches no other. Needs the `network:fetch` permission.
+    /// The only hosts a WebAssembly server half may send HTTP requests to; needs the `network:fetch` permission.
     #[contract(max = 32, items(trim, regex("^[A-Za-z0-9.:-]+$", "", "A host is a name or an address, without a scheme or a path"), min = 1, max = 253), default)]
     pub network: Vec<String>,
     #[contract(rest)]
@@ -179,8 +172,7 @@ pub const PERMISSION_NETWORK_FETCH: &str = "network:fetch";
 pub const APPROVED_PERMISSIONS: &[&str] = &[PERMISSION_WORKER_EXECUTE, PERMISSION_NETWORK_FETCH];
 /// The worker plugin API this build runs.
 pub const WORKER_PLUGIN_API_VERSION: i64 = 1;
-/// The server plugin API this build runs: 2 is the WebAssembly interface
-/// (`crates/plugin-sdk/wit/plugin.wit`), 1 the Node plugin host's.
+/// The server plugin API this build runs: the WebAssembly interface in `crates/plugin-sdk/wit/plugin.wit`.
 pub const SERVER_PLUGIN_API_VERSION: i64 = 2;
 /// The file at the root of a plugin's source that holds its manifest.
 pub const PLUGIN_MANIFEST_FILE: &str = "autopilot-plugin.json";
@@ -474,10 +466,7 @@ pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &P
 /// Every default slot entry a saved layout has been offered, so one the user removed stays removed.
 pub const OFFERED_DEFAULTS_KEY: &str = "offeredDefaults";
 
-/// A saved layout with the default slot entries it has not been offered yet,
-/// each placed after its nearest predecessor in the default order. A slot the
-/// saved layout does not list is left alone; a layout saved before the record
-/// existed is offered every default it lacks, once. Port of `withNewDefaults`.
+/// A saved layout with the default slot entries it has not been offered yet, each after its nearest predecessor in the default order.
 pub fn with_new_defaults(layout: &Layout) -> Layout {
     let offered: BTreeSet<String> = layout
         .rest
@@ -507,9 +496,7 @@ pub fn with_new_defaults(layout: &Layout) -> Layout {
     Layout { slots, rest, ..layout.clone() }
 }
 
-/// The layout a client renders: views, slot entries and intent targets whose
-/// plugin is disabled or gone are dropped; a layout left with no main view
-/// falls back to the default layout's views that are still available.
+/// The layout a client renders: entries of a disabled or gone plugin are dropped; with no main view left it falls back to the default views still available.
 pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
     let available = enabled_contributions(plugins);
     let provides = |view: &LayoutView| available.get(&view.contribution).is_some_and(|contribution| contribution.kind == "view");
@@ -533,8 +520,7 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
         .map(|(slot, entries)| (slot.clone(), entries.iter().filter(|entry| available.contains_key(*entry)).cloned().collect()))
         .collect();
 
-    // A target that no longer declares the intent (a layout saved before the
-    // intent moved to another view) is dropped like a missing one.
+    // A target that no longer declares the intent is dropped like a missing one.
     let declares = |intent: &str, view_id: &str| {
         views
             .iter()

@@ -1,10 +1,4 @@
-//! Design stage turns: the grant, the fence of every lease message, the
-//! events, the completion, expiry and the recovery at boot. Port of
-//! `DesignAgentService` (`lease`, `handle`, `fail`, `expireTurns`, `recover`)
-//! in `apps/api/src/domain/design-agent.ts`, over the `chat_turns` rows
-//! (`turn_store.rs`). Dispatch counts these turns' slots from the rows; a
-//! completion records what it means for the review through the stage engine
-//! (`design_stage.rs`). See "A design turn's lifecycle" in `docs/server.md`.
+//! Design stage turns over `chat_turns` rows; see "A design turn's lifecycle" in `docs/server.md`.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -39,12 +33,11 @@ use crate::stream::{publish, publish_hint};
 pub const DESIGN: &str = "design";
 /// Cap on earlier-turn images re-sent with a design turn, newest kept.
 const MAX_EARLIER_IMAGES: usize = 8;
-/// What `appendChat` records as the actor when none is given.
+/// The actor a chat row records when none is given.
 const CHAT_ACTOR: &str = "local-user";
 const RESTARTED: &str = "The platform restarted during this design stage. Run another iteration to continue.";
 const STOPPED_RESPONDING: &str = "The design runtime stopped responding. Run another iteration to continue.";
 
-/// Where a design lease puts its scratch workspace and reaches its tools.
 pub struct DesignLeaseContext<'a> {
     pub data_dir: &'a Path,
     pub public_url: &'a str,
@@ -54,7 +47,7 @@ fn text(row: &TurnRow, key: &str) -> String {
     row.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// `JSON.parse` of a column read back as text, else the value.
+/// A column read back as JSON text is parsed; anything else is kept.
 fn object(value: Option<&Value>) -> Value {
     match value {
         Some(value) if !value.is_null() => crate::db::stored_json(value),
@@ -62,13 +55,13 @@ fn object(value: Option<&Value>) -> Value {
     }
 }
 
-/// `changed`: the design studio and the board re-read.
+/// The design studio and the board re-read.
 async fn changed(conn: &mut PgConnection) -> sqlx::Result<()> {
     publish_hint(conn, StreamHintKind::Design).await?;
     publish_hint(conn, StreamHintKind::Board).await
 }
 
-/// `fail`: end the turn and block its review with the reason.
+/// Ends the turn and blocks its review with the reason.
 pub async fn fail(conn: &mut PgConnection, turn_id: &str, reason: &str) -> Result<()> {
     let ended = finish_turn(conn, turn_id, &Finish { status: "failed", error: Some(reason), summary: None, progress: None }).await?;
     if let Some(turn) = ended {
@@ -89,9 +82,7 @@ async fn fail_now(db: &PgPool, turn_id: &str, reason: &str) -> Result<()> {
     Ok(())
 }
 
-/// `lease`: the oldest queued design turn this runtime's harnesses run, as
-/// the lease frame to send, or `None`. A turn whose account this runtime
-/// cannot open waits for one that can; one that cannot run at all fails.
+/// A turn whose account this runtime cannot open waits for one that can; one that cannot run at all fails.
 pub async fn lease(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, adapters: &[Value]) -> Result<Option<Value>> {
     let queued = turn_store::queued_turns(db, DESIGN, 30).await?;
     if queued.is_empty() {
@@ -129,7 +120,6 @@ pub async fn lease(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &s
     Ok(None)
 }
 
-/// One candidate: its account, the claim and the frame.
 async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, job: &TurnRow, harness: &str, turn_id: &str) -> Result<Option<Value>> {
     let review_id = text(job, "review_id");
     let stored: Option<Option<Value>> =
@@ -182,7 +172,6 @@ async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, 
     }
 }
 
-/// The claimed turn's billing, images and frame.
 #[allow(clippy::too_many_arguments)]
 async fn grant(
     db: &PgPool,
@@ -280,14 +269,13 @@ fn ids_of(values: &[Value]) -> Vec<String> {
     values.iter().map(id_of).collect()
 }
 
-/// Announce a granted design turn's chat, as the hub's `announceLease` did.
 pub async fn announce_lease(db: &PgPool, lease: &Value) -> Result<()> {
     let mut conn = db.acquire().await?;
     publish(&mut conn, &chat_hint(DESIGN, lease["workstreamId"].as_str().unwrap_or_default())).await?;
     Ok(())
 }
 
-/// A heartbeat or an event, fenced; `false` when it was stale.
+/// `false` when it was stale.
 pub async fn on_message(db: &PgPool, runtime_id: &str, message: &Value) -> Result<bool> {
     let mut tx = db.begin().await?;
     let Some(turn) = fence_turn(&mut tx, DESIGN, runtime_id, &Fence::of(message)).await? else { return Ok(false) };
@@ -311,11 +299,7 @@ pub async fn on_message(db: &PgPool, runtime_id: &str, message: &Value) -> Resul
     Ok(true)
 }
 
-/// `handle` for a completion: `None` when its fence was stale, else the
-/// review whose turn ended. The questions it asks or the artifact it wrote
-/// are recorded (`run_design_stage`), and a Critique that needs no gate
-/// continues with Directions. The turn's row stays locked by the fence until
-/// the turn is finished, so a stop or an expiry meanwhile waits for it.
+/// `None` when the fence was stale; the turn's row stays locked by the fence until it is finished, so a stop or an expiry meanwhile waits.
 pub async fn complete(db: &PgPool, data_dir: &Path, runtime_id: &str, message: &Value) -> Result<Option<String>> {
     let mut tx = db.begin().await?;
     let Some(turn) = fence_turn(&mut tx, DESIGN, runtime_id, &Fence::of(message)).await? else { return Ok(None) };
@@ -369,13 +353,11 @@ pub async fn complete(db: &PgPool, data_dir: &Path, runtime_id: &str, message: &
     Ok(Some(review_id))
 }
 
-/// A design turn whose lease ran out: the runtime whose slot it freed and its review.
 pub struct Ended {
     pub runtime_id: Option<String>,
     pub review_id: String,
 }
 
-/// `expireTurns`: fail every running design turn whose lease ran out.
 pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
     let mut ended = Vec::new();
     for turn in turn_store::expired_turns(db, DESIGN).await? {
@@ -385,7 +367,7 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
     Ok(ended)
 }
 
-/// `recover`: at boot no worker can still be running a design turn this process leased.
+/// At boot no worker can still be running a design turn this process leased.
 pub async fn recover(db: &PgPool) -> Result<usize> {
     let running = turn_store::running_turns(db, DESIGN).await?;
     for turn in &running {
@@ -394,9 +376,7 @@ pub async fn recover(db: &PgPool) -> Result<usize> {
     Ok(running.len())
 }
 
-/// `chat.stop` on a design review: the engine's `stop` with the design
-/// handler's `cancelTurn`. The review stays where it was so the next message
-/// can continue it. `Ok(Err)` is the engine's refusal.
+/// The review stays where it was so the next message can continue it; `Ok(Err)` is the engine's refusal.
 pub async fn stop(db: &PgPool, hub: &WorkerHub, review_id: &str) -> Result<Result<Value, String>> {
     let exists: Option<String> = sqlx::query_scalar("select id from design_reviews where id = $1").bind(review_id).fetch_optional(db).await?;
     if exists.is_none() {

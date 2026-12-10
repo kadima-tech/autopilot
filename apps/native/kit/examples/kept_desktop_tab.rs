@@ -1,11 +1,4 @@
-//! The Try tab, rendered from a fixture: a kept virtual desktop, open and
-//! streaming (`--state running`) or suspended (`--state suspended`). Nothing is
-//! fetched.
-//!
-//!   cargo run -p autopilot-kit --example kept_desktop_tab [-- --capture out.png]
-//!
-//! `--width` sets the window width (default 1180). `--capture-hidden`
-//! captures without ever showing the window.
+//! cargo run -p autopilot-kit --example kept_desktop_tab [-- --state running|suspended] [--width 1180] [--capture out.png] [--capture-hidden]
 
 use autopilot_kit::kept_desktop_panel::KeptDesktopPanel;
 use autopilot_shared::api::ApiClient;
@@ -18,7 +11,6 @@ use gpui::{
     WindowBounds, WindowOptions,
 };
 
-/// A stand-in for the desktop's screen: a window manager with a small app open.
 const DESKTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900">
 <rect width="1440" height="900" fill="#2f3b47"/>
 <rect x="260" y="140" width="900" height="560" rx="8" fill="#f5f6f8" stroke="#1d242c" stroke-width="2"/>

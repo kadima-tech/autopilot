@@ -1,21 +1,14 @@
-//! A small round state marker: connection, runtime and harness health.
-
 use crate::theme::{color, theme};
 use autopilot_shared::present::Tone;
 use gpui::{div, prelude::*, px, App, Pixels, Window};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DotTone {
-    /// Live, online, healthy.
     Live,
-    /// Connecting, unknown, offline by choice.
     #[default]
     Idle,
-    /// Reconnecting, degraded, stale.
     Warning,
-    /// Failed, missing, rejected.
     Error,
-    /// Selected or in progress.
     Accent,
 }
 
@@ -38,7 +31,6 @@ pub struct StatusDot {
 }
 
 impl StatusDot {
-    /// A 6px dot, the status bar's size.
     pub fn new(tone: DotTone) -> Self {
         Self { tone, size: px(6.) }
     }

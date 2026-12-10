@@ -1,14 +1,7 @@
 #!/usr/bin/env node
-// Time the canvas zooming and panning: open the native app on the Canvas of
-// a project with AUTOPILOT_CANVAS_BENCH=1 (see apps/native/plugins/canvas/src/bench.rs),
-// which drives the canvas itself, one step per frame, and prints each
-// phase's frame times. Needs no input, so it runs with the screen locked.
+// Drives the canvas with AUTOPILOT_CANVAS_BENCH=1 (apps/native/plugins/canvas/src/bench.rs); needs no input, so it runs with the screen locked.
 //
 //   node scripts/canvas-bench.mjs <api url> <project id> [path to autopilot-engineering]
-//
-// Seed a realistic canvas first with scripts/canvas-seed.mjs. Frame times
-// are measured inside the app: from building the canvas's elements to
-// painting the last of them (layout and paint included), per frame.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
@@ -21,8 +14,7 @@ if (!api || !project) {
   process.exit(2);
 }
 
-// The workspace goes in the saved state, as the app keeps it, so the window
-// opens on the Canvas at once instead of after the control plane answers.
+// In the saved state, so the window opens on the Canvas before the control plane answers.
 const workspace = await (await fetch(`${api}/api/workspace`)).json();
 if (!workspace.layout?.views?.some((view) => view.contribution === "autopilot.canvas/view")) {
   console.error("the workspace layout has no Canvas view; add autopilot.canvas/view to it first");

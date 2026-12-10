@@ -1,8 +1,3 @@
-//! `agent.thread`: an agent-to-agent exchange as a main conversation shows
-//! it. Closed, it is one line naming the two agents and where the exchange
-//! stands; opened, the thread between them under a header that says it is
-//! agent-to-agent, each message under the name of the agent that wrote it.
-
 use super::{meta, summary_text};
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::agent_thread::{

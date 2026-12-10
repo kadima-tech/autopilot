@@ -1,14 +1,3 @@
-//! The project's Linear connection, passed through to its agents. The key
-//! stays on the control plane: an agent sends a GraphQL document and gets
-//! Linear's data back. Three tools, granted by role like every tool:
-//!
-//! - `read`: queries only; a mutation or subscription is refused.
-//! - `comment`: add a comment to one issue.
-//! - `write`: any document, mutations included.
-//!
-//! By default an engineer reads and comments, and the project manager (and
-//! its breakouts) also writes.
-
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
 use serde_json::{json, Value};
@@ -63,9 +52,7 @@ pub fn declared() -> Vec<NativeTool> {
     ]
 }
 
-/// The operation types a GraphQL document defines (`graphqlOperationTypes`).
-/// Only the top level counts, outside strings, comments, selection sets and
-/// argument lists, so a field or argument called `mutation` is not one.
+/// Only the top level counts, so a field or argument called `mutation` is not one.
 pub fn operation_types(document: &str) -> Vec<&'static str> {
     let chars: Vec<char> = document.chars().collect();
     let starts = |at: usize, text: &str| text.chars().enumerate().all(|(offset, ch)| chars.get(at + offset) == Some(&ch));
@@ -144,7 +131,6 @@ pub fn operation_types(document: &str) -> Vec<&'static str> {
     types
 }
 
-/// The document and its variables, or what the agent should pass instead.
 fn graphql_input(input: &Value) -> Result<(String, Value), Value> {
     let query = input.get("query").and_then(Value::as_str).map(js::trim).unwrap_or_default().to_string();
     if query.is_empty() {
@@ -177,7 +163,6 @@ async fn query(client: &LinearClient<'_>, document: String, variables: Value) ->
     client.query(&document, variables).await.map_err(anyhow::Error::msg)
 }
 
-/// One tool's answer for the calling project's connection (`config`, `None` without one).
 pub async fn call(tool_id: &str, input: &Value, config: Option<&LinearConfig>, graphql: &dyn Graphql) -> Result<Value> {
     let client = config.map(|config| LinearClient { api_key: config.api_key.clone(), graphql });
     match tool_id {

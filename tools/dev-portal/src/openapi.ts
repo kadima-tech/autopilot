@@ -1,22 +1,4 @@
-/**
- * The HTTP API reference as OpenAPI 3.1.
- *
- * Written by hand, one file per area, in `docs/api/`: `openapi.yaml` holds what
- * every area shares (info, security schemes, common responses) and lists the
- * areas in order; `docs/api/<area>.yaml` documents that area's routes. The
- * code supplies everything else, so it is never restated:
- *
- * - which routes exist (`routes.ts`): every registered route must be
- *   documented, and nothing else;
- * - who may call each (`isPublicRoute`) and which process serves it;
- * - the schemas of named types: a `$ref` to `#/components/schemas/Foo` that
- *   no area defines is generated from the contracts' zod schema or TypeScript
- *   type of that name (`typeschema.ts`).
- *
- * The bundle is written to `docs/portal/reference/openapi.json`, which the
- * portal renders and publishes, and which the contract tests
- * (`src/contract/*.test.ts`) hold the running API to.
- */
+/** Hand-written per area in `docs/api/`; the code supplies which routes exist, who may call them, and schemas no area defines. */
 import { readdirSync } from "node:fs";
 import { code, relativePath, table } from "./markdown";
 import { parse as parseYaml } from "yaml";
@@ -280,11 +262,7 @@ export function renderOpenApi(bundle: Bundle): string {
   return `${JSON.stringify(bundle.spec, null, 2)}\n`;
 }
 
-/**
- * `<!-- generated:routes /api/mcp -->`: the routes under a prefix with their
- * summaries, for a hand-written page. The link goes to the area file, which
- * the portal turns into a link to that area's reference page.
- */
+/** `<!-- generated:routes /api/mcp -->`: links go to the area file, which the portal turns into its reference page. */
 export function renderRoutesRegion(bundle: Bundle, prefix: string, page: string): string {
   const members = bundle.operations.filter((ref) => ref.path === prefix || ref.path.startsWith(`${prefix}/`));
   if (members.length === 0) throw new Error(`No documented routes under ${prefix}`);

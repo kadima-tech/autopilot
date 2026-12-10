@@ -1,12 +1,4 @@
-//! The integrated terminal's client side: the control plane's terminal
-//! routes, the live output stream, a screen model for the shell's output and
-//! the keys a shell expects.
-//!
-//! A terminal is a real shell the control plane owns (`apps/server` `domain/terminals.rs`):
-//! in the Engineering view it works in the selected workstream's checkout, in
-//! the Planning view in a repository's main-branch checkout. Output arrives
-//! as Server-Sent Events, input and resizes are POSTed, so a dropped stream
-//! never eats a keystroke and a reconnect replays the recent scrollback.
+//! Output arrives as Server-Sent Events and input is POSTed, so a dropped stream never eats a keystroke.
 
 use crate::api::{ApiClient, ApiError, ApiResult};
 use crate::stream::SseParser;
@@ -20,12 +12,11 @@ use std::time::Duration;
 
 /// Scrollback the screen model keeps, in lines.
 pub const SCROLLBACK_LINES: usize = 5_000;
-/// The smallest grid the control plane accepts (`domain/terminals.rs` in `apps/server`).
+/// The smallest grid the control plane accepts.
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 6;
 
-/// Where a shell works: a workstream's checkout, or a repository's
-/// main-branch checkout (which no workstream's worktree shares).
+/// No workstream's worktree shares a repository's main-branch checkout.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TerminalScope {
     Workstream(String),
@@ -41,7 +32,6 @@ impl TerminalScope {
     }
 }
 
-/// One shell, as the control plane lists it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalInfo {
@@ -61,7 +51,6 @@ impl TerminalInfo {
     }
 }
 
-/// How a shell ended, in words.
 pub fn exit_note(code: Option<i64>) -> String {
     match code {
         Some(0) | None => "The shell exited.".to_owned(),
@@ -70,7 +59,7 @@ pub fn exit_note(code: Option<i64>) -> String {
 }
 
 impl ApiClient {
-    /// The shells open in `scope`, oldest first.
+    /// Oldest first.
     pub fn terminals(&self, scope: &TerminalScope) -> ApiResult<Vec<TerminalInfo>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -80,7 +69,6 @@ impl ApiClient {
         Ok(self.get_json::<List>(&scope.path())?.terminals)
     }
 
-    /// Open a shell in `scope` at the given grid size.
     pub fn open_terminal(
         &self,
         scope: &TerminalScope,
@@ -99,7 +87,6 @@ impl ApiClient {
             .ok_or_else(|| ApiError::Decode("the opened terminal has no id".to_owned()))
     }
 
-    /// Type `data` into a running shell.
     pub fn terminal_input(&self, id: &str, data: &str) -> ApiResult<()> {
         self.send_json(
             "POST",
@@ -118,26 +105,22 @@ impl ApiClient {
         .map(drop)
     }
 
-    /// End the shell and its process.
     pub fn close_terminal(&self, id: &str) -> ApiResult<()> {
         self.send_json("DELETE", &format!("/api/terminals/{id}"), json!({}))
             .map(drop)
     }
 }
 
-/// What the output stream tells the screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TerminalUpdate {
-    /// The recent output, replayed on every (re)connect.
+    /// Replayed on every (re)connect.
     Snapshot { data: String, info: TerminalInfo },
     Output(String),
     Exit(Option<i64>),
-    /// The stream dropped and will be retried.
     Lost(String),
 }
 
 impl TerminalUpdate {
-    /// One SSE message of `/api/terminals/:id/output`.
     pub fn parse(data: &str) -> Option<Self> {
         let value: Value = serde_json::from_str(data).ok()?;
         let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -153,9 +136,7 @@ impl TerminalUpdate {
     }
 }
 
-/// A running output subscription. Stopping it ends the reader at its next
-/// message or ping (the server pings every 20 s); closing the terminal ends
-/// it at once.
+/// Stopping ends the reader at its next message or ping (the server pings every 20 s).
 pub struct TerminalStream {
     stop: Arc<AtomicBool>,
 }
@@ -172,9 +153,7 @@ impl Drop for TerminalStream {
     }
 }
 
-/// Follow the shell's output on a background thread. A dropped connection is
-/// retried with backoff; the server replays the scrollback each time, so the
-/// receiver starts a fresh screen on every [`TerminalUpdate::Snapshot`].
+/// The server replays the scrollback on each reconnect, so start a fresh screen on every [`TerminalUpdate::Snapshot`].
 pub fn follow(
     client: &ApiClient,
     id: &str,
@@ -198,7 +177,6 @@ pub fn follow(
                     .set("Accept", "text/event-stream")
                     .call();
                 let lost = match outcome {
-                    // The terminal is gone for good; nothing to retry.
                     Err(ureq::Error::Status(404, _)) => {
                         on_update(TerminalUpdate::Exit(None));
                         return;
@@ -244,15 +222,13 @@ pub fn follow(
     TerminalStream { stop }
 }
 
-/// What the user typed or resized, for the writer that sends it in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outgoing {
     Input(String),
     Resize(u16, u16),
 }
 
-/// Sends a shell's input and resizes on one thread, so keystrokes arrive in
-/// the order they were typed and a burst becomes one request.
+/// One thread keeps keystrokes in typed order and turns a burst into one request.
 pub struct Writer {
     sender: std::sync::mpsc::Sender<Outgoing>,
 }
@@ -297,14 +273,12 @@ impl Writer {
     }
 }
 
-/// A colour of the shell's output: the theme's own, or a fixed one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
     Default,
     Rgb(u8, u8, u8),
 }
 
-/// A stretch of cells in one style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub text: String,
@@ -313,21 +287,18 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
-    /// Foreground and background are swapped (also how the cursor is drawn).
+    /// Also how the cursor is drawn.
     pub inverse: bool,
 }
 
-/// What a screen shows now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Frame {
     pub rows: Vec<Vec<Run>>,
-    /// Lines scrolled back from the live screen; 0 is the live screen.
+    /// 0 is the live screen.
     pub scrolled: usize,
-    /// Lines of history above the live screen.
     pub history: usize,
 }
 
-/// The shell's screen: a terminal emulator fed the raw output.
 pub struct Screen {
     parser: vt100::Parser,
 }
@@ -351,13 +322,13 @@ impl Screen {
         self.parser.process(data.as_bytes());
     }
 
-    /// Size in `(cols, rows)`.
+    /// `(cols, rows)`.
     pub fn size(&self) -> (u16, u16) {
         let (rows, cols) = self.parser.screen().size();
         (cols.get(), rows.get())
     }
 
-    /// Resize to the viewport; false when it is already that size.
+    /// `false` when it is already that size.
     pub fn resize(&mut self, cols: u16, rows: u16) -> bool {
         let (cols, rows) = (dimension(cols, MIN_COLS), dimension(rows, MIN_ROWS));
         if self.size() == (cols.get(), rows.get()) {
@@ -367,7 +338,7 @@ impl Screen {
         true
     }
 
-    /// Scroll the history by `lines` (positive: back in time), clamped.
+    /// Positive scrolls back in time; clamped.
     pub fn scroll(&mut self, lines: isize) {
         let screen = self.parser.screen_mut();
         let target = (screen.scrollback() as isize + lines).max(0) as usize;
@@ -451,7 +422,6 @@ impl Screen {
         }
     }
 
-    /// The visible text, one line per row, for tests and copying.
     pub fn text(&self) -> String {
         self.parser.screen().contents()
     }
@@ -507,12 +477,10 @@ fn indexed(index: u8) -> (u8, u8, u8) {
     }
 }
 
-/// A key press, as the window reports it.
 #[derive(Debug, Clone, Default)]
 pub struct KeyPress<'a> {
     /// The key's name: `a`, `enter`, `up`, `f5`.
     pub key: &'a str,
-    /// The text the key types, when it types any.
     pub text: Option<&'a str>,
     pub control: bool,
     pub alt: bool,
@@ -521,8 +489,7 @@ pub struct KeyPress<'a> {
     pub platform: bool,
 }
 
-/// What a shell receives for `press`, or `None` when it is not for the shell.
-/// `application_cursor` is the shell's own mode switch for the arrow keys.
+/// `None` when the key is not for the shell.
 pub fn encode_key(press: &KeyPress<'_>, application_cursor: bool) -> Option<String> {
     if press.platform {
         return None;
@@ -609,8 +576,7 @@ pub fn encode_key(press: &KeyPress<'_>, application_cursor: bool) -> Option<Stri
     }
 }
 
-/// Pasted text, wrapped when the shell asked for bracketed paste. Line breaks
-/// become the carriage returns a terminal sends for Enter.
+/// Line breaks become the carriage returns a terminal sends for Enter.
 pub fn encode_paste(text: &str, bracketed: bool) -> String {
     let body = text.replace("\r\n", "\r").replace('\n', "\r");
     if bracketed {
@@ -620,7 +586,6 @@ pub fn encode_paste(text: &str, bracketed: bool) -> String {
     }
 }
 
-/// The grid that fits `width × height` pixels at the cell size given.
 pub fn grid_for(width: f32, height: f32, cell_width: f32, cell_height: f32) -> (u16, u16) {
     if cell_width <= 0.0 || cell_height <= 0.0 {
         return (80, 24);

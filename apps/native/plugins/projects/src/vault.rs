@@ -1,7 +1,4 @@
-//! A project's Vault page: the local configuration files stored for it,
-//! where its repositories are checked out, and scanning a checkout on this
-//! computer for more. Files are encrypted here before they are sent; the
-//! page never shows or exports their contents.
+//! Files are encrypted before they are sent; the page never shows or exports their contents.
 
 use super::WriteStatus;
 use autopilot_kit::panel::{empty, panel, prose};
@@ -24,8 +21,6 @@ use gpui::{
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Encrypt each of `paths` in the checkout at `root` and store it for the
-/// repository: how many were stored, and a sentence for each that was not.
 pub(super) fn store_files(
     client: &ApiClient,
     project_id: &str,
@@ -56,11 +51,8 @@ pub(super) fn store_files(
     (stored, failures)
 }
 
-/// Told which candidate was ticked or unticked.
 pub(super) type CandidateToggle = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 
-/// The files a scan offers, each with a tick box, its size and why it
-/// matched, and a line for what the scan left out.
 pub(super) fn candidate_list(
     found: &Scan,
     ticked: &[bool],
@@ -102,7 +94,6 @@ pub(super) fn candidate_list(
     out
 }
 
-/// The paths ticked in a scan.
 pub(super) fn ticked_paths(found: &Scan, ticked: &[bool]) -> Vec<String> {
     found
         .candidates
@@ -113,7 +104,6 @@ pub(super) fn ticked_paths(found: &Scan, ticked: &[bool]) -> Vec<String> {
         .collect()
 }
 
-/// A checkout on this computer that was scanned, and what is ticked in it.
 struct Scanned {
     repo_id: String,
     root: PathBuf,
@@ -125,13 +115,11 @@ pub struct VaultPage {
     client: ApiClient,
     project: Project,
     view: Option<ProjectVaultView>,
-    /// This computer's machine id, read with the page.
     machine_id: Option<String>,
     error: Option<String>,
     loading: bool,
     status: WriteStatus,
     scanned: Option<Scanned>,
-    /// Linking a folder on this computer to one of the project's repositories.
     link_repo: usize,
     link_folder: Entity<PathField>,
 }
@@ -185,8 +173,6 @@ impl VaultPage {
         );
     }
 
-    /// One write, then the page is read again; `job` answers the note to
-    /// show or what went wrong.
     fn run(
         &mut self,
         cx: &mut Context<Self>,
@@ -210,7 +196,6 @@ impl VaultPage {
         cx.notify();
     }
 
-    /// Store `paths` from the checkout at `root`; failures are the error, the count the note.
     fn store(&mut self, repo_id: String, root: PathBuf, paths: Vec<String>, cx: &mut Context<Self>) {
         let project_id = self.project.id.clone();
         self.run(cx, move |client| {

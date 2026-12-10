@@ -58,6 +58,23 @@ WebAssembly components (Rust SDK in `crates/plugin-sdk`) run by
   `autopilot-shared` with unit tests; GPUI code only renders it. Contract
   logic comes from `autopilot-contracts`, never a copy in `shared`.
 
+## Comments
+
+Don't add comments. Names, types and tests carry what the code does; git
+history carries what it used to do and why it changed.
+
+- A comment is allowed only for a fact the code cannot show: a unit, a limit
+  an outside system imposes, a `SAFETY:` note on `unsafe`, or the reason for a
+  lint `allow`. Keep it to one line.
+- Never write history in a comment: porting notes, the former TypeScript
+  implementation, ticket or pull request numbers, what the code used to do.
+  Put rationale in the pull request description.
+- Doc comments that a macro reads (clap help, the contract macros) are
+  output, not comments: keep those.
+- A pattern the code must follow is enforced by a lint or a check, not by a
+  comment asking for it. Prefer a clippy lint or a test; for comment text,
+  extend `scripts/check-comments.mjs` (`pnpm lint:comments`, run in CI).
+
 ## Platform before user
 
 Before an error, a prompt or a screen asks the user to configure, choose or

@@ -1,32 +1,23 @@
-//! What the user chose for voice mode, kept in the window's state file, and
-//! what Settings and the host exchange about it.
-
 use super::models::Installed;
 use super::say::SayVoice;
 use super::State;
 use serde::{Deserialize, Serialize};
 
-/// The env var naming a transcription command, used when Settings has none.
-/// It is run through `sh` with the path of a 16-bit mono WAV file as its last
-/// argument and prints the transcript on stdout.
+/// Run through `sh` with a 16-bit mono WAV path as its last argument; prints the transcript on stdout.
 pub const TRANSCRIBE_ENV: &str = "AUTOPILOT_TRANSCRIBE_COMMAND";
 
 const OFFLINE_AUDIO: &str = "Audio goes nowhere: a speech model downloaded to this Mac turns the command into text in memory. Nothing is sent and nothing is saved.";
 
-/// Which engine turns a spoken command into text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SttEngine {
-    /// Apple's recogniser, required to run on this Mac. It only works while
-    /// Dictation is switched on in System Settings.
+    /// Apple's recogniser; only works while Dictation is switched on in System Settings.
     Dictation,
     Command,
     ApiKey,
     /// The larger downloaded model: right more often, and slower.
     OfflineLarge,
-    /// A downloaded model run on this Mac. Also what any other saved engine
-    /// reads as: an engine this build does not know, and `on-device`, which
-    /// was Apple's recogniser before this one existed and was the default.
+    /// Also what an unknown saved engine, or the old `on-device`, reads as.
     #[default]
     #[serde(other)]
     Offline,
@@ -51,7 +42,6 @@ impl SttEngine {
         }
     }
 
-    /// Where a spoken command's audio goes, said plainly.
     pub fn audio_goes(self, provider: SttProvider) -> String {
         match self {
             SttEngine::Offline => format!("{OFFLINE_AUDIO} The larger model is right more often, with names and numbers especially."),
@@ -85,7 +75,6 @@ impl SttProvider {
         }
     }
 
-    /// The Keychain account its key is stored under.
     pub fn key_account(self) -> &'static str {
         match self {
             SttProvider::OpenAi => "voice-stt-key-openai",
@@ -97,13 +86,13 @@ impl SttProvider {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
-    /// Voice mode is on; restored at launch.
+    /// Restored at launch.
     pub enabled: bool,
     pub engine: SttEngine,
-    /// The transcription command; blank falls back to [`TRANSCRIBE_ENV`].
+    /// Blank falls back to [`TRANSCRIBE_ENV`].
     pub command: String,
     pub provider: SttProvider,
-    /// The `say` voice for replies; `None` is the best installed.
+    /// `None` is the best installed voice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
     /// Providers whose key is in the Keychain. The key itself is never here.
@@ -111,7 +100,6 @@ pub struct VoiceSettings {
 }
 
 impl VoiceSettings {
-    /// The command to run: the one in Settings, else the environment's.
     pub fn transcribe_command(&self, env: Option<&str>) -> Option<String> {
         [Some(self.command.as_str()), env]
             .into_iter()
@@ -132,24 +120,20 @@ impl VoiceSettings {
     }
 }
 
-/// Voice mode as every view sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Snapshot {
     pub settings: VoiceSettings,
     pub state: State,
     pub models: Vec<Installed>,
-    /// The installed system voices, for the reply-voice choice.
     pub voices: Vec<SayVoice>,
 }
 
-/// What Settings asks the host to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Turn the mode on or off.
     Enable(bool),
-    /// Replace the settings. `enabled` is ignored: [`Command::Enable`] owns it.
+    /// `enabled` is ignored: [`Command::Enable`] owns it.
     Settings(VoiceSettings),
-    /// Delete the downloaded models; turns the mode off first.
+    /// Turns the mode off first.
     RemoveModels,
 }
 

@@ -1,13 +1,4 @@
-//! A still of an HTML document: WebKit lays the page out once, off screen,
-//! at a fixed size, and its snapshot becomes an ordinary GPUI image.
-//!
-//! A live [`super::WebPreview`] is a native view that has to be moved to
-//! its element after every frame, and that relays its page out whenever its
-//! size changes, in another process. Where a page is drawn at a size that
-//! changes every frame (the canvas while it zooms), a live view lags its
-//! place and makes every web process re-render. A still is painted by GPUI
-//! in the same frame as everything around it, scaled by the GPU, so it
-//! stays locked to its place at any size and costs nothing to move.
+//! A live view lags a place resized every frame (the canvas zooming); a still is painted by GPUI in the same frame as everything around it.
 
 use super::native;
 use crate::images::{decode, Picture};
@@ -16,30 +7,24 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Pages laid out at once; the rest wait their turn (each is a web process).
+/// Each page renders in its own web process.
 const AT_ONCE: usize = 3;
-/// Finished stills kept before the oldest is dropped.
 const KEEP: usize = 96;
-/// After the page loads, time for its fonts and scripts to land.
+/// After load, time for fonts and scripts to land.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// One page to render: the document and the size it is laid out at.
 #[derive(Clone, PartialEq)]
 struct Page {
     html: SharedString,
     size: (u32, u32),
 }
 
-/// What a place on screen shows: the source it was given, the page built
-/// from it, and the last picture it had, drawn while a changed page renders
-/// so an edit does not flash.
 struct Slot {
     source: String,
     page: Page,
     shown: Option<Picture>,
 }
 
-/// The stills, by page, and what each slot shows.
 #[derive(Default)]
 pub struct Stills {
     pictures: Vec<(Page, Picture)>,
@@ -52,7 +37,6 @@ struct Store(Entity<Stills>);
 
 impl Global for Store {}
 
-/// The store, for a view that repaints when a still is ready.
 pub fn stills(cx: &mut App) -> Entity<Stills> {
     if let Some(store) = cx.try_global::<Store>() {
         return store.0.clone();
@@ -62,11 +46,7 @@ pub fn stills(cx: &mut App) -> Entity<Stills> {
     store
 }
 
-/// The still of the page `document` builds from `source`, laid out at
-/// `size` points, for the place `slot` names: ready, or what to draw while
-/// it renders (the slot's previous still, or loading), or why there is
-/// none. `document` runs only when the slot's source or size changes. The
-/// first ask starts the render; [`stills`] notifies when it is done.
+/// `document` runs only when the slot's source or size changes.
 pub fn still(
     slot: &SharedString,
     source: &str,
@@ -130,13 +110,11 @@ impl Stills {
             .map(|(_, picture)| picture.clone())
     }
 
-    /// Start waiting pages while fewer than [`AT_ONCE`] render.
     fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while self.rendering < AT_ONCE {
             let Some(page) = self.waiting.pop_front() else {
                 return;
             };
-            // A page no slot shows any more is not worth a web process.
             if !self.slots.values().any(|slot| slot.page == page) {
                 self.pictures.retain(|(known, _)| *known != page);
                 continue;
@@ -174,7 +152,7 @@ impl Stills {
     fn finish(&mut self, page: &Page, picture: Picture) {
         self.pictures.retain(|(known, _)| known != page);
         self.pictures.push((page.clone(), picture));
-        // Keep the newest; a page still shown is asked for again if dropped.
+        // A dropped page that is still shown is asked for again.
         let finished = |picture: &Picture| !matches!(picture, Picture::Loading);
         if self.pictures.iter().filter(|(_, p)| finished(p)).count() > KEEP {
             if let Some(oldest) = self.pictures.iter().position(|(_, p)| finished(p)) {

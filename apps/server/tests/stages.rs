@@ -1,8 +1,3 @@
-//! `GET /api/workstreams/:id/stages` end to end: a ticket a split created
-//! shows the discovery it came from, its runs, and the verdict of the review
-//! node that ran on its pull request; a project whose workflow has the nodes
-//! and nothing run yet shows them pending.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -86,7 +81,6 @@ async fn a_workstream_reads_its_discovery_implementation_and_review() {
     assert_eq!(answer["stages"][2]["headline"], "Review passed");
     assert_eq!(answer["stages"][2]["report"]["footnote"], "Reviewed PR #214 · ran the app");
 
-    // A project that placed Discovery and Review on its workflow sees them pending.
     sqlx::query("insert into project_tasks (id, project_id, title) values ('pt_st_new', 'proj_st', 'New work')").execute(&db).await.unwrap();
     sqlx::query("insert into workstreams (id, project_id, project_task_id, title, branch) values ('ws_st_new', 'proj_st', 'pt_st_new', 'New work', 'ws-st-new')")
         .execute(&db)

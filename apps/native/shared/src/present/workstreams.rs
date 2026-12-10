@@ -1,14 +1,10 @@
-//! The live workstream list: unarchived workstreams, most recently updated
-//! first, kept current from the stream's `workstream` messages.
-
 use crate::api::Workstream;
 
 pub fn sort_recent(list: &mut [Workstream]) {
     list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 }
 
-/// A snapshot's list, keeping any workstream `held` already has in a newer
-/// version: the snapshot may have been read before a live update arrived.
+/// The snapshot may have been read before a live update arrived.
 pub fn merge_snapshot(held: &[Workstream], snapshot: Vec<Workstream>) -> Vec<Workstream> {
     let mut list: Vec<Workstream> = snapshot
         .into_iter()
@@ -21,17 +17,12 @@ pub fn merge_snapshot(held: &[Workstream], snapshot: Vec<Workstream>) -> Vec<Wor
     list
 }
 
-/// Whether `incoming` is older than `held`: built from fewer events. A view
-/// without a version (an older control plane) is never called older.
+/// A view without a version (an older control plane) is never called older.
 pub fn is_older(incoming: &Workstream, held: &Workstream) -> bool {
     incoming.version > 0 && incoming.version < held.version
 }
 
-/// Apply one workstream update to `list`. An update older than the one held
-/// is ignored, so a late answer cannot undo a newer one. An archived
-/// workstream leaves the list unless it is `keep` (the one on show, which
-/// stays so it can be restored). Returns whether its review state (status or
-/// change request) changed, or it is new to the list.
+/// Returns whether its review state changed or it is new; `keep` stays listed when archived so it can be restored.
 pub fn upsert(list: &mut Vec<Workstream>, workstream: Workstream, keep: Option<&str>) -> bool {
     if list.iter().any(|held| held.id == workstream.id && is_older(&workstream, held)) {
         return false;
@@ -71,7 +62,6 @@ mod tests {
         assert_eq!(list[0].status, "ready_for_review");
         assert!(upsert(&mut list, versioned("a", 6, "done"), None));
         assert_eq!(list[0].status, "done");
-        // An older control plane sends no version: it is applied as before.
         upsert(&mut list, versioned("a", 0, "running"), None);
         assert_eq!(list[0].status, "running");
     }

@@ -1,7 +1,3 @@
-//! What a client opens with: the snapshot of projects, workstreams and
-//! computers (`GET /api/snapshot`) and the workspace configuration
-//! (`GET /api/workspace`). Layout writes are commands.
-
 use axum::extract::State;
 use axum::routing::get;
 use axum::Router;

@@ -1,10 +1,3 @@
-//! What the TypeScript hub relayed for this server, held to its recording: a
-//! cancelled run reaches the worker holding it (with `keepWork` after a
-//! steering stop), finished workstreams reach every `git` computer. And a
-//! fresh start: the schema, the tool catalog and the demo project seeded as
-//! the TypeScript API seeded them, a worker admitted, and a route that does
-//! not exist answered as Fastify answered it.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -14,7 +7,6 @@ use support::parity::{command, compare_transcript};
 use support::worker::{wait_for, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start, Database};
 
-/// A run the worker holds, as a grant would have left it.
 async fn running(db: &PgPool, id: &str) {
     for statement in [
         format!("insert into workstreams (id, project_id, title, branch) values ('ws_{id}', 'proj_link', '{id}', '{id}')"),
@@ -26,7 +18,6 @@ async fn running(db: &PgPool, id: &str) {
     }
 }
 
-/// One worker on the git transport.
 async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -59,7 +50,6 @@ async fn transcript() -> Vec<Value> {
     worker.until(Some("cancel")).await;
     t.step("a run a steering message stopped keeps its work", &mut worker, Value::Null);
 
-    // What archiving or integrating a workstream announces in its transaction.
     let released = json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_run_plain"] });
     sqlx::query("select pg_notify('autopilot_stream', $1)").bind(released.to_string()).execute(&db).await.unwrap();
     worker.until(Some("workspaces.release")).await;
@@ -88,7 +78,6 @@ async fn a_fresh_server_boots_seeded_and_answers_an_unknown_route_as_fastify_did
     let seeded: i64 = sqlx::query_scalar("select count(*) from tool_definitions where created_by = 'system:seed'").fetch_one(&db).await.unwrap();
     assert_eq!(seeded as usize, autopilot_contracts::database::builtin_tool_seed().tools.len());
     wait_for(&db, "select count(*) = 1 from schema_markers where id = 'chat_store.workstream_backfill'").await;
-    // Seeded with the demo project, as the TypeScript API seeds a fresh install.
     let (status, projects) = server.call("GET", "/api/projects", None).await;
     assert_eq!((status, &projects["projects"][0]["id"]), (200, &json!("proj_notes")), "{projects}");
 
@@ -108,8 +97,6 @@ async fn a_fresh_server_boots_seeded_and_answers_an_unknown_route_as_fastify_did
     database.close().await;
 }
 
-/// What a fresh install was seeded with: the demo project, its repository and
-/// the commit in its mirror, and the local runtime.
 async fn seeded() -> Value {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -131,8 +118,6 @@ async fn seeded() -> Value {
     let base = server.base.clone();
     drop(server);
     database.close().await;
-    // The local runtime is this machine, as `process.platform` and `process.arch`
-    // named it; the masking then writes `<host>` for both.
     use autopilot_contracts::computers::{process_arch, process_platform};
     let runtime = &seeded["runtimes"][0];
     assert_eq!((&runtime["os"], &runtime["arch"]), (&json!(process_platform(std::env::consts::OS)), &json!(process_arch())), "{runtime}");

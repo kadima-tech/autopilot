@@ -1,7 +1,3 @@
-//! A design turn's output as the stage engine reads it: the questions it
-//! stopped on, or its artifact repaired of the shape slips models make and
-//! validated, with a readable account of what did not match.
-
 use autopilot_contracts::design_review::{DesignArtifact, DesignQuestionsOutput};
 use autopilot_contracts::js;
 use autopilot_contracts::schema::{Contract, Issue, IssueCode, PathSegment};
@@ -48,7 +44,7 @@ static EXPECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"expected (\w+)"
 static BOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[<>]=?(\d+)").expect("pattern"));
 static INVALID_INPUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^Invalid input:?\s*").expect("pattern"));
 
-/// The values an enum or literal issue lists, read back from zod's sentence.
+/// Read back from the issue's message.
 fn issue_values(message: &str) -> Vec<String> {
     let Some((_, listed)) = message.split_once("expected ") else { return Vec::new() };
     let listed = listed.strip_prefix("one of ").unwrap_or(listed);
@@ -93,8 +89,6 @@ fn describe_issue(issue: &Issue) -> String {
     }
 }
 
-/// `artifactValidationMessage`: one summary sentence with a few distinct
-/// examples, then one line per problem, never zod's JSON.
 pub fn artifact_validation_message(issues: &[Issue]) -> String {
     static INDEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").expect("pattern"));
     let lines: Vec<String> = issues.iter().map(|issue| format!("{} {}", issue_path(&issue.path), describe_issue(issue))).collect();
@@ -117,9 +111,7 @@ pub fn artifact_validation_message(issues: &[Issue]) -> String {
     format!("{summary}\n\n{}", details.iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))
 }
 
-/// `parseHarnessQuestions`: the questions a turn stopped on, `None` when it
-/// produced an artifact. No output file with a final reply is one free-text
-/// question; an invalid questions file is refused like an artifact.
+/// No output file with a final reply is one free-text question; an invalid questions file is refused like an artifact.
 pub fn parse_harness_questions(raw: Option<&Value>, reply: Option<&str>) -> Result<Option<Vec<Value>>, String> {
     let raw = raw.filter(|raw| !raw.is_null());
     let Some(raw) = raw else {
@@ -181,7 +173,6 @@ fn normalize_annotations(value: &Value) -> Value {
     }
 }
 
-/// A string or nothing where a list belongs becomes the list it meant.
 fn listify(map: &mut Map<String, Value>, key: &str) {
     match map.get(key) {
         None | Some(Value::Null) => {
@@ -217,8 +208,7 @@ fn normalize_entry(entry: &Value, extra: impl Fn(&mut Map<String, Value>)) -> Va
     Value::Object(out)
 }
 
-/// `normalizeHarnessArtifact`: repairs the unambiguous shape slips so they
-/// don't fail the run. Missing content is never invented.
+/// Only unambiguous shape slips are repaired; missing content is never invented.
 fn normalize_harness_artifact(raw: &Value) -> Value {
     let Value::Object(map) = raw else { return raw.clone() };
     let kept: Map<String, Value> = map.iter().filter(|(key, _)| !PLATFORM_KEYS.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect();
@@ -236,7 +226,6 @@ fn normalize_harness_artifact(raw: &Value) -> Value {
     Value::Object(out)
 }
 
-/// `parseHarnessArtifact`: the artifact after repairing shape slips, or why it was refused.
 pub fn parse_harness_artifact(raw: &Value) -> Result<Value, String> {
     DesignArtifact::schema().parse(&normalize_harness_artifact(raw)).map_err(|err| artifact_validation_message(&err.issues))
 }

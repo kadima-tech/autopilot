@@ -1,14 +1,3 @@
-//! A project's GitHub Issues panel, rendered from a fixture connection.
-//! Nothing is fetched: the API client points at a closed port, so the shared
-//! account status reads as unavailable.
-//!
-//!   cargo run -p autopilot-plugin-github --example connection [-- --state missing-scopes] [--capture out.png]
-//!
-//! `--state` is one of missing-scopes (default: authorized before Autopilot
-//! asked for `read:packages`), connected, or needs-reauth. `--width` sets the
-//! window width (default 1180). `--capture-hidden` captures without ever
-//! showing the window.
-
 use autopilot_plugin::{Host, PanelSubject, Registry, ViewContext, Workspace};
 use autopilot_plugin_github::GithubPlugin;
 use autopilot_shared::api::{ApiClient, Project};

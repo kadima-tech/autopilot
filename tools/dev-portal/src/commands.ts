@@ -1,7 +1,4 @@
-/**
- * The command reference: every `POST /api/commands` type, its payload and
- * its documentation, read from `CommandPayloads` in the contracts.
- */
+/** Read from `CommandPayloads` in the contracts. */
 import ts from "typescript";
 import type { z } from "zod";
 import { CommandPayloads } from "@autopilot/contracts";

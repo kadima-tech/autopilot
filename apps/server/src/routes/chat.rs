@@ -1,6 +1,3 @@
-//! `GET /api/chat/:surface/:id`: one page of any chat as a `ChatView` (port
-//! of `apps/api/src/chat-routes.ts`; `domain/chat.rs`).
-
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};

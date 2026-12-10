@@ -1,6 +1,3 @@
-//! Voice mode in the host: where a voice target takes the window, and
-//! keeping the views and the state file in step with the service.
-
 use super::AppWindow;
 use crate::voice::{ServiceEvent, VoiceService};
 use autopilot_plugin::{intents, Intent};
@@ -11,22 +8,15 @@ use autopilot_shared::voice::{view, TargetKind, VoiceTarget, VoiceView};
 use gpui::{Context, Entity, Window};
 use serde_json::Value;
 
-/// The Voice section's id in the Settings layout.
 const VOICE_SECTION: &str = "voice";
 
-/// How the window shows a voice target.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Step {
     Intent(Intent),
-    /// A task by id: the host knows whether it is a design task or a board
-    /// card.
     Task { id: String, highlight: Value },
-    /// Show the view that handles an intent, under All Work, selecting nothing.
     Show(&'static str),
     Preferences,
-    /// Settings on one section, by its layout id.
     SettingsSection(String),
-    /// One of the layout's views by its id, on one of its tabs when named.
     View {
         screen: String,
         tab: Option<String>,
@@ -34,9 +24,7 @@ pub(super) enum Step {
     },
 }
 
-/// Where a target goes. Every intent carries the whole target as its
-/// `highlight` argument, for the view to mark what was meant; no view reads
-/// it yet. `None` for a target missing the id its kind needs.
+/// `None` for a target missing the id its kind needs.
 pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
     let highlight = serde_json::to_value(target).ok()?;
     let intent = |name: &str| {
@@ -136,8 +124,7 @@ impl AppWindow {
         }
     }
 
-    /// Show a view by its layout id and, when one is named, the tab of it
-    /// with that id. Settings' tabs are its sections.
+    /// Settings' tabs are its sections.
     fn show_screen(&mut self, screen: &str, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let preferences = self
             .app(cx)
@@ -157,8 +144,6 @@ impl AppWindow {
         }
     }
 
-    /// Give the views the service's current state, and save the settings
-    /// when they changed.
     pub(super) fn sync_voice(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.voice.read(cx).snapshot().clone();
         let settings_changed = snapshot.settings != self.saved.voice;
@@ -181,7 +166,6 @@ impl AppWindow {
         self.voice.update(cx, |voice, cx| voice.toggle(cx));
     }
 
-    /// What a spoken command is answered from without asking the control plane.
     fn voice_scene(&self, cx: &Context<Self>) -> Scene {
         let app = self.app(cx);
         let project_name = |id: &str| app.project(id).map(|project| project.name.clone()).unwrap_or_default();
@@ -229,7 +213,6 @@ impl AppWindow {
         }
     }
 
-    /// What the window shows now, as each voice command reports it.
     fn voice_view(&self, cx: &Context<Self>) -> VoiceView {
         let state = match self.views.get(&self.active) {
             Some(open) => Some(open.view.state(cx)),

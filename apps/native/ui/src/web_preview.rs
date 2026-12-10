@@ -1,25 +1,4 @@
-//! [`WebPreview`]: a live HTML document in the layout, for previews the web
-//! former workbench rendered in a sandboxed `<iframe srcdoc>`.
-//!
-//! GPUI cannot render HTML, so on macOS the element hosts the system WebKit
-//! (`WKWebView`) as a child NSView of the window, above GPUI's own view, and
-//! moves it each frame to the element's painted bounds clipped to its content
-//! mask. A preview shows only while its element is painted: its NSView lives
-//! in the element's state, which GPUI drops the first frame the element is
-//! not drawn (another tab or screen, the window closing).
-//!
-//! A native view always draws above GPUI's layer, so anything GPUI paints
-//! over a preview has to say so: [`cover`] marks an overlay (the dialog, a
-//! select's menu, the full-screen viewer), and a preview painted before a
-//! cover hides until the cover goes. Previews painted after it (inside the
-//! viewer) still show.
-//!
-//! A page drawn at a size that changes every frame (the canvas zooming)
-//! should be a [`still`] instead: an image of the page rendered once, which
-//! GPUI paints and scales in the same frame as everything around it.
-//!
-//! Off macOS, [`SUPPORTED`] is false and the element paints nothing; callers
-//! report the preview as unavailable.
+//! A native view always draws above GPUI's layer, so an overlay must mark itself with [`cover`] to hide previews painted before it.
 
 use gpui::{
     App, BackgroundExecutor, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
@@ -34,32 +13,23 @@ pub use still::{still, stills, Stills};
 
 pub const SUPPORTED: bool = cfg!(target_os = "macos");
 
-/// A preview the last frame showed, for a window capture: a native view is
-/// not in the frame GPUI renders, so the capture asks WebKit for the
-/// preview's own image and draws it over [`ShownPreview::bounds`], cut to
-/// [`ShownPreview::clip`] (both window points from the top left).
+/// `bounds` and `clip` are window points from the top left.
 pub struct ShownPreview {
     pub bounds: Bounds<Pixels>,
     pub clip: Bounds<Pixels>,
     view: std::rc::Rc<native::View>,
 }
 
-/// WebKit's answer to [`ShownPreview::snapshot`], once it comes: a PNG, or
-/// why there is none.
 pub type Snapshot = std::rc::Rc<std::cell::RefCell<Option<Result<Vec<u8>, String>>>>;
 
 impl ShownPreview {
-    /// WebKit's PNG of the preview once its document has loaded.
     pub async fn png(&self, executor: &BackgroundExecutor) -> Result<Vec<u8>, String> {
         rendered_png(&self.view, executor, Duration::ZERO).await
     }
 }
 
-/// How long a preview gets to finish loading, and then to answer.
 const RENDER_WAIT: Duration = Duration::from_secs(4);
 
-/// WebKit's PNG of `view`: once its document has loaded and `settle` more
-/// has passed (for late fonts and scripts), or why there is none.
 async fn rendered_png(
     view: &native::View,
     executor: &BackgroundExecutor,
@@ -97,13 +67,11 @@ async fn rendered_png(
     }
 }
 
-/// The previews showing in the last painted frame.
 pub fn shown() -> Vec<ShownPreview> {
     frame::shown()
 }
 
-/// A sandboxed HTML document (`html` is loaded as is: put the content
-/// policy in it) that fills its layout bounds.
+/// `html` is loaded as is, so it must carry its own content policy.
 pub struct WebPreview {
     id: ElementId,
     html: SharedString,
@@ -197,8 +165,6 @@ impl Element for WebPreview {
     }
 }
 
-/// Marks an overlay GPUI paints over the window: previews painted before it
-/// hide while it is painted.
 pub fn cover() -> Cover {
     Cover
 }
@@ -266,9 +232,6 @@ impl Element for Cover {
     }
 }
 
-/// The paint order of one frame's previews and covers, applied to the
-/// native views at the start of the next frame, once every overlay of this
-/// one has painted.
 mod frame {
     use super::native;
     use gpui::{Bounds, Pixels, SharedString, Window};
@@ -290,8 +253,7 @@ mod frame {
         static SCHEDULED: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Every prepaint of a draw comes before its paints, so the first
-    /// prepaint after a paint starts a new frame.
+    /// Every prepaint of a draw comes before its paints, so the first prepaint after a paint starts a new frame.
     pub fn prepaint() {
         if PAINTED.replace(false) {
             LOG.with_borrow_mut(Vec::clear);
@@ -352,7 +314,6 @@ mod frame {
         })
     }
 
-    /// The element state: one native view for as long as the element paints.
     pub struct Slot {
         view: Rc<native::View>,
         html: SharedString,
@@ -475,9 +436,7 @@ mod native {
     }
 
     define_class!(
-        /// A preview that gives Escape back to GPUI, so the viewer closes
-        /// even with focus inside the prototype (the web relays it with a
-        /// `postMessage`).
+        /// Gives Escape back to GPUI so the viewer closes even with focus inside the page.
         #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "AutopilotPreviewWebView"]
@@ -500,8 +459,7 @@ mod native {
         }
     );
 
-    /// A clipping container over GPUI's view, holding the web view at the
-    /// element's full bounds so a scrolled-off part is cut, not squeezed.
+    /// Clips the web view, held at full bounds, so a scrolled-off part is cut rather than squeezed.
     pub struct View {
         container: Retained<NSView>,
         web: Retained<PreviewWebView>,
@@ -607,9 +565,7 @@ mod native {
             }
         }
 
-        /// Lay the page out at `width` × `height` points outside the
-        /// window's visible area, shown to WebKit (so it renders) but to
-        /// no one else, for a [`super::still`].
+        /// Lays the page out outside the window's visible area, where WebKit still renders it.
         pub fn stage(&self, width: f64, height: f64) {
             self.container
                 .setFrame(rect(-(width + 64.), 0., width, height));
@@ -646,7 +602,6 @@ mod native {
             }
         }
 
-        /// Hand the keyboard back to GPUI if it was inside this preview.
         fn release_focus(&self) {
             let Some(window) = self.container.window() else {
                 return;
@@ -666,7 +621,6 @@ mod native {
         }
     }
 
-    /// The PNG of the `NSImage` WebKit answered a snapshot with.
     unsafe fn png_of(image: *mut AnyObject, error: *mut AnyObject) -> Result<Vec<u8>, String> {
         const PNG_FILE_TYPE: usize = 4;
         if image.is_null() {

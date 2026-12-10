@@ -1,8 +1,4 @@
-//! The deterministic adapter: the platform's own test double, not a harness.
-//!
-//! It does real work in a real worktree — writes files, runs the project's
-//! test suite, commits — which is enough to prove the platform side (leases,
-//! worktrees, the event stream, projection, diff) end to end without an LLM.
+//! The deterministic adapter: proves the platform side end to end without an LLM.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -163,9 +159,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     pause(250).await;
     progress("Committing")?;
     let message = if failed { format!("WIP: {title}") } else { title.clone() };
-    // Attachments and the pinned design live under `.autopilot/` and are
-    // input, not agent work. Naming it in an `add` pathspec fails once the
-    // design handoff has ignored it, so stage everything and unstage it.
+    // Naming `.autopilot/` in an `add` pathspec fails once the design handoff has ignored it, so stage everything and unstage it.
     git(worktree, &["add", "-A"]).await?;
     git(worktree, &["reset", "-q", "--", ".autopilot"]).await?;
     if git(worktree, &["status", "--porcelain", "--", ".", ":(exclude).autopilot"]).await?.is_empty() {
@@ -179,8 +173,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         bail!("test suite failed:\n{}", tail(15));
     }
 
-    // The scripted double demonstrates the same pull-request tool a harness
-    // gets. Failing to record the copy is not a run failure.
+    // Failing to record the copy is not a run failure.
     if let Some((url, token)) = ctx.tools.as_ref().and_then(|tools| Some((tools.open_change_url.clone()?, tools.token.clone()))) {
         let body = json!({ "title": title, "body": format!("## {title}\n\n{objective}\n\nDeterministic scripted run on `{}`.", ctx.branch) });
         match autopilot_worker_kit::http::client().post(&url).bearer_auth(token).json(&body).send().await {

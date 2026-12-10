@@ -1,11 +1,3 @@
-//! The "In flight" side panel beside the PM conversation: every initiative
-//! the PM keeps, with what is moving, what needs a check and what is still
-//! open. A row opens the initiative's linked work, owners and evidence; a
-//! signed-off one shows what proved it complete. It renders the server's
-//! read model (`autopilot_shared::initiatives`) and changes nothing itself:
-//! "Ask PM" puts the outcome in the composer and "Sign off" is the one
-//! `initiative.edit` a person sends.
-
 use autopilot_kit::cards::{dim, hint, title, tone_badge};
 use autopilot_shared::initiatives::{
     self as model, Initiative, InitiativeEvidence, InitiativeItem, ALL_IN_FLIGHT,
@@ -22,7 +14,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// What the panel asks its host to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InFlightEvent {
     SignOff(String),
@@ -30,8 +21,7 @@ pub enum InFlightEvent {
     Retry,
 }
 
-/// Starts the PM composer with the outcome in context; it needs the window
-/// to focus the composer, which an event does not carry.
+/// A callback rather than an event: focusing the composer needs the window.
 pub type AskPm = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +34,8 @@ enum Load {
 pub struct InFlightPanel {
     initiatives: Vec<Initiative>,
     load: Load,
-    /// The initiative whose details are open.
     open: Option<String>,
     show_signed_off: bool,
-    /// Finished items of the open initiative are collapsed until asked for.
     show_done_items: bool,
     signing: Option<String>,
     refusal: Option<String>,
@@ -76,12 +64,10 @@ impl InFlightPanel {
         }
     }
 
-    /// What "Ask PM" does; without one the button is not shown.
     pub fn on_ask(&mut self, ask: AskPm) {
         self.ask = Some(ask);
     }
 
-    /// The overview's initiatives arrived.
     pub fn set_initiatives(&mut self, initiatives: Vec<Initiative>, cx: &mut Context<Self>) {
         if self
             .open
@@ -95,7 +81,6 @@ impl InFlightPanel {
         cx.notify();
     }
 
-    /// The overview could not be read; kept data stays on screen.
     pub fn set_failed(&mut self, cx: &mut Context<Self>) {
         if self.load != Load::Ready {
             self.load = Load::Failed;
@@ -110,7 +95,6 @@ impl InFlightPanel {
         cx.notify();
     }
 
-    /// Open one initiative's details (a fixture or an intent).
     pub fn open(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.open = id;
         cx.notify();
@@ -126,7 +110,6 @@ impl InFlightPanel {
         cx.notify();
     }
 
-    /// How a sign-off ended: a refusal is shown with the server's reason.
     pub fn signed(&mut self, refusal: Option<String>, cx: &mut Context<Self>) {
         self.signing = None;
         self.refusal = refusal;
@@ -415,7 +398,6 @@ impl Render for InFlightPanel {
             .bg(color(base.panel))
             .text_size(text::control())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                // Escape leaves the details for the list it came from.
                 if event.keystroke.key == "escape" && this.open.is_some() {
                     this.open = None;
                     cx.notify();
@@ -423,7 +405,6 @@ impl Render for InFlightPanel {
             }))
             .child(head)
             .child(
-                // The heading stays put while the list scrolls under it.
                 div()
                     .id("in-flight-list")
                     .flex_1()
@@ -471,8 +452,6 @@ fn day_caption(at: &str, now: i64) -> String {
 }
 
 impl super::PlanningScreen {
-    /// The PM conversation with the In flight panel beside it, so the whole
-    /// project stays in view while talking to the PM.
     pub(super) fn render_with_in_flight(&self, chat: super::Chat) -> AnyElement {
         let base = theme().base;
         div()

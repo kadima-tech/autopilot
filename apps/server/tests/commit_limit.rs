@@ -1,8 +1,3 @@
-//! A run the worker refused for committing more files than the per-run limit:
-//! the refusal opens an approval on its workstream, an approval lets exactly
-//! one later run commit past the limit (`commitLimitOverride` on its lease),
-//! and without one nothing changes.
-
 mod support;
 
 use autopilot_contracts::commit_limit::{CommitLimitRefusal, COMMIT_LIMIT_ACTION};
@@ -30,7 +25,6 @@ async fn fail(worker: &mut Worker, db: &PgPool, lease: &Value, error: &str) {
     worker.listen(SETTLE).await;
 }
 
-/// Whether the worker is offered no lease for a while.
 async fn no_lease(worker: &mut Worker) -> bool {
     let before = worker.received.len();
     worker.listen(SETTLE).await;
@@ -74,14 +68,12 @@ async fn a_refused_run_can_be_approved_once_and_is_refused_as_before_without_app
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 
-    // Today's behaviour: an ordinary failure asks nothing, and no lease carries an override.
     queue(&db, "run_plain").await;
     let lease = worker.until(Some("lease")).await;
     assert!(lease.get("commitLimitOverride").is_none(), "{lease:#}");
     fail(&mut worker, &db, &lease, "The harness crashed.").await;
     assert_eq!(approvals(&db).await, json!([]));
 
-    // A refusal for size opens the approval, naming the count, the limit and the largest directories.
     queue(&db, "run_refused").await;
     let lease = worker.until(Some("lease")).await;
     assert!(lease.get("commitLimitOverride").is_none(), "{lease:#}");
@@ -98,11 +90,9 @@ async fn a_refused_run_can_be_approved_once_and_is_refused_as_before_without_app
     assert!(detail.contains("Largest directories: apps/web/ (900), docs/ (160)."), "{detail}");
     assert!(no_lease(&mut worker).await, "nothing runs until the user answers");
 
-    // It is approved one run at a time: never remembered.
     let refused_remember = resolve(&server, &approval, json!({ "remember": true })).await;
     assert_eq!(refused_remember["ok"], false, "{refused_remember}");
 
-    // Approved: recorded, and the next run of the workstream carries the override.
     let answer = resolve(&server, &approval, json!({})).await;
     assert_eq!(answer["ok"], true, "{answer}");
     let lease = worker.until(Some("lease")).await;
@@ -117,7 +107,6 @@ async fn a_refused_run_can_be_approved_once_and_is_refused_as_before_without_app
     );
     assert_eq!(approvals(&db).await[0]["scope"]["claimedByRunId"], json!(run));
 
-    // One-off: the run after it is bounded again, and a refusal the user declines starts nothing.
     fail(&mut worker, &db, &lease, "boom").await;
     queue(&db, "run_after").await;
     let lease = worker.until(Some("lease")).await;

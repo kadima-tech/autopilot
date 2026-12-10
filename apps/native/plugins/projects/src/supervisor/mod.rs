@@ -1,7 +1,3 @@
-//! The Head of Product, on the Projects screen: its conversation first, with
-//! Project overview and Delegations as detail tabs. The chat entity,
-//! inspected source and dispatch binding survive all three tabs and project
-//! drill-downs.
 mod backend;
 
 use autopilot_kit::cards::{card, dim, hint, row, title, tone_badge};
@@ -72,7 +68,6 @@ impl SupervisorScreen {
         })
         .detach();
         let chat = chat_view(source, widgets, links, cx);
-        // Conversation first; a detail tab replaces it only when chosen.
         chat.update(cx, |chat, cx| {
             chat.set_transcript(Transcript::Full, cx);
         });
@@ -150,7 +145,6 @@ impl SupervisorScreen {
             },
         );
     }
-    /// Show one of [`supervisor::TABS`]; the conversation is the first.
     pub fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         self.tab = tab;
         self.chat.update(cx, |chat, cx| {
@@ -226,7 +220,6 @@ impl SupervisorScreen {
             )
             .into_any_element()
     }
-    /// What a tab shows while there is no portfolio to read.
     fn unavailable(&self) -> EmptyNote {
         EmptyNote::new(if self.loading {
             "Loading PM reports…"
@@ -234,8 +227,6 @@ impl SupervisorScreen {
             "Portfolio unavailable. Refresh to try again."
         })
     }
-    /// Each project's major initiatives, one level above its PM's account:
-    /// the outcome and where it stands, never the items or evidence.
     fn render_initiatives(&self, cx: &mut Context<Self>) -> AnyElement {
         let body = screen::tab_body("supervisor-initiatives");
         let Some(overview) = &self.overview else {
@@ -272,7 +263,6 @@ impl SupervisorScreen {
                                 .child(tone_badge(&initiative.status_label, &initiative.tone)),
                         )
                         .when(!initiative.headline.is_empty(), |el| el.child(hint(initiative.headline.clone())))
-                        // Without open items the headline is the summary; say it once.
                         .when(!initiative.summary.is_empty() && initiative.summary != initiative.headline, |el| {
                             el.child(hint(initiative.summary.clone()))
                         }),
@@ -419,8 +409,7 @@ impl SupervisorScreen {
                     .child(self.project_actions(project, Some(&source.conversation_id), cx))
                     .child(row()
                         .child(Button::new(SharedString::from(format!("discuss-{}", source.seq)), "Discuss").on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            // Never copy this project's report into an instruction
-                            // bound to a different PM, or overwrite an uncertain send.
+                            // Never copy this report into an instruction bound to a different PM, or overwrite an uncertain send.
                             if !this.routing.lock().is_ok_and(|r| r.can_discuss(&discuss_project)) {
                                 this.error = Some("The composer is bound to another project or an unconfirmed delivery. Choose Portfolio report before discussing this source.".into());
                                 cx.notify();

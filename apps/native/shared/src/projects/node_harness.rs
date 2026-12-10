@@ -1,8 +1,4 @@
-//! A workflow plugin step's harness on the workflow screen: the picker
-//! selection a node's saved choice represents, the `node.harness` value a
-//! selection saves, and the project default a node without a choice runs on.
-//! Which default applies is `autopilot_contracts::node_harness`, the same
-//! rule the API queues the step's turn with.
+//! Which default applies is `autopilot_contracts::node_harness`, the same rule the API queues the step's turn with.
 
 use crate::api::Harness;
 use crate::harness::instances::run_label;
@@ -12,8 +8,7 @@ use autopilot_contracts::project_workflow::ProjectWorkflowNodeHarness;
 use autopilot_contracts::views::project_harness_policy;
 use serde_json::{Map, Value};
 
-/// The picker selection a node's saved choice represents; no choice is the
-/// project default row.
+/// No choice is the project default row.
 pub fn selection_for(harness: Option<&ProjectWorkflowNodeHarness>, ctx: &PickerContext) -> HarnessSelection {
     match harness {
         Some(harness) => HarnessSelection::from_run(ctx, &harness.adapter, harness.profile_id.as_deref(), harness.model.as_deref().unwrap_or("")),
@@ -21,16 +16,14 @@ pub fn selection_for(harness: Option<&ProjectWorkflowNodeHarness>, ctx: &PickerC
     }
 }
 
-/// The value a selection saves on the node; the default row clears it.
+/// The default row clears it.
 pub fn node_harness(selection: &HarnessSelection, ctx: &PickerContext) -> Result<Option<ProjectWorkflowNodeHarness>, String> {
     Ok(selection.pinned(ctx)?.and_then(|fields| {
         Some(ProjectWorkflowNodeHarness { adapter: fields.adapter?, model: fields.model, profile_id: fields.profile_id })
     }))
 }
 
-/// Why a node's saved choice cannot run as it stands: a model the harness no
-/// longer offers, or a harness/account the project or the fleet no longer
-/// offers. The step stops with the reason rather than using another harness.
+/// The step stops with this reason rather than using another harness.
 pub fn choice_problem(selection: &HarnessSelection, ctx: &PickerContext) -> Option<String> {
     if let Some(blocking) = selection.blocking_error(ctx) {
         return Some(blocking);
@@ -43,7 +36,6 @@ pub fn choice_problem(selection: &HarnessSelection, ctx: &PickerContext) -> Opti
     }
 }
 
-/// What a node without its own choice runs on, as the screen says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultHarness {
     pub label: String,
@@ -51,8 +43,7 @@ pub struct DefaultHarness {
     pub missing: bool,
 }
 
-/// `configuration` is the project's stored configuration (its `planning`
-/// settings); `effective` is the configuration whose harness policy is in effect.
+/// `configuration` is the stored configuration; `effective` the one whose harness policy is in effect.
 pub fn default_harness(configuration: &Map<String, Value>, effective: &Map<String, Value>, harnesses: &[Harness]) -> DefaultHarness {
     let policy = project_harness_policy(&Value::Object(effective.clone()));
     let Some(choice) = node_harness_default(&Value::Object(configuration.clone()), &policy) else {

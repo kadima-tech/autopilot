@@ -1,13 +1,3 @@
-//! Linear (`autopilot.linear`): a tracker that keeps a project's board in
-//! step with a Linear team, and three agent tools that pass the project's
-//! connection through to its agents.
-//!
-//! - The connection's settings (`LinearConfig`), the state mapping both ways,
-//!   and the tracker's answers to the control plane are here.
-//! - `client`: Linear's GraphQL API.
-//! - `sync`: the two-way sync and the claim, over `project_tasks`.
-//! - `tools`: `read`, `comment` and `write` for agents.
-
 mod client;
 mod sync;
 mod tools;
@@ -35,8 +25,7 @@ pub const LINEAR_PLUGIN_ID: &str = "autopilot.linear";
 
 const BOARD_STATUSES: [&str; 6] = ["backlog", "planned", "in_progress", "in_review", "done", "cancelled"];
 
-/// A project's Linear connection (`LinearConfig`), stored as JSON on its
-/// integration row; the key may come from `LINEAR_API_KEY` instead.
+/// The key may come from `LINEAR_API_KEY` instead.
 #[derive(Debug, Clone)]
 pub struct LinearConfig {
     pub api_key: String,
@@ -70,8 +59,7 @@ fn record(value: Option<&Value>) -> serde_json::Map<String, Value> {
     }
 }
 
-/// `parseLinearConfig`: a stored config (an object or its JSON text), with
-/// `env_key` (`LINEAR_API_KEY`) standing in for a missing key.
+/// `env_key` stands in for a missing key.
 pub fn parse_config(value: &Value, env_key: Option<&str>) -> LinearConfig {
     let raw = match value {
         Value::String(text) => record(serde_json::from_str::<Value>(text).ok().as_ref()),
@@ -101,7 +89,6 @@ pub fn parse_config(value: &Value, env_key: Option<&str>) -> LinearConfig {
     }
 }
 
-/// The key the environment lends every connection without one.
 fn env_key() -> Option<String> {
     std::env::var("LINEAR_API_KEY").ok()
 }
@@ -111,7 +98,7 @@ impl LinearConfig {
         !self.api_key.is_empty() && (!self.team_id.is_empty() || self.team_key.is_some())
     }
 
-    /// `publicConfig`: what a client may see; the key only as `hasApiKey`.
+    /// The key only as `hasApiKey`.
     pub fn public(&self) -> Value {
         json!({
             "hasApiKey": !self.api_key.is_empty(),
@@ -127,7 +114,6 @@ impl LinearConfig {
         })
     }
 
-    /// The config as `parseConfig` answers it, for `autoStart`.
     fn json(&self) -> Value {
         json!({
             "apiKey": self.api_key,
@@ -144,7 +130,6 @@ impl LinearConfig {
     }
 }
 
-/// The project's first enabled Linear connection's settings, when it has a key (`linearConfigForProject`).
 pub async fn config_for_project(db: &PgPool, project_id: &str, env_key: Option<&str>) -> Result<Option<LinearConfig>> {
     let config: Option<Value> = sqlx::query_scalar(
         "select config from project_integrations where project_id = $1 and provider = 'linear' and enabled = true order by created_at asc limit 1",
@@ -155,8 +140,7 @@ pub async fn config_for_project(db: &PgPool, project_id: &str, env_key: Option<&
     Ok(config.map(|config| parse_config(&config, env_key)).filter(|config| !config.api_key.is_empty()))
 }
 
-/// `statusForLinearState`: Linear's state types are stable and its names are
-/// editable, so the type decides; an explicit `statusMap` entry wins.
+/// Linear state names are editable but types are stable, so the type decides; an explicit `statusMap` entry wins.
 pub fn status_for_state(state: Option<&State>, config: &LinearConfig) -> String {
     let Some(state) = state else { return "backlog".into() };
     if let Some(explicit) = config.status_map.get(&state.id) {
@@ -175,8 +159,7 @@ pub fn status_for_state(state: Option<&State>, config: &LinearConfig) -> String 
     .into()
 }
 
-/// `linearStateForStatus`: an explicit mapping is authoritative; otherwise
-/// the state type decides, and a column with no equivalent has no state.
+/// An explicit mapping is authoritative; otherwise the state type decides.
 pub fn state_for_status<'a>(status: &str, states: &'a [State], config: &LinearConfig) -> Option<&'a State> {
     if let Some(explicit) = config.state_map.get(status) {
         return states.iter().find(|state| &state.id == explicit);
@@ -194,14 +177,13 @@ pub fn state_for_status<'a>(status: &str, states: &'a [State], config: &LinearCo
     }
 }
 
-/// `linearImageRequest`: Linear's file host gets the key; nothing else does.
+/// Linear's file host gets the key; nothing else does.
 pub fn image_request(raw: &str, api_key: &str) -> Option<ImageRequest> {
     let url = url::Url::parse(raw).ok().filter(|url| url.scheme() == "https" && url.host_str() == Some("uploads.linear.app") && url.port().is_none())?;
     let headers = if api_key.is_empty() { Vec::new() } else { vec![("authorization".to_string(), api_key.to_string())] };
     Some(ImageRequest { url: url.into(), headers })
 }
 
-/// `ticket`: how a change request names a Linear card's ticket.
 fn ticket(task: &Value) -> Value {
     if js::to_string(task.get("external_source")).as_deref() != Some("linear") {
         return Value::Null;
@@ -222,7 +204,6 @@ fn ticket(task: &Value) -> Value {
     })
 }
 
-/// `ticketImages`: the images a ticket's description embeds, downloaded with the project's key.
 async fn ticket_images(db: &PgPool, task: &Value, markdown: &str) -> Result<Value> {
     let project_id = js::to_string(task.get("project_id")).unwrap_or_default();
     let config: Option<Value> = sqlx::query_scalar(

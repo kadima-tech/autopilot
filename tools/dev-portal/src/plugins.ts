@@ -1,7 +1,4 @@
-/**
- * The plugin references: the manifest format (the zod schemas in
- * `packages/contracts/src/workspace.ts`) and the plugins in this repository.
- */
+/** The manifest format comes from the zod schemas in `packages/contracts/src/workspace.ts`. */
 import ts from "typescript";
 import type { z } from "zod";
 import {
@@ -34,7 +31,6 @@ export const MANIFEST_PAGE = "docs/portal/reference/plugin-manifest.md";
 export interface PluginFolder {
   /** The folder, such as `plugins/linear`. */
   folder: string;
-  /** Its manifest file. */
   file: string;
   manifest: PluginManifest;
 }

@@ -1,5 +1,4 @@
-//! Every line the worker logs, also appended to a file so a stall can be
-//! diagnosed after the terminal that started the worker is gone.
+//! Also appended to a file so a stall can be diagnosed after the terminal is gone.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -8,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 
 use autopilot_contracts::js::now_iso;
 
-/// The file is moved to `<name>.1` (replacing the previous one) at this size.
+/// Rotated to `<name>.1` (replacing the previous one) at this size.
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 struct LogFile {
@@ -25,7 +24,7 @@ fn open_append(path: &Path) -> std::io::Result<(File, u64)> {
     Ok((file, bytes))
 }
 
-/// Start writing to `path`. Lines logged before this go to stdout only.
+/// Lines logged before this go to stdout only.
 pub fn open(path: PathBuf) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -56,7 +55,6 @@ impl LogFile {
     }
 }
 
-/// Print one line and append it, timestamped, to the log file.
 pub fn line(message: &str) {
     println!("[runtime] {message}");
     if let Some(log) = LOG.get() {

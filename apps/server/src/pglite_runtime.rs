@@ -1,18 +1,9 @@
-//! The embedded engine's unpacked runtime.
-//!
-//! `pglite-rs` unpacks PostgreSQL (binaries and share files) into the system
-//! temp directory once, marks it `.extracted`, and trusts that mark from then
-//! on. macOS's temp cleaner removes files it has not seen used for a few days
-//! but can leave the mark, and initdb then fails with a missing
-//! `postgres.bki`. A runtime marked complete but missing what PostgreSQL needs
-//! to start is removed here, so the crate unpacks it again.
+//! macOS's temp cleaner can prune pglite-rs's unpacked runtime but leave its `.extracted` mark; such a runtime is removed so it unpacks again.
 
 use std::path::{Path, PathBuf};
 
 const PREFIX: &str = "pglite-rs-runtime-";
 
-/// Files every start needs: the two binaries and the catalog sources initdb
-/// reads. Any one missing means the cache was pruned.
 const REQUIRED: [&str; 6] = [
     "bin/postgres",
     "bin/initdb",
@@ -22,14 +13,11 @@ const REQUIRED: [&str; 6] = [
     "share/postgresql/information_schema.sql",
 ];
 
-/// Whether a runtime directory claims to be complete but is not.
 pub fn is_pruned(runtime: &Path) -> bool {
     runtime.join(".extracted").is_file() && REQUIRED.iter().any(|file| !runtime.join(file).is_file())
 }
 
-/// The runtimes `pglite-rs` may use: `PGLITE_RUNTIME_DIR`, or every one it
-/// has unpacked into the temp directory (their names carry a version and a
-/// fingerprint of the archive, which only the crate knows).
+/// Runtime folder names carry an archive fingerprint only pglite-rs knows, so every one is checked.
 fn candidates() -> Vec<PathBuf> {
     if let Some(dir) = std::env::var_os("PGLITE_RUNTIME_DIR") {
         return vec![PathBuf::from(dir)];
@@ -46,7 +34,6 @@ fn candidates() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Remove every pruned runtime so the next open unpacks a whole one.
 pub fn repair() {
     for runtime in candidates().into_iter().filter(|runtime| is_pruned(runtime)) {
         eprintln!("[server] the database runtime in {} is incomplete; unpacking it again", runtime.display());

@@ -1,5 +1,3 @@
-//! The Projects view as the host sees it.
-
 use super::{reorder, ProjectsScreen};
 use autopilot_kit::screen;
 use autopilot_kit::tracker_panel::TrackerPanels;
@@ -16,9 +14,7 @@ use gpui::{AnyView, App, Context, Entity, Window};
 use serde_json::Value;
 
 pub const PLUGIN: &str = "autopilot.projects";
-/// The slot a project page's tabs fill.
 const DETAIL_SLOT: &str = "detail";
-/// The slot other plugins add the Head of Product's chat widgets to.
 const CHAT_SLOT: &str = "chat";
 
 pub struct ProjectsPlugin;
@@ -33,7 +29,6 @@ impl Plugin for ProjectsPlugin {
         registrar.command("portfolio", |host| {
             host.intent(Intent::new(intents::PROJECT_CLOSE))
         });
-        // A project's settings are a tab of its Planning view.
         registrar.tab("settings", |context, _, cx| {
             let client = context.client.clone();
             let trackers = TrackerPanels::new(context.clone(), PLUGIN, crate::integrations::SLOT);
@@ -49,8 +44,6 @@ impl Plugin for ProjectsPlugin {
             let others = OtherTabs::new(context.clone(), PLUGIN, DETAIL_SLOT);
             let trackers = TrackerPanels::new(context.clone(), PLUGIN, crate::integrations::SLOT);
             let screen = screen::mount(&context, cx, sync, |cx| {
-                // The Head of Product's conversation shows project managers'
-                // reports, the one widget it needs beyond the shared ones.
                 let widgets = chat.build(
                     autopilot_chat::widgets::builtins().with(autopilot_kit::pm_report::Report),
                     cx,
@@ -75,19 +68,16 @@ impl Plugin for ProjectsPlugin {
     }
 }
 
-/// The portfolio is drawn from the snapshot, so no data is shown before it.
 fn sync(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsScreen>) {
     sync_pages(screen, app, cx);
     screen.sync_other_tabs(&app.config, cx);
 }
 
-/// The Settings tab shows the project in scope.
 fn sync_settings(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsScreen>) {
     sync_pages(screen, app, cx);
     screen.set_scope(app.scope.project_id().map(str::to_owned), cx);
 }
 
-/// What both screens read from the workspace: the pages and the snapshot.
 fn sync_pages(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsScreen>) {
     screen.set_tabs(
         app.config
@@ -106,7 +96,6 @@ fn sync_pages(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<Pro
     }
 }
 
-/// The Settings tab as Planning's tab row hosts it.
 struct SettingsTab {
     screen: Entity<ProjectsScreen>,
 }
@@ -161,7 +150,6 @@ impl View for ProjectsView {
                 (intents::PROJECT_OPEN, None) => {}
                 (intents::PROJECT_CLOSE, _) => screen.close_project(cx),
                 (intents::PROJECT_IMPORT, _) => screen.show_import(cx),
-                // The tabs are a project's pages, so there is one to show only while a project is open.
                 (intents::TAB_SHOW, _) => {
                     if let (Some(tab), true) = (intent.tab(&screen.tabs, DetailTab::key), screen.open.is_some()) {
                         screen.set_tab(tab.into(), cx);

@@ -1,10 +1,4 @@
-//! Credential metadata for the harness views, and what an approved runtime is
-//! sent on connecting. Port of `credentialSummaries`, `credentialKeyForProfile`,
-//! `vaultEnvelopeForRuntime`, `runtimeVaultAccess`, `credentialProbesForRuntime` and the vault
-//! writes (`saveVault`, `rewrapVault`, `saveCredential`, `rotateVault`,
-//! `vaultAcceptsSecrets`) and the credential a workstream lease carries
-//! (`leaseCredentialFor`) in `apps/plugin-host/src/domain/harness-credentials.ts`,
-//! which keeps its writers and its lease path for its in-process callers.
+//! Credential metadata for the harness views, and what an approved runtime is sent on connecting.
 
 use std::collections::{HashMap, HashSet};
 
@@ -76,14 +70,12 @@ pub async fn runtime_vault_access(db: &PgPool, runtime_id: &str, vault_id: &str)
     }))
 }
 
-/// `runtimeVaultAccess(db, runtimeId)` over the install vault: whether this runtime may be sent its ciphertext.
+/// Over the install vault.
 pub async fn runtime_vault_access_ok(db: &PgPool, runtime_id: &str) -> sqlx::Result<bool> {
     Ok(runtime_vault_access(db, runtime_id, INSTALL_VAULT_ID).await?.is_none())
 }
 
-/// What `leaseCredentialFor` answers: `ok` false when the credential cannot
-/// travel to this runtime (`error` says why); `credential` is null for a
-/// profile without one.
+/// `ok` false when the credential cannot travel to this runtime (`error` says why); `credential` is null for a profile without one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeaseCredential {
     pub ok: bool,
@@ -101,7 +93,7 @@ impl LeaseCredential {
     }
 }
 
-/// `credentialUnavailableReason`: why a turn waits for another computer.
+/// Why a turn waits for another computer.
 pub fn credential_unavailable_reason(detail: &str) -> String {
     format!("Waiting for a computer that can open this account's credential ({detail}).")
 }
@@ -155,8 +147,7 @@ pub async fn vault_envelope_for_runtime(db: &PgPool, runtime_id: &str, fingerpri
     Ok(envelope.filter(is_sealed_box_envelope).unwrap_or(Value::Null))
 }
 
-/// The credential ciphertexts this runtime can open. A profile whose vault is
-/// not wrapped for its key is left out: a lease would fail.
+/// A profile whose vault is not wrapped for its key is left out: a lease would fail.
 pub async fn credential_probes_for_runtime(db: &PgPool, runtime_id: &str, fingerprint: Option<&str>) -> anyhow::Result<Vec<Value>> {
     let Some(fingerprint) = fingerprint else { return Ok(Vec::new()) };
     refresh_harness_registry(db).await?;
@@ -380,8 +371,7 @@ pub async fn save_credential(db: &PgPool, input: &HarnessCredentialSave) -> anyh
     Ok(Ok(HarnessCredentialSummary { kind: spec.kind, env_var: spec.env_var, created_at: iso(created_at.unwrap_or_else(Utc::now)) }))
 }
 
-/// One kind of rotated ciphertext against the rows it replaces: every stored id exactly once, nothing unknown, each valid.
-/// A kind the client may omit (named by `omitted`) is refused only while something of it is stored.
+/// Every stored id exactly once, nothing unknown; a kind named by `omitted` is refused only while something of it is stored.
 fn rotation_replacements(
     expected: &[String],
     candidates: Option<&[RotatedCiphertext]>,
@@ -429,8 +419,7 @@ async fn update_ciphertexts(tx: &mut PgConnection, table: &str, replacements: &I
     Ok(())
 }
 
-/// Re-encrypt every secret and re-wrap the vault key in one transaction. The
-/// replacement sets must cover exactly the stored rows, or nothing is written.
+/// The replacement sets must cover exactly the stored rows, or nothing is written.
 pub async fn rotate_vault(db: &PgPool, input: &HarnessVaultRotate) -> anyhow::Result<Result<VaultView, String>> {
     if !input.recovery_wrap.valid() {
         return Ok(Err("the recovery wrap must be the app's new vault-key ciphertext".into()));

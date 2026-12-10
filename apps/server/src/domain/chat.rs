@@ -1,13 +1,4 @@
-//! The chat engine's database half: port of `ChatEngine.view`,
-//! `selectHarness`, `updatePending` and `removePending`
-//! (`apps/api/src/domain/chat/engine.ts`), the pending-message store
-//! (`pending.ts`), the turn reads of `turn-store.ts` and every handler's
-//! `project` (the planning and supervisor ones in `planning.rs` and
-//! `supervisor.rs`).
-//!
-//! Sending, stopping, deciding, delivering a pending message and steering
-//! start or stop turns whose leases live in the TypeScript services' memory,
-//! so those stay in the TypeScript engine (`docs/server.md`, "The chat engine").
+//! The chat engine's database half: chat views, pending messages and the harness choice.
 
 use std::collections::HashSet;
 
@@ -30,7 +21,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::db::iso;
 use crate::domain::{agent_threads, design_review, planning, store, supervisor};
 
-/// A refusal the caller shows as it is; `status` is the HTTP status for routes (`ChatError`).
+/// `status` is the HTTP status for routes.
 #[derive(Debug)]
 pub struct ChatError {
     pub status: StatusCode,
@@ -59,7 +50,6 @@ fn not_found<T>(message: &str) -> Result<T, ChatError> {
     Err(ChatError { status: StatusCode::NOT_FOUND, message: message.to_string() })
 }
 
-/// The chat a planning conversation's turns are written to (`planningChatRef`).
 pub fn planning_surface(kind: Option<&str>) -> ChatSurface {
     match kind {
         Some("breakout") => ChatSurface::Breakout,
@@ -68,7 +58,6 @@ pub fn planning_surface(kind: Option<&str>) -> ChatSurface {
     }
 }
 
-/// Surfaces whose messages sent during a turn wait as pending messages (a handler's `pendingMessages`).
 fn keeps_pending(surface: ChatSurface) -> bool {
     matches!(surface, ChatSurface::Workstream | ChatSurface::Planning | ChatSurface::Breakout | ChatSurface::Canvas)
 }
@@ -79,7 +68,6 @@ fn choosable(surface: ChatSurface) -> bool {
     spec.composer.harness_picker && spec.harness.allow_per_turn_override
 }
 
-/// Each handler's `assertExists`.
 pub(crate) async fn assert_exists(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Result<(), ChatError>> {
     let exists = |sql: &'static str| async move { sqlx::query(sql).bind(id).fetch_optional(db).await.map(|row| row.is_some()) };
     Ok(match surface {
@@ -110,12 +98,10 @@ fn command_surface(chat: &ChatRefInput) -> ChatSurface {
     ChatSurface::from_wire(chat.surface.as_str()).expect("a command's chat surface is a chat surface")
 }
 
-/// Tell open clients one chat changed (`ChatEngine.changed`), in `tx`'s transaction.
 async fn changed(tx: &mut PgConnection, surface: ChatSurface, id: &str) -> sqlx::Result<()> {
     crate::stream::publish(tx, &chat_hint(surface.as_str(), id)).await
 }
 
-/* Turns */
 
 /// A turn row as a client sees it (`turnState`): a leased run is running.
 fn turn_state(row: &PgRow) -> sqlx::Result<Value> {
@@ -134,7 +120,6 @@ fn turn_state(row: &PgRow) -> sqlx::Result<Value> {
     Ok(turn)
 }
 
-/// The newest turn of a chat on any surface, workstream runs included (`latestTurn`), as [`turn_state`].
 async fn latest_turn(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Option<Value>> {
     sqlx::query(
         "select id, status, adapter, model, profile_id, error, waiting from chat_turns_all
@@ -149,7 +134,6 @@ async fn latest_turn(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Resul
     .transpose()
 }
 
-/* Pending messages */
 
 /// Rows the user still sees above the composer.
 const WAITING: &str = "('pending','delivering','failed')";
@@ -163,7 +147,6 @@ fn pending_attachments(value: Option<Value>) -> Value {
     if parsed.is_array() { parsed } else { json!([]) }
 }
 
-/// A pending message as a client sees it (`pendingView`).
 fn pending_view(row: &PgRow) -> sqlx::Result<Value> {
     let status: String = row.try_get("status")?;
     Ok(json!({
@@ -197,7 +180,6 @@ async fn list_pending(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Resu
     .collect()
 }
 
-/// The refusal for a pending message that can no longer change (`notWaiting`).
 async fn not_waiting(db: &PgPool, id: &str) -> sqlx::Result<ChatError> {
     let status: Option<String> = sqlx::query_scalar("select status from chat_pending_messages where id = $1").bind(id).fetch_optional(db).await?;
     let (status, message) = match status.as_deref() {
@@ -208,7 +190,6 @@ async fn not_waiting(db: &PgPool, id: &str) -> sqlx::Result<ChatError> {
     Ok(ChatError { status, message: message.to_string() })
 }
 
-/// `pendingHandler` and its `assertExists`.
 async fn pending_chat(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Result<(), ChatError>> {
     if !keeps_pending(surface) {
         return Ok(refusal("This chat does not keep pending messages."));
@@ -216,8 +197,6 @@ async fn pending_chat(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Resu
     assert_exists(db, surface, id).await
 }
 
-/// Whether `chat.pending.update` steers: stopping the running turn and
-/// delivering the message start and stop turns, so the TypeScript engine runs it.
 pub fn update_steers(payload: Option<&Value>) -> bool {
     payload.and_then(|payload| payload.get("mode")).and_then(Value::as_str) == Some(ChatDeliveryMode::Steer.as_str())
 }
@@ -249,7 +228,6 @@ pub async fn update_pending(db: &PgPool, input: &ChatPendingUpdate) -> anyhow::R
     Ok(Ok(json!({ "pending": pending_view(&row)? })))
 }
 
-/// Remove a waiting message (`removePending`).
 pub async fn remove_pending(db: &PgPool, input: &ChatPendingRemove) -> anyhow::Result<Result<Value, ChatError>> {
     let surface = command_surface(&input.r#ref);
     if let Err(error) = pending_chat(db, surface, &input.r#ref.id).await? {
@@ -274,9 +252,8 @@ pub async fn remove_pending(db: &PgPool, input: &ChatPendingRemove) -> anyhow::R
     Ok(Ok(json!({ "removed": true, "id": input.id })))
 }
 
-/* The harness choice */
 
-/// The harness the user chose for this chat, or null for its default routing (`harnessChoice`).
+/// Null for the chat's default routing.
 async fn harness_choice(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Value> {
     let row = sqlx::query("select adapter, profile_id, model from chat_harness_choices where surface = $1 and chat_id = $2")
         .bind(surface.as_str())
@@ -291,9 +268,7 @@ async fn harness_choice(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Re
     }))
 }
 
-/// Record the user's harness choice for a chat, or with no adapter return it
-/// to its default routing (`selectHarness`). It is stored as chosen, even when
-/// it cannot run right now, so the next send explains what is wrong.
+/// Stored as chosen even when it cannot run right now, so the next send explains what is wrong.
 pub async fn select_harness(db: &PgPool, input: &ChatHarnessSelect) -> anyhow::Result<Result<Value, ChatError>> {
     let surface = ChatSurface::from_wire(input.r#ref.surface.as_str()).expect("a choice's chat surface is a chat surface");
     let id = &input.r#ref.id;
@@ -332,11 +307,8 @@ pub async fn select_harness(db: &PgPool, input: &ChatHarnessSelect) -> anyhow::R
     Ok(Ok(json!({ "harness": harness_choice(db, surface, id).await? })))
 }
 
-/* Reading a chat */
 
-/// The workstream transcript (`WorkstreamChatHandler.project`): a PM's
-/// question to the worker is one line, and the run that answers it is not
-/// shown, since the exchange lives in its agent-to-agent thread.
+/// A PM's question to the worker is one line; the run that answers it is not shown, since the exchange lives in its agent-to-agent thread.
 async fn workstream_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, live: bool) -> anyhow::Result<(Value, bool)> {
     let (rows, has_older) = store::read_chat(db, ChatSurface::Workstream, id, before, limit, WORKSTREAM_ACTIVITY_TYPES).await?;
     let (answer_runs, answer_tasks) = agent_threads::workstream_threads(db, id).await?;
@@ -364,8 +336,7 @@ async fn workstream_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i
     Ok((serde_json::to_value(agent_threads::with_threads(db, entries).await?)?, has_older))
 }
 
-/// The design review chat (`DesignChatHandler.project`): the review record
-/// with the turns' stored agent stream placed among it.
+/// The review record with the turns' stored agent stream placed among it.
 async fn design_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, live: bool) -> anyhow::Result<Result<(Value, bool), ChatError>> {
     let Some(review) = design_review::load_design_review_view(db, id).await? else { return Ok(not_found("Unknown design review")) };
     let (rows, has_older) = store::read_chat(db, ChatSurface::Design, id, before, limit, WORKSTREAM_ACTIVITY_TYPES).await?;
@@ -383,7 +354,6 @@ async fn design_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, 
     Ok(Ok((serde_json::to_value(entries)?, has_older)))
 }
 
-/// One page of a chat as a `ChatView` (`ChatEngine.view`).
 pub async fn view(db: &PgPool, surface: ChatSurface, id: &str, before: Option<i64>, limit: i64) -> anyhow::Result<Result<Value, ChatError>> {
     if let Err(error) = assert_exists(db, surface, id).await? {
         return Ok(Err(error));

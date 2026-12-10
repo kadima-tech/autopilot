@@ -1,7 +1,4 @@
-//! What a reference id in chat text names: the workstream, run, planning
-//! action or note behind a `ws_…`, `run_…`, `paction_…` or `pnote_…` id, so
-//! the native app shows a name instead of the id. Tasks are not here: the app
-//! reads the whole board and names them from that.
+//! Tasks are not here: the app reads the whole board and names them from that.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -32,7 +29,6 @@ pub struct Reference {
     pub action: Option<Value>,
 }
 
-/// The distinct, non-empty ids of a comma-separated list, in order.
 pub fn parse_ids(list: &str) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for id in list.split(',').map(str::trim).filter(|id| !id.is_empty()) {
@@ -47,8 +43,7 @@ fn with_prefix(ids: &[String], prefix: &str) -> Vec<String> {
     ids.iter().filter(|id| id.starts_with(prefix)).cloned().collect()
 }
 
-/// The references among `ids` that exist, in the order asked. Ids that name
-/// nothing, or a kind this does not name, are left out.
+/// In the order asked; ids that name nothing, or a kind this does not name, are left out.
 pub async fn resolve(db: &PgPool, ids: &[String]) -> sqlx::Result<Vec<Reference>> {
     let mut found: Vec<Reference> = Vec::new();
 

@@ -1,5 +1,3 @@
-//! Reading untyped JSON the way the probes need: provider responses and
-//! harness config files are not contracts.
 
 use std::path::Path;
 
@@ -12,13 +10,11 @@ pub fn record_of(value: Option<&Value>) -> Option<&Map<String, Value>> {
     value.and_then(Value::as_object)
 }
 
-/// A trimmed, non-empty string, else `None`.
 pub fn text(value: Option<&Value>) -> Option<String> {
     let raw = value?.as_str()?.trim();
     (!raw.is_empty()).then(|| raw.to_owned())
 }
 
-/// A finite number, also from a numeric string.
 pub fn num(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(number) => number.as_f64().filter(|n| n.is_finite()),
@@ -30,7 +26,6 @@ pub fn num(value: Option<&Value>) -> Option<f64> {
     }
 }
 
-/// `Number(text)` for the numeric strings providers send.
 fn js_number(raw: &str) -> Option<f64> {
     let raw = raw.trim();
     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
@@ -39,12 +34,11 @@ fn js_number(raw: &str) -> Option<f64> {
     raw.parse::<f64>().ok()
 }
 
-/// Look up `key` in an object value.
 pub fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     value?.as_object()?.get(key)
 }
 
-/// The decoded claims of a JWT, without verifying its signature.
+/// Does not verify the signature.
 pub fn jwt_payload(token: &str) -> Option<Map<String, Value>> {
     let part = token.split('.').nth(1).filter(|part| !part.is_empty())?;
     let cleaned: String = part.chars().filter(|ch| !ch.is_whitespace() && *ch != '=').collect();
@@ -57,7 +51,6 @@ pub fn jwt_payload(token: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// Parsed JSON from a regular file of at most 2 MiB; `None` when missing or invalid.
 pub async fn read_json_file(file: &Path) -> Option<Value> {
     let meta = tokio::fs::metadata(file).await.ok()?;
     if !meta.is_file() || meta.len() > MAX_JSON_FILE_BYTES {
@@ -66,7 +59,7 @@ pub async fn read_json_file(file: &Path) -> Option<Value> {
     serde_json::from_slice(&tokio::fs::read(file).await.ok()?).ok()
 }
 
-/// The first `{ … }` of a text that may carry a diagnostic before its JSON.
+/// A text may carry a diagnostic before its JSON.
 pub fn parse_json_output(text: &str) -> Option<Value> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -83,7 +76,6 @@ pub fn parse_json_output(text: &str) -> Option<Value> {
     serde_json::from_str(&trimmed[start..=end]).ok()
 }
 
-/// A JSON line from a harness stream, when it is an object.
 pub fn parse_json_line(line: &str) -> Option<Value> {
     let trimmed = line.trim();
     if !trimmed.starts_with('{') {
@@ -92,7 +84,6 @@ pub fn parse_json_line(line: &str) -> Option<Value> {
     serde_json::from_str(trimmed).ok()
 }
 
-/// `String(value ?? fallback)` for an event field.
 pub fn str_of(value: Option<&Value>) -> String {
     autopilot_contracts::js::to_string(value).unwrap_or_default()
 }

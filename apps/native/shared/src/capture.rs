@@ -1,18 +1,11 @@
-//! A rough note from anywhere (`CaptureWorkspace.tsx`, `CapturePrompt.tsx`,
-//! `CaptureResolve.tsx`, `CaptureNotice.tsx` and `lib/noteCapture.ts`): the
-//! `NoteCaptureView` contract, the `note.capture*` commands, the list from
-//! `GET /api/note-captures`, and the prompt, toast and resolve wording.
-
 use crate::api::{run_command, ApiClient, ApiResult};
 use crate::de;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
-/// `MAX_PROJECT_NOTE_BODY`, in UTF-16 code units like the web's `maxLength`.
+/// In UTF-16 code units.
 pub const MAX_BODY: usize = 30_000;
-/// The web store keeps the newest 30 captures.
 pub const KEEP: usize = 30;
-/// How long the filed toast stays up.
 pub const NOTICE_SECS: u64 = 12;
 
 pub const TITLE: &str = "Capture a note";
@@ -46,7 +39,6 @@ impl Status {
         }
     }
 
-    /// `NOTE_CAPTURE_STATUS_LABELS`.
     pub fn label(self) -> &'static str {
         match self {
             Self::Pending => "Routing…",
@@ -81,7 +73,6 @@ fn basis<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Basis, D::Error> 
     })
 }
 
-/// `NoteRoutingInfo`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Routing {
@@ -93,7 +84,6 @@ pub struct Routing {
     pub shorthand: Option<String>,
 }
 
-/// `NoteRouteCandidate`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Candidate {
@@ -107,7 +97,6 @@ pub struct Candidate {
     pub reason: String,
 }
 
-/// `NoteCaptureView`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NoteCapture {
@@ -152,7 +141,6 @@ impl NoteCapture {
         (!capture.id.is_empty()).then_some(capture)
     }
 
-    /// The resolve card's first line and the toast's body.
     pub fn heading(&self) -> String {
         let title = self.title.trim();
         if !title.is_empty() {
@@ -164,12 +152,11 @@ impl NoteCapture {
         }
     }
 
-    /// The card's reason line: the error, else the router's reason.
     pub fn problem(&self) -> Option<&str> {
         self.error.as_deref().or(self.reason.as_deref())
     }
 
-    /// `captureDestination`: never invents a project when none is known.
+    /// Never invents a project when none is known.
     pub fn destination(&self) -> String {
         match self.status {
             Status::Filed => match &self.project_name {
@@ -182,7 +169,6 @@ impl NoteCapture {
         }
     }
 
-    /// `captureRoutingLabel`: one line of routing provenance.
     pub fn routing_label(&self) -> Option<String> {
         let routing = self.routing.as_ref()?;
         if let (Basis::Shorthand, Some(token)) = (routing.basis, &routing.shorthand) {
@@ -205,7 +191,6 @@ impl NoteCapture {
         })
     }
 
-    /// Where "Open note" goes: the project's Notes.
     pub fn note_target(&self) -> Option<(&str, &str)> {
         Some((
             self.project_id.as_deref()?,
@@ -214,7 +199,6 @@ impl NoteCapture {
     }
 }
 
-/// `CaptureNotice`: the transient toast for a filed note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub title: String,
@@ -241,14 +225,12 @@ pub fn notice(capture: &NoteCapture) -> Option<Notice> {
     })
 }
 
-/// The filed toast: the capture it shows until [`NOTICE_SECS`] pass, it is
-/// dismissed, or a newer filing replaces it.
+/// Shown until [`NOTICE_SECS`] pass, it is dismissed, or a newer filing replaces it.
 #[derive(Debug, Clone, Default)]
 pub struct Toast(Option<NoteCapture>);
 
 impl Toast {
-    /// Show `capture` if it was filed. Returns the id whose timer should expire
-    /// it after [`NOTICE_SECS`].
+    /// Returns the id whose timer should expire it.
     pub fn offer(&mut self, capture: &NoteCapture) -> Option<String> {
         if capture.status != Status::Filed {
             return None;
@@ -257,8 +239,7 @@ impl Toast {
         Some(capture.id.clone())
     }
 
-    /// The timer for `id` ran out: hide the toast unless a newer filing
-    /// replaced it. Returns whether it changed.
+    /// Keeps a newer filing's toast; returns whether it changed.
     pub fn expire(&mut self, id: &str) -> bool {
         if self.0.as_ref().is_some_and(|capture| capture.id == id) {
             self.0 = None;
@@ -276,17 +257,14 @@ impl Toast {
     }
 }
 
-/// Notes Autopilot accepted but could not file on its own.
 pub fn unresolved(captures: &[NoteCapture]) -> Vec<&NoteCapture> {
     captures.iter().filter(|c| c.status.unresolved()).collect()
 }
 
-/// The top bar's count on the Capture button.
 pub fn awaiting(captures: &[NoteCapture]) -> usize {
     captures.iter().filter(|c| c.status.unresolved()).count()
 }
 
-/// `CapturePrompt`: the persistent bottom-right prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     pub title: String,
@@ -321,7 +299,7 @@ pub fn prompt(captures: &[NoteCapture]) -> Option<Prompt> {
     })
 }
 
-/// `upsertNoteCapture`: newest first, at most [`KEEP`].
+/// Newest first.
 pub fn upsert(captures: &mut Vec<NoteCapture>, capture: NoteCapture) {
     captures.retain(|c| c.id != capture.id);
     captures.push(capture);
@@ -329,14 +307,12 @@ pub fn upsert(captures: &mut Vec<NoteCapture>, capture: NoteCapture) {
     captures.truncate(KEEP);
 }
 
-/// Whether the quick capture can submit: the server trims and needs one
-/// character, as the web's disabled button does.
+/// The server trims and needs one character.
 pub fn can_submit(body: &str) -> bool {
     !body.trim().is_empty()
 }
 
-/// The `note.capture` payload. The body is sent as typed; `#project` is the
-/// server's to interpret.
+/// `#project` is the server's to interpret.
 pub fn capture_payload(body: &str) -> Option<Value> {
     can_submit(body).then(|| json!({ "body": body }))
 }
@@ -352,12 +328,10 @@ pub fn id_payload(capture_id: &str) -> Value {
     json!({ "captureId": capture_id })
 }
 
-/// The `capture` a `note.capture*` command returns in its result.
 pub fn from_result(result: Option<&Value>) -> Option<NoteCapture> {
     NoteCapture::from_value(result?.get("capture")?)
 }
 
-/// `GET /api/note-captures` → `{captures}`.
 pub fn parse_list(value: &Value) -> Vec<NoteCapture> {
     value
         .get("captures")
@@ -370,8 +344,6 @@ pub fn list(client: &ApiClient) -> ApiResult<Vec<NoteCapture>> {
     Ok(parse_list(&client.get_json::<Value>("/api/note-captures")?))
 }
 
-/// One `note.capture*` command: the returned capture on success, the
-/// server's wording (or `fallback`) otherwise.
 pub fn command(
     client: &ApiClient,
     kind: &str,

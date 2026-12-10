@@ -1,10 +1,3 @@
-//! The git-backed routes against real repositories in a throwaway `DATA_DIR`:
-//! the diff routes answer as recorded (`git-diffs`), including the mirror
-//! writes a read makes first, and git's smart HTTP (`/api/git`) gives the same
-//! clone, fetch and push outcomes and leaves the same refs and lease rows
-//! (`git-transport`). A mirror write waits for the mirror's advisory lock
-//! (`mirror_writes_wait_for_the_advisory_lock`).
-
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -16,7 +9,7 @@ use support::parity::{rows_json, Check};
 use autopilot_server::domain::repo_manager::with_mirror_lock;
 use support::{start, Database, Server, TOKEN};
 
-/// What `ensureMirrorConfig` leaves, so the mirror is answered without a write.
+/// What `ensure_mirror_config` leaves, so the mirror is answered without a write.
 fn configure_mirror(mirror: &Path) {
     git(mirror, &["config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
     for (key, value) in [
@@ -39,7 +32,6 @@ struct Repos {
     mirror: PathBuf,
 }
 
-/// main (one commit); ws/feature two ahead; release containing ws/merged and one more; secret/other.
 fn build_repos(root: &Path, data_dir: &Path) -> Repos {
     let source = root.join("source");
     std::fs::create_dir_all(&source).unwrap();
@@ -77,7 +69,6 @@ fn build_repos(root: &Path, data_dir: &Path) -> Repos {
     Repos { source, base, mirror }
 }
 
-/// Paths and the server's port differ between runs; what they name does not.
 fn mask(value: Value, replacements: &[(&str, &str)]) -> Value {
     match value {
         Value::String(mut text) => {
@@ -103,7 +94,6 @@ async fn get(server: &Server, path: &str, bearer: Option<&str>) -> (u16, Value) 
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
-/// Steps of one group, each checked against the recording with the paths masked.
 struct Steps<'a> {
     check: Check<'a>,
     masks: Vec<(String, String)>,
@@ -148,7 +138,6 @@ async fn seed(db: &sqlx::PgPool, data_dir: &Path, root: &Path, repos: &Repos) {
             .await
             .unwrap();
     }
-    // A remote with no mirror yet: the first read clones it.
     sqlx::query("insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_r', 'proj_git', 'repo_r', $1, $2)")
         .bind(mirror("repo_r"))
         .bind(repos.source.to_string_lossy().into_owned())
@@ -243,7 +232,6 @@ async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> 
         "ws_home",
         "ws_external",
         "ws_external_nobase",
-        // The first read rewrites the mirror's config; the second finds it current.
         "ws_stale_config",
         "ws_stale_config",
         "ws_source",
@@ -274,7 +262,6 @@ async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> 
     steps.finish()
 }
 
-/// Lines of git's stderr that say what happened, without progress output.
 fn outcome_lines(stderr: &str) -> Vec<String> {
     stderr
         .lines()
@@ -290,7 +277,6 @@ struct Client<'a> {
 }
 
 impl Client<'_> {
-    /// One git command against the endpoint with a token (a Basic password, as credential helpers send it).
     fn run(&self, token: Option<&str>, args: &[&str]) -> Value {
         let mut command = git_command(&self.work, &["-c", "credential.helper=", "-c", "protocol.version=2"]);
         let url = match token {
@@ -414,12 +400,10 @@ async fn git_routes_answer_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
 }
 
-/// Whether a mirror still has the config `ensureMirrorConfig` replaces.
 fn config_stale(mirror: &Path) -> bool {
     git_command(mirror, &["config", "--get", "gc.auto"]).output().unwrap().stdout.is_empty()
 }
 
-/// A lock held elsewhere holds back a mirror write; once it is released, the write is made.
 #[tokio::test(flavor = "multi_thread")]
 async fn mirror_writes_wait_for_the_advisory_lock() {
     let Some(database) = Database::open().await else { return };

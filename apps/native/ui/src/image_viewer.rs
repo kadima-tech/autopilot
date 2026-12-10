@@ -1,7 +1,4 @@
-//! The in-app image viewer, a port of the web's `ImagePreview`: the full
-//! image over the window, previous/next (← / →) that wrap around, Escape or
-//! the backdrop to close. The owner keeps the open index and a focus handle,
-//! focuses it on open and returns focus on close; render the viewer last.
+//! The owner focuses the viewer on open, returns focus on close, and renders it last.
 
 use crate::badge::Keycap;
 use crate::images::{self, picture_element, Picture};

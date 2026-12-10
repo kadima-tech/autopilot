@@ -1,12 +1,7 @@
-//! The documents `Video` and `AudioPlayer` play in: GPUI has no media
-//! player, so the view hosts the system WebKit (`autopilot_ui::web_preview`)
-//! on a page holding one `<video>` or `<audio>` element with the browser's
-//! own controls. The page loads only the media and its poster: no script,
-//! no other content.
+//! GPUI has no media player, so the view hosts system WebKit on a page with no script and no other content.
 
 use super::functions::is_web_url;
 
-/// Whether `url` can play inline: an absolute `http(s)` URL or a `data:` URL.
 /// A relative URL has no page to resolve against in a conversation.
 pub fn playable(url: &str) -> bool {
     let url = url.trim();
@@ -22,17 +17,12 @@ fn attribute(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Where an `Image` comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Picture {
-    /// An absolute `http(s)` URL, fetched by the app's web client.
     Web(String),
-    /// A base64 `data:image/…` URL, decoded: its media type and bytes.
     Inline { mime: String, bytes: Vec<u8> },
 }
 
-/// The picture behind an `Image` URL; `None` when it cannot be shown (a
-/// relative URL, or a `data:` URL that is not a base64 image).
 pub fn picture(url: &str) -> Option<Picture> {
     use base64::Engine as _;
     let url = url.trim();
@@ -54,15 +44,13 @@ pub fn picture(url: &str) -> Option<Picture> {
     Some(Picture::Inline { mime, bytes })
 }
 
-/// What kind of player a document holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Player {
     Video,
     Audio,
 }
 
-/// The page for one player of `url` (and, for a video, its `poster`), on a
-/// `background` colour (`0xRRGGBB`); `None` for a URL that cannot play.
+/// `background` is `0xRRGGBB`.
 pub fn document(
     player: Player,
     url: &str,

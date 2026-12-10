@@ -1,8 +1,3 @@
-//! Editing a design frame's elements: the inspector's layers, the selected
-//! element's properties, adding, ordering and removing elements, and the
-//! design rules the frame breaks. Every change is one node operation, the
-//! same the design agent sends.
-
 use super::design::{self, rules, Insert, Prop, PropKind};
 use super::inspector::{heading, muted, section};
 use super::CanvasScreen;
@@ -16,14 +11,10 @@ use gpui::{
 
 use serde_json::Value;
 
-/// Most layer rows the inspector lists, and most rule issues.
 const MAX_ROWS: usize = 300;
 const MAX_ISSUES: usize = 40;
 
 impl CanvasScreen {
-    /* Edits ------------------------------------------------------------------ */
-
-    /// Select an element of the selected frame.
     pub(super) fn select_node(&mut self, node: String, cx: &mut Context<Self>) {
         if let Some(frame) = self.selected.clone() {
             self.select(frame, Some(super::sheet::Pick::Node(node)), false, cx);
@@ -42,7 +33,6 @@ impl CanvasScreen {
         self.edit(ops, Some(title), cx);
     }
 
-    /// A property field's Enter: its text as the property's value.
     fn apply_prop(&mut self, prop: Prop, cx: &mut Context<Self>) {
         let Some(input) = self.prop_fields.get(prop.key) else {
             return;
@@ -57,7 +47,6 @@ impl CanvasScreen {
         }
     }
 
-    /// Add an element: into the selected box, else after the selected element.
     fn insert(&mut self, insert: Insert, cx: &mut Context<Self>) {
         let Some(frame) = self.selected_frame() else {
             return;
@@ -100,7 +89,6 @@ impl CanvasScreen {
         self.edit(ops, Some(title), cx);
     }
 
-    /// Move the selected element among its siblings.
     fn reorder(&mut self, step: isize, cx: &mut Context<Self>) {
         let Some((frame, node)) = self.selected_node() else {
             return;
@@ -138,7 +126,6 @@ impl CanvasScreen {
         }
     }
 
-    /// The field for a property, made the first time it is shown.
     fn prop_field(&mut self, prop: Prop, cx: &mut Context<Self>) -> Entity<TextInput> {
         if let Some(input) = self.prop_fields.get(prop.key) {
             return input.clone();
@@ -158,9 +145,6 @@ impl CanvasScreen {
         input
     }
 
-    /* The inspector ------------------------------------------------------------ */
-
-    /// A design frame's inspector: the selected element, the layers and the rules.
     pub(super) fn render_elements(
         &mut self,
         window: &mut Window,
@@ -181,7 +165,6 @@ impl CanvasScreen {
         let selected = self.node.clone();
         let mut out = Vec::new();
 
-        // The selected element: where it is, what can be added, its properties.
         match selected.as_deref().and_then(|id| root.path(id)) {
             Some(path) => {
                 let node = path[path.len() - 1].clone();

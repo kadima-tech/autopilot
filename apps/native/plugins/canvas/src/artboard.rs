@@ -1,12 +1,4 @@
-//! A design frame's screen drawn natively. Its laid-out tree becomes a list
-//! of marks (fills, shadows, strokes, lines of text, icons and pictures) in
-//! design points, made once per layout ([`Laid`]); one element paints them
-//! at the zoom's scale, so the canvas zooms every screen sharply in the same
-//! frame as everything else without building, laying out or hit-testing
-//! thousands of elements. A click is resolved against the layout
-//! ([`layout::hit`]). Text too small to read is drawn as a bar of its ink
-//! instead of being shaped, and nothing outside the window is drawn.
-//! Wireframe draws the same elements in greys.
+//! Marks are made once per layout and painted at the zoom's scale, so zooming never re-lays out or hit-tests thousands of elements.
 
 use crate::design::layout::{self, clips, rect_of, Boxed, Measure};
 use crate::design::{glyph, Align, Colour, Face, Kind, Node, Tokens};
@@ -26,7 +18,6 @@ pub const GREEK_BELOW: f32 = 4.;
 /// A fill smaller than this on screen, in points, both ways, is not drawn.
 const SPECK: f32 = 0.35;
 
-/// Measures text with the window's text system, in the font the artboard draws with.
 pub struct TextMeasure<'a> {
     window: &'a Window,
     font: Font,
@@ -70,12 +61,8 @@ impl Measure for TextMeasure<'_> {
     }
 }
 
-/// A design's layout and its marks, made the first time each look
-/// (design, wireframe) is drawn: what the canvas keeps per design so a
-/// frame at a new zoom only paints.
 pub struct Laid {
     boxed: Boxed,
-    /// The marks for the design look and for the wireframe.
     marks: [OnceCell<Rc<[Mark]>>; 2],
 }
 
@@ -96,7 +83,6 @@ impl std::ops::Deref for Laid {
     }
 }
 
-/// Where a click on an element goes: the element's id.
 pub type OnPick = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 pub struct Art<'a> {
@@ -107,17 +93,15 @@ pub struct Art<'a> {
     pub scale: f32,
     pub wire: bool,
     pub images: &'a HashMap<String, Picture>,
-    /// The element outlined as selected.
     pub selected: Option<&'a str>,
     pub on_pick: Option<OnPick>,
 }
 
-/// The selection's outline and its size label.
 const SELECTION: u32 = 0x3d7bffff;
 const PLACEHOLDER: u32 = 0xdfe3eaff;
 const PLACEHOLDER_INK: u32 = 0x7a8494ff;
 
-/// A rectangle in design points from the screen's top-left corner.
+/// Design points from the screen's top-left corner.
 #[derive(Debug, Clone, Copy)]
 struct Area {
     x: f32,
@@ -127,7 +111,6 @@ struct Area {
 }
 
 impl Area {
-    /// On screen, at `scale` with the screen's corner at `origin`.
     fn at(&self, origin: gpui::Point<Pixels>, scale: f32) -> Bounds<Pixels> {
         Bounds::new(
             point(origin.x + px(self.x * scale), origin.y + px(self.y * scale)),
@@ -136,7 +119,6 @@ impl Area {
     }
 }
 
-/// One thing the artboard paints, in order, in design points.
 enum Mark {
     Shadow {
         area: Area,
@@ -149,8 +131,7 @@ enum Mark {
         radius: f32,
         colour: Rgba,
     },
-    /// A stroke inside the edge: its width and which sides (top, right,
-    /// bottom, left) it draws.
+    /// Inside the edge; sides are top, right, bottom, left.
     Edge {
         area: Area,
         radius: f32,
@@ -158,7 +139,6 @@ enum Mark {
         sides: [bool; 4],
         colour: Rgba,
     },
-    /// One line of text in a box `line_height` tall.
     Text {
         x: f32,
         y: f32,
@@ -169,14 +149,13 @@ enum Mark {
         ink: Rgba,
         text: SharedString,
     },
-    /// A glyph centred in its area.
     Glyph {
         area: Area,
         size: f32,
         ink: Rgba,
         text: SharedString,
     },
-    /// An image element's picture; `src` is looked up when it is drawn.
+    /// `src` is looked up when it is drawn.
     Picture {
         area: Area,
         radius: f32,
@@ -189,8 +168,7 @@ enum Mark {
 }
 
 impl Art<'_> {
-    /// The screen's own fill, for the space around it when the sheet's shape
-    /// is not the screen's, so a dark app is not framed in white bands.
+    /// For the space around a screen whose shape differs from the sheet's, so a dark app is not framed in white bands.
     pub fn backdrop(&self) -> Option<Rgba> {
         self.colour(self.root.fill.as_deref())
     }
@@ -203,8 +181,6 @@ impl Art<'_> {
         self.tokens.colour(value).map(|c| self.paint(c))
     }
 
-    /// The marks for `node` placed at `boxed`, inside a parent whose
-    /// top-left corner is at `origin`, at `alpha`.
     fn marks(&self, node: &Node, boxed: &Boxed, origin: (f32, f32), alpha: f32, out: &mut Vec<Mark>) {
         if node.hidden {
             return;
@@ -299,7 +275,6 @@ impl Art<'_> {
         }
     }
 
-    /// This look's marks, made the first time they are asked for.
     fn all_marks(&self) -> Rc<[Mark]> {
         self.laid.marks[usize::from(self.wire)]
             .get_or_init(|| {
@@ -321,10 +296,8 @@ fn shadow(kind: &str) -> Option<(f32, f32, f32)> {
     }
 }
 
-/// The pictures an artboard shows, by source, as they stand now.
 type Pictures = HashMap<SharedString, Arc<Image>>;
 
-/// Paint `marks` at `scale` with the screen's top-left corner at `origin`.
 fn paint(
     marks: &[Mark],
     origin: gpui::Point<Pixels>,
@@ -337,8 +310,7 @@ fn paint(
     let font = window.text_style().font();
     let mut masks: Vec<ContentMask<Pixels>> = vec![window.content_mask()];
     for mark in marks {
-        // What is outside the window or a clip is skipped, so a screen
-        // zoomed past the window's edge shapes only the text that is seen.
+        // Skipping what is outside the window or a clip means a deep zoom shapes only the text that is seen.
         let shown = masks.last().map(|mask| mask.bounds).unwrap_or_default();
         let clipped = masks.len() > 1;
         let under = |window: &mut Window, f: &mut dyn FnMut(&mut Window)| {
@@ -426,7 +398,6 @@ fn paint(
                     continue;
                 }
                 if size * s < GREEK_BELOW {
-                    // Too small to read: the line's ink, as a bar where it sits.
                     let bar = (size * s * 0.55).max(0.5);
                     let mut faint = *ink;
                     faint.a *= 0.45;
@@ -486,7 +457,6 @@ fn paint(
                     .get(src)
                     .and_then(|image| image.clone().use_render_image(window, cx));
                 let Some(data) = data else {
-                    // Loading, failed, or a wireframe: the placeholder.
                     let fill = Rgba {
                         a: *alpha,
                         ..rgba(PLACEHOLDER)
@@ -542,11 +512,9 @@ fn paint(
     }
 }
 
-/// The screen at its laid-out size times the scale, the selection outlined on top.
 pub fn render(art: Art) -> Div {
     let s = art.scale;
     let marks = art.all_marks();
-    // Only the pictures this screen shows, and only when it is not a wireframe.
     let pictures: Pictures = if art.wire {
         Pictures::new()
     } else {
@@ -580,7 +548,6 @@ pub fn render(art: Art) -> Div {
         .overflow_hidden()
         .child(painted);
     if let Some(pick) = art.on_pick.clone() {
-        // One listener for the screen: the click is found in the layout.
         let root = art.root.clone();
         let laid = art.laid.clone();
         board = board.on_mouse_down(MouseButton::Left, move |event, window, cx| {

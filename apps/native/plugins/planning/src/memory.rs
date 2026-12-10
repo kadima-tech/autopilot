@@ -1,6 +1,3 @@
-//! The Memory tab: project memory search, a memory's detail with its
-//! correction, sharing and rebuild, and the workers' starting contexts.
-
 use super::tabs::note;
 use super::{Loaded, PlanningScreen};
 use autopilot_kit::cards::{self, card, hint, row, title};
@@ -123,8 +120,6 @@ impl PlanningScreen {
         self.send_memory_correction(detail.memory.id.clone(), body, cx);
     }
 
-    /// Forget a claim: it is retired, so later recall leaves it out, and its
-    /// history stays readable under the Retired filter.
     pub(super) fn forget_memory(&mut self, id: String, revision: i64, cx: &mut Context<Self>) {
         self.send_memory_correction(id, forget_body(revision), cx);
     }

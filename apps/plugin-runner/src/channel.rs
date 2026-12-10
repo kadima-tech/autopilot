@@ -1,8 +1,4 @@
-//! The channel to the server: the protocol `plugin_host/process.rs` speaks,
-//! one JSON message a line on fd `NODE_CHANNEL_FD`. The server sends
-//! `{ kind: "request", id, method, params }` and is answered with
-//! `{ kind: "response", id, result }` or `{ …, error }`; the runner asks the
-//! server (storage, turns) the same way, and sends `{ kind: "log", message }`.
+//! One JSON message a line on fd `NODE_CHANNEL_FD`, as `plugin_host/process.rs` speaks it.
 
 use std::collections::HashMap;
 use std::os::fd::FromRawFd;
@@ -16,12 +12,11 @@ use tokio::net::unix::OwnedReadHalf;
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 
-/// The longest log line the server is sent.
+/// In characters.
 const LOG_MAX: usize = 2000;
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
-/// The runner's side of the channel: what it sends, and the questions it is waiting on.
 #[derive(Clone)]
 pub struct Link {
     out: mpsc::UnboundedSender<Value>,
@@ -30,7 +25,6 @@ pub struct Link {
 }
 
 impl Link {
-    /// The channel the server opened on `fd`, and the lines it sends.
     pub fn open(fd: i32) -> Result<(Link, Lines<BufReader<OwnedReadHalf>>)> {
         // SAFETY: the server passes this fd to the runner for this channel and nothing else owns it.
         let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
@@ -62,7 +56,6 @@ impl Link {
         self.send(json!({ "kind": "log", "message": &message[..end] }));
     }
 
-    /// Ask the server something on the plugin's behalf.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (sender, answer) = oneshot::channel();
@@ -71,7 +64,6 @@ impl Link {
         answer.await.unwrap_or_else(|_| Err("The control plane closed the channel".into()))
     }
 
-    /// The server's answer to one of the runner's questions.
     pub fn answered(&self, message: &Value) {
         let id = message.get("id").and_then(Value::as_u64).unwrap_or_default();
         let sender = self.waiting.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
@@ -84,7 +76,6 @@ impl Link {
         }
     }
 
-    /// Answer one of the server's requests.
     pub fn respond(&self, id: &Value, answer: Result<Value, String>) {
         self.send(match answer {
             Ok(result) => json!({ "kind": "response", "id": id, "result": result }),

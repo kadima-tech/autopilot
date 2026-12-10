@@ -1,16 +1,10 @@
-//! Whether a screenshot shows anything. A capture of a window nobody is
-//! compositing (a locked screen, a sleeping display) comes out transparent or
-//! one flat colour and still looks like a file; this is the measurement that
-//! tells it from evidence. The native app applies it to every capture it
-//! takes and the worker to every image an agent publishes.
+//! A capture of a window nobody is compositing (a locked screen, a sleeping display) comes out transparent or one flat colour.
 
 /// Colours are counted up to here; beyond it an image is plainly not blank.
 const COLOUR_CAP: usize = 4096;
-/// The most any channel may vary across an image that is still one colour to
-/// the eye (lossy compression and dithering move a flat fill by a step or two).
+/// Lossy compression and dithering move a flat fill by a step or two.
 const UNIFORM_RANGE: u8 = 3;
 
-/// What an RGBA image holds, measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
     pub width: u32,
@@ -24,7 +18,6 @@ pub struct Stats {
     first: [u8; 4],
 }
 
-/// Why an image shows nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blank {
     Empty,
@@ -71,8 +64,7 @@ impl Stats {
         }
     }
 
-    /// An image nothing was drawn into: no pixels, nothing opaque, or one
-    /// colour (or nearly one) from edge to edge.
+    /// No pixels, nothing opaque, or one colour (or nearly one) from edge to edge.
     pub fn blank(&self) -> Option<Blank> {
         if self.pixels == 0 {
             Some(Blank::Empty)
@@ -116,8 +108,7 @@ impl std::fmt::Display for Blank {
     }
 }
 
-/// Measure an encoded image (PNG or JPEG). `None` when the format is not one
-/// this can read: such an image is not measured, which is not a verdict.
+/// PNG or JPEG; `None` for a format this cannot read, which is not a verdict.
 pub fn measure_encoded(bytes: &[u8]) -> Option<Result<Stats, String>> {
     let format = match image::guess_format(bytes) {
         Ok(format @ (image::ImageFormat::Png | image::ImageFormat::Jpeg)) => format,
@@ -133,8 +124,7 @@ pub fn measure_encoded(bytes: &[u8]) -> Option<Result<Stats, String>> {
     )
 }
 
-/// Why an encoded image is not evidence, with what to do instead; `None`
-/// when it shows something or is in a format this cannot read.
+/// With what to do instead; `None` when it shows something or is in a format this cannot read.
 pub fn refusal(bytes: &[u8]) -> Option<String> {
     let blank = match measure_encoded(bytes)? {
         Ok(stats) => stats.blank()?.to_string(),

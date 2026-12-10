@@ -1,9 +1,3 @@
-//! The inspector beside the canvas: Inspect edits the selected frame (its
-//! heading or action, or a design frame's elements, position, link and
-//! note) and combines picked frames, and Patterns switches a frame between
-//! the project's styling and a local override. The design agent has its own
-//! tab (`agent`).
-
 use super::model::{InspectorTab, Layer, COMBINE_HINT, SELECT_HINT};
 use super::CanvasScreen;
 use autopilot_ui::prelude::*;
@@ -204,7 +198,6 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    /// Frames picked with Shift from any rooms, and the new direction they make.
     fn render_combine(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         if self.picked.is_empty() {
             return None;

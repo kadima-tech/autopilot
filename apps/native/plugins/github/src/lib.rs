@@ -1,11 +1,3 @@
-//! The GitHub plugin's client half: the GitHub Issues connection panel in a
-//! project's Integrations tab, with its repository picker and the OAuth
-//! device-flow reconnect.
-//!
-//! The panel is one entity per open project. The view that shows it drops it
-//! when the project or the tab changes, which drops the device-flow poll
-//! with it.
-
 use autopilot_kit::panel::{panel, prose};
 use autopilot_kit::screen;
 use autopilot_kit::tracker_panel::{
@@ -57,7 +49,6 @@ struct GithubPanel {
     client: ApiClient,
     host: Host,
     project: Project,
-    /// The connection the form was read from.
     read_from: Option<String>,
     repository: String,
     assignee: Entity<TextInput>,
@@ -75,7 +66,6 @@ struct GithubPanel {
     copied: bool,
     poll: Option<Task<()>>,
     oauth_available: Option<bool>,
-    /// The install's GitHub account, for a project with no connection yet.
     shared_account: Option<GithubAccount>,
     _query: Subscription,
     _project: Subscription,
@@ -131,8 +121,6 @@ fn set_input(input: &Entity<TextInput>, value: &str, cx: &mut App) {
 }
 
 impl GithubPanel {
-    /// `project` is absent only when the panel is asked for a project the
-    /// workspace no longer has; the form is then empty and inert.
     fn new(context: &ViewContext, project: Option<Project>, cx: &mut Context<Self>) -> Self {
         let project = project.unwrap_or_default();
         let existing = project.integration(GITHUB);
@@ -176,8 +164,6 @@ impl GithubPanel {
                 let status = result.unwrap_or_default();
                 this.oauth_available = Some(status.available);
                 this.shared_account = status.account;
-                // An account authorized in another project lists repositories
-                // here without a new authorization.
                 this.pick_repository_once(cx);
                 cx.notify();
             },
@@ -186,9 +172,7 @@ impl GithubPanel {
         panel
     }
 
-    /// A fresh snapshot of the same project. The form is re-read only when
-    /// the connection appears, disappears or is replaced, so a background
-    /// sync never wipes what the user is typing.
+    /// A background sync must never wipe what the user is typing.
     fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         self.project = project;
         let current = row(self).map(|i| i.id.clone());
@@ -223,8 +207,6 @@ impl GithubPanel {
         }
     }
 
-    /// The connection's credential; a project without a connection uses the
-    /// install's shared GitHub account when one is authorized.
     fn account(&self) -> GithubAccount {
         match row(self) {
             Some(row) => GithubAccount::read(Some(row)),
@@ -232,8 +214,6 @@ impl GithubPanel {
         }
     }
 
-    /// Once a token is available but no repository is linked, open the picker
-    /// and read the account's repositories.
     fn pick_repository_once(&mut self, cx: &mut Context<Self>) {
         if self.account().has_token && self.repository.is_empty() && !self.loaded && !self.loading {
             self.load_repositories(cx);
@@ -266,7 +246,6 @@ impl GithubPanel {
                     }
                     Err(error) => {
                         this.status.error = Some(error);
-                        // A rejected credential is recorded by the server.
                         this.host.refresh();
                     }
                 }
@@ -346,8 +325,7 @@ impl GithubPanel {
         cx.notify();
     }
 
-    /// Poll at once (GitHub often has the approval by the time the browser
-    /// returns), then at the interval the server asks for.
+    /// GitHub often has the approval by the time the browser returns.
     fn poll(&mut self, flow_id: String, cx: &mut Context<Self>) {
         let (client, project_id) = (self.client.clone(), self.project.id.clone());
         self.poll = Some(cx.spawn(async move |this, cx| loop {

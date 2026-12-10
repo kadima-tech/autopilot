@@ -1,19 +1,8 @@
-//! Motion: the one place that decides whether and how fast things animate.
-//!
-//! Animations are short fades that start when an element first appears. They
-//! change opacity only, so layout never moves under the pointer, and they are
-//! drawn over live elements, so they never block a click or a key. When the
-//! system asks for reduced motion nothing animates at all.
-
 use gpui::{Animation, AnimationExt, ElementId, IntoElement, Styled};
 use std::time::Duration;
 
-/// How long an element takes to fade in.
 pub const ENTER: Duration = Duration::from_millis(160);
 
-/// Whether the person asked the system for reduced motion (macOS: System
-/// Settings > Accessibility > Display > Reduce motion). `AUTOPILOT_REDUCE_MOTION`
-/// set to `1` or `0` overrides the system, for tests and screenshots.
 pub fn reduced_motion() -> bool {
     match std::env::var("AUTOPILOT_REDUCE_MOTION").as_deref() {
         Ok("1") => return true,
@@ -34,10 +23,7 @@ fn system_reduced_motion() -> bool {
     false
 }
 
-/// `element` fading in from transparent when it first appears under `id`.
-/// The same element keeps its final state on later frames; one that is not
-/// drawn for a frame fades in again when it returns. Plain `element` under
-/// reduced motion.
+/// An element not drawn for a frame fades in again when it returns.
 pub fn fade_in<E>(element: E, id: impl Into<ElementId>) -> gpui::AnyElement
 where
     E: IntoElement + Styled + 'static,

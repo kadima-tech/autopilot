@@ -1,8 +1,3 @@
-//! Per-device runtime identity: the database half of `runtime-identity.ts`.
-//! The state machine is `autopilot_contracts::runtime_identity`; this records
-//! one hello's key on the runtime row and says whether the socket may take
-//! leases.
-
 use autopilot_contracts::runtime_identity::{
     normalize_runtime_public_key, runtime_fingerprint, runtime_identity_after_hello, RuntimeApprovalState,
     RuntimeIdentityOutcome, RuntimeIdentityRecord,
@@ -30,11 +25,10 @@ pub struct IdentityClaim {
     pub key_changed: bool,
     /// Only an approved key may be admitted to lease dispatch.
     pub approved: bool,
-    /// One line for the log; says why a pending runtime is not leased.
+    /// Says why a pending runtime is not leased.
     pub log: Option<String>,
 }
 
-/// `runtimeIdentityFromRow`.
 fn identity_from_row(row: &PgRow) -> sqlx::Result<RuntimeIdentityRecord> {
     let state: Option<String> = row.try_get("approval_state")?;
     Ok(RuntimeIdentityRecord {
@@ -45,8 +39,7 @@ fn identity_from_row(row: &PgRow) -> sqlx::Result<RuntimeIdentityRecord> {
     })
 }
 
-/// Record one hello's identity (`claimRuntimeIdentity`). `Err` carries why
-/// the device is refused; `runtime` is its row before the hello, if any.
+/// `Err` carries why the device is refused; `runtime` is its row before the hello, if any.
 pub async fn claim_runtime_identity(
     db: &PgPool,
     runtime: Option<&PgRow>,

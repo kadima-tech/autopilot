@@ -1,8 +1,3 @@
-//! A project's Settings: the pages grouped by what they affect, in a side
-//! list (a strip when the pane is narrow), and the selected page under a
-//! header that names what it changes and whom a change reaches. Which page
-//! sits in which group is `autopilot_shared::projects::sections`.
-
 use super::detail::{fact, rules_tab, skills_tab};
 use super::{empty, panel, prose, ProjectsScreen};
 use autopilot_shared::panel_sizes::{panels, Edge};
@@ -15,7 +10,6 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, Keycap, Tabs, Tag};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Window};
 
-/// Below this pane width the side list becomes a strip above the page.
 const SIDE_LIST_MIN: f32 = 760.;
 
 impl ProjectsScreen {
@@ -89,7 +83,6 @@ impl ProjectsScreen {
         }
     }
 
-    /// A page's name in the list, with how many it holds where that is known.
     fn page_label(&self, page: ProjectPage, project: &Project, cx: &mut Context<Self>) -> String {
         let count = match page.tab() {
             Some(DetailTab::Environments) => {
@@ -126,13 +119,11 @@ impl ProjectsScreen {
                 DetailTab::Vault => self.vault_tab(project, cx),
                 DetailTab::Rules => rules_tab(project),
                 DetailTab::Skills => skills_tab(),
-                // Not settings: the area strip shows them.
                 DetailTab::Overview | DetailTab::Design => div().into_any_element(),
             },
         }
     }
 
-    /// The Vault page for `project`, created once per opened project.
     fn vault_tab(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         if let Some((id, page)) = &self.vault {
             if *id == project.id {
@@ -147,9 +138,6 @@ impl ProjectsScreen {
         page.into_any_element()
     }
 
-    /// The project's own details and its place in the list. Name,
-    /// description and stage are edited in the project details dialog, the
-    /// one editor for them.
     fn general_page(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let order: Vec<&str> = self.projects.iter().map(|p| p.id.as_str()).collect();
         let position = order.iter().position(|id| *id == project.id).unwrap_or(0);
@@ -251,8 +239,6 @@ impl ProjectsScreen {
     }
 }
 
-/// Whom a change on a settings page reaches, above the page. There is no
-/// title: the page list beside it says which page this is.
 fn page_scope(page: ProjectPage) -> AnyElement {
     let base = theme().base;
     let scope = page.scope();

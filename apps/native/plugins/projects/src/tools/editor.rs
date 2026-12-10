@@ -1,7 +1,3 @@
-//! The tool editor dialog: create a shared tool or save a new version of one
-//! (name, key, permission, description, parameters, secret reference), and
-//! optionally move its grants to the new version.
-
 use autopilot_kit::WriteStatus;
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;

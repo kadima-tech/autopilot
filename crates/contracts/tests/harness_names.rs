@@ -1,8 +1,4 @@
-//! A harness is named only by its own plugin. Shared code, other plugins, the
-//! native app and the worker reach harnesses through their served
-//! definitions, so adding or removing one touches only its plugin.
-//!
-//! The driven harnesses are read from `plugins/harness-*/definition.json`.
+//! A harness is named only by its own plugin; everything else reaches harnesses through their served definitions.
 //! Rust lines from a file's `#[cfg(test)]` onward are tests and may name one.
 
 use std::collections::HashMap;
@@ -34,8 +30,7 @@ fn driven_ids() -> Vec<String> {
     ids
 }
 
-/// Lines under `paths` that match `pattern`, untracked files included, leaving
-/// out Rust test code.
+/// Lines under `paths` that match `pattern`, untracked files included, leaving out Rust test code.
 fn code_matches(pattern: &str, paths: &[&str]) -> Vec<String> {
     let root = repo_root();
     let output = Command::new("git")

@@ -28,6 +28,12 @@
         "workstreamIds": [
           "ws_run_plain"
         ]
+      },
+      {
+        "type": "services.release",
+        "workstreamIds": [
+          "ws_run_plain"
+        ]
       }
     ],
     "rows": null

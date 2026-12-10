@@ -1,4 +1,3 @@
-//! The Codex sign-in stored in `<CODEX_HOME>/auth.json`.
 
 use std::path::Path;
 
@@ -11,12 +10,9 @@ pub struct CodexAuth {
     pub access_token: Option<String>,
     pub account_id: Option<String>,
     pub api_key: Option<String>,
-    /// Email or username from the stored ID token, for labelling the account.
     pub account: Option<String>,
 }
 
-/// Read `<dir>/auth.json`, through `probe` when one is given (tests), falling
-/// back to the worker's `OPENAI_API_KEY` when asked and the file has none.
 pub async fn read_codex_auth(dir: &Path, probe: Option<&dyn ModelProbe>, env_api_key_fallback: bool) -> CodexAuth {
     let file = dir.join("auth.json");
     let root = match probe {

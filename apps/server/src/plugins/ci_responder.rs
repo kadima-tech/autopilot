@@ -1,28 +1,4 @@
-//! The CI plugin (`autopilot.ci-responder`): what to do when CI goes red, on
-//! a repository's default branch or on a ticket's branch. Port of
-//! `plugins/ci-responder` and its domain module (`ci-responder.ts`).
-//!
-//! Detection, deduplication and dispatch only. The workflow decides whether
-//! anything happens. A red default branch is an external event: the Main
-//! branch CI trigger publishes `ci.status_changed`, only for a project whose
-//! workflow lists it, and a link carries it to Engineering, which opens one
-//! fix workstream. A red ticket branch is an output of the Engineering node
-//! that owns the ticket (`ci.failed`), published only when a link carries it
-//! out of that node. With no link nothing starts.
-//!
-//! One broken default branch has one fix in flight; when the branch is green
-//! again the fix is closed, and a fix that finishes while it is still red is
-//! handed to a person instead of started again (issue #354). The red commit
-//! is tied to the merged pull request that produced it; a red default branch
-//! no merge explains is reported to a person rather than guessed at, unless
-//! the Main branch CI trigger is set to any red head. A red ticket branch is
-//! sent on once per failing commit and at most the Engineering node's
-//! `ci-attempts` times, then to a person.
-//!
-//! The signed webhook (`POST /api/hooks/ci`) is the trigger; a backup poll
-//! ([`poll_loop`]) catches a delivery that never arrived. Engineering's own
-//! `ticket.ready` and `ci.failed` handlers are the server's
-//! (`workflow_dispatch`, `domain::ci_responder`).
+//! The CI plugin (`autopilot.ci-responder`): detects red CI, deduplicates and dispatches; the workflow decides whether anything happens.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -45,18 +21,15 @@ use crate::domain::providers::parse_repo_slug;
 use crate::domain::workflow_dispatch::{builtin_agent, deliver_workflow_event, open_engineering, WorkflowEvent};
 use crate::plugin_host::PluginHost;
 
-/// The plugin a project opts into. Installing it does not add the node.
+/// Installing the plugin does not add its node.
 pub const CI_PLUGIN_ID: &str = "autopilot.ci-responder";
 /// The CI fix node of workflows saved before Engineering took `ci.status_changed` itself.
 pub const CI_AGENT: &str = "autopilot.ci-responder/fix";
-/// The trigger a project lists to have its default branch's CI published.
 pub const CI_MAIN_TRIGGER: &str = "autopilot.ci-responder/main";
-/// The Engineering option that bounds how often `ci.failed` is sent for one ticket.
 pub const CI_ATTEMPTS_OPTION: &str = "ci-attempts";
 pub const CI_STATUS_EVENT: &str = "ci.status_changed";
-/// The actor recorded on the ticket, the run and the archive.
 pub const CI_RESPONDER_ACTOR: &str = "ci-responder";
-/// The backup read of watched default branches; `CI_RESPONDER_POLL_MS` overrides it, `0` turns it off.
+/// `CI_RESPONDER_POLL_MS` overrides it; `0` turns the poll off.
 pub const CI_POLL_MS: u64 = 15 * 60 * 1000;
 
 const WATCHES: &str = "watches";
@@ -65,7 +38,6 @@ const BRANCHES: &str = "branches";
 const FAILURES: &[&str] = &["failure", "failed", "timed_out", "startup_failure", "action_required"];
 const SUCCESSES: &[&str] = &["success", "passed"];
 const ENDED: &[&str] = &["done", "failed", "cancelled"];
-/// Workstreams whose engineer has handed the branch on: a red branch there is sent back.
 const HANDED_ON: &[&str] = &["ready_for_review", "ready_to_merge"];
 const ACTIVE_RUN: &str = "('pending_approval','queued','leased','running','recovering','paused','stalled')";
 
@@ -73,7 +45,6 @@ fn engineering_agent() -> &'static str {
     builtin_agent("engineering").unwrap_or("autopilot.engineering/agent")
 }
 
-/// The interval of the backup poll, in milliseconds; 0 is off.
 pub fn ci_poll_interval_ms(raw: Option<&str>) -> u64 {
     match raw.map(str::trim).filter(|raw| !raw.is_empty()) {
         None => CI_POLL_MS,
@@ -81,14 +52,12 @@ pub fn ci_poll_interval_ms(raw: Option<&str>) -> u64 {
     }
 }
 
-/* ── Signals and decisions ─────────────────────────────────────────────── */
-
 /// One reading of a branch head: `failed`, `passed`, `running` or `pending`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CiSignal {
     pub status: String,
     pub sha: String,
-    /// The failing runs (`FailingRun`): `{ id, name, conclusion, url, log }`.
+    /// `{ id, name, conclusion, url, log }`.
     pub runs: Vec<Value>,
 }
 
@@ -96,7 +65,7 @@ fn signal_status(status: &str) -> bool {
     matches!(status, "failed" | "passed" | "running" | "pending")
 }
 
-/// `signalFromScope`: a head rollup as the responder decides on it. A skipped or cancelled rollup is neither.
+/// A skipped or cancelled rollup is neither failed nor passed.
 pub fn signal_from_scope(scope: &Value) -> Option<CiSignal> {
     let status = scope.get("status").and_then(Value::as_str).filter(|status| signal_status(status))?;
     let runs = scope
@@ -118,7 +87,6 @@ pub fn signal_from_scope(scope: &Value) -> Option<CiSignal> {
     Some(CiSignal { status: status.to_string(), sha: scope.get("sha").and_then(Value::as_str).unwrap_or_default().to_string(), runs })
 }
 
-/// `signalFromStatusPayload`: the signal a delivered `ci.status_changed` carries.
 pub fn signal_from_status_payload(payload: &Value) -> Option<CiSignal> {
     let status = payload.get("status").and_then(Value::as_str).filter(|status| signal_status(status))?;
     Some(CiSignal {
@@ -128,7 +96,6 @@ pub fn signal_from_status_payload(payload: &Value) -> Option<CiSignal> {
     })
 }
 
-/// `logsFromDetail`: failed jobs' logs, redacted and shortened. A missing log stays missing.
 pub fn logs_from_detail(detail: &Value) -> Option<String> {
     let jobs: Vec<String> = detail
         .get("jobs")
@@ -145,7 +112,6 @@ pub fn logs_from_detail(detail: &Value) -> Option<String> {
     (!jobs.is_empty()).then(|| jobs.join("\n\n"))
 }
 
-/// `combineSignals`: a webhook failure and a fresh read of the head, as one signal.
 /// A green or failed head wins; a webhook failure is kept while the head is still running.
 pub fn combine_signals(webhook: Option<CiSignal>, read: Option<CiSignal>) -> Option<CiSignal> {
     if read.as_ref().is_some_and(|read| read.status == "passed" || read.status == "failed") {
@@ -172,7 +138,6 @@ pub struct Flight {
     pub phase: String,
 }
 
-/// One watched default branch: how many fixes were started, the one in flight, the person's ticket.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchState {
@@ -181,7 +146,6 @@ pub struct WatchState {
     pub escalation_task_id: Option<String>,
 }
 
-/// `parseWatch`: a stored watch, with anything unreadable left out.
 pub fn parse_watch(value: &Value) -> WatchState {
     let flight = value.get("flight").filter(|flight| flight.get("taskId").is_some_and(Value::is_string)).map(|flight| Flight {
         task_id: flight["taskId"].as_str().unwrap_or_default().to_string(),
@@ -196,7 +160,6 @@ pub fn parse_watch(value: &Value) -> WatchState {
     }
 }
 
-/// A fix workstream's state, as far as the responder cares.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkstreamSnap {
     pub status: String,
@@ -207,7 +170,6 @@ pub fn is_ended(workstream: Option<&WorkstreamSnap>) -> bool {
     workstream.is_some_and(|ws| ws.archived || ENDED.contains(&ws.status.as_str()))
 }
 
-/// `withEndedFlight`: a flight whose workstream has finished is no longer the fix in flight.
 pub fn with_ended_flight(mut watch: WatchState, workstream: Option<&WorkstreamSnap>) -> WatchState {
     if let Some(flight) = watch.flight.as_mut() {
         if flight.phase != "ended" && is_ended(workstream) {
@@ -245,9 +207,6 @@ pub fn decide(signal: Option<&CiSignal>, watch: &WatchState) -> CiAction {
     CiAction::Dispatch
 }
 
-/* ── Briefs ────────────────────────────────────────────────────────────── */
-
-/// The merged pull request whose merge commit is the red head.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergeCulprit {
     pub workstream_id: String,
@@ -291,7 +250,6 @@ pub struct BriefInput<'a> {
     pub unattributed: bool,
 }
 
-/// `fixBrief`: the title and objective of a fix, or of a person's ticket.
 pub fn fix_brief(input: &BriefInput<'_>) -> (String, String) {
     let sha = if input.sha.is_empty() { "unknown" } else { input.sha };
     let (title, lead, ask) = if input.unattributed {
@@ -323,12 +281,10 @@ pub fn fix_brief(input: &BriefInput<'_>) -> (String, String) {
         if runs.is_empty() { "No individual failing run was named.".into() } else { format!("Failing runs:\n{runs}") },
         if logs.is_empty() { String::new() } else { format!("\nLogs:\n{logs}") },
     ];
-    // Empty parts, the spacers included, are dropped, as `filter((part) => part !== "")` does.
     let objective = redact_secrets(&parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n"));
     (title_clip(title), clip(&objective, OBJECTIVE_CHARS))
 }
 
-/// `branchEscalationBrief`: a person's ticket for a ticket branch that stays red.
 pub fn branch_escalation_brief(title: &str, branch: &str, sha: &str, workstream_id: &str, attempts: u32, runs: &[Value]) -> (String, String) {
     let (listed, _) = failure_sections(runs);
     let retries = if attempts == 1 { "retry" } else { "retries" };
@@ -348,9 +304,7 @@ pub fn branch_escalation_brief(title: &str, branch: &str, sha: &str, workstream_
     (title_clip(format!("Needs you: {title} CI is still red ({})", short(sha))), clip(&objective, OBJECTIVE_CHARS))
 }
 
-/* ── Webhooks ──────────────────────────────────────────────────────────── */
-
-/// What a forge hook says. A success asks for a fresh read; it is not proof the branch is green.
+/// A success asks for a fresh read; it is not proof the branch is green.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HookNotice {
     Ignore,
@@ -396,7 +350,6 @@ fn notice_for(slug: String, branch: String, default_branch: &str, sha: String, c
     HookNotice::Ignore
 }
 
-/// `parseHook`: GitHub `workflow_run` and `check_suite`, and a GitLab pipeline hook, as a default-branch notice.
 pub fn parse_hook(event: &str, body: &Value) -> HookNotice {
     if !body.is_object() {
         return HookNotice::Ignore;
@@ -431,13 +384,11 @@ pub fn parse_hook(event: &str, body: &Value) -> HookNotice {
     }
 }
 
-/// Equal in constant time for equal lengths.
 fn mac_equal(presented: &[u8], expected: &[u8]) -> bool {
     presented.len() == expected.len() && presented.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
 /// GitHub signs the raw body (`sha256=` HMAC); GitLab sends the secret in `X-Gitlab-Token`.
-/// `header` reads a lower-cased header name.
 pub fn verify_hook_signature(body: &[u8], header: impl Fn(&str) -> Option<String>, secret: &str) -> bool {
     let github = header("x-hub-signature-256").unwrap_or_default();
     if let Some(presented) = github.strip_prefix("sha256=") {
@@ -456,7 +407,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `acceptHook`: check a delivery and parse it. Answers the status and, on a refusal, why.
 pub fn accept_hook(secret: Option<&str>, header: impl Fn(&str) -> Option<String>, body: &[u8]) -> Result<HookNotice, (u16, &'static str)> {
     let Some(secret) = secret.map(str::trim).filter(|secret| !secret.is_empty()) else { return Err((503, "The CI hook is not configured.")) };
     if !verify_hook_signature(body, &header, secret) {
@@ -467,19 +417,13 @@ pub fn accept_hook(secret: Option<&str>, header: impl Fn(&str) -> Option<String>
     Ok(parse_hook(&event, &payload))
 }
 
-/* ── Targets ───────────────────────────────────────────────────────────── */
-
-/// What the attribution option of the node a status came from asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum CiAttribution {
-    /// A red head a merge explains.
     #[default]
     Merge,
-    /// Any red head.
     Any,
 }
 
-/// `attributionFrom`: `any` when any of the configs says so, else `merge`.
 pub fn attribution_from(configs: &[Option<&Value>]) -> CiAttribution {
     if configs.iter().flatten().any(|config| config.get("attribution").and_then(Value::as_str) == Some("any")) {
         CiAttribution::Any
@@ -488,24 +432,20 @@ pub fn attribution_from(configs: &[Option<&Value>]) -> CiAttribution {
     }
 }
 
-/// A watched repository. The workflow decides which ones those are.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CiTarget {
-    /// One fix in flight per project repository.
+    /// One fix in flight per key.
     pub key: String,
     pub project_id: String,
     pub repository_id: String,
     pub repository_name: String,
     pub slug: Option<String>,
     pub branch: String,
-    /// The workflow node that subscribed, so the fix leaves that node.
     pub node_id: Option<String>,
-    /// The Main branch CI trigger the status is published from.
     pub source_node_id: Option<String>,
     pub attribution: CiAttribution,
 }
 
-/// `mainCiNode`: the node a project's default-branch CI is published from, and whether it is the trigger.
 pub fn main_ci_node(configuration: &Value) -> Option<(String, bool)> {
     let view = project_workflow(configuration);
     if view.source != ProjectWorkflowSource::Saved {
@@ -518,12 +458,10 @@ pub fn main_ci_node(configuration: &Value) -> Option<(String, bool)> {
     view.workflow.nodes.iter().find(|node| agent(node, CI_AGENT)).map(|fix| (fix.id.clone(), false))
 }
 
-/// The watched targets a hook names: the same repository slug and default branch.
 pub fn targets_for_notice<'a>(targets: &'a [CiTarget], slug: &str, branch: &str) -> Vec<&'a CiTarget> {
     targets.iter().filter(|target| target.slug.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(slug)) && target.branch == branch).collect()
 }
 
-/// `ciStatusPayload`.
 pub fn ci_status_payload(target: &CiTarget, signal: &CiSignal) -> Value {
     json!({
         "repositoryId": target.repository_id,
@@ -536,9 +474,6 @@ pub fn ci_status_payload(target: &CiTarget, signal: &CiSignal) -> Value {
     })
 }
 
-/* ── The default branch ────────────────────────────────────────────────── */
-
-/// What a start answered (`OpenedWork`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenedWork {
     pub task_id: Option<String>,
@@ -553,7 +488,6 @@ impl OpenedWork {
         OpenedWork { task_id: None, workstream_id: None, state: "refused".into(), message: message.into() }
     }
 
-    /// An `OpenedWork` a handler answered, when the value is one.
     fn from_value(value: &Value) -> Option<OpenedWork> {
         let object = value.as_object()?;
         if !object.contains_key("state") || !object.contains_key("taskId") {
@@ -564,7 +498,6 @@ impl OpenedWork {
     }
 }
 
-/// A fix to open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FixWork {
     pub project_id: String,
@@ -574,7 +507,7 @@ pub struct FixWork {
     pub node_id: Option<String>,
 }
 
-/// A ticket for a person. It does not start an engineer.
+/// It does not start an engineer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersonWork {
     pub project_id: String,
@@ -582,17 +515,14 @@ pub struct PersonWork {
     pub objective: String,
 }
 
-/// A fix or a person's ticket to close.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CloseWork {
     pub task_id: String,
     pub workstream_id: Option<String>,
-    /// `done` or `cancelled`.
     pub task_status: &'static str,
     pub reason: String,
 }
 
-/// Where the responder reads and acts; [`Live`] in the server, a fake in tests.
 pub trait CiPorts: Sync {
     fn read<'a>(&'a self, target: &'a CiTarget) -> BoxFuture<'a, Option<CiSignal>>;
     fn logs<'a>(&'a self, repository_id: &'a str, runs: Vec<Value>) -> BoxFuture<'a, Vec<Value>>;
@@ -606,13 +536,11 @@ pub trait CiPorts: Sync {
     fn log(&self, message: &str);
 }
 
-/// One lock per key, so readings of one repository are applied in turn (`serial`).
 fn serial(key: &str) -> Arc<tokio::sync::Mutex<()>> {
     static TAILS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     TAILS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).entry(key.to_string()).or_default().clone()
 }
 
-/// `CiResponder.receive`: one repository's reading, from a webhook or a delivered status.
 pub async fn receive(ports: &dyn CiPorts, target: &CiTarget, webhook: Option<CiSignal>) -> Result<()> {
     let lock = serial(&target.key);
     let _turn = lock.lock().await;
@@ -689,7 +617,6 @@ async fn apply(ports: &dyn CiPorts, target: &CiTarget, signal: Option<&CiSignal>
     })
 }
 
-/// `pollLinkedDefaultBranches`: publish each watched head whose reading changed since the last poll. Answers how many.
 pub async fn poll_linked_default_branches<F, Fut>(ports: &dyn CiPorts, targets: &[CiTarget], publish: F) -> Result<usize>
 where
     F: Fn(CiTarget, CiSignal) -> Fut,
@@ -709,9 +636,6 @@ where
     Ok(published)
 }
 
-/* ── A ticket's branch ─────────────────────────────────────────────────── */
-
-/// A workstream whose branch CI went red, in a project whose workflow links `ci.failed` out of its Engineering node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BranchFailure {
     pub project_id: String,
@@ -728,7 +652,6 @@ pub struct BranchFailure {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchWatch {
-    /// The failing commit last sent back or escalated.
     pub sha: Option<String>,
     pub attempts: u32,
     pub escalation_task_id: Option<String>,
@@ -750,7 +673,7 @@ pub enum BranchAction {
     Ignore,
 }
 
-/// `decideBranch`: one failing commit goes back to the engineer once; after `max` sends the next new failure goes to a person, once.
+/// One failing commit goes back to the engineer once; after `max` sends the next new failure goes to a person, once.
 pub fn decide_branch(signal: Option<&CiSignal>, watch: &BranchWatch, max: u32) -> BranchAction {
     let Some(signal) = signal.filter(|signal| signal.status == "failed") else { return BranchAction::Ignore };
     if signal.sha.trim().is_empty() || watch.sha.as_deref() == Some(signal.sha.as_str()) {
@@ -762,11 +685,9 @@ pub fn decide_branch(signal: Option<&CiSignal>, watch: &BranchWatch, max: u32) -
     BranchAction::Send
 }
 
-/// Where a ticket branch's failure is read and sent; [`Live`] in the server, a fake in tests.
 pub trait BranchPorts: Sync {
     fn read_branch<'a>(&'a self, failure: &'a BranchFailure) -> BoxFuture<'a, Option<CiSignal>>;
     fn branch_logs<'a>(&'a self, repository_id: &'a str, runs: Vec<Value>) -> BoxFuture<'a, Vec<Value>>;
-    /// Publish `ci.failed` from the Engineering node. True when an engineer took it.
     fn send<'a>(&'a self, failure: &'a BranchFailure, payload: Value) -> BoxFuture<'a, Result<bool>>;
     fn record_person<'a>(&'a self, work: PersonWork) -> BoxFuture<'a, Result<Option<String>>>;
     fn branch_get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value>>;
@@ -774,7 +695,6 @@ pub trait BranchPorts: Sync {
     fn branch_log(&self, message: &str);
 }
 
-/// `respondToBranchFailure`: send a red ticket branch back to its engineer, dedupe it, or hand it to a person.
 pub async fn respond_to_branch_failure(ports: &dyn BranchPorts, failure: &BranchFailure) -> Result<BranchAction> {
     let lock = serial(&format!("branch:{}", failure.workstream_id));
     let _turn = lock.lock().await;
@@ -813,12 +733,10 @@ pub async fn respond_to_branch_failure(ports: &dyn BranchPorts, failure: &Branch
     Ok(action)
 }
 
-/// `ciFailedSource`: the Engineering node a link carries `ci.failed` out of; none when no link does.
 pub fn ci_failed_source(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode> {
     engineering_source(workflow, CI_FAILED_EVENT)
 }
 
-/// The Engineering node a link carries `event` out of; none when no link does.
 pub fn engineering_source<'a>(workflow: &'a ProjectWorkflow, event: &str) -> Option<&'a ProjectWorkflowNode> {
     let engineering = engineering_agent();
     workflow.nodes.iter().filter(|node| node_agent_ref(node) == Some(engineering)).find(|node| {
@@ -826,9 +744,6 @@ pub fn engineering_source<'a>(workflow: &'a ProjectWorkflow, event: &str) -> Opt
     })
 }
 
-/// The `ci.status_changed` a pull request's CI sends a review: the package is
-/// the workstream that opened it (as `pr.opened` names it), scoped to the
-/// pull request, green or red.
 pub fn pull_request_ci_payload(workstream_id: &str, task_id: Option<&str>, number: Option<i64>, remote_url: Option<&str>, branch: Option<&str>, passed: bool) -> Value {
     json!({
         "id": workstream_id,
@@ -842,11 +757,7 @@ pub fn pull_request_ci_payload(workstream_id: &str, task_id: Option<&str>, numbe
     })
 }
 
-/// A workstream's pull request CI newly read green or red: `ci.status_changed`
-/// from its project's Engineering node, naming the workstream, when a link
-/// carries that event out of Engineering (to a Review node, so an approval
-/// waiting on CI can finish). Publishing needs no CI plugin; with no link
-/// nothing is sent.
+/// Publishing needs no CI plugin; with no link out of Engineering nothing is sent.
 pub async fn on_pull_request_ci(reach: &Reach<'_>, workstream_id: &str, passed: bool) -> Result<()> {
     let row = sqlx::query(
         "select w.project_id, w.project_task_id, w.pr_number::bigint as pr_number, w.pr_url, w.branch, w.archived, r.remote_url, p.configuration
@@ -876,12 +787,9 @@ pub async fn on_pull_request_ci(reach: &Reach<'_>, workstream_id: &str, passed: 
     deliver_workflow_event(reach, None, &event).await.map(drop)
 }
 
-/* ── The server's side ─────────────────────────────────────────────────── */
-
-/// The production ports: the database, the forges through the plugin host, the board's commands.
 pub struct Live<'a> {
     pub reach: &'a Reach<'a>,
-    /// The status arrived at Engineering, which opens the fix itself. A CI fix node saved before that hands it on along `ticket.ready`.
+    /// False for a CI fix node saved before Engineering took `ci.status_changed`; it hands on along `ticket.ready`.
     pub direct: bool,
 }
 
@@ -894,7 +802,6 @@ impl Live<'_> {
         crate::domain::board_start::execute_command(self.reach, kind, payload, CI_RESPONDER_ACTOR).await
     }
 
-    /// `ciSource`: the forge that reads the repository's CI, the target and the default branch.
     async fn ci_source(&self, repository_id: &str) -> Result<Option<(String, String, String)>> {
         let row = sqlx::query("select remote_url, default_branch, ci_provider, ci_target from repos where id = $1").bind(repository_id).fetch_optional(self.reach.db).await?;
         let Some(row) = row else { return Ok(None) };
@@ -915,7 +822,6 @@ impl Live<'_> {
         Ok(target.filter(|target| !target.is_empty()).map(|target| (forge.id, target, branch)))
     }
 
-    /// `readBranch`: a branch's head (the default branch when `branch` is none); none when CI cannot be read.
     async fn read_head(&self, repository_id: &str, branch: Option<&str>) -> Option<CiSignal> {
         let (forge, target, default_branch) = self.ci_source(repository_id).await.ok()??;
         let branch = branch.filter(|branch| !branch.is_empty()).unwrap_or(&default_branch);
@@ -923,7 +829,7 @@ impl Live<'_> {
         signal_from_scope(&scope)
     }
 
-    /// `attachFailingLogs`: the first three runs with their failed jobs' logs.
+    /// The first three runs only.
     async fn attach_logs(&self, repository_id: &str, runs: Vec<Value>) -> Vec<Value> {
         let Ok(Some((forge, target, _))) = self.ci_source(repository_id).await else { return runs };
         let mut enriched = Vec::with_capacity(runs.len());
@@ -1074,7 +980,6 @@ impl BranchPorts for Live<'_> {
     }
 }
 
-/// `engineerThroughWorkflow`: ask the project's workflow to start an engineer along `ticket.ready`.
 async fn engineer_through_workflow(reach: &Reach<'_>, work: &FixWork) -> Result<OpenedWork> {
     let payload = json!({ "start": "immediate", "projectId": work.project_id, "repositoryId": work.repo_id, "title": work.title, "objective": work.objective });
     let event = WorkflowEvent { project_id: work.project_id.clone(), kind: "ticket.ready".into(), source_node_id: work.node_id.clone(), payload };
@@ -1089,7 +994,6 @@ async fn engineer_through_workflow(reach: &Reach<'_>, work: &FixWork) -> Result<
     }))
 }
 
-/// `findMergeCulprit`: the workstream whose last observed change request has `sha` as its merge commit.
 pub async fn find_merge_culprit(db: &sqlx::PgPool, repository_id: &str, sha: &str) -> Result<Option<MergeCulprit>> {
     let wanted = sha.trim().to_lowercase();
     if wanted.is_empty() {
@@ -1113,7 +1017,6 @@ pub async fn find_merge_culprit(db: &sqlx::PgPool, repository_id: &str, sha: &st
     }))
 }
 
-/// `watchedRepositories`: each repository of a project whose saved workflow lists Main branch CI (or, before it, CI fix).
 pub async fn watched_repositories(db: &sqlx::PgPool) -> Result<Vec<CiTarget>> {
     let projects = sqlx::query("select id, name, configuration from projects").fetch_all(db).await?;
     let mut targets = Vec::new();
@@ -1145,7 +1048,6 @@ pub async fn watched_repositories(db: &sqlx::PgPool) -> Result<Vec<CiTarget>> {
     Ok(targets)
 }
 
-/// `publishCiStatus`: `ci.status_changed` for one watched repository, from its Main branch CI trigger.
 pub async fn publish_ci_status(reach: &Reach<'_>, target: &CiTarget, signal: &CiSignal) -> Result<()> {
     let event = WorkflowEvent {
         project_id: target.project_id.clone(),
@@ -1156,7 +1058,6 @@ pub async fn publish_ci_status(reach: &Reach<'_>, target: &CiTarget, signal: &Ci
     deliver_workflow_event(reach, None, &event).await.map(drop)
 }
 
-/// `onCiStatus`: one delivered `ci.status_changed`: decide, then open (or hand on) one fix.
 async fn on_ci_status(reach: &Reach<'_>, call: &WorkflowCall<'_>) -> Result<()> {
     let payload = call.payload;
     let Some(repository_id) = payload.get("repositoryId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return Ok(()) };
@@ -1177,7 +1078,6 @@ async fn on_ci_status(reach: &Reach<'_>, call: &WorkflowCall<'_>) -> Result<()> 
     receive(&Live { reach, direct }, &target, signal_from_status_payload(payload)).await
 }
 
-/// A checked hook's notice, published for each watched repository it names (`publishHook`).
 pub async fn publish_hook(reach: &Reach<'_>, notice: HookNotice) -> Result<()> {
     let (slug, branch) = match &notice {
         HookNotice::Ignore => return Ok(()),
@@ -1198,7 +1098,6 @@ pub async fn publish_hook(reach: &Reach<'_>, notice: HookNotice) -> Result<()> {
     Ok(())
 }
 
-/// `branchFailureFor`: the failure to act on for a workstream whose CI read red, or none when nothing would take it.
 pub async fn branch_failure_for(db: &sqlx::PgPool, workstream_id: &str) -> Result<Option<BranchFailure>> {
     let row = sqlx::query(
         "select w.id, w.project_id, w.repo_id, w.branch, w.title, w.status, w.archived, p.configuration
@@ -1234,7 +1133,6 @@ pub async fn branch_failure_for(db: &sqlx::PgPool, workstream_id: &str) -> Resul
     }))
 }
 
-/// A workstream's branch CI newly read as failed (`setBranchCiFailedListener`): act on it while the plugin is enabled.
 pub async fn on_branch_ci_failed(reach: &Reach<'_>, workstream_id: &str) -> Result<()> {
     if !plugin_enabled(reach.db, CI_PLUGIN_ID).await? {
         return Ok(());
@@ -1245,7 +1143,6 @@ pub async fn on_branch_ci_failed(reach: &Reach<'_>, workstream_id: &str) -> Resu
     Ok(())
 }
 
-/// The backup poll: every `CI_RESPONDER_POLL_MS` (15 minutes by default; `0` is off), while the plugin is enabled.
 pub fn poll_loop(host: Arc<PluginHost>) {
     let interval = ci_poll_interval_ms(std::env::var("CI_RESPONDER_POLL_MS").ok().as_deref());
     if interval == 0 {
@@ -1278,7 +1175,6 @@ impl NativePlugin for CiResponderPlugin {
         CI_PLUGIN_ID
     }
 
-    /// Main branch CI → Engineering is the flow; CI fix is a node saved before it.
     fn workflow(&self) -> Vec<NativeBinding> {
         vec![
             NativeBinding { agent: engineering_agent().to_string(), event: CI_STATUS_EVENT },
@@ -1299,7 +1195,7 @@ fn truthy(value: Option<&Value>) -> bool {
     autopilot_contracts::js::truthy(value)
 }
 
-/// `String(value)`.
+/// JavaScript `String(value)`.
 fn js_string(value: Option<&Value>) -> String {
     autopilot_contracts::js::to_string(value).unwrap_or_default()
 }
@@ -1358,7 +1254,6 @@ mod tests {
         reads: usize,
     }
 
-    /// The default-branch responder's world, in memory.
     struct Fake(Mutex<State>);
 
     impl Fake {
@@ -1375,7 +1270,6 @@ mod tests {
             self.0.lock().unwrap()
         }
 
-        /// `CiResponder.tick`: read the target and decide.
         async fn tick(&self, target: &CiTarget) {
             receive(self, target, None).await.unwrap();
         }
@@ -1425,7 +1319,7 @@ mod tests {
         }
     }
 
-    /// Each test its own repository key, so the per-key lock is not shared between tests.
+    /// A distinct key per test, so the per-key lock is not shared between tests.
     fn keyed(key: &str) -> CiTarget {
         CiTarget { key: key.into(), ..target() }
     }
@@ -1625,7 +1519,6 @@ mod tests {
     }
 
     async fn poll_published(fix: &Fake, target: &CiTarget, statuses: &Mutex<Vec<CiSignal>>) -> usize {
-        // Each publish is delivered to the same watch, as `ci.status_changed` is.
         let published = Mutex::new(Vec::new());
         let count = poll_linked_default_branches(fix, std::slice::from_ref(target), |target, signal| {
             published.lock().unwrap().push((target, signal));
@@ -1672,8 +1565,6 @@ mod tests {
         assert_eq!(poll_published(&fix, &target, &statuses).await, 1);
         assert_eq!(fix.state().closed.iter().map(|work| work.workstream_id.clone()).collect::<Vec<_>>(), [Some("ws_1".to_string())]);
     }
-
-    /* ── CI in the workflow ─────────────────────────────────────────── */
 
     fn ci_workflow(nodes: Vec<Value>, links: Vec<Value>) -> Value {
         let mut all_nodes = vec![
@@ -1731,8 +1622,6 @@ mod tests {
         let looped = parsed(ci_workflow(vec![], vec![json!({ "from": "engineering", "to": "engineering", "trigger": CI_FAILED_EVENT })]));
         assert_eq!(ci_failed_source(&looped).map(|node| node.id.as_str()), Some("engineering"));
     }
-
-    /* ── Attribution ────────────────────────────────────────────────── */
 
     #[tokio::test]
     async fn a_merge_that_breaks_main_starts_one_fix_naming_the_checks_and_the_culprit() {
@@ -1796,8 +1685,6 @@ mod tests {
         fix.tick(&target).await;
         assert_eq!(fix.state().opened.len(), 2, "a new breakage is a new attempt, not an escalation");
     }
-
-    /* ── A ticket's branch ──────────────────────────────────────────── */
 
     #[derive(Default)]
     struct BranchState {

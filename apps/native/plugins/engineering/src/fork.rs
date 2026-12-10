@@ -1,8 +1,3 @@
-//! "Continue in a new workstream": the web's fork dialog in `DetailPane.tsx`,
-//! choosing a harness instance (account) and model with the shared picker.
-//! It posts `workstream.forkTranscript`; the host selects the workstream it
-//! returns.
-
 use autopilot_kit::screen;
 use autopilot_shared::api::{run_command, ApiClient, Project, Workstream};
 use autopilot_shared::harness::{HarnessPolicy, InstanceChoice, PickerContext};

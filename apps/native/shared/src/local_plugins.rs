@@ -1,28 +1,19 @@
-//! Plugins whose client code this computer has agreed to build into its app.
-//!
-//! The control plane says which plugins are installed; a plugin's client half
-//! is Rust code compiled into the app, so each computer decides for itself
-//! whether to build it. The decision is a line in a file beside the app's
-//! state, which the launcher (`scripts/plugins.mjs`) reads before it fetches
-//! and builds anything.
+//! The launcher (`scripts/plugins.mjs`) reads the approval file before it fetches and builds anything.
 
 use crate::layout::PluginSource;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The exit code that asks the launcher to rebuild with the approved plugins
-/// and start the app again.
+/// Asks the launcher to rebuild with the approved plugins and start the app again.
 pub const RELAUNCH_EXIT_CODE: i32 = 75;
 /// Set by the launcher, so the app knows a relaunch will be acted on.
 pub const LAUNCHER_ENV: &str = "AUTOPILOT_NATIVE_LAUNCHER";
-/// How to start the app through the launcher.
 pub const LAUNCH_COMMAND: &str = "pnpm native";
 
 /// Names another folder for the app's own files, for a second setup on one computer.
 pub const SUPPORT_DIR_ENV: &str = "AUTOPILOT_NATIVE_SUPPORT_DIR";
 
-/// Where this computer keeps the app's own files.
 pub fn support_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(SUPPORT_DIR_ENV).filter(|dir| !dir.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -42,9 +33,7 @@ pub fn launched_by_script() -> bool {
     std::env::var_os(LAUNCHER_ENV).is_some()
 }
 
-/// What an approval is for: one plugin from one source at one revision, so a
-/// plugin that moves to other code is asked about again. `None` for a source
-/// there is nothing to fetch from.
+/// Keyed by source revision, so a plugin that moves to other code is asked about again.
 pub fn approval_key(id: &str, source: &PluginSource) -> Option<String> {
     match source {
         PluginSource::Git { url, rev } => Some(format!("{id}|git|{url}|{rev}")),
@@ -74,7 +63,6 @@ pub fn approved(dir: &Path, key: &str) -> bool {
     read(dir).approved.iter().any(|entry| entry == key)
 }
 
-/// Record that this computer may build the plugin `key` names.
 pub fn approve(dir: &Path, key: &str) -> io::Result<()> {
     let mut approvals = read(dir);
     if approvals.approved.iter().any(|entry| entry == key) {

@@ -1,12 +1,4 @@
-//! A playbook command a reviewer asked to run in a workstream's checkout,
-//! without a shell.
-//!
-//! The checkout is the path the control plane named (a shared data
-//! directory), this runtime's own worktree, or one prepared for the request
-//! when the control plane sent a `checkout` (see `checkout.rs`). `{out}` is a
-//! PNG to write and `{route}` the screen, for a capture. A missing checkout, a
-//! command that cannot start and a non-zero exit are all answered, never
-//! raised, so the reviewer sees why; `checkout` in the answer says which.
+//! Runs without a shell; every failure is answered, never raised, so the reviewer sees why.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -35,7 +27,6 @@ fn answer(request_id: &str, ok: bool, detail: impl Into<String>, output: Option<
     WorkspaceExecResult { request_id: request_id.to_owned(), ok, detail: detail.into(), output, screenshot, checkout: None, exit_code: None }
 }
 
-/// The command in the checkout this runtime already has.
 pub async fn exec_in_workspace(request: &WorkspaceExec, transport: &GitTransport, limit: Duration) -> WorkspaceExecResult {
     let id = &request.request_id;
     let cwd = request
@@ -54,7 +45,6 @@ pub async fn exec_in_workspace(request: &WorkspaceExec, transport: &GitTransport
     result
 }
 
-/// What a request runs with beyond the request itself.
 pub struct ExecContext<'a> {
     pub transport: &'a GitTransport,
     /// Opens the forge credential sealed to this runtime.
@@ -64,7 +54,6 @@ pub struct ExecContext<'a> {
     pub on_progress: &'a (dyn Fn(&str) + Sync),
 }
 
-/// Prepare the checkout when the request carries one, then run the command in it.
 pub async fn exec_with_checkout(request: &WorkspaceExec, ctx: &ExecContext<'_>, limit: Duration) -> WorkspaceExecResult {
     let Some(checkout) = request.checkout.as_ref() else { return exec_in_workspace(request, ctx.transport, limit).await };
     let id = &request.request_id;
@@ -86,7 +75,6 @@ pub async fn exec_with_checkout(request: &WorkspaceExec, ctx: &ExecContext<'_>, 
     }
 }
 
-/// Run the request's command in `cwd`.
 async fn exec_in(request: &WorkspaceExec, cwd: &std::path::Path, limit: Duration) -> WorkspaceExecResult {
     let id = &request.request_id;
     let capture = request.action == "capture";
@@ -193,7 +181,6 @@ async fn run(
     answer(id, true, detail, Some(output), Some(screenshot))
 }
 
-/// Run a request with the standard time limit.
 pub async fn handle(request: &WorkspaceExec, ctx: &ExecContext<'_>) -> WorkspaceExecResult {
     exec_with_checkout(request, ctx, RUN_LIMIT).await
 }
@@ -241,7 +228,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_blank_capture_is_not_attached() {
-        // A 1x1 PNG: one pixel is one colour, which is what a locked screen gives.
+        // One pixel is one colour, which is what a locked screen gives.
         const ONE_PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let root = tempfile::tempdir().unwrap();
         let transport = GitTransport { data_dir: root.path().into(), control_base: String::new() };

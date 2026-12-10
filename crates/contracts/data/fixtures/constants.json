@@ -3374,7 +3374,6 @@
   "STEP_NEVER_RAN": "This step never ran: no agent started on it.",
   "STEP_RAN_QUIETLY": "The agent ran but reported no turns.",
   "STEP_TURNS_NOT_RECORDED": "No agent turns were recorded: this step ran before node runs kept them.",
-  "STREAM_API_NOTIFY_CHANNEL": "autopilot_stream_api",
   "STREAM_HINT_KINDS": [
     "planning",
     "design",

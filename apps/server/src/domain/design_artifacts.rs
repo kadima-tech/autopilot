@@ -1,11 +1,3 @@
-//! The built-in artifacts the stage engine compiles itself: the spec a
-//! picked design is turned into, and the handoff a pinned spec becomes. Port
-//! of `compileDesignArtifact` (its `spec` stage) and `compileDesignHandoff` in
-//! `apps/plugin-host/src/domain/design-artifacts.ts`. The built-in Brief, Critique and
-//! Directions compilers are not ported: every stage that reaches them runs on
-//! a harness through the design turn instead (`design_stage::run_design_stage`
-//! compiles only a spec without an agent).
-
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -16,8 +8,6 @@ use serde_json::{json, Value};
 
 use crate::domain::design_artifact_contract::expected_artifact_format;
 
-/// `DesignStageContext`: what one stage is compiled from. Versions and
-/// directions are the stored JSON the TypeScript read model holds.
 pub struct StageContext<'a> {
     pub review: &'a Value,
     pub pack: Option<&'a DesignSkillPack>,
@@ -163,7 +153,6 @@ fn review_prefix(context: &StageContext<'_>) -> String {
     format!("_{intent} · {}{pack} · version {}_", mode_label(text(context.review, "mode")), context.version_number)
 }
 
-/// The newest directions version for which `matches` holds.
 fn latest_directions<'a>(context: &'a StageContext<'_>, matches: impl Fn(&Value) -> bool) -> Option<&'a Value> {
     context.prior_versions.iter().rev().find(|version| version["stage"] == "directions" && matches(&version["artifact"]))
 }
@@ -391,7 +380,7 @@ fn prototype_html(context: &StageContext<'_>, direction: &Value) -> String {
     )
 }
 
-/// `specArtifact`: the spec for the chosen design, compiled without an agent.
+/// Compiled without an agent.
 pub fn compile_spec(context: &StageContext<'_>) -> Result<Value, String> {
     let direction = chosen_direction(context)?;
     let mode = text(context.review, "mode");
@@ -457,7 +446,6 @@ pub fn compile_spec(context: &StageContext<'_>) -> Result<Value, String> {
     Ok(artifact)
 }
 
-/// `compileDesignHandoff`: the handoff a pinned spec becomes.
 pub fn compile_handoff(context: &StageContext<'_>, pinned_spec: &Value, direction: Option<&Value>, ticket: (&str, &str)) -> Value {
     let (ticket_id, ticket_title) = ticket;
     let title = text(context.review, "title");

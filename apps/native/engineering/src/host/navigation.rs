@@ -1,8 +1,3 @@
-//! The window's navigation (`autopilot_shared::navigation`): All Projects at
-//! the top, and each project's sub-views from its stored workflow. The host
-//! reads every project's workflow, keeps the sub-view each project showed
-//! last, and shows a scope's start view when the user picks a tab.
-
 use super::data::Inbound;
 use super::AppWindow;
 use autopilot_plugin::intents;
@@ -13,7 +8,6 @@ use autopilot_shared::projects::workflow::ProjectWorkflow;
 use gpui::{App, Context, Window};
 
 impl AppWindow {
-    /// The views the toggle lists for the selected tab.
     pub(super) fn nav_views(&self, cx: &App) -> Vec<NavView> {
         let app = self.app(cx);
         match app.scope.project_id() {
@@ -22,8 +16,6 @@ impl AppWindow {
         }
     }
 
-    /// The view `id` names: one the selected tab lists (by route or workflow
-    /// node id), a layout view, or a sub-view of any project's workflow.
     pub(super) fn find_nav(&self, id: &str, cx: &App) -> Option<NavView> {
         if let Some(view) = navigation::find(&self.nav_views(cx), id) {
             return Some(view.clone());
@@ -46,14 +38,11 @@ impl AppWindow {
         self.find_nav(id, cx).map(|view| view.entry)
     }
 
-    /// The toggle's entries and the selected one.
     pub(super) fn nav_toggle(&self, cx: &App) -> (Vec<NavView>, Option<usize>) {
         let active = (!self.active.is_empty()).then(|| self.find_nav(&self.active, cx)).flatten();
         navigation::toggle(self.nav_views(cx), active)
     }
 
-    /// The tab the user picked: select it and show where it opens (a
-    /// project's last sub-view, else Planning; the portfolio for All Projects).
     pub(super) fn select_scope(&mut self, scope: ProjectScope, window: &mut Window, cx: &mut Context<Self>) {
         self.set_scope(scope, cx);
         self.show_scope_start(window, cx);
@@ -72,7 +61,6 @@ impl AppWindow {
         }
     }
 
-    /// Note the sub-view the selected project shows, for its tab to reopen on.
     pub(super) fn remember_view(&mut self, cx: &App) {
         let Some(project) = self.app(cx).scope.project_id().map(str::to_owned) else {
             return;
@@ -82,8 +70,7 @@ impl AppWindow {
         }
     }
 
-    /// Read a project's workflow. Until it answers (or when it fails) the
-    /// project has the default, so Planning is always there.
+    /// Until it answers, or when it fails, the project has the default workflow, so Planning is always there.
     pub(super) fn load_workflow(&mut self, project: &str, cx: &mut Context<Self>) {
         let id = project.to_owned();
         let sender = self.inbound.clone();
@@ -98,8 +85,6 @@ impl AppWindow {
         );
     }
 
-    /// A workflow read. When the selected project's sub-views changed and the
-    /// view on show is no longer one of them, its tab moves to its start view.
     pub(super) fn apply_workflow(
         &mut self,
         project: String,

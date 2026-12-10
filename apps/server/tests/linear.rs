@@ -1,8 +1,3 @@
-//! The Linear sync and claim (`plugins/linear/sync.rs`) against a real
-//! database and an in-memory Linear: imports, pulls that never start work,
-//! local edits pushed back, claims, a card moved mid-sync keeping its move,
-//! and local cards exported.
-
 mod support;
 
 use std::sync::{Arc, Mutex};
@@ -40,7 +35,6 @@ struct Remote {
 /// An issue whose update is held, and who to tell when it is reached.
 type UpdateHook = Arc<Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>>;
 
-/// A tiny Linear: a team's states and issues, honouring the cursor, updates and creates.
 #[derive(Clone)]
 struct FakeLinear {
     remote: Arc<Mutex<Remote>>,
@@ -249,7 +243,6 @@ async fn a_claim_assigns_the_connected_user_and_a_claimed_move_is_pushed_not_pul
     sync(&db, &linear).await;
     let id = task(&db, "select id from project_tasks where external_id = 'issue_1'").await["id"].as_str().unwrap().to_string();
 
-    // The board drop: the card moves, then the start path claims the ticket.
     sqlx::query("update project_tasks set status = 'in_progress', updated_at = now() where id = $1").bind(&id).execute(&db).await.unwrap();
     let claimed = claim(&db, &linear, &id, None).await.unwrap();
     assert_eq!((claimed["ok"].as_bool(), claimed["claimed"].as_bool(), claimed["assignee"]["id"].as_str()), (Some(true), Some(true), Some("user_me")));
@@ -257,7 +250,6 @@ async fn a_claim_assigns_the_connected_user_and_a_claimed_move_is_pushed_not_pul
     let card = task(&db, &format!("select * from project_tasks where id = '{id}'")).await;
     assert_eq!((card["assignee_id"].as_str(), card["assignee_name"].as_str()), (Some("user_me"), Some("Autopilot")));
 
-    // Someone edits the ticket in Linear before the next sync.
     linear.edit(0, |issue| {
         issue["description"] = json!("Edited in Linear.");
         issue["updatedAt"] = json!("2026-01-04T10:00:00.000Z");
@@ -278,8 +270,7 @@ async fn a_card_moved_while_a_sync_is_talking_to_linear_keeps_its_move() {
     sync(&db, &linear).await;
     let second = task(&db, "select id from project_tasks where external_id = 'issue_2'").await["id"].as_str().unwrap().to_string();
 
-    // The next pass pushes ENG-1 (renamed here) and pulls ENG-2 (renamed in
-    // Linear). While ENG-1's push is in flight the user drags ENG-2's card.
+    // While ENG-1's push is in flight the user drags ENG-2's card.
     sqlx::query("update project_tasks set title = 'Renamed here', updated_at = now() where external_id = 'issue_1'").execute(&db).await.unwrap();
     linear.edit(1, |issue| {
         issue["title"] = json!("Renamed in Linear");

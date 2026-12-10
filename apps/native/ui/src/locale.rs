@@ -1,10 +1,5 @@
-//! The system's locale and time zone, read from Foundation, for
-//! [`autopilot_shared::locale`]. Off macOS the shared default (en-US in UTC)
-//! stays.
-
 use autopilot_shared::locale::{self, Locale};
 
-/// Read the system's locale and make it the one formatting uses.
 pub fn init() {
     if let Some(locale) = system() {
         locale::set(locale);

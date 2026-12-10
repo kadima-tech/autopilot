@@ -1,6 +1,3 @@
-//! How fresh what Autopilot knows about a workstream's repository is: every
-//! read of its forge state, answered or not (`recordRepositoryReading`).
-
 use autopilot_contracts::js;
 use sqlx::PgPool;
 

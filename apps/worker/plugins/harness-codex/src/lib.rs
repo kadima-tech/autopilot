@@ -1,6 +1,3 @@
-//! Codex CLI on the worker: `codex exec --json` for API-key and machine
-//! logins, `codex app-server` for subscription runs through the credential
-//! broker, plus its ChatGPT account, plan usage and model list.
 
 mod adapter;
 pub mod app_server;
@@ -53,7 +50,6 @@ impl WorkerHarness for Codex {
     }
 }
 
-/// The plugin `autopilot.harness-codex`.
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-codex", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Codex)] }
 }

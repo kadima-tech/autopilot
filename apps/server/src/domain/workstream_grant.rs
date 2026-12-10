@@ -1,14 +1,4 @@
-//! Building a workstream run's lease. Port of
-//! `WorkstreamTurnSource.claimRun`, `claimCandidate` and `grant`
-//! (`apps/api/src/domain/chat/sources/workstream.ts`): the waits a candidate
-//! can be refused for, the workspace mode, the checkout, the briefs and
-//! snapshots, the tool grants, the project's MCPs and vault files, the
-//! account's credential and broker capability, the harness session to resume
-//! and the forge credential (through the plugin host).
-//!
-//! Preparing a `mirror` workstream's repository (`prepareWorkstream`, a clone
-//! that can take minutes) runs in the background (`workstream_prepare`); it
-//! wakes dispatch when it is done.
+//! Preparing a `mirror` workstream's repository (a clone that can take minutes) runs in the background and wakes dispatch when done.
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
@@ -62,7 +52,7 @@ use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_brief::run_kickoff_brief;
 use crate::stream::publish;
 
-/// Queued workstream runs with what a claim reads; `dispatch.rs` selects from the same rows.
+/// `dispatch.rs` selects from the same rows.
 const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
         w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
@@ -76,7 +66,6 @@ const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch
 pub const PROJECT_VAULT_WAIT: &str =
     "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
 
-/// What dispatch knows of the connection it leases to.
 pub struct ClaimOptions<'a> {
     pub runtime_id: &'a str,
     /// The `git` transport: the worker fetches its own checkout.
@@ -100,12 +89,10 @@ fn text(row: &Row, key: &str) -> Option<String> {
     }
 }
 
-/// `String(x ?? fallback)` over a row's column.
 fn text_or(row: &Row, key: &str, fallback: &str) -> String {
     text(row, key).unwrap_or_else(|| fallback.to_string())
 }
 
-/// `x ? String(x) : null`, as the TypeScript reads optional ids.
 fn id(row: &Row, key: &str) -> Option<String> {
     text(row, key).filter(|value| !value.is_empty())
 }
@@ -140,9 +127,7 @@ fn fail(message: impl Into<String>) -> GrantError {
     GrantError::Failed(message.into())
 }
 
-/// `claimRun`: lease the queued run dispatch chose for this runtime, or `None`.
-/// A granted lease's frame is returned to send; the workstream's chat hears
-/// about it.
+/// A granted lease's frame is returned to send; the workstream's chat hears about it.
 pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str) -> Result<Option<Value>> {
     let context = hub.run_context();
     let db = hub.db();
@@ -160,7 +145,7 @@ pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str
     Ok(lease)
 }
 
-/// `claimCandidate`: grant one candidate, or record why it waits; a run that cannot be leased at all fails.
+/// A run that cannot be leased at all fails.
 async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>, run: &Row) -> Result<Option<Value>> {
     let db = hub.db();
     let run_id = text_or(run, "id", "");
@@ -175,8 +160,7 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         }
     }
     let outcome = async {
-        // A question reads the conversation only: it needs no checkout, so
-        // nothing about the branch, the vault or the workspace can hold it back.
+        // A question reads the conversation only, so nothing about the branch, the vault or the workspace can hold it back.
         if text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE) {
             let resolved = lease_credential_for(db, options.runtime_id, id(run, "profile_id").as_deref()).await?;
             if !resolved.ok {
@@ -268,7 +252,7 @@ fn identity(run: &Row) -> RunIdentity {
     }
 }
 
-/// `failUnleasedRun`: fail a run that never reached a worker, and say why on its workstream.
+/// Fail a run that never reached a worker, and say why on its workstream.
 pub async fn fail_unleased_run(db: &PgPool, run: &Row, error: &str, shown: &str, code: Option<&str>) -> Result<()> {
     let workstream_id = text_or(run, "workstream_id", "");
     let run_id = text_or(run, "id", "");
@@ -290,7 +274,7 @@ pub async fn fail_unleased_run(db: &PgPool, run: &Row, error: &str, shown: &str,
     Ok(())
 }
 
-/// `noteWaiting`: why a queued run cannot be leased (`None`: it can again), told to its chat when that is news.
+/// A `None` reason means it can be leased again; the chat hears it when that is news.
 async fn note_waiting(db: &PgPool, run: &Row, reason: Option<&str>) -> Result<(), GrantError> {
     let mut tx = db.begin().await?;
     let changed: Option<String> =
@@ -312,7 +296,7 @@ async fn can_open_project_files(db: &PgPool, runtime_id: &str, repo_id: &str) ->
     Ok(stored.is_none() || runtime_vault_access_ok(db, runtime_id).await?)
 }
 
-/// `forgeAccess`: whether a runtime that pushes to forges could work on this repository from its forge.
+/// Whether a runtime that pushes to forges could work on this repository from its forge.
 async fn forge_access(db: &PgPool, context: &RunContext, options: &ClaimOptions<'_>, repo_id: &str) -> Result<(bool, bool), GrantError> {
     if !options.git || !options.forge_workspace {
         return Ok((false, false));
@@ -324,15 +308,12 @@ async fn forge_access(db: &PgPool, context: &RunContext, options: &ClaimOptions<
     Ok((provider_id != crate::domain::providers::LOCAL_PROVIDER, !forge["access"].is_null()))
 }
 
-/// `providerForRemote` as `(id, label)`.
 fn provider(context: &RunContext, remote_url: Option<&str>, explicit: Option<&str>) -> (String, String) {
     let provider = context.plugin_host.provider_for_remote(remote_url, explicit);
     (provider.id().to_string(), provider.label().to_string())
 }
 
-/// `forgeRemote`: the repository's forge remote with its git credential sealed
-/// to the runtime's approved key (null `access` without a key or credential),
-/// or `None` when it has no network remote.
+/// Null `access` without a key or credential; `None` when the repository has no network remote.
 async fn forge_remote(db: &PgPool, context: &RunContext, runtime_id: &str, remote_url: Option<&str>) -> Result<Option<Value>, GrantError> {
     let url = remote_url.map(str::trim).unwrap_or_default();
     if url.is_empty() || remote_host(Some(url)).is_none() {
@@ -344,8 +325,7 @@ async fn forge_remote(db: &PgPool, context: &RunContext, runtime_id: &str, remot
     Ok(Some(json!({ "url": url, "access": access, "refreshUrl": FORGE_ACCESS_PATH })))
 }
 
-/// `interruptedAttempt`: the title of the workstream's previous attempt when it
-/// ended without finishing on its own terms, so its leftovers are kept.
+/// The previous attempt's title when it ended without finishing on its own terms, so its leftovers are kept.
 async fn interrupted_attempt(db: &PgPool, workstream_id: &str, run_id: &str) -> Result<Option<String>, GrantError> {
     let previous = sqlx::query(
         "select r.status, r.mode, t.title
@@ -381,7 +361,7 @@ async fn project_configuration(db: &PgPool, workstream_id: &str) -> Result<Value
     Ok(Value::Object(effective_configuration(db, &stored.flatten().unwrap_or(Value::Null)).await?))
 }
 
-/// `assertStillRunnable`: the harness may have been unassigned or its account deleted while the run waited.
+/// The harness may have been unassigned or its account deleted while the run waited.
 async fn assert_still_runnable(db: &PgPool, run: &Row) -> Result<(), GrantError> {
     let configuration = project_configuration(db, &text_or(run, "workstream_id", "")).await?;
     let adapter = text_or(run, "adapter", "");
@@ -418,7 +398,6 @@ async fn question_transcript(db: &PgPool, workstream_id: &str) -> sqlx::Result<S
     })
 }
 
-/// `err.message.split("\n").slice(-3).join(" ")`.
 fn last_lines(message: &str) -> String {
     let lines: Vec<&str> = message.split('\n').collect();
     lines[lines.len().saturating_sub(3)..].join(" ")
@@ -428,7 +407,7 @@ fn truncate_120(text: &str) -> String {
     autopilot_contracts::js::truncate(text, 120)
 }
 
-/// `gitLease`: the `git` block for a worker that cannot see the mirror.
+/// The `git` block for a worker that cannot see the mirror.
 async fn git_lease(
     hub: &WorkerHub,
     context: &RunContext,
@@ -481,7 +460,7 @@ async fn git_lease(
     Ok(lease)
 }
 
-/// `forgeLease`: the `git` block of a forge workspace. A missing credential fails the lease.
+/// A missing credential fails the lease.
 async fn forge_lease(
     db: &PgPool,
     context: &RunContext,
@@ -522,7 +501,6 @@ fn mirrors<'a>(hub: &'a WorkerHub, context: &'a RunContext) -> Mirrors<'a> {
     Mirrors { db: hub.db(), data_dir: &context.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS }
 }
 
-/// `grant`: the lease itself, its row, its snapshots and the events that record it.
 async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>, run: &Row, credential: Value, mode: &str) -> Result<Value, GrantError> {
     let db = hub.db();
     let runtime_id = options.runtime_id;

@@ -1,8 +1,3 @@
-//! Recording discovery (`POST /api/agent/tools/discovery`) answers as
-//! recorded: every refusal and its wording, a record of each shape, and the
-//! ticket's record, approvals and workstream events each leaves
-//! (`tests/support/parity.rs`; `docs/server.md` says how a group is recorded).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -17,14 +12,12 @@ async fn exec(db: &sqlx::PgPool, statement: &str) {
     sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
 }
 
-/// The approval ids this server generated, which also appear inside messages.
 async fn mask_approvals(db: &sqlx::PgPool, value: &Value) -> Value {
     let ids: Vec<String> = sqlx::query_scalar("select id from approvals").fetch_all(db).await.unwrap();
     let text = ids.iter().fold(serde_json::to_string(value).unwrap(), |text, id| text.replace(id, "<generated>"));
     serde_json::from_str(&text).unwrap()
 }
 
-/// One record with the run token as a bearer header (or none).
 async fn record(check: &mut Check<'_>, db: &sqlx::PgPool, token: Option<&str>, body: Value) {
     let mut request = check.server.http.post(format!("{}{PATH}", check.server.base)).json(&body);
     if let Some(token) = token {
@@ -37,7 +30,6 @@ async fn record(check: &mut Check<'_>, db: &sqlx::PgPool, token: Option<&str>, b
     check.observe(&format!("POST {PATH} as {}", token.unwrap_or("nobody")), Some(body), (status, answer));
 }
 
-/// What the record left: the ticket's discovery, the approvals and the events, then cleared for the next.
 async fn left(check: &mut Check<'_>, db: &sqlx::PgPool, label: &str) {
     let mut rows = serde_json::Map::new();
     // The PM's report on an approval lands in its own chat whenever its process gets to it.
@@ -55,7 +47,6 @@ async fn left(check: &mut Check<'_>, db: &sqlx::PgPool, label: &str) {
     exec(db, "delete from events").await;
 }
 
-/// The ticket's discovery back to "discovering", as the run's start leaves it.
 async fn discovering(db: &sqlx::PgPool, extra: Value) {
     let mut discovery = json!({
         "status": "discovering", "inspected": [], "couldNotInspect": [], "risks": [], "summary": "", "recommendation": null,
@@ -129,7 +120,6 @@ fn options() -> Value {
     ])
 }
 
-/// Who may record, on which ticket, and every refusal of the record itself.
 async fn refusals(check: &mut Check<'_>, db: &sqlx::PgPool) {
     let proceed = json!({ "recommendation": "proceed", "inspected": INSPECTED });
     for token in [None, Some("tok-unknown"), Some("tok-disc-done"), Some("tok-disc-pinned"), Some("tok-disc-design"), Some("tok-disc-fresh"), Some("tok-disc-loose")] {
@@ -168,7 +158,6 @@ async fn refusals(check: &mut Check<'_>, db: &sqlx::PgPool) {
     left(check, db, "nothing recorded").await;
 }
 
-/// A record of each shape, with what it left.
 async fn records(check: &mut Check<'_>, db: &sqlx::PgPool) {
     let asked = json!({ "asked": ["Autopilot control plane · asked the user"] });
     let cases: Vec<(&str, Value, Option<&str>, Value)> = vec![

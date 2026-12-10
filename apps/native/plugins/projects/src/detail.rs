@@ -1,8 +1,3 @@
-//! A project's page: the header (stage, organisation, description, the next
-//! actions, figures), the area strip, Overview (what is happening) and
-//! Design's way into the Design screen, and the Repositories, Rules and
-//! Skills settings pages (shown by the Settings tab of the Planning view).
-
 use super::playbook::PlaybookEditor;
 use super::services::ServicesPanel;
 use super::{columns, empty, panel, prose, ProjectsScreen};
@@ -50,7 +45,6 @@ fn metric(value: String, label: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// `.project-detail-about dl`: a small label over a value.
 pub(super) fn fact(label: &'static str, value: impl Into<SharedString>) -> AnyElement {
     let base = theme().base;
     div()
@@ -74,7 +68,6 @@ pub(super) fn fact(label: &'static str, value: impl Into<SharedString>) -> AnyEl
         .into_any_element()
 }
 
-/// `.project-detail-row`: a dot, a title and faint metadata.
 fn row(
     id: SharedString,
     tone: Tone,
@@ -105,8 +98,6 @@ fn row(
         .child(div().text_color(color(base.faint)).child("›"))
 }
 
-/// A place on the project page's area strip: one of the page's areas, or a
-/// tab another plugin contributes (by its index among those).
 #[derive(Clone, Copy, PartialEq)]
 enum AreaItem {
     Area(Area),
@@ -114,8 +105,6 @@ enum AreaItem {
 }
 
 impl ProjectsScreen {
-    /// A project's page: who it is and the next action, the area strip
-    /// (Overview, Design, other plugins' tabs), then the area.
     pub(super) fn render_detail(
         &mut self,
         project: &Project,
@@ -132,8 +121,6 @@ impl ProjectsScreen {
         let body = match other {
             Some(other) => other.into_any_element(),
             None => match self.tab.area() {
-                // Settings are the Planning view's Settings tab; a page
-                // that names one shows the Overview.
                 Area::Overview | Area::Settings => self.overview_tab(project, cx),
                 Area::Design => {
                     let id = project.id.clone();
@@ -165,8 +152,6 @@ impl ProjectsScreen {
             .into_any_element()
     }
 
-    /// The strip's places in order: Overview and Design where the layout
-    /// lists them, then other plugins' tabs.
     fn area_items(&self) -> Vec<AreaItem> {
         sections::areas(&self.tabs)
             .into_iter()
@@ -220,8 +205,6 @@ impl ProjectsScreen {
             .into_any_element()
     }
 
-    /// Who the project is, what it is for, the next action and the figures
-    /// that say how it is doing. Wraps instead of clipping when narrow.
     fn project_header(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let stage = Stage::of(project);
@@ -350,7 +333,6 @@ impl ProjectsScreen {
             .into_any_element()
     }
 
-    /// What is happening: active work, planning and the default branch's CI.
     fn overview_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let tasks = match (&self.tasks, &self.tasks_error) {
             (Some(tasks), _) => project_tasks(tasks, &project.id),
@@ -434,7 +416,6 @@ impl ProjectsScreen {
             ))
         };
 
-        // The default branch's CI has its one home here, above the work built on it.
         self.default_ci.update(cx, |ci, cx| ci.show(project, cx));
         columns(
             vec![self.default_ci.clone().into_any_element()],
@@ -443,8 +424,6 @@ impl ProjectsScreen {
         .into_any_element()
     }
 
-    /// The playbook editor for `project`, created once per opened project so
-    /// an edit typed for one is never saved to another.
     fn playbook_editor_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<PlaybookEditor> {
         if let Some((id, editor)) = &self.playbook_editor {
             if *id == project.id {

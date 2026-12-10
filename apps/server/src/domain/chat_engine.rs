@@ -1,20 +1,4 @@
-//! The chat engine's writes for the surfaces: planning, breakout, canvas and
-//! workstream, and the supervisor chats' sends and stops. Port of
-//! `ChatEngine.send`, `stop`, `deliverNext`, `turnEnded`, `updatePending` (a
-//! steer), `deliverPending` and `resumePending`
-//! (`apps/api/src/domain/chat/engine.ts`) with the planning, workstream and
-//! supervisor handlers (`handlers/planning.ts`, `handlers/workstream.ts`,
-//! `supervisor_turns.rs`). A design review's `send` runs here too, with the
-//! design handler's reply (`design_commands::send_from_chat`).
-//!
-//! One delivery at a time per chat: the TypeScript engine chained promises by
-//! chat in its memory; here a delivery holds a Postgres advisory lock on the
-//! chat for its whole length.
-//!
-//! `chat.decide` runs here for every surface: a planning
-//! widget applies or dismisses through `planning_actions`, and an approval, a
-//! design gate or a design pick runs its command
-//! (`board_start::execute_command`).
+//! One delivery at a time per chat: a delivery holds a Postgres advisory lock on the chat for its whole length.
 
 
 use std::time::{Duration, Instant};
@@ -52,21 +36,17 @@ const PENDING_STALE_MS: f64 = 120_000.0;
 const WAITING: &str = "('pending','delivering','failed')";
 const ORDER: &str = "(mode = 'steer') desc, position asc, created_at asc, id asc";
 
-/// The surfaces whose pending messages this engine delivers.
 pub const ENGINE_SURFACES: &[&str] = &["planning", "breakout", "canvas", "workstream"];
 
-/// Whether this server runs the engine's writes for one chat surface.
 pub fn owns(hub: Option<&WorkerHub>, surface: &str) -> bool {
     hub.is_some() && ENGINE_SURFACES.contains(&surface)
 }
 
-/// Whether this server runs the supervisor chats' sends and stops: it runs their turns.
 pub fn owns_supervisor(hub: Option<&WorkerHub>) -> bool {
     hub.is_some()
 }
 
-/// The command types the engine runs here for the surfaces it owns. The
-/// supervisor chats keep no pending messages, so only a send and a stop.
+/// The supervisor chats keep no pending messages, so only a send and a stop.
 pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bool {
     let surface = payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str).unwrap_or_default();
     let engine = match kind {
@@ -85,7 +65,7 @@ fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
     anyhow::Error::new(ChatError::new(status, message))
 }
 
-/// A command's answer: `{ ok, result }` or `{ ok: false, error }` with the refusal's message (`viaChat`).
+/// `{ ok, result }` or `{ ok: false, error }` with the refusal's message.
 pub async fn execute(hub: &WorkerHub, command: &CommandInput, actor_id: &str) -> Result<Value> {
     let outcome = match command {
         CommandInput::ChatSend(input) => send(hub, input, actor_id).await,
@@ -117,9 +97,7 @@ async fn changed(db: &PgPool, surface: ChatSurface, id: &str) -> Result<()> {
     planning_turns::chat_changed(db, surface.as_str(), id).await
 }
 
-/* Sending */
 
-/// A message to send, as `ChatSendInput`.
 #[derive(Default)]
 pub struct Outgoing {
     pub text: String,
@@ -138,7 +116,7 @@ pub struct Outgoing {
 }
 
 impl Outgoing {
-    /// A message with no harness of its own and no request key (`messageToWorkstream`).
+    /// No harness of its own and no request key.
     pub fn message(text: String, attachments: Vec<Value>, interrupt: bool, actor_id: &str) -> Outgoing {
         Outgoing { text, attachments, interrupt, actor_id: actor_id.to_string(), ..Outgoing::default() }
     }
@@ -164,7 +142,6 @@ async fn send(hub: &WorkerHub, input: &ChatSend, actor_id: &str) -> Result<Value
     send_message(hub, surface_of(input.r#ref.surface.as_str()), &input.r#ref.id, outgoing).await
 }
 
-/// `ChatEngine.send` for a planning, breakout, canvas or supervisor chat.
 pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut input: Outgoing) -> Result<Value> {
     let db = hub.db();
     let spec = chat_spec(surface);
@@ -262,7 +239,6 @@ fn head_of_product(request_key: &str) -> Option<Value> {
     request_key.starts_with("supervisor:").then(|| json!({ "kind": "agent", "role": "head_of_product", "name": "Head of Product" }))
 }
 
-/// What a delivery hands the surface's handler (`ChatSendInput`).
 struct Enqueued<'a> {
     text: &'a str,
     attachments: &'a [Value],
@@ -273,7 +249,6 @@ struct Enqueued<'a> {
     actor_id: &'a str,
 }
 
-/// The handler's `enqueue`: the turn this message starts.
 async fn enqueue(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Enqueued<'_>) -> Result<Value> {
     if surface == ChatSurface::Workstream {
         let sent = crate::domain::workstream_messages::message_workstream(hub, id, input.text, input.attachments, input.actor_id, input.interrupt, "work", &Map::new()).await?;
@@ -282,7 +257,6 @@ async fn enqueue(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Enqueue
     planning_enqueue(hub, id, input.text, input.attachments, input.request_key, input.harness, input.delivery).await
 }
 
-/// The planning handler's `enqueue`.
 async fn planning_enqueue(hub: &WorkerHub, id: &str, text: &str, attachments: &[Value], request_key: Option<&str>, harness: (Option<String>, Option<String>, Option<String>), delivery: Option<Value>) -> Result<Value> {
     let request_id = request_key.map(str::to_string).unwrap_or_else(random_uuid);
     let images = attachments
@@ -300,9 +274,7 @@ async fn planning_enqueue(hub: &WorkerHub, id: &str, text: &str, attachments: &[
     Ok(json!({ "turnId": turn }))
 }
 
-/// `sendPending`: a free chat with nothing waiting starts the turn now;
-/// otherwise the message waits as pending, a steer stops the running turn,
-/// and delivery takes the next message when the chat is free.
+/// A free chat with nothing waiting starts the turn now; otherwise the message waits as pending and a steer stops the running turn.
 async fn send_pending(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Outgoing, active: bool) -> Result<Value> {
     let db = hub.db();
     let mode = input.mode.unwrap_or(if input.interrupt { ChatDeliveryMode::Steer } else { ChatDeliveryMode::Queue });
@@ -380,8 +352,7 @@ async fn steer(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The handler's `stop`. A workstream's steer keeps the run's partial work;
-/// its Stop cancels the run outright.
+/// A workstream's steer keeps the run's partial work; its Stop cancels the run outright.
 async fn stop_turn(hub: &WorkerHub, surface: ChatSurface, id: &str, active: &turn_store::TurnRow, reason: &str) -> Result<()> {
     if surface == ChatSurface::Workstream {
         let run_id = turn_store::text(active, "id").unwrap_or_default();
@@ -401,7 +372,6 @@ async fn stop_turn(hub: &WorkerHub, surface: ChatSurface, id: &str, active: &tur
     Ok(())
 }
 
-/// `ChatEngine.stop`.
 pub async fn stop(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<Value> {
     let db = hub.db();
     exists(db, surface, id).await?;
@@ -419,7 +389,6 @@ pub async fn stop(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<Val
     Ok(json!({ "stopped": true, "turnId": turn_store::text(&active, "id") }))
 }
 
-/* Pending messages */
 
 async fn waiting(db: &PgPool, surface: ChatSurface, id: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(&format!("select count(*) from chat_pending_messages where surface = $1 and chat_id = $2 and status in {WAITING}"))
@@ -456,8 +425,7 @@ fn pending_view(row: &sqlx::postgres::PgRow) -> Result<Value> {
     }))
 }
 
-/// Holds a chat's delivery lock for as long as it lives; dropping the
-/// connection mid-delivery (a crash) releases it with the session.
+/// Dropping the connection mid-delivery (a crash) releases the lock with the session.
 struct DeliveryLock(Option<sqlx::pool::PoolConnection<sqlx::Postgres>>);
 
 const LOCK_KEY: &str = "hashtextextended('chat-delivery:' || $1 || ':' || $2, 0)";
@@ -487,9 +455,7 @@ impl Drop for DeliveryLock {
     }
 }
 
-/// `deliverNext`: when the chat is free, one message: steer first, then
-/// send order. A failed message holds the ones behind it until the user
-/// retries, edits or removes it.
+/// Steer first, then send order; a failed message holds the ones behind it until the user retries, edits or removes it.
 pub async fn deliver_next(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_only: bool) -> Result<()> {
     if !ENGINE_SURFACES.contains(&surface.as_str()) {
         return Ok(());
@@ -563,12 +529,11 @@ async fn deliver_locked(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_o
     }
 }
 
-/// `turnEnded`: a completed turn hands the chat to the next message; a failed or stopped one only to a steer.
+/// A completed turn hands the chat to the next message; a failed or stopped one only to a steer.
 pub async fn turn_ended(hub: &WorkerHub, surface: ChatSurface, id: &str, status: &str) -> Result<()> {
     deliver_next(hub, surface, id, status != "completed").await
 }
 
-/// The refusal for a pending message that can no longer change (`notWaiting`).
 async fn not_waiting(db: &PgPool, id: &str) -> Result<anyhow::Error> {
     let status: Option<String> = sqlx::query_scalar("select status from chat_pending_messages where id = $1").bind(id).fetch_optional(db).await?;
     Ok(match status.as_deref() {
@@ -578,7 +543,7 @@ async fn not_waiting(db: &PgPool, id: &str) -> Result<anyhow::Error> {
     })
 }
 
-/// `updatePending` switching a message to steer: it stops the running turn and is delivered.
+/// Switching a message to steer stops the running turn.
 async fn update_pending(hub: &WorkerHub, input: &ChatPendingUpdate) -> Result<Value> {
     let db = hub.db();
     let surface = surface_of(input.r#ref.surface.as_str());
@@ -605,7 +570,7 @@ async fn update_pending(hub: &WorkerHub, input: &ChatPendingUpdate) -> Result<Va
     Ok(json!({ "pending": pending_view(current.as_ref().unwrap_or(&updated))? }))
 }
 
-/// `deliverPending`: deliver held messages now; with `id`, retry that failed message first.
+/// With `id`, retry that failed message first.
 async fn deliver_pending(hub: &WorkerHub, surface: ChatSurface, chat: &str, id: Option<&str>) -> Result<Value> {
     let db = hub.db();
     exists(db, surface, chat).await?;
@@ -629,7 +594,7 @@ async fn deliver_pending(hub: &WorkerHub, surface: ChatSurface, chat: &str, id: 
     Ok(json!({ "delivering": true, "waiting": waiting(db, surface, chat).await?, "head": head.as_ref().map(pending_view).transpose()? }))
 }
 
-/// At boot: deliver what waited behind turns that completed (`resumePending`).
+/// At boot: deliver what waited behind turns that completed.
 pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
     let db = hub.db();
     sqlx::query("update chat_pending_messages set status = 'pending', updated_at = now() where status = 'delivering' and surface = any($1::text[])")
@@ -650,10 +615,8 @@ pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
     Ok(resumed)
 }
 
-/* Request keys */
 
-/// Reserve a request key: `None` when this call owns it, or the stored
-/// result of the request that already used it (`claimRequest`).
+/// `None` when this call owns the key, or the stored result of the request that already used it.
 async fn claim_request(db: &PgPool, surface: ChatSurface, id: &str, key: &str) -> Result<Option<Value>> {
     let deadline = Instant::now() + PENDING_WAIT;
     loop {
@@ -707,9 +670,8 @@ async fn finish_request(db: &PgPool, surface: ChatSurface, id: &str, key: &str, 
     Ok(())
 }
 
-/* Decisions */
 
-/// A command's result as a chat result; a refusal becomes the chat's error (`unwrap`).
+/// A refusal becomes the chat's error.
 fn unwrap_command(result: Value) -> Result<Value> {
     if result["ok"] != Value::Bool(true) {
         return Err(chat_error(StatusCode::BAD_REQUEST, &js::to_string(result.get("error")).unwrap_or_else(|| "The command failed".into())));
@@ -819,7 +781,6 @@ async fn decide_planning(p: &Planning<'_>, input: &ChatDecide, surface: ChatSurf
     }
 }
 
-/// `ChatEngine.decide`: a decision widget of any chat.
 async fn decide(hub: &WorkerHub, input: &ChatDecide) -> Result<Value> {
     let db = hub.db();
     let surface = surface_of(input.r#ref.surface.as_str());

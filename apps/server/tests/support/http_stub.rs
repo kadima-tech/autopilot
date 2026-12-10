@@ -1,7 +1,3 @@
-//! A local HTTP server that stands in for a forge's API: it answers each
-//! request with what `answer` returns for its method and target, and keeps
-//! every request it received, in order.
-
 #![allow(dead_code)]
 
 use std::sync::{Arc, Mutex};

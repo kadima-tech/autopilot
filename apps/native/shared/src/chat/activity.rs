@@ -1,6 +1,3 @@
-//! A folded burst of work as the transcript's activity group: its header
-//! and the calls in it that are still running.
-
 use super::tool::ToolCall;
 use super::{ChatActivity, ChatEntry, ChatEntryKind, ChatRole, WidgetKind};
 use crate::present::{count_noun, one_paragraph, short, summary_line};
@@ -12,7 +9,6 @@ fn failed_calls(entries: &[ChatEntry]) -> usize {
         .count()
 }
 
-/// A failed tool call or test, which marks the group.
 pub fn activity_failed(entries: &[ChatEntry]) -> bool {
     failed_calls(entries) > 0
         || entries.iter().any(|entry| {
@@ -22,7 +18,6 @@ pub fn activity_failed(entries: &[ChatEntry]) -> bool {
         })
 }
 
-/// What the agent said it was doing: the burst's latest progress line.
 fn intent(activity: &ChatActivity) -> Option<String> {
     activity.entries.iter().rev().find_map(|entry| {
         let widget = entry.widget.as_ref()?;
@@ -31,8 +26,7 @@ fn intent(activity: &ChatActivity) -> Option<String> {
     })
 }
 
-/// `Inspect conversation · 4 activities`. Without a progress line the
-/// server's label leads, and its own `N actions` count is not repeated.
+/// Without a progress line the server's label leads, and its `N actions` count is not repeated.
 pub fn group_title(activity: &ChatActivity) -> String {
     let count = activity.events.max(0) as usize;
     let activities = if count == 1 {
@@ -68,21 +62,15 @@ pub fn group_title(activity: &ChatActivity) -> String {
     parts.join(" · ")
 }
 
-/// The group's own span still advances: its burst is live and a call in it is
-/// still running. Once every call has its result the span stops where the
-/// last action ended, even while the turn goes on.
+/// Once every call has its result the span stops, even while the turn goes on.
 pub fn activity_ticking(activity: &ChatActivity) -> bool {
     let mut calls = activity.entries.iter().filter_map(ToolCall::of).peekable();
     activity.live && (calls.peek().is_none() || calls.any(|call| call.started()))
 }
 
-/// The longest line `latest_line` returns.
 const LATEST_LINE_MAX: usize = 160;
 
-/// What the agent did last, as one line, for a surface that shows its
-/// progress without the transcript: the newest progress note, tool call or
-/// reply since the user's last message. `None` when the agent has not acted
-/// since then.
+/// `None` when the agent has not acted since the user's last message.
 pub fn latest_line(entries: &[ChatEntry]) -> Option<String> {
     for entry in entries.iter().rev() {
         if entry.role == ChatRole::User {
@@ -113,8 +101,6 @@ pub fn latest_line(entries: &[ChatEntry]) -> Option<String> {
     None
 }
 
-/// The key and start of every call still running in a live burst, so the
-/// chat can keep a clock for each.
 pub fn running_calls(entries: &[ChatEntry]) -> Vec<(&str, &str)> {
     entries
         .iter()

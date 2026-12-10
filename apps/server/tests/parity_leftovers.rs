@@ -1,11 +1,3 @@
-//! The last single routes moved off the TypeScript API answer as recorded
-//! (`tests/support/parity.rs`; `docs/server.md` says how a group is
-//! recorded): the update poll, `app.update` and the running build, against a
-//! throwaway checkout and its remote; minting a subscription token with the
-//! vendor's endpoint stubbed here, through every refusal, the cache, a
-//! refresh, a crash left in flight and a refresh lease another process holds;
-//! and tool approvals with the rows and events each leaves.
-
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -20,7 +12,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use support::parity::{command, rows_json, Check};
 use support::{start_in, Database, Server};
 
-/// The broker secret `support::start_in` gives the server, and a vault key sealed to it.
 const BROKER_SECRET: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const VAULT_KEY: &str = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 
@@ -59,11 +50,6 @@ async fn left(check: &mut Check<'_>, db: &sqlx::PgPool, label: &str, queries: &[
     check.observe(label, None, (200, Value::Object(rows)));
 }
 
-/* ------------------------------------------------------------------ */
-/* Updates                                                             */
-/* ------------------------------------------------------------------ */
-
-/// git with a fixed identity and clock, so every commit has the same id in every run.
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .args(args)
@@ -82,7 +68,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// A checkout one commit into `main`, whose `origin` has two more.
 fn updatable_checkout(home: &Path) -> PathBuf {
     let remote = home.join("remote.git");
     let author = home.join("author");
@@ -141,11 +126,6 @@ async fn app_update(server: &Server, db: &sqlx::PgPool, checkout: &Path, data_di
     check.finish()
 }
 
-/* ------------------------------------------------------------------ */
-/* The broker's mint                                                   */
-/* ------------------------------------------------------------------ */
-
-/// The vendor's token endpoint: each path answers one way, and every request it gets is kept.
 struct Vendor {
     base: String,
     requests: Arc<Mutex<Vec<Value>>>,
@@ -206,7 +186,6 @@ impl Vendor {
     }
 }
 
-/// A Codex id token naming the plan where the harness's definition looks for it.
 fn id_token(plan: &str) -> String {
     use base64::Engine;
     let encode = |value: Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string());
@@ -218,7 +197,6 @@ fn sealed_refresh(token: &str) -> Value {
     serde_json::to_value(encrypt_harness_credential(VAULT_KEY, token, None).unwrap()).unwrap()
 }
 
-/// The refresh tokens the broker holds now, opened with the vault key.
 async fn held_tokens(db: &sqlx::PgPool) -> Value {
     let rows: Vec<(String, Option<Value>, Option<Value>)> =
         sqlx::query_as("select id, ciphertext, access_ciphertext from broker_accounts order by id").fetch_all(db).await.unwrap();
@@ -336,18 +314,15 @@ async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec
     ])
     .await;
 
-    // Who may mint: the capability, its lease, run and runtime.
     mint(&mut check, None, json!({})).await;
     mint(&mut check, Some("cap-unknown"), json!({})).await;
     mint(&mut check, None, json!({ "token": "x".repeat(201) })).await;
     for token in ["cap-expired", "cap-pending", "cap-done", "cap-released"] {
         mint(&mut check, Some(token), json!({})).await;
     }
-    // The account behind the capability.
     for token in ["cap-missing", "cap-revoked", "cap-reconnect", "cap-gen"] {
         mint(&mut check, Some(token), json!({})).await;
     }
-    // The vault key: missing, then sealed to another broker, then sealed to this one.
     mint(&mut check, None, json!({ "token": "  cap-ok  " })).await;
     let elsewhere = sealed_box_public_key_for("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8").unwrap();
     let wrong = serde_json::to_value(seal_vault_key_for_recipient(VAULT_KEY, &elsewhere, None).unwrap()).unwrap();
@@ -358,7 +333,6 @@ async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec
     sqlx::query("update broker_vault_keys set envelope = $1 where id = 'broker_install'").bind(&sealed).execute(db).await.unwrap();
     check.observe("no vendor call yet", None, (200, vendor.take()));
 
-    // A refresh, the cache, a forced refresh with the rotated token, and the turns' capabilities.
     mint(&mut check, Some("cap-ok"), json!({})).await;
     mint(&mut check, None, json!({ "token": "cap-ok" })).await;
     mint(&mut check, Some("cap-ok"), json!({ "forceRefresh": true })).await;
@@ -366,21 +340,15 @@ async fn broker_mint(server: &Server, db: &sqlx::PgPool, vendor: &Vendor) -> Vec
     mint(&mut check, Some("cap-node"), json!({ "forceRefresh": "yes" })).await;
     check.observe("the vendor calls", None, (200, vendor.take()));
 
-    // Refusals that end the lineage, and a crash left in flight.
     for token in ["cap-reused", "cap-reused", "cap-busy", "cap-empty", "cap-down", "cap-crash"] {
         mint(&mut check, Some(token), json!({})).await;
     }
-    // Another process holds the refresh lease and never finishes: wait, then give up rather than race it.
     mint(&mut check, Some("cap-held"), json!({})).await;
     check.observe("the failed vendor calls", None, (200, vendor.take()));
     check.observe("the tokens held", None, (200, held_tokens(db).await));
     left(&mut check, db, "broker rows", &[ACCOUNTS, ATTEMPTS, REFRESH_LEASES, AUDIT]).await;
     check.finish()
 }
-
-/* ------------------------------------------------------------------ */
-/* Tool approvals                                                      */
-/* ------------------------------------------------------------------ */
 
 async fn approval(check: &mut Check<'_>, token: Option<&str>, body: Value) -> Value {
     call(check, "POST", "/api/agent/tools/approval", token, Some(body)).await
@@ -426,7 +394,6 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         "insert into projects (id, name, slug, configuration) values ('proj_approve', 'Approve', 'approve',
            '{\"playbook\": {\"test\": \"pnpm test --run\", \"build\": \"bazel build //...\", \"recorded\": {\"build\": {\"by\": \"agent\", \"runId\": \"run_x\", \"at\": \"2026-01-01T00:00:00.000Z\"}}}}'::jsonb)",
         "insert into tool_approval_rules (project_id, rule) values ('proj_approve', 'bash:make')",
-        // The project's own repository: a write to it keeps the recorded rules; one to any other is refused (`unlinked_repositories.rs`).
         "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_approve', 'proj_approve', 'app', '/tmp/app.git', 'git@github.com:acme/app.git')",
         "insert into workstreams (id, project_id, title, branch) values ('ws_approve', 'proj_approve', 'Approve', 'approve')",
         "insert into tasks (id, workstream_id, title) values ('task_approve', 'ws_approve', 'Task')",
@@ -449,7 +416,6 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     .await;
     let live = Some("tok-approve");
 
-    // Who may ask.
     approval(&mut check, None, bash("ls")).await;
     approval(&mut check, Some("tok-nobody"), bash("ls")).await;
     approval(&mut check, Some("tok-approve-done"), bash("ls")).await;
@@ -457,14 +423,12 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     approval(&mut check, live, json!({ "tool": "   ", "input": {} })).await;
     approval(&mut check, None, json!({ "token": " tok-approve ", "tool": 7 })).await;
 
-    // The policy: defaults, the operator's playbook, remembered rules; an agent-recorded entry grants nothing.
     approval(&mut check, live, bash("git status && pnpm test --run 2>&1")).await;
     approval(&mut check, live, bash("make build")).await;
     approval(&mut check, live, bash("cargo build --release")).await;
     let terraform = approval(&mut check, live, bash("terraform plan -out plan")).await;
     approval(&mut check, live, bash("bazel build //app")).await;
 
-    // Asking once per rule, and what each decision answers.
     let docker = approval(&mut check, live, bash("docker compose up -d")).await;
     approval(&mut check, live, bash("docker compose ps")).await;
     let docker_id = docker["result"]["approvalId"].as_str().unwrap_or_default().to_string();
@@ -488,7 +452,6 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     approval(&mut check, live, json!({ "tool": "WebFetch", "input": { "url": "https://example.test/docs", "prompt": "read" } })).await;
     approval(&mut check, live, json!({ "tool": "Read", "input": ["not", "an", "object"] })).await;
 
-    // GitHub: the platform's own operations are refused, the destructive ones always ask.
     approval(&mut check, live, bash("gh pr create --title Fix --body Done")).await;
     approval(&mut check, live, bash("gh repo delete acme/app --yes")).await;
     run(db, &["update projects set configuration = configuration || '{\"autoApproveTools\": true}'::jsonb where id = 'proj_approve'"]).await;
@@ -496,12 +459,10 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     approval(&mut check, live, bash("git push --force origin main")).await;
     run(db, &["update projects set configuration = configuration - 'autoApproveTools' where id = 'proj_approve'"]).await;
 
-    // A planning turn and a design turn ask in their own conversations.
     let planned = approval(&mut check, Some("tok-plan"), bash("kubectl get pods")).await;
     approval(&mut check, Some("tok-design"), bash("kubectl get pods")).await;
     approval_status(&mut check, Some("tok-plan"), planned["result"]["approvalId"].as_str().unwrap_or_default()).await;
 
-    // Reading a decision: only the asking run's, with its token.
     approval_status(&mut check, live, "apv_missing").await;
     approval_status(&mut check, Some("tok-plan"), &docker_id).await;
     approval_status(&mut check, None, &docker_id).await;

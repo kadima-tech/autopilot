@@ -1,16 +1,3 @@
-//! The board's start. Port of `autoStartProjectTaskNow`, `startProjectTask`,
-//! `recordProjectTaskStart` and `capacityRefusal` of `CommandService` in
-//! `apps/api/src/domain/commands.ts`.
-//!
-//! A feature ticket is offered to the project's workflow first
-//! (`ticket.ready`, then `discovery_gate`); then the design and discovery
-//! gates, the agent slots of the connected computers
-//! (`dispatch::capacity_refusal`), the tracker's automatic-start setting and
-//! claim (`tracker.call` on the plugin host), and `tasks::create_task`. A
-//! design ticket's start queues its design turn here
-//! (`design_commands::start_design_ticket`). Starts run one at a time, as
-//! `serializeBoardStart`.
-
 use anyhow::{anyhow, Result};
 use autopilot_contracts::commands::{parse_command, DesignTicketStart, TaskCreate};
 use autopilot_contracts::domain::Risk;
@@ -34,18 +21,15 @@ use crate::stream;
 
 static BOARD_STARTS: Mutex<()> = Mutex::const_new(());
 
-/// What a caller already settled for the start (`ProjectTaskStartOverrides`).
 #[derive(Default, Clone)]
 pub struct Overrides {
     pub repo_id: Option<String>,
     pub objective: Option<String>,
-    /// The workflow already carried the ticket to engineering: it is not offered at the entry again.
+    /// Not offered at the entry again.
     pub from_workflow: bool,
-    /// The start replaces the ticket's worker, so it takes no new agent slot.
+    /// Takes no new agent slot.
     pub replaces_worker: bool,
-    /// The caller's own request for the worker (a `task.create` on the
-    /// ticket): its title, harness, risk, approval rule and attachments are
-    /// kept; the repository and objective the start settles replace its own.
+    /// Its title, harness, risk, approval rule and attachments are kept; the start's repository and objective replace its own.
     pub request: Option<TaskCreate>,
 }
 
@@ -62,7 +46,6 @@ impl Overrides {
     }
 }
 
-/// `ProjectTaskStartOutcome`.
 #[derive(Default)]
 pub struct Outcome {
     pub started: bool,
@@ -73,10 +56,8 @@ pub struct Outcome {
     pub workstream_id: Option<String>,
     pub approval_id: Option<String>,
     pub requires_approval: Option<bool>,
-    /// The workflow holds the ticket (a discovery node is judging it): it was
-    /// not refused, and the node starts it when it is ready.
+    /// A discovery node is judging it: not refused, and the node starts it when it is ready.
     pub held: bool,
-    /// What `task.create` answered for the worker it started.
     pub created: Option<Value>,
 }
 
@@ -85,7 +66,6 @@ impl Outcome {
         Outcome { state: "refused", kind, error: Some(error), ..Outcome::default() }
     }
 
-    /// `startResultFields`: what a command that started a ticket answers with.
     pub fn fields(&self) -> Map<String, Value> {
         let mut fields = Map::new();
         fields.insert("started".into(), json!(self.started));
@@ -109,7 +89,6 @@ impl Outcome {
     }
 }
 
-/// Who asked for the start and how, as the ticket's last start records it.
 struct Attempt<'a> {
     task_id: &'a str,
     actor: &'a str,
@@ -118,7 +97,6 @@ struct Attempt<'a> {
 }
 
 impl Attempt<'_> {
-    /// `recordProjectTaskStart`: the last attempt stays readable on the card.
     async fn record(&self, reach: &Reach<'_>, outcome: &Outcome) -> Result<()> {
         let stored: Option<Value> =
             sqlx::query_scalar("select sync_state from project_tasks where id = $1").bind(self.task_id).fetch_optional(reach.db).await?.flatten();
@@ -154,7 +132,6 @@ impl Attempt<'_> {
     }
 }
 
-/// `capacityRefusal`: why another worker cannot start now, from the connected computers' slots.
 pub async fn capacity_refusal(reach: &Reach<'_>) -> Result<Option<String>> {
     match reach.hub {
         Some(hub) => dispatch::capacity_refusal(hub).await,
@@ -162,16 +139,11 @@ pub async fn capacity_refusal(reach: &Reach<'_>) -> Result<Option<String>> {
     }
 }
 
-/// Run one command as `actor`. The answer is a `CommandResult`.
 pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
     run_command(reach, kind, Some(&payload), actor).await
 }
 
-/// Parse `kind` and its payload and run it with the handler that owns it,
-/// as `CommandService.execute` did: a payload that does not parse, or a
-/// command that is not known, is refused.
 pub async fn run_command(reach: &Reach<'_>, kind: &str, payload: Option<&Value>, actor: &str) -> Result<Value> {
-    // Some payload schemas (a credential's kind) are read from the harnesses in effect.
     crate::plugins::refresh_harness_registry(reach.db).await?;
     let command = match parse_command(kind, payload) {
         Ok(command) => command,
@@ -199,7 +171,6 @@ pub async fn run_command(reach: &Reach<'_>, kind: &str, payload: Option<&Value>,
     Ok(result)
 }
 
-/// `startProjectTask`: the ticket moves to In Progress and starts through the board's own path.
 pub async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Result<Value, String>> {
     let Some(outcome) = start_ticket(reach, task_id, actor, trigger, overrides).await? else { return Ok(Err("Unknown planning task".into())) };
     let mut result = Map::new();
@@ -208,7 +179,7 @@ pub async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor: &str, t
     Ok(Ok(Value::Object(result)))
 }
 
-/// [`start_project_task`] with the whole outcome; `None` when the ticket does not exist.
+/// `None` when the ticket does not exist.
 pub async fn start_ticket(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Option<Outcome>> {
     let status: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
     let Some(previous) = status else { return Ok(None) };
@@ -220,11 +191,7 @@ pub async fn start_ticket(reach: &Reach<'_>, task_id: &str, actor: &str, trigger
     Ok(Some(outcome))
 }
 
-/// `task.create` that names a ticket, or asks for one (`ticket`), starts
-/// through the board's start like a drag to In Progress, so the project's
-/// workflow decides it: a discovery node judges it first, and the design
-/// gate and tracker claim apply. Work with no ticket, an investigation, and
-/// a design ticket (which `create_task` refuses) keep the direct start.
+/// Starts through the board like a drag to In Progress; work with no ticket, an investigation, and a design ticket keep the direct start.
 pub async fn create_or_start(reach: &Reach<'_>, input: &TaskCreate, actor: &str) -> Result<Result<Value, String>> {
     let linked = input.project_task_id.as_deref().filter(|id| !id.is_empty()).map(str::to_string);
     if input.investigation || reach.hub.is_none() || (linked.is_none() && !input.ticket) {
@@ -277,7 +244,7 @@ pub async fn board_changed(reach: &Reach<'_>) -> Result<()> {
     Ok(())
 }
 
-/// `autoStartProjectTask`: one start at a time.
+/// One start at a time.
 pub async fn auto_start(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, previous_status: Option<&str>, overrides: Overrides) -> Result<Outcome> {
     let _one = BOARD_STARTS.lock().await;
     start_now(reach, task_id, actor, trigger, previous_status, overrides).await
@@ -319,7 +286,6 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_optional(db).await?;
     let autonomy = planning_settings_from(&configuration.unwrap_or(Value::Null)).autonomy;
 
-    // The `ticket.ready` record, when the ticket had no workstream to put it on yet.
     let mut unplaced_delivery: Option<Value> = None;
     if kind == "feature" && !overrides.from_workflow {
         let mut conn = db.acquire().await?;
@@ -368,7 +334,6 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
             attempt.record(reach, &outcome).await?;
             return Ok(outcome);
         }
-        // A project with its own design node has that node take the ticket; the built-in design loop stays off.
         let offered = json!({ "taskId": task_id, "projectId": project_id, "actorId": actor, "trigger": trigger, "start": true });
         if crate::domain::workflow_dispatch::offer_to_own_nodes(reach, &project_id, "design.requested", &offered, &["design", "canvas"]).await?.is_some() {
             let outcome = Outcome { started: true, state: "started", kind: Some(kind), message: Some("Design was handed to this project's own design node.".into()), ..Outcome::default() };
@@ -444,7 +409,6 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
 
     let settled_objective = overrides.objective.as_deref().map(js::trim).filter(|objective| !objective.is_empty()).map(str::to_string);
     let create = match overrides.request.take() {
-        // The caller chose the worker and its approval rule (a person, or a PM action the user approved).
         Some(request) => TaskCreate {
             project_id: project_id.clone(),
             repo_id: overrides.repo_id.clone().or(request.repo_id.clone()),
@@ -545,7 +509,7 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
     Ok(outcome)
 }
 
-/// `discoveryStartBlock`: a split waiting on the user or recorded, or options awaiting a choice, never start a worker.
+/// A split waiting on the user or recorded, or options awaiting a choice, never start a worker.
 pub fn discovery_start_block(row: &Map<String, Value>) -> Option<&'static str> {
     match discovery_from_row(row)?.status.as_str() {
         "split_proposed" => Some(

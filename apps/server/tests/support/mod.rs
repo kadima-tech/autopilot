@@ -1,6 +1,3 @@
-//! What the server's integration tests share: a fresh embedded database and
-//! the server started over it, the way `pnpm dev` starts it.
-
 #![allow(dead_code)]
 
 pub mod git;
@@ -20,8 +17,7 @@ pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// `gh` and `glab` that know no account, first on the `PATH`, so a forge
-/// plugin finds no credential on the machine running the tests.
+/// `gh` and `glab` stubs that know no account, first on `PATH`, so a forge plugin finds no machine credential.
 pub fn failing_clis(dir: &Path) -> String {
     for name in ["gh", "glab"] {
         let path = dir.join(name);
@@ -62,15 +58,13 @@ pub async fn start(data_dir: &Path, database_url: &str) -> Server {
     start_with(data_dir, database_url, &[]).await
 }
 
-/// As [`start`], with extra environment for the server.
 pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
     start_in(&repo_root(), data_dir, database_url, envs).await
 }
 
 /// As [`start_with`], in another working directory: the checkout the updater reads and pulls.
 pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
-    // A port found free can be taken before the server binds it (another test's server,
-    // say); a server that exits before it is healthy is started again on another.
+    // A free port can be taken before the server binds it, so one that exits before it is healthy is restarted on another.
     for _ in 0..5 {
         if let Some(server) = healthy(spawn_server(cwd, data_dir, database_url, envs)).await {
             return server;
@@ -96,8 +90,7 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .env("AUTOPILOT_BROKER_SECRET_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
         .env_remove("AUTOPILOT_BROKER_SECRET_KEY_FILE")
         .env_remove("AUTOPILOT_API_TOKEN_FILE")
-        // The URLs agents are given are this server's own (masked as
-        // `<server>`), never the developer's own control plane.
+        // Agents are given this server's URL (masked as `<server>`), never the developer's control plane.
         .env_remove("AUTOPILOT_API_URL")
         .env_remove("AUTOPILOT_REMOTE_URL")
         .envs(envs.iter().copied())
@@ -107,7 +100,6 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
     Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() }
 }
 
-/// The server once `/api/health` answers, or `None` when it exited first.
 async fn healthy(mut server: Server) -> Option<Server> {
     // Booting with the plugin host compiles its process; parallel tests on a loaded machine need the room.
     let deadline = Instant::now() + Duration::from_secs(600);
@@ -134,7 +126,6 @@ impl Server {
         self.call_with(method, path, body, &[]).await
     }
 
-    /// As [`Server::call`], with extra request headers.
     pub async fn call_with(
         &self,
         method: &str,
@@ -143,8 +134,7 @@ impl Server {
         headers: &[(&str, &str)],
     ) -> (u16, Value) {
         let mut request = self.http.request(method.parse().unwrap(), format!("{}{path}", self.base));
-        // A caller's own `authorization` (a run token) replaces the operator's:
-        // a second header would be appended, and Node would read both joined.
+        // A caller's own `authorization` (a run token) replaces the operator's instead of adding a second header.
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization")) {
             request = request.bearer_auth(TOKEN);
         }
@@ -162,8 +152,6 @@ impl Server {
 }
 
 
-/// A fresh embedded Postgres in a temporary directory, with the data
-/// directory the server is given beside it.
 pub struct Database {
     dir: tempfile::TempDir,
     engine: pglite::PGlite,
@@ -171,13 +159,9 @@ pub struct Database {
 }
 
 impl Database {
-    /// A fresh database. (`Option` from when a checkout without
-    /// `node_modules` skipped the tests; it is always `Some` now.)
     pub async fn open() -> Option<Database> {
         let dir = tempfile::tempdir().unwrap();
-        // The first open in a process unpacks the runtime into a staging
-        // directory named by the process id; tests opening at once race to
-        // unpack it, so they open one at a time.
+        // Concurrent first opens race to unpack the runtime into a per-process staging directory.
         static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = OPENING.lock().await;
         autopilot_server::pglite_runtime::repair();

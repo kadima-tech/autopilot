@@ -1,4 +1,3 @@
-// The credentials, access and investigations area (docs/api/access.yaml) against the running API.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
@@ -22,7 +21,6 @@ test("Credentials, access and investigation routes answer as documented", async 
   };
   const command = (type: string, payload: unknown) => api.run(type, payload);
 
-  // The vault, before and after the app creates it.
   assert.equal((await api.call("get", "/api/vault")).body.vault, null);
   await command("harness.vault.save", {
     recoveryWrap: { v: 1, alg: "hkdf-sha256+xchacha20poly1305-ietf", salt: base64url(16), nonce: base64url(24), ciphertext: base64url(48) },
@@ -30,7 +28,6 @@ test("Credentials, access and investigation routes answer as documented", async 
   });
   assert.equal((await api.call("get", "/api/vault")).body.vault.id, "vault_install");
 
-  // The broker: settings, sealing the vault key, and one account through its life.
   assert.equal((await api.call("get", "/api/broker/settings")).body.available, true);
   const envelope = { v: 1, alg: "x25519-xsalsa20-poly1305-sealedbox", ephemeralPublicKey: `x25519:${base64url(32)}`, ciphertext: base64url(80) };
   assert.equal((await api.call("post", "/api/broker/vault-key", { body: { envelope, fingerprint: "bkfp-test" } })).status, 200);
@@ -54,8 +51,7 @@ test("Credentials, access and investigation routes answer as documented", async 
   assert.equal((await api.call("post", "/api/broker/accounts/{id}/revoke", account)).body.account.status, "revoked");
   assert.equal((await api.call("post", "/api/broker/accounts/{id}/revoke", unknownAccount)).status, 404);
 
-  // Grants and investigation targets are proposed by an agent in a run, so a
-  // stand-in worker connects, is approved, and takes a run's lease for its token.
+  // Grants and targets are proposed by an agent in a run, so a stand-in worker takes a run's lease for its token.
   const worker = await connectWorker(t, api, {
     capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2, investigate: true },
   });
@@ -63,7 +59,6 @@ test("Credentials, access and investigation routes answer as documented", async 
   const runToken: string = (await worker.lease((lease) => Boolean(lease.tools), "a lease")).tools!.token;
   const tool = async (path: string, body: unknown) => (await raw("POST", `/api/agent/tools/${path}`, body, runToken)).result;
 
-  // Access grants: proposed, identity approved, set up, revoked.
   const proposed = await tool("access/propose", {
     environment: "Notes / Staging",
     kind: "cloud project",
@@ -90,7 +85,6 @@ test("Credentials, access and investigation routes answer as documented", async 
   assert.equal((await api.call("post", "/api/access-grants/{id}/revoke", unknownGrant)).status, 404);
   assert.equal((await api.call("get", "/api/vault/settings")).status, 200);
 
-  // Investigation settings: mode and rules.
   assert.equal((await api.call("post", "/api/investigations/mode", { body: { projectId: "proj_notes", mode: "bypass" } })).status, 200);
   assert.equal((await api.call("post", "/api/investigations/mode", { body: { projectId: "proj_notes", mode: "always" } })).status, 400);
   const rule = await api.call("post", "/api/investigations/rules", { body: { level: "user", behavior: "allow", pattern: "Run(git status)" } });
@@ -102,7 +96,6 @@ test("Credentials, access and investigation routes answer as documented", async 
   assert.equal((await api.call("post", "/api/investigations/rules/{id}/revoke", ruleId)).status, 200);
   assert.equal((await api.call("post", "/api/investigations/rules/{id}/revoke", ruleId)).status, 400);
 
-  // Investigation targets and watches: the agent asks for a computer and the user approves it.
   const requested = await tool("investigate/request", { kind: "computer", name: "Dev box", scope: "Read the logs", logs: ["/tmp/app.log"] });
   await command("approval.resolve", { approvalId: requested.approvalId, decision: "approved", reach: "computer" });
   const overview = await api.call("get", "/api/investigations");

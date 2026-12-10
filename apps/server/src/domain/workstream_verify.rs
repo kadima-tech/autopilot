@@ -1,10 +1,3 @@
-//! `workstream.verify`: run one of the project's playbook operations in a
-//! workstream's checkout for a reviewer, on a connected computer. Port of
-//! `verifyWorkstream`, `keepVerifyResult`, `verifyStateOf` and
-//! `verifyCommand`. It runs here when this server holds the workers' sockets
-//! and the plugins (the forge credential a prepared checkout needs is sealed
-//! by the plugin host); otherwise the TypeScript command runs it.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,7 +12,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::worker_hub::{ExecAnswer, ExecRequest, WORKSPACE_EXEC_TIMEOUT_MS};
 
-/// `verifyCommand`: the command a playbook gives for an action, or why it has none.
+/// Or why the playbook has none.
 fn verify_command(playbook: &HashMap<&'static str, String>, action: &str) -> Result<String, String> {
     let (field, doing) = match action {
         "test" => ("test", "run the tests"),
@@ -35,9 +28,7 @@ fn verify_command(playbook: &HashMap<&'static str, String>, action: &str) -> Res
         .ok_or_else(|| format!("This project's playbook has no command to {doing}. Add `{field}` to the project's playbook."))
 }
 
-/// `verifyStateOf`: where the step ran, from the worker's own word; a missing
-/// answer (a disconnect or a timeout) after preparing a checkout is an error,
-/// and otherwise it ran in a checkout the computer already had.
+/// A missing answer after preparing a checkout is an error; otherwise it ran in a checkout the computer already had.
 fn verify_state_of(answer: &ExecAnswer, prepared: bool) -> &'static str {
     match answer.checkout.as_deref() {
         Some("existing") => "existing",
@@ -157,7 +148,7 @@ async fn run_step(
     keep_result(reach, input, run, answer, state, runtime).await
 }
 
-/// `keepVerifyResult`: a capture's screenshot kept as the latest run's published image, and the step's answer.
+/// A capture's screenshot is kept as the latest run's published image.
 async fn keep_result(reach: &Reach<'_>, input: &WorkstreamVerify, run: Option<(String, String)>, answer: ExecAnswer, state: &str, runtime: (&str, &str)) -> anyhow::Result<Value> {
     let mut image_url = Value::Null;
     let mut image_error: Option<String> = None;

@@ -1,5 +1,3 @@
-//! Port of `apps/plugin-host/src/domain/runtime-capabilities.ts`.
-
 use std::collections::HashSet;
 
 use autopilot_contracts::harnesses::harness_definitions;
@@ -7,11 +5,7 @@ use serde_json::{Map, Value};
 
 const SCRIPTED: &str = "scripted";
 
-/// What a runtime reported, cut down to the harnesses in effect here. A
-/// worker loads every harness plugin it has; which of them are offered is
-/// decided by the plugins turned on at the control plane, so a report about
-/// any other harness is dropped wherever capabilities are read. The stored
-/// report is left whole, so turning a plugin back on needs no new report.
+/// Which harnesses are offered is decided at the control plane; the stored report stays whole for a plugin turned back on.
 pub fn offered_capabilities(reported: &Value) -> Map<String, Value> {
     let parsed = crate::db::stored_json(reported);
     let Value::Object(caps) = parsed else { return Map::new() };

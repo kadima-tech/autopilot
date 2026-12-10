@@ -1,6 +1,3 @@
-//! The workstream detail: its header and actions, the Activity / Changes /
-//! Memory tabs, and the writes and reads behind them.
-
 use super::{EngineeringScreen, Tab};
 use autopilot_kit::cards::hint;
 use crate::backend::WorkstreamBackend;
@@ -48,17 +45,14 @@ pub(super) enum DiffState {
     Failed(String),
 }
 
-/// The run-start ticket and context the Run tab shows.
 pub(super) enum TaskState {
     Idle,
     Loading,
-    // The snapshot carries the whole run context; boxing keeps the idle and
-    // failed states small.
+    // Boxed: the snapshot carries the whole run context.
     Loaded(Box<WorkstreamTaskSnapshot>),
     Failed(String),
 }
 
-/// The workstream's recorded usage over all its runs.
 pub(super) enum UsageState {
     Idle,
     Loading,
@@ -71,28 +65,19 @@ pub(super) struct Detail {
     pub(super) chat: Entity<ChatView<ApiChatSource>>,
     pub(super) backend: Arc<WorkstreamBackend>,
     pub(super) diff: DiffState,
-    /// A refresh is in flight; the last loaded diff stays on screen.
     pub(super) diff_loading: bool,
-    /// Something changed since the last load; read again when the tab is open.
     pub(super) diff_stale: bool,
-    /// The file the reader chose. Kept across a refresh by path.
     pub(super) diff_file: Option<String>,
     pub(super) task: TaskState,
-    /// Recorded usage over every run of this workstream.
     pub(super) usage: UsageState,
-    /// The immutable memory snapshot this workstream's latest run started
-    /// with. Loaded on demand; `None` means no snapshot (or not loaded yet).
     pub(super) memory: Option<WorkerMemoryContext>,
     pub(super) memory_loading: bool,
     pub(super) memory_error: Option<String>,
-    /// The detail's own `/change` read of a linked PR/MR.
     pub(super) change: Option<ChangeRequest>,
     pub(super) change_error: Option<String>,
-    /// The write in flight (its button key); one at a time per workstream.
     pub(super) busy: Option<String>,
     pub(super) action_error: Option<String>,
     pub(super) action_note: Option<String>,
-    /// What the agent is watching on a computer now, for the watching bar.
     pub(super) watches: Vec<WatchView>,
 }
 
@@ -130,10 +115,6 @@ impl Detail {
 }
 
 impl EngineeringScreen {
-    /* ---------------------------------------------------------------- */
-    /* Writes                                                            */
-    /* ---------------------------------------------------------------- */
-
     pub(super) fn load_change(&mut self, cx: &mut Context<Self>) {
         let Some(ws) = self.selected_workstream() else {
             return;
@@ -162,8 +143,6 @@ impl EngineeringScreen {
         );
     }
 
-    /// Send one command for the selected workstream and report the outcome
-    /// inline. `key` names the button that shows the pending state.
     pub(super) fn run_command(
         &mut self,
         key: impl Into<String>,
@@ -268,7 +247,6 @@ impl EngineeringScreen {
         self.branch_state(ws).action(actions::primary_action(&context))
     }
 
-    /// Where the branch stands, as the control plane presents it: the same state the sidebar row shows.
     pub(super) fn branch_state(&self, ws: &Workstream) -> BranchState {
         branch_state(ws)
     }
@@ -282,8 +260,6 @@ impl EngineeringScreen {
         }
         detail.diff_loading = true;
         detail.diff_stale = false;
-        // A refresh keeps the last diff on screen; only the first read shows
-        // the loading note.
         if !matches!(detail.diff, DiffState::Loaded { .. }) {
             detail.diff = DiffState::Loading;
         }
@@ -292,8 +268,6 @@ impl EngineeringScreen {
         self.fetch(
             cx,
             move |client| {
-                // Parsing a large patch is not UI work: it runs beside the
-                // request, so a big diff never freezes the window.
                 client
                     .workstream_diff(&request_id)
                     .map(|diff| (parse_patch(&diff.patch), diff))
@@ -322,7 +296,6 @@ impl EngineeringScreen {
         );
     }
 
-    /// Show one file of the loaded diff, at its first row.
     pub(super) fn set_diff_file(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail.as_mut() {
             detail.diff_file = Some(path);
@@ -331,8 +304,6 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// The selected work came back from a run ready for review: read its
-    /// steps again, since the run may have changed them. Nothing runs.
     pub(super) fn refresh_steps(&mut self, before: Option<String>, cx: &mut Context<Self>) {
         let Some(ws) = self.selected_workstream() else { return };
         if verify::steps_arrived(before.as_deref(), &ws.status) {
@@ -374,10 +345,6 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /* ---------------------------------------------------------------- */
-    /* Rendering                                                         */
-    /* ---------------------------------------------------------------- */
-
     pub(super) fn render_detail_head(
         &self,
         ws: &Workstream,
@@ -407,8 +374,6 @@ impl EngineeringScreen {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            // The title shrinks and wraps rather than running
-                            // underneath the actions beside it.
                             .child(
                                 div()
                                     .flex_1()
@@ -434,7 +399,6 @@ impl EngineeringScreen {
             .child(self.render_view_strip(cx))
     }
 
-    /// The detail's tabs, as the layout orders them, then other plugins' tabs.
     fn render_view_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = self.tabs();
         let selected = match self.others.selected() {
@@ -462,11 +426,6 @@ impl EngineeringScreen {
             }))
     }
 
-    /// One calm trailing group: the next step first, coloured by where the
-    /// branch stands (green ready to merge, amber conflicts, red CI failing)
-    /// with that state on hover, the secondary actions plain, and a
-    /// destructive one last in the danger style. The header says the state
-    /// nowhere else.
     pub(super) fn render_head_actions(
         &self,
         ws: &Workstream,
@@ -491,7 +450,6 @@ impl EngineeringScreen {
                 .when_some(action.title.clone(), |button, title| button.tooltip_text(title))
                 .pending(pending)
                 .disabled(!idle || action.disabled)
-                // Clicking a disabled action explains why, like the web's banner.
                 .explains_when_disabled()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.primary(cx)))
                 .into_any_element()
@@ -519,7 +477,6 @@ impl EngineeringScreen {
             .children(last)
     }
 
-    /// Pending, refused and confirmed writes, under the header.
     pub(super) fn render_action_status(&self) -> Option<AnyElement> {
         let detail = self.detail.as_ref()?;
         if let Some(error) = &detail.action_error {
@@ -539,7 +496,6 @@ impl EngineeringScreen {
         )
     }
 
-    /// A diff that could not be read: the reason, and a way to ask again.
     fn render_diff_failure(&self, message: String, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex_1()
@@ -553,7 +509,6 @@ impl EngineeringScreen {
             .into_any_element()
     }
 
-    /// The diff could not be read for a reason that is not "no changes".
     fn render_diff_unavailable(&self, reason: String, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex_1()
@@ -760,8 +715,6 @@ impl EngineeringScreen {
             .into_any_element()
     }
 
-    /// Read the ticket the latest run started from. Reopening the tab reads
-    /// again, so a run that has since started shows its capture.
     pub(super) fn load_task(&mut self, cx: &mut Context<Self>) {
         let Some(detail) = self.detail.as_mut() else {
             return;
@@ -789,13 +742,11 @@ impl EngineeringScreen {
         );
     }
 
-    /// A ticket the Stages tab names (a split's resulting ticket), on its page.
     pub(super) fn open_stage_ticket(&self, id: &str) {
         let Some(ws) = self.selected_workstream() else { return };
         self.open_ticket(id, false, &ws.project_id);
     }
 
-    /// Show the owning surface for a ticket; the Run tab never edits one.
     fn open_ticket(&self, id: &str, design: bool, project_id: &str) {
         let name = if design {
             intents::DESIGN_TASK_OPEN
@@ -806,8 +757,6 @@ impl EngineeringScreen {
             .intent(Intent::new(name).with("id", id).in_project(project_id));
     }
 
-    /// The ticket as the latest run started from it: read-only, in the
-    /// description, relations and attachments the run was given.
     pub(super) fn render_task(
         &self,
         detail: &Detail,
@@ -904,8 +853,6 @@ impl EngineeringScreen {
                     ContextAbsent::Missing => Banner::warning(absent.message()),
                     _ => Banner::neutral(absent.message()),
                 };
-                // Billing is decided when the run is created, before its
-                // context is captured: every run states how it pays.
                 let billing = (absent != ContextAbsent::NoRun)
                     .then_some(ws.latest_run.as_ref())
                     .flatten()
@@ -925,7 +872,6 @@ impl EngineeringScreen {
         body.into_any_element()
     }
 
-    /// The resolved task prompt and the parts the lease granted.
     fn render_context_prompt(&self, context: &RunContextSnapshot) -> Vec<AnyElement> {
         let base = theme().base;
         let mut out = vec![section_head(
@@ -1265,8 +1211,7 @@ impl EngineeringScreen {
                 .map(|link| link.id.clone())
                 .or_else(|| ticket.is_design().then(|| ticket.task_id.clone()))
         });
-        // The title is often a sentence: it wraps on its own line so the
-        // version stays readable at the 900px minimum width.
+        // Wraps on its own line so the version stays readable at the 900px minimum width.
         out = out
             .child(
                 div()
@@ -1560,7 +1505,6 @@ impl EngineeringScreen {
         out
     }
 
-    /// The commands and tools the run could use without a per-call approval.
     fn render_context_approvals(&self, context: &RunContextSnapshot) -> Vec<AnyElement> {
         let Some(approvals) = context.tools.approvals.as_ref() else {
             return vec![
@@ -1919,8 +1863,6 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// The image viewer, last in the view; focus moves into it on open and
-    /// back where it was on close.
     pub(super) fn render_viewer(
         &mut self,
         window: &mut Window,
@@ -1951,8 +1893,6 @@ impl EngineeringScreen {
         ))
     }
 
-    /// Read every recorded run's usage for this workstream. The popover no
-    /// longer carries the project breakdown, so this is where that data lives.
     pub(super) fn load_usage(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.selected.clone() else {
             return;
@@ -2009,7 +1949,6 @@ impl EngineeringScreen {
         );
     }
 
-    /// The watches running on this workstream, for the watching bar.
     pub(super) fn load_watches(&mut self, cx: &mut Context<Self>) {
         let Some(workstream_id) = self.selected.clone() else {
             return;
@@ -2040,8 +1979,6 @@ impl EngineeringScreen {
         );
     }
 
-    /// "The agent is watching · <stream> · <computer>" with Stop, under the
-    /// run's head while a watch runs (design annotation a2).
     fn render_watching(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let watch = detail.watches.first()?.clone();
         let base = theme().base;
@@ -2074,7 +2011,6 @@ impl EngineeringScreen {
         )
     }
 
-    /// The immutable starting-context note for this workstream's latest run.
     pub(super) fn render_memory(&self, detail: &Detail) -> AnyElement {
         let base = theme().base;
         let mut body = div()
@@ -2238,9 +2174,6 @@ impl EngineeringScreen {
 
 }
 
-/// The workstream's own usage over all its runs, or the honest reason there
-/// are none. It lives here now that the status bar popover lists only harness
-/// accounts.
 fn render_usage_line(detail: Option<&Detail>) -> AnyElement {
     let base = theme().base;
     let (line, tone) = match detail.map(|detail| &detail.usage) {
@@ -2271,8 +2204,6 @@ fn render_usage_line(detail: Option<&Detail>) -> AnyElement {
         .into_any_element()
 }
 
-/// One label/value fact row in the shipped detail layout.
-/// How a run pays: its label, mode and where the decision came from.
 fn billing_fact(billing: Option<(&str, &str, &str)>) -> AnyElement {
     let value = match billing {
         Some((label, mode, source)) => format!("{label} · {mode} ({source})"),
@@ -2307,7 +2238,6 @@ fn fact(label: impl Into<SharedString>, value: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// A bounded, scrollable well of exact text (a prompt, an artifact).
 fn code_well(id: &'static str, text: String, max_h: f32) -> AnyElement {
     div()
         .id(id)
@@ -2318,7 +2248,6 @@ fn code_well(id: &'static str, text: String, max_h: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// A non-image attachment's name and size, so it is not silently omitted.
 fn non_image_row(attachment: &SnapshotAttachment) -> AnyElement {
     let base = theme().base;
     let size = if attachment.size >= 1024 {

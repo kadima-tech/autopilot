@@ -1,8 +1,3 @@
-//! The session strip above the Design screen's tab body, and the dialog that
-//! changes the next iteration's breadth. The strip is persistent across tabs:
-//! it shows the funnel stage, the requested/produced counts, what carried
-//! forward and whether a prototype is actually clickable.
-
 use super::DesignScreen;
 use autopilot_kit::cards::hint;
 use autopilot_kit::screen;
@@ -20,7 +15,7 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, EventEmitter, SharedString, Window,
 };
 
-/// Count choices, matching the contract's 1..8 range.
+/// The contract allows 1..8.
 const COUNTS: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 pub(super) enum NextRequestEvent {
@@ -28,8 +23,6 @@ pub(super) enum NextRequestEvent {
     Apply(i64),
 }
 
-/// The next-request dialog. It edits only unstarted work: the copy says so and
-/// the parent refuses it while a run is in flight or the review is handed off.
 pub(super) struct NextRequestDialog {
     requested: i64,
     produced: i64,
@@ -111,8 +104,6 @@ impl Render for NextRequestDialog {
 }
 
 impl DesignScreen {
-    /// The persistent session strip: stage rail, counts, carry-forward and the
-    /// prototype's honest state. It sits above the one tab body on every tab.
     pub(super) fn render_session(
         &self,
         review: Option<&DesignReview>,
@@ -299,8 +290,7 @@ impl DesignScreen {
         );
     }
 
-    /// Keep or discard one direction. The decision is separate from Choose: it
-    /// records what carries forward and never approves an artifact.
+    /// Separate from Choose: records what carries forward and never approves an artifact.
     pub(super) fn select_direction(
         &mut self,
         option: &DesignOption,
@@ -334,8 +324,7 @@ impl DesignScreen {
         );
     }
 
-    /// Build a clickable prototype for a kept direction. G2 is recorded if it
-    /// is still pending; G3 and handoff remain the reviewer's decision.
+    /// The server records G2 if still pending; G3 and handoff remain the reviewer's decision.
     pub(super) fn build_prototype(&mut self, option: &DesignOption, cx: &mut Context<Self>) {
         let Some(open) = &self.open else {
             return;
@@ -373,7 +362,6 @@ impl DesignScreen {
     }
 }
 
-/// The command helper shared by the session actions.
 fn command(client: &ApiClient, kind: &str, payload: serde_json::Value) -> Outcome {
     run_command(
         client,

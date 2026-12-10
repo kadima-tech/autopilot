@@ -1,8 +1,3 @@
-//! `.overlay` + `.modal`: a dialog over the window, with a title and close
-//! button, a scrolling body and a footer of actions. It blocks the window
-//! beneath it; the caller renders it as the last child of its screen and
-//! decides when it shows and what closing does.
-
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, translucent};
 use gpui::{
@@ -33,19 +28,16 @@ impl Dialog {
         }
     }
 
-    /// `.modal.wide`.
     pub fn wide(mut self) -> Self {
         self.width = 760.;
         self
     }
 
-    /// A width other than `.modal`'s 620 or `.wide`'s 760.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
     }
 
-    /// The close button. Without a handler (a write in flight) it is inert.
     pub fn on_close(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -137,8 +129,7 @@ impl RenderOnce for Dialog {
                 )
             });
         let enter = child_id("enter");
-        // Not deferred: GPUI cannot nest deferred draws, and a Select inside
-        // the dialog defers its menu. Render the dialog last in its screen.
+        // Not deferred: GPUI cannot nest deferred draws, and a Select inside defers its menu. Render the dialog last in its screen.
         anchored().position(point(px(0.), px(0.))).child(
             div()
                 .id(self.id)

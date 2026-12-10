@@ -1,7 +1,3 @@
-//! The wording around a Jev key: the install-wide one (Settings › Harness
-//! defaults), what Settings › Voice says about it, and where a project's
-//! routing gets its key from.
-
 use crate::api::JevRouting;
 use autopilot_contracts::views::{InstallJevView, JevKeySource};
 
@@ -11,7 +7,6 @@ pub const INSTALL_TITLE: &str = "Jev routing key";
 pub const INSTALL_USES: &str = "One key for the whole install. It chooses the model automatically for projects that have no Jev key of their own, and gives fast answers in voice mode.";
 pub const INSTALL_FIELD_HINT: &str = "Kept on the control plane and never shown again. A project's own key, in its Harnesses tab, is used instead for that project.";
 
-/// What a save and a removal say once they are done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Notes {
     pub saved: &'static str,
@@ -43,7 +38,6 @@ pub fn install_removable(jev: &InstallJevView) -> bool {
     jev.source == Some(JevKeySource::Install)
 }
 
-/// Settings › Harness defaults: whether there is an install-wide key, and from where.
 pub fn install_line(jev: &InstallJevView) -> &'static str {
     match (jev.configured, jev.source) {
         (true, Some(JevKeySource::Environment)) => "Configured from JEV_API_KEY on the control plane. A key saved here replaces it.",
@@ -52,7 +46,6 @@ pub fn install_line(jev: &InstallJevView) -> &'static str {
     }
 }
 
-/// Settings › Voice: whether spoken commands can be answered through Jev.
 pub fn voice_line(jev: &InstallJevView) -> &'static str {
     if jev.configured {
         "Fast answers use the Jev routing key — set."
@@ -66,7 +59,6 @@ pub fn project_removable(jev: &JevRouting) -> bool {
     jev.configured && jev.source.as_deref() == Some("project")
 }
 
-/// A project's routing panel: which key its routing uses.
 pub fn project_line(jev: &JevRouting) -> String {
     if !jev.configured {
         return "Not configured. Tasks still start on the harness default, and the fallback is recorded.".to_owned();

@@ -1,8 +1,3 @@
-//! WebSockets on this server's own hyper connections: accepting a worker's
-//! (`/api/worker`) and connecting to one (a grounding capture's viewer, the
-//! tests' workers). The handshake is done here and the frames by
-//! `tokio-tungstenite`.
-
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -36,7 +31,6 @@ fn accept_key(key: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(sha.finalize())
 }
 
-/// Whether the request asks to switch to a WebSocket.
 pub fn is_websocket(headers: &HeaderMap) -> bool {
     headers.get(header::UPGRADE).and_then(|value| value.to_str().ok()).is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
         && headers.contains_key(header::SEC_WEBSOCKET_KEY)
@@ -65,7 +59,6 @@ pub fn accept(mut request: Request) -> (Response, impl std::future::Future<Outpu
     (response, socket)
 }
 
-/// Open a WebSocket to `path` on `authority` (`host:port`), with extra request headers.
 pub async fn connect(authority: &str, path: &str, headers: &[(&str, &str)]) -> anyhow::Result<Socket> {
     let stream = tokio::net::TcpStream::connect(authority).await?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
@@ -96,7 +89,6 @@ pub async fn connect(authority: &str, path: &str, headers: &[(&str, &str)]) -> a
     Ok(WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Client, Some(config())).await)
 }
 
-/// A close frame with a code and reason.
 pub fn close(code: u16, reason: &str) -> Message {
     Message::Close(Some(CloseFrame { code: code.into(), reason: reason.into() }))
 }

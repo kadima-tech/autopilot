@@ -1,24 +1,15 @@
-//! A check as one status row: where it stands, and whether trying it again
-//! makes sense. The verify inspector's steps (what the worker established,
-//! or a local attempt on this machine) and the reviewer's run, test and
-//! screenshot results all read through here, so a check looks the same
-//! wherever it is listed.
-
 use crate::verify::{StepRun, Tone, VerifyOutcome, VerifyStep};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckState {
     Passed,
     Failed,
-    /// Running now, or being stopped.
     Running,
-    /// Nothing established either way: the worker did not run it, or it was
-    /// skipped or held back by something that needs doing first.
+    /// Nothing established either way: not run, skipped, or held back.
     Unverified,
 }
 
 impl CheckState {
-    /// The worker's evidence word (`passed`, `failed`, anything else).
     pub fn from_evidence(state: &str) -> Self {
         match state {
             "passed" => Self::Passed,
@@ -27,7 +18,6 @@ impl CheckState {
         }
     }
 
-    /// The status word a screen reader and a tooltip use.
     pub fn label(self) -> &'static str {
         match self {
             Self::Passed => "Passed",
@@ -37,14 +27,11 @@ impl CheckState {
         }
     }
 
-    /// A failed check offers Retry.
     pub fn retryable(self) -> bool {
         self == Self::Failed
     }
 }
 
-/// A verify step: a local attempt on this machine says how it went here; a
-/// stopped one, or none, leaves the worker's evidence.
 pub fn step_state(step: &VerifyStep, local: Option<&StepRun>) -> CheckState {
     match local.map(|run| run.status.as_str()) {
         Some("running" | "stopping") => CheckState::Running,
@@ -54,8 +41,6 @@ pub fn step_state(step: &VerifyStep, local: Option<&StepRun>) -> CheckState {
     }
 }
 
-/// A step's detail line: the local attempt's status when there is one, then
-/// what the worker established.
 pub fn step_detail(step: &VerifyStep, local: Option<&StepRun>) -> String {
     match local {
         Some(run) if !step.evidence.detail.is_empty() => {
@@ -66,8 +51,6 @@ pub fn step_detail(step: &VerifyStep, local: Option<&StepRun>) -> String {
     }
 }
 
-/// A finished run, test or screenshot: its exit when it ran, else whether not
-/// running it is a problem.
 pub fn outcome_state(outcome: &VerifyOutcome) -> CheckState {
     match outcome.state.tone() {
         Tone::Ran if outcome.ok => CheckState::Passed,
@@ -76,8 +59,6 @@ pub fn outcome_state(outcome: &VerifyOutcome) -> CheckState {
     }
 }
 
-/// The detail under a finished outcome: its own words, prefixed by why it
-/// did not run when it did not.
 pub fn outcome_detail(outcome: &VerifyOutcome) -> String {
     if outcome.state.ran() {
         return outcome.detail.clone();

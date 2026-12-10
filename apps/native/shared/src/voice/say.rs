@@ -1,9 +1,7 @@
-//! The system voices `say -v '?'` lists, and which one reads replies.
-
-/// One installed voice: `Ava (Premium)   en_US    # Hello! …`.
+/// One line of `say -v '?'`: `Ava (Premium)   en_US    # Hello! …`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SayVoice {
-    /// The name `say -v` takes, quality suffix included.
+    /// Quality suffix included.
     pub name: String,
     pub locale: String,
 }
@@ -39,9 +37,7 @@ pub fn parse_voices(listing: &str) -> Vec<SayVoice> {
         .collect()
 }
 
-/// The best installed English voice: Premium, then Enhanced, US English
-/// first. `None` leaves the choice to the system voice, which is better than
-/// any compact voice picked by name.
+/// `None` leaves the choice to the system voice, which beats any compact voice picked by name.
 pub fn best_voice(voices: &[SayVoice]) -> Option<&SayVoice> {
     voices
         .iter()
@@ -49,8 +45,6 @@ pub fn best_voice(voices: &[SayVoice]) -> Option<&SayVoice> {
         .max_by_key(|voice| (voice.quality(), voice.locale == "en_US"))
 }
 
-/// The voice to pass to `say`: the user's choice while it is still installed,
-/// otherwise the best one.
 pub fn chosen_voice<'a>(voices: &'a [SayVoice], choice: Option<&str>) -> Option<&'a str> {
     choice
         .and_then(|name| voices.iter().find(|voice| voice.name == name))

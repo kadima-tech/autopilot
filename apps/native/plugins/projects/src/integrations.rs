@@ -1,18 +1,9 @@
-//! The Integrations tab: the connection panel of each tracker the plugins in
-//! effect provide, the forge providers and the repository links.
-//!
-//! A tracker's panel is its plugin's own where it contributes one into
-//! [`SLOT`], and the generic settings panel otherwise. The screen drops the
-//! panels when the project or the tab changes, which drops anything a panel
-//! was waiting on with it.
-
 use super::{columns, empty, panel, prose, ProjectsScreen};
 use autopilot_shared::api::Project;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Tag;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
-/// The slot a tracker's connection panel fills.
 pub const SLOT: &str = "integrations";
 
 impl ProjectsScreen {

@@ -1,6 +1,3 @@
-//! The Breakouts tab: the project's breakouts under a search and a status
-//! switch, and New breakout as a dialog.
-
 use super::{Busy, PlanningScreen};
 use autopilot_kit::cards::{self, hint};
 use autopilot_kit::screen::{filter_row, section_head, tab_body};
@@ -18,7 +15,6 @@ use gpui::{
 const NEW_BREAKOUT_HINT: &str = "A breakout is a second conversation inside this project, with its own agent and narrower tools. Findings return to this PM thread as notes, a summary or pending ticket proposals; nothing is created or started automatically.";
 
 impl PlanningScreen {
-    /// New breakout opens from a PM thread only (no nested breakouts).
     pub(super) fn can_open_breakout(&self) -> bool {
         self.chat
             .as_ref()
@@ -44,7 +40,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// New breakout, rendered last in the screen so it covers it.
     pub(super) fn render_breakout_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.breakout_dialog {
             return None;
@@ -103,7 +98,6 @@ impl PlanningScreen {
         let filter = self.breakout_filter;
         let shown = filter_breakouts(&breakouts, &query, filter);
 
-        // An open breakout replaces this list, so the list only starts one.
         let action = self.can_open_breakout().then(|| {
             Button::new("breakouts-new", "+ New breakout")
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

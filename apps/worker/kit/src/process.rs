@@ -1,9 +1,4 @@
-//! How long a harness may run, and the one place a harness process is spawned
-//! and watched.
-//!
-//! What signals a stuck harness is silence, not age: a harness that is working
-//! keeps streaming events. So a run is stopped when it has produced no output
-//! for `idle`, and only a generous `max` backstop bounds its total length.
+//! A stuck harness shows as silence, not age, so runs stop after `idle` without output; `max` is only a backstop.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -17,23 +12,17 @@ use tokio_util::sync::CancellationToken;
 use crate::buffers::{append_tail, LineBuffer, MAX_STDERR_CHARS};
 use crate::env::Env;
 
-/// How long a tool call waits for the user before the approval hook denies it.
 pub const APPROVAL_WAIT_MS: u64 = 25 * 60 * 1000;
-/// Silence that ends a run: room for a long tool call and an approval wait.
+/// Room for a long tool call and an approval wait.
 pub const DEFAULT_HARNESS_IDLE_MS: u64 = APPROVAL_WAIT_MS + 5 * 60_000;
-/// The backstop for a harness that keeps talking but never finishes.
 pub const DEFAULT_HARNESS_MAX_MS: u64 = 8 * 60 * 60_000;
-/// How long a stopped harness gets to exit after SIGTERM before it is SIGKILLed.
 pub const HARNESS_KILL_GRACE: Duration = Duration::from_secs(10);
-/// How long output is still read after the process itself has exited (a
-/// grandchild can hold the pipes open).
+/// A grandchild can hold the pipes open.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessLimits {
-    /// Stop the run after this long without any output.
     pub idle: Duration,
-    /// Stop the run after this long in total.
     pub max: Duration,
 }
 
@@ -48,8 +37,6 @@ fn positive_ms(value: Option<String>) -> Option<Duration> {
     (parsed.is_finite() && parsed > 0.0).then(|| Duration::from_millis(parsed as u64))
 }
 
-/// The limits in effect: `AUTOPILOT_HARNESS_IDLE_TIMEOUT_MS` and
-/// `AUTOPILOT_HARNESS_TIMEOUT_MS` (the total), overridden per call.
 pub fn harness_limits(idle: Option<Duration>, max: Option<Duration>) -> HarnessLimits {
     HarnessLimits {
         idle: idle
@@ -73,7 +60,6 @@ fn duration(value: Duration) -> String {
     format!("{}s", ((ms / 1000.0).round() as u64).max(1))
 }
 
-/// Why a harness was stopped, in words a user can act on.
 pub fn timeout_message(harness: &str, timeout: HarnessTimeout, limits: HarnessLimits) -> String {
     match timeout {
         HarnessTimeout::Idle => {
@@ -83,14 +69,11 @@ pub fn timeout_message(harness: &str, timeout: HarnessTimeout, limits: HarnessLi
     }
 }
 
-/// The longest command line Windows starts a program with (`CreateProcess`,
-/// in UTF-16 units); a `.cmd` or `.bat` file goes through cmd.exe, whose
-/// limit is lower.
+/// `CreateProcess`, in UTF-16 units; cmd.exe (for `.cmd`/`.bat`) has a lower limit.
 pub const WINDOWS_COMMAND_LINE_MAX: usize = 32_767;
 pub const WINDOWS_BATCH_COMMAND_LINE_MAX: usize = 8_191;
 
-/// Whether `binary args…` fits on one command line here. Only Windows has a
-/// limit a long prompt can reach; quoting is counted generously.
+/// Quoting is counted generously.
 pub fn fits_command_line(binary: &str, args: &[String]) -> bool {
     !cfg!(windows) || fits_windows_command_line(binary, args)
 }
@@ -103,26 +86,20 @@ pub fn fits_windows_command_line(binary: &str, args: &[String]) -> bool {
     total < limit
 }
 
-/// How a streamed process ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamResult {
     pub code: i32,
     pub stderr: String,
-    /// Set when the watchdog stopped the process.
     pub timeout: Option<HarnessTimeout>,
     pub aborted: bool,
 }
 
-/// Where a streamed process's output goes.
 pub struct StreamHandlers<'a, 'b> {
     pub on_line: &'a mut (dyn FnMut(&str) + Send + 'a),
     pub on_stderr: Option<&'b mut (dyn FnMut(&str) + Send + 'b)>,
 }
 
-/// Ask a child to stop: SIGTERM where there is one. Windows has no SIGTERM,
-/// and stopping only the child would leave what it started running (node
-/// behind an npm `.cmd` shim, a harness's own tool processes), so there the
-/// whole process tree is ended.
+/// Windows has no SIGTERM, and stopping only the child would leave its children running, so there the whole tree is ended.
 pub fn terminate(child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
@@ -139,7 +116,6 @@ pub fn terminate(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
 }
 
-/// End a Windows process and every process it started (`taskkill /T /F`).
 #[cfg(windows)]
 pub fn kill_tree(pid: u32) {
     let _ = std::process::Command::new("taskkill")
@@ -150,11 +126,6 @@ pub fn kill_tree(pid: u32) {
         .status();
 }
 
-/// Spawn a process, stream its stdout line by line and keep a stderr tail.
-///
-/// Any output counts as activity. A process stopped by the watchdog or by
-/// cancellation gets SIGTERM, then SIGKILL if it has not exited after
-/// [`HARNESS_KILL_GRACE`], so a harness that ignores SIGTERM cannot hang the run.
 pub async fn stream_process(
     binary: &str,
     args: &[String],
@@ -245,7 +216,6 @@ pub async fn stream_process(
             _ = &mut drain, if drain_armed => break,
         }
         if stopped && !terminated && status.is_none() {
-            // SIGTERM once, then SIGKILL after the grace period.
             terminate(&mut child);
             kill.as_mut().reset(Instant::now() + HARNESS_KILL_GRACE);
             kill_armed = true;

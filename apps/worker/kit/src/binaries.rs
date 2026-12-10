@@ -1,4 +1,3 @@
-//! Finding executables, and the ones detection proved work.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,7 +7,6 @@ use autopilot_contracts::harness::{DetectedHarness, HarnessStatus};
 
 use crate::paths::home_dir;
 
-/// Whether `file` is an executable file.
 pub fn is_executable(file: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -21,10 +19,7 @@ pub fn is_executable(file: &Path) -> bool {
     }
 }
 
-/// The file names a command resolves to. Windows runs a bare name through
-/// `PATHEXT` (`claude.exe`, `npm.cmd`); a file with no extension there is
-/// npm's shell shim for Git Bash, which Windows itself cannot start, so it is
-/// never a candidate. Elsewhere the name is the file.
+/// A Windows file with no extension is npm's Git Bash shim, which Windows cannot start, so it is never a candidate.
 pub fn executable_names(binary: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
     if !windows {
         return vec![binary.to_owned()];
@@ -42,11 +37,7 @@ fn names_here(binary: &str) -> Vec<String> {
     executable_names(binary, cfg!(windows), std::env::var("PATHEXT").ok().as_deref())
 }
 
-/// Every installation of a binary, in PATH precedence order, then the usual
-/// install locations a GUI-launched process's shorter PATH misses.
-///
-/// One name on PATH is not one install: a stale npm shim can shadow a working
-/// Homebrew cask. Symlink chains that collapse to one file are listed once.
+/// A stale npm shim can shadow a working install, so every one is listed, then locations a GUI-launched PATH misses.
 pub fn which_all(binary: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
     if binary.contains(std::path::MAIN_SEPARATOR) || binary.contains('/') {
         let path = PathBuf::from(binary);
@@ -60,7 +51,7 @@ pub fn which_all(binary: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
     }
     dirs.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin"), home_dir().join(".local/bin")]);
     if cfg!(windows) {
-        // npm's global folder, missing from PATH when the worker was started before npm was installed.
+        // Missing from PATH when the worker started before npm was installed.
         if let Some(appdata) = std::env::var_os("APPDATA") {
             dirs.push(PathBuf::from(appdata).join("npm"));
         }
@@ -92,11 +83,7 @@ fn verified() -> &'static RwLock<HashMap<String, String>> {
     &VERIFIED
 }
 
-/// Remember the executables detection proved work, per harness.
-///
-/// Adapters must not resolve a binary through PATH again: PATH can hold a
-/// broken install that shadows the working one, and detection already picked
-/// the one that answers `--version`.
+/// Adapters must not resolve through PATH again: a broken install there can shadow the one that answered `--version`.
 pub fn record_verified_binaries(harnesses: &[DetectedHarness]) {
     let mut map = verified().write().unwrap_or_else(|poisoned| poisoned.into_inner());
     map.clear();
@@ -107,8 +94,6 @@ pub fn record_verified_binaries(harnesses: &[DetectedHarness]) {
     }
 }
 
-/// The binary to run for a harness: `AUTOPILOT_<ID>_BIN`, else the verified
-/// one, else `fallback`.
 pub fn harness_binary(harness_id: &str, fallback: &str) -> String {
     let variable = format!("AUTOPILOT_{}_BIN", harness_id.to_uppercase().replace('-', "_"));
     if let Some(value) = crate::env::raw_var(&variable) {

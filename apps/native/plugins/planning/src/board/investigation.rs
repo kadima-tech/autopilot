@@ -1,8 +1,3 @@
-//! A repeat report's investigation on the ticket page, inside the Now
-//! section: the earlier attempts, why their fixes didn't hold (once the
-//! investigation run wrote it) and what it saw. Wording comes from the server
-//! and `autopilot_shared::planning::investigation`; this only draws it.
-
 use super::discovery::{dim, heading, panel, subheading};
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::planning::investigation;

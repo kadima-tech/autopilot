@@ -1,13 +1,4 @@
-//! The OS secure store for a client's keys.
-//!
-//! - macOS: the login Keychain through `security`;
-//! - Linux: libsecret / Secret Service through `secret-tool`, with a stated
-//!   mode-600 file fallback for a headless box without a daemon;
-//! - Windows: DPAPI (CurrentUser) around a stored blob;
-//! - a forced file store for tests and headless CI.
-//!
-//! Each client names its own service (the native app's vault, a worker's
-//! runtime identity). Nothing here logs or returns a secret in an error.
+//! Nothing here logs or returns a secret in an error.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -16,8 +7,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-/// Which secrets a store holds: its keychain service, the label a Secret
-/// Service item carries, and how errors name what could not be read.
 #[derive(Debug, Clone, Copy)]
 pub struct StoreSpec {
     pub service: &'static str,
@@ -26,7 +15,6 @@ pub struct StoreSpec {
     pub noun: &'static str,
 }
 
-/// A small, write-once secure store.
 pub trait SecretStore: Send + Sync {
     /// Short name for diagnostics: `keychain`, `libsecret`, `dpapi`, `file`.
     fn kind(&self) -> &'static str;
@@ -73,8 +61,7 @@ fn safe_account(account: &str) -> String {
     out
 }
 
-/// The macOS login Keychain. A locked keychain or a denied prompt is an
-/// error, never "missing": treating it as missing would replace the secret.
+/// A locked keychain or a denied prompt is an error, never "missing": treating it as missing would replace the secret.
 pub struct KeychainStore {
     pub spec: StoreSpec,
 }
@@ -106,7 +93,6 @@ impl SecretStore for KeychainStore {
     }
 }
 
-/// libsecret / Secret Service through the distro's `secret-tool`.
 pub struct LibsecretStore {
     pub spec: StoreSpec,
 }
@@ -132,12 +118,11 @@ impl SecretStore for LibsecretStore {
     }
 }
 
-/// Whether `secret-tool` is installed.
 pub fn has_secret_tool() -> bool {
     Command::new("secret-tool").arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
 }
 
-/// A mode-600 file per account: the stated fallback for a headless box.
+/// Mode 600: the stated fallback for a headless box without a Secret Service daemon.
 pub struct FileStore {
     dir: PathBuf,
     noun: &'static str,
@@ -192,7 +177,6 @@ impl SecretStore for FileStore {
     }
 }
 
-/// Read through libsecret, save through it, and use the file store when it fails.
 pub struct FallbackStore {
     primary: LibsecretStore,
     fallback: FileStore,
@@ -244,7 +228,6 @@ impl SecretStore for FallbackStore {
     }
 }
 
-/// Windows DPAPI (CurrentUser) around a blob per account.
 pub struct DpapiStore {
     dir: PathBuf,
     noun: &'static str,
@@ -304,7 +287,6 @@ impl SecretStore for DpapiStore {
     }
 }
 
-/// An in-memory store for unit tests.
 #[derive(Default)]
 pub struct MemoryStore {
     items: Mutex<HashMap<String, String>>,
@@ -335,7 +317,6 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// The platform's store for `spec`, keeping file-backed secrets in `dir`;
 /// `force_file` selects the file store (tests, headless CI).
 pub fn platform_store(spec: StoreSpec, dir: PathBuf, force_file: bool) -> Box<dyn SecretStore> {
     if force_file {

@@ -12,7 +12,6 @@ use serde_json::{json, Value};
 use crate::domain::hosted_commands::Reach;
 
 pub const CI_FAILED_EVENT: &str = "ci.failed";
-/// How often a ticket's failing CI is sent on when the node does not say.
 pub const BRANCH_ATTEMPTS: f64 = 2.0;
 pub(crate) const LOG_CHARS: usize = 4_000;
 pub(crate) const OBJECTIVE_CHARS: usize = 16_000;
@@ -24,7 +23,7 @@ pub fn redact_secrets(value: &str) -> String {
     autopilot_contracts::redaction::redact_secrets(value, &[])
 }
 
-/// `clip`: at most `max` UTF-16 units, marked when cut.
+/// At most `max` UTF-16 units, marked when cut.
 pub(crate) fn clip(text: &str, max: usize) -> String {
     if js::length(text) <= max {
         return text.to_string();
@@ -32,7 +31,7 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
     format!("{}\n…[truncated]", js::truncate(text, max))
 }
 
-/// `failureSections`: the failing runs as a list, and the first three runs' logs, redacted and shortened.
+/// The first three runs' logs, redacted and shortened.
 pub(crate) fn failure_sections(failing: &[Value]) -> (String, String) {
     let field = |run: &Value, key: &str| run.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
     let name = |run: &Value| js::to_string(run.get("name")).unwrap_or_else(|| "undefined".into());
@@ -55,7 +54,6 @@ pub(crate) fn failure_sections(failing: &[Value]) -> (String, String) {
     (runs, logs)
 }
 
-/// `branchFixMessage`: what the engineer is told about its red branch.
 pub fn branch_fix_message(branch: &str, sha: &str, runs: &[Value], attempt: f64, attempts: f64) -> String {
     let (runs, logs) = failure_sections(runs);
     let sha = if sha.is_empty() { "unknown" } else { sha };
@@ -75,8 +73,7 @@ pub fn branch_fix_message(branch: &str, sha: &str, runs: &[Value], attempt: f64,
     clip(&redact_secrets(&text), OBJECTIVE_CHARS)
 }
 
-/// `handleBranchFailed`: tell the engineer that owns the ticket, in its own
-/// workstream, so it runs again on the same branch. Answers `{ sent }`.
+/// Sent in the engineer's own workstream, so it runs again on the same branch.
 pub async fn handle_branch_failed(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
     if reach.hub.is_none() {
         return Ok(json!({ "sent": false, "error": "Engineering dispatch is not available." }));

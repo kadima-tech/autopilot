@@ -1,10 +1,4 @@
-//! The design canvas as the app reads it, and the rules the view draws by:
-//! where a room's outline goes, how a link between two frames is routed,
-//! what a play-through follows, and the operation payloads every edit sends.
-//! No GPUI here, so all of it is tested.
-//!
-//! The document and its operations are the plugin's contract with its server
-//! half (`autopilot_contracts::canvas`); this is the lenient read side of it.
+//! The lenient read side of the canvas contract (`autopilot_contracts::canvas`); no GPUI, so all of it is tested.
 
 use crate::design::Size;
 use autopilot_shared::de;
@@ -13,21 +7,16 @@ use autopilot_shared::viewport::{Rect, ZoomRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A frame's footprint on the canvas: its free-text title (`TAG_H`) over a
-/// 4:3 screen. The server places frames with the same geometry, so it can
-/// keep the frames it places from landing on each other.
+/// The server places frames with the same geometry, so they don't land on each other.
 pub use autopilot_shared::canvas::{FRAME_HEIGHT as FRAME_H, FRAME_TAG as TAG_H, FRAME_WIDTH as FRAME_W};
-/// The screen a frame stands for is drawn at this logical size, so an HTML
-/// page written for the app's 1280×960 window can be fitted into the frame.
+/// An HTML page written for the app's 1280×960 window is fitted at this logical width.
 pub const SCREEN_W: f64 = autopilot_shared::canvas_design::DESIGN_WIDTH;
-/// Room outlines sit this far outside their frames, with room for the legend on top.
 pub const ROOM_PAD: f64 = 22.;
 pub const ROOM_LEGEND: f64 = 52.;
 pub const ZOOM: ZoomRange = ZoomRange {
     min: 0.12,
     max: 6.0,
 };
-/// Zoom steps for the HUD and the keyboard.
 pub const ZOOM_IN: f64 = 1.22;
 pub const ZOOM_OUT: f64 = 0.82;
 
@@ -54,16 +43,15 @@ pub struct Room {
     /// "App", or the direction's letter among its feature's.
     #[serde(deserialize_with = "de::string")]
     pub stamp: String,
-    /// A proposal: the app room it is for; empty is the first app room.
+    /// A proposal's app room; empty is the first app room.
     #[serde(default, deserialize_with = "de::string")]
     pub app: String,
-    /// An app room: the project application it shows; empty is the project's first.
+    /// An app room's project application; empty is the project's first.
     #[serde(default, deserialize_with = "de::string")]
     pub application: String,
 }
 
 impl Frame {
-    /// What a choice names: the shared proposal id, else the frame's own id.
     pub fn proposal_key(&self) -> &str {
         if self.proposal.is_empty() {
             &self.id
@@ -78,7 +66,6 @@ impl Room {
         self.role == "app"
     }
 
-    /// The legend's state after the title.
     pub fn state(&self) -> &'static str {
         if self.is_app() {
             "• The app as it is"
@@ -115,8 +102,7 @@ pub struct Frame {
     pub y: f64,
     #[serde(deserialize_with = "de::string")]
     pub note: String,
-    /// The proposal this frame belongs to on an isolated canvas; empty when
-    /// the frame is a proposal by itself.
+    /// Empty when the frame is a proposal by itself.
     #[serde(deserialize_with = "de::string")]
     pub proposal: String,
     /// `project` or `local`.
@@ -129,7 +115,6 @@ pub struct Frame {
     pub html: String,
     #[serde(deserialize_with = "de::string")]
     pub image: String,
-    /// The screen as elements, for a design frame.
     #[serde(deserialize_with = "crate::design::read_design")]
     pub design: Option<crate::design::Design>,
     #[serde(deserialize_with = "de::string")]
@@ -149,7 +134,6 @@ impl Frame {
         Rect::new(self.x, self.y, self.x + FRAME_W, self.y + self.height())
     }
 
-    /// How tall the frame is on the canvas, from the design's own size.
     pub fn height(&self) -> f64 {
         let fixed = |size: Size| match size {
             Size::Fixed(n) => Some(n),
@@ -162,9 +146,7 @@ impl Frame {
         self.height_for(page)
     }
 
-    /// The frame's height for a page of `page` (width, height) points: the
-    /// frame is always [`FRAME_W`] wide and stretches so a long page shows in
-    /// full, never shorter than the standard frame.
+    /// Always [`FRAME_W`] wide; stretches so a long page shows in full, never shorter than the standard frame.
     pub fn height_for(&self, page: Option<(f64, f64)>) -> f64 {
         match page {
             Some((w, h)) if self.kind == "design" && w > 0. => {
@@ -174,7 +156,6 @@ impl Frame {
         }
     }
 
-    /// What the field `layer` currently says.
     pub fn text(&self, layer: Layer) -> &str {
         match layer {
             Layer::Heading => &self.heading,
@@ -197,13 +178,11 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// The user's own direct edits, kept apart until committed or discarded.
     pub fn is_draft(&self) -> bool {
         self.author == "user"
     }
 }
 
-/// The rooms and frames of the canvas, a pending change's preview or an old version.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Canvas {
@@ -240,7 +219,6 @@ impl VersionSummary {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Links {
-    /// The canvas agent's conversation, once opened.
     pub conversation_id: Option<String>,
 }
 
@@ -252,9 +230,7 @@ pub struct CanvasPage {
     pub preview: Option<Canvas>,
     pub history: Vec<VersionSummary>,
     pub links: Links,
-    /// The design system design frames are drawn with and checked against.
     pub tokens: crate::design::Tokens,
-    /// The project's open design tickets, to pick up and to highlight on their views.
     pub tickets: Vec<crate::tickets::Ticket>,
 }
 
@@ -278,9 +254,7 @@ impl Canvas {
         self.frames.iter().filter(move |frame| frame.room == room)
     }
 
-    /// Whether `room` belongs to the project application `selected`, among
-    /// the project's `applications` (ids, in order). A room with no
-    /// application is the first one's, so single-app canvases show whole.
+    /// A room with no application is the first one's, so single-app canvases show whole.
     pub fn room_in_application(&self, room: &str, selected: &str, applications: &[String]) -> bool {
         let Some(room) = self.room(room) else {
             return false;
@@ -305,7 +279,6 @@ impl Canvas {
         self.rooms.iter().find(|room| room.is_app())
     }
 
-    /// A room's outline: around its frames, with the legend's band on top.
     pub fn room_rect(&self, room: &str) -> Option<Rect> {
         let frames = Rect::bounding(self.members(room).map(Frame::rect))?;
         Some(Rect::new(
@@ -316,7 +289,6 @@ impl Canvas {
         ))
     }
 
-    /// Everything on the canvas, outlines included.
     pub fn bounds(&self) -> Option<Rect> {
         Rect::bounding(
             self.rooms
@@ -325,8 +297,6 @@ impl Canvas {
         )
     }
 
-    /// Where a room's flow starts: the frame nothing else in the room links
-    /// to, else its top-left frame.
     pub fn entry(&self, room: &str) -> Option<&Frame> {
         let members: Vec<&Frame> = self.members(room).collect();
         fn top_left(a: &&&Frame, b: &&&Frame) -> std::cmp::Ordering {
@@ -347,14 +317,12 @@ impl Canvas {
             .copied()
     }
 
-    /// Frames an action in `frame` may link to: the others in its room.
     pub fn destinations(&self, frame: &Frame) -> Vec<&Frame> {
         self.members(&frame.room)
             .filter(|other| other.id != frame.id)
             .collect()
     }
 
-    /// One line per frame, for comparing two versions as text.
     pub fn rows(&self) -> String {
         let mut lines = Vec::new();
         for room in &self.rooms {
@@ -397,7 +365,6 @@ impl Canvas {
     }
 }
 
-/// Which text of a frame the inspector edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
     #[default]
@@ -421,7 +388,6 @@ impl Layer {
     }
 }
 
-/// The two tabs over the same frames and links.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Representation {
     #[default]
@@ -429,7 +395,6 @@ pub enum Representation {
     Wireframe,
 }
 
-/// The view's two tabs: the design agent's conversation, and the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CanvasTab {
@@ -451,7 +416,6 @@ impl CanvasTab {
     }
 }
 
-/// The inspector's tabs beside the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InspectorTab {
@@ -471,7 +435,6 @@ impl InspectorTab {
     }
 }
 
-/// One piece of a link's path, in world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Segment {
     Line((f64, f64)),
@@ -482,12 +445,10 @@ pub enum Segment {
     },
 }
 
-/// How a link from one frame's action to another frame is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Connector {
     pub start: (f64, f64),
     pub segments: Vec<Segment>,
-    /// A link back to the room's entry is dashed, under the frames.
     pub restart: bool,
     pub label_at: (f64, f64),
 }
@@ -502,15 +463,10 @@ impl Connector {
     }
 }
 
-/// Route a link: from the action's side to the target's side as a curve, a
-/// straight drop to a frame right below, or under both frames back to the
-/// room's entry.
 pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
     let (fx, fy, tx, ty) = (from.x, from.y, to.x, to.y);
     let centre = FRAME_W / 2.;
     let (from_h, to_h) = (from.height(), to.height());
-    // A frame straight above or below: a straight line between the facing
-    // edges, dashed when it returns to the entry.
     let vertical = (ty - fy).abs() > if ty > fy { from_h } else { to_h } && (tx - fx).abs() < 60.;
     if vertical {
         let (start, end) = if ty > fy {
@@ -567,7 +523,6 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
     }
 }
 
-/// Every link on the canvas, with the action label it carries.
 pub fn connectors(
     canvas: &Canvas,
     shown: impl Fn(&Frame) -> bool,
@@ -594,12 +549,9 @@ pub fn connectors(
         .collect()
 }
 
-/// Where a play-through goes when the frame's action is followed.
 pub fn advance<'a>(canvas: &'a Canvas, frame: &str) -> Option<&'a Frame> {
     canvas.frame(canvas.frame(frame)?.next()?)
 }
-
-/* Operation payloads: the one way every edit is worded. -------------------- */
 
 pub fn set_text(frame: &str, layer: Layer, text: &str) -> Value {
     json!({ "op": "frame.update", "frame": frame, layer.key(): text })
@@ -621,8 +573,7 @@ pub fn link(frame: &str, to: Option<&str>) -> Value {
     json!({ "op": "frame.update", "frame": frame, "next": to })
 }
 
-/// A new frame in `room`, a design built from elements; the server places
-/// it after the room's last.
+/// The server places it after the room's last frame.
 pub fn add_frame(room: &str) -> Value {
     json!({
         "op": "frame.add", "room": room, "name": "New screen", "heading": "New screen", "action": "Continue",
@@ -630,7 +581,6 @@ pub fn add_frame(room: &str) -> Value {
     })
 }
 
-/// The first room of an empty canvas, to draw in before any agent has.
 pub fn add_room(title: &str) -> Value {
     json!({ "op": "room.add", "title": title, "feature": title })
 }
@@ -655,8 +605,7 @@ pub fn combine(frames: &[String], title: &str) -> Value {
     json!({ "op": "rooms.combine", "title": title, "frames": frames })
 }
 
-/// `POST /api/canvas/:projectId/ops`; a `draft` is kept as the user's draft
-/// proposal instead of becoming a version.
+/// `POST /api/canvas/:projectId/ops`; a `draft` is kept as the user's draft proposal instead of becoming a version.
 pub fn ops_body(ops: Vec<Value>, title: Option<&str>, draft: bool) -> Value {
     let mut body = json!({ "ops": ops });
     if let Some(title) = title {
@@ -668,8 +617,6 @@ pub fn ops_body(ops: Vec<Value>, title: Option<&str>, draft: bool) -> Value {
     body
 }
 
-/// Whether a batch edits the elements of a design frame, which the user
-/// collects in a draft rather than committing one edit at a time.
 pub fn edits_elements(ops: &[Value]) -> bool {
     ops.iter().any(|op| {
         op["op"]
@@ -678,7 +625,6 @@ pub fn edits_elements(ops: &[Value]) -> bool {
     })
 }
 
-/// The title of the task a committed draft creates.
 pub fn draft_task_title(summary: &str) -> String {
     let title: String = format!("Update designed screens: {summary}")
         .chars()
@@ -687,10 +633,7 @@ pub fn draft_task_title(summary: &str) -> String {
     title
 }
 
-/// `task.create` for a committed draft: the edits, so the workstream builds
-/// what the user changed on the canvas, on the harness and model the
-/// composer has selected. It is opened as a board ticket and started through
-/// the project's workflow.
+/// The server opens the task as a board ticket and starts it through the project's workflow.
 pub fn draft_task(project_id: &str, summary: &str, harness: RequestFields) -> Value {
     let mut task = json!({
         "projectId": project_id,
@@ -707,24 +650,17 @@ pub fn draft_task(project_id: &str, summary: &str, harness: RequestFields) -> Va
     task
 }
 
-/* Wording ------------------------------------------------------------------ */
-
 pub const EMPTY_TITLE: &str = "Start the canvas";
 pub const EMPTY_BODY: &str = "Map the app as it is today, or ask the design agent for directions on a new feature. You and the agent edit the same canvas.";
 pub const DISCOVER: &str = "Map the current app";
 pub const DISCOVER_HINT: &str =
     "The design agent rebuilds the app's screens from canvas elements and links its flows in the app room.";
-/// What "Map the current app" asks the design agent.
 pub const DISCOVER_REQUEST: &str = "Map the app as it is today into the app room: render each screen you can reach as a reference, rebuild it as a design frame from canvas elements (no screenshots), link the frames in the order a user moves between them, and list what the elements could not express.";
-/// The temporary control that throws the app room away and maps the app again.
 pub const REDO_DISCOVERY: &str = "↻ Redo discovery";
 pub const REDO_DISCOVERY_HINT: &str = "Temporary: removes the app room and has the design agent map the app again from scratch. Proposal rooms are kept.";
-/// What "Redo discovery" asks the design agent once the app room is gone:
-/// the discovery request, starting over.
 pub fn redo_discovery_request() -> String {
     format!("The app room was removed so you can map the app again from scratch; do not reuse earlier frames. {DISCOVER_REQUEST}")
 }
-/// The history title of the batch that clears the app room for a redo.
 pub const REDO_DISCOVERY_TITLE: &str = "Cleared the app room to redo discovery";
 pub const NO_PROJECT: &str = "Choose a project to open its canvas.";
 pub const SELECT_HINT: &str = "Select a frame or add one to start.";
@@ -825,7 +761,6 @@ mod tests {
     #[test]
     fn the_entry_is_the_frame_nothing_links_to_else_the_top_left() {
         let mut canvas = sample();
-        // a loops start → invite → done → start: nothing is unlinked, so top-left wins.
         assert_eq!(canvas.entry("a").unwrap().id, "start");
         canvas.frames[2].next = None;
         assert_eq!(canvas.entry("a").unwrap().id, "start");
@@ -838,19 +773,16 @@ mod tests {
         let canvas = sample();
         let routes = connectors(&canvas, |_| true);
         assert_eq!(routes.len(), 3);
-        // start → invite: a forward curve from the right edge to the left edge.
         let (forward, label, alternative) = &routes[0];
         assert_eq!(forward.start, (55. + FRAME_W, 123. + FRAME_H - 23.));
         assert_eq!(forward.end(), (310., 123. + TAG_H + (FRAME_H - TAG_H) / 2.));
         assert!(matches!(forward.segments[0], Segment::Cubic { .. }));
         assert_eq!(label, "go start");
         assert!(!alternative);
-        // invite → done is straight below.
         assert_eq!(
             routes[1].0.segments,
             vec![Segment::Line((310. + FRAME_W / 2., 386. + 4.))]
         );
-        // done → start returns to the entry: dashed, under both.
         let restart = &routes[2].0;
         assert!(restart.restart);
         assert_eq!(restart.segments.len(), 3);

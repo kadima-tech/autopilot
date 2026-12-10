@@ -1,5 +1,4 @@
-//! The database schema both processes apply at boot, compiled in from
-//! `crates/contracts/data/database`.
+//! The database schema both processes apply at boot, compiled in from `crates/contracts/data/database`.
 
 use std::sync::LazyLock;
 
@@ -10,7 +9,7 @@ const MIGRATIONS_SQL: &str = include_str!("../data/database/migrations.sql");
 
 const BUILTIN_TOOLS_JSON: &str = include_str!("../data/database/builtin-tools.json");
 
-/// One tool of the catalog every install is seeded with (`BUILTIN_TOOL_SEED`).
+/// One tool of the catalog every install is seeded with.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct BuiltinTool {
     pub key: String,
@@ -34,7 +33,7 @@ pub fn builtin_tool_seed() -> &'static BuiltinToolSeed {
 
 const SEED_PROJECT_JSON: &str = include_str!("../data/database/seed-project.json");
 
-/// The demo project a fresh install starts with (`SEED_PROJECT`).
+/// The demo project a fresh install starts with.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct SeedProject {
     pub project: SeedProjectRow,
@@ -74,7 +73,7 @@ pub fn seed_project() -> &'static SeedProject {
     &SEED
 }
 
-/// `splitMigrations`: the text after each `-- migration` line, in order.
+/// The text after each `-- migration` line, in order.
 pub fn split_migrations(sql: &str) -> Vec<&str> {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^-- migration$").expect("static pattern"));
     MARKER.split(sql).skip(1).map(str::trim).collect()
@@ -84,9 +83,7 @@ pub fn migrations() -> Vec<&'static str> {
     split_migrations(MIGRATIONS_SQL)
 }
 
-/// `splitSchema`: the schema without its index statements, and those
-/// statements, which run after the migrations (an index may name a column
-/// only a migration adds).
+/// Index statements are split out to run after the migrations, since an index may name a column only a migration adds.
 pub fn split_schema(sql: &str) -> (String, String) {
     static INDEX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?is)(^|\n)(create\s+(?:unique\s+)?index.*?;)").expect("static pattern"));

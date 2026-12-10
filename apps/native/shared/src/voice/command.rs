@@ -1,10 +1,4 @@
-//! The commands the app answers itself, with no model and no request: an
-//! acknowledgement, what is waiting on the user, a view, tab, board, project
-//! or setting opened by name, and a ticket named by its tracker identifier.
-//!
-//! Deliberately few and exact. [`answer`] is `None` unless what was said names
-//! exactly one thing; only then is the control plane asked, which answers a
-//! confirmation itself and puts the rest to Jev or the agent.
+//! [`answer`] is `None` unless what was said names exactly one thing; the rest goes to the control plane.
 
 use crate::layout::WorkspaceConfig;
 use autopilot_contracts::voice::{
@@ -25,24 +19,21 @@ pub struct SceneProject {
 pub struct SceneTicket {
     pub id: String,
     pub project_id: String,
-    /// The tracker's identifier ("COR-4262"), which is what a ticket is named by.
+    /// The tracker's identifier ("COR-4262").
     pub identifier: String,
     pub title: String,
     pub status: String,
 }
 
-/// A workstream's attention item: blocked, failed or undecided work, or an approval it waits for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneWaiting {
     pub workstream_title: String,
     pub project_name: String,
     pub kind: String,
-    /// What it needs, in its own words.
     pub detail: String,
     pub created_at: String,
 }
 
-/// What a command is answered from: what the app already holds.
 #[derive(Debug, Clone, Default)]
 pub struct Scene {
     pub view: Option<VoiceView>,
@@ -55,10 +46,8 @@ pub struct Scene {
     pub last_reply_asked: bool,
 }
 
-/// The views and tabs a command can name: those of the layout in effect.
 pub fn screens(config: &WorkspaceConfig) -> Vec<VoiceScreen> {
-    // The app reads a layout leniently and the contract strictly. One the contract cannot read names no view
-    // here, so a command for one is put to the control plane.
+    // A layout the contract cannot read names no view here, so a command for one goes to the control plane.
     let read = || {
         let plugins: Vec<InstalledPlugin> = serde_json::from_value(serde_json::to_value(&config.plugins).ok()?).ok()?;
         let layout: Layout = serde_json::from_value(serde_json::to_value(&config.resolved).ok()?).ok()?;
@@ -67,7 +56,6 @@ pub fn screens(config: &WorkspaceConfig) -> Vec<VoiceScreen> {
     read().unwrap_or_default()
 }
 
-/// A command answered here: where the app goes and what it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Local {
     /// Recorded as the turn's `intent`.
@@ -100,14 +88,13 @@ pub fn utterance(text: &str) -> String {
         .join(" ")
 }
 
-/// Words that only acknowledge what was said. Alone or strung together they are not a command.
+/// Alone or strung together these are not a command.
 pub const ACKNOWLEDGEMENTS: &[&str] = &[
     "yeah", "yep", "yup", "yes", "gotcha", "got it", "cool", "right", "alright", "all right", "sure", "fine", "good",
     "great", "nice", "perfect", "understood", "i see", "makes sense", "sounds good", "no problem", "mhm", "mm", "hmm",
     "never mind", "nevermind",
 ];
 
-/// Whether the whole utterance is acknowledgement or filler ("Yeah, gotcha.", "Okay, thanks"), with nothing asked.
 pub fn is_acknowledgement(text: &str) -> bool {
     static LONGEST_FIRST: LazyLock<Vec<&str>> = LazyLock::new(|| {
         let mut phrases = ACKNOWLEDGEMENTS.to_vec();
@@ -212,10 +199,7 @@ fn tabs_named<'a>(within: &[&'a VoiceScreen], name: &str) -> Vec<ScreenRef<'a>> 
         .collect()
 }
 
-/// The view or tab `said` names: a view by its title or synonym, a tab by its
-/// title ("the breakouts"), or both ("planning board", "the board in
-/// planning"). A tab title several views share means the one on screen
-/// (`current`). `None` unless exactly one fits.
+/// A tab title several views share means the one on screen; `None` unless exactly one fits.
 fn screen_named<'a>(screens: &'a [VoiceScreen], said: &str, current: Option<&str>) -> Option<ScreenRef<'a>> {
     static WITHIN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new("^(.+?)(?: tab)? (?:in|on|of|for|under) (?:the )?(.+)$").expect("a valid pattern"));
@@ -255,7 +239,6 @@ fn screen_named<'a>(screens: &'a [VoiceScreen], said: &str, current: Option<&str
     only(distinct)
 }
 
-/// Text on one line, cut to what is comfortable to hear.
 fn clip(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > max {
@@ -265,7 +248,6 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-/// "Showing …" from the sentence that names a target.
 fn showing(sentence: &str) -> String {
     let mut letters = sentence.chars();
     match letters.next() {
@@ -330,7 +312,6 @@ fn ticket_status(scene: &Scene, said: &str) -> Option<Local> {
     })
 }
 
-/// How many are waiting, then the newest few.
 fn what_is_waiting(scene: &Scene, _: &str) -> Option<Local> {
     let mut waiting: Vec<&SceneWaiting> = scene.waiting.as_ref()?.iter().collect();
     waiting.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -360,7 +341,7 @@ fn what_is_waiting(scene: &Scene, _: &str) -> Option<Local> {
     })
 }
 
-/// How a request to be shown something starts. Longer verbs first, so "open up planning" is never open "up planning".
+/// Longer verbs first, so "open up planning" is never open "up planning".
 const GO_VERBS: &[&str] = &[
     "open up", "open", "show me", "show", "go to", "navigate to", "take me to", "jump to", "bring up", "pull up",
     "switch to", "display",
@@ -430,7 +411,6 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
     ]
 });
 
-/// What the app does about `text` on its own, or `None` when the control plane has to answer.
 pub fn answer(scene: &Scene, text: &str) -> Option<Local> {
     if !scene.last_reply_asked && is_acknowledgement(text) {
         return Some(Local { intent: "acknowledge", target: None, say: String::new() });
@@ -496,7 +476,6 @@ mod tests {
         }
     }
 
-    /// The intent and where it goes.
     fn shown(scene: &Scene, text: &str) -> Option<(&'static str, VoiceTarget)> {
         answer(scene, text).map(|local| (local.intent, local.target.expect("a target")))
     }

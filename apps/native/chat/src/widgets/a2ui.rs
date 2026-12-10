@@ -1,13 +1,3 @@
-//! A2UI surfaces inside an agent's answer (see `autopilot_shared::chat::a2ui`).
-//!
-//! The [`A2uiStore`] keeps one protocol [`Session`] per chat, fed from the
-//! transcript, and one [`SurfaceView`] per surface. A view draws the resolved
-//! component tree with the app's own controls and does exactly two things
-//! with the user's input: it writes it to the surface's data model (two-way
-//! binding), and when a button's action is an event it hands the `action`
-//! message to the chat's send path. Nothing here runs a command or calls an
-//! endpoint.
-
 use autopilot_shared::chat::a2ui::data::Tokens;
 use autopilot_shared::chat::a2ui::functions::{Effect, Moment};
 use autopilot_shared::chat::a2ui::inputs;
@@ -29,7 +19,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Send text as the user's message.
 pub type Reply = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 type Flush = Rc<dyn Fn(&mut App)>;
@@ -38,20 +27,14 @@ type Flush = Rc<dyn Fn(&mut App)>;
 struct Inner {
     session: Session,
     views: HashMap<String, Entity<SurfaceView>>,
-    /// Asks the chat to send what the renderer owes the agent.
     flush: Option<Flush>,
-    /// Surfaces the user already answered, with what they did. Read from the
-    /// transcript, so a reloaded chat shows them answered too.
     answered: HashMap<String, String>,
 }
 
-/// The A2UI state of one chat.
 #[derive(Clone, Default)]
 pub struct A2uiStore(Rc<RefCell<Inner>>);
 
 impl A2uiStore {
-    /// Apply the messages of the agent entries not yet applied, and tell the
-    /// views of the surfaces they changed.
     pub fn sync<'a>(&self, entries: impl IntoIterator<Item = Entry<'a>>, cx: &mut App) {
         let changed = self.0.borrow_mut().session.sync(entries);
         let views: Vec<_> = {
@@ -63,8 +46,6 @@ impl A2uiStore {
         }
     }
 
-    /// Mark the surfaces the user's messages answered with an action, so
-    /// they stop taking input.
     pub fn sync_answers<'a>(&self, texts: impl IntoIterator<Item = &'a str>, cx: &mut App) {
         let mut found = Vec::new();
         for text in texts {
@@ -89,13 +70,10 @@ impl A2uiStore {
         }
     }
 
-    /// How the chat sends what the renderer owes the agent.
     pub fn on_owed(&self, flush: impl Fn(&mut App) + 'static) {
         self.0.borrow_mut().flush = Some(Rc::new(flush));
     }
 
-    /// The text of one message carrying what the agent is owed (errors and
-    /// function responses) whose entry `keep` accepts, if there is any.
     pub fn owed(&self, keep: impl Fn(&str) -> bool) -> Option<String> {
         let mut inner = self.0.borrow_mut();
         let messages = inner.session.drain_outbound(keep);
@@ -103,13 +81,10 @@ impl A2uiStore {
             .then(|| transport::outbound("", &messages, inner.session.data_model_metadata().as_ref()))
     }
 
-    /// `a2uiRendererDataModel` for the surfaces that ask to be sent, to
-    /// attach to a message the user types.
     pub fn data_model_metadata(&self) -> Option<Value> {
         self.0.borrow().session.data_model_metadata()
     }
 
-    /// The view of surface `id`, made on first use.
     pub fn view(&self, id: &str, reply: &Reply, links: &LinkHandler, cx: &mut App) -> Entity<SurfaceView> {
         if let Some(view) = self.0.borrow().views.get(id) {
             return view.clone();
@@ -130,32 +105,24 @@ impl A2uiStore {
     }
 }
 
-/// Redraw `view` without updating it: the store tells a view from inside
-/// that view's own update (pressing a button marks its surface answered), and
-/// updating an entity already being updated panics (#839).
+/// Redraw without updating: the store may run inside this view's own update, and a nested update panics.
 fn notify(view: &Entity<SurfaceView>, cx: &mut App) {
     cx.notify(view.entity_id());
 }
 
-/// One surface, drawn.
 pub struct SurfaceView {
     id: String,
     store: A2uiStore,
     reply: Reply,
     links: LinkHandler,
-    /// Text inputs by node key, and the text last in step with the model.
     inputs: HashMap<String, Entity<TextInput>>,
     in_step: HashMap<String, String>,
-    /// Where each input writes, refreshed every draw.
     bindings: Rc<RefCell<HashMap<String, Tokens>>>,
     tabs: HashMap<String, usize>,
     open_modals: HashSet<String>,
     filters: HashMap<String, Entity<TextInput>>,
     tracks: HashMap<String, Rc<Cell<Bounds<Pixels>>>>,
-    /// Why typed date-and-time text is not written, by node key.
     typing_problems: HashMap<String, String>,
-    /// The open date-and-time pickers, by node key, with the month shown
-    /// once the user moved off the value's month.
     pickers: HashMap<String, Option<(i64, u32)>>,
 }
 
@@ -178,13 +145,11 @@ impl SurfaceView {
         }
     }
 
-    /// Open the date-and-time picker of component `id` (outside a template).
     pub fn open_picker(&mut self, id: &str, cx: &mut Context<Self>) {
         self.pickers.insert(id.to_owned(), None);
         cx.notify();
     }
 
-    /// Write the user's edit to the data model.
     fn write(&self, tokens: &Tokens, value: Value, cx: &mut Context<Self>) {
         if let Some(surface) = self.store.0.borrow_mut().session.surface_mut(&self.id) {
             surface.write(tokens, value);
@@ -222,8 +187,6 @@ impl SurfaceView {
         cx.notify();
     }
 
-    /// A text field for `node`, kept in step with its bound value: typing
-    /// writes the model, and a change from the agent replaces the text.
     fn text_input(
         &mut self,
         key: &str,
@@ -267,14 +230,11 @@ impl SurfaceView {
             return;
         };
         if key.starts_with("dt:") {
-            // Written once it is a valid ISO 8601 value (see `date_time`).
             return;
         }
         self.in_step.insert(key.to_owned(), typed.clone());
         self.write(&binding, Value::String(typed), cx);
     }
-
-    // ---- drawing ------------------------------------------------------------
 
     fn draw(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if node.accessibility.hidden {
@@ -457,8 +417,6 @@ impl SurfaceView {
         }
     }
 
-    /// Children for a Row or List: one with a `weight` grows to share the
-    /// space, the rest take the room their content needs.
     fn children(&mut self, nodes: &[Node], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         nodes
             .iter()
@@ -666,8 +624,6 @@ impl SurfaceView {
         let key = format!("dt:{key}");
         let shown = inputs::datetime_display(value, date, time);
         let entity = self.text_input(&key, &shown, inputs::datetime_hint(date, time), input, |input| input, cx);
-        // Typing is checked here rather than written as it goes: only a
-        // complete, in-range value becomes the model's ISO 8601 string.
         let typed = entity.read(cx).text().to_owned();
         let mut problems = input.problems.clone();
         if typed != shown {
@@ -718,7 +674,6 @@ impl SurfaceView {
             .gap(px(6.))
             .child(div().flex_1().min_w_0().child(entity))
             .child(opener);
-        // The panel opens below the field, as a select's menu does.
         let mut layers = Vec::new();
         if let (Some(month), Some(binding)) = (open, input.binding.clone()) {
             let panel = self.picker(&node_key, month, &start, &today, date, time, min, max, binding, cx);
@@ -743,7 +698,6 @@ impl SurfaceView {
         field(label, control.into_any_element(), &problems, input.binding.is_none())
     }
 
-    /// The picker's panel: a month calendar for a date, steppers for a time.
     #[allow(clippy::too_many_arguments)]
     fn picker(
         &mut self,
@@ -856,7 +810,6 @@ impl SurfaceView {
     }
 }
 
-/// Today on the user's clock.
 fn today() -> Moment {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -880,10 +833,8 @@ fn aligned<E: Styled>(el: E, justify: &str, align: &str) -> E {
     }
 }
 
-/// How big an `Icon` is drawn.
 const ICON_SIZE: f32 = 20.;
 
-/// An icon: the catalog's SVG for a name, or the agent's own path data.
 fn icon(name: &IconName, size: f32, tint: u32) -> AnyElement {
     match name {
         IconName::Named(name) => icons::a2ui(name, size, tint).unwrap_or_else(|| div().size(px(size)).into_any_element()),
@@ -891,7 +842,6 @@ fn icon(name: &IconName, size: f32, tint: u32) -> AnyElement {
     }
 }
 
-/// A button's content: the first icon in its child, and its text.
 fn button_content(child: &Node) -> (Option<IconName>, String) {
     match &child.kind {
         Kind::Text { text, .. } => (None, text.clone()),
@@ -1002,9 +952,6 @@ fn image(key: &str, url: Option<&str>, description: &str, fit: &str, variant: &s
     }
 }
 
-/// `Video` and `AudioPlayer`: the system WebKit plays the media inline with
-/// its own controls. Where it cannot (off macOS, or a URL with nothing to
-/// resolve against), a row names the media and opens it elsewhere.
 fn player(kind: Player, title: &str, url: Option<&str>, poster: Option<&str>, surface: &str, key: &str, links: &LinkHandler) -> AnyElement {
     let base = theme().base;
     let page = url.filter(|_| web_preview::SUPPORTED).and_then(|url| media::document(kind, url, poster, base.panel_2));
@@ -1065,9 +1012,7 @@ fn player(kind: Player, title: &str, url: Option<&str>, poster: Option<&str>, su
     }
 }
 
-/// What the surface's frame holds. The frame is already a card, so a root
-/// `Card` (how agents usually start a surface) is that frame rather than a
-/// second border inside it.
+/// A root `Card` is the surface's frame itself, not a second border inside it.
 fn framed(root: &Node) -> &Node {
     match &root.kind {
         Kind::Card(child) if !root.accessibility.hidden => child,
@@ -1085,7 +1030,6 @@ impl Render for SurfaceView {
             .surface(&self.id)
             .map(|surface| surface.resolve());
         let Some(resolved) = resolved else {
-            // Deleted, or not (validly) created.
             return div().into_any_element();
         };
         if !resolved.errors.is_empty() {
@@ -1098,8 +1042,6 @@ impl Render for SurfaceView {
         let body = self.draw(framed(&root), window, cx);
         let base = theme().base;
         let answered = self.store.0.borrow().answered.get(&self.id).cloned();
-        // Once answered, the controls are shown as they were but cannot be
-        // pressed, and a line says what the user did.
         let body = match &answered {
             Some(label) => div()
                 .flex()
@@ -1157,7 +1099,6 @@ mod tests {
         format!("```a2ui\n{}\n```\n", Value::Array(vec![create]))
     }
 
-    /// Typing writes the model, and the button's action carries what was typed.
     #[gpui::test]
     fn typing_and_pressing_send_the_action(cx: &mut TestAppContext) {
         let sent = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -1168,8 +1109,7 @@ mod tests {
         cx.update(|cx| store.sync([Entry { key: "a", text: &text }], cx));
         let links = LinkHandler::new(|_, _| {});
         let (view, cx) = cx.add_window_view(|_, _| SurfaceView::new("s1", store.clone(), reply, links));
-        // Registered with the store as `A2uiStore::view` does in the chat, so
-        // pressing the button marks this very view answered (#839).
+        // Registered as `A2uiStore::view` does, so the button press updates this view from inside its own update.
         store.0.borrow_mut().views.insert("s1".to_owned(), view.clone());
         view.update_in(cx, |view, window, cx| {
             let _ = view.render(window, cx);
@@ -1191,18 +1131,12 @@ mod tests {
         let action = block.items[0].as_ref().unwrap();
         assert_eq!(action["action"]["context"], json!({"name": "Ada"}));
         assert_eq!(action["action"]["sourceComponentId"], "b");
-        // The surface now shows the answer instead of taking input...
         assert_eq!(store.0.borrow().answered.get("s1").map(String::as_str), Some("Sent the name"));
-        // ...and a store rebuilt from the transcript (a reload) agrees.
         let reloaded = A2uiStore::default();
         cx.update(|_, cx| reloaded.sync_answers([sent[0].as_str()], cx));
         assert_eq!(reloaded.0.borrow().answered.get("s1").map(String::as_str), Some("Sent the name"));
     }
 
-    /// Media, icons and an open date picker draw, and the picker opens on
-    /// the value's month.
-    /// One border around a surface whose root is a `Card`: the card's
-    /// content sits directly in the surface's frame.
     #[test]
     fn a_root_card_is_the_surface_frame() {
         let root = |components: Value| {

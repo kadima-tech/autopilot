@@ -62,7 +62,6 @@ async fn run(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult
 
 async fn projection(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let workstream = load_workstream_view(&state.db, &id).await?;
-    // The TypeScript route counted one `forWorkstream` page of at most 2000 events.
     let count: i64 = sqlx::query_scalar("select count(*) from (select 1 from events where workstream_id = $1 and seq > 0 limit 2000) page")
         .bind(&id)
         .fetch_one(&state.db)

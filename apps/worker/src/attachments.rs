@@ -1,9 +1,4 @@
-//! Lease attachments written into the run's worktree.
-//!
-//! Everything the harness needs travels with the lease. Images go under
-//! `.autopilot/attachments`, which is excluded from the commit, and the
-//! prompt names their absolute paths so a vision-capable harness can open
-//! them with its normal file tool.
+//! Images go under `.autopilot/attachments`, excluded from commits; the prompt names their absolute paths.
 
 use std::path::{Path, PathBuf};
 
@@ -51,14 +46,13 @@ fn safe_filename(name: &str, mime: &str, index: usize) -> String {
     format!("{:02}-{}{suffix}", index + 1, if base.is_empty() { "image" } else { &base })
 }
 
-/// Write the attachments and return them with the prompt section naming them.
 pub async fn prepare_attachments(worktree: &Path, attachments: &[AttachmentData]) -> anyhow::Result<(Vec<Materialised>, String)> {
     if attachments.is_empty() {
         return Ok((Vec::new(), String::new()));
     }
     let dir = worktree.join(ATTACHMENT_DIR);
     tokio::fs::create_dir_all(&dir).await?;
-    // Not fatal when it cannot be written: staging unstages the scratch area too.
+    // Not fatal: staging unstages the scratch area too.
     let _ = exclude_from_commits(worktree, &[AUTOPILOT_SCRATCH_PATTERN.to_owned()]).await;
     let mut files = Vec::new();
     for (index, attachment) in attachments.iter().enumerate() {

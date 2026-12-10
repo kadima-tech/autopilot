@@ -1,10 +1,3 @@
-//! `autopilot repo switch`: an engineering agent that finds its checkout is
-//! the wrong repository of its project asks to move the work. Port of
-//! `projectRepos`, `repoSwitchOffered`, `repoSwitchPrompt` (the run brief),
-//! `checkRepoSwitch`, `repoSwitchAccepted`, `repoSwitchOf`, `repoSwitchMessage`
-//! and `repoSwitchObjective` in `apps/api/src/domain/repo-switch.ts`; the
-//! switch is applied when the run ends (`run_completion.rs`).
-
 use autopilot_contracts::js;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -19,7 +12,6 @@ pub struct ProjectRepo {
     pub remote_url: Option<String>,
 }
 
-/// What a run recorded, stored on `runs.repo_switch`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoSwitchRequest {
@@ -31,7 +23,6 @@ pub struct RepoSwitchRequest {
     pub requested_at: String,
 }
 
-/// The project's repositories, in the order the project lists them.
 pub async fn project_repos(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ProjectRepo>> {
     let rows: Vec<(String, String, Option<String>)> =
         sqlx::query_as("select id, name, remote_url from repos where project_id = $1 order by sort_order asc, created_at asc")
@@ -44,13 +35,10 @@ pub async fn project_repos(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<Pr
         .collect())
 }
 
-/// Only a project with another repository to move to offers the switch.
 pub fn repo_switch_offered(repos: &[ProjectRepo], current_repo_id: Option<&str>) -> bool {
     repos.len() > 1 && repos.iter().any(|repo| Some(repo.id.as_str()) != current_repo_id)
 }
 
-/// The brief section naming this run's repository, the project's others and
-/// how to move; empty when there is nowhere to go.
 pub fn repo_switch_prompt(repos: &[ProjectRepo], current_repo_id: Option<&str>) -> String {
     if !repo_switch_offered(repos, current_repo_id) {
         return String::new();
@@ -87,7 +75,6 @@ fn find_project_repo<'a>(repos: &'a [ProjectRepo], wanted: &str) -> Option<&'a P
     repos.iter().find(|repo| repo.id == key).or_else(|| repos.iter().find(|repo| repo.name.to_lowercase() == key.to_lowercase()))
 }
 
-/// Whether a run may move to the repository it asked for, as the request to store.
 pub fn check_repo_switch(input: &Map<String, Value>, repos: &[ProjectRepo], run: &Map<String, Value>, ws: &Map<String, Value>) -> Result<RepoSwitchRequest, String> {
     let wanted = input.get("repo").and_then(Value::as_str).unwrap_or("");
     if js::trim(wanted).is_empty() {
@@ -126,7 +113,6 @@ pub fn check_repo_switch(input: &Map<String, Value>, repos: &[ProjectRepo], run:
     })
 }
 
-/// What the agent is told once the request is recorded.
 pub fn repo_switch_accepted(request: &RepoSwitchRequest) -> String {
     format!(
         "Recorded. When this run ends the ticket starts again in {}. Stop now: change nothing here, and do not open a pull request or record discovery.",
@@ -134,7 +120,6 @@ pub fn repo_switch_accepted(request: &RepoSwitchRequest) -> String {
     )
 }
 
-/// `repoSwitchOf`: the request stored on a run, or none when it made none.
 pub fn repo_switch_of(run: &Map<String, Value>) -> Option<RepoSwitchRequest> {
     let raw = crate::db::stored_json(run.get("repo_switch").unwrap_or(&Value::Null));
     let raw = raw.as_object().filter(|raw| js::truthy(raw.get("repoId")))?;
@@ -150,7 +135,6 @@ pub fn repo_switch_of(run: &Map<String, Value>) -> Option<RepoSwitchRequest> {
     })
 }
 
-/// `repoSwitchMessage`: the old workstream's account of the move.
 pub fn repo_switch_message(request: &RepoSwitchRequest, outcome: Result<Option<&str>, &str>) -> String {
     let from = request.from_repo_name.as_deref().map(|name| format!(" from {name}")).unwrap_or_default();
     let why = if request.reason.is_empty() { String::new() } else { format!(" Reason: {}", request.reason) };
@@ -166,7 +150,6 @@ pub fn repo_switch_message(request: &RepoSwitchRequest, outcome: Result<Option<&
     }
 }
 
-/// `repoSwitchObjective`: the restarted work's objective, telling the next run why it is there.
 pub fn repo_switch_objective(objective: &str, request: &RepoSwitchRequest) -> String {
     let from = request.from_repo_name.as_deref().unwrap_or("another repository");
     let why = if request.reason.is_empty() { ".".to_string() } else { format!(" because: {}", request.reason) };

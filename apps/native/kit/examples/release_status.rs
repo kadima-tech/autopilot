@@ -1,8 +1,4 @@
-//! The deployment status chips (Planning header) and a release's recorded
-//! steps, rendered from a fixture: production healthy, staging stale, preview
-//! with no status source, and one failed release with its steps.
-//!
-//!   cargo run -p autopilot-kit --example release_status [--capture out.png] [--capture-hidden]
+//! cargo run -p autopilot-kit --example release_status [--capture out.png] [--capture-hidden]
 
 use autopilot_kit::release::{release_row, release_steps, status_chips};
 use autopilot_shared::environments::{EnvironmentLedger, ReleaseRecord};

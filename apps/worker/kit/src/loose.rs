@@ -1,10 +1,4 @@
-//! Reading a harness stream whose event shapes are not stable.
-//!
-//! Some CLIs (Grok, Antigravity) have changed their stream's shape between
-//! releases, so text, reasoning and tool calls are found structurally — by
-//! which fields an event carries — rather than by exact event name. Each
-//! harness says where to look; the reading rule is shared. A tool event is
-//! read by [`crate::tool_calls::ToolCalls::observe`].
+//! Some CLIs (Grok, Antigravity) change their stream's shape between releases, so events are read by which fields they carry.
 
 use std::sync::LazyLock;
 
@@ -13,13 +7,11 @@ use serde_json::Value;
 
 use crate::json::str_of;
 
-/// Where one harness's events keep each piece (JSON pointers, first match wins).
+/// JSON pointers; first match wins.
 pub struct LooseShape {
-    /// Reasoning text, for an event whose type names reasoning.
+    /// For an event whose type names reasoning.
     pub reasoning: &'static [&'static str],
-    /// The answer text.
     pub text: &'static [&'static str],
-    /// Fields whose presence makes an event a tool call.
     pub tool_trigger: &'static [&'static str],
 }
 
@@ -28,7 +20,6 @@ pub enum Loose {
     Error(String),
     Thinking(String),
     Text(String),
-    /// A tool event, for `ToolCalls::observe`.
     Tool,
     Other,
 }
@@ -37,7 +28,6 @@ fn first<'a>(event: &'a Value, paths: &[&str]) -> Option<&'a Value> {
     paths.iter().find_map(|path| event.pointer(path).filter(|value| !value.is_null()))
 }
 
-/// What one parsed event says.
 pub fn read_loose(event: &Value, shape: &LooseShape) -> Loose {
     static REASONING: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)reason|think|thought").unwrap());
     static TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)tool").unwrap());

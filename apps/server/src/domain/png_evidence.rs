@@ -1,7 +1,4 @@
-//! Whether a published PNG shows a real surface. Port of `blankPngReason` in
-//! `apps/plugin-host/src/domain/png-evidence.ts`, which keeps its copy for the
-//! captures the TypeScript API still takes. Only 8-bit, non-interlaced
-//! RGB/RGBA images are decoded; any other image is left to the normal checks.
+//! Whether a published PNG shows a real surface; only 8-bit, non-interlaced RGB/RGBA images are decoded, others are left to the normal checks.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -109,7 +106,6 @@ fn pixels(bytes: &[u8], info: &PngInfo) -> Option<(Vec<u8>, bool)> {
     Some((rgb, opaque))
 }
 
-/// `pngProblem`: why bytes are not a usable PNG at all, or `None`.
 pub fn png_problem(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 8 {
         return Some("the screenshot was empty");
@@ -129,9 +125,7 @@ pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     png_info(bytes).map(|info| (info.width, info.height))
 }
 
-/// Why a capture is blank or unusable as evidence, or `None` when it holds a
-/// real surface. A mostly white product screen passes: only a frame with no
-/// visible detail is refused.
+/// A mostly white product screen passes: only a frame with no visible detail is refused.
 pub fn blank_png_reason(bytes: &[u8]) -> Option<String> {
     if !is_png(bytes) {
         return None;

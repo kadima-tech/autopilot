@@ -1,15 +1,8 @@
-//! Harness instances: a ready harness × the account it reads.
-//! `harnessInstanceOptions`, `harnessInstanceKey` and `harnessInstanceLabel`
-//! from `packages/contracts/src/harness-instances.ts`, plus `usageSummary`
-//! (`HarnessUsage.tsx`). Every native surface labels an instance through
-//! [`HarnessInstanceOption::label`].
-
 use super::policy::HarnessPolicy;
 use crate::api::{Harness, HarnessUsage, UsageWindow};
 use crate::present::{relative_time, Tone};
 
-/// One account a run can use: a ready harness plus the imported config it
-/// reads, or the machine's ambient config when `profile_id` is `None`.
+/// `profile_id` `None` is the machine's ambient config.
 #[derive(Debug, Clone)]
 pub struct HarnessInstanceOption {
     /// `adapter` or `adapter:profileId`.
@@ -33,12 +26,11 @@ pub struct HarnessInstanceOption {
 }
 
 impl HarnessInstanceOption {
-    /// `harnessInstanceLabel`: "Claude Code · sam@example.com".
+    /// "Claude Code · sam@example.com".
     pub fn label(&self) -> String {
         format!("{} · {}", self.harness_name, self.account)
     }
 
-    /// The label with its usage summary after an em dash, when reported.
     pub fn label_with_usage(&self) -> String {
         match self.usage.as_ref().map(usage_summary) {
             Some(summary) if !summary.is_empty() => format!("{} — {summary}", self.label()),
@@ -58,7 +50,6 @@ impl HarnessInstanceOption {
         text
     }
 
-    /// Where the account's credentials come from.
     pub fn identity(&self) -> &str {
         if self.credential_ready() {
             return "Profile credential (vault)";
@@ -74,7 +65,6 @@ impl HarnessInstanceOption {
         self.credential_status.as_deref() == Some("ready")
     }
 
-    /// The short readiness label for a picker/inspector row, if any.
     pub fn credential_note(&self) -> Option<&'static str> {
         match self.credential_status.as_deref() {
             Some("ready") => Some("credential ready"),
@@ -84,7 +74,6 @@ impl HarnessInstanceOption {
         }
     }
 
-    /// The plan, or what the web says when usage is not reported.
     pub fn plan(&self) -> String {
         match self.usage.as_ref().and_then(HarnessUsage::plan_label) {
             Some(plan) => plan.to_owned(),
@@ -104,12 +93,7 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|v| !v.is_empty())
 }
 
-/// The accounts a run may use, harness by harness in the harnesses' order,
-/// the project's assigned one first. Only configured accounts are listed
-/// ([`HarnessProfile::is_configured`]): what a machine is merely signed in
-/// to is not offered, because a run on it works on that machine at best.
-/// Harnesses that are not ready or that the project does not allow are left
-/// out, and so is one with no configured account.
+/// Only configured accounts, the project's assigned one first: a machine's mere sign-in works on that machine at best.
 pub fn harness_instance_options(
     harnesses: &[Harness],
     policy: &HarnessPolicy,
@@ -174,8 +158,7 @@ pub fn harness_instance_options(
     options
 }
 
-/// A sign-in or config folder found on a computer that is not a configured
-/// account: something to set up, never something to run on.
+/// Something to set up, never something to run on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundCandidate {
     pub harness_id: String,
@@ -186,9 +169,7 @@ pub struct FoundCandidate {
     pub detail: String,
 }
 
-/// What the computers have that no account covers yet, harness by harness.
-/// Only harnesses that accept accounts are listed: there is nothing to set
-/// up for the others.
+/// Only harnesses that accept accounts are listed.
 pub fn found_candidates(harnesses: &[Harness]) -> Vec<FoundCandidate> {
     harnesses
         .iter()
@@ -219,15 +200,12 @@ pub fn found_candidates(harnesses: &[Harness]) -> Vec<FoundCandidate> {
         .collect()
 }
 
-/// Every account of one harness, whatever the project allows: the choices
-/// a project's Harnesses tab assigns from.
+/// Whatever the project allows.
 pub fn harness_accounts(harness: &Harness) -> Vec<HarnessInstanceOption> {
     harness_instance_options(std::slice::from_ref(harness), &HarnessPolicy::default())
 }
 
-/// The labels a tight row (the composer's picker) gives `options`: the
-/// harness alone, with the account only where the harness is offered on
-/// more than one.
+/// The account shows only where the harness is offered on more than one.
 pub fn short_instance_labels(options: &[HarnessInstanceOption]) -> Vec<String> {
     options
         .iter()
@@ -246,7 +224,6 @@ pub fn short_instance_labels(options: &[HarnessInstanceOption]) -> Vec<String> {
         .collect()
 }
 
-/// The instance a run or turn used, labelled as every picker labels it.
 pub fn find_instance(
     harnesses: &[Harness],
     adapter: &str,
@@ -258,8 +235,7 @@ pub fn find_instance(
         .find(|o| o.key == key)
 }
 
-/// "Claude Code · work" when the account is known, else the harness name,
-/// else the adapter.
+/// "Claude Code · work", else the harness name, else the adapter.
 pub fn run_label(harnesses: &[Harness], adapter: &str, profile_id: Option<&str>) -> String {
     if let Some(option) = find_instance(harnesses, adapter, profile_id) {
         return option.label();
@@ -270,8 +246,7 @@ pub fn run_label(harnesses: &[Harness], adapter: &str, profile_id: Option<&str>)
         .unwrap_or_else(|| adapter.to_owned())
 }
 
-/// The short label a status bar or popover meter carries: `5h`, `wk`, or a
-/// four-letter fallback.
+/// `5h`, `wk`, or a four-letter fallback.
 pub fn window_short_label(window: &UsageWindow) -> String {
     let seconds = window.window_seconds;
     let key = window.key.as_str();
@@ -340,7 +315,7 @@ fn usage_value(window: &UsageWindow) -> String {
     }
 }
 
-/// `usageSummary`: the plan, then up to two meters.
+/// The plan, then up to two meters.
 pub fn usage_summary(usage: &HarnessUsage) -> String {
     usage
         .plan_label()
@@ -358,9 +333,7 @@ pub fn usage_summary(usage: &HarnessUsage) -> String {
         .join(" · ")
 }
 
-/// The compact allowance sentence for one instance: its plan and windows, or a
-/// plain statement that it reported none. A plan without windows never reads
-/// as if meters existed, and a detail says why nothing was reported.
+/// A plan without windows never reads as if meters existed.
 pub fn allowance_summary(usage: &HarnessUsage) -> String {
     let summary = usage_summary(usage);
     if !summary.is_empty() {
@@ -375,8 +348,7 @@ pub fn allowance_summary(usage: &HarnessUsage) -> String {
     }
 }
 
-/// How one of an instance's windows is shown: a percentage bar, or a credit
-/// balance when the provider meters money/credits instead of a percentage.
+/// A credit balance when the provider meters money instead of a percentage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AllowanceMeter {
     /// `5h`, `wk`, or the window's short label.
@@ -388,7 +360,6 @@ pub struct AllowanceMeter {
     pub tone: Tone,
 }
 
-/// The tones a percentage window earns as it fills.
 pub fn percent_tone(percent: f64) -> Tone {
     if percent >= 100. {
         Tone::Red
@@ -409,8 +380,7 @@ fn money(value: f64, unit: Option<&str>) -> String {
     }
 }
 
-/// A credit window's own wording: what is left, or the limit when that is all
-/// the provider reports.
+/// What is left, or the limit when that is all the provider reports.
 pub fn credit_line(window: &UsageWindow) -> Option<String> {
     if window.unlimited {
         return Some("unlimited".to_owned());
@@ -423,8 +393,7 @@ pub fn credit_line(window: &UsageWindow) -> Option<String> {
         .map(|limit| format!("limit {}", money(limit, window.unit.as_deref())))
 }
 
-/// Every window that carries a percentage or a balance, in the provider's
-/// order. A plan alone has no meter.
+/// In the provider's order; a plan alone has no meter.
 pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
     let meters = usage
         .windows
@@ -454,8 +423,7 @@ pub fn allowance_meters(usage: &HarnessUsage) -> Vec<AllowanceMeter> {
     meters
 }
 
-/// A reading that could not be refreshed, labelled with its age (`read 12m
-/// ago`) so an older value never passes for a live one. `None` while live.
+/// `read 12m ago`, so an older value never passes for a live one; `None` while live.
 pub fn stale_label(usage: &HarnessUsage, now: i64) -> Option<String> {
     usage.stale.then(|| {
         match usage.fetched_at.as_deref().map(|at| relative_time(at, now)).filter(|age| !age.is_empty()) {
@@ -465,25 +433,21 @@ pub fn stale_label(usage: &HarnessUsage, now: i64) -> Option<String> {
     })
 }
 
-/// The sentence a stale reading gets where there is room for one.
 pub fn stale_sentence(usage: &HarnessUsage, now: i64) -> Option<String> {
     stale_label(usage, now).map(|label| {
         format!("Showing the last known reading ({label}) until a refresh succeeds.")
     })
 }
 
-/// One account/credential's allowance, however many runtimes report it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedUsageGroup {
     /// `usage_key` from the control plane, or the local fallback that names the account.
     pub key: String,
     /// The account label the harness reports; the grouping key uses it.
     pub account: String,
-    /// The title the user set for this account, for display. Never the email
-    /// the harness reports.
+    /// The user's title for the account, never the email the harness reports.
     pub title: String,
     pub usage: HarnessUsage,
-    /// Runtimes that reported this same account/credential.
     pub runtimes: Vec<String>,
     pub credential_ready: bool,
     pub credential_status: Option<String>,
@@ -494,7 +458,6 @@ pub struct SharedUsageGroup {
 }
 
 impl SharedUsageGroup {
-    /// One row can stand for several workers on the same provider window.
     pub fn shared(&self) -> bool {
         self.runtimes.len() > 1
     }
@@ -508,14 +471,11 @@ impl SharedUsageGroup {
         }
     }
 
-    /// The plan followed by up to two meters, the same wording as a picker row.
     pub fn summary(&self) -> String {
         usage_summary(&self.usage)
     }
 
-    /// One compact line: the harness and account, then this instance's own
-    /// plan and windows. Never empty, so an instance that reported nothing is
-    /// still listed.
+    /// Never empty, so an instance that reported nothing is still listed.
     pub fn allowance_line(&self, harness: &Harness) -> String {
         format!(
             "{} · {} — {}",
@@ -525,8 +485,7 @@ impl SharedUsageGroup {
         )
     }
 
-    /// Extra state appended to the line when it matters at a glance. Sharing
-    /// is shown as a small badge beside the line, not repeated here.
+    /// Sharing is a badge beside the line, not repeated here.
     pub fn allowance_note(&self, now: i64) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         parts.extend(stale_label(&self.usage, now));
@@ -573,8 +532,7 @@ fn merge_window(left: &mut UsageWindow, right: &UsageWindow) {
 }
 
 fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
-    // Another runtime's live reading of the same account is the truth; an
-    // older stale one must neither mark it stale nor mix its numbers in.
+    // A live reading of the same account wins; an older stale one neither marks it stale nor mixes in.
     let live = |usage: &HarnessUsage| usage.status == "ok" && !usage.stale;
     if live(left) && right.stale {
         return left.clone();
@@ -600,7 +558,7 @@ fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
     if merged.detail.is_none() {
         merged.detail = right.detail.clone();
     }
-    // The newest reading's time; ISO times in one format order as text.
+    // ISO times in one format order as text.
     merged.fetched_at = left.fetched_at.clone().max(right.fetched_at.clone());
     for window in &right.windows {
         match merged
@@ -615,12 +573,7 @@ fn merge_usage(left: &HarnessUsage, right: &HarnessUsage) -> HarnessUsage {
     merged
 }
 
-/// One shared allowance window per account/credential, not one per runtime.
-///
-/// The control plane supplies `usage_key` (a credential id when the profile has
-/// a vault credential, otherwise the signed-in account). Two workers using the
-/// same key therefore render one row and one meter, which is what the provider
-/// actually meters.
+/// Grouped by `usage_key`, which is what the provider actually meters.
 pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
     let mut groups: Vec<SharedUsageGroup> = Vec::new();
     for instance in &harness.instances {
@@ -677,9 +630,7 @@ pub fn shared_usage_groups(harness: &Harness) -> Vec<SharedUsageGroup> {
     groups
 }
 
-/// The shared group the active account's allowance belongs to: the profile's
-/// own instance when it is known, otherwise the harness's first account. The
-/// status bar shows this one group; the inspector lists every group.
+/// The profile's own instance when known, else the harness's first account.
 pub fn active_usage_group(harness: &Harness, profile_id: Option<&str>) -> Option<SharedUsageGroup> {
     let groups = shared_usage_groups(harness);
     let instance = match profile_id {
@@ -687,7 +638,6 @@ pub fn active_usage_group(harness: &Harness, profile_id: Option<&str>) -> Option
             .instances
             .iter()
             .find(|instance| instance.profile_id.as_deref() == Some(profile_id)),
-        // The ambient config is the instance without a profile.
         None => harness
             .instances
             .iter()
@@ -730,7 +680,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A configured account: a profile with a working stored credential.
     pub(crate) fn account(id: &str, name: &str) -> HarnessProfile {
         HarnessProfile {
             id: id.into(),
@@ -744,8 +693,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Two configured accounts, one with usage a machine reported, beside
-    /// the machine's own sign-in, which is only a candidate.
+    /// Two configured accounts beside the machine's own sign-in, which is only a candidate.
     pub(crate) fn claude() -> Harness {
         Harness {
             profiles: vec![account("prof_work", "work"), account("prof_home", "home")],
@@ -872,7 +820,6 @@ pub(crate) mod tests {
         let keys: Vec<&str> = options.iter().map(|o| o.key.as_str()).collect();
         assert_eq!(keys, ["claude:prof_home", "claude:prof_work"]);
         assert!(options[0].project_account);
-        // The settings tab offers every account in its own order.
         let accounts: Vec<String> = harness_accounts(&claude())
             .into_iter()
             .map(|o| o.key)
@@ -1136,8 +1083,7 @@ pub(crate) mod tests {
         assert_eq!(work.account, "sam@example.com");
         let home = active_usage_group(&harness, Some("prof_home")).unwrap();
         assert_eq!(home.account, "home@example.com");
-        // An unknown profile falls back to a reported account rather than
-        // hiding the compact summary.
+        // An unknown profile falls back to a reported account.
         let fallback = active_usage_group(&harness, Some("gone")).unwrap();
         assert_eq!(fallback.account, "home@example.com");
         assert!(active_usage_group(&Harness::default(), None).is_none());

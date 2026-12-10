@@ -1,24 +1,5 @@
 #!/usr/bin/env node
-/*
- * Type-check and lint the worker for Windows (x86_64-pc-windows-msvc) from a
- * macOS or Linux machine:
- *
- *   pnpm worker:check-windows
- *
- * It runs `cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D
- * warnings` over the worker crates and the platform crate, so code that only
- * Windows compiles (`cfg(windows)`) is checked and Unix-only code does not
- * leave Windows warnings behind. It does not link: that needs MSVC, which
- * the `worker-windows` job in .github/workflows/images.yml has.
- *
- * The one C dependency, `ring` (TLS), compiles a few C files in its build
- * script. Without the Windows SDK they are compiled by the system clang
- * against minimal stub headers, and the archive is an empty file: a type
- * check never links it.
- *
- * Needs rustup with the target (`rustup target add x86_64-pc-windows-msvc`)
- * and clang on PATH (Xcode's on macOS).
- */
+// Type-checks without linking (linking needs MSVC); `ring`'s C files compile with the system clang against stub headers.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";

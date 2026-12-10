@@ -1,6 +1,3 @@
-//! Lookups on the project a request names, and the project writes ported
-//! from `CommandService` (`apps/api/src/domain/commands.ts`).
-
 use autopilot_contracts::applications::{new_application_id, project_applications, ProjectApplication, APPLICATIONS_MAX};
 use autopilot_contracts::commands::{ProjectApplicationSave, ProjectRepositoryRef};
 use autopilot_contracts::stream::StreamHintKind;
@@ -11,14 +8,12 @@ use crate::domain::conductor::{normalize_remote_url, organization_from_remote};
 use crate::domain::views::load_project_view;
 use crate::stream::publish_hint;
 
-/// Whether a project with this id exists.
 pub async fn exists(db: &PgPool, id: &str) -> sqlx::Result<bool> {
     let found: Option<i32> = sqlx::query_scalar("select 1 from projects where id = $1").bind(id).fetch_optional(db).await?;
     Ok(found.is_some())
 }
 
-/// The project's stored configuration as an object (`{}` when it is not
-/// one), or `None` when there is no such project.
+/// `{}` when the stored configuration is not an object.
 pub async fn stored_configuration(db: &PgPool, id: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let stored: Option<Option<Value>> =
         sqlx::query_scalar("select configuration from projects where id = $1").bind(id).fetch_optional(db).await?;
@@ -33,10 +28,7 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// Store the acting profile's complete tab order: the given ids first
-/// (unknown and repeated ones skipped), then every other project of the
-/// profile in its current order. Answers
-/// every project's view.
+/// The given ids first (unknown and repeated ones skipped), then the profile's other projects in their current order.
 pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Result<Value, String>> {
     let existing: Vec<String> = sqlx::query_scalar("select id from projects where owner_profile_id = $1 order by sort_order asc, created_at asc")
         .bind(crate::profile_scope::current())
@@ -60,8 +52,7 @@ pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Resu
     Ok(Ok(json!({ "projects": crate::domain::views::list_project_views(db, &[], Some(&crate::profile_scope::current())).await? })))
 }
 
-/// Add (no `application_id`), rename, relink or remove one of a project's
-/// applications; the project's applications after the change.
+/// Add (no `application_id`), rename, relink or remove; answers the project's applications after the change.
 pub async fn save_application(db: &PgPool, input: &ProjectApplicationSave) -> sqlx::Result<Result<Value, String>> {
     let project_id = input.project_id.as_str();
     let Some(mut configuration) = stored_configuration(db, project_id).await? else { return Ok(Err("Unknown project".into())) };
@@ -132,9 +123,7 @@ pub async fn save_application(db: &PgPool, input: &ProjectApplicationSave) -> sq
     Ok(Ok(json!({ "applications": listed })))
 }
 
-/// `project.assignRepository`: move a repository from another project here,
-/// with the workstreams that use it. A planning link into the old project is
-/// cleared, and an imported placeholder project left empty is removed.
+/// Moves its workstreams too; a planning link into the old project is cleared, and an imported placeholder project left empty is removed.
 pub async fn assign_repository(db: &PgPool, input: &ProjectRepositoryRef) -> anyhow::Result<Result<Value, String>> {
     let (project_id, repo_id) = (&input.project_id, &input.repo_id);
     if !exists(db, project_id).await? {
@@ -223,7 +212,7 @@ pub async fn assign_repository(db: &PgPool, input: &ProjectRepositoryRef) -> any
     })))
 }
 
-/// `project.removeRepository`: detach a repository no work ever used.
+/// Only a repository no work ever used.
 pub async fn remove_repository(db: &PgPool, input: &ProjectRepositoryRef) -> anyhow::Result<Result<Value, String>> {
     let (project_id, repo_id) = (&input.project_id, &input.repo_id);
     if !exists(db, project_id).await? {

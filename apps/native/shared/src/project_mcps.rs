@@ -1,18 +1,11 @@
-//! A project's own MCP servers for the MCPs tab: the read model, the wording
-//! each state uses and the commands that change them (`project.mcp.*`). The
-//! server owns the configuration, the credential store and what a run is
-//! leased; this module never holds a credential value. A credential is only
-//! ever entered through the protected reply in the PM conversation, and an
-//! OAuth server's tokens only ever reach the server, through the browser
-//! sign-in the tab opens (`project.mcp.oauth.start`).
+//! This module never holds a credential value; one is only ever entered through the PM's protected reply.
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::mcp_oauth_relay::{listen_problem, OAuthRelay};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// One credential a server reads by variable name; `stored` says only whether
-/// the credential store holds a value.
+/// `stored` says only whether the credential store holds a value.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpCredential {
@@ -21,13 +14,12 @@ pub struct McpCredential {
     pub stored: bool,
 }
 
-/// An OAuth server's sign-in, never a token.
+/// Never carries a token.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpOAuth {
     pub connected: bool,
     pub expires_at: Option<String>,
-    /// Why the last sign-in or renewal failed.
     pub error: Option<String>,
 }
 
@@ -53,7 +45,7 @@ pub struct ProjectMcp {
     pub last_error: Option<String>,
 }
 
-/// An agent a server can be granted to: a harness id, or `pm`.
+/// A harness id, or `pm`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpAgent {
@@ -73,8 +65,6 @@ impl ProjectMcps {
         self.servers.iter().find(|server| server.id == id)
     }
 
-    /// The servers the list shows: all of them, or only those that need
-    /// attention (missing credentials or unavailable).
     pub fn shown(&self, query: &str, needs_attention: bool) -> Vec<&ProjectMcp> {
         let query = query.trim().to_lowercase();
         self.servers
@@ -94,17 +84,14 @@ impl ProjectMcp {
         self.status != "configured"
     }
 
-    /// Whether it signs in through the browser instead of listing credentials.
     pub fn is_oauth(&self) -> bool {
         self.auth == "oauth"
     }
 
-    /// Whether an OAuth server holds a sign-in.
     pub fn signed_in(&self) -> bool {
         self.oauth.as_ref().is_some_and(|oauth| oauth.connected)
     }
 
-    /// The label on the status pill. A signed-in OAuth server reads as connected.
     pub fn status_label(&self) -> &'static str {
         match self.status.as_str() {
             "configured" if self.is_oauth() => "Connected",
@@ -115,7 +102,6 @@ impl ProjectMcp {
         }
     }
 
-    /// The theme pill that colours the status: green, amber-ish, red.
     pub fn status_pill(&self) -> &'static str {
         match self.status.as_str() {
             "configured" => "running",
@@ -124,7 +110,6 @@ impl ProjectMcp {
         }
     }
 
-    /// The credentials column: what the server reads and whether it is held.
     pub fn credentials_line(&self) -> String {
         if self.is_oauth() {
             return if self.signed_in() { "OAuth · signed in" } else { "OAuth · sign in needed" }.to_owned();
@@ -139,7 +124,6 @@ impl ProjectMcp {
         }
     }
 
-    /// Why a server is not usable, for the row's second line and the drawer.
     pub fn problem(&self) -> Option<String> {
         match self.status.as_str() {
             "missing_credentials" => Some("Waiting for credentials".to_owned()),
@@ -164,7 +148,6 @@ impl ProjectMcp {
         self.access.iter().any(|granted| granted == agent)
     }
 
-    /// The drawer's sign-in line for an OAuth server.
     pub fn sign_in_line(&self) -> &'static str {
         if self.signed_in() {
             "Signed in. The sign-in is renewed automatically before it expires."
@@ -173,7 +156,6 @@ impl ProjectMcp {
         }
     }
 
-    /// The sign-in button's label.
     pub fn sign_in_label(&self) -> &'static str {
         if self.signed_in() || self.oauth.as_ref().is_some_and(|oauth| oauth.error.is_some()) {
             "Sign in again…"
@@ -191,7 +173,6 @@ fn stored_word(stored: bool) -> &'static str {
     }
 }
 
-/// The agent access column: "All 3 agents", "2 of 3 agents", "No agents".
 pub fn access_line(access: &[String], agents: &[McpAgent]) -> String {
     let total = agents.len();
     let granted = agents
@@ -205,7 +186,6 @@ pub fn access_line(access: &[String], agents: &[McpAgent]) -> String {
     }
 }
 
-/// `access` with `agent` granted or withdrawn, in the order the agents are offered.
 pub fn toggled(access: &[String], agent: &str, on: bool, agents: &[McpAgent]) -> Vec<String> {
     agents
         .iter()
@@ -220,13 +200,11 @@ pub fn toggled(access: &[String], agent: &str, on: bool, agents: &[McpAgent]) ->
         .collect()
 }
 
-/// What the "Add MCP" form holds, as typed.
 #[derive(Debug, Clone, Default)]
 pub struct McpForm {
     pub name: String,
     pub description: String,
     pub http: bool,
-    /// An HTTP server that signs in with OAuth in the browser.
     pub oauth: bool,
     /// The OAuth client id, for a server without dynamic registration.
     pub client_id: String,
@@ -237,8 +215,6 @@ pub struct McpForm {
 }
 
 impl McpForm {
-    /// The `project.mcp.save` payload, or why the form cannot be saved yet.
-    /// A new server starts with no agent access: the user grants it after.
     pub fn payload(&self, project_id: &str) -> Result<Value, String> {
         let name = self.name.trim();
         if name.is_empty() {
@@ -304,7 +280,6 @@ impl McpForm {
     }
 }
 
-/// The `project.mcp.save` payload for a change to the access of an existing server.
 pub fn access_payload(project_id: &str, server: &ProjectMcp, access: &[String]) -> Value {
     let mut body = json!({
         "projectId": project_id,
@@ -331,14 +306,11 @@ pub fn access_payload(project_id: &str, server: &ProjectMcp, access: &[String]) 
     body
 }
 
-/// Whether a stream hint may mean the MCP list changed. `project.mcp.*`
-/// writes, including a PM's `save_mcp` and `remove_mcp`, announce `projects`;
-/// a run's report of a server it could not reach announces `board`.
+/// `project.mcp.*` writes announce `projects`; a run's unreachable-server report announces `board`.
 pub fn is_mcps_hint(kind: &str) -> bool {
     kind == "projects" || kind == "board"
 }
 
-/// What a command that may wait for approval answered.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpSaved {
@@ -350,7 +322,6 @@ impl ApiClient {
         self.get_json(&format!("/api/projects/{}/mcps", encode(project_id)))
     }
 
-    /// Run one `project.mcp.*` command; the server's refusal is the error.
     fn mcp_command(&self, kind: &str, payload: Value) -> ApiResult<Value> {
         let response = self.command(kind, payload)?;
         if !response.ok {
@@ -377,12 +348,7 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Begin an OAuth server's browser sign-in; the answer is the URL to open.
-    /// The browser returns to this app's loopback listener, which relays it
-    /// to the API that keeps the tokens (`mcp_oauth_relay`), so providers
-    /// accept it however the API is reached. Without a listener the API's own
-    /// callback is offered, which it refuses unless providers would accept it,
-    /// before any browser opens.
+    /// The browser returns to this app's loopback listener (`mcp_oauth_relay`), so providers accept the callback however the API is reached.
     pub fn start_mcp_oauth(&self, project_id: &str, mcp_id: &str) -> ApiResult<String> {
         let relay = OAuthRelay::open();
         let mut payload =
@@ -390,7 +356,6 @@ impl ApiClient {
         if let Ok(relay) = &relay {
             payload["redirectUri"] = json!(relay.redirect_uri());
         }
-        // Without the listener the API's refusal says why; this says why there was none.
         let result = self
             .mcp_command("project.mcp.oauth.start", payload)
             .map_err(|error| match (error, &relay) {
@@ -410,7 +375,6 @@ impl ApiClient {
         Ok(url)
     }
 
-    /// Forget an OAuth server's tokens.
     pub fn disconnect_mcp_oauth(&self, project_id: &str, mcp_id: &str) -> ApiResult<()> {
         self.mcp_command(
             "project.mcp.oauth.disconnect",
@@ -419,8 +383,7 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Ask for one credential through the protected reply. The answer is the
-    /// request in the PM conversation, never a value.
+    /// Answers with the request in the PM conversation, never a value.
     pub fn request_mcp_credential(
         &self,
         project_id: &str,

@@ -1,9 +1,3 @@
-//! The design agent's surfaces: the Agent tab holds its whole conversation
-//! beside its pending change and the first mapping pass, and the Canvas tab
-//! docks the same conversation's composer under the canvas, so the composer
-//! stays at the bottom whichever tab is open. An open design ticket docks its
-//! sub-agent's composer in the same strip (`dock`).
-
 use super::inspector::{heading, muted, section};
 use super::model::{DISCOVER, DISCOVER_HINT};
 use super::{CanvasScreen, Overlay};
@@ -13,8 +7,6 @@ use autopilot_ui::{Banner, Button, Resizable};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Div};
 
 impl CanvasScreen {
-    /// The Agent tab: the conversation, with the pending change and the
-    /// app's mapping in a column beside it.
     pub(super) fn render_agent_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let chat: AnyElement = match &self.agent {
@@ -87,7 +79,6 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    /// Starts the design agent's conversation; it shows as pending while it starts.
     fn start_button(&self, id: &'static str, cx: &mut Context<Self>) -> Button {
         Button::new(id, "Start the design agent")
             .primary()
@@ -95,8 +86,7 @@ impl CanvasScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ensure_agent(cx)))
     }
 
-    /// The agent's pending change, to apply, refresh or dismiss, and the
-    /// comparison; `compare` adds the Compare button when nothing is pending.
+    /// `compare` adds the Compare button when nothing is pending.
     fn render_review(&mut self, key: &'static str, compare: bool, cx: &mut Context<Self>) -> Div {
         if self.draft().is_some() {
             return self.render_draft(key, cx);
@@ -153,7 +143,6 @@ impl CanvasScreen {
             )
     }
 
-    /// Compare the pending change, or else the last two versions.
     fn compare(&mut self, cx: &mut Context<Self>) {
         self.overlay = Some(if self.canvas().is_some_and(|c| c.pending.is_some()) {
             Overlay::Compare
@@ -174,9 +163,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Under the canvas: the agent's pending change while there is one, and
-    /// the composer, which the Agent tab shows at the bottom of its
-    /// conversation in the same place.
     pub(super) fn render_dock(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let composer: AnyElement = match &self.agent {
             Some(agent) => agent.chat.clone().into_any_element(),
@@ -197,8 +183,6 @@ impl CanvasScreen {
     }
 }
 
-/// The strip under a canvas that holds a design agent's composer: the
-/// application canvas's agent, or an open design ticket's sub-agent.
 pub(super) fn dock() -> Div {
     let base = theme().base;
     div()

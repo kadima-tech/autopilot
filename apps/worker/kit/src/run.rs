@@ -1,5 +1,3 @@
-//! Running a harness for a turn: settings, the credential environment, the
-//! spawn (locally or inside OpenShell) and the failure message.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,21 +9,17 @@ use crate::env::Env;
 use crate::process::{harness_limits, stream_process, timeout_message, HarnessLimits, StreamHandlers, StreamResult};
 use crate::usage_events::reported_usage_from_event;
 
-/// One harness invocation.
 pub struct HarnessRun<'a> {
     pub binary: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Env,
-    /// Overrides the configured idle limit.
     pub idle: Option<Duration>,
-    /// Overrides the configured total limit.
     pub max: Option<Duration>,
     pub on_line: &'a mut (dyn FnMut(&str) + Send),
     pub on_stderr: Option<&'a mut (dyn FnMut(&str) + Send)>,
 }
 
-/// How a harness run ended, with the limits it was held to.
 #[derive(Debug, Clone)]
 pub struct HarnessRunResult {
     pub result: StreamResult,
@@ -39,13 +33,7 @@ impl std::ops::Deref for HarnessRunResult {
     }
 }
 
-/// Give a harness child the run's git access without a config file.
-///
-/// The credential travels in the lease, is opened in the worker's memory, and
-/// reaches one child's environment. `GIT_TERMINAL_PROMPT=0` and SSH batch mode
-/// make a refused credential a fast error rather than an interactive login;
-/// the per-command `GIT_CONFIG_*` entries let a token-bearing header or a
-/// credential helper work while leaving the repository's own config untouched.
+/// `GIT_TERMINAL_PROMPT=0` and SSH batch mode make a refused credential a fast error rather than an interactive login.
 pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
     for (name, value) in &ctx.git_env {
         env.insert(name.clone(), value.clone());
@@ -66,12 +54,7 @@ pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
     env
 }
 
-/// Spawn a harness and stream its stdout line by line.
-///
-/// Every harness reports consumption inside the stream the adapter already
-/// reads, so it is sniffed here before the adapter's parser sees the line.
-/// A profile that enables OpenShell runs the same command inside a sandbox
-/// with an identical contract.
+/// Consumption is sniffed from each line before the adapter's parser sees it.
 pub async fn run_harness(ctx: &AdapterContext, run: HarnessRun<'_>) -> anyhow::Result<HarnessRunResult> {
     let HarnessRun { binary, args, cwd, env, idle, max, on_line, on_stderr } = run;
     let mut env = with_git_access(ctx, env);
@@ -103,13 +86,10 @@ fn spawn_code(err: &std::io::Error) -> String {
     }
 }
 
-/// A harness CLI that ended with its own failure, as opposed to a platform
-/// step around it (the workspace, the commit, the push). Only this may be
-/// read as the harness refusing its credential.
+/// Only this may be read as the harness refusing its credential, not a platform step around it.
 #[derive(Debug)]
 pub struct HarnessExit {
     pub message: String,
-    /// What the harness itself said, without the exit-code preamble.
     pub detail: String,
 }
 
@@ -121,9 +101,7 @@ impl std::fmt::Display for HarnessExit {
 
 impl std::error::Error for HarnessExit {}
 
-/// The error for a harness that did not exit cleanly. Harness errors are often
-/// dumps where the first lines carry the reason and the tail the payload, so
-/// both ends are kept.
+/// Both ends are kept: harness dumps carry the reason first and the payload last.
 pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) -> anyhow::Error {
     if result.aborted {
         return anyhow::anyhow!("cancelled by user");
@@ -147,13 +125,7 @@ pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) 
     HarnessExit { message: format!("{harness} exited with {}: {detail}", result.code), detail }.into()
 }
 
-/// The harness child's credential environment, never merged into
-/// the worker's own environment.
-///
-/// The account's vault credential when the run has one. Otherwise a key set
-/// on the worker itself passes, but only under the variables `harness`'s
-/// definition declares for its credentials, and only to that harness: the
-/// base environment carries no credentials (see `env::process_env`).
+/// Never merged into the worker's own environment; a worker-level key passes only under the variables `harness` declares.
 pub fn credential_env(ctx: &AdapterContext, harness: &str) -> Env {
     match ctx.credential.as_ref() {
         Some(credential) => Env::from([(credential.env_var.clone(), credential.value.clone())]),
@@ -161,7 +133,6 @@ pub fn credential_env(ctx: &AdapterContext, harness: &str) -> Env {
     }
 }
 
-/// The worker's own values for the credential variables `harness` declares.
 pub fn ambient_credential_env(harness: &str) -> Env {
     let Some(definition) = autopilot_contracts::harnesses::harness_definition(harness) else { return Env::new() };
     definition
@@ -173,12 +144,10 @@ pub fn ambient_credential_env(harness: &str) -> Env {
         .collect()
 }
 
-/// Whether this run's account comes from the vault rather than the machine.
 pub fn vault_credential(ctx: &AdapterContext) -> bool {
     ctx.credential.is_some()
 }
 
-/// A profile setting as text; `None` when unset, null or empty.
 pub fn setting(ctx: &AdapterContext, key: &str) -> Option<String> {
     let value = ctx.profile.as_ref()?.settings.get(key)?;
     let text = match value {
@@ -189,22 +158,16 @@ pub fn setting(ctx: &AdapterContext, key: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// A profile setting as a flag (`true`, `"true"`, `1`, `"1"`).
 pub fn setting_flag(ctx: &AdapterContext, key: &str) -> bool {
     let Some(value) = ctx.profile.as_ref().and_then(|profile| profile.settings.get(key)) else { return false };
     matches!(value, Value::Bool(true)) || value.as_str().is_some_and(|text| text == "true" || text == "1") || value.as_f64() == Some(1.0)
 }
 
-/// A comma-separated setting as a list.
 pub fn list_setting(ctx: &AdapterContext, key: &str) -> Vec<String> {
     setting(ctx, key).map(|value| value.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect()).unwrap_or_default()
 }
 
-/// The model a harness should run with.
-///
-/// A profile's explicit setting wins; otherwise the run's model, with the
-/// adapter prefix (an Autopilot convention) stripped. The labelled harness
-/// default (`default`, `<adapter>/default`) means "do not pass a model".
+/// The labelled harness default (`default`, `<adapter>/default`) means "do not pass a model".
 pub fn harness_model(ctx: &AdapterContext, adapter: &str) -> Option<String> {
     let is_default = |value: &str| value == "default" || value == format!("{adapter}/default");
     if let Some(configured) = setting(ctx, "model") {
@@ -217,24 +180,19 @@ pub fn harness_model(ctx: &AdapterContext, adapter: &str) -> Option<String> {
     Some(model.strip_prefix(&format!("{adapter}/")).unwrap_or(model).to_owned())
 }
 
-/// Extra CLI arguments from the profile, split on whitespace.
 pub fn extra_args(ctx: &AdapterContext) -> Vec<String> {
     setting(ctx, "extraArgs").map(|value| value.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
 }
 
-/// The `XDG_CACHE_HOME` a run uses: the worker's own when set, else `fallback`.
 pub fn cache_home(fallback: &Path) -> String {
     crate::env::var("XDG_CACHE_HOME").unwrap_or_else(|| fallback.display().to_string())
 }
 
-/// A string field of a stream event, `String(value ?? "")`.
 pub fn event_text(event: &Value, key: &str) -> String {
     crate::json::str_of(event.get(key))
 }
 
-/// Whether this run pays from a subscription through the credential broker.
-/// A subscription run without a broker capability cannot start: it must never
-/// fall back to a local login or to credits.
+/// A subscription run must never fall back to a local login or to credits.
 pub fn subscription_billing(ctx: &AdapterContext) -> anyhow::Result<bool> {
     use autopilot_contracts::credential_broker::BillingMode;
     let subscription = ctx.billing.as_ref().is_some_and(|billing| billing.mode == BillingMode::Subscription);
@@ -267,8 +225,7 @@ mod tests {
         );
     }
 
-    /// A forge may scope a registry token to its host (`npm_config_//host/:_authToken`);
-    /// such a name must reach the harness's child processes unchanged.
+    /// A forge may scope a registry token to its host (`npm_config_//host/:_authToken`); the name must reach children unchanged.
     #[cfg(unix)]
     #[test]
     fn a_host_scoped_registry_token_reaches_a_child_process() {

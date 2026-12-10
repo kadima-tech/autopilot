@@ -1,6 +1,3 @@
-//! The host's data: the snapshot, the live stream and control channel, the
-//! workspace configuration and the state file.
-
 use super::AppWindow;
 use crate::control::ControlInput;
 use crate::desktop;
@@ -23,25 +20,15 @@ const MACHINES_POLL: Duration = Duration::from_secs(30);
 pub(super) enum Inbound {
     Live(LiveUpdate),
     Control(ControlInput),
-    /// A view's request, run on the host's turn with the window at hand.
     Host(HostRequest),
-    /// A task reference was clicked in some chat.
     OpenTask(String),
-    /// A board reference was clicked in some chat.
     OpenBoard,
-    /// A workstream reference was clicked in some chat.
     OpenWorkstream(String),
-    /// A layout queued reference ids it could not name.
     LookUpReferences,
-    /// A resolved workstream, run, action or note reference was clicked.
     OpenReference(Box<autopilot_shared::refs::Reference>),
-    /// "Report" on a failed call in some chat.
     ReportCall(Box<FailingCall>),
-    /// The workspace configuration the control plane served.
     Config(Box<WorkspaceConfig>),
-    /// A project's workflow, read.
     Workflow(String, Box<autopilot_shared::projects::workflow::ProjectWorkflow>),
-    /// Show where the selected tab opens (after its project tab closed).
     ScopeStart,
 }
 
@@ -67,12 +54,10 @@ impl AppWindow {
     }
 
     pub(super) fn load_snapshot(&mut self, cx: &mut Context<Self>) {
-        // Paint what the last run left before the network answers; the fresh
-        // snapshot below replaces it in place.
+        // Paint the cached state before the network answers; the fresh snapshot replaces it.
         if !self.app(cx).loaded {
             if let Some((cached, age)) = self.client.cached_snapshot() {
                 self.apply_snapshot(cached, cx);
-                // Until the fresh snapshot lands, the bar says how old what is on screen is.
                 self.connection = Connection::Cached(autopilot_shared::present::age_in_words(age.as_secs() as i64));
             }
         }
@@ -98,15 +83,13 @@ impl AppWindow {
         );
     }
 
-    /// The installed plugins and the layout. A failed read keeps the layout
-    /// on show; the next `workspace` hint or reconnect reads it again.
+    /// A failed read keeps the layout on show; the next `workspace` hint or reconnect reads it again.
     pub(super) fn load_workspace(&mut self, cx: &mut Context<Self>) {
         self.fetch(
             cx,
             |client| client.workspace(),
             |this, result, _| {
-                // Applied on the host's turn: a changed layout may need a
-                // view created, which takes the window.
+                // On the host's turn: a changed layout may need a view created, which takes the window.
                 if let Ok(config) = result {
                     let _ = this
                         .inbound
@@ -116,8 +99,6 @@ impl AppWindow {
         );
     }
 
-    /// Providers decide whether "Open pull request" is offered. A failed read
-    /// leaves the list empty, which only hides that action.
     pub(super) fn load_providers(&mut self, cx: &mut Context<Self>) {
         self.fetch(
             cx,
@@ -161,9 +142,7 @@ impl AppWindow {
             self.connection = Connection::Connecting;
         }
         self.cursor = self.cursor.max(snapshot.cursor);
-        // A project removed from the catalog loses its tab; the selected tab
-        // falls back to All Work. A project selected from an older state file
-        // opens here so the scope always has a tab.
+        // A project selected from an older state file opens here so the scope always has a tab.
         let mut changed = self.open.retain_known(&snapshot.projects);
         let mut scope = self.app(cx).scope.clone();
         if let Some(id) = scope.project_id().map(str::to_owned) {
@@ -192,7 +171,6 @@ impl AppWindow {
         self.forward(&message, cx);
     }
 
-    /// Hand a live message to every view the window has created.
     fn forward(&self, message: &StreamMessage, cx: &mut App) {
         for open in self.views.values() {
             open.view.on_stream(message, cx);
@@ -210,8 +188,7 @@ impl AppWindow {
         }
     }
 
-    /// What the window shows now, as the state file records it. A view not
-    /// created this session keeps what it saved last.
+    /// A view not created this session keeps what it saved last.
     fn current_state(&self, cx: &App) -> ViewState {
         let app = self.app(cx);
         let mut views = self.saved.views.clone();

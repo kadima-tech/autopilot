@@ -1,33 +1,4 @@
-//! The agent's run tools: the `autopilot` command.
-//!
-//! Every harness can run a shell command, but their tool/MCP support differs.
-//! A command on PATH is the one interface all of them share: it calls the
-//! control plane with the run-scoped token. Which verbs work is decided by
-//! the lease's tool grants; a verb whose grant is missing is refused before
-//! anything is sent.
-//!
-//! ```text
-//! autopilot pr open …           pr.open: describe the pull request the platform will open
-//! autopilot image add …         image.add: publish a screenshot of the change
-//! autopilot image unavailable … image.add: say why a screenshot could not be captured
-//! autopilot memory propose …    memory.propose: surface a candidate learning
-//! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
-//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request or choice
-//! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
-//! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
-//! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
-//! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules,
-//!                               and propose an agent identity for an environment the run has no access to yet
-//! autopilot desktop …           desktop: drive the run's virtual desktop (projects that turned it on)
-//! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
-//! autopilot approval hook       Claude Code's PreToolUse hook
-//! ```
-//!
-//! The command is the worker binary itself (`autopilot-worker tool …`) behind
-//! a small wrapper in the run's git dir: it must not be committed, and it is
-//! reclaimed with the worktree. The run's grants and token are written beside
-//! it, because some harnesses scrub secrets from their shell's environment.
+//! The `autopilot` command on PATH; its grants and token sit in a file beside it because some harnesses scrub secrets from their shell's environment.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,7 +17,6 @@ mod credential;
 mod desktop;
 mod investigate;
 
-/// The file beside the wrapper holding the run's grants and token.
 const CONFIG_FILE: &str = "autopilot-tool.json";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -60,12 +30,10 @@ struct ToolConfig {
     approval_timeout_ms: Option<u64>,
     #[serde(default)]
     token: String,
-    /// How long a call waits for the control plane before it gives up.
     #[serde(default)]
     post_timeout_ms: Option<u64>,
 }
 
-/// The run's token and how long a call to the control plane may take.
 struct Auth {
     token: String,
     timeout: Duration,
@@ -76,13 +44,7 @@ const POST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Where an agent installs a missing runtime or compiler; set in a run's environment.
 pub const TOOLCHAIN_HOME_ENV: &str = "AUTOPILOT_TOOLCHAIN_HOME";
 
-/// PATH with the usual developer toolchain directories appended.
-///
-/// A worker started by launchd, systemd or a menu-bar app gets a minimal PATH
-/// without `~/.cargo/bin`, `~/.local/bin` or Homebrew, so an agent reports "no
-/// Rust toolchain" on a machine that has one. Only directories that exist and
-/// are not already on PATH are added, after the inherited entries, so nothing
-/// the worker chose is shadowed.
+/// A worker started by launchd, systemd or a menu-bar app gets a minimal PATH without `~/.cargo/bin` or Homebrew.
 pub fn toolchain_path(base: &str, home: &Path) -> String {
     let present: Vec<String> = crate::paths::split_path_list(base).map(str::to_owned).collect();
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -94,11 +56,7 @@ pub fn toolchain_path(base: &str, home: &Path) -> String {
     crate::paths::join_path_list(present.into_iter().chain(added))
 }
 
-/// Where an agent installs a missing runtime or compiler: one directory per
-/// repository, shared by its runs and kept out of the worktree, so installs
-/// are never committed and the next run reuses them. Its `bin` directories go
-/// on PATH after the worker's own tools, which win; rustup and cargo point at
-/// it only when the agent sets them for an install.
+/// One directory per repository outside the worktree, so installs are never committed and later runs reuse them.
 async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)> {
     let home = if ctx.is_scratch() {
         ctx.worktree.join(".autopilot").join("toolchains")
@@ -114,26 +72,18 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
     Ok((home, path))
 }
 
-/// The environment variable the wrapper names its own directory in, where
-/// the run's configuration lives.
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
 
-/// The `autopilot` command as a POSIX shell script. Git Bash on Windows runs
-/// a `#!` script by name too; its `pwd -W` gives `C:/…`, a directory the
-/// Windows worker can open, and the worker path is written with `/`.
+/// Git Bash on Windows runs this too; `pwd -W` gives a `C:/…` path the Windows worker can open.
 fn wrapper(worker: &Path) -> String {
     let (pwd, worker) = if cfg!(windows) { ("pwd -W", worker.display().to_string().replace('\\', "/")) } else { ("pwd", worker.display().to_string()) };
     format!("#!/bin/sh\n{TOOL_DIR_ENV}=\"$(cd \"$(dirname \"$0\")\" && {pwd})\" exec {} tool \"$@\"\n", shell_quote(&worker))
 }
 
-/// `autopilot.cmd`: the same command for cmd.exe and PowerShell, which do
-/// not run a shell script. `%~dp0` is the script's own directory.
 fn cmd_wrapper(worker: &Path) -> String {
     format!("@echo off\r\nset \"{TOOL_DIR_ENV}=%~dp0.\"\r\n\"{}\" tool %*\r\nexit /b %ERRORLEVEL%\r\n", worker.display())
 }
 
-/// `autopilot-worker tool <args>`: run the command, print its output and
-/// return its exit code.
 pub async fn tool_main(args: Vec<String>) -> i32 {
     let dir = std::env::var_os(TOOL_DIR_ENV).map(PathBuf::from);
     let mut stdin = std::io::stdin();
@@ -151,9 +101,7 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Materialise the per-run tools and return the environment that advertises
-/// them. Adapters merge it into the harness env, so PATH, URLs and token
-/// travel together and two concurrent runs never see each other's token.
+/// Per-run, so two concurrent runs never see each other's token.
 pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let toolchain = toolchain_env(ctx).await.ok();
     let base_path = toolchain
@@ -212,9 +160,6 @@ async fn set_mode(path: &Path, mode: u32) {
     let _ = (path, mode);
 }
 
-/* ------------------------------------------------------------------ */
-/* The command itself                                                  */
-/* ------------------------------------------------------------------ */
 
 const PLANNING_TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory", "initiative", "ask"];
 
@@ -253,7 +198,6 @@ const USAGE: &str = "usage:
   autopilot desktop open <path in this checkout> [-- <app arguments>]
   autopilot tool <key> [JSON | --input-file FILE]";
 
-/// How the command ended: what to print and the exit code.
 #[derive(Debug, Default, PartialEq)]
 pub struct ToolOutcome {
     pub stdout: Vec<String>,
@@ -280,7 +224,6 @@ impl ToolOutcome {
     }
 }
 
-/// The run's tool configuration, found beside the wrapper that ran us.
 fn load_config(dir: Option<&Path>) -> ToolConfig {
     let candidates: Vec<PathBuf> = dir.map(|dir| vec![dir.join(CONFIG_FILE)]).unwrap_or_default();
     candidates
@@ -289,8 +232,6 @@ fn load_config(dir: Option<&Path>) -> ToolConfig {
         .unwrap_or_default()
 }
 
-/// Run `autopilot <args>`; `wrapper_dir` is the directory of the wrapper
-/// (from `$0`), where the run's configuration lives.
 pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let config = load_config(wrapper_dir);
     let token = std::env::var("AUTOPILOT_TOOL_TOKEN").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| config.token.clone());
@@ -303,7 +244,6 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         return ToolOutcome::usage("");
     }
 
-    // Each verb (and alias) names the grant it needs.
     let (grant, rest, verb): (String, &[&str], Verb) = match words.as_slice() {
         ["pr", "open", rest @ ..] => ("pr.open".into(), rest, Verb::PullRequest),
         ["open-pr", rest @ ..] | ["open_pull_request", rest @ ..] => ("pr.open".into(), rest, Verb::PullRequest),
@@ -405,7 +345,6 @@ enum Verb {
     Status,
 }
 
-/// POST to the control plane; `Err` holds the message to print.
 async fn post(url: &str, auth: &Auth, payload: &Value) -> Result<Value, String> {
     let response = match crate::http::client().post(url).bearer_auth(&auth.token).json(payload).timeout(auth.timeout).send().await {
         Ok(response) => response,
@@ -430,7 +369,6 @@ fn result_text(data: &Value, key: &str) -> Option<String> {
     data.get("result").and_then(|result| result.get(key)).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// The value after a flag, refusing a missing one or another flag.
 fn take_value(args: &[String], index: usize, flag: &str) -> Result<String, ToolOutcome> {
     match args.get(index + 1) {
         Some(value) if !value.starts_with("--") => Ok(value.clone()),
@@ -440,9 +378,7 @@ fn take_value(args: &[String], index: usize, flag: &str) -> Result<String, ToolO
 
 async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
-    // When discovery reproduced the failure: the same reproduction's output now.
     let (mut reproduced, mut reproduced_file) = (None::<String>, None::<String>);
-    // Optional recommendations beyond this change; the task shows them, nothing blocks on them.
     let mut follow_ups: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -504,7 +440,6 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
     }
 }
 
-/// A file argument's text; `-` reads stdin.
 fn read_text_arg(file: &str, stdin: &mut dyn std::io::Read) -> Result<String, ToolOutcome> {
     let read = if file == "-" {
         let mut text = String::new();
@@ -588,9 +523,7 @@ async fn publish_image(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     }
 }
 
-/// Why an image is not evidence: it shows nothing. A capture of a screen that
-/// is locked, asleep or absent comes out like this, whatever the project.
-/// Formats the measurement cannot read are let through unmeasured.
+/// A capture of a locked, asleep or absent screen comes out blank; formats the measurement cannot read pass unmeasured.
 fn blank_image_refusal(file: &str, data: &[u8]) -> Option<String> {
     autopilot_platform::screenshot::refusal(data).map(|why| format!("{file} was not published: {why}"))
 }
@@ -621,7 +554,6 @@ async fn image_unavailable(args: &[String], url: &str, auth: &Auth) -> ToolOutco
     }
 }
 
-/// `--input JSON` / `--input-file FILE`, or `{}` without arguments.
 fn json_input(args: &[String]) -> Result<Value, ToolOutcome> {
     if args.is_empty() {
         return Ok(json!({}));
@@ -648,8 +580,6 @@ async fn memory_propose(args: &[String], url: &str, auth: &Auth) -> ToolOutcome 
     }
 }
 
-/// `autopilot status`: the work's state as the platform recorded it, one line
-/// each, or the whole record with `--json`.
 async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let as_json = match args {
         [] => false,
@@ -669,10 +599,6 @@ async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutco
     }
 }
 
-/// `autopilot discovery record`: what discovery found, written to the ticket.
-/// A block asks the user for the access it names, and options ask them to
-/// choose an approach; the command then waits for their answer, so the run
-/// stays open and the agent continues with it.
 async fn discovery_record(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let input = match json_input(args) {
         Ok(input) => input,
@@ -690,22 +616,15 @@ async fn discovery_record(args: &[String], url: &str, auth: &Auth, config: &Tool
     ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Discovery recorded.".to_owned())])
 }
 
-/// `autopilot discovery wait <approvalId>`: keep waiting for the user's
-/// answer to the run's access request.
 async fn discovery_wait(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let [approval] = args else { return ToolOutcome::usage("discovery wait needs the access request's id") };
     let pending = json!({ "approvalId": approval, "message": "" });
     wait_for_access_answer(url, approval, pending, auth, config).await
 }
 
-/// How long one `discovery` command holds the run on an access request.
-/// Shorter than the shell-command limit of every harness (Claude Code's
-/// default is two minutes), so the command is never killed mid-wait; the
-/// agent runs `discovery wait` again to keep holding.
+/// Shorter than every harness's shell-command limit (Claude Code's default is two minutes), so the command is never killed mid-wait.
 const ACCESS_WAIT_SLICE: Duration = Duration::from_secs(100);
 
-/// Wait one slice for the user's answer and print what the agent does next:
-/// the answer, or how to keep waiting.
 async fn wait_for_access_answer(url: &str, approval: &str, pending: Value, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let slice = config.approval_timeout_ms.filter(|ms| *ms > 0).map(Duration::from_millis).map_or(ACCESS_WAIT_SLICE, |ms| ms.min(ACCESS_WAIT_SLICE));
     let message = json_text(&pending, "message");
@@ -717,8 +636,6 @@ async fn wait_for_access_answer(url: &str, approval: &str, pending: Value, auth:
     }
 }
 
-/// How waiting on the user's decision ended. Each carries the last status
-/// the control plane answered.
 enum Waited {
     Decided(Value),
     Pending(Value),
@@ -727,9 +644,6 @@ enum Waited {
 
 const DECISION_POLL: Duration = Duration::from_secs(2);
 
-/// Poll `status_url` with the approval until the user decides it or
-/// `deadline` passes. The status speaks the tool-approval words: `decision`
-/// is pending, allow or deny.
 async fn await_decision(status_url: &str, approval: &str, auth: &Auth, deadline: tokio::time::Instant) -> Waited {
     loop {
         let status = match post(status_url, auth, &json!({ "approvalId": approval })).await {
@@ -750,8 +664,6 @@ fn json_text(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-/// `autopilot playbook set <entry> --command … [--note …]`: one command of
-/// the project's playbook, which every later run of the project starts with.
 async fn playbook_set(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let payload = match playbook_entry(args) {
         Ok(payload) => payload,
@@ -783,8 +695,6 @@ fn playbook_entry(args: &[String]) -> Result<Value, ToolOutcome> {
     Ok(json!({ "field": field, "command": command, "note": note }))
 }
 
-/// `autopilot repo switch <repository> [--reason …]`: this checkout is the
-/// wrong repository; the ticket starts again in the named one when the run ends.
 async fn repo_switch(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let payload = match repo_switch_request(args) {
         Ok(payload) => payload,
@@ -823,7 +733,6 @@ async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     }
 }
 
-/// A tool a plugin provides: its key is the grant, its input one JSON value.
 async fn plugin_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     let input = if args.is_empty() {
         json!({})
@@ -851,15 +760,9 @@ async fn plugin_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
     }
 }
 
-/// Where the files a plugin tool returns are written, under the agent's
-/// working directory; `.autopilot` is never committed.
 const TOOL_FILE_DIR: &str = ".autopilot/tool-files";
 
-/// A plugin tool returns a file (a rendered screen, say) as
-/// `files: [{name, data}]` with the bytes in base64, because the control
-/// plane may run on another computer. Write each into `dir` and put its
-/// `path` in place of the bytes, so the agent opens the file instead of
-/// reading base64.
+/// Files come back base64-encoded because the control plane may run on another computer.
 fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
     let Some(files) = result.get_mut("files").and_then(Value::as_array_mut) else {
         return Ok(());
@@ -888,9 +791,7 @@ fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Claude Code's PreToolUse hook: ask Autopilot whether the call may run and
-/// wait for the user when no approval rule covers it. Any failure denies with
-/// a reason the model can read, never a silent hang.
+/// Any failure denies with a reason the model can read, never a silent hang.
 async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let answer = |decision: &str, reason: &str| {
         ToolOutcome::print(vec![json!({
@@ -927,7 +828,6 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
         match result.get("decision").and_then(Value::as_str) {
             Some("allow") => return answer("allow", "Approved in Autopilot."),
             Some("deny") => {
-                // The control plane names the missing grant and where to give it.
                 if let Some(message) = result.get("message").and_then(Value::as_str).filter(|message| !message.is_empty()) {
                     return answer("deny", message);
                 }
@@ -951,7 +851,6 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
     }
 }
 
-/// `encodeURIComponent`.
 fn urlencode(value: &str) -> String {
     value
         .bytes()
@@ -1000,8 +899,6 @@ mod tests {
         assert_eq!(other.stderr[0], "autopilot: discovery supports record and wait");
     }
 
-    /// A control plane that answers each request in turn with the next body,
-    /// and returns the request lines (method and path) it saw.
     fn answering(bodies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

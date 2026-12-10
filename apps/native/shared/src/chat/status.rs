@@ -1,7 +1,4 @@
-//! Where a chat's latest turn stands, from the evidence the control plane
-//! reports: the turn's status, whether a decision is open, and the turn's
-//! own entries. Nothing here invents progress: a turn that stopped reports
-//! its stopped state, however quiet its last minutes were.
+//! Nothing here invents progress: a turn that stopped reports its stopped state, however quiet.
 
 use super::{ChatEntry, ChatRole, ChatTurnState};
 use crate::present::{format_duration, format_elapsed, parse_iso_seconds};
@@ -20,7 +17,6 @@ pub enum TurnPhase {
 }
 
 impl TurnPhase {
-    /// The turn still occupies the chat.
     pub fn is_live(self) -> bool {
         matches!(self, Self::Queued | Self::Working | Self::Waiting)
     }
@@ -40,15 +36,12 @@ impl TurnPhase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnStatus {
     pub phase: TurnPhase,
-    /// When the turn's first entry was recorded.
     pub started_at: Option<String>,
     /// When the turn's newest entry was recorded, inside a burst included.
     pub evidence_at: Option<String>,
-    /// The agent has recorded something for the turn: more than the user's
-    /// own message.
+    /// More than the user's own message has been recorded.
     pub observed: bool,
-    /// From the first entry to the newest: what the transcript retains of
-    /// the turn's duration.
+    /// What the transcript retains of the turn's duration.
     pub retained: String,
 }
 
@@ -65,7 +58,7 @@ pub fn turn_phase(turn: &ChatTurnState, decision_open: bool) -> Option<TurnPhase
     })
 }
 
-/// The status of `turn`, from its entries in `entries` (oldest first).
+/// `entries` oldest first.
 pub fn turn_status(
     turn: &ChatTurnState,
     entries: &[ChatEntry],
@@ -100,8 +93,7 @@ pub fn turn_status(
     })
 }
 
-/// Whether the newest entry of `entries` that carries an error already says
-/// `error`, so the same words are not repeated under the transcript.
+/// So the same words are not repeated under the transcript.
 pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
     let error = error.trim();
     let shown = entries.iter().rev().find_map(|entry| {
@@ -111,8 +103,6 @@ pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
     !error.is_empty() && shown.is_some_and(|shown| shown.trim() == error)
 }
 
-/// What the line under the transcript reports: a turn's phase, or that the
-/// phase is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusKind {
     Turn(TurnPhase),
@@ -125,19 +115,16 @@ pub enum StatusKind {
     HistoryError,
 }
 
-/// Everything the status line's wording depends on besides the time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusFacts {
     pub kind: StatusKind,
     pub started: Option<i64>,
-    /// See [`TurnStatus::observed`].
     pub observed: bool,
     pub retained: String,
     /// Why a queued turn has not started, when the control plane says.
     pub queue_reason: Option<String>,
 }
 
-/// The status line's text at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusLine {
     pub label: &'static str,
@@ -186,7 +173,6 @@ impl StatusFacts {
         }
     }
 
-    /// The wording changes with the clock.
     pub fn ticks(&self) -> bool {
         matches!(
             self.kind,

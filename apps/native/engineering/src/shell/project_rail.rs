@@ -1,9 +1,3 @@
-//! The project rail down the window's left edge: All Projects, then the
-//! projects the user opened, then the switcher that opens another. The rail
-//! is explicit membership, not the whole catalog; closing a project here only
-//! edits that membership, and the project and its work are untouched. It
-//! scrolls, so every open project keeps its place however many there are.
-
 use autopilot_shared::navigation::ALL_PROJECTS;
 use autopilot_shared::present::initials;
 use autopilot_ui::theme::{color, text, theme};
@@ -17,31 +11,26 @@ use std::rc::Rc;
 type OnProject = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 type OnClose = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-/// The rail's width; the tiles are centred in it.
 pub const RAIL_WIDTH: f32 = 64.;
 const TILE: f32 = 38.;
 
-/// One project the user opened.
 #[derive(Debug, Clone)]
 pub struct RailProject {
     pub id: SharedString,
     pub label: SharedString,
-    /// Running or in-flight work, shown as a dot on the tile.
     pub running: bool,
 }
 
-/// What the rail's tiles do. The window owns the state.
 pub struct RailActions {
     /// `None` is All Projects.
     pub on_project: OnProject,
-    /// Close a project. The window decides whether to guard first.
     pub on_close: OnClose,
 }
 
 #[derive(IntoElement)]
 pub struct ProjectRail {
     open: Vec<RailProject>,
-    /// The selected project; `None` is All Projects.
+    /// `None` is All Projects.
     selected: Option<SharedString>,
     actions: RailActions,
     switcher: Option<AnyElement>,
@@ -57,16 +46,12 @@ impl ProjectRail {
         }
     }
 
-    /// The project switcher, rendered after the open projects.
     pub fn switcher(mut self, element: impl IntoElement) -> Self {
         self.switcher = Some(element.into_any_element());
         self
     }
 }
 
-/// A rail tile: a rounded square holding `face`, marked when `active` by a
-/// bar on the rail's edge and an accent fill. The switcher's open control
-/// uses the same tile.
 pub fn tile(id: impl Into<ElementId>, active: bool, face: impl IntoElement) -> gpui::Stateful<gpui::Div> {
     let base = theme().base;
     div()
@@ -97,7 +82,6 @@ pub fn tile(id: impl Into<ElementId>, active: bool, face: impl IntoElement) -> g
         .child(face)
 }
 
-/// The bar beside the selected tile, on the rail's left edge.
 fn marker(active: bool) -> impl IntoElement {
     div()
         .absolute()

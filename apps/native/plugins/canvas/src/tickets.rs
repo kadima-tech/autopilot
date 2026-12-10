@@ -1,10 +1,4 @@
-//! Design tickets on the canvas, as the app reads them: the open tickets the
-//! Canvas view lists and highlights on their views, and a ticket's isolated
-//! canvas, where its design sub-agent's proposals stack in rounds. Each round
-//! is a proposal room, drawn on the same board as the application canvas;
-//! each proposal is a frame in its round. The server half is
-//! `autopilot_contracts::canvas`; this is its lenient read side and the wording
-//! the view shows. No GPUI here, so all of it is tested.
+//! The lenient read side of the canvas ticket contract (`autopilot_contracts::canvas`); no GPUI, so all of it is tested.
 
 use crate::design::Tokens;
 use crate::model::{Canvas, Frame, Room};
@@ -14,7 +8,7 @@ use autopilot_shared::de;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// An open design ticket, from `GET /api/canvas/:projectId`.
+/// From `GET /api/canvas/:projectId`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Ticket {
@@ -24,10 +18,8 @@ pub struct Ticket {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-    /// The feature ticket the design serves.
     #[serde(deserialize_with = "de::string")]
     pub feature: String,
-    /// The app-room frame (view) the ticket is about, when one is known.
     pub view: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub view_name: String,
@@ -36,7 +28,6 @@ pub struct Ticket {
     pub rounds: u64,
     pub proposals: u64,
     pub chosen: Option<String>,
-    /// The proposal approved and pinned for engineering, once it is.
     pub approved: Option<String>,
     pub conversation_id: Option<String>,
 }
@@ -50,7 +41,6 @@ pub struct TicketPage {
     pub tokens: Tokens,
 }
 
-/// One round of proposals: a room on the isolated canvas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round<'a> {
     pub room: &'a Room,
@@ -59,17 +49,13 @@ pub struct Round<'a> {
     pub proposals: Vec<Proposal<'a>>,
 }
 
-/// A proposal: one whole direction, one or more frames (screens and flow
-/// states) that are chosen, approved and judged together. A multi-screen
-/// proposal is never split.
+/// A multi-screen proposal is never split.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal<'a> {
-    /// What a choice names (`Frame::proposal_key`).
     pub key: &'a str,
     pub frames: Vec<&'a Frame>,
 }
 
-/// Group frames into proposals, in the order each one's first frame appears.
 pub fn group<'a>(frames: impl Iterator<Item = &'a Frame>) -> Vec<Proposal<'a>> {
     let mut units: Vec<Proposal<'a>> = Vec::new();
     for frame in frames {
@@ -85,8 +71,7 @@ pub fn group<'a>(frames: impl Iterator<Item = &'a Frame>) -> Vec<Proposal<'a>> {
     units
 }
 
-/// The rounds of an isolated canvas in the order they were added, each with
-/// its proposals in order (as `roundsOf` on the server).
+/// In the order they were added, as `roundsOf` on the server.
 pub fn rounds(canvas: &Canvas) -> Vec<Round<'_>> {
     canvas
         .rooms
@@ -101,7 +86,6 @@ pub fn rounds(canvas: &Canvas) -> Vec<Round<'_>> {
         .collect()
 }
 
-/// The open tickets highlighted on a view of the app canvas.
 pub fn on_view<'a>(tickets: &'a [Ticket], view: &str) -> Vec<&'a Ticket> {
     tickets
         .iter()
@@ -113,8 +97,6 @@ fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The header chip on the application canvas: how many views have proposals
-/// waiting, else how many design tickets wait to be picked up.
 pub fn chip(tickets: &[Ticket]) -> Option<String> {
     let mut views: Vec<&str> = tickets
         .iter()
@@ -140,7 +122,6 @@ pub fn chip(tickets: &[Ticket]) -> Option<String> {
     })
 }
 
-/// The line under a highlighted view: what waits there, and that a click opens it.
 pub fn view_label(tickets: &[&Ticket]) -> String {
     let proposals: u64 = tickets.iter().map(|ticket| ticket.proposals).sum();
     if proposals > 0 {
@@ -153,7 +134,6 @@ pub fn view_label(tickets: &[&Ticket]) -> String {
     }
 }
 
-/// The title bar on an isolated canvas.
 pub fn isolated_title(ticket: &Ticket) -> String {
     let subject = if ticket.view_name.is_empty() {
         &ticket.title
@@ -163,7 +143,6 @@ pub fn isolated_title(ticket: &Ticket) -> String {
     format!("Isolated canvas · {subject}")
 }
 
-/// The banner over an isolated canvas.
 pub fn isolated_banner(ticket: &Ticket) -> String {
     format!(
         "Isolated canvas for ticket “{}” · the application canvas is unchanged until a proposal is approved",
@@ -171,7 +150,6 @@ pub fn isolated_banner(ticket: &Ticket) -> String {
     )
 }
 
-/// The label in the isolated canvas's corner: its rounds and proposals.
 pub fn isolated_where(canvas: &Canvas) -> String {
     let rounds = rounds(canvas);
     let proposals: usize = rounds.iter().map(|round| round.proposals.len()).sum();
@@ -182,12 +160,10 @@ pub fn isolated_where(canvas: &Canvas) -> String {
     )
 }
 
-/// A proposal's label under its card: its place in its round.
 pub fn proposal_label(index: usize, round: usize) -> String {
     format!("P{} · r{round}", index + 1)
 }
 
-/// The proposal's label by its key, for the chosen note.
 pub fn label_of(canvas: &Canvas, key: &str) -> Option<String> {
     rounds(canvas).iter().find_map(|round| {
         round
@@ -198,18 +174,14 @@ pub fn label_of(canvas: &Canvas, key: &str) -> Option<String> {
     })
 }
 
-/// Where a frame stands in its proposal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slot {
     pub key: String,
     pub label: String,
-    /// The proposal's first frame carries its choice; the rest only say they belong.
     pub leads: bool,
-    /// "screen 2 of 3" for a multi-screen proposal.
     pub part: Option<String>,
 }
 
-/// The proposal `frame` belongs to and its place in it.
 pub fn slot_of(canvas: &Canvas, frame: &str) -> Option<Slot> {
     rounds(canvas).iter().find_map(|round| {
         round.proposals.iter().enumerate().find_map(|(ix, unit)| {
@@ -225,8 +197,6 @@ pub fn slot_of(canvas: &Canvas, frame: &str) -> Option<Slot> {
     })
 }
 
-/// The header's note: what is approved and where it went, else what is
-/// chosen and that approving it is the next step.
 pub fn chosen_note(canvas: &Canvas, ticket: &Ticket) -> String {
     let label = |frame: &Option<String>| frame.as_deref().and_then(|frame| label_of(canvas, frame));
     if let Some(label) = label(&ticket.approved) {
@@ -238,7 +208,6 @@ pub fn chosen_note(canvas: &Canvas, ticket: &Ticket) -> String {
     }
 }
 
-/// Where an approved proposal went: the feature ticket it is pinned on.
 fn handed_to(ticket: &Ticket) -> String {
     if ticket.feature.is_empty() {
         "pinned for Engineering".to_owned()
@@ -247,7 +216,6 @@ fn handed_to(ticket: &Ticket) -> String {
     }
 }
 
-/// The banner once a proposal is approved: that it is committed, and where.
 pub fn approved_banner(canvas: &Canvas, ticket: &Ticket) -> Option<String> {
     let label = label_of(canvas, ticket.approved.as_deref()?)?;
     Some(format!(
@@ -256,19 +224,13 @@ pub fn approved_banner(canvas: &Canvas, ticket: &Ticket) -> Option<String> {
     ))
 }
 
-/// What a proposal's button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceStep {
-    /// Make this the chosen proposal.
     Choose,
-    /// Approve the chosen proposal and hand it to engineering.
     Approve,
-    /// Nothing: a proposal is already approved.
     Closed,
 }
 
-/// The button under a proposal: its label, whether it is the primary one,
-/// and what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice {
     pub label: &'static str,
@@ -276,8 +238,6 @@ pub struct Choice {
     pub step: ChoiceStep,
 }
 
-/// The button under `frame`: choose it; once chosen, approve it; once a
-/// proposal is approved, nothing more (the approved one says so).
 pub fn choice(ticket: &Ticket, frame: &str) -> Choice {
     match (ticket.approved.as_deref(), ticket.chosen.as_deref()) {
         (Some(approved), _) => Choice {
@@ -302,21 +262,14 @@ pub fn choice(ticket: &Ticket, frame: &str) -> Choice {
     }
 }
 
-/// How the user iterates: every mode spawns new proposals in a new round and
-/// never edits a proposal in place.
+/// Every mode spawns new proposals in a new round; none edits a proposal in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IterationMode {
-    /// Revise a proposal as a new one.
     Change,
-    /// Start from app screens as a reference.
     Reference,
-    /// Take elements from several proposals into one.
     Combine,
-    /// Build from a sketch the user attaches.
     Sketch,
-    /// The user edited a proposal directly: keep the result as a new one.
     Edit,
-    /// Discuss and change only a selected area.
     Area,
 }
 
@@ -353,8 +306,7 @@ impl IterationMode {
         }
     }
 
-    /// The start of the message to the design agent about `proposal` (its
-    /// label, such as "P1 · r1"), for the user to finish.
+    /// `proposal` is its label, such as "P1 · r1".
     pub fn draft(self, proposal: &str) -> String {
         let ask = match self {
             Self::Change => format!("Change {proposal} as a new proposal: "),
@@ -368,14 +320,10 @@ impl IterationMode {
     }
 }
 
-/// When approving failed: what went wrong, in the server's words, and that
-/// the choice is kept to approve again once it is fixed.
 pub fn approve_failed(error: &str) -> String {
     format!("The proposal was not approved: {error} Your choice is kept, so you can approve again.")
 }
 
-/// The ticket list's action for a ticket: open it, or pick it up (for the
-/// selected view when one is selected).
 pub fn pickup_label(ticket: &Ticket, selected_view: Option<&str>) -> String {
     match selected_view {
         _ if ticket.picked => "Open".to_owned(),
@@ -384,7 +332,6 @@ pub fn pickup_label(ticket: &Ticket, selected_view: Option<&str>) -> String {
     }
 }
 
-/// What the ticket list says about where a ticket is.
 pub fn ticket_line(ticket: &Ticket) -> String {
     let place = if ticket.view_name.is_empty() {
         "No view on the canvas yet".to_owned()
@@ -403,7 +350,6 @@ pub fn ticket_line(ticket: &Ticket) -> String {
     format!("{place} · {work}")
 }
 
-/// The pick-up request body: the selected app view, or none.
 pub fn pickup_body(view: Option<&str>) -> Value {
     match view {
         Some(view) => json!({ "view": view }),
@@ -411,9 +357,7 @@ pub fn pickup_body(view: Option<&str>) -> Value {
     }
 }
 
-/// The first message to a ticket's design sub-agent when it is picked up:
-/// read the app screens the ticket affects (the canvas read returns them as
-/// its grounding) before drafting round 1 on them.
+/// The canvas read returns the affected app screens as the sub-agent's grounding.
 pub fn start_request(ticket: &Ticket) -> String {
     let subject = if ticket.view_name.is_empty() {
         String::new()
@@ -426,8 +370,6 @@ pub fn start_request(ticket: &Ticket) -> String {
     )
 }
 
-/// The question asked before a ticket's proposals are reset: what goes and
-/// what stays.
 pub fn reset_question(canvas: &Canvas) -> String {
     let rounds = rounds(canvas);
     let proposals: usize = rounds.iter().map(|round| round.proposals.len()).sum();
@@ -438,18 +380,13 @@ pub fn reset_question(canvas: &Canvas) -> String {
     )
 }
 
-/// Where a ticket's design sub-agent stands: the header's indicator and, while
-/// it works, the one line the isolated canvas shows of what it is doing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Progress {
     pub running: bool,
     pub label: &'static str,
-    /// What the agent did last; only while it works.
     pub line: Option<String>,
 }
 
-/// The sub-agent's progress from its chat: whether a turn runs, the chat's
-/// own status line, and its transcript.
 pub fn progress(running: bool, status: Option<&str>, entries: &[ChatEntry]) -> Progress {
     if !running {
         return Progress {
@@ -717,7 +654,6 @@ mod tests {
         let working = progress(true, Some("Design agent is working…"), &entries);
         assert_eq!(working.label, AGENT_WORKING);
         assert_eq!(working.line.as_deref(), Some("Reading the brief."));
-        // Before the agent has done anything, the chat's own status says why it waits.
         let queued = progress(true, Some("Waiting for a computer"), &entries[..1]);
         assert_eq!(queued.line.as_deref(), Some("Waiting for a computer"));
         assert_eq!(progress(true, None, &[]).line.as_deref(), Some(WORKING));

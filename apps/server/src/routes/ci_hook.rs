@@ -1,6 +1,4 @@
-//! `POST /api/hooks/ci`: the CI plugin's signed webhook (GitHub `workflow_run`
-//! and `check_suite`, a GitLab pipeline hook). Public: the signature is the
-//! check. Served while the CI plugin is enabled; otherwise no route takes it.
+//! Public: the signature is the check.
 
 use axum::body::Bytes;
 use axum::extract::{Request, State};

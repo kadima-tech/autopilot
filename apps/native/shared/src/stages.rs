@@ -1,9 +1,3 @@
-//! The workstream's Stages tab: Discovery and Review either side of the
-//! implementation, read from `GET /api/workstreams/:id/stages`
-//! (`autopilot_contracts::stages`). The server words every state; this
-//! module only orders the stages for the tab, picks their tones and reads
-//! them.
-
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::present::{clock, Tone};
 pub use autopilot_contracts::stages::{
@@ -17,9 +11,7 @@ impl ApiClient {
     }
 }
 
-/// How the tab lays the stages out: the latest result first and largest,
-/// then the stages before it, then those still to come. Indexes into the
-/// stage list.
+/// Indexes into the stage list: the latest result first, then the stages before it, then those to come.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StagesLayout {
     pub latest: Option<usize>,
@@ -38,7 +30,6 @@ pub fn layout(stages: &[WorkStage]) -> StagesLayout {
     }
 }
 
-/// The colour a state is marked in.
 pub fn tone(state: WorkStageState) -> Tone {
     match state {
         WorkStageState::Pending => Tone::Faint,
@@ -49,12 +40,10 @@ pub fn tone(state: WorkStageState) -> Tone {
     }
 }
 
-/// "Open Review log" on the latest result; a row's button says "Open log".
 pub fn open_log_label(stage: &WorkStage) -> String {
     format!("Open {} log", stage.title)
 }
 
-/// The line under the latest result's heading: "PR #214 · 10:09".
 pub fn latest_line(stage: &WorkStage) -> String {
     let time = stage.at.as_deref().map(clock).filter(|time| !time.is_empty());
     let parts: Vec<String> = stage.detail.iter().cloned().chain(time).collect();
@@ -65,24 +54,20 @@ pub fn latest_line(stage: &WorkStage) -> String {
     }
 }
 
-/// A log line's time, or nothing when the stage did not record one.
 pub fn entry_time(entry: &WorkStageEntry) -> String {
     entry.at.as_deref().map(clock).unwrap_or_default()
 }
 
-/// The stage of `kind`, when the workstream has one.
 pub fn find(stages: &[WorkStage], kind: WorkStageKind) -> Option<&WorkStage> {
     stages.iter().find(|stage| stage.kind == kind)
 }
 
-/// What the tab says with no stages read.
 pub const LOADING: &str = "Reading the stages…";
 pub const UNAVAILABLE: &str = "This control plane cannot list stages yet.";
 pub const BACK: &str = "Back to Stages";
 pub const EMPTY_LOG: &str = "Nothing has happened in this stage yet.";
 
-/// The tab's words for a failed read: a control plane without the route
-/// (the TypeScript API on its own answers 404) says so plainly.
+/// A control plane without the route answers 404; that is said plainly.
 pub fn read_problem(error: &crate::api::ApiError) -> String {
     match error {
         crate::api::ApiError::Status { status: 404, .. } => UNAVAILABLE.to_owned(),

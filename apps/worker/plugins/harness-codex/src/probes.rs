@@ -1,4 +1,3 @@
-//! Codex's ChatGPT plan usage and model list.
 
 use std::path::{Path, PathBuf};
 
@@ -129,7 +128,6 @@ pub async fn usage(instance: &HarnessInstance) -> HarnessUsage {
     fetch_codex_usage(&access_token, auth.account_id.as_deref(), None).await
 }
 
-/// An API key has no allowance: requests are billed per token.
 fn api_key_usage() -> HarnessUsage {
     let mut usage = unavailable("Codex is signed in with an API key; requests are billed per token and have no subscription allowance.");
     usage.subscription = Some("api".into());
@@ -137,7 +135,6 @@ fn api_key_usage() -> HarnessUsage {
     usage
 }
 
-/// The ChatGPT plan's windows for one access token.
 async fn fetch_codex_usage(access_token: &str, account_id: Option<&str>, fallback_plan: Option<&str>) -> HarnessUsage {
     let mut headers = vec![("Authorization".to_owned(), format!("Bearer {access_token}")), ("Accept".to_owned(), "application/json".to_owned())];
     if let Some(account) = account_id {
@@ -150,7 +147,6 @@ async fn fetch_codex_usage(access_token: &str, account_id: Option<&str>, fallbac
     parse_codex_usage(&result.body, fallback_plan)
 }
 
-/// A configured account: a ChatGPT sign-in the broker holds, or an OpenAI API key.
 pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
     match credential.kind.as_str() {
         "broker" => Some(fetch_codex_usage(&credential.value, credential.account_id.as_deref(), credential.plan.as_deref()).await),
@@ -159,8 +155,7 @@ pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageC
     }
 }
 
-/// `codex debug models` first: the CLI's own catalog, read with the same
-/// sign-in a run uses. The ChatGPT and OpenAI endpoints are fallbacks.
+/// The ChatGPT and OpenAI endpoints are fallbacks to the CLI's own catalog.
 pub async fn models(harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> HarnessModelCatalog {
     let binary = harness_binary("codex", harness.path.as_deref().unwrap_or("codex"));
     let env = autopilot_worker_kit::harness::harness_config_env(&crate::Codex, config_path);

@@ -1,6 +1,3 @@
-//! Tickets selected on the board as references for the composer beneath it:
-//! the list above the composer, and the context the next message carries.
-
 use super::icon_button;
 use crate::PlanningScreen;
 use autopilot_shared::design::ProjectTask;
@@ -30,7 +27,6 @@ impl PlanningScreen {
         self.sync_references(cx);
     }
 
-    /// The selected tickets that are still on the board, in pick order.
     fn referenced(&self) -> Vec<&ProjectTask> {
         self.board
             .selected
@@ -39,8 +35,6 @@ impl PlanningScreen {
             .collect()
     }
 
-    /// Drop selections that left the board and give the composer the context
-    /// for the rest. Only the Board tab shows the list, so only it sends it.
     pub(crate) fn sync_references(&mut self, cx: &mut Context<Self>) {
         if let Some(tasks) = &self.tasks.value {
             self.board
@@ -58,8 +52,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// The reference list above the composer; nothing until tickets are
-    /// being selected or are selected.
     pub(super) fn render_references(
         &self,
         _tasks: &[ProjectTask],

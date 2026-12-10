@@ -1,7 +1,3 @@
-//! `run.cancel` and `run.message` answer as recorded, with the events and run
-//! rows they leave (`tests/support/parity.rs`; `docs/server.md` says how a
-//! group is recorded).
-
 mod support;
 
 use serde_json::{json, Value};

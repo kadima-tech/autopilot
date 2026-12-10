@@ -1,9 +1,4 @@
-//! Harness detection.
-//!
-//! The control plane must not assume which agent CLIs exist. Every runtime
-//! probes its own machine and reports what is installed, what version, and
-//! what is installed but unusable. Probes are strictly read-only: a version
-//! flag, nothing that starts a session or spends tokens.
+//! Probes are strictly read-only: a version flag, nothing that starts a session or spends tokens.
 
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -46,8 +41,7 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
         models: None,
         signed_in: None,
     };
-    // Locations a harness may live in without being linked onto PATH (a CLI
-    // bundled inside a .app), then every installation on PATH.
+    // A CLI may live outside PATH (bundled inside a .app).
     let mut candidates: Vec<PathBuf> = spec.extra_paths.iter().flatten().map(|raw| expand_home(raw)).filter(|path| is_executable(path)).collect();
     let mut seen: Vec<PathBuf> = Vec::new();
     for binary in &spec.binaries {
@@ -65,8 +59,7 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
     }
     let others = |chosen: &Path| candidates.iter().filter(|other| other.as_path() != chosen).map(|p| p.display().to_string()).collect::<Vec<_>>();
 
-    // Probe every installation and take the first that works; report the
-    // first failure otherwise, since that is the one the user's shell runs.
+    // Otherwise report the first failure: it is the one the user's shell runs.
     let mut first_failure: Option<(PathBuf, String, Option<String>)> = None;
     for candidate in &candidates {
         let probe = command::output(
@@ -98,7 +91,7 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
     DetectedHarness { installed: true, status: HarnessStatus::Broken, others: others(&path), path: Some(path.display().to_string()), version, detail, ..base }
 }
 
-/// Every catalogued harness as this machine has it, cached for 30 s unless forced.
+/// Cached for 30 s unless forced.
 pub async fn detect_harnesses(force: bool) -> Vec<DetectedHarness> {
     if !force {
         if let Some((at, harnesses)) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).clone() {
@@ -119,7 +112,7 @@ fn status_word<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
-/// Cheap change signature so the runtime only re-registers when something moved.
+/// The runtime only re-registers when this moves.
 pub fn harness_signature(harnesses: &[DetectedHarness]) -> String {
     let mut rows: Vec<String> = harnesses
         .iter()
@@ -146,12 +139,10 @@ pub fn harness_signature(harnesses: &[DetectedHarness]) -> String {
     rows.join("|")
 }
 
-/// Adapters this machine can actually drive right now.
 pub fn usable_adapters(harnesses: &[DetectedHarness]) -> Vec<String> {
     harnesses.iter().filter(|h| h.installed && h.status == HarnessStatus::Ready).filter_map(|h| h.adapter.clone()).collect()
 }
 
-/// Where a harness keeps its configuration, and how it is pointed elsewhere.
 pub fn config_layout(harness_id: &str) -> HarnessConfigLayout {
     harness_definition(harness_id).and_then(|definition| definition.config_layout).unwrap_or(HarnessConfigLayout {
         dirs: Vec::new(),
@@ -177,8 +168,7 @@ fn count_entries(dir: &Path) -> i64 {
         .unwrap_or(0)
 }
 
-/// Importable config locations, found by directory rather than registry:
-/// whatever the user has on disk, including `~/.claude-work` style variants.
+/// Found by directory, including `~/.claude-work` style variants.
 pub fn detect_config_candidates() -> Vec<HarnessConfigCandidate> {
     let home = home_dir();
     if home.as_os_str().is_empty() {
@@ -241,7 +231,6 @@ pub fn detect_config_candidates() -> Vec<HarnessConfigCandidate> {
     candidates
 }
 
-/// Change signature of the config candidates.
 pub fn candidates_signature(candidates: &[HarnessConfigCandidate]) -> String {
     let mut rows: Vec<String> = candidates.iter().map(|c| format!("{}:{}:{}", c.harness_id, c.path, c.files)).collect();
     rows.sort();

@@ -1,7 +1,3 @@
-//! The workstream chat's backend: the transcript is the server's projection
-//! at `/api/chat/workstream/:id`, the workstream's open attention items are
-//! pinned beside it, and its writes are `/api/commands`.
-
 use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
@@ -21,7 +17,6 @@ const FIXED_REASON: &str =
 
 pub struct WorkstreamBackend {
     id: String,
-    /// The screen's newest copy, read on the fetch thread.
     workstream: Mutex<Workstream>,
 }
 
@@ -33,7 +28,6 @@ impl WorkstreamBackend {
         }
     }
 
-    /// A newer copy of the workstream (status, attention, archive).
     pub fn set_workstream(&self, workstream: Workstream) {
         if workstream.id == self.id {
             *self.workstream.lock().unwrap_or_else(PoisonError::into_inner) = workstream;
@@ -128,8 +122,6 @@ impl ChatBackend for WorkstreamBackend {
     }
 }
 
-/// What the workstream adds to its transcript: archived is read-only, and
-/// every open attention item is pinned and open for its decision.
 fn extras(ws: &Workstream) -> Extras {
     let run = ws.latest_run.as_ref().map(|run| run.id.clone());
     Extras {
@@ -163,8 +155,6 @@ fn extras(ws: &Workstream) -> Extras {
     }
 }
 
-/// An open attention item as a pinned entry: the approval widget for an
-/// approval, the engineering attention widget otherwise.
 fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
     let (kind, data) = match &item.approval_id {
         Some(approval) if item.kind == "approval" => (
@@ -247,9 +237,6 @@ mod tests {
         assert_eq!(approval.always_allow_label().as_deref(), Some("pnpm install"));
     }
 
-    /// Issue #827: the pinned choice card showed discovery's summary and
-    /// "Write your own" but none of the options to choose from, because the
-    /// attention item it is built from carries no scope.
     #[test]
     fn a_pinned_discovery_choice_shows_every_option_from_the_transcript() {
         use autopilot_shared::chat::choice::DiscoveryChoice;

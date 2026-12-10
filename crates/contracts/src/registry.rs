@@ -1,6 +1,4 @@
-//! The wire names of every schema, for the conformance fixture: each named
-//! schema, each command payload and each event payload maps to its Rust
-//! schema here.
+//! The wire names of every schema, for the conformance fixture.
 
 use crate::schema::{Contract, Schema};
 
@@ -180,11 +178,7 @@ pub fn named_schema(name: &str) -> Option<&'static Schema> {
     named_type(name).or_else(|| named_schema_value(name))
 }
 
-/* ------------------------------------------------------------------ */
-/* Constants                                                           */
-/* ------------------------------------------------------------------ */
-
-/// `Record<Enum, string>` label maps, rebuilt from the Rust enum.
+/// A label map keyed by an enum's wire values.
 fn labels<T: Copy>(all: &[T], wire: fn(T) -> &'static str, label: impl Fn(T) -> String) -> serde_json::Value {
     serde_json::Value::Object(all.iter().map(|value| (wire(*value).to_string(), serde_json::Value::String(label(*value)))).collect())
 }
@@ -489,7 +483,6 @@ constants! {
     "STEP_NEVER_RAN" => chat::STEP_NEVER_RAN,
     "STEP_RAN_QUIETLY" => chat::STEP_RAN_QUIETLY,
     "STEP_TURNS_NOT_RECORDED" => chat::STEP_TURNS_NOT_RECORDED,
-    "STREAM_API_NOTIFY_CHANNEL" => stream::STREAM_API_NOTIFY_CHANNEL,
     "STREAM_HINT_KINDS" => stream::STREAM_HINT_KINDS,
     "STREAM_NOTIFY_CHANNEL" => stream::STREAM_NOTIFY_CHANNEL,
     "STREAM_NOTIFY_MAX_BYTES" => stream::STREAM_NOTIFY_MAX_BYTES,

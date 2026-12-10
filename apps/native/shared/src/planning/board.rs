@@ -1,14 +1,8 @@
-//! The planning board's rules, ported from the web's `ProjectTaskBoard`,
-//! `store.filterProjectTasks` and `reorderProjectTaskIds`: the filters and
-//! scoped views, the card and column wording, and the moves a drag or a card
-//! button posts as `projectTask.reorder`.
-
 use crate::design::{stage_label, BoardColumn, ProjectTask, TaskAssignee, BOARD_COLUMNS};
 use crate::present::{contains_needle, count_noun, parse_iso_seconds, search_needle};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
-/// The board's scoped views: cuts of the same columns, never separate boards.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BoardScope {
@@ -55,7 +49,6 @@ impl<'de> Deserialize<'de> for BoardScope {
     }
 }
 
-/// How far back "Recently touched" looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub enum TouchedWindow {
     #[serde(rename = "24h")]
@@ -77,7 +70,6 @@ impl TouchedWindow {
         TouchedWindow::Month,
     ];
 
-    /// The segmented control's label.
     pub fn label(self) -> &'static str {
         match self {
             TouchedWindow::Day => "24h",
@@ -87,7 +79,6 @@ impl TouchedWindow {
         }
     }
 
-    /// "in the last …" wording.
     pub fn span(self) -> &'static str {
         match self {
             TouchedWindow::Day => "24 hours",
@@ -126,9 +117,7 @@ impl<'de> Deserialize<'de> for TouchedWindow {
     }
 }
 
-/// When the ticket was last touched, in Unix seconds: created, edited,
-/// moved, its discovery or design gate changed (the ticket's `updatedAt`), or
-/// a run or review event on one of its workstreams (theirs).
+/// Unix seconds: the ticket's `updatedAt`, or a run or review event on one of its workstreams.
 pub fn last_touched(task: &ProjectTask) -> Option<i64> {
     [&task.created_at, &task.updated_at]
         .into_iter()
@@ -137,14 +126,11 @@ pub fn last_touched(task: &ProjectTask) -> Option<i64> {
         .max()
 }
 
-/// Touched at or after the window's start, so a ticket touched just inside
-/// it counts.
 pub fn touched_within(task: &ProjectTask, window: TouchedWindow, now: i64) -> bool {
     last_touched(task).is_some_and(|at| at >= now - window.seconds())
 }
 
-/// Who "me" is for My work. There is no sign-in, so this is a local
-/// preference matched against a ticket's provider-neutral assignee.
+/// A local preference matched against a ticket's assignee: there is no sign-in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BoardViewer {
@@ -158,8 +144,6 @@ fn optional(text: &str) -> Option<String> {
 }
 
 impl BoardViewer {
-    /// `saveIdentity`: trimmed, empty optional fields dropped, and no viewer
-    /// without a name.
     pub fn new(name: &str, email: &str, id: &str) -> Option<Self> {
         Some(Self {
             id: optional(id),
@@ -183,8 +167,6 @@ fn viewer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<BoardView
     Ok(BoardViewer::new(text("name"), text("email"), text("id")))
 }
 
-/// The board's filters, kept in the window state like the web keeps them in
-/// `localStorage`. The project is the screen's selection, not a filter here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BoardFilters {
@@ -194,20 +176,17 @@ pub struct BoardFilters {
     pub scope: BoardScope,
     #[serde(deserialize_with = "viewer")]
     pub viewer: Option<BoardViewer>,
-    /// Only tickets touched within `touched_window`.
     pub recently_touched: bool,
     /// Kept while the filter is off, so turning it back on restores it.
     pub touched_window: TouchedWindow,
 }
 
 impl BoardFilters {
-    /// The window in effect, when the recently-touched filter is on.
     pub fn touched(&self) -> Option<TouchedWindow> {
         self.recently_touched.then_some(self.touched_window)
     }
 }
 
-/// The avatar's tooltip.
 pub fn assignee_title(assignee: &TaskAssignee) -> String {
     match &assignee.email {
         Some(email) => format!("Assigned to {} <{email}>", assignee.name),
@@ -215,8 +194,6 @@ pub fn assignee_title(assignee: &TaskAssignee) -> String {
     }
 }
 
-/// `taskAssignedTo`: a tracker id wins when both sides have one, then
-/// email, then the display name.
 pub fn assigned_to(task: &ProjectTask, viewer: Option<&BoardViewer>) -> bool {
     let (Some(viewer), Some(assignee)) = (viewer, task.assignee.as_ref()) else {
         return false;
@@ -237,8 +214,6 @@ pub fn is_running(task: &ProjectTask) -> bool {
     task.status == "in_progress" || task.progress.running > 0
 }
 
-/// Nobody owns it, no unapproved design blocks it, nothing has started, and
-/// it sits in Backlog or Planned.
 pub fn ready_to_pick_up(task: &ProjectTask) -> bool {
     task.assignee.is_none()
         && task.design_block.is_none()
@@ -246,7 +221,6 @@ pub fn ready_to_pick_up(task: &ProjectTask) -> bool {
         && matches!(task.status.as_str(), "backlog" | "planned")
 }
 
-/// Only work imported from a tracker can be ignored.
 pub fn ignorable(task: &ProjectTask) -> bool {
     task.external_source.is_some()
 }
@@ -285,8 +259,7 @@ fn recent_enough(task: &ProjectTask, filters: &BoardFilters, now: i64) -> bool {
         .is_none_or(|window| touched_within(task, window, now))
 }
 
-/// `filterProjectTasks` for one project: text, design-blocked and ignored
-/// filters, recently touched as of `now` (Unix seconds), then the scope.
+/// `now` is Unix seconds.
 pub fn filter_tasks<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
@@ -311,15 +284,12 @@ fn by_board_order(a: &&ProjectTask, b: &&ProjectTask) -> std::cmp::Ordering {
         .then_with(|| a.created_at.cmp(&b.created_at))
 }
 
-/// One rendered column: its tasks in board order and how many the scope hid.
 pub struct ColumnView<'a> {
     pub column: BoardColumn,
     pub tasks: Vec<&'a ProjectTask>,
     pub hidden_by_scope: usize,
 }
 
-/// Everything the board header, scope bar and columns show, with the counts
-/// the web derives so a card never disappears without saying so.
 pub struct BoardView<'a> {
     pub shown: usize,
     pub columns: Vec<ColumnView<'a>>,
@@ -328,17 +298,12 @@ pub struct BoardView<'a> {
     pub hidden_blocked: usize,
     pub hidden_ignored: usize,
     pub hidden_by_scope: usize,
-    /// The recently-touched window in effect.
     pub touched: Option<TouchedWindow>,
-    /// Shown but for the recently-touched filter.
     pub hidden_by_touched: usize,
     pub scope_counts: [usize; 3],
 }
 
-/// One pass over the tasks: a big board re-renders on every frame it scrolls,
-/// so the counts are tallied together rather than by re-filtering per count.
-/// The recently-touched filter applies before everything else counted, so
-/// the scope counts are of what the window shows; `now` is Unix seconds.
+/// Counts are tallied in one pass because a big board re-renders on every scrolled frame; `now` is Unix seconds.
 pub fn board_view<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
@@ -422,7 +387,6 @@ pub fn board_view<'a>(
 }
 
 impl BoardView<'_> {
-    /// The `board-sub` line under the title.
     pub fn summary(&self) -> String {
         let mut line = format!("{} across 1 project", count_noun(self.shown, "task"));
         if self.blocked > 0 {
@@ -445,7 +409,6 @@ impl BoardView<'_> {
         line
     }
 
-    /// The tooltip and note beside the recently-touched control.
     pub fn touched_note(&self) -> String {
         match self.touched {
             None => "Show only tickets created or worked on recently".to_owned(),
@@ -458,7 +421,6 @@ impl BoardView<'_> {
         }
     }
 
-    /// The scope bar's note after the buttons.
     pub fn scope_note(&self, scope: BoardScope) -> String {
         match scope {
             BoardScope::All => "Every ticket that matches the project and text filters".to_owned(),
@@ -469,7 +431,6 @@ impl BoardView<'_> {
         }
     }
 
-    /// The `board-empty-hint` sentence when nothing matches.
     pub fn empty_message(&self, filters: &BoardFilters) -> String {
         let scope = filters.scope;
         let mut text = match (scope, &filters.viewer, self.touched) {
@@ -524,7 +485,6 @@ impl BoardView<'_> {
     }
 }
 
-/// `columnEmptyMessage`.
 pub fn column_empty(filters: &BoardFilters, column: &BoardColumn) -> String {
     match (filters.scope, &filters.viewer) {
         (BoardScope::Mine, Some(viewer)) => format!("Nothing assigned to {} here", viewer.name),
@@ -540,7 +500,6 @@ pub fn column_empty(filters: &BoardFilters, column: &BoardColumn) -> String {
     }
 }
 
-/// `blockedByLabel`: the linked design ticket, then where it is.
 pub fn blocked_label(task: &ProjectTask) -> Option<(String, String)> {
     let block = task.design_block.as_ref()?;
     let stage = match block.stage.as_deref().map(stage_label) {
@@ -558,8 +517,6 @@ pub const SKIP_DESIGN_REASON_REQUIRED: &str = "Say why the design pass is being 
 pub const SKIP_DESIGN_FAILED: &str = "Could not skip the design pass.";
 pub const REENABLE_DESIGN_FAILED: &str = "Could not re-enable the design pass.";
 
-/// `projectTask.skipDesign`: a skip needs a reason, so a blank one is refused
-/// here with the same wording the server uses.
 pub fn skip_design_payload(task_id: &str, reason: &str) -> Result<Value, &'static str> {
     let reason = reason.trim();
     if reason.is_empty() {
@@ -568,18 +525,14 @@ pub fn skip_design_payload(task_id: &str, reason: &str) -> Result<Value, &'stati
     Ok(json!({ "taskId": task_id, "reason": reason }))
 }
 
-/// `projectTask.reenableDesign`.
 pub fn reenable_design_payload(task_id: &str) -> Value {
     json!({ "taskId": task_id })
 }
 
-/// Whether a human can skip this ticket's design gate: only while it blocks.
 pub fn can_skip_design(task: &ProjectTask) -> bool {
     task.design_block.is_some()
 }
 
-/// A skipped gate, as a headline and who skipped it with why. It is a skip,
-/// never worded as an approval.
 pub fn design_skipped_label(task: &ProjectTask) -> Option<(String, String)> {
     let skip = task.design_skip.as_ref()?;
     let day = skip.skipped_at.get(..10).unwrap_or(&skip.skipped_at);
@@ -594,7 +547,6 @@ pub fn design_skipped_label(task: &ProjectTask) -> Option<(String, String)> {
     ))
 }
 
-/// `sourceLabel`: the tracker and ticket key, whatever drives delivery.
 pub fn tracker_label(task: &ProjectTask) -> String {
     let provider = match task.external_source.as_deref() {
         Some("linear") => "Linear",
@@ -612,8 +564,6 @@ pub fn tracker_label(task: &ProjectTask) -> String {
     }
 }
 
-/// A ticket as the composer's reference list shows it: its tracker key and
-/// title, or the title alone for a platform ticket.
 pub fn ticket_reference_label(task: &ProjectTask) -> String {
     let key = task
         .external_identifier
@@ -625,8 +575,6 @@ pub fn ticket_reference_label(task: &ProjectTask) -> String {
     }
 }
 
-/// The context block the project manager receives for the tickets selected
-/// on the board, ahead of the user's message. Empty for no tickets.
 pub fn ticket_reference_context(tasks: &[&ProjectTask]) -> Option<String> {
     if tasks.is_empty() {
         return None;
@@ -649,7 +597,6 @@ pub fn ticket_reference_context(tasks: &[&ProjectTask]) -> Option<String> {
     ))
 }
 
-/// Where a release over a card lands: its top half is before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropPosition {
     Before,
@@ -666,8 +613,7 @@ impl DropPosition {
     }
 }
 
-/// The gesture behind a move. The server only retries a worker start for a
-/// `drag`, so a same-column priority change must not claim to be one.
+/// The server only retries a worker start for a `drag`, so a same-column priority change must not claim to be one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoveTrigger {
     Drag,
@@ -685,7 +631,6 @@ impl MoveTrigger {
     }
 }
 
-/// A card going to a column, before or after a neighbour, or to the end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskMove {
     pub task_id: String,
@@ -695,8 +640,6 @@ pub struct TaskMove {
     pub trigger: MoveTrigger,
 }
 
-/// `reorderProjectTaskIds`: put `moving` before `before`, else after
-/// `after`, else last.
 pub fn reorder_ids(
     ids: &[String],
     moving: &str,
@@ -715,7 +658,6 @@ pub fn reorder_ids(
     rest
 }
 
-/// A release over another card. Dropping a card on itself does nothing.
 pub fn card_drop(
     tasks: &[ProjectTask],
     moving: &str,
@@ -747,7 +689,6 @@ pub fn card_drop(
     })
 }
 
-/// A release on a column but not on a card: the end of that column.
 pub fn column_drop(moving: &str, status: &str) -> TaskMove {
     TaskMove {
         task_id: moving.to_owned(),
@@ -783,7 +724,6 @@ pub fn neighbour_column(status: &str, direction: isize) -> Option<&'static Board
     BOARD_COLUMNS.get(index.checked_add_signed(direction)?)
 }
 
-/// The card's ← / → buttons: the end of the neighbouring column.
 pub fn move_status(task: &ProjectTask, direction: isize) -> Option<TaskMove> {
     let column = neighbour_column(&task.status, direction)?;
     Some(TaskMove {
@@ -792,7 +732,6 @@ pub fn move_status(task: &ProjectTask, direction: isize) -> Option<TaskMove> {
     })
 }
 
-/// The ← / → button's tooltip.
 pub fn move_status_title(task: &ProjectTask, direction: isize) -> String {
     match neighbour_column(&task.status, direction) {
         Some(column) => format!("Move to {}", column.label),
@@ -801,9 +740,7 @@ pub fn move_status_title(task: &ProjectTask, direction: isize) -> String {
     }
 }
 
-/// The board after `mv`, as the web shows it before the server answers,
-/// and the complete destination order the command must carry: every task
-/// in that status across every project, as the server checks.
+/// The destination order covers every task in that status across every project, as the server checks.
 pub fn apply_move(tasks: &[ProjectTask], mv: &TaskMove) -> Option<(Vec<ProjectTask>, Vec<String>)> {
     tasks.iter().find(|task| task.id == mv.task_id)?;
     let mut destination: Vec<&ProjectTask> = tasks
@@ -827,9 +764,7 @@ pub fn apply_move(tasks: &[ProjectTask], mv: &TaskMove) -> Option<(Vec<ProjectTa
     Some((next, ordered))
 }
 
-/// The server's `tasks` with each not-yet-confirmed move replayed on top in
-/// order, so a read that lands while a move is in flight (or just settled)
-/// does not snap the card back. A move whose task is gone is skipped.
+/// Replays unconfirmed moves so a read landing mid-move does not snap the card back.
 pub fn overlay_moves(tasks: &[ProjectTask], moves: &[TaskMove]) -> Vec<ProjectTask> {
     moves.iter().fold(tasks.to_vec(), |current, mv| {
         apply_move(&current, mv).map_or(current, |(next, _)| next)
@@ -859,11 +794,8 @@ pub fn ignore_payload(task_id: &str, ignored: bool) -> Value {
     json!({ "taskId": task_id, "ignored": ignored })
 }
 
-/// The fallback for a refused move the server gives no reason for.
 pub const MOVE_REFUSED: &str = "The board changed before the move was saved.";
 
-/// The board's banner after a move that did not save: the refusal, or a
-/// request that never got an answer (`failed`).
 pub fn move_error(refusal: &str, failed: bool) -> String {
     if failed {
         "Could not save the move. The board was restored.".to_owned()
@@ -872,9 +804,7 @@ pub fn move_error(refusal: &str, failed: bool) -> String {
     }
 }
 
-/// What the board says the moment a move is dropped that asks the server to
-/// start work, until its answer replaces it: the server's rule (`reorderProjectTask`)
-/// is a move into In Progress, or a drag dropped on In Progress again to retry.
+/// The server starts work on a move into In Progress, or on a drag dropped on In Progress again (a retry).
 pub fn move_starting(from: &str, mv: &TaskMove, design: bool) -> Option<String> {
     let starts =
         mv.status == "in_progress" && (from != "in_progress" || mv.trigger == MoveTrigger::Drag);
@@ -887,7 +817,6 @@ pub fn move_starting(from: &str, mv: &TaskMove, design: bool) -> Option<String> 
     })
 }
 
-/// What the web's banner says after a move that may have started work.
 pub fn move_outcome(result: Option<&Value>, design: bool) -> Option<String> {
     let result = result?;
     let text = |key: &str| {
@@ -918,9 +847,6 @@ pub fn move_outcome(result: Option<&Value>, design: bool) -> Option<String> {
     })
 }
 
-/// The board's New task form: its wording and the `projectTask.create`
-/// payload it posts, so the board creates a card with the same fields the
-/// PM's tool does.
 pub const NEW_TASK_TITLE: &str = "New task";
 pub const NEW_TASK_TITLE_PLACEHOLDER: &str = "Add note normalisation helper";
 pub const NEW_TASK_DESCRIPTION_LABEL: &str = "Description";
@@ -931,7 +857,6 @@ pub const NEW_TASK_HINT: &str =
 pub const NEW_TASK_TITLE_REQUIRED: &str = "Give the task a title.";
 pub const NEW_TASK_FAILED: &str = "Could not create the task.";
 
-/// `projectTask.create` for a card in `status`, or the form's refusal.
 pub fn new_task_payload(
     project_id: &str,
     title: &str,
@@ -1427,11 +1352,9 @@ mod tests {
             move_starting("planned", &mv("in_progress", MoveTrigger::Drag), true).unwrap(),
             "Starting the design stage…"
         );
-        // A drag dropped on In Progress again is the server's start retry.
         assert!(
             move_starting("in_progress", &mv("in_progress", MoveTrigger::Drag), false).is_some()
         );
-        // Reordering within In Progress, or moving anywhere else, starts nothing.
         assert!(move_starting(
             "in_progress",
             &mv("in_progress", MoveTrigger::Reorder),

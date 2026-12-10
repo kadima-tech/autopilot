@@ -1,10 +1,3 @@
-//! The infinite canvas: room outlines with their legends, frames with their
-//! tags and sheets, the links between actions and frames, the navigation
-//! HUD, and the pointer and keyboard input that pan, zoom, select and move.
-//! It draws the application canvas, or an open design ticket's isolated
-//! canvas with the same navigation (pan, zoom, Fit, the HUD and keys) and
-//! each proposal's choice under it instead of the editing.
-
 use super::bench::{Probe, Step};
 use super::design;
 use super::model::{self, connectors, Canvas, Segment, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
@@ -41,19 +34,15 @@ gpui::actions!(
 );
 
 const CONTEXT: &str = "CanvasBoard";
-/// How far the arrow keys pan.
 const PAN_STEP: f64 = 55.;
-/// A press moves this far before it is a drag rather than a click.
 const DRAG_SLOP: f64 = 4.;
-/// The ground's dots sit this many world points apart, and never closer
-/// than the gap on screen.
+/// World points apart; never closer than `GROUND_MIN_GAP` on screen.
 const GROUND_PITCH: f64 = 18.;
 const GROUND_MIN_GAP: f64 = 16.;
-/// What lies this many screen points outside the canvas is still drawn, so
-/// a frame's tag or a link's label does not pop in at the edge.
+/// Screen points; keeps a frame's tag or a link's label from popping in at the edge.
 const CULL_MARGIN: f64 = 48.;
 
-/// The canvas's keys; plain keys only while the canvas, not a field, has focus.
+/// Plain keys only while the canvas, not a field, has focus.
 pub fn bindings() -> Vec<KeyBinding> {
     let context = Some(CONTEXT);
     vec![
@@ -75,7 +64,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// The canvas's own colours: the dotted ground, room outlines and links.
 mod ground {
     pub const BG: u32 = 0x101215;
     pub const DOT: u32 = 0x333843;
@@ -95,12 +83,9 @@ fn f(value: Pixels) -> f64 {
     f32::from(value) as f64
 }
 
-/// Which document the board draws.
 #[derive(Clone, Copy)]
 enum Board<'a> {
-    /// The application canvas, its views glowing with the tickets waiting there.
     App { tickets: &'a [Ticket] },
-    /// A design ticket's isolated canvas: its rounds of proposals, each to choose.
     Isolated { ticket: &'a Ticket },
 }
 
@@ -151,7 +136,6 @@ impl CanvasScreen {
         }
     }
 
-    /// Start carrying the element just clicked on the selected design frame.
     pub(super) fn begin_node_drag(&mut self, frame: String, node: String, at: Point<Pixels>) {
         self.drag = Some(Drag::Node {
             frame,
@@ -161,7 +145,6 @@ impl CanvasScreen {
         });
     }
 
-    /// Let go of a carried element: it is offset or reordered, as a draft edit.
     fn drop_node(
         &mut self,
         frame: &str,
@@ -178,8 +161,7 @@ impl CanvasScreen {
         else {
             return;
         };
-        // The sheet fits the screen into the frame, so a screen point is
-        // `fit` times a design point at this zoom.
+        // A screen point is `fit` times a design point at this zoom.
         let zoom = self.viewport.zoom;
         let page = Some((laid.w, laid.h));
         let fit = ((FRAME_W * zoom) / laid.w.max(1.))
@@ -325,8 +307,7 @@ impl CanvasScreen {
                 }
             }
         }
-        // The document is lent to the frame, not copied every frame: its
-        // HTML screens can be large.
+        // Lent, not copied every frame: its HTML screens can be large.
         let empty = Canvas::default();
         if let Some(open) = self.ticket.as_mut() {
             let page = open.page.take();
@@ -374,14 +355,11 @@ impl CanvasScreen {
         let approving = self.approving();
         let view = self.viewport;
         let zoom = view.zoom as f32;
-        // Only what the canvas shows is built: zoomed in on a few screens,
-        // the rest of the document costs nothing.
         let (view_w, view_h) = self.view_size();
         let shown = view
             .visible(view_w, view_h)
             .inflate(CULL_MARGIN / view.zoom.max(f64::EPSILON));
 
-        // The ground and the canvas's bounds, painted first.
         let bounds_cell = self.bounds.clone();
         let ground = canvas(
             move |bounds, _, _| bounds_cell.set(Some(bounds)),
@@ -409,7 +387,6 @@ impl CanvasScreen {
         .absolute()
         .inset_0();
 
-        // Links, over the room outlines and under the frames.
         let routes: Vec<_> = connectors(canvas_doc, |frame| self.shows_room(canvas_doc, &frame.room))
             .into_iter()
             .filter(|(route, _, _)| route_bounds(route).intersects(&shown))
@@ -454,7 +431,6 @@ impl CanvasScreen {
                     if let Ok(path) = path.build() {
                         window.paint_path(path, hue);
                     }
-                    // The arrowhead, along the last stretch.
                     let (dx, dy) = (last.0 - toward.0, last.1 - toward.1);
                     let length = dx.hypot(dy).max(0.001);
                     let (ux, uy) = (dx / length, dy / length);
@@ -467,7 +443,6 @@ impl CanvasScreen {
                     if let Ok(head) = head.build() {
                         window.paint_path(head, hue);
                     }
-                    // The dot where the link leaves the action.
                     let start = at(route.start);
                     let r = px((3. * view.zoom).max(1.5) as f32);
                     window.paint_quad(
@@ -500,7 +475,6 @@ impl CanvasScreen {
                 self.panning() || matches!(self.drag, Some(Drag::Pan { moved: true, .. })),
                 |el| el.cursor_grab(),
             )
-            // Undo, redo and removing elements edit the application canvas.
             .when(!isolated, |el| {
                 el.on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
                     .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
@@ -534,7 +508,6 @@ impl CanvasScreen {
             .on_scroll_wheel(cx.listener(Self::scroll))
             .child(ground);
 
-        // Room outlines and their legends.
         for room in canvas_doc
             .rooms
             .iter()
@@ -555,8 +528,7 @@ impl CanvasScreen {
                 (ground::ALT_EDGE, ground::ALT_FILL)
             };
             let room_id = room.id.clone();
-            // The room's legend is canvas chrome, not part of the screens: it
-            // stays legible instead of growing to cover the screen at deep zoom.
+            // The legend is canvas chrome: it stays legible instead of growing with the screen at deep zoom.
             let chrome = zoom.min(1.25);
             let legend = div()
                 .absolute()
@@ -585,7 +557,6 @@ impl CanvasScreen {
                         .text_color(color(base.dim))
                         .child(room.state()),
                 )
-                // Full screen shows the application canvas's rooms.
                 .when(zoom >= 0.35 && !isolated, |el| {
                     el.child(
                         div()
@@ -625,7 +596,6 @@ impl CanvasScreen {
 
         board = board.child(wires);
 
-        // Frames: the tag to select and drag, the sheet, the note pin.
         let selected = self.selected.clone();
         for frame in canvas_doc.frames.iter().filter(|frame| {
             self.shows_room(canvas_doc, &frame.room) && frame.rect().intersects(&shown)
@@ -676,8 +646,7 @@ impl CanvasScreen {
                 .text_size(px(13. * zoom))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(if is_selected { base.accent } else { base.text }))
-                // The tag moves the frame, a proposal too, so frames that
-                // landed on each other can be pulled apart.
+                // A proposal moves too, so frames that landed on each other can be pulled apart.
                 .cursor_move()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -755,9 +724,6 @@ impl CanvasScreen {
                 },
                 (!isolated).then_some(on_element),
             );
-            // A view with design tickets waiting glows, with what waits under
-            // it; on an isolated canvas the chosen (or approved) proposal is
-            // outlined, with its place and its next step under it.
             let (highlighted, chosen, under) = match doc {
                 Board::App { tickets } => {
                     let waiting = tickets::on_view(tickets, &frame.id);
@@ -769,8 +735,7 @@ impl CanvasScreen {
                     )
                 }
                 Board::Isolated { ticket } => {
-                    // The choice attaches to the whole proposal: its first
-                    // frame carries the button, every frame shows the outline.
+                    // The choice attaches to the whole proposal: its first frame carries the button, every frame the outline.
                     let slot = tickets::slot_of(canvas_doc, &frame.id);
                     let key = slot
                         .as_ref()
@@ -815,7 +780,6 @@ impl CanvasScreen {
             );
         }
 
-        // Each link's action label, over everything, while it can be read.
         if zoom >= 0.45 {
             let label_zoom = zoom.min(1.4);
             for (route, label, _) in &routes {
@@ -1020,8 +984,6 @@ impl CanvasScreen {
     }
 }
 
-/// An isolated canvas with no rounds yet: it is opening, or the design
-/// agent has not drafted round 1.
 fn render_isolated_empty(loaded: bool) -> AnyElement {
     div()
         .absolute()
@@ -1037,7 +999,6 @@ fn render_isolated_empty(loaded: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The world rectangle a link's path (with its curves' handles) stays inside.
 fn route_bounds(route: &model::Connector) -> Rect {
     let point = |(x, y): (f64, f64)| Rect::new(x, y, x, y);
     let mut rect = point(route.start);
@@ -1054,7 +1015,6 @@ fn route_bounds(route: &model::Connector) -> Rect {
     rect.inflate(8.)
 }
 
-/// The label in the canvas's corner.
 fn where_label(canvas: &Canvas) -> String {
     let proposals = canvas.rooms.iter().filter(|room| !room.is_app()).count();
     match (canvas.app_room().is_some(), proposals) {

@@ -1,13 +1,6 @@
-//! The investigation on a repeat report: a ticket whose failure an earlier
-//! ticket already claimed to fix starts with a run that looks where it
-//! happens and writes why the earlier fixes didn't hold, before any code.
-//!
-//! The server owns the state's wording (`TaskInvestigation::label`) and the
-//! rules; this module only reads it for the ticket's Now section.
-
 use crate::design::{ProjectTask, TaskInvestigation};
 
-/// The investigation a ticket carries; design tickets never do.
+/// Design tickets never carry one.
 pub fn investigation_of(task: &ProjectTask) -> Option<&TaskInvestigation> {
     if task.kind == "design" {
         return None;
@@ -15,12 +8,11 @@ pub fn investigation_of(task: &ProjectTask) -> Option<&TaskInvestigation> {
     task.investigation.as_ref()
 }
 
-/// Whether the investigation waits on the user (it could not reach where the failure happens).
+/// It could not reach where the failure happens.
 pub fn needs_you(task: &ProjectTask) -> bool {
     investigation_of(task).is_some_and(|i| i.status == "blocked")
 }
 
-/// What is happening now while the investigation has something to say.
 pub fn now_line(task: &ProjectTask) -> Option<&'static str> {
     match investigation_of(task)?.status.as_str() {
         "investigating" => Some(
@@ -33,21 +25,16 @@ pub fn now_line(task: &ProjectTask) -> Option<&'static str> {
     }
 }
 
-/// What the user is asked to do when the investigation waits on them.
 pub const BLOCKED_NEEDED: &str =
     "Supply the access named below, then start the ticket again. The investigation runs again before any fix.";
 
-/// The investigation as the ticket shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvestigationPanel {
     pub heading: String,
-    /// Waits on the user.
     pub needs_you: bool,
-    /// Written: the engineering run starts from it.
+    /// The engineering run starts from it.
     pub recorded: bool,
-    /// "Earlier attempts: #573 …, #583 …".
     pub earlier: Option<String>,
-    /// Why the earlier fixes didn't hold, or what it is still finding out.
     pub body: String,
     pub evidence: Vec<String>,
 }

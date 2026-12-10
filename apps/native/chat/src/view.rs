@@ -1,6 +1,3 @@
-//! `ChatView`: one chat on screen, composed of the timeline, the pinned
-//! items, the composer and a widget registry, over any [`ChatSource`].
-
 use crate::clock::{ActivityClock, Clock, ElapsedDisplay};
 use crate::composer::{Composer, ComposerFocus, ComposerImages, PolicyControl, STOP_KEY};
 use crate::drafts;
@@ -35,34 +32,24 @@ use std::rc::Rc;
 /// The composer grows to this many rows before it scrolls.
 const COMPOSER_ROWS: usize = 8;
 
-/// What a chat shows above its composer. A surface tab that is not the
-/// conversation (Decisions, History, a board…) keeps the same chat, so the
-/// draft and the write in flight stay put while the tab changes.
 #[derive(Clone, Default)]
 pub enum Transcript {
-    /// The whole transcript and the pinned items.
     #[default]
     Full,
-    /// Only the entries `keep` accepts, with `empty` when none do.
     Only {
         keep: Rc<dyn Fn(&ChatEntry) -> bool>,
         empty: SharedString,
     },
-    /// Just the composer; the surface renders the tab above it.
     Hidden,
 }
 
-/// A message on its way: what the transcript shows for it at once, and
-/// what a failed send puts back.
 struct Outgoing {
     entry: ChatEntry,
     text: String,
     images: DraftImages,
-    /// User entries and pending messages the chat held when it was sent;
-    /// more than that means the server's copy has arrived.
+    /// More user entries and pending messages than this means the server's copy has arrived.
     users: usize,
     pending: usize,
-    /// The server accepted it; the entry goes once its own copy shows.
     acked: bool,
 }
 
@@ -81,71 +68,47 @@ pub struct ChatView<S: ChatSource> {
     source: Entity<S>,
     registry: Rc<WidgetRegistry>,
     links: LinkHandler,
-    /// The selectable text in the transcript, and the focus that receives ⌘C.
     selection: TranscriptSelection,
     transcript_focus: FocusHandle,
     input: Entity<TextInput>,
-    /// The conversation whose unsent text the composer keeps in
-    /// [`crate::drafts`], so it survives a screen switch.
     draft_key: Option<ChatRef>,
     write: WriteState,
-    /// The message the user just sent, shown in the transcript until the
-    /// server's own entry replaces it, or taken back if the send fails.
     outgoing: Option<Outgoing>,
-    /// The text a failed send put back in the composer; typing over it
-    /// is what dismisses the error.
+    /// Typing over it dismisses the error.
     restored: Option<String>,
     expanded: HashSet<String>,
-    /// The question the composer is answering, from a pinned item.
     answering: Option<String>,
     scroll: ScrollHandle,
     filtered_scroll: ScrollHandle,
     shown: usize,
-    /// The rows that arrived while this conversation was open: they fade in.
     arrivals: crate::arrivals::Arrivals,
     transcript: Transcript,
-    /// One ticking elapsed time per activity entry and running tool call. A
-    /// tick repaints the clock entity only; the transcript is not rebuilt.
     clocks: HashMap<String, Entity<ActivityClock>>,
-    /// The line under the transcript, ticking the same way while a turn runs.
     status: Option<Entity<StatusClock>>,
-    /// The draft's images, where the composer spec takes them.
     images: DraftImages,
-    /// The gallery open in the image viewer, and the image shown.
     viewer: Option<(Vec<AttachmentRef>, usize)>,
     viewer_focus: FocusHandle,
     focus_viewer: bool,
     return_focus: Option<FocusHandle>,
-    /// The composer's controls share these stable focus handles so Tab keeps
-    /// working across renders.
     composer_focus: ComposerFocus,
-    /// The configuration request whose protected reply is open. Entry only
-    /// starts from an explicit click, never from a new incoming request.
     config: Option<ConfigurationRequestView>,
     config_secret: Entity<TextInput>,
     config_plain: Entity<TextInput>,
-    /// The A2UI widget views in the transcript.
     a2ui: crate::widgets::A2uiStore,
     config_scope: ConfigurationScope,
-    /// The pending message being edited in place, and its field.
     pending_edit: Option<String>,
     pending_input: Entity<TextInput>,
-    /// A policy switch the host owns, shown in the composer.
     policy: Option<PolicyControl>,
-    /// Context the host shows beside the composer; the next message sent from
-    /// the composer carries it ahead of the user's text.
+    /// The next message sent from the composer carries it ahead of the user's text.
     context: Option<String>,
 }
 
-/// What a chat tells its host.
 pub enum ChatEvent {
-    /// The composer's message was delivered; its context was consumed.
     Sent,
 }
 
 impl<S: ChatSource> EventEmitter<ChatEvent> for ChatView<S> {}
 
-/// The write key for storing a value; one protected reply at a time.
 fn save_config_key(request_id: &str) -> String {
     format!("config-save:{request_id}")
 }
@@ -276,14 +239,10 @@ impl<S: ChatSource> ChatView<S> {
         &self.source
     }
 
-    /// The writes this chat has in flight, so a surface beside it can show a
-    /// decision pending.
     pub fn write(&self) -> &WriteState {
         &self.write
     }
 
-    /// What the composer has selected to run on, for work started from
-    /// beside the chat.
     pub fn selected_harness(&self, cx: &App) -> Result<RequestFields, String> {
         self.source.read(cx).selected_harness(cx)
     }
@@ -292,7 +251,6 @@ impl<S: ChatSource> ChatView<S> {
         window.focus(&self.input.focus_handle(cx));
     }
 
-    /// Context sent with the next composer message (`None` to drop it).
     pub fn set_context(&mut self, context: Option<String>) {
         self.context = context;
     }
@@ -307,15 +265,11 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Scroll the transcript to its first row, for a fixture that captures the
-    /// historical part of a long conversation.
     pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
         self.scroll.scroll_to_top_of_item(0);
         cx.notify();
     }
 
-    /// Select a range of a message by its key, as a fixture or keyboard command
-    /// would. The surface's pointer selection uses the same range.
     pub fn select(
         &mut self,
         message_id: &str,
@@ -332,18 +286,13 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Open the rows with these keys: activity groups, tool calls and the
-    /// rows inside them.
     pub fn expand(&mut self, keys: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
         self.expanded.extend(keys);
         cx.notify();
     }
 
-    /// Start the draft with `text` (a reference to a design option) and
-    /// focus the composer, as the web's "Reference" does.
     pub fn set_draft(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        // Kept at once, not when the edit is observed, so a host that swaps
-        // this chat out in the same update still finds the draft.
+        // Kept now, not when the edit is observed, so a host that swaps this chat out in the same update still finds it.
         if let Some(key) = &self.draft_key {
             drafts::set(key, &text, cx);
         }
@@ -352,13 +301,11 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Add a source reference while retaining the user's unfinished message.
     pub fn append_context(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let draft = autopilot_shared::chat::append_draft_context(self.input.read(cx).text(), text);
         self.set_draft(draft, window, cx);
     }
 
-    /// Point the composer at `question` and focus it.
     pub fn answer(&mut self, question: String, window: &mut Window, cx: &mut Context<Self>) {
         self.answering = Some(question);
         self.focus_composer(window, cx);
@@ -383,8 +330,6 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Apply the A2UI messages in the agent's answers, then send what the
-    /// renderer owes the agent for them.
     fn sync_a2ui(&mut self, cx: &mut Context<Self>) {
         let answers: Vec<(String, String)> = self
             .source
@@ -410,9 +355,6 @@ impl<S: ChatSource> ChatView<S> {
         self.flush_a2ui(cx);
     }
 
-    /// Send the errors and function responses a2ui owes the agent, once the
-    /// turn that produced them is over and only if nothing has been said
-    /// since (a report that was already sent, or is stale, is dropped).
     fn flush_a2ui(&mut self, cx: &mut Context<Self>) {
         let source = self.source.read(cx);
         let view = source.view();
@@ -432,9 +374,6 @@ impl<S: ChatSource> ChatView<S> {
         }
     }
 
-    /// Keep one clock per activity entry and per running tool call, following
-    /// its start, live state and finished text, and one for the status line.
-    /// Runs when the source changes, not once a second.
     fn sync_clocks(&mut self, cx: &mut Context<Self>) {
         let activities: Vec<(String, String, bool, String)> = self
             .source
@@ -505,8 +444,6 @@ impl<S: ChatSource> ChatView<S> {
         has_content(self.input.read(cx).text(), spec, self.images.items().len())
     }
 
-    /// Open the protected reply for `request`, starting at the scope the
-    /// agent asked for. Only an explicit click reaches this.
     fn begin_config(
         &mut self,
         request: ConfigurationRequestView,
@@ -551,8 +488,7 @@ impl<S: ChatSource> ChatView<S> {
         self.focus_composer(window, cx);
     }
 
-    /// Submit the masked field. The value exists only in this local string and
-    /// the request body; it is never put on the transcript.
+    /// The value lives only in this local string and the request body, never in the transcript.
     fn config_submit(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.config.clone() else {
             return;
@@ -596,8 +532,6 @@ impl<S: ChatSource> ChatView<S> {
         );
     }
 
-    /// The protected reply, in the conversation input area: destination and
-    /// scope first, a masked field, then Save / Replace / Revoke / Cancel.
     fn render_config(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(request) = self.config.clone() else {
             return div().into_any_element();
@@ -771,8 +705,6 @@ impl<S: ChatSource> ChatView<S> {
 
     fn submit(&mut self, now: bool, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_owned();
-        // "No, tell the agent what to do instead": the composer's text is the
-        // instructions the declined approval carries to the agent.
         if let Some(approval) = self.answering.as_deref().and_then(autopilot_shared::investigate::declined_approval).map(str::to_owned) {
             if text.is_empty() {
                 return;
@@ -787,8 +719,6 @@ impl<S: ChatSource> ChatView<S> {
             self.sent(cx);
             return;
         }
-        // An approval that asks the user something: the composer's text is the
-        // answer the agent reads.
         if let Some(approval) = self.answering.as_deref().and_then(autopilot_shared::chat::answered_approval).map(str::to_owned) {
             if text.is_empty() {
                 return;
@@ -806,9 +736,6 @@ impl<S: ChatSource> ChatView<S> {
         self.send_with(text, images, has_content, now, true, cx);
     }
 
-    /// Send `text` as the user's message from a widget (an answer form),
-    /// through the same rules and write state as the composer. The draft
-    /// stays as it is.
     pub fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
         let has_content = !text.trim().is_empty();
         self.send_with(text, Vec::new(), has_content, false, false, cx);
@@ -820,7 +747,6 @@ impl<S: ChatSource> ChatView<S> {
         images: Vec<Attachment>,
         has_content: bool,
         now: bool,
-        // The composer's own text: sending it clears the draft.
         draft: bool,
         cx: &mut Context<Self>,
     ) {
@@ -842,8 +768,7 @@ impl<S: ChatSource> ChatView<S> {
             return;
         };
         let typed = text.clone();
-        // Forget the kept draft once it is delivered, even when this view is
-        // gone by then (the user switched screens while it was sending).
+        // Forgotten even when this view is gone by then (the user switched screens while sending).
         let kept = self
             .draft_key
             .clone()
@@ -853,8 +778,6 @@ impl<S: ChatSource> ChatView<S> {
             Some(context) => format!("{context}\n\n{text}"),
             None => text,
         };
-        // A surface that asked for its data model gets it with what the user
-        // types, as the protocol's transport metadata.
         let wire = match self.a2ui.data_model_metadata() {
             Some(metadata) if draft => a2ui::transport::outbound(&text, &[], Some(&metadata)),
             _ => text,
@@ -867,8 +790,6 @@ impl<S: ChatSource> ChatView<S> {
                 let outcome = task.await;
                 let _ = cx.update(|cx| match &outcome {
                     Ok(_) => drafts::sent(&key, &text, cx),
-                    // Not delivered: the text comes back even when this view
-                    // is gone, unless something newer was typed meanwhile.
                     Err(_) if drafts::get(&key, cx).is_none_or(|d| d.trim().is_empty()) => {
                         drafts::set(&key, &text, cx)
                     }
@@ -882,8 +803,6 @@ impl<S: ChatSource> ChatView<S> {
             self.run(mode.key().to_owned(), task, |_, _| {}, cx);
             return;
         }
-        // Forward at once: the composer empties and the message shows now.
-        // A refusal puts both back (`roll_back`).
         let running = self.source.read(cx).view().running();
         let model = self.source.read(cx).view();
         let users = model
@@ -906,7 +825,6 @@ impl<S: ChatSource> ChatView<S> {
             pending,
             acked: false,
         });
-        // A message sent behind a running turn lands in the pending tray.
         if running {
             self.outgoing.as_mut().map(|o| o.users = usize::MAX);
         }
@@ -915,7 +833,6 @@ impl<S: ChatSource> ChatView<S> {
         self.run_then(mode.key().to_owned(), task, Self::delivered, Self::roll_back, cx);
     }
 
-    /// The server took the message: only what the send itself held goes.
     fn delivered(&mut self, cx: &mut Context<Self>) {
         self.answering = None;
         if self.context.take().is_some() {
@@ -929,8 +846,6 @@ impl<S: ChatSource> ChatView<S> {
         }
     }
 
-    /// The send failed: the message leaves the transcript and returns to the
-    /// composer, ahead of anything typed since, and the error stays shown.
     fn roll_back(&mut self, cx: &mut Context<Self>) {
         let Some(outgoing) = self.outgoing.take() else {
             return;
@@ -967,7 +882,6 @@ impl<S: ChatSource> ChatView<S> {
         .detach();
     }
 
-    /// Picked or dropped files, read off the UI thread.
     pub fn read_images(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if !self.takes_images(cx) {
             return;
@@ -985,7 +899,6 @@ impl<S: ChatSource> ChatView<S> {
         .detach();
     }
 
-    /// A paste with images on the clipboard attaches them instead of text.
     fn paste_images(&mut self, cx: &mut Context<Self>) -> bool {
         let pasted = clipboard_images(cx);
         if pasted.is_empty() || !self.takes_images(cx) {
@@ -1001,7 +914,6 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Open the image viewer on `images` at `index`.
     pub fn open_images(
         &mut self,
         images: Vec<AttachmentRef>,
@@ -1024,8 +936,6 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// The viewer, last in the chat; focus moves into it on open and back
-    /// where it was on close.
     fn render_viewer(
         &mut self,
         window: &mut Window,
@@ -1093,7 +1003,6 @@ impl<S: ChatSource> ChatView<S> {
         }
     }
 
-    /// Edit, switch, remove or deliver a pending message.
     fn act_pending(&mut self, action: PendingAction, cx: &mut Context<Self>) {
         if self.write.busy() {
             return;
@@ -1105,7 +1014,6 @@ impl<S: ChatSource> ChatView<S> {
         self.run(key, task, |_, _| {}, cx);
     }
 
-    /// Start editing `message` in place, or stop editing with `None`.
     fn edit_pending(
         &mut self,
         message: Option<&PendingMessage>,
@@ -1145,8 +1053,6 @@ impl<S: ChatSource> ChatView<S> {
         self.run(key, task, |this, _| this.pending_edit = None, cx);
     }
 
-    /// Decide `target` as the widget buttons do, for a surface that renders
-    /// the decision itself (the refinement session's draft sidebar).
     pub fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) {
         if self.write.busy() {
             return;
@@ -1157,8 +1063,6 @@ impl<S: ChatSource> ChatView<S> {
         self.run(decide_key(target, decision), task, |_, _| {}, cx);
     }
 
-    /// Track one write: pending while it runs, its outcome inline after.
-    /// `on_ok` runs only once the server accepted it.
     fn run(
         &mut self,
         key: String,
@@ -1169,7 +1073,6 @@ impl<S: ChatSource> ChatView<S> {
         self.run_then(key, task, on_ok, |_, _| {}, cx);
     }
 
-    /// [`Self::run`], also telling the caller when the server refused.
     fn run_then(
         &mut self,
         key: String,
@@ -1385,8 +1288,6 @@ impl<S: ChatSource> Render for ChatView<S> {
                 cx,
             )
         };
-        // A message being edited that was delivered (or removed) meanwhile
-        // leaves edit mode; the server would refuse the save anyway.
         if self
             .pending_edit
             .as_ref()
@@ -1486,18 +1387,10 @@ impl<S: ChatSource> Focusable for ChatView<S> {
     }
 }
 
-/// The share of the chat's height the pinned items take before they scroll,
-/// so the composer and the transcript above stay on screen however many
-/// decisions wait.
 const PINNED_MAX_SHARE: f32 = 0.6;
-/// The pinned stack's element id, and its selector in tests.
 const PINNED_STACK: &str = "chat-pinned";
 
-/// The items pinned above the composer, one under the other. Each takes
-/// the height of its content: a card fills the width of its row (`flex_1`),
-/// never a share of the stack's height, so a one-line card beside a tall
-/// approval leaves the approval's decisions on screen (issue #619). When
-/// they need more room than [`PINNED_MAX_SHARE`] of the chat, they scroll.
+/// Each item takes its content's height, never a share of the stack's, so a tall approval keeps its decisions on screen.
 fn pinned_stack(pinned: Vec<AnyElement>) -> impl IntoElement {
     div()
         .id(PINNED_STACK)
@@ -1517,7 +1410,6 @@ fn pinned_stack(pinned: Vec<AnyElement>) -> impl IntoElement {
         )
 }
 
-/// Builds the chat of a feature in one call.
 pub fn chat_view<S: ChatSource>(
     source: Entity<S>,
     registry: Rc<WidgetRegistry>,
@@ -1568,7 +1460,6 @@ mod draft_tests {
         fn load_older(&mut self, _: &mut Context<Self>) {}
     }
 
-    /// A chat as a host builds one when it shows `id`'s conversation.
     fn open(id: &str, cx: &mut TestAppContext) -> Entity<ChatView<Conversation>> {
         cx.update(|cx| {
             let source = cx.new(|_| Conversation {
@@ -1612,8 +1503,6 @@ mod draft_tests {
         assert_eq!(text(&again, cx), "half a thought");
     }
 
-    /// A Reference puts text in the composer and the host may swap the chat
-    /// out in the same update, before any observer runs.
     #[gpui::test]
     fn a_draft_set_by_the_host_is_kept_within_the_same_update(cx: &mut TestAppContext) {
         let chat = open("ws_1", cx);
@@ -1670,7 +1559,6 @@ mod draft_tests {
         let chat = open("ws_1", cx);
         type_text(&chat, "ship it", cx);
         cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
-        // Before the write settles the composer is already empty.
         assert_eq!(text(&chat, cx), "");
         assert_eq!(outgoing_text(&chat, cx).as_deref(), Some("ship it"));
         cx.run_until_parked();
@@ -1690,9 +1578,6 @@ mod draft_tests {
         assert_eq!(outgoing_text(&chat, cx), None, "the real entry replaced it");
     }
 
-    /// A host that sizes the chat from its content, as a `flex_1` column
-    /// in a row does while it measures (the Activity tab beside the run
-    /// inspector, Planning's main column).
     struct SizedByContent(Entity<ChatView<Conversation>>);
 
     impl Render for SizedByContent {
@@ -1708,12 +1593,6 @@ mod draft_tests {
         }
     }
 
-    /// Issue #548: a host that measured the transcript's entries laid each
-    /// row out at the height of its text wrapped at that measuring width,
-    /// so the newest message ended in a screen-tall blank and the history
-    /// above it looked gone. The entries are laid out only at the size the
-    /// transcript gets, never measured for its host: one line that cannot
-    /// wrap does not make the chat any wider.
     #[gpui::test]
     fn the_transcript_is_not_measured_for_its_host(cx: &mut TestAppContext) {
         let chat = open("ws_1", cx);
@@ -1753,7 +1632,6 @@ mod draft_tests {
         }
     }
 
-    /// A window the size of a laptop screen, holding the chat.
     struct Screen(Entity<ChatView<Conversation>>);
 
     impl Render for Screen {
@@ -1762,10 +1640,6 @@ mod draft_tests {
         }
     }
 
-    /// Issue #619: an investigation approval pinned beside a one-line card
-    /// got the same height as it, so its decisions were cut off below the
-    /// card and could not be pressed. Every pinned card is as tall as its
-    /// content.
     #[gpui::test]
     fn a_pinned_card_keeps_its_decisions_beside_a_shorter_one(cx: &mut TestAppContext) {
         let chat = open("ws_1", cx);
@@ -1816,8 +1690,6 @@ mod draft_tests {
         );
     }
 
-    /// However many decisions wait, the pinned stack scrolls inside its
-    /// share of the chat, and the composer below it stays on screen.
     #[gpui::test]
     fn many_pinned_cards_scroll_instead_of_pushing_the_composer_away(cx: &mut TestAppContext) {
         let chat = open("ws_1", cx);

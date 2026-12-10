@@ -1,10 +1,3 @@
-//! The inspector/form controls for a node kind's declared config fields.
-//!
-//! The field list comes from the server's node-kind descriptor, so a kind
-//! registered on the control plane is editable in the native app without a
-//! change here. The controls write into the one `Policy` draft; the server
-//! validates the resulting config.
-
 use super::RoutingPanel;
 use autopilot_shared::routing::{model_options, ConfigField, Node};
 use autopilot_ui::theme::{color, text, theme};
@@ -12,7 +5,6 @@ use autopilot_ui::{hint_text, Checkbox, Field, Select, TextInput};
 use gpui::{div, prelude::*, px, Context, Entity, SharedString};
 use serde_json::Value;
 
-/// The initial text for a control, from the node's stored config.
 pub(super) fn initial_text(node: &Node, field: &ConfigField) -> String {
     let value = node.config.get(&field.key);
     match field.kind.as_str() {
@@ -42,8 +34,6 @@ pub(super) fn initial_text(node: &Node, field: &ConfigField) -> String {
     }
 }
 
-/// Write a text-authored field back into the node. Selects, checkboxes and
-/// multi-selects already wrote their own value when they were used.
 pub(super) fn write_text_field(node: &mut Node, field: &ConfigField, raw: &str) {
     let raw = raw.trim();
     match field.kind.as_str() {
@@ -89,8 +79,7 @@ pub(super) fn write_text_field(node: &mut Node, field: &ConfigField, raw: &str) 
                 .insert(field.key.clone(), Value::String(raw.to_owned()));
         }
         "models" => {
-            // The single-model field is a picker; only write its stored value if
-            // somehow there is no control (keeps the draft intact).
+            // The single-model field is a picker that writes its own value.
         }
         _ => {
             if raw.is_empty() {

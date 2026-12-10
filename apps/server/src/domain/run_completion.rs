@@ -1,15 +1,3 @@
-//! A workstream run's completion, after the fence and the fast-forward of the
-//! pushed commit (`workstream_turns.rs`). Port of
-//! `CommandService.completeRun` with `captureRunScreenshot`,
-//! `completionVisuals`, `applyQueuedMessages`, `applyRepoSwitch` and
-//! `handOffInvestigation` (`apps/api/src/domain/commands.ts`).
-//!
-//! Starting a ticket again (a repository switch or an investigation's
-//! hand-off) goes through the board's start (`board_start`), and the chat's
-//! next pending message through the chat engine (`chat_engine::turn_ended`).
-//! See "A workstream run's lifecycle with the plugin host" in
-//! `docs/server.md`.
-
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -42,7 +30,6 @@ use crate::stream;
 
 const AUTO_CAPTURE_TIMEOUT_MS: u64 = 3 * 60 * 1000;
 
-/// `forgeRefused`: git's own words when a forge refuses the credential or the repository.
 pub(crate) fn forge_refused(error: &str) -> bool {
     static REFUSED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)repository not found|authentication failed|could not read (username|password)|permission denied \(|access denied|error: 40[13]\b|invalid username or password")
@@ -51,7 +38,6 @@ pub(crate) fn forge_refused(error: &str) -> bool {
     REFUSED.is_match(error)
 }
 
-/// What a worker's `complete` says, with the integration's refusal folded into its outcome.
 pub struct Finished {
     pub status: String,
     pub summary: String,
@@ -81,7 +67,6 @@ impl Finished {
     }
 }
 
-/// `forgeReport`: a forge workspace's report, with nothing about its shape taken on trust.
 struct ForgeReport {
     head_sha: Option<String>,
     diff_stat: Option<DiffStat>,
@@ -110,15 +95,13 @@ fn forge_report(reported: &Value) -> ForgeReport {
     }
 }
 
-/// `Number(value)` as a usage figure: a finite, non-negative number, else none.
+/// Finite and non-negative, else none.
 fn amount(value: Option<&Value>) -> Option<f64> {
     let value = value.filter(|value| !value.is_null())?;
     let parsed = js::to_number(Some(value));
     (parsed.is_finite() && parsed >= 0.0).then_some(parsed)
 }
 
-/// `noteForgeAuthFailure`: a refused forge credential puts the project in its
-/// forge's reconnect state, and the run fails with the account and scope to fix.
 async fn note_forge_auth_failure(reach: &Reach<'_>, project_id: &str, remote_url: Option<&str>, error: &str) -> Option<String> {
     let remote_url = remote_url.filter(|url| !url.is_empty())?;
     if !forge_refused(error) {
@@ -129,7 +112,6 @@ async fn note_forge_auth_failure(reach: &Reach<'_>, project_id: &str, remote_url
     answer.as_str().filter(|message| !message.is_empty()).map(str::to_string)
 }
 
-/// `noteCredentialOutcome`: a refused credential marks the account; a completed turn clears the mark.
 async fn note_credential_outcome(db: &PgPool, profile_id: Option<&str>, status: &str, error: Option<&str>) -> sqlx::Result<()> {
     static REJECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)credential rejected:").expect("static pattern"));
     let Some(profile_id) = profile_id.filter(|id| !id.is_empty()) else { return Ok(()) };
@@ -145,7 +127,6 @@ fn diff_value(stat: Option<DiffStat>) -> Option<Value> {
     stat.map(|stat| json!({ "files": stat.files, "additions": stat.additions, "deletions": stat.deletions }))
 }
 
-/// `completeRun`.
 pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, finished: Finished) -> anyhow::Result<()> {
     let db = reach.db;
     let run_id = lease.run_id.as_str();
@@ -397,7 +378,6 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         ("run.cancelled", json!({ "runId": run_id, "reason": reason }))
     };
     append(db, &workstream_id, &[event], "worker").await?;
-    // A change refused for its size: the user may approve committing it anyway.
     if let (true, Some(error), None) = (final_status == "failed", stored_error.as_deref(), pause.as_ref()) {
         crate::domain::commit_limit::open_approval(db, &run, &workstream_id, error).await?;
     }
@@ -428,7 +408,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     Ok(())
 }
 
-/// `applyQueuedMessages`: messages recorded after the run began become the next turn.
+/// Messages recorded after the run began become the next turn.
 async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     let since: Option<i64> = sqlx::query_scalar("select min(seq)::bigint from events where run_id = $1").bind(run.get("id").and_then(Value::as_str)).fetch_one(db).await?;
     let Some(since) = since.filter(|seq| *seq > 0) else { return Ok(()) };
@@ -468,7 +448,6 @@ async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Start a ticket again through the board's start, replacing its worker, as `startProjectTask` answers.
 async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor_id: &str, trigger: &str, repo_id: Option<&str>, objective: Option<&str>) -> Value {
     let overrides = crate::domain::board_start::Overrides {
         repo_id: repo_id.map(str::to_string),
@@ -484,7 +463,6 @@ async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor_id: &str, tr
     }
 }
 
-/// `applyRepoSwitch`: the run's checkout was the wrong repository; the work starts again in the chosen one.
 async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &RepoSwitchRequest) -> anyhow::Result<()> {
     let db = reach.db;
     let actor_id = "system:repo-switch";
@@ -542,7 +520,6 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
     Ok(())
 }
 
-/// `handOffInvestigation`: a repeat report's investigation is on the ticket, so the engineering run starts from it.
 async fn hand_off_investigation(reach: &Reach<'_>, run_id: &str, ws: &Row) -> anyhow::Result<()> {
     let db = reach.db;
     let actor_id = "system:investigation";
@@ -571,7 +548,6 @@ async fn hand_off_investigation(reach: &Reach<'_>, run_id: &str, ws: &Row) -> an
     Ok(())
 }
 
-/// The directory that best names the changed surface, for a caption.
 fn surface_from_paths(paths: &[String]) -> String {
     let Some(first) = paths.iter().map(|path| js::trim(path)).find(|path| !path.is_empty()) else { return "the changed surface".into() };
     let normalized = first.replace('\\', "/");
@@ -584,9 +560,6 @@ fn surface_from_paths(paths: &[String]) -> String {
     }
 }
 
-/// `captureRunScreenshot`: when a visual change published no screenshot,
-/// run the project's capture command (then its fallback) in the run's
-/// checkout and attach the first real image, or record why there is none.
 async fn capture_run_screenshot(hub: &WorkerHub, reach: &Reach<'_>, run: &Row, changed_paths: Option<&[String]>) -> anyhow::Result<()> {
     let db = reach.db;
     let Some(changed) = changed_paths.filter(|paths| !paths.is_empty()) else { return Ok(()) };

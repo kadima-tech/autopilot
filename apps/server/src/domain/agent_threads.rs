@@ -1,9 +1,3 @@
-//! What a transcript reads of agent threads (`withThreads`, `view`,
-//! `workstreamThreads`), and what a PM turn this server finished does with
-//! them (`markRead`, `unread`, `answerFromTurn`): port of
-//! `apps/api/src/domain/agent-threads.ts`; also asking (the PM's `ask` tool)
-//! and a worker's answer, heard when its run ends (`listen_for_run_ends`).
-
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::agent_threads::AGENT_REPLY_EVENT;
@@ -21,7 +15,7 @@ use crate::domain::worker_hub::WorkerHub;
 /// Exchanges still waiting for their answer.
 const OPEN: &str = "('waiting','asked')";
 
-/// A turn of the asking chat starts: every reply written so far is in what it reads (`markRead`).
+/// Every reply written so far is in what the starting turn reads.
 pub async fn mark_read(db: &PgPool, surface: ChatSurface, chat_id: &str) -> sqlx::Result<()> {
     sqlx::query(
         "update agent_exchanges e set delivered_at=now() from agent_threads t
@@ -34,7 +28,6 @@ pub async fn mark_read(db: &PgPool, surface: ChatSurface, chat_id: &str) -> sqlx
     Ok(())
 }
 
-/// The newest reply the asking chat has not read yet (`unread`).
 pub async fn unread(db: &PgPool, surface: &str, chat_id: &str) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar(
         "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
@@ -47,7 +40,6 @@ pub async fn unread(db: &PgPool, surface: &str, chat_id: &str) -> sqlx::Result<O
     .await
 }
 
-/// How the question appears to the agent that asked, once answered (`replyText`).
 fn reply_text(answerer: &str, question: &str, ok: bool, text: &str) -> String {
     let question = if js::length(question) > 300 { format!("{}…", js::truncate(question, 299)) } else { question.to_string() };
     if ok {
@@ -57,7 +49,7 @@ fn reply_text(answerer: &str, question: &str, ok: bool, text: &str) -> String {
     }
 }
 
-/// The answering PM's own conversation (`ensurePmConversation`), made the first time it is needed.
+/// Made the first time it is needed.
 pub async fn ensure_pm_conversation(db: &PgPool, project_id: &str) -> sqlx::Result<String> {
     let existing: Option<String> =
         sqlx::query_scalar("select id from planning_conversations where project_id=$1 and kind='pm' order by updated_at desc, id limit 1")
@@ -74,8 +66,7 @@ pub async fn ensure_pm_conversation(db: &PgPool, project_id: &str) -> sqlx::Resu
         .await
 }
 
-/// Record an answer and hand it to the asking agent (`answered`). The asking
-/// chat, to be woken, when this call recorded it.
+/// Returns the asking chat to wake when this call recorded the answer.
 async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyhow::Result<Option<(String, String)>> {
     let Some(exchange) = sqlx::query(&format!(
         "update agent_exchanges set status=$2,answer=$3,error=$4,answered_at=now() where id=$1 and status in {OPEN} returning thread_id, question"
@@ -120,9 +111,7 @@ async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyho
     Ok(Some((asker_surface, asker_chat)))
 }
 
-/// A PM turn in a thread conversation ended: its final message answers the
-/// open question, unless it asked a worker first and waits for that reply
-/// (`answerFromTurn`). The asking chat to wake, when it was answered.
+/// The final message answers the open question unless the PM asked a worker first; returns the asking chat to wake.
 pub async fn answer_from_turn(db: &PgPool, surface: ChatSurface, chat_id: &str, turn_id: &str, ok: bool, text: &str, error: Option<&str>) -> anyhow::Result<Option<(String, String)>> {
     let open: Option<String> = sqlx::query_scalar(
         "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
@@ -158,9 +147,7 @@ pub async fn answer_from_turn(db: &PgPool, surface: ChatSurface, chat_id: &str, 
 /// The run events that end a run a worker answers in.
 pub const RUN_ENDS: [&str; 3] = ["run.completed", "run.failed", "run.cancelled"];
 
-/// `runEnded`: a workstream run ended, which answers the question it was
-/// started for (or, when that question queued behind another run, the first
-/// run started after it was asked); then the next waiting question goes.
+/// Answers the question the run was started for (or the first run after a queued question), then sends the next waiting one.
 pub async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str, kind: &str, error: Option<&str>) -> anyhow::Result<()> {
     let db = hub.db();
     let open: Option<String> = sqlx::query_scalar(
@@ -239,14 +226,11 @@ async fn announced_run_end(db: &PgPool, payload: &str) -> Option<RunEnd> {
     }
 }
 
-/// Answer workstream questions as their runs end, whichever process wrote
-/// the end (`AgentThreads.start`): this server's appends announce
-/// themselves on `autopilot_stream`, the built-in plugin host's on its own channel.
-/// The answers are recorded one at a time, in the order the ends committed.
+/// Answers are recorded one at a time, in the order the run ends committed.
 pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> anyhow::Result<()> {
-    use autopilot_contracts::stream::{STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL};
+    use autopilot_contracts::stream::STREAM_NOTIFY_CHANNEL;
     let mut listener = sqlx::postgres::PgListener::connect(url).await?;
-    listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
+    listener.listen(STREAM_NOTIFY_CHANNEL).await?;
     let (sender, mut ends) = tokio::sync::mpsc::unbounded_channel::<RunEnd>();
     let db = hub.db().clone();
     crate::profile_scope::spawn(async move {
@@ -277,7 +261,7 @@ pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> a
     Ok(())
 }
 
-/// `answererFree`: hand every waiting question of this answerer over, oldest first, until it is busy.
+/// Hands every waiting question over, oldest first, until the answerer is busy.
 pub async fn answerer_free(hub: &WorkerHub, surface: &str, chat_id: &str) -> anyhow::Result<()> {
     let waiting: Vec<String> = sqlx::query_scalar(
         "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
@@ -297,8 +281,7 @@ pub async fn answerer_free(hub: &WorkerHub, surface: &str, chat_id: &str) -> any
     Ok(())
 }
 
-/// The `agent.thread` entries of a projected page, filled with their thread;
-/// a line whose thread is gone is dropped.
+/// A line whose thread is gone is dropped.
 pub async fn with_threads(db: &PgPool, entries: Vec<ChatEntry>) -> sqlx::Result<Vec<ChatEntry>> {
     let mut views: HashMap<String, Option<Value>> = HashMap::new();
     let mut out = Vec::with_capacity(entries.len());
@@ -322,7 +305,6 @@ pub async fn with_threads(db: &PgPool, entries: Vec<ChatEntry>) -> sqlx::Result<
     Ok(out)
 }
 
-/// One exchange's line with the whole thread behind it (an `AgentThreadView`).
 async fn view(db: &PgPool, thread_id: &str, exchange_id: &str) -> sqlx::Result<Option<Value>> {
     let Some(thread) = sqlx::query("select asker_kind, asker_name, answerer_kind, answerer_name from agent_threads where id = $1")
         .bind(thread_id)
@@ -368,9 +350,7 @@ async fn view(db: &PgPool, thread_id: &str, exchange_id: &str) -> sqlx::Result<O
     })))
 }
 
-/// A workstream's questions and what answers them: the answering runs and
-/// their tasks, so its transcript shows each question as one line and none
-/// of its answer.
+/// The answering runs and their tasks, so the transcript shows each question as one line and none of its answer.
 pub async fn workstream_threads(db: &PgPool, workstream_id: &str) -> sqlx::Result<(HashSet<String>, HashSet<String>)> {
     let rows = sqlx::query(
         "select e.answer_turn_id, r.task_id from agent_exchanges e join agent_threads t on t.id = e.thread_id
@@ -392,16 +372,13 @@ pub async fn workstream_threads(db: &PgPool, workstream_id: &str) -> sqlx::Resul
     Ok((runs, tasks))
 }
 
-/* Asking (the PM's `ask` tool) */
-
-/// The run mode of a question to a worker: it reads the workstream's conversation, never its branch or repository (`workstream_grant`).
+/// It reads the workstream's conversation, never its branch or repository.
 pub const QUESTION_RUN_MODE: &str = "question";
 
 pub const WORKER_QUESTION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done, using the conversation of this workstream below. This run has no checkout of the repository and its branch may no longer exist, so do not look for code and do not change anything, commit or open a change request. If the question can only be answered by reading the code, say so in your answer and say what you would need to look at: that is a complete answer. Your final message is sent back to the project manager as your answer.";
 pub const WORKSTREAM_NOT_IN_PROJECT: &str =
     "Workstream does not belong to this project. Use a workstream id from context.workstreams or context.archivedWorkstreams.";
 
-/// The asking chat of a question.
 pub struct Asker {
     pub kind: &'static str,
     pub surface: ChatSurface,
@@ -456,7 +433,7 @@ async fn line(db: &PgPool, surface: &str, chat_id: &str, thread_id: &str, exchan
     Ok(())
 }
 
-/// The thread between this asker and answerer, opened the first time; names follow renames (`thread`).
+/// Opened the first time; names follow renames.
 async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Answerer) -> anyhow::Result<sqlx::postgres::PgRow> {
     let db = hub.db();
     let find = || {
@@ -513,7 +490,7 @@ async fn thread(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Ans
     Ok(find().fetch_one(db).await?)
 }
 
-/// Ask a question; a retry with the same request key returns the exchange it opened (`AgentThreads.ask`).
+/// A retry with the same request key returns the exchange it opened.
 pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &Answerer, question: &str, request_key: &str, turn_id: Option<&str>) -> anyhow::Result<Value> {
     let db = hub.db();
     let thread = thread(hub, project_id, asker, answerer).await?;
@@ -554,12 +531,9 @@ pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &An
     Ok(json!({ "threadId": thread_id, "exchangeId": exchange_id, "status": status, "duplicate": false }))
 }
 
-/// What an investigation engineer is told, ahead of the PM's question. It may
-/// read everything it can reach; it may not change anything.
+/// It may read everything it can reach; it may not change anything.
 pub const INVESTIGATION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: look at anything you need, but never write. You have no branch and no change request, and your working directory is a scratch area.\n\nYou may read: clone the project's repositories (listed below) shallow into your working directory and read them (`git clone --depth 1`, `git fetch`, `git log`, `git show`, `git diff`, `git blame`, `git ls-remote`); read forge state with `gh` (`gh pr view|list`, `gh issue view|list`, `gh run view|list`, `gh api` with GET); gather evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); and use any other read-only tool you have. Ask for access with `autopilot investigate request` when something is out of reach.\n\nYou must not write: no `git push`, no commit to a project repository, no pull request, issue, comment, review or label, no deploy, restart, migration or other change to a running system, no non-GET request, and no write query. If answering needs one of those, say so in your report instead.\n\nDo not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to the project manager: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
 
-/// The brief an investigation run starts from: the standing note, the project's
-/// repositories, the question and its scope.
 pub fn investigation_objective(question: &str, scope: Option<&str>, repositories: &[(String, Option<String>)]) -> String {
     let mut brief = INVESTIGATION_NOTE.to_string();
     if !repositories.is_empty() {
@@ -575,9 +549,7 @@ pub fn investigation_objective(question: &str, scope: Option<&str>, repositories
     brief
 }
 
-/// A PM started an investigation engineer: its first run is the open question,
-/// and the run's final message returns to the PM as the reply and starts its
-/// next turn (`run_ended`). The PM's conversation gets the exchange's line.
+/// Its first run is the open question; the run's final message returns to the PM as the reply and starts its next turn.
 #[allow(clippy::too_many_arguments)]
 pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker, workstream_id: &str, title: &str, question: &str, run_id: &str, turn_id: Option<&str>) -> anyhow::Result<()> {
     let db = hub.db();
@@ -599,7 +571,7 @@ pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker
     Ok(())
 }
 
-/// Hand a waiting question to its answerer; a failure is its answer (`deliver`).
+/// A failure is its answer.
 async fn deliver(hub: &WorkerHub, exchange_id: &str) -> anyhow::Result<()> {
     let db = hub.db();
     let Some(exchange) = sqlx::query("select * from agent_exchanges where id=$1").bind(exchange_id).fetch_optional(db).await? else { return Ok(()) };
@@ -633,7 +605,7 @@ fn from_asker(thread: &sqlx::postgres::PgRow) -> anyhow::Result<Value> {
     Ok(json!({ "kind": "agent", "role": thread.try_get::<String, _>("asker_kind")?, "name": thread.try_get::<String, _>("asker_name")? }))
 }
 
-/// Another agent's question to a PM: a turn in the thread's conversation; `None` while it still answers (`askPm`).
+/// `None` while it still answers.
 async fn ask_pm(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &sqlx::postgres::PgRow) -> anyhow::Result<Option<Option<String>>> {
     use crate::domain::planning_turns;
     let db = hub.db();
@@ -655,8 +627,7 @@ async fn ask_pm(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &sqlx
     }
 }
 
-/// A PM's question to a worker: a follow-up run in its workstream, only while
-/// none is in progress there (`askWorker`).
+/// Only while no run is in progress in the workstream.
 async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &sqlx::postgres::PgRow) -> anyhow::Result<Option<Option<String>>> {
     let db = hub.db();
     let workstream: Option<(String, bool)> = sqlx::query_as("select id,archived from workstreams where id=$1 and project_id=$2")

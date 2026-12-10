@@ -1,13 +1,4 @@
-//! One plugin component and what it may reach.
-//!
-//! Every call gets a fresh instance of the component, linked once at setup:
-//! calls run side by side, a trap or a leak ends with its call, and nothing
-//! a plugin keeps outside its storage survives. Each instance has
-//! - no files, no environment and no arguments, and its standard output
-//!   discarded (its standard error is the plugin's log);
-//! - no sockets: `wasi:sockets` is linked but every address is refused;
-//! - outbound HTTP (`wasi:http`) only to the hosts its manifest lists;
-//! - at most [`MEMORY_MAX`] of memory, and a deadline after which it traps.
+//! Each call gets a fresh instance: no files, environment, arguments or sockets, HTTP only to the manifest's hosts, a memory cap and a trapping deadline.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -31,12 +22,9 @@ wasmtime::component::bindgen!({
 
 use autopilot::plugin::host;
 
-/// The most memory one call's instance may grow to.
 pub const MEMORY_MAX: usize = 256 << 20;
-/// How often the deadline clock ticks.
 pub const TICK: Duration = Duration::from_millis(50);
 
-/// The engine every plugin compiles on, with its deadline clock running.
 pub fn engine() -> Result<Engine> {
     let mut config = Config::new();
     config.wasm_component_model(true).epoch_interruption(true);
@@ -52,7 +40,6 @@ pub fn engine() -> Result<Engine> {
     Ok(engine)
 }
 
-/// The hosts a plugin may send HTTP requests to, and nothing else.
 pub struct Network {
     hosts: Arc<Vec<String>>,
 }
@@ -90,7 +77,6 @@ impl WasiHttpHooks for Network {
     }
 }
 
-/// What one call's instance holds.
 pub struct State {
     wasi: WasiCtx,
     http: WasiHttpCtx,
@@ -143,7 +129,6 @@ impl host::Host for State {
     }
 }
 
-/// A plugin set up: its component linked, ready for an instance per call.
 pub struct Loaded {
     engine: Engine,
     pre: PluginPre<State>,
@@ -180,7 +165,6 @@ impl Loaded {
         store
     }
 
-    /// The plugin's registrations.
     pub async fn setup(&self, link: &Link, deadline: Duration) -> Result<Value, String> {
         let mut store = self.store(link, deadline);
         let instance = self.pre.instantiate_async(&mut store).await.map_err(|err| failed(&err))?;
@@ -188,7 +172,6 @@ impl Loaded {
         parse(&answer?)
     }
 
-    /// One call: a tool, a tracker's tickets, a workflow event or a turn's result.
     pub async fn call(&self, link: &Link, method: &str, params: &Value, deadline: Duration) -> Result<Value, String> {
         let mut store = self.store(link, deadline);
         let instance = self.pre.instantiate_async(&mut store).await.map_err(|err| failed(&err))?;
@@ -197,7 +180,6 @@ impl Loaded {
     }
 }
 
-/// What a trap or a refused instance is reported as.
 fn failed(err: &wasmtime::Error) -> String {
     match err.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::Interrupt) => "The plugin did not answer in time and was stopped".into(),

@@ -1,7 +1,3 @@
-//! What the operator decides reaches the worker connections: removing a
-//! runtime disconnects its worker as soon as the decision commits, and a
-//! broker write pushes the vault to connected workers.
-
 mod support;
 
 use std::process::Stdio;
@@ -12,7 +8,6 @@ use tokio::process::{Child, ChildStdout};
 use serde_json::json;
 use support::{repo_root, start, Database, Server, TOKEN};
 
-/// An approved worker connected to `server`, waiting for what `expect` names.
 async fn approved_worker(server: &Server, expect: &str) -> (Child, Lines<BufReader<ChildStdout>>) {
     let mut worker = tokio::process::Command::new("node")
         .args(["--import", "tsx", "apps/server/tests/support/runtime-control.mjs", &server.base, TOKEN, expect])

@@ -1,7 +1,3 @@
-//! The sidebar's search and the command palette behind it, a port of the
-//! former workbench `CommandPalette`: actions, then projects, then workstreams,
-//! filtered by a case-insensitive substring of the label.
-
 use crate::api::{Project, Workstream};
 use crate::layout::{WorkspaceConfig, KIND_COMMAND, PALETTE_SLOT};
 
@@ -16,9 +12,8 @@ pub const PALETTE_LIMIT: usize = 12;
 pub enum PaletteTarget {
     NewTask,
     CaptureNote,
-    /// Every sidebar and panel back to its default width in this project.
     ResetPanels,
-    /// A plugin's command, by contribution reference.
+    /// By contribution reference.
     Command(String),
     Project(String),
     Workstream {
@@ -36,7 +31,6 @@ pub struct PaletteItem {
     pub target: PaletteTarget,
 }
 
-/// A plugin's command as the palette lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaletteCommand {
     pub reference: String,
@@ -44,9 +38,7 @@ pub struct PaletteCommand {
     pub group: Option<String>,
 }
 
-/// The commands the layout lists for the palette, in its order, with the
-/// titles their manifests give. `has_code` says whether this build can run
-/// one; a command it cannot run is not offered.
+/// A command this build has no code for (`has_code`) is not offered.
 pub fn palette_commands(
     config: &WorkspaceConfig,
     has_code: impl Fn(&str) -> bool,
@@ -67,8 +59,6 @@ pub fn palette_commands(
         .collect()
 }
 
-/// Every item the palette can offer: the app's own actions, the plugins'
-/// commands, then projects and workstreams.
 pub fn palette_items(
     commands: &[PaletteCommand],
     projects: &[Project],
@@ -132,7 +122,6 @@ pub fn palette_items(
     items
 }
 
-/// The first twelve items whose label contains the trimmed query.
 pub fn filter_palette<'a>(items: &'a [PaletteItem], query: &str) -> Vec<&'a PaletteItem> {
     let needle = query.trim().to_lowercase();
     items
@@ -142,7 +131,6 @@ pub fn filter_palette<'a>(items: &'a [PaletteItem], query: &str) -> Vec<&'a Pale
         .collect()
 }
 
-/// ↓/↑ in the palette: clamped at both ends.
 pub fn step_active(active: usize, delta: isize, len: usize) -> usize {
     if len == 0 {
         return 0;

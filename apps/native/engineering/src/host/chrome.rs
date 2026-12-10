@@ -1,8 +1,3 @@
-//! The shell around the view on show: the project rail and scope, the
-//! navbar with the views as tabs and search, the status bar and the close
-//! guard. Rendering lives in
-//! `crate::shell`.
-
 use super::{AppWindow, PendingClose};
 use crate::shell::{ProjectRail, RailActions, RailProject, StatusBar, TopBar, TopBarActions};
 use crate::usage::{UsageEvent, UsagePanel};
@@ -17,14 +12,10 @@ use std::rc::Rc;
 
 impl AppWindow {
     pub(super) fn set_scope(&mut self, scope: ProjectScope, cx: &mut Context<Self>) {
-        // Any explicit navigation to a project opens its tab: the palette, a
-        // deep link, a workstream, a capture note and the switcher all come
-        // through here.
         if let ProjectScope::Project(id) = &scope {
             if self.app(cx).project(id).is_some() {
                 self.open.open(id.clone());
             }
-            // Its sub-views follow its workflow, read afresh on every visit.
             self.load_workflow(id, cx);
         }
         self.workspace.update(cx, |app, cx| {
@@ -36,8 +27,6 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Give the shell's own parts the projects and the selected project tab.
-    /// Views read the same from the workspace.
     pub(super) fn sync_shell(&mut self, cx: &mut Context<Self>) {
         let app = self.app(cx).clone();
         self.catalog
@@ -47,15 +36,11 @@ impl AppWindow {
         self.switcher
             .update(cx, |switcher, cx| switcher.set_data(projects, open, cx));
 
-        // The status bar and its inspector share one reading of the detected
-        // harnesses; recorded run usage lives on each workstream.
         self.usage
             .update(cx, |usage, cx| usage.set_context(app.harnesses, cx));
     }
 
-    /// The harness the current context runs (or will run) with: what the view
-    /// on show last ran with, then the project's chosen default. No choice
-    /// means automatic routing, which the status bar labels as such.
+    /// No choice means automatic routing.
     fn active_harness(&self, cx: &App) -> ActiveHarness {
         if let Some(active) = self.active_view().and_then(|view| view.active_harness(cx)) {
             return active;
@@ -92,10 +77,7 @@ impl AppWindow {
         }
     }
 
-    /// The navbar: the selected project's views as tabs, search and Capture.
     pub(super) fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
-        // A project's tabs are its workflow's views. All Projects is the
-        // rail's home tile and has no views of its own, so it shows no tabs.
         let (entries, selected_view) = match self.app(cx).scope.project_id() {
             Some(_) => self.nav_toggle(cx),
             None => (Vec::new(), None),
@@ -121,7 +103,6 @@ impl AppWindow {
         .trailing(self.capture_trigger(cx))
     }
 
-    /// The project rail: All Projects, the open projects and the switcher.
     pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> ProjectRail {
         let app = self.app(cx);
         let open: Vec<RailProject> = self
@@ -156,16 +137,13 @@ impl AppWindow {
         .switcher(self.switcher.clone())
     }
 
-    /// Close a tab, or hold the close back when the project has running or
-    /// unknown work.
     fn request_close(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.open.contains(&id) {
             return;
         }
         let app = self.app(cx);
         let Some(project) = app.project(&id).cloned() else {
-            // The project vanished from the catalog; there is no work here to
-            // guard, and the tab is stale.
+            // Vanished from the catalog: no work to guard, and the tab is stale.
             self.close_project(&id, cx);
             return;
         };
@@ -182,8 +160,7 @@ impl AppWindow {
         }
     }
 
-    /// Remove a tab. This edits navigation state only; no project command runs
-    /// and no work is stopped, archived or cancelled.
+    /// Navigation state only: no work is stopped, archived or cancelled.
     fn close_project(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.open.close(id) {
             return;
@@ -202,7 +179,6 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// The warning shown when a running project's tab is closed.
     pub(super) fn render_close_guard(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pending = self.pending_close.as_ref()?;
         let message = pending.guard.message(&pending.project_name);

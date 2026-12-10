@@ -1,7 +1,4 @@
-//! The project page's Agents tab (`McpAccessPanel.tsx`): external MCP
-//! clients, the scopes each has on this project, token creation and
-//! rotation (the secret shown once, kept only in memory), revocation, and
-//! the recent call log, through the web's `/api/mcp/*` requests.
+//! A created or rotated token's secret is shown once and kept only in memory.
 
 use super::{columns, empty, panel, prose, ProjectsScreen, WriteStatus};
 use autopilot_kit::screen;
@@ -26,7 +23,6 @@ pub struct AgentsPanel {
     loaded: bool,
     name: Entity<TextInput>,
     minted: Option<Minted>,
-    /// Which action is in flight: `create`, `scopes:<id>`, `grant:<id>`, …
     busy: Option<String>,
     status: WriteStatus,
     _inputs: Vec<Subscription>,
@@ -74,7 +70,6 @@ impl AgentsPanel {
         );
     }
 
-    /// One action: pending under `key`, then the refusal, or `done` and a reload.
     fn perform<T: Send + 'static>(
         &mut self,
         key: String,
@@ -484,8 +479,6 @@ impl Render for AgentsPanel {
 }
 
 impl ProjectsScreen {
-    /// The Agents tab: shared tools above the external MCP clients. Both are
-    /// kept while this project's tab stays open.
     pub(super) fn agents_tab(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let current = self
             .tools
@@ -506,8 +499,6 @@ impl ProjectsScreen {
             panel
         });
         if tools.read(cx).project_id() == project.id {
-            // The project name is only shown in the grant dialog; keep it fresh
-            // when the snapshot renames the project.
             let name = project.name.clone();
             tools.update(cx, |panel, _| panel.set_project_name(name));
         }

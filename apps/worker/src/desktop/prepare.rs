@@ -1,6 +1,4 @@
-//! Getting a desktop's image onto the computer in the background: a Tart
-//! pull, or a Linux image build or pull. `start` never blocks the agent; it
-//! asks again with `status`, and `start` once the image is there.
+//! `start` never blocks the agent; it asks again with `status`.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -12,14 +10,12 @@ use anyhow::{bail, Result};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
-/// One background job: its last progress line, or why it failed.
 #[derive(Default)]
 struct Job {
     progress: String,
     error: Option<String>,
 }
 
-/// Where a job reports how far it got.
 #[derive(Clone)]
 pub struct Progress(Arc<Mutex<Job>>);
 
@@ -34,7 +30,6 @@ fn jobs() -> &'static Mutex<HashMap<String, Progress>> {
     JOBS.get_or_init(Default::default)
 }
 
-/// Run `work` in the background under `key`, unless one is already running for it.
 /// A job that finishes is forgotten; one that fails stays, so `status` can say why.
 pub fn start<F, Fut>(key: &str, work: F)
 where
@@ -61,7 +56,7 @@ where
     });
 }
 
-/// How the job under `key` is going: `None` when none runs or ran.
+/// `None` when none runs or ran.
 pub fn status(key: &str) -> Option<Result<String, String>> {
     let table = jobs().lock().unwrap_or_else(|p| p.into_inner());
     let job = table.get(key)?.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -71,7 +66,7 @@ pub fn status(key: &str) -> Option<Result<String, String>> {
     })
 }
 
-/// Forget a failed job so the next `start` tries again.
+/// So the next `start` tries again.
 pub fn forget_failed(key: &str) {
     let mut table = jobs().lock().unwrap_or_else(|p| p.into_inner());
     if table.get(key).is_some_and(|job| job.0.lock().unwrap_or_else(|p| p.into_inner()).error.is_some()) {
@@ -79,8 +74,7 @@ pub fn forget_failed(key: &str) {
     }
 }
 
-/// Run `program args` (in `cwd`), reporting each line it prints as progress.
-/// A failure names its last error line, `what` saying what was being done.
+/// A failure names its last error line.
 pub async fn run_reporting(program: &Path, args: &[String], cwd: Option<&Path>, progress: &Progress, what: &str) -> Result<()> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -99,7 +93,7 @@ pub async fn run_reporting(program: &Path, args: &[String], cwd: Option<&Path>, 
     Ok(())
 }
 
-/// Report each non-empty line; return the last.
+/// Returns the last line.
 async fn follow(stream: impl AsyncRead + Unpin, progress: &Progress) -> String {
     let mut lines = BufReader::new(stream).lines();
     let mut last = String::new();

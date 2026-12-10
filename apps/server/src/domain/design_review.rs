@@ -1,6 +1,4 @@
-//! Design reviews: what a project can run for one, the read model and the
-//! writes that need no run: the capabilities, the review view and summaries,
-//! the requested count and a direction's decision.
+//! Design reviews: capabilities, the read model and the writes that start no run.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -35,7 +33,6 @@ use crate::domain::runtime_capabilities::offered_capabilities;
 
 const IMAGE_UNAVAILABLE: &str = "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead.";
 
-/// What an adapter can produce for design, as its harness declares.
 fn design_capability(adapter: &str) -> (Vec<DesignOutputMode>, Vec<DesignHarnessNeed>) {
     harness_definitions()
         .iter()
@@ -61,7 +58,6 @@ struct Reported {
     detail: String,
 }
 
-/// The project's capabilities, or `None` when there is no such project.
 pub async fn load_design_capabilities(db: &PgPool, project_id: &str) -> anyhow::Result<Option<DesignCapabilityView>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let Some(configuration) = project_configuration(db, project_id).await? else { return Ok(None) };
@@ -255,28 +251,21 @@ pub async fn load_design_capabilities(db: &PgPool, project_id: &str) -> anyhow::
     Ok(Some(DesignCapabilityView { modes, packs, harnesses, builtin, generated_at: js::now_iso() }))
 }
 
-/* ------------------------------------------------------------------ */
-/* Read model                                                          */
-/* ------------------------------------------------------------------ */
-
 type DbRow = Map<String, Value>;
 
-/// `String(row[key] ?? "")`.
 fn text(row: &DbRow, key: &str) -> String {
     js::to_string(row.get(key)).unwrap_or_default()
 }
 
-/// `row[key] == null ? null : String(row[key])`.
 fn nullable(row: &DbRow, key: &str) -> Option<String> {
     js::to_string(row.get(key))
 }
 
-/// A stored string read as the union the TypeScript view casts it to.
 fn cast<T: DeserializeOwned>(value: &str) -> anyhow::Result<T> {
     serde_json::from_value(Value::String(value.to_string())).map_err(|err| anyhow::anyhow!("{value:?}: {err}"))
 }
 
-/// `parseJson`: JSON text is parsed, `null` is `{}`.
+/// JSON text is parsed, `null` is `{}`.
 fn parse_json(value: Option<&Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
@@ -289,7 +278,7 @@ fn normalize_design_intent(value: Option<&Value>) -> DesignIntent {
     if value.and_then(Value::as_str) == Some("iteration") { DesignIntent::Iteration } else { DesignIntent::NewFeature }
 }
 
-/// `normalizeDesignGrounding` in `design-grounding.ts`: an empty or invalid pack is none.
+/// An empty or invalid pack is none.
 fn normalize_design_grounding(value: Option<&Value>) -> Option<DesignGrounding> {
     let raw = parse_json(value);
     match &raw {
@@ -403,8 +392,7 @@ fn empty_prototype(state: DesignPrototypeState, reason: Option<String>) -> Desig
     }
 }
 
-/// The prototype the review surface may show: the pinned spec after handoff,
-/// else the latest, and never a static or unlinked artifact as clickable.
+/// The pinned spec after handoff, else the latest; never a static or unlinked artifact as clickable.
 fn prototype_for(row: &DbRow, versions: &[DesignVersionView], mode: DesignOutputMode) -> DesignPrototypeView {
     if mode != DesignOutputMode::HtmlPrototype {
         return empty_prototype(
@@ -565,14 +553,13 @@ fn line_end(chars: &[char], mut at: usize) -> usize {
     at
 }
 
-/// Whether `word` starts at `chars[at]`, ignoring ASCII case as a non-Unicode `/i` does.
+/// Ignoring ASCII case only, as a non-Unicode `/i` does.
 fn ascii_word_at(chars: &[char], at: usize, word: &str) -> bool {
     let len = word.chars().count();
     at + len <= chars.len() && chars[at..at + len].iter().zip(word.chars()).all(|(a, b)| a.eq_ignore_ascii_case(&b))
 }
 
-/// `text.replace(pattern, "")` for a global multiline pattern anchored at `^`:
-/// `matched` says where a match starting at a line start ends.
+/// Removes matches anchored at a line start; `matched` says where one starting at `at` ends.
 fn remove_line_matches(text: &str, matched: impl Fn(&[char], usize) -> Option<usize>) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -589,9 +576,7 @@ fn remove_line_matches(text: &str, matched: impl Fn(&[char], usize) -> Option<us
     out
 }
 
-/// The brief's open questions, as
-/// `/^##+\s*(?:Open questions|Questions)\s*$([\s\S]*?)(?=^##+\s|(?![\s\S]))/im` finds them,
-/// trimmed and without list markers.
+/// The body under a `## Open questions` or `## Questions` heading, trimmed and without list markers.
 fn brief_questions(body: &str) -> String {
     let chars: Vec<char> = body.chars().collect();
     let heading_at = |at: usize| {
@@ -623,7 +608,6 @@ fn brief_questions(body: &str) -> String {
     js::trim(&unlisted).to_string()
 }
 
-/// One readable sentence for a version in the transcript.
 fn artifact_summary(version: &DesignVersionView) -> String {
     let artifact = &version.artifact;
     if version.stage == DesignStage::Directions {
@@ -935,7 +919,6 @@ fn map_execution(row: &DbRow) -> anyhow::Result<DesignExecutionView> {
     })
 }
 
-/// One review with every version, gate decision, run and transcript row.
 pub async fn load_design_review_view(db: &PgPool, review_id: &str) -> anyhow::Result<Option<DesignReviewView>> {
     ensure_legacy_design_reviews_migrated(db).await?;
     let Some(row) = sqlx::query(&format!("{REVIEW_SELECT} where r.id = $1")).bind(review_id).fetch_optional(db).await? else {
@@ -1008,11 +991,7 @@ pub async fn list_design_review_summaries(db: &PgPool, filter: &DesignReviewFilt
         .collect()
 }
 
-/* ------------------------------------------------------------------ */
-/* Writes that start no run                                            */
-/* ------------------------------------------------------------------ */
-
-/// `{ review }` as it reads after a write; a review deleted meanwhile answers `{}`.
+/// A review deleted meanwhile answers `{}`.
 async fn review_result(db: &PgPool, review_id: &str) -> anyhow::Result<Value> {
     Ok(match load_design_review_view(db, review_id).await? {
         Some(review) => json!({ "review": review }),
@@ -1028,7 +1007,7 @@ async fn has_active_turn(db: &PgPool, review_id: &str) -> sqlx::Result<bool> {
         .is_some())
 }
 
-/// `design.count.set`: the breadth of the next directions iteration; earlier versions stay as they are.
+/// Earlier versions stay as they are.
 pub async fn set_design_count(db: &PgPool, input: &DesignCountSet) -> anyhow::Result<Result<Value, String>> {
     let status: Option<String> =
         sqlx::query_scalar("select status from design_reviews where id = $1").bind(&input.review_id).fetch_optional(db).await?;
@@ -1047,7 +1026,7 @@ pub async fn set_design_count(db: &PgPool, input: &DesignCountSet) -> anyhow::Re
     Ok(Ok(review_result(db, &input.review_id).await?))
 }
 
-/// `design.direction.decide`: keep or discard one direction of the latest set, until G2 chooses.
+/// Until G2 chooses.
 pub async fn decide_design_direction(db: &PgPool, input: &DesignDirectionDecide, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let Some(review) = load_design_review_view(db, &input.review_id).await? else { return Ok(Err("Unknown design review".into())) };
     if review.summary.status == DesignReviewStatus::HandedOff {

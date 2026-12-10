@@ -1,10 +1,4 @@
-//! Starting work: `task.create` (a workstream, its task and first run) and
-//! `task.retry` (another run of a task). Port of `createTask`, `retryTask`,
-//! `chooseRouting`, `applyModelRouting` and `requestExecutionApproval` in
-//! `apps/api/src/domain/commands.ts`: a ticket's work link and images come
-//! from its tracker through the plugin host. The run is left `queued` (or
-//! `pending_approval`); the dispatcher leases it and the grant prepares its
-//! repository.
+//! The run is left `queued` (or `pending_approval`); the dispatcher leases it and the grant prepares its repository.
 
 use crate::plugin_host::TrackerCall;
 use autopilot_contracts::commands::TaskCreate;
@@ -35,11 +29,9 @@ use crate::domain::task_worker::{planning_settings_from, stored_task_worker, tas
 use crate::domain::{accounts, applications};
 use crate::stream;
 
-/// `SUPERSEDED_PAUSE_REASON`: why a paused run was closed when a later run took the work over.
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
 const MAX_AUTO_CONTINUES: i64 = 3;
 
-/// What the model choice is told about the work (`ModelRoutingContext`).
 #[derive(Default)]
 pub struct RoutingContext {
     pub project_id: String,
@@ -49,7 +41,6 @@ pub struct RoutingContext {
     pub risk: String,
 }
 
-/// `RoutingDecision`: the harness and model, and how each was chosen.
 pub struct RoutingDecision {
     pub adapter: String,
     pub model: String,
@@ -97,7 +88,7 @@ impl RoutingDecision {
     }
 }
 
-/// `loadHarnessFallbackOrder`: the saved order, else the harnesses' own.
+/// The saved order, else the harnesses' own.
 async fn harness_fallback(db: &PgPool) -> sqlx::Result<Vec<String>> {
     Ok(load_app_settings(db).await?.harness_fallback_order.unwrap_or_else(harness_fallback_order))
 }
@@ -109,8 +100,7 @@ async fn online_runtimes(db: &PgPool) -> sqlx::Result<Vec<(String, Value)>> {
         .collect()
 }
 
-/// `chooseRouting`: the harness from what the fleet reported (an explicit
-/// adapter no online runtime drives is refused here), then its model.
+/// An explicit adapter no online runtime drives is refused here.
 pub async fn choose_routing(
     db: &PgPool,
     adapter: Option<&str>,
@@ -127,9 +117,7 @@ pub async fn choose_routing(
     Ok(Ok(apply_model_routing(db, &resolved, policy, context).await))
 }
 
-/// `applyModelRouting`: an explicit or saved model is kept; otherwise Jev
-/// chooses from the harness's live models, and a failure falls back to the
-/// harness default with the reason recorded.
+/// An explicit or saved model is kept; otherwise Jev chooses from the harness's live models, and a failure falls back to the harness default with the reason recorded.
 async fn apply_model_routing(db: &PgPool, resolved: &HarnessResolution, policy: &ProjectHarnessPolicy, context: &RoutingContext) -> RoutingDecision {
     let adapter = resolved.adapter.as_str();
     let requested = resolved.model_source == ModelSource::Request;
@@ -172,12 +160,12 @@ async fn apply_model_routing(db: &PgPool, resolved: &HarnessResolution, policy: 
     }
 }
 
-/// `requiresExecutionApproval`: a caller may ask for a gate on any risk, never switch off the high/critical one.
+/// A caller may ask for a gate on any risk, never switch off the high/critical one.
 fn requires_execution_approval(risk: &str, requested: Option<bool>) -> bool {
     requested == Some(true) || risk == "high" || risk == "critical"
 }
 
-/// `requestExecutionApproval`: the approval that alone may move a parked run to `queued`, and the event that opens it.
+/// The approval that alone may move a parked run to `queued`, and the event that opens it.
 async fn request_execution_approval(
     tx: &mut PgConnection,
     workstream_id: &str,
@@ -209,7 +197,7 @@ async fn request_execution_approval(
     }))
 }
 
-/// A row as the TypeScript side hands it to plugin code: its columns as JSON.
+/// Its columns as JSON, as plugin code reads a row.
 async fn row_json(db: &PgPool, table: &str, id: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let value: Option<Value> = sqlx::query_scalar(&format!("select to_jsonb(t) from {table} t where id = $1")).bind(id).fetch_optional(db).await?;
     Ok(value.and_then(|value| value.as_object().cloned()))
@@ -223,7 +211,7 @@ fn present(value: Option<&str>) -> Option<String> {
     value.map(js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-/// `repoFor`: the named repository of the project, else its first.
+/// The named repository of the project, else its first.
 async fn repo_for(db: &PgPool, project_id: &str, repo_id: Option<&str>) -> sqlx::Result<Result<Map<String, Value>, String>> {
     let repo: Option<Value> = match repo_id {
         Some(repo_id) => {
@@ -243,8 +231,7 @@ async fn repo_for(db: &PgPool, project_id: &str, repo_id: Option<&str>) -> sqlx:
     })
 }
 
-/// The images a tracker ticket's description embeds, downloaded with its
-/// tracker's credential; none when it has no such driver or it fails.
+/// Downloaded with the tracker's credential; none when it has no such driver or it fails.
 async fn ticket_images(reach: &Reach<'_>, ticket: &Map<String, Value>, objective: &str) -> Vec<ImageInput> {
     let provider = text(ticket, "external_source");
     if provider.is_empty() {
@@ -275,25 +262,22 @@ async fn work_link(reach: &Reach<'_>, ticket: &Map<String, Value>, title: &str, 
     Some((js::to_string(link.get("branch")).unwrap_or_default(), js::to_string(link.get("externalId").filter(|id| !id.is_null())), provider))
 }
 
-/// A new workstream that carries on another's branch and change request (`Continuing`).
+/// A new workstream that carries on another's branch and change request.
 pub struct Continuing {
     pub branch: String,
     /// The `change.opened` payload of the change request it keeps.
     pub change: Option<Value>,
 }
 
-/// `task.create`: one workstream on a repository of the project, its task and first run.
 pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     create_task_continuing(reach, payload, actor_id, None).await
 }
 
-/// [`create_task`], optionally on the branch (and change request) of the workstream it continues.
 pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, continuing: Option<&Continuing>) -> anyhow::Result<Result<Value, String>> {
     create_workstream_task(reach, payload, actor_id, continuing, None).await
 }
 
-/// [`create_task`] for a workstream of its own kind (a release), which works
-/// in the repository's checkout like an engineering run but never commits.
+/// A release works in the repository's checkout like an engineering run but never commits.
 pub async fn create_task_of_kind(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, kind: WorkstreamKind) -> anyhow::Result<Result<Value, String>> {
     create_workstream_task(reach, payload, actor_id, None, Some(kind)).await
 }
@@ -308,7 +292,7 @@ async fn create_workstream_task(
     continuing: Option<&Continuing>,
     kind: Option<WorkstreamKind>,
 ) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(reach.db, &payload.project_id, create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind)).await?
+    crate::profile_scope::for_owner(reach.db, &payload.project_id, Box::pin(create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind))).await?
 }
 
 async fn create_workstream_task_as_owner(
@@ -685,7 +669,7 @@ async fn create_workstream_task_as_owner(
     })))
 }
 
-/// `supersedePauses` for one workstream: close its paused runs a later run took over, as the events that say so.
+/// Closes its paused runs a later run took over, as the events that say so.
 async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<Vec<(&'static str, Value)>> {
     let closed: Vec<String> = sqlx::query_scalar(
         "update runs r set paused_until = null
@@ -706,7 +690,7 @@ async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> 
 /// allows it (the ticket's own choice wins), and the previous task's gate.
 /// It acts as its workstream's profile ([`create_workstream_task`]).
 pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(db, workstream_id, start_continuation_as_owner(db, workstream_id, text, actor_id, attachments, mode)).await?
+    crate::profile_scope::for_owner(db, workstream_id, Box::pin(start_continuation_as_owner(db, workstream_id, text, actor_id, attachments, mode))).await?
 }
 
 async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
@@ -877,7 +861,7 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
 /// and keeps its harness unless the ticket's choice or the project changed.
 /// It acts as the run's profile ([`create_workstream_task`]).
 pub async fn retry_task(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(db, run_id, retry_task_as_owner(db, run_id, actor_id)).await?
+    crate::profile_scope::for_owner(db, run_id, Box::pin(retry_task_as_owner(db, run_id, actor_id))).await?
 }
 
 async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {

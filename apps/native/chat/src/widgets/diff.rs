@@ -1,5 +1,3 @@
-//! A change to the tree in one line: `path +3 −1`, or a diff's totals.
-
 use super::tone_line;
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::ChatEntry;
@@ -8,8 +6,6 @@ use autopilot_ui::mono;
 use autopilot_ui::theme::{color, theme};
 use gpui::{div, prelude::*, AnyElement, App, Window};
 
-/// Renders `diff` entries (`files`, `additions`, `deletions`) and, as
-/// [`DiffSummary::file_changed`], `file.changed` events (`path`, …).
 pub struct DiffSummary {
     kind: &'static str,
 }

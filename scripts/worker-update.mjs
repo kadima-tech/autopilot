@@ -1,14 +1,4 @@
-/*
- * Keeping a remote worker (`AUTOPILOT_REMOTE_WORKER=1 pnpm dev`) on the latest
- * main without anyone at the machine.
- *
- * Every few minutes the supervisor fetches main. When this checkout is a clean
- * main that main has moved past, it writes the update file the worker watches
- * (`AUTOPILOT_WORKER_UPDATE_FILE`). The worker exits with UPDATE_EXIT_CODE once
- * no run is in flight, and the supervisor fast-forwards, rebuilds and starts it
- * again. A checkout that cannot fast-forward is left alone, and the worker
- * reports why (`AUTOPILOT_WORKER_UPDATE_NOTE`).
- */
+// The worker watches AUTOPILOT_WORKER_UPDATE_FILE and exits with UPDATE_EXIT_CODE once idle; the supervisor fast-forwards, rebuilds and restarts it.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
@@ -22,16 +12,12 @@ function git(root, args) {
   return { ok: result.status === 0, out: (result.stdout ?? "").trim(), err: (result.stderr ?? "").trim() };
 }
 
-/** The commit this checkout is at. */
 export function headCommit(root) {
   const head = git(root, ["rev-parse", "HEAD"]);
   return head.ok ? head.out : "";
 }
 
-/**
- * Whether main moved past this checkout and it can follow: `{ update: sha }`,
- * `{ note }` when it cannot, or `{}` when it is current.
- */
+/** `{ update: sha }`, `{ note }` when it cannot follow, or `{}` when current. */
 export function checkForUpdate(root) {
   const branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (!branch.ok) return { note: "The worker's checkout is not a git repository, so it cannot update itself." };

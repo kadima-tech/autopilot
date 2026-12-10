@@ -1,14 +1,11 @@
-//! A workstream's conversation as plain text: what the person asked and what
-//! the agent said, oldest first. A node that follows a workstream (one linked
-//! to `pr.merged`, say) reads it to see what the agent did and decided, not
-//! only the code it left. Tool and activity events are left out.
+//! Tool and activity events are left out.
 
 use sqlx::PgPool;
 
-/// The default bound on a transcript, in characters.
+/// In characters.
 pub const TRANSCRIPT_CHARS: usize = 24_000;
 
-/// `workstreamTranscript`: the dialogue, clipped to `max_chars` (at least 1000) keeping its start and end.
+/// Clipped to `max_chars` (at least 1000), keeping its start and end.
 pub async fn workstream_transcript(db: &PgPool, workstream_id: &str, max_chars: usize) -> sqlx::Result<String> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "select type, payload->>'text' as text from events
@@ -29,7 +26,7 @@ pub async fn workstream_transcript(db: &PgPool, workstream_id: &str, max_chars: 
     Ok(clip_middle(&lines.join("\n\n"), max_chars.max(1_000)))
 }
 
-/// `text`, or its first and last halves with a marker where the middle was cut (lengths in UTF-16 units, as in JavaScript).
+/// Lengths in UTF-16 units.
 pub fn clip_middle(text: &str, max_chars: usize) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.len() <= max_chars {

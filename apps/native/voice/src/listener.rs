@@ -1,7 +1,3 @@
-//! The one open microphone and the thread that listens to it. Audio arrives
-//! on cpal's thread, is resampled and run through the [`Pipeline`] here, and
-//! what was heard is reported through a callback.
-
 use crate::audio::{Clip, Microphone};
 use crate::pipeline::{Heard, Pipeline, SpeechGate, WakeDetector};
 use crate::sherpa::Resampler;
@@ -17,8 +13,6 @@ enum Message {
     Stop,
 }
 
-/// Listening for the wake phrase, and capturing commands when asked.
-/// Dropping it closes the microphone.
 pub struct Listener {
     messages: Sender<Message>,
     thread: Option<JoinHandle<()>>,
@@ -26,8 +20,7 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Open the microphone and start listening. Blocks until it is open, so
-    /// call it off the UI thread.
+    /// Blocks until the microphone is open, so call it off the UI thread.
     pub fn start(
         wake: Box<dyn WakeDetector>,
         gate: Box<dyn SpeechGate>,
@@ -77,8 +70,7 @@ impl Listener {
         let _ = self.messages.send(Message::StopCapture);
     }
 
-    /// End the capture and take what it heard. Waits for the listening
-    /// thread, which answers between two chunks of audio.
+    /// Waits for the listening thread, which answers between two chunks of audio.
     pub fn take_clip(&self) -> Option<Clip> {
         let (reply, answer) = channel();
         self.messages.send(Message::TakeClip(reply)).ok()?;

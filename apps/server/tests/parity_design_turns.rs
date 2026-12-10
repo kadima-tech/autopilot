@@ -1,14 +1,3 @@
-//! A design stage turn is as the TypeScript hub ran it ("The chat engine" in
-//! `docs/server.md`): one scripted worker is leased design turns and must
-//! receive the frames and leave the rows recorded in
-//! `tests/fixtures/parity/live/design-turns.json`: the grant with the
-//! reviewer's, earlier and grounding images, heartbeats, events, a stale
-//! fence, the questions a completion records, a turn stopped from the chat,
-//! an expired lease, a failed completion, turns refused at the grant, a
-//! completion's artifact recorded as a version with its prototype link, the
-//! Directions turn a Critique continues with (its objective compared in
-//! full), and an artifact refused for its format.
-
 mod support;
 
 use std::time::Duration;
@@ -66,8 +55,6 @@ async fn seed(db: &PgPool) {
     seed_artifacts(db).await;
 }
 
-/// Two reviews a Claude turn completes with an artifact: an HTML-prototype
-/// spec past G2, and a critique after G1 that continues with Directions.
 async fn seed_artifacts(db: &PgPool) {
     let grounding = json!({
         "status": "partial", "provenance": null, "requestedScreens": [{ "name": "Cart", "route": "/cart" }], "screens": [],
@@ -122,7 +109,6 @@ async fn seed_artifacts(db: &PgPool) {
     }
 }
 
-/// A Claude design turn queued as the stage engine queues one.
 async fn queue_stage(db: &PgPool, id: &str, review: &str, stage: &str) {
     exec(
         db,
@@ -136,7 +122,6 @@ async fn queue_stage(db: &PgPool, id: &str, review: &str, stage: &str) {
     exec(db, "select pg_notify('autopilot_stream', '{\"kind\":\"design\"}')").await;
 }
 
-/// Ids and times the stage engine generates differ between two runs, also inside an objective's text.
 fn scrub(value: &Value) -> Value {
     static GENERATED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\b(designrun|designlease|dver|dsel|dgate)_[0-9a-f]{10}\b|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z").unwrap()
@@ -221,7 +206,7 @@ async fn transcript() -> Vec<Value> {
 
     let design = |extra: Value| with(&with(&fence(&lease), json!({ "surface": "design" })), extra);
     worker.send(design(json!({ "type": "heartbeat" }))).await;
-    // The TypeScript hub handles a worker's frames concurrently, so each waits for the one before.
+    // A worker's frames are handled concurrently, so each waits for the one before.
     for (event, stored) in [
         (json!({ "type": "agent.message", "payload": { "text": "Sketching" } }), 3),
         (json!({ "type": "run.progress", "payload": { "message": "Drafting the brief" } }), 4),

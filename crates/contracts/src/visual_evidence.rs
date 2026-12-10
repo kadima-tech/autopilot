@@ -1,6 +1,4 @@
-//! Whether a finished run owes the user a screenshot, and whether it delivered
-//!. The API records the decision on `run.completed`;
-//! the PM report and the task read that record instead of re-deciding.
+//! Whether a finished run owes the user a screenshot and delivered it; the API records the decision on `run.completed`.
 
 use regex::Regex;
 use serde_json::Value;
@@ -92,8 +90,7 @@ pub fn is_visual_path(path: &str) -> bool {
     if VISUAL_EXTENSIONS.contains(&extension.as_str()) {
         return true;
     }
-    // The native app's crates draw the product. `shared` is the pure rules and
-    // payload layer, not a surface.
+    // The native app's crates draw the product; `shared` is the rules and payload layer.
     if normalized.starts_with("apps/native/") && !normalized.starts_with("apps/native/shared/") {
         return true;
     }
@@ -171,8 +168,7 @@ pub fn parse_visual_evidence(value: &Value) -> Option<VisualEvidence> {
 /// Longest caption the image tool and the run capture keep.
 pub const MAX_IMAGE_CAPTION: usize = 300;
 
-/// The caption that makes a run screenshot inspectable: what surface it shows,
-/// at which viewport, and how it was captured (`screenshotCaption`).
+/// The caption that makes a run screenshot inspectable: what surface it shows, at which viewport, and how it was captured.
 pub fn screenshot_caption(input: &[&str]) -> String {
     let parts: Vec<&str> = input.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect();
     crate::js::truncate(&parts.join(" · "), MAX_IMAGE_CAPTION)

@@ -1,9 +1,4 @@
-//! A workstream's stages: the Discovery and Review steps either side of its
-//! implementation, and the technical debt check after its merge, as `GET /api/workstreams/:id/stages` answers them.
-//!
-//! The route is the Rust server's own (`apps/server/src/routes/stages.rs`);
-//! this read model was always Rust only. The
-//! server words every state; the native Stages tab only lays it out.
+//! A workstream's stages, as `GET /api/workstreams/:id/stages` answers them; the server words every state.
 
 use crate::{contract, view};
 
@@ -59,16 +54,14 @@ pub struct WorkStageSection {
     pub items: Vec<String>,
 }
 
-/// A ticket a stage produced or points at. `id` is absent for a package
-/// that is proposed and not yet a ticket.
+/// A ticket a stage produced or points at; `id` is absent for a proposed package that is not yet a ticket.
 #[view]
 pub struct WorkStageTicket {
     pub id: Option<String>,
     pub title: String,
 }
 
-/// What a stage concluded, apart from any pull request: Discovery's findings,
-/// the review's summary.
+/// What a stage concluded apart from any pull request: Discovery's findings, the review's summary.
 #[view]
 pub struct WorkStageReport {
     /// "Findings", "Review summary", "Run summary".
@@ -78,7 +71,7 @@ pub struct WorkStageReport {
     /// "Resulting tickets · 2", when `tickets` is not empty.
     pub tickets_title: Option<String>,
     pub tickets: Vec<WorkStageTicket>,
-    /// A closing line ("Reviewed PR #214 · ran the app").
+    /// A closing line under the conclusion.
     pub footnote: Option<String>,
 }
 
@@ -92,7 +85,7 @@ pub struct WorkStage {
     pub state_label: String,
     /// What it concluded, as a heading ("Review passed").
     pub headline: String,
-    /// The short line under the title in a list ("2 resulting tickets", "PR #214").
+    /// The short line under the title in a list ("2 resulting tickets").
     pub detail: Option<String>,
     /// When it last changed.
     pub at: Option<String>,

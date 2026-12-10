@@ -1,11 +1,3 @@
-//! The Planning header's deployments: every environment's tracked status
-//! (production first among them), the newest release with what its agent
-//! reported, and the Release button that starts the release agent.
-//!
-//! The ledger is read when the project opens, on every `board` hint (a
-//! release starting, a report, a declared environment) and once a minute, so
-//! a deployment that changes outside Autopilot shows without a click.
-
 use super::PlanningScreen;
 use autopilot_kit::release;
 use autopilot_kit::screen;
@@ -19,26 +11,21 @@ use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context};
 use std::time::Duration;
 
-/// How often the header reads the ledger again; the server reuses a
-/// provider's reading for a minute, so a shorter period reads nothing new.
+/// The server reuses a provider's reading for a minute, so a shorter period reads nothing new.
 pub(super) const REFRESH: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub(super) struct Deployments {
-    /// The project the ledger was read for.
     key: String,
     ledger: Option<EnvironmentLedger>,
     error: Option<String>,
     read: screen::Coalesced,
     starting: bool,
-    /// What the last press of Release answered: started, or why not.
     notice: Option<Result<String, String>>,
     show_steps: bool,
 }
 
 impl PlanningScreen {
-    /// Read the open project's environment ledger. One read in flight; one
-    /// asked for meanwhile runs after it lands.
     pub(super) fn load_deployments(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -107,7 +94,6 @@ impl PlanningScreen {
         );
     }
 
-    /// The Release button for the toolbar, when the project's ledger is read.
     pub(super) fn release_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ledger = self.deployments.ledger.as_ref()?;
         let action = release_action(ledger);
@@ -129,8 +115,6 @@ impl PlanningScreen {
         )
     }
 
-    /// The status row under the toolbar: each environment's status, the
-    /// newest release and, when there is no runbook, the sentence that says so.
     pub(super) fn render_deployments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let base = theme().base;
         let deployments = &self.deployments;

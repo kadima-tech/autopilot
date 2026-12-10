@@ -1,9 +1,4 @@
-//! Live updates from `/api/stream`, the control plane's SSE feed.
-//!
-//! The server replays every event after `cursor`, then sends a `snapshot`
-//! message, then live `event` / `workstream` / other hint messages. A
-//! reconnect resumes from the last seen seq, so a dropped connection only
-//! costs latency.
+//! A reconnect resumes from the last seen seq, so a dropped connection only costs latency.
 
 use crate::api::{ApiClient, ApiError, Snapshot, StoredEvent, Workstream};
 use crate::capture::NoteCapture;
@@ -19,25 +14,19 @@ pub enum StreamMessage {
     Event(Box<StoredEvent>),
     Workstream(Box<Workstream>),
     Snapshot(Box<Snapshot>),
-    /// A planning conversation changed; refetch it.
     Planning {
         project_id: String,
         conversation_id: String,
     },
-    /// A design review changed; refetch it.
     Design,
-    /// A unified chat changed (`{kind:"chat", surface, id}`); refetch its view.
     /// `event` is the stored row that changed it, when there is one.
     Chat {
         surface: String,
         id: String,
         event: Option<Box<Value>>,
     },
-    /// One global note capture changed (`{kind:"note-capture", capture}`).
     NoteCapture(Box<NoteCapture>),
-    /// Note captures changed in bulk; re-read `/api/note-captures`.
     NoteCaptures,
-    /// A message kind a native view does not consume yet (board, notes…).
     Other(String),
 }
 
@@ -79,7 +68,6 @@ impl StreamMessage {
     }
 }
 
-/// One dispatched SSE message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseFrame {
     pub id: Option<String>,
@@ -131,8 +119,7 @@ pub enum LiveUpdate {
     Disconnected(String),
 }
 
-/// A running subscription. Dropping it stops the reader at its next message
-/// or ping (the server pings every 20 s).
+/// Dropping it stops the reader at its next message or ping (the server pings every 20 s).
 pub struct LiveStream {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -151,8 +138,6 @@ impl Drop for LiveStream {
     }
 }
 
-/// Follow the stream from `cursor` on a background thread, reconnecting with
-/// backoff and resuming from the last seq delivered.
 pub fn subscribe(
     client: &ApiClient,
     cursor: i64,

@@ -1,8 +1,4 @@
-//! How a workstream is presented: the state its
-//! header and sidebar row show, its sidebar group, whether it is active or
-//! needs the user, and whether the "This run stopped." banner shows.
-//! `fixtures/presentation.json` holds inputs with their frozen answers, and
-//! the tests below hold this module to them.
+//! How a workstream is presented: its state, sidebar group, whether it is active or needs the user, and the "This run stopped." banner.
 
 use crate::change_request::{change_request_readiness, ChangeRequestReadiness, ChangeRequestStatus};
 
@@ -151,15 +147,13 @@ fn sidebar_group(input: &PresentationInput) -> SidebarGroup {
 pub struct AutoArchiveInput {
     pub status: String,
     pub archived: bool,
-    /// Someone archived or restored it since it last finished (a merge or an
-    /// integration after the decision makes it finished again).
+    /// Someone archived or restored it since it last finished; a later merge or integration makes it finished again.
     pub archive_decided: bool,
     pub live_run: bool,
     pub unpushed: bool,
     pub open_change: bool,
     pub change_closed: bool,
-    /// The forge reports its change request merged: the work is finished
-    /// even before the local mirror has caught up.
+    /// The forge reports its change request merged, even before the local mirror has caught up.
     pub change_merged: bool,
     pub attention_count: i64,
 }

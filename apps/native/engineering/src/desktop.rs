@@ -1,11 +1,3 @@
-//! The app's presence outside its window: the Dock badge, the menu-bar item
-//! listing what needs attention, and a notification when something new needs
-//! attention while Autopilot is in the background. Clicking a menu-bar row or
-//! a notification comes back as a [`DesktopEvent`].
-//!
-//! Notifications need the process to run from an app bundle (`pnpm native`
-//! builds one); a bare binary still gets the badge and the menu-bar item.
-
 use autopilot_shared::attention::Change;
 #[cfg(not(target_os = "macos"))]
 use {autopilot_shared::attention::AttentionRecord, futures::channel::mpsc::UnboundedSender};
@@ -13,7 +5,6 @@ use {autopilot_shared::attention::AttentionRecord, futures::channel::mpsc::Unbou
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DesktopEvent {
     Reveal(String),
-    /// The menu-bar item's "Capture a Note…": the quick capture, from anywhere.
     Capture,
     Show,
     Quit,
@@ -24,8 +15,6 @@ pub const NO_NOTIFICATIONS_ENV: &str = "AUTOPILOT_NO_NOTIFICATIONS";
 #[cfg(target_os = "macos")]
 pub use macos::{init, is_active};
 
-/// Badge, menu-bar item, and (when the app is in the background) one
-/// notification for what was added.
 pub fn apply(change: &Change) {
     if change.changed {
         show_active(&change.active);
@@ -93,7 +82,7 @@ mod macos {
     struct Tray {
         item: Retained<NSStatusItem>,
         target: Retained<MenuTarget>,
-        /// The workstream behind each attention row, by the row's tag.
+        /// Indexed by the row's tag.
         rows: Vec<String>,
     }
 
@@ -236,8 +225,7 @@ mod macos {
         }));
     }
 
-    /// UNUserNotificationCenter raises an Objective-C exception in a process
-    /// without a bundle identifier, so a bare binary skips notifications.
+    /// UNUserNotificationCenter raises an Objective-C exception in a process without a bundle identifier.
     fn install_notifications() {
         if NSBundle::mainBundle().bundleIdentifier().is_none() {
             eprintln!("[native] not running from an app bundle; notifications are off");

@@ -7,19 +7,10 @@ import { CHECK_INTERVAL_MS, UPDATE_EXIT_CODE, checkForUpdate, clearUpdate, headC
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
-// The port is configurable so a second instance can choose a free one:
-// PORT=3002 DATA_DIR=.data-test pnpm dev
+// PORT=3002 DATA_DIR=.data-test pnpm dev runs a second instance.
 const apiPort = Number(process.env.PORT ?? 3001);
 const restartFile = path.join(dataDir, "restart.request");
 
-/**
- * Load .env for the dev stack.
- *
- * The README has always documented PORT / DATA_DIR / DATABASE_URL in .env, but
- * nothing read the file: values only worked if exported in the shell. Parsing it
- * here gives every child process the same environment, including provider keys
- * like DEEPSEEK_API_KEY.
- */
 function loadEnvFile(file) {
   try {
     for (const raw of readFileSync(file, "utf8").split("\n")) {
@@ -43,11 +34,7 @@ function loadEnvFile(file) {
 }
 loadEnvFile(path.join(root, ".env"));
 
-/**
- * Some Node builds (e.g. hardened app-bundled runtimes) refuse to dlopen
- * ad-hoc-signed native addons such as rollup/esbuild bindings. Prefer a normal
- * user Node for the dev processes; override with AUTOPILOT_NODE.
- */
+/** Some hardened Node builds refuse to dlopen ad-hoc-signed native addons; override with AUTOPILOT_NODE. */
 const nodeCandidates = [
   process.env.AUTOPILOT_NODE,
   path.join(os.homedir(), ".n/bin/node"),
@@ -98,8 +85,6 @@ function start({ name, command, args, cwd, env, stdin = "ignore", onUpdateExit }
       onUpdateExit();
       return;
     }
-    // A crashed service used to leave the UI talking to nothing, with no line in
-    // the terminal saying so. Name it, and restart it.
     console.error(`${prefix} stopped unexpectedly (${how})`);
     if (name === "api" || name === "worker") {
       console.error(`${prefix} restarting in 2s — the native app reconnects automatically`);
@@ -116,13 +101,7 @@ function start({ name, command, args, cwd, env, stdin = "ignore", onUpdateExit }
   return child;
 }
 
-/**
- * Start the worker. It gets a stdin pipe whose write end only this process
- * holds, and stops when it reaches end-of-file
- * (AUTOPILOT_WORKER_EXIT_WITH_PARENT). The OS closes the pipe however this
- * process ends, SIGKILL and launchd kickstarts included, so a restart never
- * leaves the old worker behind holding its data directory.
- */
+/** The worker stops at EOF on a stdin pipe only this process holds, so the OS ends it however this process dies. */
 function startWorker(env, onUpdateExit) {
   return start({
     name: "worker",
@@ -276,7 +255,6 @@ async function startRemote() {
 
 async function startAll() {
   if (remoteUrl) return startRemote();
-  // The control plane is the Rust server (apps/server).
   if (!buildServer()) {
     console.error("[dev] the server did not build; see cargo's output above");
     return false;
@@ -289,8 +267,7 @@ async function startAll() {
     env: { DATA_DIR: dataDir, PORT: String(apiPort) },
   });
 
-  // The first start over a WebAssembly database copies it to the native
-  // engine before the server answers, so allow it more time than a boot.
+  // Copying a WebAssembly database to the native engine on first start takes longer than a boot.
   const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`, 300000);
   if (!healthy) {
     console.error(
@@ -328,8 +305,7 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 process.on("SIGHUP", shutdown);
 
-// When the desktop shell or terminal that started us dies without signalling,
-// we are re-parented; stay and we keep a second API on the data directory.
+// Re-parented when the starting shell died without signalling; staying would keep a second API on the data directory.
 const parentPid = process.ppid;
 setInterval(() => {
   if (!shuttingDown && process.ppid !== parentPid) {
@@ -355,8 +331,7 @@ async function checkRestartRequest() {
 }
 
 mkdirSync(dataDir, { recursive: true });
-// A request left over from before this supervisor started has already been
-// applied by whoever wrote it; drop it instead of restarting the fresh boot.
+// A request older than this supervisor was already applied; restarting would discard the fresh boot.
 if (existsSync(restartFile)) {
   try {
     unlinkSync(restartFile);

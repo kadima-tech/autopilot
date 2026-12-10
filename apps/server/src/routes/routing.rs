@@ -1,5 +1,4 @@
-//! The routing authoring endpoints. Every validation and dry run goes through the shared contract engine, so
-//! the native canvas, the ordered form and the control plane cannot drift.
+//! Validation and dry runs go through the shared contract engine, so the clients and the control plane cannot drift.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -74,7 +73,6 @@ fn sample_from(value: Option<&Value>) -> RoutingSample {
     }
 }
 
-/// `{ ok: false, error, report? }` with a 400.
 fn refused(refusal: Refusal) -> Response {
     let mut body = json!({ "ok": false, "error": refusal.error });
     if let Some(report) = refusal.report {

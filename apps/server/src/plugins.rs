@@ -1,13 +1,4 @@
-//! The built-in server plugins, and what the plugins in effect provide.
-//!
-//! Port of the parts of `apps/plugin-host/src/plugins` moved so far: the built-in
-//! plugin list (`builtins.ts`) and the harness definitions a reload puts in
-//! effect (`runtime.ts`). A built-in plugin's files are compiled in by
-//! `build.rs` from the repository's `plugins/` folder.
-//!
-//! A built-in whose manifest says `"server": { "runtime": "native" }` runs
-//! here only and the Node plugin host never loads it. So far that is the
-//! harness plugins, whose server half is their `definition.json`.
+//! Built-in plugins, compiled in by `build.rs` from the repository's `plugins/` folder.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -47,13 +38,9 @@ const SOURCES: &[BuiltinSource] = include!(concat!(env!("OUT_DIR"), "/builtin_pl
 
 pub struct BuiltinServerPlugin {
     pub manifest: PluginManifest,
-    /// The harnesses its `setup` defines.
     pub harnesses: Vec<HarnessDefinition>,
 }
 
-/// Every built-in server plugin. A file that does not parse stops the
-/// server: it is our own code, and starting without a harness or an
-/// integration would be a silent loss.
 pub fn builtin_server_plugins() -> &'static [BuiltinServerPlugin] {
     static PLUGINS: OnceLock<Vec<BuiltinServerPlugin>> = OnceLock::new();
     PLUGINS.get_or_init(|| {
@@ -78,12 +65,7 @@ fn builtin_server_plugin(id: &str) -> Option<&'static BuiltinServerPlugin> {
     builtin_server_plugins().iter().find(|plugin| plugin.manifest.id == id)
 }
 
-/// The harnesses the plugins in effect define, in the order a reload meets
-/// them. Two plugins must not define the same harness: the later one is left
-/// out as a whole rather than half-registered.
-///
-/// Not yet ported: harnesses an installed (isolated) plugin defines from its
-/// own process. Those are still put in effect by the TypeScript API only.
+/// A plugin whose harnesses clash with an earlier plugin's is left out as a whole.
 pub fn harnesses_in_effect(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<HarnessDefinition> {
     let mut harnesses: Vec<HarnessDefinition> = Vec::new();
     for plugin in active_plugins(installed) {
@@ -101,9 +83,6 @@ pub fn harnesses_in_effect(installed: &[autopilot_contracts::workspace::Installe
     harnesses
 }
 
-/// Put in effect the harnesses the enabled plugins define. Plugins are turned
-/// on and off through commands the TypeScript API still handles, so readers
-/// refresh before they use the registry.
 pub async fn refresh_harness_registry(db: &PgPool) -> Result<()> {
     let installed = list_plugins(db).await?;
     set_harness_definitions(harnesses_in_effect(&installed));
@@ -111,7 +90,6 @@ pub async fn refresh_harness_registry(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Node contributions of the plugins in effect, as `(plugin id, contribution)`.
 fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<(String, serde_json::Value)> {
     let mut contributions = Vec::new();
     for plugin in active_plugins(installed) {
@@ -127,23 +105,16 @@ fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlug
     contributions
 }
 
-/// What the plugins in effect provide: their tool keys, trackers and forges.
-///
-/// The plugin host records what they provide in `plugin_runtime`
-/// after every reload; this reads that record. Before the first reload there
-/// is none, and no plugin provides anything.
 pub async fn plugins_in_effect(db: &PgPool) -> sqlx::Result<PluginsInEffect> {
     let provides: Option<serde_json::Value> =
         sqlx::query_scalar("select provides from plugin_runtime where id = 'current'").fetch_optional(db).await?;
     Ok(provides.and_then(|provides| serde_json::from_value(provides).ok()).unwrap_or_default())
 }
 
-/// The keys of the tools the plugins in effect register.
 pub async fn plugin_tools_in_effect(db: &PgPool) -> sqlx::Result<HashSet<String>> {
     Ok(plugins_in_effect(db).await?.tools.into_iter().collect())
 }
 
-/// Put the built-in harness plugins in effect, as the server does at start. Tests only.
 #[cfg(test)]
 pub fn register_builtin_harnesses() {
     autopilot_contracts::harnesses::set_harness_definitions(harnesses_in_effect(

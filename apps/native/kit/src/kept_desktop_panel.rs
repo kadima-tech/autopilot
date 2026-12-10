@@ -1,14 +1,3 @@
-//! The workstream's Try tab: the finished ticket's virtual desktop, streamed
-//! into the app so the user can try what it built without leaving Autopilot.
-//!
-//! When a run in a project with a Linux virtual desktop ends, the computer
-//! suspends its desktop and keeps it. This panel shows where it stands, opens
-//! it (the user sees it starting), then reads its screen a few times a second
-//! and sends the mouse and keyboard to it. Everything goes through the control
-//! plane's `/api/workstreams/:id/desktop…`; the desktop's address and password
-//! stay on its computer. The wording and the pointer and key rules are in
-//! `autopilot_shared::kept_desktop`.
-
 use crate::WriteStatus;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::kept_desktop::{self as kept, KeptState, KeptView};
@@ -27,21 +16,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The key context of the focused screen.
 pub const CONTEXT: &str = "KeptDesktop";
 
-/// The keys the app binds that the desktop needs for itself.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("escape", NoAction {}, Some(CONTEXT))]
 }
 
-/// A screen nobody has drawn for this long stops being read.
 const IDLE: Duration = Duration::from_millis(2_000);
 
-/// How long to wait before reading the state again after a failed read.
 const RETRY: Duration = Duration::from_millis(1_500);
 
-/// The pixels a wheel line scrolls.
+/// Pixels per wheel line.
 const LINE: f32 = 40.;
 
 pub struct KeptDesktopPanel {
@@ -50,21 +35,18 @@ pub struct KeptDesktopPanel {
     view: KeptView,
     loaded: bool,
     status: WriteStatus,
-    /// Opening or suspending is in flight.
     switching: bool,
     picture: Option<Picture>,
     /// Pictures replaced by newer ones, released the next time the panel draws.
     retired: Vec<Arc<Image>>,
     focus: FocusHandle,
-    /// Where the screen was last drawn: left, top, width, height in window units.
+    /// Left, top, width, height in window units.
     bounds: Rc<Cell<(f32, f32, f32, f32)>>,
     last_drawn: Instant,
     streaming: bool,
-    /// Input waiting to be sent, with one request in flight at a time.
     queue: Vec<Value>,
     sending: bool,
     held: u8,
-    /// A fixture shows what it was given and never reads or sends anything.
     fixture: bool,
 }
 
@@ -90,8 +72,6 @@ impl KeptDesktopPanel {
         }
     }
 
-    /// Show the desktop of `workstream_id`: read where it stands, and stream
-    /// it while it is open. Called each time the tab is drawn.
     pub fn visit(&mut self, workstream_id: &str, cx: &mut Context<Self>) {
         if self.workstream_id != workstream_id {
             self.workstream_id = workstream_id.to_owned();
@@ -115,7 +95,6 @@ impl KeptDesktopPanel {
         }
     }
 
-    /// Show a state without asking the control plane, for a fixture rendering.
     pub fn show_fixture(&mut self, view: KeptView, picture: Option<Picture>) {
         self.fixture = true;
         self.loaded = true;
@@ -183,7 +162,6 @@ impl KeptDesktopPanel {
                     Ok(view) => this.view = view,
                     Err(error) => {
                         this.status.error = Some(error.message());
-                        // Where it stands now: it may be open after all, or gone.
                         this.load(cx);
                     }
                 }
@@ -195,7 +173,6 @@ impl KeptDesktopPanel {
         cx.notify();
     }
 
-    /// Read the screen until it closes or the tab is no longer drawn.
     fn stream(&mut self, cx: &mut Context<Self>) {
         if self.streaming || self.fixture {
             return;
@@ -240,7 +217,6 @@ impl KeptDesktopPanel {
                     cx.notify();
                 });
                 if failed {
-                    // The desktop may have suspended itself or gone: ask where it stands.
                     cx.background_executor().timer(RETRY).await;
                     let _ = this.update(cx, |this, cx| {
                         this.streaming = false;
@@ -259,7 +235,7 @@ impl KeptDesktopPanel {
         .detach();
     }
 
-    /// Send `event` to the desktop; pointer moves queued behind each other collapse to the newest.
+    /// Pointer moves queued behind each other collapse to the newest.
     fn send(&mut self, event: Value, cx: &mut Context<Self>) {
         if self.fixture || self.view.state != KeptState::Running {
             return;
@@ -297,7 +273,6 @@ impl KeptDesktopPanel {
         );
     }
 
-    /// The desktop pixel under a window position, with the current picture's size.
     fn point(&self, position: gpui::Point<gpui::Pixels>) -> Option<(u32, u32)> {
         let Some(Picture::Ready { size: Some(frame), .. }) = &self.picture else { return None };
         let (left, top, width, height) = self.bounds.get();

@@ -1,11 +1,3 @@
-//! The task details page, laid out as the pinned design settles it: back
-//! link, title and meta line, the status line with what happens next and the
-//! one action that moves the ticket on, what blocks it, then the brief and
-//! the phase's one primary result beside a rail of Follow-ups, Linked work
-//! and Recent activity. Narrower windows stack the rail below the results.
-//! The ticket's own controls (worker, design gate, checks, moves, runs) sit
-//! under the results.
-
 use super::{field, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
@@ -32,13 +24,10 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, KeyDownEvent, SharedString,
 };
 
-/// Runs shown before the history folds.
 const RUNS_SHOWN: usize = 3;
 
-/// The rail's width beside the results.
 const RAIL_WIDTH: f32 = 304.;
 
-/// A block of the page: a rule above it, then its heading.
 fn block(label: &'static str) -> gpui::Div {
     let base = theme().base;
     div()
@@ -57,7 +46,6 @@ fn block(label: &'static str) -> gpui::Div {
         )
 }
 
-/// A small-caps label over one of the ticket's own controls.
 fn section(label: &'static str) -> gpui::Div {
     div().flex().flex_col().gap(px(6.)).child(
         div()
@@ -86,8 +74,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// A human skips the open task's design gate. The reason is required; the
-    /// server records who skipped and when, and refuses anything but a human.
     fn skip_design(&mut self, id: String, cx: &mut Context<Self>) {
         if self.board.skip_busy {
             return;
@@ -140,8 +126,6 @@ impl PlanningScreen {
         );
     }
 
-    /// The design gate's one human control: Skip design while it blocks, and
-    /// the recorded skip with Re-enable once skipped.
     fn render_design_skip(&self, task: &ProjectTask, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let base = theme().base;
         let busy = self.board.skip_busy;
@@ -237,8 +221,6 @@ impl PlanningScreen {
         })
     }
 
-    /// Build a picker context from the app-wide catalog and this project's
-    /// shipped harness policy. No second catalog or policy is read.
     fn with_worker_ctx<T>(
         &self,
         cx: &gpui::App,
@@ -262,7 +244,6 @@ impl PlanningScreen {
         Some(f(&ctx))
     }
 
-    /// Start the task page's worker draft from the recorded choice.
     fn prime_worker(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(task) = self.task(id).cloned() else {
             self.board.worker = None;
@@ -441,7 +422,6 @@ impl PlanningScreen {
         out.into_any_element()
     }
 
-    /// Read the open ticket's brief; the board's summary leaves it out.
     fn load_brief(&mut self, id: String, cx: &mut Context<Self>) {
         if self.board.brief.key != id {
             self.board.brief = crate::Loaded {
@@ -483,8 +463,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Send the reviewed note to the project manager. Nothing is saved or
-    /// scheduled here: the project manager does that in the conversation.
     fn send_follow_up(&mut self, cx: &mut Context<Self>) {
         let Some((item, kind)) = self.board.follow_up.clone() else {
             return;
@@ -508,7 +486,6 @@ impl PlanningScreen {
         self.close_follow_up(cx);
     }
 
-    /// The follow-up review sheet, rendered last in the screen so it covers it.
     pub(crate) fn render_follow_up_sheet(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (item, kind) = self.board.follow_up.clone()?;
         let base = theme().base;
@@ -565,7 +542,6 @@ impl PlanningScreen {
         )
     }
 
-    /// Open a linked reference on its owning surface.
     fn open_link(&mut self, target: LinkTarget, cx: &mut Context<Self>) {
         match target {
             LinkTarget::Task(id) if self.task(&id).is_some() => self.open_task(id, cx),
@@ -574,7 +550,6 @@ impl PlanningScreen {
         }
     }
 
-    /// A link that calls back into this screen.
     fn screen_link(
         &self,
         id: impl Into<gpui::ElementId>,
@@ -594,7 +569,6 @@ impl PlanningScreen {
             cx.notify();
         });
         let Some(task) = self.task(id) else {
-            // Gone (moved to another project, deleted) or still loading.
             return screen::tab_body("task-detail")
                 .child(div().flex().child(back))
                 .child(EmptyNote::new(if self.tasks.loading {
@@ -738,7 +712,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// The brief, as the ticket's own text; a long one folds at a paragraph.
     fn render_brief(&self, task_id: &str, cx: &mut Context<Self>) -> gpui::Div {
         let base = theme().base;
         let brief = &self.board.brief;
@@ -793,8 +766,6 @@ impl PlanningScreen {
         }
     }
 
-    /// The one primary result for the ticket's phase, with an investigation
-    /// or discovery panel where the ticket has one.
     fn render_result(&self, task: &ProjectTask, detail: &TaskDetail, cx: &mut Context<Self>) -> gpui::Div {
         let base = theme().base;
         let tone = |t| color(theme().tone(t));
@@ -833,12 +804,8 @@ impl PlanningScreen {
             .children(self.render_discovery(task, cx))
     }
 
-    /// The ticket's own controls, which the design leaves to existing
-    /// surfaces: its worker, design gate, checks, moves and run history.
     fn render_ticket_controls(&self, task: &ProjectTask, detail: &TaskDetail, cx: &mut Context<Self>) -> gpui::Div {
         let base = theme().base;
-        // The newest workstream is the work under review: its checks sit on
-        // the ticket so the tests, the app and a screenshot are one click away.
         let checks = task.workstreams.first().map(|ws| {
             self.verify
                 .update(cx, |panel, _| panel.show(&ws.id, self.project_record.as_ref()));
@@ -893,8 +860,6 @@ impl PlanningScreen {
             .child(runs)
     }
 
-    /// The rail, in the design's order: Follow-ups, Linked work, Recent
-    /// activity. Each says plainly when it has nothing yet.
     fn render_detail_rail(&self, task: &ProjectTask, detail: &TaskDetail, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let base = theme().base;
         let tone = |t| color(theme().tone(t));
@@ -1020,9 +985,6 @@ impl PlanningScreen {
         vec![follow_ups, linked, activity]
     }
 
-    /// The result's screenshots as a row of previews, as many as the width
-    /// holds, with Earlier/More and the range. Nothing attached means no
-    /// gallery at all; one image hides the controls.
     fn render_gallery(&self, shots: &[AttachmentRef], cx: &mut Context<Self>) -> Option<gpui::Div> {
         if shots.is_empty() {
             return None;
@@ -1114,8 +1076,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// The full-size viewer, rendered last; focus moves in on open and back
-    /// where it was on close, and the gallery keeps its scroll position.
     pub(crate) fn render_viewer(
         &mut self,
         window: &mut gpui::Window,
@@ -1148,7 +1108,6 @@ impl PlanningScreen {
         ))
     }
 
-    /// The moves on offer. A move that cannot run says why, in text.
     fn render_detail_actions(
         &self,
         task: &ProjectTask,

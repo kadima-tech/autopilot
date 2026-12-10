@@ -68,7 +68,7 @@ export interface ParsedInvestigationRule {
 
 /*
  * A live system is a database, an API or a deployment. A command reaches one
- * through a #398 grant (a live-system target, its credential in the
+ * through an access grant (a live-system target, its credential in the
  * command's environment) or through one of the user's own logins on the
  * computer (`gcloud`, `aws`, `psql`, …). Reading it is retained; writing it
  * always asks, and no rule, hook or mode covers a write.
@@ -141,7 +141,7 @@ export interface InvestigationCheck {
 /* ------------------------------------------------------------------ */
 
 /**
- * A computer, an app on one, a live system reached through a #398 grant,
+ * A computer, an app on one, a live system reached through an access grant,
  * the Autopilot control plane itself, or one of the user's logins on a
  * computer (`gcloud`, `aws`, …), approved on first use.
  */

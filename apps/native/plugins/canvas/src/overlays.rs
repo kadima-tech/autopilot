@@ -1,7 +1,3 @@
-//! What opens over the canvas: a room full screen, a room's flow played
-//! frame by frame, two versions compared (and the earlier one restored),
-//! and the agent's pending change against the canvas.
-
 use super::model::{advance, Canvas, Frame, Representation, NO_LINK};
 use super::sheet::{self, Mode, Pick, SheetArt, SheetSpec};
 use super::{CanvasScreen, Overlay};
@@ -49,7 +45,6 @@ impl CanvasScreen {
         })
     }
 
-    /// A sheet at a fixed size, for the overlays.
     #[allow(clippy::too_many_arguments)]
     fn sheet_at(
         &self,
@@ -63,8 +58,7 @@ impl CanvasScreen {
     ) -> Div {
         let id = frame.id.clone();
         let entity = cx.entity();
-        // Playing, an action or an element a pointer acts on (a button, a
-        // link, or anything inside one) follows the frame's link.
+        // Playing, an action or anything inside an element a pointer acts on follows the frame's link.
         let acts: Vec<String> = frame
             .design
             .as_ref()
@@ -102,7 +96,6 @@ impl CanvasScreen {
         self.sheet_with(canvas, frame, (width, height), mode, key, Some(on_element), window)
     }
 
-    /// A frame's sheet at a size, drawn read-only unless `on_element` acts on a click.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sheet_with(
         &self,
@@ -229,8 +222,6 @@ impl CanvasScreen {
         .into_any_element()
     }
 
-    /// Start playing a room's flow: the given room, else the selection's,
-    /// else the first room with frames.
     pub(super) fn play(&mut self, room: Option<String>, cx: &mut Context<Self>) {
         let Some(canvas) = self.canvas() else {
             return;
@@ -298,10 +289,7 @@ impl CanvasScreen {
             return div().into_any_element();
         };
         let title = format!("{} · {} · {}", room.stamp, room.title, frame.name);
-        // An HTML or image screen has no drawn action inside it, so Play
-        // carries the action itself. A written screen's action, and a
-        // design's buttons and links, are in the screen, where they are
-        // clickable.
+        // An HTML or image screen has no drawn action inside it, so Play carries the action itself.
         let clickable = frame.kind == "screen"
             || frame.design.as_ref().is_some_and(|design| {
                 design
@@ -454,7 +442,6 @@ impl CanvasScreen {
             .into_any_element()
     }
 
-    /// The frames the agent's change adds or edits, before and after.
     fn render_compare(
         &mut self,
         close: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,

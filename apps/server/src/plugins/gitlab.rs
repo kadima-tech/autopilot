@@ -1,11 +1,3 @@
-//! GitLab as a forge (`autopilot.gitlab`): merge requests, comparisons and
-//! GitLab CI over the REST API (`/api/v4`), with the token from
-//! `GITLAB_TOKEN`/`GL_TOKEN` or the `glab` CLI. Same shape as every forge on
-//! purpose: the control plane calls a forge by method (`NativeForge::call`),
-//! so nothing outside this module names GitLab.
-//!
-//! The HTTP goes through [`Http`], so the tests answer for GitLab.
-
 mod ci;
 #[cfg(test)]
 mod tests;
@@ -72,7 +64,7 @@ impl NativeForge for GitLabForge {
     }
 }
 
-/// `baseUrl`: `GITLAB_HOST` as a URL, gitlab.com when unset.
+/// `GITLAB_HOST` as a URL, gitlab.com when unset.
 fn base_url(host: Option<&str>) -> String {
     let host = host.unwrap_or("gitlab.com");
     if host.starts_with("http") {
@@ -82,7 +74,7 @@ fn base_url(host: Option<&str>) -> String {
     }
 }
 
-/// `token`: `GITLAB_TOKEN`, `GL_TOKEN`, else what `glab auth status --show-token` prints.
+/// `GITLAB_TOKEN`, `GL_TOKEN`, else what `glab auth status --show-token` prints.
 async fn token() -> Option<String> {
     for name in ["GITLAB_TOKEN", "GL_TOKEN"] {
         if let Some(token) = std::env::var(name).ok().filter(|token| !token.is_empty()) {
@@ -95,7 +87,6 @@ async fn token() -> Option<String> {
     found
 }
 
-/// One request to GitLab.
 pub struct Request {
     pub method: &'static str,
     pub url: String,
@@ -103,7 +94,6 @@ pub struct Request {
     pub body: Option<Value>,
 }
 
-/// GitLab's answer: its status and body.
 pub struct Reply {
     pub status: u16,
     pub body: String,
@@ -114,15 +104,13 @@ impl Reply {
         (200..300).contains(&self.status)
     }
 
-    /// `res.json().catch(() => ({}))`.
+    /// `{}` when the body is not JSON.
     fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|_| json!({}))
     }
 }
 
-/// How requests reach GitLab; the tests answer for it.
 pub trait Http: Sync {
-    /// GitLab's reply, or why it could not be reached.
     fn send<'a>(&'a self, request: Request) -> BoxFuture<'a, Result<Reply, String>>;
 }
 
@@ -143,7 +131,7 @@ impl Http for LiveHttp {
     }
 }
 
-/// GitLab's own words for a refusal: `message`, `error`, else the HTTP status.
+/// `message`, `error`, else the HTTP status.
 fn refusal(payload: &Value, status: u16) -> String {
     ["message", "error"].iter().find_map(|key| js::to_string(payload.get(*key))).unwrap_or_else(|| format!("HTTP {status}"))
 }
@@ -160,7 +148,6 @@ fn or_null(value: Option<&Value>) -> Value {
     value.cloned().unwrap_or(Value::Null)
 }
 
-/// `parseRepoSlug(repo.remoteUrl) ?? repo.slug` of a `RepoRef`.
 fn repo_slug(repo: &Value) -> String {
     parse_repo_slug(text(repo, "remoteUrl")).or_else(|| js::to_string(repo.get("slug"))).unwrap_or_default()
 }
@@ -175,12 +162,11 @@ fn arg_text(args: &[Value], index: usize) -> String {
 
 static DRAFT_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:(?:draft|wip)\s*:|\[(?:draft|wip)\]|\((?:draft|wip)\))\s*").unwrap());
 
-/// `gitlabDraft`: GitLab marks a draft by a flag or by its title's prefix.
+/// GitLab marks a draft by a flag or by its title's prefix.
 pub fn gitlab_draft(mr: &Value) -> bool {
     flag(mr, "draft") || flag(mr, "work_in_progress") || DRAFT_PREFIX.is_match(text(mr, "title").unwrap_or_default())
 }
 
-/// `stripGitLabDraftPrefix`: the title without its draft markers.
 pub fn strip_draft_prefix(title: &str) -> String {
     let mut next = js::trim(title).to_string();
     while DRAFT_PREFIX.is_match(&next) {
@@ -238,7 +224,6 @@ fn partial(diffs: &[Value]) -> bool {
     diffs.iter().any(|diff| flag(diff, "too_large") || flag(diff, "collapsed"))
 }
 
-/// `comparisonFromDiffs`: a GitLab diff's change, in the shape every diff route answers with.
 fn comparison(diffs: &[Value], ahead_by: usize, commits: Vec<Value>, truncated: bool, url: String) -> Value {
     let files: Vec<Value> = diffs
         .iter()
@@ -254,7 +239,6 @@ fn comparison(diffs: &[Value], ahead_by: usize, commits: Vec<Value>, truncated: 
     json!({ "aheadBy": ahead_by, "commits": commits, "truncated": truncated, "url": url, "files": files, "patch": unified_patch(&compared) })
 }
 
-/// The GitLab API with one token, as one call uses it.
 pub struct GitLab<'a> {
     pub base: String,
     pub token: Option<String>,
@@ -473,9 +457,7 @@ impl GitLab<'_> {
         Ok(comparison(&diffs, commits.len(), listed, truncated, url))
     }
 
-    /// A merge request's own diff: GitLab's comparison is empty once the target
-    /// contains the source, and it refuses a source branch the merge deleted.
-    /// Paged to the same 300-file cap as a comparison.
+    /// GitLab's comparison is empty once the target contains the source, and refuses a deleted source branch; capped at 300 files.
     async fn change_request_diff(&self, remote_url: &str, number: f64) -> Result<Value, String> {
         let slug = parse_repo_slug(Some(remote_url)).ok_or_else(|| format!("Cannot parse the GitLab project from \"{remote_url}\""))?;
         let mut diffs: Vec<Value> = Vec::new();

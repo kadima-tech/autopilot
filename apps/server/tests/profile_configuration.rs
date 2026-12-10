@@ -82,9 +82,9 @@ async fn each_profile_keeps_its_own_harness_configuration_and_credentials() {
 
     // Each lists only its own accounts.
     let (_, listed) = get(&server, DEFAULT_PROFILE_ID, "/api/accounts").await;
-    assert_eq!(account_ids(&listed), [alpha.clone()], "{listed}");
+    assert_eq!(account_ids(&listed), std::slice::from_ref(&alpha), "{listed}");
     let (_, listed) = get(&server, B, "/api/accounts").await;
-    assert_eq!(account_ids(&listed), [bravo.clone()], "{listed}");
+    assert_eq!(account_ids(&listed), std::slice::from_ref(&bravo), "{listed}");
     let (_, harnesses) = get(&server, B, "/api/harnesses").await;
     assert!(!harnesses.to_string().contains(&alpha), "the harness view lists no other profile's account: {harnesses}");
 

@@ -1,11 +1,3 @@
-//! The project read model and the registries it reads answer as recorded:
-//! `GET /api/projects`, `GET /api/projects/:id`, a project's tracker
-//! connections and `project.reorder`, held to the answers the TypeScript
-//! handlers gave (see `tests/parity.rs` and `docs/server.md`).
-//!
-//! Connections are saved through the TypeScript command, so what their
-//! tracker computes is published on the row the way it is in use.
-
 mod support;
 
 use std::time::{Duration, Instant};
@@ -39,19 +31,14 @@ async fn run(db: &sqlx::PgPool, statements: &[&str]) {
     }
 }
 
-/// A command the TypeScript API runs, for setup; it must succeed.
 async fn setup(server: &Server, kind: &str, payload: Value) -> Value {
     let (status, answer) = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
     assert!(status == 200 && answer["ok"] == true, "{kind}: {answer}");
     answer
 }
 
-/// Projects with repositories on every kind of remote, checkouts, work in
-/// flight, harness settings and applications, and tracker connections in
-/// each auth state.
 async fn seed(server: &Server, db: &sqlx::PgPool) {
     run(db, &[
-        // The seeded project's repository lives in this run's temporary directory.
         "update repos set remote_url = '/srv/git/notes-api' where id = 'repo_notes'",
         "insert into profile_settings (owner_profile_id, key, value) values ('profile_default', 'harnessDefaults', '{\"defaultHarness\": \"codex\", \"allowedHarnesses\": [\"claude\", \"codex\"]}'::jsonb)",
         "insert into projects (id, name, slug, description, stage, organization, sort_order, configuration, external_source, workspace_count, open_workspace_count, last_active_at, created_at)
@@ -79,7 +66,6 @@ async fn seed(server: &Server, db: &sqlx::PgPool) {
     ])
     .await;
 
-    // A token that expires two seconds after it is saved, with no refresh token to renew it.
     let expiring = chrono::Utc::now() + chrono::Duration::seconds(62);
     let expiring = expiring.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     for (name, provider, enabled, config) in [
@@ -99,7 +85,6 @@ async fn seed(server: &Server, db: &sqlx::PgPool) {
                 last_synced_at = '2026-11-02T00:00:00Z'
           where project_id = 'proj_web' and name = 'Linear'",
         "update project_integrations set status = '{\"state\": \"weird\", \"message\": \"\"}'::jsonb where project_id = 'proj_web' and name = 'Linear (no team)'",
-        // A provider no plugin provides, with a name to fall back from.
         "insert into project_integrations (id, project_id, provider, name, config) values
            ('int_jira000001', 'proj_ops', 'jira', '', '{\"apiKey\": \"j\", \"site\": {\"token\": \"t\", \"url\": \"https://x\"}}'::jsonb)",
     ])
@@ -137,7 +122,6 @@ async fn project_reorder(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The reorder reaches a client holding `/api/stream` as the `projects` hint.
 async fn stream(server: &Server) {
     let mut response = server.http.get(format!("{}/api/stream", server.base)).bearer_auth(TOKEN).send().await.expect("opening the stream");
     assert_eq!(response.status(), 200);

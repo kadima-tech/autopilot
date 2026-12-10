@@ -1,8 +1,4 @@
-//! A control-plane restart while a taken completion is still being finished
-//! (`CompletedRunNotRerun` in `verification/leases`): the completion was
-//! fenced and the run row written, and the capture step was still running
-//! on the worker when the server stopped. The restarted server must finish
-//! the run from the completion it took, not queue it to run again.
+//! `CompletedRunNotRerun` in `verification/leases`: a restart mid-capture finishes the taken completion.
 
 mod support;
 
@@ -63,7 +59,6 @@ async fn a_restart_while_a_taken_completion_is_finishing_does_not_rerun_the_run(
     let taken = rows_json(&db, "select r.status in ('leased', 'running') as in_flight, r.summary, r.finished_at is not null as finished, l.status as lease from runs r join leases l on l.run_id = r.id where r.id = 'run_taken'").await;
     assert_eq!(taken, json!([{ "in_flight": true, "summary": "done", "finished": true, "lease": "completed" }]), "the completion is taken and the capture step runs");
 
-    // The control plane restarts while the capture step runs on the worker.
     drop(server);
     worker.until(None).await;
     let server = start(&data_dir, &database.url).await;

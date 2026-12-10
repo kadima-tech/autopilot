@@ -1,13 +1,4 @@
-/**
- * Checking a value against a schema in the API reference, the way the
- * contract tests and the example checks both need it.
- *
- * Schemas written in `docs/api/*.yaml` are made strict for checking: an
- * object may carry only the fields it documents, so a field the API sends but
- * the reference leaves out is a documentation bug (the published reference
- * stays open, so clients tolerate fields added later). Components generated
- * from the code's own types (`x-generated`) are left as the types say.
- */
+/** Hand-written schemas are made strict for checking, so an undocumented field is a documentation bug; `x-generated` components stay as their types say. */
 import Ajv2020 from "ajv/dist/2020.js";
 import type { JsonSchema } from "./schema";
 

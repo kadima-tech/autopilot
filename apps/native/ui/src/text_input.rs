@@ -1,11 +1,4 @@
-//! A text field, single-line or multi-line ([`TextInput::multiline`]). GPUI
-//! 0.2.2 ships no text input, so this adapts its `examples/input.rs`: IME
-//! through `EntityInputHandler`, grapheme-aware editing, selection, clipboard,
-//! and scrolling to the cursor.
-//!
-//! Keys are the composer keymap everywhere: Enter submits, ⌘Enter submits
-//! "now", and Shift+Enter inserts a newline in a multi-line field. An Enter
-//! that commits an IME composition never submits.
+//! GPUI 0.2.2 ships no text input, so this adapts its `examples/input.rs`.
 
 mod area;
 
@@ -48,8 +41,6 @@ actions!(
 
 pub const CONTEXT: &str = "TextInput";
 
-/// `field` wrapped so Enter in it is a newline, as in a web textarea; the
-/// form around it submits on ⌘Enter ([`InputEvent::Submit`] with `now`).
 pub fn newline_on_enter(field: &Entity<TextInput>) -> gpui::Div {
     let input = field.clone();
     div()
@@ -89,7 +80,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 pub enum InputEvent {
-    /// Enter. `now` is ⌘Enter (deliver immediately, interrupting a turn).
+    /// `now` is ⌘Enter.
     Submit { now: bool },
 }
 
@@ -142,57 +133,45 @@ impl TextInput {
         }
     }
 
-    /// A field that wraps and takes Shift+Enter as a newline, growing from one
-    /// row to `max_rows` before it scrolls.
     pub fn multiline(mut self, max_rows: usize) -> Self {
         self.multiline = true;
         self.max_rows = max_rows.max(1);
         self
     }
 
-    /// Place the field in the window's tab order. Multiline composers use
-    /// this so Tab reaches the selector and actions around them.
     pub fn tab_index(mut self, index: isize) -> Self {
         self.focus_handle = self.focus_handle.clone().tab_index(index).tab_stop(true);
         self
     }
 
-    /// No border, fill or padding: the field sits inside a box that draws
-    /// them (the sidebar search, the command palette).
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
     }
 
-    /// A multiline field whose first line is a heading: larger and bold, as
-    /// a note's title on the first line of the note.
     pub fn heading_first_line(mut self) -> Self {
         self.heading = true;
         self
     }
 
-    /// A multiline field that starts `rows` tall.
     pub fn min_rows(mut self, rows: usize) -> Self {
         self.min_rows = rows.max(1);
         self.max_rows = self.max_rows.max(self.min_rows);
         self
     }
 
-    /// `maxLength`: at most `units` UTF-16 code units; typing or pasting past
-    /// it keeps what fits.
+    /// `units` counts UTF-16 code units.
     pub fn max_len(mut self, units: usize) -> Self {
         self.max_len = Some(units);
         self
     }
 
-    /// A password field: shows one `*` per byte, so layout offsets still map
-    /// onto the content, and refuses copy and cut.
+    /// One `*` per byte, so layout offsets still map onto the content.
     pub fn secret(mut self) -> Self {
         self.secret = true;
         self
     }
 
-    /// An IME composition is in progress (marked text).
     pub fn is_composing(&self) -> bool {
         self.marked_range.is_some()
     }
@@ -209,7 +188,6 @@ impl TextInput {
         self.placeholder = placeholder.into();
     }
 
-    /// Insert a line break at the cursor, as Shift+Enter does.
     pub fn insert_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.newline(&Newline, window, cx);
     }
@@ -218,7 +196,6 @@ impl TextInput {
         self.set_text("", cx);
     }
 
-    /// Replace the content and put the cursor at its end.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
         let end = self.content.len();
@@ -269,7 +246,6 @@ impl TextInput {
         self.move_to(line.end, cx);
     }
 
-    /// The hard line holding the cursor; the whole text when single-line.
     fn current_line(&self) -> Range<usize> {
         if !self.multiline {
             return 0..self.content.len();
@@ -295,7 +271,6 @@ impl TextInput {
         };
         let line_height = layout.line_height();
         let at = layout.position(self.cursor_offset());
-        // Down leaves the cursor's own row, which may be a taller heading.
         let step = if rows > 0. {
             layout.line_height_at(self.cursor_offset())
         } else {
@@ -352,8 +327,6 @@ impl TextInput {
     ) {
         window.focus(&self.focus_handle);
         let index = self.index_for_mouse_position(event.position);
-        // Double-click selects the word under the pointer. A plain press or a
-        // drag still moves the caret and extends a selection as before.
         if event.click_count >= 2 {
             self.is_selecting = false;
             self.selected_range = word_range_at(&self.content, index);
@@ -495,8 +468,6 @@ impl TextInput {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
     }
 
-    /// What the field shows (the placeholder while empty) and its text runs,
-    /// with the IME's marked range underlined.
     fn display_runs(&self, style: &TextStyle) -> (SharedString, Vec<TextRun>) {
         let (display_text, text_color) = if self.content.is_empty() {
             (self.placeholder.clone(), color(theme().base.faint).into())
@@ -764,7 +735,6 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
-        // Keep the cursor in view: scroll just far enough, never past the start.
         let cursor_x = line.x_for_index(cursor);
         let width = bounds.size.width - px(2.);
         let mut scroll_x = input.scroll_x;
@@ -904,7 +874,6 @@ impl Render for TextInput {
     }
 }
 
-/// The longest prefix of `text` that is at most `units` UTF-16 code units.
 fn fit_utf16(text: &str, units: usize) -> &str {
     let mut used = 0;
     for (ix, ch) in text.char_indices() {

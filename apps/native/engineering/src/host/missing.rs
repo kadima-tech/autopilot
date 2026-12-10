@@ -1,6 +1,3 @@
-//! What stands in for a view whose plugin is installed on the control plane
-//! but whose code this computer does not have.
-
 use autopilot_plugin::View;
 use autopilot_ui::EmptyNote;
 use gpui::{div, prelude::*, AnyView, App, AppContext, Context, Entity, SharedString, Window};

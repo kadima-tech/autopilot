@@ -1,7 +1,3 @@
-//! `/api/worker`, the workers' WebSocket, held by the worker hub
-//! (`domain/worker_hub.rs`). Outside operator auth: a worker proves itself in
-//! its `hello`.
-
 use axum::extract::{Request, State};
 use axum::response::Response;
 use axum::routing::get;

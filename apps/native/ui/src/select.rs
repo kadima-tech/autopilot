@@ -1,7 +1,4 @@
-//! `<select>`: a field-styled trigger that opens a list of options below
-//! it. The chosen value is controlled by the caller; only whether the menu
-//! is open lives in the element (keyed by its id), so a screen does not
-//! track it.
+//! Only whether the menu is open lives in the element, keyed by its id; the caller controls the chosen value.
 
 use crate::events::SelectHandler;
 use crate::popover;
@@ -47,31 +44,26 @@ impl Select {
         }
     }
 
-    /// The inline size a composer row uses: small text, tight padding.
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
     }
 
-    /// Open the menu above the trigger, for a control at the window's foot.
     pub fn upward(mut self) -> Self {
         self.upward = true;
         self
     }
 
-    /// A composer control: no resting border or fill, only hover and focus.
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
     }
 
-    /// A keyboard tab stop with the focus ring its caller already owns.
     pub fn focus_handle(mut self, handle: FocusHandle, tab_index: isize) -> Self {
         self.focus = Some((handle, tab_index));
         self
     }
 
-    /// The control's accessible name, shown as its tooltip.
     pub fn tooltip_text(mut self, text: impl Into<SharedString>) -> Self {
         self.tip = Some(text.into());
         self
@@ -87,14 +79,11 @@ impl Select {
         self
     }
 
-    /// Shown when nothing is selected.
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
         self
     }
 
-    /// What the trigger reads instead of the chosen option's menu row, where
-    /// the row is too wordy for it.
     pub fn display(mut self, text: impl Into<SharedString>) -> Self {
         self.display = Some(text.into());
         self
@@ -105,7 +94,7 @@ impl Select {
         self
     }
 
-    /// Called with the index the user picked, including the current one.
+    /// Called even when the user picks the current option.
     pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self
@@ -280,7 +269,6 @@ impl RenderOnce for Select {
             }
         });
 
-        // Upward, the menu is anchored at the trigger's top edge.
         let (before, after) = match (menu, self.upward) {
             (Some(menu), true) => (Some(menu), None),
             (menu, _) => (None, menu),

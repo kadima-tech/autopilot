@@ -1,5 +1,3 @@
-//! The project vault as the app uses it: sealing a file from a checkout into
-//! the `project.vault.file.save` payload, and the Vault page's wording.
 //! Plaintext is read and encrypted here and never leaves this module.
 
 use crate::present::relative_time;
@@ -27,9 +25,7 @@ fn mode_of(_: &std::fs::Metadata) -> u32 {
     0o600
 }
 
-/// Read `path` inside the checkout at `root`, encrypt it under the vault key
-/// for this project, repository and path, and build the save command's
-/// payload: ciphertext and metadata only.
+/// Encrypted under the vault key for this project, repository and path; the payload is ciphertext and metadata only.
 pub fn save_payload(
     vault_key: &str,
     project_id: &str,
@@ -103,7 +99,6 @@ pub fn local_sources_line(sources: &[RepositoryLocalSource]) -> Option<String> {
     (!names.is_empty()).then(|| format!("Checkout on {}", names.join(", ")))
 }
 
-/// Where this computer has `repo_id` checked out, if it said so.
 pub fn checkout_here<'a>(
     sources: &'a [RepositoryLocalSource],
     repo_id: &str,
@@ -126,8 +121,6 @@ pub fn file_line(file: &ProjectVaultFileView, now: i64) -> String {
     )
 }
 
-/// The banner after the ticked files were sent: how many are stored, and
-/// each one that was not, with the reason.
 pub fn stored_note(stored: usize, failures: &[String]) -> String {
     let files = |count: usize| format!("{count} file{}", if count == 1 { "" } else { "s" });
     match (stored, failures.is_empty()) {

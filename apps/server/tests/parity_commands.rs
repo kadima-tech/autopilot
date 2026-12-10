@@ -1,13 +1,3 @@
-//! Command types moved to the server answer as recorded: the vault and
-//! credential writes (`harness.vault.save`, `rewrap`, `rotate`,
-//! `harness.credential.save`, `project.vault.file.save`, `remove`),
-//! `initiative.edit`, `projectNote.promote` and moving and removing a
-//! repository (`project.assignRepository`, `removeRepository`,
-//! `repository.linkCheckout`), with their refusals and the
-//! rows each leaves. Also the messages they announce: the vault push the
-//! worker hub acts on, and the `planning` and `board` hints open clients
-//! read. See `tests/support/parity.rs` and `docs/server.md`.
-
 mod support;
 
 use std::time::{Duration, Instant};
@@ -64,8 +54,6 @@ fn recipient(kind: &str, id: &str, fingerprint: Value) -> Value {
     json!({ "kind": kind, "id": id, "fingerprint": fingerprint, "envelope": sealed(KEY) })
 }
 
-/// The vault, its wrapped copies, a profile's credential, project files and
-/// the key rotation that swaps every ciphertext at once.
 async fn vault_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "command-vault");
     run(db, &[
@@ -222,8 +210,6 @@ async fn vault_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// An initiative through its life: refused items and evidence, every
-/// operation, sign-off and reopening, with the events each change records.
 async fn initiatives(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "command-initiatives");
     let change = |change: Value| command("initiative.edit", json!({ "projectId": "proj_notes", "change": change }));
@@ -356,7 +342,6 @@ async fn initiatives(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Promoting a shaping note into a ticket, and every note that cannot be.
 async fn note_promotion(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "command-note-promote");
     run(db, &[
@@ -402,7 +387,6 @@ async fn note_promotion(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Moving a repository between projects with its work, and removing one no work used.
 async fn repositories(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "command-repositories");
     run(db, &[
@@ -459,8 +443,6 @@ async fn repositories(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// An initiative change reaches a client holding `/api/stream` as the
-/// `planning` hint, and a promotion as the `board` hint.
 async fn stream(server: &Server, db: &sqlx::PgPool) {
     run(db, &["insert into project_notes (id, project_id, title, body, status) values ('note_stream', 'proj_notes', 'Streamed', '', 'shaping')"]).await;
     let mut response = server.http.get(format!("{}/api/stream", server.base)).bearer_auth(TOKEN).send().await.expect("opening the stream");

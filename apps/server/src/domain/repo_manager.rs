@@ -1,16 +1,4 @@
-//! Port of the mirror half of `apps/plugin-host/src/domain/repo-manager.ts`: where
-//! the mirrors and checkouts are, the git reads the diff routes make, and the
-//! mirror writes (cloning, configuring, fetching, fast-forwarding), run with
-//! the same arguments, environment, timeouts and error text as there.
-//!
-//! A write holds the mirror's advisory lock (`MIRROR_LOCK_KEY`), which the
-//! TypeScript `RepoManager` takes too, so the two processes never write one
-//! mirror at once. A fetch or clone carries the forge's credential, which only
-//! the TypeScript API's forge plugin has (`providers::forge_git_env`). The
-//! checkout writes a workstream lease and its completion make (`resetTo`,
-//! `commitAll`, `mergeFastForward`, the completion's diff reads and
-//! `checkMerge`) are here too, for the Rust run lifecycle; the TypeScript
-//! `RepoManager` keeps its copies for the runs it still owns.
+//! Mirror and checkout git operations; every mirror write holds the mirror's advisory lock (`MIRROR_LOCK_KEY`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,13 +18,11 @@ use crate::domain::ids::random_uuid;
 use crate::domain::providers::forge_git_env;
 use crate::domain::worker_hub::WorkerHub;
 
-/// `GIT_NETWORK_TIMEOUT_MS`: generous, since the control plane may be a small machine cloning a large repository.
+/// Generous: the control plane may be a small machine cloning a large repository.
 pub const GIT_NETWORK_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 
-/// Node's `maxBuffer` for one git command's output.
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
 
-/// What `ensureMirrorConfig` writes on every `prepareMirror`.
 const MIRROR_CONFIG: [(&str, &str); 9] = [
     ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
     ("gc.auto", "0"),
@@ -57,8 +43,6 @@ pub fn home_path(data_dir: &Path, workstream_id: &str) -> PathBuf {
     data_dir.join("worktrees").join(workstream_id).join("home")
 }
 
-/// `mainPath`: a repository's main-branch checkout, for the planning view's
-/// terminals: beside, never inside, the workstream worktrees.
 pub fn main_path(data_dir: &Path, repo_id: &str) -> PathBuf {
     data_dir.join("main").join(repo_id)
 }
@@ -78,7 +62,6 @@ async fn read_capped(mut pipe: impl tokio::io::AsyncRead + Unpin) -> (Vec<u8>, b
     (out, false)
 }
 
-/// `git(args)`: trimmed stdout, or the message Node's `execFile` failed with.
 pub async fn git(args: &[&str]) -> Result<String, String> {
     git_with(args, &[], 0).await
 }
@@ -97,7 +80,7 @@ enum Failure {
     Message(String),
 }
 
-/// `git(args, undefined, extraEnv, timeoutMs)`; a timeout of 0 means none.
+/// A timeout of 0 means none.
 pub async fn git_with(args: &[&str], extra_env: &[(String, String)], timeout_ms: u64) -> Result<String, String> {
     let run = run_git(args, extra_env);
     let outcome = if timeout_ms == 0 {
@@ -106,7 +89,6 @@ pub async fn git_with(args: &[&str], extra_env: &[(String, String)], timeout_ms:
         tokio::time::timeout(Duration::from_millis(timeout_ms), run).await.unwrap_or(Err(Failure::Killed))
     };
     outcome.map_err(|failure| match failure {
-        // Node marks a child it killed for its buffer as `killed` too, which the timeout branch reads.
         Failure::Killed | Failure::Buffer(_) if timeout_ms > 0 => {
             let operation = if args.contains(&"clone") { "clone" } else { "fetch" };
             format!(
@@ -175,17 +157,13 @@ pub async fn merge_base(repo: &Path, left: &str, right: &str) -> Option<String> 
     (!first.is_empty()).then(|| first.to_string())
 }
 
-/// Whether `git rev-parse --git-dir` answers in `repo`: the mirror exists.
 pub async fn is_repository(repo: &Path) -> bool {
     git(&at(repo, &["rev-parse", "--git-dir"])).await.is_ok()
 }
 
-/// Why a mirror write did not happen.
 #[derive(Debug)]
 pub enum WriteError {
-    /// It needs a forge's credential and the TypeScript API, which holds it, is not linked.
     Unlinked,
-    /// What the TypeScript write would have failed with.
     Failed(String),
 }
 
@@ -204,7 +182,7 @@ impl From<String> for WriteError {
     }
 }
 
-/// One mirror's advisory lock on its own connection, closed (which releases the lock) if dropped mid-write.
+/// Dropping it mid-write closes its own connection, which releases the lock.
 struct MirrorLock {
     conn: Option<PoolConnection<Postgres>>,
     name: String,
@@ -231,7 +209,6 @@ impl Drop for MirrorLock {
 /// One waiter per mirror in this process, so a long write elsewhere holds one pool connection here, not one per request.
 static LOCAL_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Mutex::default);
 
-/// Runs `work` holding the mirror's lock, which `RepoManager.withLock` takes in the TypeScript API too.
 pub async fn with_mirror_lock<T>(db: &PgPool, mirror: &Path, work: impl std::future::Future<Output = T>) -> Result<T, String> {
     let name = mirror.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let local = LOCAL_LOCKS.lock().expect("mirror locks").entry(name.clone()).or_default().clone();
@@ -248,18 +225,15 @@ pub async fn with_mirror_lock<T>(db: &PgPool, mirror: &Path, work: impl std::fut
     Ok(result)
 }
 
-/// What [`Mirrors::ensure_home_checkout`] needs to know of a workstream and its repository.
 pub struct HomeCheckout<'a> {
     pub workstream_id: &'a str,
     pub repo_id: &'a str,
-    /// The repository's stored `mirror_path`.
     pub stored: &'a Path,
     pub remote_url: Option<&'a str>,
     pub branch: &'a str,
     pub base_branch: &'a str,
 }
 
-/// The mirror writes of `RepoManager`, for one control plane's data directory.
 pub struct Mirrors<'a> {
     pub db: &'a PgPool,
     pub data_dir: &'a Path,
@@ -276,7 +250,6 @@ impl Mirrors<'_> {
         forge_git_env(self.db, self.hub, remote_url).await
     }
 
-    /// `ensureMirror`: the mirror, cloned from `remote_url` when it is not a repository yet, with its config current.
     pub async fn ensure_mirror(&self, repo_id: &str, remote_url: Option<&str>) -> Result<PathBuf, WriteError> {
         let target = mirror_path(self.data_dir, repo_id);
         self.locked(&target, async {
@@ -292,7 +265,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `cloneMirror`: into a sibling, renamed into place, so a clone killed half-way never blocks the next attempt.
+    /// Clones into a sibling renamed into place, so a clone killed half-way never blocks the next attempt.
     async fn clone_mirror(&self, remote_url: &str, target: &Path) -> Result<(), WriteError> {
         let repos_dir = self.data_dir.join("repos");
         let name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -322,7 +295,7 @@ impl Mirrors<'_> {
         cloned
     }
 
-    /// `prepareMirror`: seeded from a local checkout when there is one, with `origin` still the real remote.
+    /// Seeded from a local checkout when there is one; `origin` stays the real remote.
     pub async fn prepare_mirror(&self, repo_id: &str, source_path: Option<&str>, remote_url: Option<&str>) -> Result<PathBuf, WriteError> {
         let mirror = self.ensure_mirror(repo_id, source_path.or(remote_url)).await?;
         if let (Some(_), Some(remote_url)) = (source_path, remote_url) {
@@ -331,7 +304,6 @@ impl Mirrors<'_> {
         Ok(mirror)
     }
 
-    /// `setRemote`: `origin` is the real remote, so pushes and base fetches reach it.
     pub async fn set_remote(&self, mirror: &Path, remote_url: &str) -> Result<(), WriteError> {
         self.locked(mirror, async {
             git(&at(mirror, &["remote", "set-url", "origin", remote_url])).await?;
@@ -340,7 +312,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `fetchBase`: one base branch into its tracking ref, answered as `(sha, ref)`.
+    /// Answers `(sha, tracking ref)`.
     pub async fn fetch_base(&self, mirror: &Path, remote_url: &str, base_branch: &str) -> Result<(String, String), WriteError> {
         let tracking = format!("refs/remotes/origin/{base_branch}");
         self.locked(mirror, async {
@@ -352,7 +324,6 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `fetchBranch`: one branch from a local checkout or a remote into the mirror's own branch.
     pub async fn fetch_branch(&self, mirror: &Path, from: &str, branch: &str) -> Result<(), WriteError> {
         self.locked(mirror, async {
             let env = self.env(from).await?;
@@ -363,7 +334,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `fastForward`: a compare-and-swap ref update; a target that moved is a conflict, never rewritten.
+    /// A compare-and-swap ref update: a target that moved is a conflict, never rewritten.
     pub async fn fast_forward(&self, mirror: &Path, source_ref: &str, target_branch: &str) -> Result<String, WriteError> {
         self.locked(mirror, async {
             let sha = rev_parse(mirror, source_ref).await?;
@@ -384,8 +355,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `usableMirror`: the stored mirror when it is a repository, else this
-    /// control plane's own path, cloned from the remote.
+    /// The stored mirror when it is a repository, else this control plane's own path, cloned from the remote.
     async fn usable_mirror(&self, repo_id: &str, stored: &Path, remote_url: Option<&str>) -> Result<PathBuf, WriteError> {
         if is_repository(stored).await {
             return Ok(stored.to_path_buf());
@@ -396,7 +366,6 @@ impl Mirrors<'_> {
         self.ensure_mirror(repo_id, Some(remote_url)).await
     }
 
-    /// `fetchRefspec`: one refspec from the remote, with the forge's credential.
     async fn fetch_refspec(&self, mirror: &Path, remote_url: &str, refspec: &str) -> Result<(), WriteError> {
         let env = self.env(remote_url).await?;
         self.locked(mirror, async {
@@ -406,9 +375,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `defaultBranchCommit`: a commit for the default branch that exists once
-    /// the mirror has any history: the fetched tracking ref, then (after
-    /// refreshing every branch) the local branch, HEAD, and any branch at all.
+    /// Tries the fetched tracking ref, then (after refreshing every branch) the local branch, HEAD, and any branch at all.
     async fn default_branch_commit(&self, mirror: &Path, remote_url: Option<&str>, default_branch: &str) -> Result<String, WriteError> {
         if let Some(remote_url) = remote_url.filter(|url| !js_trim(url).is_empty()) {
             if self.fetch_base(mirror, remote_url, default_branch).await.is_err() {
@@ -430,8 +397,7 @@ impl Mirrors<'_> {
         )))
     }
 
-    /// `ensureMainCheckout`: a detached worktree of the mirror that follows the
-    /// default branch's latest known commit while it is clean; local edits are kept.
+    /// Detached; follows the default branch's latest known commit while it is clean, so local edits are kept.
     pub async fn ensure_main_checkout(&self, repo_id: &str, stored: &Path, remote_url: Option<&str>, default_branch: &str) -> Result<PathBuf, WriteError> {
         let target = main_path(self.data_dir, repo_id);
         let mirror = self.usable_mirror(repo_id, stored, remote_url).await?;
@@ -455,10 +421,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `ensureHomeCheckout`: a workstream's `home` checkout, made when it is
-    /// missing. The branch comes from the remote when it is there; a local
-    /// branch is only fast-forwarded, never rewound; a branch that exists
-    /// nowhere starts from the base branch. An existing checkout is returned untouched.
+    /// A remote branch wins; a local branch is only fast-forwarded, never rewound; a branch that exists nowhere starts from the base.
     pub async fn ensure_home_checkout(&self, checkout: &HomeCheckout<'_>) -> Result<PathBuf, WriteError> {
         let home = home_path(self.data_dir, checkout.workstream_id);
         if home.join(".git").exists() {
@@ -480,7 +443,6 @@ impl Mirrors<'_> {
         Ok(home)
     }
 
-    /// `createBranch`: the branch at `base_ref`, unless it exists.
     pub async fn create_branch(&self, mirror: &Path, branch: &str, base_ref: &str) -> Result<(), WriteError> {
         self.locked(mirror, async {
             let local = format!("refs/heads/{branch}");
@@ -494,9 +456,7 @@ impl Mirrors<'_> {
         .await
     }
 
-    /// `resetTo`: the workstream's worktree on its branch, at the branch tip,
-    /// clean. With `keep`, what an interrupted attempt left uncommitted is
-    /// committed under that subject first; answers the kept commit.
+    /// With `keep`, an interrupted attempt's uncommitted work is first committed under that subject; answers that commit.
     pub async fn reset_to(&self, mirror: &Path, worktree: &Path, branch: &str, keep: Option<&str>) -> Result<Option<String>, WriteError> {
         self.locked(mirror, async {
             if let Some(parent) = worktree.parent() {
@@ -525,8 +485,7 @@ impl Mirrors<'_> {
     }
 }
 
-/// `keepLeftovers`: commit an interrupted attempt's uncommitted work when the
-/// worktree is on the branch and holds no merge in progress. Best-effort.
+/// Best-effort; only when the worktree is on the branch with no merge in progress.
 async fn keep_leftovers(worktree: &Path, branch: &str, subject: &str) -> Option<String> {
     if current_branch(worktree).await.ok()? != branch {
         return None;
@@ -538,7 +497,6 @@ async fn keep_leftovers(worktree: &Path, branch: &str, subject: &str) -> Option<
     commit_all(worktree, subject).await.ok().flatten().map(|commit| commit.sha)
 }
 
-/// `baseRefFor`: the fetched tracking ref with a remote, else the mirror's own branch.
 pub fn base_ref_for(remote_url: Option<&str>, base_branch: &str) -> String {
     if remote_url.is_some_and(|url| !js_trim(url).is_empty()) {
         format!("refs/remotes/origin/{base_branch}")
@@ -547,7 +505,6 @@ pub fn base_ref_for(remote_url: Option<&str>, base_branch: &str) -> String {
     }
 }
 
-/// `deleteRef`; a ref that is not there is not an error.
 pub async fn delete_ref(repo: &Path, reference: &str) {
     drop(git(&at(repo, &["update-ref", "-d", reference])).await);
 }
@@ -556,7 +513,6 @@ pub async fn current_branch(worktree: &Path) -> Result<String, String> {
     git(&at(worktree, &["rev-parse", "--abbrev-ref", "HEAD"])).await
 }
 
-/// What `commitAll` committed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
     pub sha: String,
@@ -564,7 +520,6 @@ pub struct Commit {
     pub files: Vec<String>,
 }
 
-/// `commitAll`: everything in the worktree as one commit; none when nothing changed.
 pub async fn commit_all(worktree: &Path, message: &str) -> Result<Option<Commit>, String> {
     git(&at(worktree, &["add", "-A"])).await?;
     if git(&at(worktree, &["status", "--porcelain"])).await?.is_empty() {
@@ -582,7 +537,7 @@ pub async fn commit_all(worktree: &Path, message: &str) -> Result<Option<Commit>
     Ok(Some(Commit { sha, subject, files }))
 }
 
-/// `mergeFastForward`: inside a live worktree, so its index and HEAD stay coherent; answers the new head.
+/// Runs inside a live worktree so its index and HEAD stay coherent.
 pub async fn merge_fast_forward(worktree: &Path, source_ref: &str) -> Result<String, String> {
     git(&at(worktree, &["merge", "--ff-only", source_ref])).await?;
     git(&at(worktree, &["rev-parse", "HEAD"])).await
@@ -591,12 +546,7 @@ pub async fn merge_fast_forward(worktree: &Path, source_ref: &str) -> Result<Str
 /// Where a workstream home's head is kept when a run's rewritten branch replaces it.
 pub const REPLACED_HEADS_PREFIX: &str = "refs/autopilot/replaced/";
 
-/// Move a workstream's home to what its run left on the run's own branch.
-///
-/// Usually a fast-forward. A run may also rewrite its own branch (a rebase,
-/// a reset); the branch is the run's, so its head then replaces the home's,
-/// and the replaced head is kept under `REPLACED_HEADS_PREFIX`. A home with
-/// uncommitted changes is never reset: that refusal is returned instead.
+/// A run may rewrite its own branch: its head then replaces the home's, the old head kept under `REPLACED_HEADS_PREFIX`; a dirty home is never reset.
 pub async fn adopt_run_head(worktree: &Path, source_ref: &str) -> Result<String, String> {
     let refused = match merge_fast_forward(worktree, source_ref).await {
         Ok(head) => return Ok(head),
@@ -611,24 +561,21 @@ pub async fn adopt_run_head(worktree: &Path, source_ref: &str) -> Result<String,
     git(&at(worktree, &["rev-parse", "HEAD"])).await
 }
 
-/// `diffStat`: the counts of `base..head`.
 pub async fn diff_stat(repo: &Path, base: &str, head: &str) -> Result<DiffStat, String> {
     Ok(parse_shortstat(&git(&at(repo, &["diff", "--shortstat", &format!("{base}..{head}")])).await?))
 }
 
-/// `branchDiffStat`: what a branch changed since it left its base, from the fetched base when there is one.
+/// Measured from the fetched base when there is one.
 pub async fn branch_diff_stat(repo: &Path, base_branch: &str, head: &str) -> Result<DiffStat, String> {
     let fetched = format!("refs/remotes/origin/{base_branch}");
     let base = if has_ref(repo, &fetched).await { fetched } else { base_branch.to_string() };
     Ok(parse_shortstat(&git(&at(repo, &["diff", "--shortstat", &format!("{base}...{head}")])).await?))
 }
 
-/// `commitsAhead`: how many commits `head_ref` has beyond `base_ref`; none when unreadable.
 pub async fn commits_ahead(repo: &Path, base_ref: &str, head_ref: &str) -> Option<u64> {
     git(&at(repo, &["rev-list", "--count", &format!("{base_ref}..{head_ref}")])).await.ok()?.parse().ok()
 }
 
-/// `releaseWorkstream`: keep the home's head under `refs/autopilot/released/<id>`, then remove its worktrees.
 pub async fn release_workstream(db: &PgPool, data_dir: &Path, mirror: &Path, workstream_id: &str) -> Result<(), String> {
     let home = home_path(data_dir, workstream_id);
     with_mirror_lock(db, mirror, async {
@@ -653,23 +600,19 @@ pub async fn release_workstream(db: &PgPool, data_dir: &Path, mirror: &Path, wor
     with_mirror_lock(db, mirror, async { drop(git(&at(mirror, &["worktree", "prune"])).await) }).await
 }
 
-/// `diffNames`: the paths `base..head` changed.
 pub async fn diff_names(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     let out = git(&at(repo, &["diff", "--name-only", &format!("{base}..{head}")])).await?;
     Ok(out.split('\n').filter(|line| !line.is_empty()).map(str::to_string).collect())
 }
 
-/// What `checkMerge` decided: `conflict` is none when git could not tell, with its words in `detail`.
+/// `conflict` is `None` when git could not tell; its words are in `detail`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeCheck {
     pub conflict: Option<bool>,
     pub detail: Option<String>,
 }
 
-/// `checkMerge`: whether `head_ref` merges cleanly into `base_ref`. A head
-/// containing the base tip is mergeable without a trial merge; otherwise
-/// the trial merge runs, once more if git failed for a reason other than a
-/// conflict (exit 1).
+/// A head containing the base tip skips the trial merge; a trial merge failing for a reason other than a conflict (exit 1) is retried once.
 pub async fn check_merge(repo: &Path, base_ref: &str, head_ref: &str) -> MergeCheck {
     for reference in [base_ref, head_ref] {
         if rev_parse(repo, reference).await.is_err() {
@@ -709,7 +652,6 @@ async fn remove_all(path: &Path) {
     drop(removed);
 }
 
-/// `ensureMirrorConfig`: the fetch mapping a normal clone gets, no auto-gc, and git kept inside a small control plane's memory.
 async fn ensure_mirror_config(mirror: &Path) -> Result<(), String> {
     for (index, (key, value)) in MIRROR_CONFIG.iter().enumerate() {
         let args = if index == 0 { vec!["config", "--replace-all", key, value] } else { vec!["config", key, value] };
@@ -778,7 +720,6 @@ pub async fn diff_numstat(repo: &Path, base: &str, head: &str) -> Result<Vec<Num
     Ok(parse_numstat(&git(&at(repo, &["diff", "--numstat", &format!("{base}..{head}")])).await?))
 }
 
-/// A live checkout against a base, working tree included.
 pub async fn diff_worktree(worktree: &Path, base: &str) -> Result<DiffResult, String> {
     let patch = git(&at(worktree, &["diff", "--no-color", base])).await?;
     let shortstat = git(&at(worktree, &["diff", "--shortstat", base])).await.unwrap_or_default();
@@ -836,7 +777,6 @@ mod tests {
         assert_eq!(commit_all(&repo, "empty").await.unwrap(), None);
         write(&repo, "a.txt", "one\n").await;
         let first = commit_all(&repo, "first").await;
-        // `diff-tree HEAD HEAD~1` has no parent on the root commit, as in TypeScript.
         assert!(first.is_err());
         git(&at(&repo, &["checkout", "-q", "-b", "work"])).await.unwrap();
         write(&repo, "a.txt", "two\n").await;

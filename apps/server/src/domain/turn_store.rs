@@ -1,7 +1,4 @@
-//! The turns of the chat surfaces whose turns are `chat_turns` rows (planning,
-//! breakout, canvas, design, supervisor), as this server leases them: each
-//! step is one statement on the row, so the fence, renewal and expiry hold
-//! whichever process wrote last.
+//! Leasing `chat_turns` rows: each step is one statement, so the fence, renewal and expiry hold whichever process wrote last.
 
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgExecutor};
@@ -14,7 +11,6 @@ pub const TURN_LEASE_TTL: &str = "60 seconds";
 
 pub type TurnRow = Map<String, Value>;
 
-/// One statement's row as JSON, so the columns read as the TypeScript `Row` did.
 async fn row_of<'e>(db: impl PgExecutor<'e>, sql: &str, binds: &[Option<&str>]) -> sqlx::Result<Option<TurnRow>> {
     let wrapped = format!("with x as ({sql}) select to_jsonb(x) from x");
     let mut query = sqlx::query_scalar::<_, Value>(&wrapped);
@@ -27,8 +23,7 @@ async fn row_of<'e>(db: impl PgExecutor<'e>, sql: &str, binds: &[Option<&str>]) 
     }))
 }
 
-/// `claimTurn`: move one queued turn to running for a runtime and bump its
-/// epoch. `None` when another dispatcher claimed it first.
+/// Bumps the epoch; `None` when another dispatcher claimed it first.
 pub async fn claim_turn(
     db: impl PgExecutor<'_>,
     turn_id: &str,
@@ -52,15 +47,12 @@ pub async fn claim_turn(
     .await
 }
 
-/// `fenceTurn`: the write must come from the runtime, lease and epoch that
-/// hold a running, unexpired turn of `surface`. A match renews the lease and
-/// answers the row (locked for the caller's transaction); `None` is stale.
+/// The write must come from the runtime, lease and epoch holding a running, unexpired turn; a match renews the lease and locks the row for the caller's transaction.
 pub async fn fence_turn(conn: &mut PgConnection, surface: &str, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<TurnRow>> {
     fence_turn_in(conn, &[surface], runtime_id, fence).await
 }
 
-/// `fenceTurn` over a source's surfaces: a PM, breakout or canvas lease
-/// message names `planning` in the v1 protocol, whichever the turn is.
+/// A PM, breakout or canvas lease message names `planning` in the v1 protocol, whichever the turn is.
 pub async fn fence_turn_in(conn: &mut PgConnection, surfaces: &[&str], runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<TurnRow>> {
     let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
     let epoch = epoch.to_string();
@@ -81,7 +73,6 @@ pub async fn fence_turn_in(conn: &mut PgConnection, surfaces: &[&str], runtime_i
     Ok(turn)
 }
 
-/// How a turn ended, with what `finishTurn` records.
 pub struct Finish<'a> {
     pub status: &'a str,
     pub error: Option<&'a str>,
@@ -89,8 +80,7 @@ pub struct Finish<'a> {
     pub progress: Option<&'a str>,
 }
 
-/// `finishTurn`: end a queued or running turn and remember how its account
-/// fared. The row only when this call ended it.
+/// Remembers how the turn's account fared; the row only when this call ended it.
 pub async fn finish_turn(conn: &mut PgConnection, turn_id: &str, finish: &Finish<'_>) -> sqlx::Result<Option<TurnRow>> {
     let turn = row_of(
         &mut *conn,
@@ -107,7 +97,6 @@ pub async fn finish_turn(conn: &mut PgConnection, turn_id: &str, finish: &Finish
     Ok(turn)
 }
 
-/// `queuedTurns`: the oldest queued turns of a surface.
 pub async fn queued_turns(db: impl PgExecutor<'_>, surface: &str, limit: i64) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar("select id from chat_turns where status = 'queued' and surface = $1 order by created_at, id limit $2")
         .bind(surface)
@@ -116,19 +105,16 @@ pub async fn queued_turns(db: impl PgExecutor<'_>, surface: &str, limit: i64) ->
         .await
 }
 
-/// A running turn as expiry and recovery read it.
 pub struct HeldTurn {
     pub id: String,
     pub runtime_id: Option<String>,
     pub chat_id: String,
 }
 
-/// `runningTurns`.
 pub async fn running_turns(db: impl PgExecutor<'_>, surface: &str) -> sqlx::Result<Vec<HeldTurn>> {
     held(db, "select id, runtime_id, chat_id from chat_turns where status = 'running' and surface = $1", surface).await
 }
 
-/// `expiredTurns`.
 pub async fn expired_turns(db: impl PgExecutor<'_>, surface: &str) -> sqlx::Result<Vec<HeldTurn>> {
     held(db, "select id, runtime_id, chat_id from chat_turns where status = 'running' and expires_at <= now() and surface = $1", surface).await
 }
@@ -138,7 +124,6 @@ async fn held(db: impl PgExecutor<'_>, sql: &str, surface: &str) -> sqlx::Result
     Ok(rows.into_iter().map(|(id, runtime_id, chat_id)| HeldTurn { id, runtime_id, chat_id: chat_id.unwrap_or_default() }).collect())
 }
 
-/// The running turns each runtime holds on these surfaces, for dispatch's slots.
 pub async fn running_per_runtime(db: impl PgExecutor<'_>, surfaces: &[&str]) -> sqlx::Result<Vec<(String, i64)>> {
     sqlx::query_as(
         "select runtime_id, count(*)::bigint from chat_turns
@@ -157,8 +142,7 @@ pub async fn next_expiry(db: impl PgExecutor<'_>, surfaces: &[&str]) -> sqlx::Re
         .await
 }
 
-/// `noteWaiting`: record why a queued turn has not started. True when the
-/// reason changed, so the caller tells the chat; the same answer is not news.
+/// True when the reason changed, so the caller tells the chat.
 pub async fn note_waiting(db: impl PgExecutor<'_>, turn_id: &str, reason: &str) -> sqlx::Result<bool> {
     let changed: Option<String> =
         sqlx::query_scalar("update chat_turns set waiting = $2 where id = $1 and status = 'queued' and waiting is distinct from $2 returning id")
@@ -169,10 +153,9 @@ pub async fn note_waiting(db: impl PgExecutor<'_>, turn_id: &str, reason: &str) 
     Ok(changed.is_some())
 }
 
-/// Statuses during which a turn holds its chat (`ACTIVE_TURN_STATUSES`).
+/// Statuses during which a turn holds its chat.
 pub const ACTIVE_TURN_STATUSES: &str = "('queued','leased','running','pending_approval')";
 
-/// `String(row[key])` for a present, non-null column.
 pub fn text(row: &TurnRow, key: &str) -> Option<String> {
     match row.get(key)? {
         Value::Null => None,
@@ -181,17 +164,15 @@ pub fn text(row: &TurnRow, key: &str) -> Option<String> {
     }
 }
 
-/// A present, non-empty id column.
 pub fn id(row: &TurnRow, key: &str) -> Option<String> {
     text(row, key).filter(|value| !value.is_empty())
 }
 
-/// The row one statement with one text parameter answers, as JSON.
 pub async fn row(db: impl PgExecutor<'_>, sql: &str, bind: &str) -> sqlx::Result<Option<TurnRow>> {
     row_of(db, sql, &[Some(bind)]).await
 }
 
-/// `queuedTurns` across a source's surfaces, oldest first, as whole rows.
+/// Oldest first, as whole rows.
 pub async fn queued_turn_rows(db: impl PgExecutor<'_>, surfaces: &[&str], limit: i64) -> sqlx::Result<Vec<TurnRow>> {
     let rows: Vec<Value> = sqlx::query_scalar(
         "select to_jsonb(t) from chat_turns t where status = 'queued' and surface = any($1::text[]) order by created_at, id limit $2",
@@ -203,18 +184,15 @@ pub async fn queued_turn_rows(db: impl PgExecutor<'_>, surfaces: &[&str], limit:
     Ok(rows.into_iter().filter_map(|row| row.as_object().cloned()).collect())
 }
 
-/// `latestTurn`: the newest turn of a chat on any surface, workstream runs included.
+/// The newest turn of a chat on any surface, workstream runs included.
 pub async fn latest_turn(db: impl PgExecutor<'_>, surface: &str, chat_id: &str) -> sqlx::Result<Option<TurnRow>> {
     row_of(db, "select * from chat_turns_all where surface = $1 and chat_id = $2 order by created_at desc, id desc limit 1", &[Some(surface), Some(chat_id)]).await
 }
 
-/// `activeTurn`: the turn holding a chat now, if any.
 pub async fn active_turn(db: impl PgExecutor<'_>, surface: &str, chat_id: &str) -> sqlx::Result<Option<TurnRow>> {
     row_of(
         db,
-        // A workstream run stopped for a steer holds the chat until its worker
-        // reports the end: the steer is delivered then, on top of the work the
-        // stopped run kept.
+        // A workstream run stopped for a steer holds the chat until its worker reports the end; the steer is delivered then.
         &format!(
             "select * from chat_turns_all where surface = $1 and chat_id = $2
                 and (status in {ACTIVE_TURN_STATUSES} or surface = 'workstream' and id in (select run_id from run_steering_interrupts))

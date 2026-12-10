@@ -1,6 +1,4 @@
-//! A project's workflow as the app reads and saves it. A project that never
-//! saved one reads the default. A saved workflow lists only its own nodes.
-//! The document is `autopilot_contracts::project_workflow`.
+//! A project that never saved a workflow reads the default; a saved one lists only its own nodes.
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 pub use autopilot_contracts::project_workflow::{
@@ -13,13 +11,10 @@ fn path(project_id: &str) -> String {
 }
 
 impl ApiClient {
-    /// `GET /api/projects/:id/workflow`: the saved workflow, or the default.
     pub fn project_workflow(&self, project_id: &str) -> ApiResult<ProjectWorkflowView> {
         self.get_json(&path(project_id))
     }
 
-    /// `PUT /api/projects/:id/workflow`. A workflow with two Project Leads, or a
-    /// link to a node it does not list, is refused with the control plane's message.
     pub fn save_project_workflow(&self, project_id: &str, workflow: &ProjectWorkflow) -> ApiResult<ProjectWorkflowView> {
         let body = json!({ "workflow": workflow });
         let answer = self.send_json("PUT", &path(project_id), body)?;

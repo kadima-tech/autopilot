@@ -1,8 +1,3 @@
-//! The Workspace plugin: the Layout and Plugins sections it contributes to
-//! Settings, where the user decides which views the app has, in what order,
-//! with which tabs, and which plugins are on. Every change is a command to
-//! the control plane, so it reaches every computer.
-
 mod layout;
 mod plugins;
 
@@ -44,8 +39,6 @@ impl View for Tab {
     }
 }
 
-/// What both sections hold: the configuration as last served, and the one
-/// write in flight.
 struct Shared {
     context: ViewContext,
     app: Workspace,
@@ -53,7 +46,6 @@ struct Shared {
 }
 
 impl Shared {
-    /// Keeps `V` redrawn with the configuration the control plane serves.
     fn new<V: Section>(context: ViewContext, cx: &mut Context<V>) -> Self {
         cx.observe(&context.workspace, |this: &mut V, workspace, cx| {
             this.shared().app = workspace.read(cx).clone();
@@ -76,8 +68,6 @@ impl Shared {
 trait Section: Sized + 'static {
     fn shared(&mut self) -> &mut Shared;
 
-    /// Send one workspace command. Its effect arrives with the next served
-    /// configuration, never optimistically; only a refusal is shown here.
     fn send(&mut self, kind: &'static str, payload: Value, fallback: &'static str, cx: &mut Context<Self>) {
         let shared = self.shared();
         if shared.status.busy {
@@ -103,7 +93,6 @@ trait Section: Sized + 'static {
     }
 }
 
-/// Whether this build has the code for one client contribution.
 fn has_code(shared: &Shared, kind: &str, reference: &str) -> bool {
     let registry = &shared.context.registry;
     match kind {

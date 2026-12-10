@@ -1,10 +1,4 @@
-//! The design canvas's documents and their versions, in the plugin's own
-//! storage. Writes for one canvas run one at a time, so two batches never read
-//! the same revision and both write.
-//!
-//! A stored value is at most 256 KB, and a canvas of screens rebuilt from
-//! elements is larger (a screen is 10-30 KB). A large value is kept as parts:
-//! the key holds `{parts: n}` and `key.part0…` hold its JSON in pieces.
+//! A stored value is at most 256 KB, so a large one is kept as parts: the key holds `{parts: n}` and `key.part0…` the JSON in pieces.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -28,21 +22,17 @@ const TICKETS: &str = "ticket";
 const PART_CHARS: usize = 60_000;
 
 pub const STALE_MESSAGE: &str = "The canvas changed. Refresh the proposal before applying.";
-/// The history title of a design ticket's reset.
 pub const RESET_TITLE: &str = "Reset the proposals to start over";
 
-/// Where the canvas keeps its values, and who hears that one changed.
 pub trait CanvasBackend: Send + Sync {
     fn get<'a>(&'a self, collection: &'a str, key: &'a str) -> BoxFuture<'a, Result<Value>>;
     fn put<'a>(&'a self, collection: &'a str, key: &'a str, value: Value) -> BoxFuture<'a, Result<()>>;
     fn delete<'a>(&'a self, collection: &'a str, key: &'a str) -> BoxFuture<'a, Result<()>>;
-    /// A canvas changed: open views re-read it.
     fn changed<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()>;
     /// The time, as an ISO string.
     fn now(&self) -> String;
 }
 
-/// Why the store refused a change.
 #[derive(Debug)]
 pub enum StoreError {
     /// The canvas's own sentence (400).
@@ -99,7 +89,7 @@ pub enum Decision {
     Refresh,
 }
 
-/// A change to a design ticket's link; `None` keeps a field.
+/// `None` keeps a field.
 #[derive(Default)]
 pub struct LinkChange {
     pub view: Option<Option<String>>,
@@ -112,7 +102,7 @@ fn parts_of(value: &Value) -> Option<usize> {
     object.get("parts").and_then(Value::as_u64).map(|parts| parts as usize)
 }
 
-/// One lock per canvas key, so its writes run one at a time.
+/// Writes for one canvas run one at a time, so two batches never read the same revision and both write.
 fn lock_for(key: &str) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
     let mut locks = LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -174,8 +164,7 @@ impl CanvasStore<'_> {
         Ok(read_canvas(key, &self.read_large(DOCS, key).await?, &self.backend.now()))
     }
 
-    /// The version list. History written before versions were kept one per
-    /// value is a list of whole versions; it reads the same.
+    /// History stored as a list of whole versions reads the same.
     pub async fn history(&self, key: &str) -> Result<Vec<Value>> {
         Ok(self.backend.get(HISTORY, key).await?.as_array().map(|entries| entries.iter().map(summary).collect()).unwrap_or_default())
     }
@@ -204,15 +193,7 @@ impl CanvasStore<'_> {
         apply_ops(doc, &pending.ops, pending.by()).ok()
     }
 
-    /// Apply a batch. A user's batch, and an agent's that stays inside its own
-    /// open proposals, becomes a new version. Any other agent batch (and a
-    /// user's draft) is checked against the document and kept as the pending
-    /// change. It joins a pending change by the same author made against the
-    /// same revision and replaces one the canvas has moved past.
-    ///
-    /// A design ticket's isolated canvas (`isolated`) holds only its agent's
-    /// proposals, so every batch there applies at once; it refuses an app
-    /// room and a merge, so it can never change the application canvas.
+    /// On an isolated ticket canvas every batch applies at once, and an app room or a merge is refused.
     pub async fn apply(&self, key: &str, input: &Value, author: &str, title: Option<&str>, draft: bool, isolated: bool) -> StoreResult<ApplyOutcome> {
         let ops = parse_ops(input).map_err(StoreError::Invalid)?;
         if isolated {
@@ -245,7 +226,6 @@ impl CanvasStore<'_> {
                 author: Some(author.into()),
             },
         };
-        // Refuse a batch that would not apply now.
         apply_ops(&doc, &pending.ops, author)?;
         let next = CanvasDoc { pending: Some(pending), updated_at: self.backend.now(), ..doc };
         self.write_doc(&next).await?;
@@ -253,12 +233,12 @@ impl CanvasStore<'_> {
         Ok(ApplyOutcome::Pending { canvas: next, summary })
     }
 
-    /// A design ticket's link, kept beside its isolated canvas; none before it is picked up.
+    /// None before the ticket is picked up.
     pub async fn link(&self, key: &str) -> Result<Option<TicketLink>> {
         Ok(read_link(&self.backend.get(TICKETS, key).await?))
     }
 
-    /// Change a design ticket's link; the first change picks the ticket up.
+    /// The first change picks the ticket up.
     pub async fn set_link(&self, key: &str, change: LinkChange) -> Result<TicketLink> {
         let lock = lock_for(key);
         let _held = lock.lock().await;
@@ -275,10 +255,7 @@ impl CanvasStore<'_> {
         Ok(next)
     }
 
-    /// Reset a design ticket's isolated canvas to zero: no rounds, no
-    /// proposals, nothing pending and nothing chosen. It is a new version, so
-    /// history keeps what was there. A document that no longer reads starts
-    /// from an empty one, so a broken canvas can be recovered too.
+    /// A new version, so history keeps what was there; a document that no longer reads starts from an empty one.
     pub async fn reset_ticket(&self, key: &str) -> Result<CanvasDoc> {
         let canvas = {
             let lock = lock_for(key);
@@ -291,7 +268,7 @@ impl CanvasStore<'_> {
         Ok(canvas)
     }
 
-    /// Put an earlier version back as a new one; history is never rewritten.
+    /// History is never rewritten.
     pub async fn restore(&self, key: &str, revision: i64, title: Option<&str>) -> StoreResult<CanvasDoc> {
         let lock = lock_for(key);
         let _held = lock.lock().await;
@@ -362,7 +339,6 @@ impl CanvasStore<'_> {
         self.write_large(VERSIONS, &version_key(key, revision), json!({ "rooms": version["rooms"], "frames": version["frames"] })).await
     }
 
-    /// Keep one version's rooms and frames as their own value; returns its list entry.
     async fn keep_version(&self, key: &str, version: &CanvasVersion) -> Result<Value> {
         let whole = serde_json::to_value(version)?;
         self.keep(key, version.revision, &whole).await?;
@@ -370,7 +346,7 @@ impl CanvasStore<'_> {
     }
 }
 
-/// `n.toString(36)`.
+/// JavaScript `n.toString(36)`.
 fn radix36(mut n: i64) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     if n <= 0 {
@@ -385,7 +361,7 @@ fn radix36(mut n: i64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// The canvas plugin's storage in the server's database; a change is a `canvas` stream hint for its project.
+/// A change is a `canvas` stream hint for its project.
 pub struct LiveBackend<'a> {
     pub storage: crate::plugins::native::NativeStorage<'a>,
 }

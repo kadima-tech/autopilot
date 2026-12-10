@@ -82,8 +82,7 @@ pub struct BugReportSelection {
     pub project_task: Option<BugReportTitledRef>,
 }
 
-/// Which client filed the report. The shells that no longer exist stay
-/// accepted so older reports still read.
+/// Which client filed the report; retired shells stay accepted so older reports still read.
 #[contract]
 pub enum BugReportShell {
     Tauri,
@@ -165,8 +164,7 @@ pub struct BugReportEnvironment {
     pub time_zone: String,
 }
 
-/// Who made a call that failed: an engineering run, a canvas turn, a PM turn
-/// or a design turn (`BUG_REPORT_CALLER_KINDS`).
+/// Who made a call that failed: an engineering run, a canvas turn, a PM turn or a design turn.
 #[contract]
 pub enum BugReportCallerKind {
     Workstream,
@@ -185,9 +183,7 @@ pub struct BugReportComputerRuntime {
     pub status: String,
 }
 
-/// The computer the user was on when they reported, named the way an
-/// investigation target names it: the machine id both the app and a worker
-/// report, and the runtime registered for that machine when there is one.
+/// The computer the user was on, named the way an investigation target names it.
 #[contract]
 pub struct BugReportComputer {
     #[contract(max = 500)]
@@ -243,7 +239,7 @@ pub struct BugReportRequest {
     pub context: BugReportContext,
     #[contract(regex("^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", "", "The screenshot must be a PNG, JPEG or WebP data URL"))]
     pub screenshot: Option<Option<String>>,
-    /// Earlier reports of the same symptom ("still fails after #573"), by issue number.
+    /// Earlier reports of the same symptom, by issue number.
     #[contract(max = BUG_REPORT_MAX_EARLIER, items(positive), default)]
     pub earlier_issues: Vec<i64>,
 }
@@ -274,7 +270,6 @@ pub struct BugReportEarlierAttempt {
 
 #[view]
 pub struct BugReportResult {
-    /// Always true.
     pub ok: bool,
     pub dry_run: bool,
     pub issue: Option<BugReportIssue>,

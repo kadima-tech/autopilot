@@ -1,13 +1,4 @@
-//! The plugin host: this server decides which plugins are in effect, calls
-//! them and publishes what they provide. "The plugin host" in docs/server.md
-//! is the design.
-//!
-//! - **Built-in plugins** are native Rust compiled into this server
-//!   (`crate::plugins`).
-//! - **Each installed plugin** is a WebAssembly component in an
-//!   `autopilot-plugin-runner` process of its own (`process`), started with an
-//!   empty environment. Its storage and turn requests are answered here, and
-//!   its trackers are synced here (`installed_tracker`).
+//! Built-in plugins are native Rust (`crate::plugins`); each installed plugin is a WebAssembly component in its own `autopilot-plugin-runner` process with an empty environment.
 
 pub mod installed_tracker;
 pub mod integrations;
@@ -51,10 +42,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const DETECT_CACHE: Duration = Duration::from_secs(15);
 const AGENT_INSTRUCTIONS_MAX: usize = 4000;
 
-/// Why an installed plugin with a JavaScript server half does not start.
 const JAVASCRIPT_SERVER: &str = "Its server half is JavaScript, which this Autopilot no longer runs: rebuild it as WebAssembly (\"runtime\": \"wasm\", see the plugin guide)";
 
-/// The commands the plugin host runs.
 pub const COMMANDS: &[&str] = &[
     "plugin.install",
     "plugin.enable",
@@ -65,14 +54,12 @@ pub const COMMANDS: &[&str] = &[
     "project.integration.sync",
 ];
 
-/// How a tracker method's answer is wanted: with `notify`, as `{ result,
-/// notified }`, saying whether it changed the board.
+/// With `notify`, the answer is `{ result, notified }`.
 #[derive(Default, Clone, Copy)]
 pub struct TrackerCall {
     pub notify: bool,
 }
 
-/// The tracker whose settings and claim apply to a ticket.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTracker {
@@ -81,7 +68,6 @@ pub struct TaskTracker {
     pub ticket_noun: String,
 }
 
-/// A forge as its plugin describes it, without calling it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forge {
@@ -92,29 +78,24 @@ pub struct Forge {
     /// Its repository catalog lists the owners a repository can be created under.
     #[serde(default)]
     pub owners: bool,
-    /// It has a repository catalog (`repositories`), so it can create a repository.
     #[serde(default)]
     pub repositories: bool,
-    /// Whether it reports CI (`RepoProvider.ci`), and under what name.
     #[serde(default)]
     pub ci: bool,
     #[serde(default)]
     pub ci_label: Option<String>,
-    /// Whether its CI names a repository's default target (`ci.defaultTarget`).
     #[serde(default)]
     pub ci_default_target: bool,
-    /// What it calls a change request ("merge request"); "pull request" when unset.
+    /// "pull request" when unset.
     #[serde(default)]
     pub change_noun: Option<String>,
-    /// Whether it reads deployments, releases and tags (`RepoProvider.deployments`).
     #[serde(default)]
     pub deployments: bool,
-    /// The state a merged change request reads as (`mergedState`): GitHub's is `closed`.
+    /// The state a merged change request reads as: GitHub's is `closed`.
     #[serde(default)]
     pub merged_state: Option<String>,
 }
 
-/// What one plugin's `setup` registered, as its process reported it.
 #[derive(Debug, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 struct Setup {
@@ -127,7 +108,6 @@ struct Setup {
     turns: Vec<Value>,
 }
 
-/// One `(container, event)` a plugin's `setup` subscribed a handler to.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct WorkflowBinding {
@@ -170,15 +150,12 @@ impl Provider {
     }
 }
 
-/// Who answers a plugin tool: a native built-in, or an installed plugin's own process by its id there.
 #[derive(Clone)]
 enum ToolOwner {
-    /// A native built-in plugin's tool: the plugin and its own id for it.
     Native { plugin_id: String, tool_id: String },
     Isolated { plugin_id: String, tool_id: String },
 }
 
-/// What a reload kept from one plugin.
 #[derive(Default)]
 struct Provided {
     tools: Vec<PluginToolEntry>,
@@ -216,10 +193,9 @@ struct Isolated {
 struct InEffect {
     forges: Vec<Forge>,
     tools: HashMap<String, ToolOwner>,
-    /// The plugin tools in effect (`pluginTools`), one per key.
     lease_tools: Vec<PluginToolEntry>,
     checks_availability: HashSet<String>,
-    /// `agentExtensions`, in plugin order.
+    /// In plugin order.
     agents: Vec<(String, String)>,
     /// Installed plugins' trackers by registry key: (plugin id, tracker id, label).
     isolated_trackers: HashMap<String, (String, String, String)>,
@@ -243,7 +219,6 @@ pub struct PluginHost {
     hub: std::sync::OnceLock<Arc<crate::domain::worker_hub::WorkerHub>>,
 }
 
-/// Who a plugin tool call is for, as the tool's handler reads it (`ToolCaller`).
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCaller {
@@ -271,13 +246,11 @@ impl PluginHost {
         })
     }
 
-    /// Hand over the worker hub (or none), before any plugin handler calls back.
+    /// Before any plugin handler calls back.
     pub fn attach_hub(&self, hub: Arc<crate::domain::worker_hub::WorkerHub>) {
         let _ = self.hub.set(hub);
     }
 
-    /// What a native plugin's handler reaches: this server's database, data
-    /// folder, plugin host and worker hub, as a route handler does.
     pub fn reach(&self) -> crate::domain::hosted_commands::Reach<'_> {
         crate::domain::hosted_commands::Reach { db: &self.db, data_dir: &self.data_dir, host: self, hub: self.hub.get().map(Arc::as_ref) }
     }
@@ -287,8 +260,7 @@ impl PluginHost {
         self.hub.get().cloned()
     }
 
-    /// A request to an installed plugin's process. One whose process died is
-    /// started again (its `setup` first) rather than staying dead until someone toggles it.
+    /// A process that died is started again (its `setup` first).
     async fn isolated_request(&self, plugin_id: &str, method: &str, params: Value) -> Result<Value, String> {
         let plugin = self.isolated.lock().await.get(plugin_id).cloned().ok_or("The plugin is not running")?;
         if !plugin.process.running().await {
@@ -297,12 +269,11 @@ impl PluginHost {
         plugin.process.request(method, params, CALL_TIMEOUT).await.map_err(message_of)
     }
 
-    /// Whether a plugin in effect provides the tool (`pluginTool`).
     pub fn has_tool(&self, key: &str) -> bool {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).tools.contains_key(key)
     }
 
-    /// Call a plugin's tool (`PluginRuntime.callTool`). The caller has already been checked against the lease's grants.
+    /// The caller has already been checked against the lease's grants.
     pub async fn call_tool(&self, key: &str, input: Value, caller: &ToolCaller) -> Result<Value, String> {
         let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).tools.get(key).cloned();
         let context = serde_json::to_value(caller).map_err(message_of)?;
@@ -373,7 +344,6 @@ impl PluginHost {
         Ok(plugin)
     }
 
-    /// Start an installed plugin's process (again) and run its `setup`.
     async fn isolated_setup(&self, plugin: &Isolated) -> Result<Setup, CallError> {
         plugin.process.stop().await;
         let real = std::fs::canonicalize(&plugin.dir).map_err(|err| CallError::new(err.to_string()))?;
@@ -389,7 +359,7 @@ impl PluginHost {
         serde_json::from_value(answer).map_err(|err| CallError::new(err.to_string()))
     }
 
-    /// `setupIsolated`: an installed plugin's registrations, checked against what its manifest asks for.
+    /// Registrations are checked against what the manifest asks for.
     async fn setup_isolated(&self, manifest: &PluginManifest) -> Result<Provided, String> {
         let plugin = self.isolated_for(manifest).await?;
         let setup = self.isolated_setup(&plugin).await.map_err(message_of)?;
@@ -458,7 +428,6 @@ impl PluginHost {
         })
     }
 
-    /// A built-in plugin's registrations, from its native server half.
     async fn setup_builtin(&self, manifest: &PluginManifest) -> Result<Provided, String> {
         let harnesses = builtin_server_plugins()
             .iter()
@@ -510,9 +479,7 @@ impl PluginHost {
         Err("This built-in plugin has no native server half".into())
     }
 
-    /// Run `setup` for every plugin in effect, swap in what they register and
-    /// publish it (`plugin_runtime`, the tool library, each connection's
-    /// published view). One reload runs at a time.
+    /// One reload runs at a time.
     pub async fn reload(&self) -> Result<()> {
         let _one = self.reloading.lock().await;
         let installed = workspace::list_plugins(&self.db).await?;
@@ -654,8 +621,7 @@ impl PluginHost {
         Ok(())
     }
 
-    /// Every plugin handler subscribed to `event` on `agent`, in reload order,
-    /// with what each answered. A handler that fails fails the delivery.
+    /// In reload order; a handler that fails fails the delivery.
     pub async fn workflow_event(&self, agent: &str, event: &str, project_id: &str, payload: &Value, delivery: &Value) -> Result<Vec<Value>, CallError> {
         let mut plugins: Vec<(String, bool)> = Vec::new();
         for (plugin, builtin, binding) in &self.in_effect.read().unwrap_or_else(|p| p.into_inner()).workflow {
@@ -684,9 +650,7 @@ impl PluginHost {
         Ok(results)
     }
 
-    /// The node containers a plugin in effect subscribed to `event` on, each once.
-    /// A signal (`signal.pr.merged`, …) is delivered to these through
-    /// [`Self::workflow_event`], as a graph-routed event is.
+    /// A signal (`signal.pr.merged`, …) reaches these through [`Self::workflow_event`].
     pub fn subscribed_agents(&self, event: &str) -> Vec<String> {
         let mut agents: Vec<String> = Vec::new();
         for (_, _, binding) in &self.in_effect.read().unwrap_or_else(|p| p.into_inner()).workflow {
@@ -697,12 +661,10 @@ impl PluginHost {
         agents
     }
 
-    /// Whether a plugin in effect handles the turn results of the node container `agent`.
     pub fn handles_turns(&self, agent: &str) -> bool {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).turns.iter().any(|(known, ..)| known == agent)
     }
 
-    /// A finished node turn, to the plugin that registered its container (`onResult`).
     pub async fn turns_result(&self, agent: &str, result: Value) -> Result<Value, CallError> {
         let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).turns.iter().find(|(known, ..)| known == agent).cloned();
         let (_, plugin_id, builtin) = owner.ok_or_else(|| CallError::new(format!("No turn handler for {agent}")))?;
@@ -716,8 +678,7 @@ impl PluginHost {
         self.isolated_request(&plugin_id, "turns.result", params).await.map_err(CallError::new)
     }
 
-    /// The tracker whose settings and claim apply to a ticket (`trackerForTask`): the one
-    /// its card came from, else the one that governs cards from no tracker.
+    /// The one its card came from, else the one that governs cards from no tracker.
     pub async fn tracker_for_task(&self, external_source: Option<&str>) -> Result<Option<TaskTracker>, CallError> {
         let describe = |tracker: &dyn crate::plugins::native::NativeTracker| TaskTracker {
             provider: tracker.provider().to_string(),
@@ -742,15 +703,12 @@ impl PluginHost {
         Ok(order.iter().find_map(|provider| self.native_tracker_in_effect(provider).filter(|tracker| tracker.governs_local_cards()).map(describe)))
     }
 
-    /// The native tracker with this provider, while it is in effect.
     fn native_tracker_in_effect(&self, provider: &str) -> Option<&'static dyn crate::plugins::native::NativeTracker> {
         let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).trackers.iter().any(|known| known == provider);
         crate::plugins::native::native_tracker(provider).filter(|_| in_effect)
     }
 
-    /// The plugin tools in effect as a lease in `project_id` sees them
-    /// (`pluginTools`, with each tool's `available` asked of its plugin; one
-    /// that fails to answer is unavailable, as in `resolveLeaseToolGrants`).
+    /// A tool whose plugin fails to answer `available` is unavailable.
     pub async fn lease_tools(&self, project_id: &str) -> HashMap<String, PluginLeaseTool> {
         let (tools, checks, owners) = {
             let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
@@ -774,18 +732,17 @@ impl PluginHost {
         out
     }
 
-    /// `agentInstructions(role)`: what the plugins in effect add to one agent role's instructions.
     pub fn agent_instructions(&self, role: &str) -> Vec<String> {
         let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
         in_effect.agents.iter().filter(|(agent, _)| agent == role).map(|(_, instructions)| instructions.clone()).collect()
     }
 
-    /// The forges in effect, in registration order, without the local fallback (`forgesInEffect`).
+    /// In registration order, without the local fallback.
     pub fn forges(&self) -> Vec<Forge> {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).forges.clone()
     }
 
-    /// `getProvider`: a forge in effect by id, or the local fallback.
+    /// A forge in effect by id, or the local fallback.
     pub fn provider(&self, id: &str) -> Option<Provider> {
         if id == LOCAL_PROVIDER {
             return Some(Provider::Local);
@@ -793,7 +750,7 @@ impl PluginHost {
         self.forges().into_iter().find(|forge| forge.id == id).map(Provider::Forge)
     }
 
-    /// `providerForRemote`: an explicit choice in effect wins, else the forge that owns the host, else the local fallback.
+    /// An explicit choice in effect wins, else the forge that owns the host, else the local fallback.
     pub fn provider_for_remote(&self, remote_url: Option<&str>, explicit: Option<&str>) -> Provider {
         let forges = self.forges();
         let listed: Vec<ForgeInEffect> = forges
@@ -804,12 +761,11 @@ impl PluginHost {
         forges.into_iter().find(|forge| forge.id == id).map_or(Provider::Local, Provider::Forge)
     }
 
-    /// `method` (a dotted path: `ci.runs`) on a forge in effect.
+    /// `method` is a dotted path, e.g. `ci.runs`.
     pub async fn forge_call(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
         self.dispatch_forge(forge, method, args).await
     }
 
-    /// Every forge call: a native forge in effect answers it.
     async fn dispatch_forge(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
         let native = crate::plugins::native::native_forge(forge).filter(|_| self.forges().iter().any(|entry| entry.id == forge));
         let native = native.ok_or_else(|| CallError::new(format!("No forge \"{forge}\" is in effect")))?;
@@ -825,18 +781,16 @@ impl PluginHost {
         crate::plugins::ci_responder::on_pull_request_ci(&self.reach(), workstream_id, passed).await.map_err(|err| CallError::new(format!("{err:#}")))
     }
 
-    /// Tell the CI plugin a workstream's branch CI newly read as failed (`setBranchCiFailedListener`).
+    /// Tell the CI plugin a workstream's branch CI newly read as failed.
     pub async fn branch_ci_failed(&self, workstream_id: &str) -> Result<(), CallError> {
         crate::plugins::ci_responder::on_branch_ci_failed(&self.reach(), workstream_id).await.map_err(|err| CallError::new(format!("{err:#}")))
     }
 
-    /// Whether `forge` is in effect and offers a repository catalog (`getProvider(id)?.repositories`).
     pub fn creates_repositories(&self, forge: &str) -> bool {
         self.forges().iter().any(|entry| entry.id == forge && entry.repositories)
     }
 
-    /// `sealedForgeAccess`: the forge's git credential for `remote_url`, sealed
-    /// to one approved public key; null without a key or a credential.
+    /// Sealed to one approved public key; null without a key or a credential.
     pub async fn sealed_forge_access(&self, remote_url: &str, public_key: Option<&str>) -> Value {
         let env = self.forge_git_env(remote_url).await;
         let access = split_git_config_env(&env);
@@ -847,7 +801,7 @@ impl PluginHost {
         }
     }
 
-    /// `detectProviders`: every forge's credential probe, then the local mirror. Cached for 15 s.
+    /// Cached for 15 s.
     pub async fn providers(&self, refresh: bool) -> Value {
         if !refresh {
             if let Some((at, statuses)) = self.detected.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
@@ -886,7 +840,6 @@ impl PluginHost {
         statuses
     }
 
-    /// `repositoryOwners`: the owners each forge that can create a repository offers.
     pub async fn repository_owners(&self) -> Value {
         let forges: Vec<Forge> = self.forges().into_iter().filter(|forge| forge.owners).collect();
         let answers = join_all(forges.iter().map(|forge| async move {
@@ -899,19 +852,16 @@ impl PluginHost {
         json!({ "forges": answers })
     }
 
-    /// `forgeGitEnv`, never failing: what git needs to reach `remote_url`, from
-    /// the forge that owns it; nothing for the local mirror, a forge without
-    /// `gitEnv`, or a call that failed.
+    /// Never fails: nothing for the local mirror, a forge without `gitEnv`, or a failed call.
     pub async fn forge_git_env(&self, remote_url: &str) -> IndexMap<String, String> {
         self.try_forge_git_env(remote_url).await.unwrap_or_default()
     }
 
-    /// [`PluginHost::forge_git_env`] with the forge's failure, as the hub link's `git-env` answered it.
     pub async fn try_forge_git_env(&self, remote_url: &str) -> Result<IndexMap<String, String>, CallError> {
         let Some((forge, _)) = self.forge_for_remote(remote_url) else { return Ok(IndexMap::new()) };
         let env = match self.forge_call(&forge, "gitEnv", json!([remote_url])).await {
             Ok(env) => env,
-            // `provider.gitEnv?.()`: a forge without `gitEnv` lends no credential (the host's `It has no gitEnv`).
+            // A forge without `gitEnv` lends no credential.
             Err(err) if err.message == "It has no gitEnv" => return Ok(IndexMap::new()),
             Err(err) => return Err(err),
         };
@@ -923,9 +873,6 @@ impl PluginHost {
             .collect())
     }
 
-    /// A tracker's method: a native tracker's, or an installed plugin's synced
-    /// here with the tickets its process lists. With `notify` the answer is
-    /// `{ result, notified }`.
     pub async fn tracker_call(&self, provider: &str, method: &str, args: Vec<Value>, with: TrackerCall) -> Result<Value, CallError> {
         let answer = if let Some(native) = self.native_tracker_in_effect(provider) {
             native.call(&self.reach(), method, args).await?
@@ -947,8 +894,7 @@ impl PluginHost {
         Ok(if with.notify { json!({ "result": answer.result, "notified": answer.notified }) } else { answer.result })
     }
 
-    /// `publishIntegrationViews` for the connections `only` names (`{ id }`,
-    /// `{ provider }`), or for all with `{}`.
+    /// For the connections `only` names (`{ id }`, `{ provider }`), or all with `{}`.
     pub async fn publish_integrations(&self, only: Value) -> Result<(), CallError> {
         self.publish_views(&only).await.map_err(|err| CallError::new(format!("{err:#}")))
     }
@@ -962,7 +908,7 @@ impl PluginHost {
         crate::domain::project_integrations::publish_installed_views(&self.db, only, &installed).await
     }
 
-    /// `providerForRemote`: the forge in effect that owns `remote_url`, as (id, label); `None` for the local mirror.
+    /// `None` for the local mirror.
     pub fn forge_for_remote(&self, remote_url: &str) -> Option<(String, String)> {
         let forges = self.forges();
         let described: Vec<ForgeInEffect> = forges
@@ -973,9 +919,7 @@ impl PluginHost {
         forges.into_iter().find(|forge| forge.id == id).map(|forge| (forge.id, forge.label))
     }
 
-    /// Fetch a plugin's source and return its manifest, ready to be stored
-    /// (`PluginRuntime.prepare`). A pasted manifest that names server code is
-    /// fetched too, so what runs is what the source holds at that revision.
+    /// A pasted manifest naming server code is fetched too, so what runs is what the source holds at that revision.
     async fn prepare(&self, manifest: Option<&PluginManifest>, source: Option<&autopilot_contracts::workspace::PluginSource>) -> Result<PluginManifest, String> {
         let fetch_from = source.or(manifest.filter(|m| m.server.is_some() && m.source.kind != "builtin").map(|m| &m.source));
         let manifest = match fetch_from {
@@ -988,7 +932,6 @@ impl PluginHost {
         Ok(manifest)
     }
 
-    /// `plugin.install`, `plugin.enable`, `plugin.disable` and `plugin.uninstall`.
     pub async fn execute(&self, command: &CommandInput) -> Result<Value> {
         let outcome = match command {
             CommandInput::PluginInstall(install) => {
@@ -1029,7 +972,6 @@ impl PluginHost {
         Ok(done(json!({ "workspace": workspace })))
     }
 
-    /// Remove what an uninstalled plugin left behind: its process and its data.
     async fn forget(&self, plugin_id: &str) -> Result<()> {
         if let Some(plugin) = self.isolated.lock().await.remove(plugin_id) {
             plugin.process.stop().await;
@@ -1045,7 +987,6 @@ impl PluginHost {
     }
 }
 
-/// `toolEntry` for an installed plugin's tool descriptor.
 fn tool_entry(plugin_id: &str, tool: &Value) -> PluginToolEntry {
     let id = tool.get("id").and_then(Value::as_str).unwrap_or_default();
     PluginToolEntry {
@@ -1060,13 +1001,11 @@ fn tool_entry(plugin_id: &str, tool: &Value) -> PluginToolEntry {
     }
 }
 
-/// An agent extension as `setAgentExtensions` keeps it: (role, instructions).
 fn agent_pair(raw: &Value) -> (String, String) {
     let text = |name: &str| raw.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
     (text("role"), text("instructions"))
 }
 
-/// `agentExtension`: a known role and bounded, non-empty instructions.
 fn agent_extension(raw: &Value) -> Result<(), String> {
     let role = raw.get("role").cloned().unwrap_or(Value::Null);
     if serde_json::from_value::<ToolRole>(role.clone()).is_err() {
@@ -1090,7 +1029,7 @@ fn agent_extension(raw: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// `pluginHarness`: a harness an installed plugin described, run by its own worker module under its id.
+/// Run by the plugin's own worker module under its id.
 fn plugin_harness(raw: &Value) -> Result<HarnessDefinition, String> {
     let empty = Map::new();
     let given = raw.as_object().unwrap_or(&empty);

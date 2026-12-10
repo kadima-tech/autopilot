@@ -1,12 +1,3 @@
-//! The reviewer's checks on a piece of work: run its tests, run the app (with
-//! fake or real data) and take a screenshot, each from the project's playbook,
-//! so a change can be judged without opening a terminal. The Engineering view
-//! shows it as a tab and the ticket page shows it beside the work.
-//!
-//! The control plane picks the computer: the one that ran the work, or another
-//! online one that prepares a checkout first. The panel says which one ran it
-//! and why a step did not run; it offers no choice of computer.
-
 use crate::WriteStatus;
 use autopilot_shared::api::{ApiClient, Project};
 use autopilot_shared::checks;
@@ -15,11 +6,8 @@ use autopilot_ui::{hint_text, mono, Button, CheckRow};
 use gpui::{div, prelude::*, px, ClickEvent, Context, IntoElement, Render, SharedString, Window};
 use std::time::Duration;
 
-/// How often a running step's progress is read.
 const POLL: Duration = Duration::from_millis(700);
 
-/// The checks for one workstream. The panel is pointed at the work on screen
-/// with [`VerifyPanel::show`].
 pub struct VerifyPanel {
     client: ApiClient,
     workstream_id: String,
@@ -43,8 +31,6 @@ impl VerifyPanel {
         }
     }
 
-    /// Point the panel at a workstream of `project`. The same work keeps its
-    /// last result; other work starts clean.
     pub fn show(&mut self, workstream_id: &str, project: Option<&Project>) {
         if self.workstream_id != workstream_id {
             self.workstream_id = workstream_id.to_owned();
@@ -60,8 +46,6 @@ impl VerifyPanel {
             .unwrap_or_default();
     }
 
-    /// Show a step running or finished without asking the control plane, for
-    /// a fixture rendering of the panel's states.
     pub fn show_state(
         &mut self,
         actions: Vec<VerifyAction>,
@@ -108,8 +92,6 @@ impl VerifyPanel {
         cx.notify();
     }
 
-    /// Read what the running step is doing (preparing a checkout, running)
-    /// until it finishes.
     fn poll(&mut self, action: VerifyAction, cx: &mut Context<Self>) {
         let (workstream, client) = (self.workstream_id.clone(), self.client.clone());
         cx.spawn(async move |this, cx| {
@@ -134,8 +116,6 @@ impl VerifyPanel {
     }
 }
 
-/// A finished step as a check row (Retry when it failed), then where it ran
-/// and what it printed.
 fn render_outcome(
     action: VerifyAction,
     outcome: &VerifyOutcome,

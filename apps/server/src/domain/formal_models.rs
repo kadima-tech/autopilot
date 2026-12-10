@@ -1,14 +1,4 @@
-//! A project's registered formal models and what one after-run check of them
-//! concluded. Pure: the formal verification plugin records it and its
-//! tools show it, from the same answers.
-//!
-//! A repository registers its models in [`REGISTRY_PATH`]: for each, the
-//! code paths it covers, its own files, the command that checks it and the
-//! commit it was last confirmed against (its pin). After a change request
-//! touches those paths, an agent runs the check and writes `formal.json`
-//! ([`FormalOutput`]); [`assess`] turns that into pass, warn or stale per
-//! model. Stale means covered code changed while neither the model's files
-//! nor its pin did. None of it blocks a ticket or a merge.
+//! Stale means covered code changed while neither the model's files nor its pin did; none of it blocks a ticket or a merge.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,7 +16,6 @@ pub const DISMISSALS: &str = "dismissals";
 /// The upkeep a model may cost per pull request before it is flagged, in minutes.
 pub const UPKEEP_BUDGET_MINUTES: f64 = 60.0;
 
-/// One registered model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormalModel {
@@ -62,12 +51,11 @@ pub struct Registry {
 }
 
 impl FormalModel {
-    /// Whether `path` is one of the model's own files.
     pub fn owns(&self, path: &str) -> bool {
         self.files.iter().any(|glob| path_matches(glob, path))
     }
 
-    /// Whether `path` is code the model covers (and not the model itself).
+    /// Code the model covers, excluding the model's own files.
     pub fn covers_path(&self, path: &str) -> bool {
         !self.owns(path) && self.covers.iter().any(|glob| path_matches(glob, path))
     }
@@ -81,8 +69,7 @@ fn pin(value: &str) -> bool {
     (7..=40).contains(&value.len()) && value.chars().all(|char| char.is_ascii_hexdigit())
 }
 
-/// The registry, or why it cannot be used: every model needs an id, a title,
-/// covered paths, a check command and a pinned commit, and ids are unique.
+/// Every model needs an id, a title, covered paths, a check command and a pinned commit; ids are unique.
 pub fn parse_registry(value: &Value) -> Result<Registry, String> {
     let registry: Registry = serde_json::from_value(value.clone()).map_err(|error| format!("{REGISTRY_PATH} is not a registry: {error}"))?;
     if registry.version != 1 {
@@ -119,9 +106,7 @@ pub fn touched<'a>(registry: &'a Registry, paths: &[String]) -> Vec<&'a FormalMo
     registry.models.iter().filter(|model| paths.iter().any(|path| model.covers_path(path) || model.owns(path))).collect()
 }
 
-/* What the agent wrote ------------------------------------------------ */
 
-/// One line of a model's check: what it had to give and what it gave.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CheckLine {
@@ -131,7 +116,6 @@ pub struct CheckLine {
     pub ok: bool,
 }
 
-/// One of the model's stated assumptions, judged against the change.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AssumptionCheck {
@@ -141,7 +125,6 @@ pub struct AssumptionCheck {
     pub evidence: String,
 }
 
-/// What the agent did with one model.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelRun {
@@ -171,7 +154,6 @@ pub struct CandidateFinding {
     pub cost: String,
 }
 
-/// The agent's `formal.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FormalOutput {
@@ -188,7 +170,7 @@ pub struct FormalOutput {
 pub const RISKS: [&str; 3] = ["high", "medium", "low"];
 pub const COSTS: [&str; 3] = ["small", "medium", "large"];
 
-/// `formal.json`, or none when it is not one (no summary).
+/// None when it has no summary.
 pub fn parse_output(output: Option<&Value>) -> Option<FormalOutput> {
     let value = match output? {
         Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
@@ -213,7 +195,6 @@ pub fn parse_output(output: Option<&Value>) -> Option<FormalOutput> {
     Some(output)
 }
 
-/* What it concluded --------------------------------------------------- */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -243,7 +224,6 @@ impl ModelStatus {
     }
 }
 
-/// One model after one change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelVerdict {
@@ -360,7 +340,6 @@ pub fn assess(output: &FormalOutput, dismissed: &[(String, String)]) -> Assessme
     Assessment { verdicts, registry_problem }
 }
 
-/* Upkeep and candidates ----------------------------------------------- */
 
 /// What keeping one model in step has cost over the changes that updated it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -372,7 +351,6 @@ pub struct Upkeep {
     pub total_minutes: f64,
     pub mean_minutes: f64,
     pub max_minutes: f64,
-    /// Whether the mean is above [`UPKEEP_BUDGET_MINUTES`].
     pub over_budget: bool,
 }
 
@@ -423,7 +401,6 @@ pub fn candidate_rank(candidate: &CandidateFinding) -> (usize, usize) {
     )
 }
 
-/// Whether a candidate's code is already covered by a registered model.
 pub fn already_modelled(registry: &Registry, candidate: &CandidateFinding) -> bool {
     candidate
         .paths
@@ -431,7 +408,6 @@ pub fn already_modelled(registry: &Registry, candidate: &CandidateFinding) -> bo
         .all(|path| registry.models.iter().any(|model| model.covers_path(path)))
 }
 
-/* The cheap screen before any agent runs ------------------------------ */
 
 /// Words that mark protocol-shaped code: leases, locks, epochs, retries,
 /// idempotency keys, state machines, queues and recovery.
@@ -450,15 +426,13 @@ const PROTOCOL_WORDS: [(&str, &str); 12] = [
     ("claim", r"\b(claim|claimed|compare[ _-]?and[ _-]?swap|for update skip locked)\b"),
 ];
 
-/// Files whose words say nothing about a protocol.
 const NOT_CODE: [&str; 10] = ["**/*.md", "**/*.lock", "**/*.json", "**/*.yaml", "**/*.yml", "**/*.txt", "**/*.svg", "**/*.png", "**/fixtures/**", "**/docs/**"];
 
 fn code_path(path: &str) -> bool {
     !NOT_CODE.iter().any(|glob| path_matches(glob, path))
 }
 
-/// The protocol words found in the code lines a patch adds or removes, and
-/// in the code paths it names, as `(word, path)` with each word once.
+/// Each word once, as `(word, path)`, from added or removed code lines and named code paths.
 pub fn protocol_screen(paths: &[String], patch: &str) -> Vec<(String, String)> {
     let patterns: Vec<(&str, regex::Regex)> =
         PROTOCOL_WORDS.iter().map(|(word, pattern)| (*word, regex::RegexBuilder::new(pattern).case_insensitive(true).build().expect("valid pattern"))).collect();

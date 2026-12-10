@@ -1,9 +1,4 @@
-//! Claude Code.
-//!
-//! Non-interactive shape: `claude -p <prompt> --output-format stream-json
-//! --verbose`. The stream is chat-shaped: assistant messages carry content
-//! blocks, so text and tool calls are two blocks of one message. `--verbose`
-//! is required: Claude Code refuses stream-json without it.
+//! `--verbose` is required: Claude Code refuses `--output-format stream-json` without it.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -30,18 +25,14 @@ use crate::credentials::{ambient_config_dir, app_state_file, claude_run_config_e
 /// The model Claude Code names on the assistant turns it writes itself.
 const SYNTHETIC_MODEL: &str = "<synthetic>";
 
-/// Permission presets that never stop to ask a human.
 const NON_INTERACTIVE_PERMISSION_MODES: [&str; 4] = ["acceptEdits", "bypassPermissions", "dontAsk", "plan"];
 
-/// What Claude's stream gathered for the run.
 pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
     pub tools: ToolCalls,
-    /// The session to resume is not on this computer: start a new one.
     pub resume_missing: bool,
     permission_mode: String,
-    /// This run asked Claude to resume a session.
     resuming: bool,
     started: bool,
 }
@@ -62,8 +53,7 @@ impl Stream {
 
 pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("claude", "claude");
-    // Approvals are decided by the control plane before the run starts; a
-    // stored interactive preset is ignored rather than stalling the run.
+    // A stored interactive preset is ignored rather than stalling the run.
     let configured = setting(ctx, "permissionMode");
     let permission_mode = if openshell_enabled(ctx) {
         "bypassPermissions".to_owned()
@@ -74,8 +64,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let allowed = list_setting(ctx, "allowedTools");
     let disallowed = list_setting(ctx, "disallowedTools");
 
-    // Claude takes the rules as a real system prompt, so the task message
-    // carries only the task.
+    // Claude takes the rules as a real system prompt, so the task message carries only the task.
     let mut args: Vec<String> = vec!["-p".into(), ctx.prompt.task.clone()];
     if let Some(session) = ctx.resume_session_id.as_ref() {
         args.extend(["--resume".into(), session.clone()]);
@@ -102,9 +91,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     }
     args.extend(extra_args(ctx));
 
-    // A profile must use the sign-in of the directory it was imported from,
-    // not the machine's ambient login. With a vault credential the token is
-    // the account and no ambient file is linked.
+    // A profile uses the sign-in of the directory it was imported from, not the ambient login.
     let using_vault = vault_credential(ctx);
     let ambient = ambient_config_dir();
     let profile_source = ctx.profile_source().map(|source| config_dir(Path::new(source)));
@@ -116,7 +103,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         Vec::new()
     } else {
         let mut links = vec![Link::file(app_state_file(&credential_source))];
-        // A profile's snapshot already carries settings.json.
         if ctx.profile_source().is_none() {
             links.push(Link::file(credential_source.join("settings.json")));
         }
@@ -133,13 +119,12 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let settings_file = home.join("autopilot-approvals.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
-    // The project's servers granted to this agent, leased afresh for every
-    // turn, so a grant reaches the next turn of the same session.
+    // Leased afresh every turn, so a grant reaches the next turn of the same session.
     if let Some(mcp) = ctx.mcp.as_ref() {
         args.extend(mcp.claude_args(&home).await?);
         ctx.progress(mcp.summary());
     }
-    // A long system prompt does not fit on a Windows command line; Claude reads it from a file instead.
+    // A long system prompt does not fit on a Windows command line.
     if !fits_command_line(&binary, &args) {
         if let Some(at) = args.iter().position(|arg| arg == "--append-system-prompt") {
             let prompt_file = home.join("autopilot-system-prompt.md");
@@ -193,22 +178,19 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if result.code != 0 {
         return Err(harness_exit(&result, "claude", &stream.last_error));
     }
-    // The run fails with its error, so the error is said only when it did not.
     if !stream.last_error.is_empty() {
         ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
     }
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Claude Code finished without file changes.").await
 }
 
-/// Claude's Bash tool reports a non-zero exit as an error result that starts with the code.
 static EXIT_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Exit code (\d+)").unwrap());
 
 fn event_time(event: &Value) -> Option<f64> {
     event.get("timestamp").and_then(Value::as_str).and_then(autopilot_contracts::js::parse_date_ms)
 }
 
-/// What a tool result adds beyond its text. `structured` is the tool's own
-/// result object, which Claude sends beside the content block.
+/// `structured` is the result object Claude sends beside the content block.
 fn tool_result(call: Option<(&str, &Map<String, Value>)>, block: &Value, structured: Option<&Value>, worktree: &Path) -> ToolCallResult {
     let failed = autopilot_contracts::js::truthy(block.get("is_error"));
     let mut result = ToolCallResult { ok: Some(!failed), output: block.get("content").cloned(), ..Default::default() };
@@ -223,7 +205,6 @@ fn tool_result(call: Option<(&str, &Map<String, Value>)>, block: &Value, structu
         if let Some(code) = reported {
             result.exit_code = code.parse().ok();
         } else if !failed && !autopilot_contracts::js::truthy(args.get("run_in_background")) {
-            // A foreground command that did not fail exited 0; a background one has not exited yet.
             result.exit_code = Some(0.0);
         }
     }
@@ -248,12 +229,10 @@ fn tool_result(call: Option<(&str, &Map<String, Value>)>, block: &Value, structu
     result
 }
 
-/// Maps one of Claude's stream-json lines to events.
 pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     let Ok(event) = serde_json::from_str::<Value>(line) else { return };
     let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
-    // Claude ends at once, with no session and no turn, when the session to
-    // resume is not in this config directory (it ran on another computer).
+    // Claude ends at once, with no session and no turn, when the session to resume ran on another computer.
     if kind == "result"
         && stream.resuming
         && !stream.started
@@ -277,9 +256,7 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
             }
         }
         "assistant" => {
-            // Claude Code writes its own notices (a usage limit, an API error) as
-            // synthetic assistant turns, then ends with the same text as the
-            // result's error. The run reports that error once; it is not the agent's.
+            // Claude Code writes its own notices as synthetic assistant turns repeating the result's error; report it once.
             if event.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC_MODEL) {
                 return;
             }
@@ -304,7 +281,6 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
         "user" => {
             let content = event.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
             let results: Vec<&Value> = content.iter().filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_result")).collect();
-            // The structured result describes the message's one tool result.
             let structured = (results.len() == 1).then(|| event.get("tool_use_result").filter(|v| !v.is_null()).or(event.get("toolUseResult"))).flatten();
             for block in results {
                 let call_id = block.get("tool_use_id").filter(|v| autopilot_contracts::js::truthy(Some(v))).map(|v| str_of(Some(v)));
@@ -536,8 +512,7 @@ mod tests {
     use autopilot_worker_kit::testing::{context_with, Recorded};
     use serde_json::json;
 
-    /// Drives the real `claude` CLI on this machine's login; spends tokens.
-    /// `cargo test -p autopilot-worker-harness-claude -- --ignored`
+    /// Spends tokens: `cargo test -p autopilot-worker-harness-claude -- --ignored`
     #[tokio::test]
     #[ignore]
     async fn a_live_run_commits_what_claude_wrote() {
@@ -561,7 +536,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A stdio MCP server with one tool, `ping`, for the live run below.
     const PROBE_SERVER: &str = r#"
 const rl = require("readline").createInterface({ input: process.stdin });
 const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
@@ -575,7 +549,6 @@ rl.on("line", (line) => {
 });
 "#;
 
-    /// One granted stdio server, `probe`, as the worker opens it from a lease.
     fn granted_probe(command: &str, args: Vec<String>, env: Vec<(String, String)>) -> RunMcp {
         RunMcp {
             servers: vec![RunMcpServer {
@@ -592,7 +565,6 @@ rl.on("line", (line) => {
         }
     }
 
-    /// A git repository with one commit, for a run to work in.
     async fn repository(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("autopilot-claude-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -603,10 +575,7 @@ rl.on("line", (line) => {
         dir
     }
 
-    /// The servers the control plane granted the run's agent reach the real
-    /// `claude` CLI: the agent sees their tools and the run reports them
-    /// started. Spends tokens.
-    /// `cargo test -p autopilot-worker-harness-claude -- --ignored granted_mcp`
+    /// Spends tokens: `cargo test -p autopilot-worker-harness-claude -- --ignored granted_mcp`
     #[tokio::test]
     #[ignore]
     async fn a_live_run_sees_the_granted_mcp_servers_tools() {
@@ -629,9 +598,6 @@ rl.on("line", (line) => {
         assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(json!([{ "id": "pmcp_probe", "error": null }])));
     }
 
-    /// A stand-in for `claude` that keeps what it was started with beside
-    /// itself and, like Claude, lists in its `init` event the servers its
-    /// `--mcp-config` file names.
     #[cfg(unix)]
     const STAND_IN: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -652,10 +618,6 @@ echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"session-1\",\"m
 echo '{"type":"result","subtype":"success","result":"done"}'
 "#;
 
-    /// A PM turn (or any run) started after a server was granted gets it:
-    /// the adapter hands Claude exactly the leased servers, in a private file
-    /// that keeps credential values off the command line, and reports which
-    /// started.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_granted_mcp_servers_are_handed_to_claude() {
@@ -668,7 +630,6 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         let stand_in = bin.join("claude");
         std::fs::write(&stand_in, STAND_IN).unwrap();
         std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // Only this test starts the CLI; the live tests above are ignored.
         std::env::set_var("AUTOPILOT_CLAUDE_BIN", &stand_in);
         let sink = Arc::new(Recorded::default());
         let mut ctx = context_with(&dir, sink.clone());

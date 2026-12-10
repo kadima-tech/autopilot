@@ -1,9 +1,3 @@
-//! A pannable, zoomable view onto a plane of world coordinates: the node
-//! canvases (project routing, the design canvas) draw everything through one
-//! [`Viewport`], so zooming keeps the point under the pointer still and Fit
-//! frames the content the same way everywhere.
-
-/// A rectangle in world coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub min_x: f64,
@@ -30,7 +24,6 @@ impl Rect {
         self.max_y - self.min_y
     }
 
-    /// The smallest rectangle holding both.
     pub fn union(self, other: Rect) -> Rect {
         Rect::new(
             self.min_x.min(other.min_x),
@@ -40,7 +33,6 @@ impl Rect {
         )
     }
 
-    /// Grown by `margin` on every side.
     pub fn inflate(self, margin: f64) -> Rect {
         Rect::new(
             self.min_x - margin,
@@ -50,7 +42,7 @@ impl Rect {
         )
     }
 
-    /// Whether the two overlap (touching edges do not).
+    /// Touching edges do not overlap.
     pub fn intersects(&self, other: &Rect) -> bool {
         self.min_x < other.max_x
             && other.min_x < self.max_x
@@ -58,13 +50,11 @@ impl Rect {
             && other.min_y < self.max_y
     }
 
-    /// The union of every rectangle, or `None` for none.
     pub fn bounding(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
         rects.into_iter().reduce(Rect::union)
     }
 }
 
-/// The zoom levels a view allows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZoomRange {
     pub min: f64,
@@ -77,10 +67,7 @@ impl ZoomRange {
     }
 }
 
-/// How much one scroll-wheel event zooms: a trackpad's exact pixel deltas
-/// zoom smoothly in proportion (`pixels`), a mouse wheel's notches by a
-/// fixed step each (`lines`); upward is in. One event never zooms by more
-/// than a quarter, so a burst of momentum cannot jump.
+/// Upward is in; one event never zooms by more than a quarter, so a burst of momentum cannot jump.
 pub fn wheel_zoom(pixels: f64, lines: f64) -> f64 {
     const PER_PIXEL: f64 = 0.002;
     const PER_LINE: f64 = 0.1;
@@ -112,7 +99,6 @@ impl Viewport {
         ((x - self.pan.0) / self.zoom, (y - self.pan.1) / self.zoom)
     }
 
-    /// A world length on screen.
     pub fn scale(&self, length: f64) -> f64 {
         length * self.zoom
     }
@@ -121,8 +107,7 @@ impl Viewport {
         self.pan = (self.pan.0 + dx, self.pan.1 + dy);
     }
 
-    /// Zoom to `zoom` (clamped) keeping the screen point `anchor` over the
-    /// same world point, as zooming toward the pointer does.
+    /// Keeps the screen point `anchor` over the same world point.
     pub fn zoom_at(&mut self, zoom: f64, anchor: (f64, f64), range: ZoomRange) {
         let next = range.clamp(zoom);
         let (wx, wy) = self.to_world(anchor.0, anchor.1);
@@ -130,9 +115,7 @@ impl Viewport {
         self.pan = (anchor.0 - wx * next, anchor.1 - wy * next);
     }
 
-    /// The view that shows all of `content` centred in a `width` × `height`
-    /// screen, with `margin` screen points around it, at the largest zoom in
-    /// `range`.
+    /// `margin` is in screen points.
     pub fn fit(content: Rect, width: f64, height: f64, margin: f64, range: ZoomRange) -> Self {
         let room_w = (width - margin * 2.0).max(1.0);
         let room_h = (height - margin * 2.0).max(1.0);
@@ -151,10 +134,7 @@ impl Viewport {
         }
     }
 
-    /// The screen spacing of a dotted ground whose dots sit `pitch` world
-    /// points apart, doubled until they are at least `min_gap` screen points
-    /// apart: zooming out thins the dots, so the ground never costs more
-    /// than a screenful at `min_gap`.
+    /// Doubled until at least `min_gap` screen points apart, so the ground never costs more than a screenful.
     pub fn grid_step(&self, pitch: f64, min_gap: f64) -> f64 {
         let mut step = self.scale(pitch).max(f64::EPSILON);
         while step < min_gap {
@@ -163,15 +143,12 @@ impl Viewport {
         step
     }
 
-    /// The world a `width` × `height` screen shows: what is outside it need
-    /// not be drawn.
     pub fn visible(&self, width: f64, height: f64) -> Rect {
         let (min_x, min_y) = self.to_world(0.0, 0.0);
         let (max_x, max_y) = self.to_world(width, height);
         Rect::new(min_x, min_y, max_x, max_y)
     }
 
-    /// The view that puts the world point at the centre of the screen.
     pub fn centred_on(&self, x: f64, y: f64, width: f64, height: f64) -> Self {
         Self {
             zoom: self.zoom,
@@ -194,7 +171,6 @@ mod tests {
         assert_eq!(wheel_zoom(0.0, 0.0), 1.0);
         let small = wheel_zoom(10.0, 0.0);
         assert!(small > 1.0 && small < 1.03);
-        // Equal and opposite events cancel out, so zooming back returns.
         assert!((wheel_zoom(10.0, 0.0) * wheel_zoom(-10.0, 0.0) - 1.0).abs() < 1e-12);
         assert!((wheel_zoom(0.0, 1.0) - 1.1052).abs() < 1e-3);
         assert_eq!(wheel_zoom(5_000.0, 0.0), 1.25);

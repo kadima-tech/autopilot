@@ -1,5 +1,4 @@
-//! Commands: every write a client sends to `/api/commands`, and the schema
-//! each one is validated against.
+//! Commands: every write a client sends to `/api/commands`, and the schema each one is validated against.
 
 use serde_json::{Map, Value};
 
@@ -66,8 +65,7 @@ pub struct ChatRefInput {
     pub id: String,
 }
 
-/// The chats a harness choice may be kept for: the command surfaces and the
-/// supervisor, which sends through its own route but picks its harness here.
+/// The command surfaces plus the supervisor, which sends through its own route but picks its harness here.
 #[contract]
 pub enum ChatChoiceSurface {
     Workstream,
@@ -119,17 +117,13 @@ pub struct TaskCreate {
     /// Spawn this execution from a planning task.
     #[contract(id)]
     pub project_task_id: Option<String>,
-    /// A read-only investigation: no repository, branch or change request. The
-    /// run reports its findings in its final message. Started for a PM's
-    /// question, so it takes no planning task.
+    /// A read-only investigation for a PM's question: no repository, branch, change request or planning task.
     #[contract(default)]
     pub investigation: bool,
     /// Limit the workstream's runs to this computer.
     #[contract(id)]
     pub runtime_id: Option<String>,
-    /// Open a board ticket for this work and start it through the board's
-    /// start, so the project's workflow decides it like any other ticket.
-    /// Ignored when `project_task_id` names one.
+    /// Open a board ticket and start it through the project's workflow; ignored when `project_task_id` names one.
     #[contract(default)]
     pub ticket: bool,
 }
@@ -183,11 +177,9 @@ pub struct ApprovalResolve {
     pub remember: Option<bool>,
     /// Approve this call and switch the project to auto-approve.
     pub auto_approve: Option<bool>,
-    /// An investigation approval's reach: the computer it was asked for, or
-    /// every computer the project uses.
+    /// An investigation approval's reach: the computer it was asked for, or every computer the project uses.
     pub reach: Option<ApprovalReach>,
-    /// A discovery choice: the number (1-based) of the approach the user
-    /// chose. Left out with a `note`, the user chose their own approach.
+    /// A discovery choice (1-based); left out with a `note`, the user chose their own approach.
     #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
     pub option: Option<i64>,
 }
@@ -529,9 +521,7 @@ pub struct ProjectTaskUpdate {
     pub assignee_email: Option<Option<String>>,
 }
 
-/// Set or clear the worker harness/account/model this ticket starts on.
-///
-/// This records a choice; it never starts, approves, retries or merges work.
+/// Set or clear the worker harness/account/model this ticket starts on; it never starts or changes work.
 #[contract]
 pub struct ProjectTaskWorker {
     #[contract(id)]
@@ -590,8 +580,7 @@ pub struct ProjectTaskSkipDesign {
     pub reason: String,
 }
 
-/// Resolve an open discovery: split the ticket or accept the risk. The PM or
-/// the ticket's decision form sends it; the engineering agent never does.
+/// Resolve an open discovery: split the ticket or accept the risk; the engineering agent never sends it.
 #[contract]
 pub struct ProjectTaskDecideDiscovery {
     #[contract(id)]
@@ -602,10 +591,7 @@ pub struct ProjectTaskDecideDiscovery {
     pub packages: Vec<DiscoveryPackageInput>,
 }
 
-/// Choose among the approaches discovery offered on a ticket, from the ticket
-/// page: one by number, or the user's own in `text`. A run waiting on the
-/// choice receives it, as from the workstream's card; when nothing waits (the
-/// separate Discovery step), the ticket starts with it.
+/// Choose a discovery approach by number, or the user's own in `text`; when no run waits, the ticket starts with it.
 #[contract]
 pub struct ProjectTaskChooseDiscoveryOption {
     #[contract(id)]
@@ -1078,8 +1064,7 @@ pub struct ChatStop {
     pub r#ref: ChatRefInput,
 }
 
-/// Choose the harness, account and model for a chat with a harness picker;
-/// kept until changed and applied to every turn sent without one.
+/// Choose the harness, account and model for a chat; applied to every turn sent without one.
 #[contract]
 pub struct ChatHarnessSelect {
     pub r#ref: ChatChoiceRefInput,
@@ -1144,10 +1129,7 @@ pub struct EnvironmentRelease {
     pub confirm_version: String,
 }
 
-/// Start the release agent: it runs the pre-release checks and, when nothing
-/// blocks, rolls out a release the way the project's release runbook says.
-/// The press is the user's decision to release now; the agent decides nothing
-/// about timing. Refused when the project has no release runbook.
+/// Start the release agent, which checks and releases per the project's runbook; refused without a runbook.
 #[contract]
 pub struct ReleaseStart {
     #[contract(id)]

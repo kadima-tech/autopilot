@@ -1,11 +1,3 @@
-//! The app window: the shell around whatever views the layout names.
-//!
-//! The host owns what every view shares (the API client, the snapshot and
-//! live stream, the project tabs, the top and status bars, the overlays and
-//! the state file) and knows no view by type. A view is a contribution
-//! looked up in the plugin [`Registry`] by the reference the control plane's
-//! layout gives; navigation between views is an [`Intent`] the layout routes.
-
 mod capture;
 mod chrome;
 mod data;
@@ -57,11 +49,9 @@ use std::rc::Rc;
 use std::time::Duration;
 use switcher::{ProjectSwitcher, SwitcherEvent};
 
-/// How long a resized panel waits before the state file is written, so a
-/// drag writes once rather than on every move.
+/// So a drag writes the state file once rather than on every move.
 const PANEL_SAVE_DELAY: Duration = Duration::from_millis(400);
 
-/// The key context of the whole window.
 pub const KEY_CONTEXT: &str = "Engineering";
 
 actions!(
@@ -69,7 +59,6 @@ actions!(
     [ShowActivity, ShowChanges, FocusList, ImportProjects]
 );
 
-/// Show a view of the main window by its layout id.
 #[derive(Clone, PartialEq, Default, gpui::Action)]
 #[action(namespace = host, no_json)]
 pub struct ShowView {
@@ -80,42 +69,27 @@ pub struct Options {
     pub api: String,
     pub token: Option<String>,
     pub workstream: Option<String>,
-    /// Read `--control` lines on stdin.
     pub control: bool,
     pub capture: CaptureFlags,
-    /// Development harness: start with the allowance popover open.
     pub open_usage: bool,
-    /// Development harness: start with the voice popover open.
     pub open_voice: bool,
-    /// Development harness: open the New task dialog once the projects loaded.
     pub open_new_task: bool,
-    /// Development harness: open this ticket's page once the projects loaded.
     pub open_task: Option<String>,
-    /// Development harness: start with Settings open on this section;
-    /// `--capture` captures that window.
     pub open_settings: Option<String>,
-    /// Development harness: start with the update dialog open, checking
-    /// (`check`) or on a fixed state.
     pub open_updates: Option<String>,
-    /// Development harness: open the bug reporter, from a failed call when
-    /// one is given.
     pub open_bug_report: Option<Option<autopilot_shared::bug_report::FailingCall>>,
     pub show_changes: Option<bool>,
     pub state: Option<PathBuf>,
     pub screen: Option<ViewId>,
-    /// Development harness: the initial window size, for a minimum-width
-    /// screenshot of the shell.
     pub window_size: Option<(f32, f32)>,
 }
 
-/// A tab close held back by running or unknown work until the user confirms.
 struct PendingClose {
     project_id: String,
     project_name: String,
     guard: CloseGuard,
 }
 
-/// A view the window has created, and the contribution it came from.
 struct OpenView {
     contribution: String,
     view: Box<dyn View>,
@@ -124,61 +98,40 @@ struct OpenView {
 pub struct AppWindow {
     client: ApiClient,
     links: LinkHandler,
-    /// What task references in every chat resolve against.
     tasks: Rc<RefCell<RefDirectory>>,
     task_read: autopilot_kit::screen::Coalesced,
     test_input: bool,
     state_path: Option<PathBuf>,
-    /// The app's data, which every view observes.
     workspace: Entity<Workspace>,
     registry: Rc<Registry>,
-    /// The plugins' own key bindings, rebound with the layout's shortcuts.
     plugin_bindings: Vec<KeyBinding>,
-    /// The views created so far, by layout id.
+    /// Keyed by layout id.
     views: HashMap<String, OpenView>,
-    /// The main-window view on show.
     active: String,
-    /// The view the window was asked to start on, until the control plane's
-    /// layout has been applied once or the user goes somewhere themselves.
-    /// The first layout comes from the state file or the built-in defaults,
-    /// which may not have that view, or may have another default.
+    /// Until the control plane's layout is applied once or the user navigates: the first layout may not have that view.
     pending_start: Option<Option<String>>,
-    /// The projects whose tabs are open, in the user's explicit order.
     open: OpenProjects,
-    /// Each project's workflow as last read: its tab's sub-views.
     workflows: ProjectWorkflows,
-    /// The sub-view each project tab showed last.
     project_views: RememberedViews,
-    /// A tab close waiting on the running-work guard.
     pending_close: Option<PendingClose>,
     catalog: Entity<autopilot_ui::HarnessCatalog>,
-    /// The highest event seq seen, as the web's status bar shows it.
     cursor: i64,
-    /// A transient status-bar note, such as a failed archive load.
     note: Option<String>,
     connection: Connection,
     focus: FocusHandle,
     inbound: UnboundedSender<Inbound>,
     stream: Option<LiveStream>,
-    /// The Preferences window, while it is open.
     preferences: Option<gpui::WindowHandle<crate::preferences::PreferencesWindow>>,
-    /// Development harness: a screenshot to take of the Preferences window,
-    /// at `--window-size` when one is given.
     preferences_capture: Option<(CaptureFlags, Option<(f32, f32)>)>,
-    /// What the state file said, for views not opened yet.
     saved: ViewState,
     attention: attention::Tracker,
     overlays: overlays::Overlays,
     switcher: Entity<ProjectSwitcher>,
     capture: Entity<CaptureCenter>,
     bug_report: Entity<BugReporter>,
-    /// The app's own updates: the hourly check and the dialog.
     updates: Entity<Updater>,
-    /// Harness health and recorded usage; also renders the shared inspector.
     usage: Entity<UsagePanel>,
-    /// Voice mode: the microphone, the wake phrase and the voice agent.
     voice: Entity<VoiceService>,
-    /// The state file write after a panel was resized, once the drag settles.
     panel_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -292,9 +245,7 @@ impl AppWindow {
             cx.new(|cx| Updater::new(client, token, focus, automatic, cx))
         };
         let updates_redraw = cx.observe(&updates, |_, _, cx| cx.notify());
-        // The open set is new state, so a state file from before it has none.
-        // The selected project was a visible tab then, so keep it open rather
-        // than dropping the user's current context on upgrade.
+        // A state file from before the open set has none; keep the selected project open on upgrade.
         let mut open = OpenProjects::from_ids(saved.open_projects.clone());
         if open.is_empty() {
             if let Some(id) = &saved.project_id {
@@ -315,8 +266,7 @@ impl AppWindow {
         );
         let usage = cx.new(|_| UsagePanel::new());
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
-        // The popover is rendered inside the status bar, so the window has to
-        // repaint when the panel's own state changes (open, refresh, close).
+        // The popover renders inside the status bar, so the window repaints when the panel's state changes.
         let usage_redraw = cx.observe(&usage, |_, _, cx| cx.notify());
         let voice = {
             let (client, settings) = (client.clone(), saved.voice.clone());
@@ -326,8 +276,7 @@ impl AppWindow {
         let voice_redraw = cx.observe(&voice, |_, _, cx| cx.notify());
         let tasks = Rc::new(RefCell::new(RefDirectory::default()));
 
-        // The layout last served stands in until the control plane answers,
-        // so the window opens on the user's own setup.
+        // The last served layout stands in until the control plane answers.
         let config = saved.workspace.clone().unwrap_or_default().usable();
         let scope = saved
             .project_id
@@ -413,12 +362,10 @@ impl AppWindow {
         view
     }
 
-    /// The view on show, by layout id.
     pub fn screen(&self) -> ViewId {
         ViewId::new(&self.active)
     }
 
-    /// Bring the window forward on `route`, selecting its workstream.
     pub fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         match route.workstream_id {
             Some(id) => self.dispatch(
@@ -458,18 +405,15 @@ impl AppWindow {
         self.show_view(&action.view, window, cx);
     }
 
-    /// "Check for Updates…" from the Autopilot menu.
     pub fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.updates.update(cx, |updates, cx| updates.check_now(window, cx));
     }
 
-    /// Development harness: `--open-updates STATE`.
     pub fn preview_updates(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.updates.update(cx, |updates, cx| updates.open_preview(state, window, cx));
     }
 
-    /// The Projects view's "Import from Conductor" dialog, from any view.
     fn import_projects(&mut self, _: &ImportProjects, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Intent::new(intents::PROJECT_IMPORT), window, cx);
     }

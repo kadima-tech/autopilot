@@ -1,10 +1,4 @@
-//! The text rules of a project note: the one-line excerpt a
-//! list shows and the title a note without one is given.
-//!
-//! `crates/contracts/data/fixtures/note-text.json` holds the frozen answer
-//! for Markdown, Unicode, long lines and cuts through surrogate pairs; the test
-//! below holds this module to every one. Lengths and cuts are UTF-16 units and
-//! whitespace is ECMAScript's, as in JavaScript.
+//! The text rules of a project note: its one-line excerpt and generated title, measured in UTF-16 units.
 
 use std::sync::OnceLock;
 
@@ -62,8 +56,7 @@ fn plain_markdown(text: &str) -> String {
     md.emphasis.replace_all(&text, "").into_owned()
 }
 
-/// The first `end` UTF-16 units of `text`, one fewer when the cut would split
-/// a surrogate pair: half an emoji is not text.
+/// The first `end` UTF-16 units of `text`, one fewer rather than split a surrogate pair.
 fn head(text: &str, end: usize) -> String {
     let units: Vec<u16> = text.encode_utf16().take(end).collect();
     let keep = match units.last() {
@@ -101,7 +94,6 @@ fn clip(line: &str, max: usize) -> String {
         return line.to_string();
     }
     let cut = head(line, max.saturating_sub(1));
-    // `lastIndexOf(" ")` in UTF-16 units.
     let space = cut.encode_utf16().collect::<Vec<u16>>().iter().rposition(|&unit| unit == u16::from(b' '));
     let kept = match space {
         Some(at) if at as f64 >= max as f64 / 2.0 => js::slice(&cut, 0, at),
@@ -122,9 +114,7 @@ pub fn project_note_excerpt(body: &str, max: Option<usize>) -> String {
     format!("{}…", trim_end(&head(plain, max.saturating_sub(1))))
 }
 
-/// The title a note is stored with: the one given, else one generated from
-/// the body's first readable line. `title` and `body` are read as JavaScript's
-/// `String(value ?? "")` reads them.
+/// The title given, else one generated from the body's first readable line.
 pub fn project_note_title(title: Option<&Value>, body: Option<&Value>) -> String {
     let given = js::to_string(title).unwrap_or_default();
     let given = js::trim(&given);

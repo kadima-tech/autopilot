@@ -1,7 +1,3 @@
-//! The project read model: `GET /api/projects`, `GET /api/projects/:id` and
-//! a project's tracker connections (`GET /api/projects/:id/integrations`).
-//! Writes are commands.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;

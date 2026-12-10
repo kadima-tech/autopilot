@@ -1,13 +1,4 @@
-//! The unified chat model, mirroring `packages/contracts/src/chat.ts`.
-//!
-//! Every chat surface (a workstream, a PM conversation, a breakout, a design
-//! review) is described by a [`ChatSpec`] and rendered from [`ChatEntry`]
-//! rows. Field names follow the contract (camelCase on the wire) and every
-//! reader is lenient: an unknown widget kind or role still parses, so a newer
-//! server never blanks an older native client.
-//!
-//! The control plane projects every chat's entries (`/api/chat/:surface/:id`),
-//! so there is no projector here.
+//! Every reader is lenient: an unknown widget kind or role still parses, so a newer server never blanks an older client.
 
 pub mod a2ui;
 pub mod activity;
@@ -63,8 +54,6 @@ pub struct ChatRef {
     pub id: String,
 }
 
-/// `WidgetKind`. Kinds this client does not know yet keep their name in
-/// [`WidgetKind::Other`], so a registry can still dispatch (or fall back).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum WidgetKind {
     Approval,
@@ -200,8 +189,7 @@ pub struct ComposerPlaceholder {
     pub locked: String,
 }
 
-/// Enter sends, Shift+Enter inserts a newline and Cmd+Enter sends now
-/// (interrupting) on every surface.
+/// Enter sends, Shift+Enter inserts a newline and Cmd+Enter sends now (interrupting).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ComposerSpec {
@@ -224,9 +212,7 @@ pub struct ChatOutputSpec {
     pub max_bytes: i64,
 }
 
-/// What a chat is: which harnesses may run it, the tools and system-prompt
-/// parts it is granted (server-side; carried here for display), the widgets
-/// it can render and how its composer behaves.
+/// Tools and system-prompt parts are granted server-side; carried here for display.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatSpec {
@@ -273,7 +259,6 @@ pub struct ChatTurnState {
 }
 
 impl ChatTurnState {
-    /// The turn still occupies the chat: a new message queues behind it.
     pub fn is_active(&self) -> bool {
         matches!(
             self.status.as_str(),
@@ -304,12 +289,10 @@ pub enum ChatEntryKind {
     Unknown,
 }
 
-/// A folded burst of work: tool calls, thinking, progress, file changes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatActivity {
-    /// What the collapsed row shows: the latest action while live, the
-    /// summary once finished.
+    /// The latest action while live, the summary once finished.
     #[serde(deserialize_with = "de::string")]
     pub label: String,
     /// Actions in the burst; a streamed reasoning chain counts once.
@@ -343,7 +326,6 @@ impl Default for ChatWidgetData {
     }
 }
 
-/// The text of an approval's two buttons; `decline` is `None` when it has none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalLabels {
     pub approve: String,
@@ -351,7 +333,6 @@ pub struct ApprovalLabels {
 }
 
 impl ChatWidgetData {
-    /// A string field of the widget's data, `""` when absent.
     pub fn text(&self, key: &str) -> String {
         de::text(self.data.get(key))
     }
@@ -360,9 +341,6 @@ impl ChatWidgetData {
         matches!(self.data.get(key), Some(Value::Bool(true)))
     }
 
-    /// What "Always allow" on a tool approval would allow (`pnpm install`,
-    /// `WebFetch`), or `None` when the request cannot be remembered. Port of
-    /// `toolApprovalRuleLabel` in `packages/contracts/src/tool-approval.ts`.
     pub fn always_allow_label(&self) -> Option<String> {
         if !self.is_tool_approval() {
             return None;
@@ -375,10 +353,6 @@ impl ChatWidgetData {
         (!label.is_empty()).then(|| label.to_owned())
     }
 
-    /// The labels of an approval's two actions. An approval that names its own
-    /// (`scope.approveLabel`, e.g. an environment identity or a single write)
-    /// shows them; its decline is hidden when `scope.declineLabel` is null, as
-    /// on a needs-you follow-up that has one action only.
     pub fn approval_labels(&self) -> ApprovalLabels {
         let scope = self.data.get("scope");
         let named = |key: &str| scope.and_then(|scope| scope.get(key));
@@ -405,14 +379,10 @@ impl ChatWidgetData {
         }
     }
 
-    /// The label of an approval's "answer" action (`scope.answerLabel`): the
-    /// user replies in the composer and the agent reads it. `None` when the
-    /// approval takes no answer.
     pub fn approval_answer_label(&self) -> Option<String> {
         Some(de::text(self.data.get("scope").and_then(|scope| scope.get("answerLabel")))).filter(|label| !label.is_empty())
     }
 
-    /// An approval no auto-approve setting can decide (`scope.alwaysAsk`).
     pub fn always_asks(&self) -> bool {
         matches!(
             self.data
@@ -422,21 +392,14 @@ impl ChatWidgetData {
         )
     }
 
-    /// An approval whose every detail line must be read before deciding
-    /// (`scope.fullDetail`), such as a credential written into a file: the
-    /// card shows its detail in full instead of two clamped lines.
     pub fn shows_full_detail(&self) -> bool {
         matches!(self.data.get("scope").and_then(|scope| scope.get("fullDetail")), Some(Value::Bool(true)))
     }
 
-    /// A harness asking before a tool call: the approval that "Always allow"
-    /// and "Auto-approve all" apply to.
     pub fn is_tool_approval(&self) -> bool {
         self.text("action") == "tool"
     }
 
-    /// Whether the card offers "Auto-approve all": a tool approval that
-    /// auto-approve could decide, so not an approval-gated GitHub operation.
     pub fn offers_auto_approve(&self) -> bool {
         self.is_tool_approval() && !self.always_asks()
     }
@@ -489,50 +452,37 @@ impl ChatEntry {
         self.text.as_deref().unwrap_or("")
     }
 
-    /// The widget payload, or an empty one for an entry without a widget.
     pub fn widget_data(&self) -> ChatWidgetData {
         self.widget.clone().unwrap_or_default()
     }
 
-    /// The element id for this entry's rendered Markdown.
     pub fn markdown_id(&self) -> String {
         format!("md-{}", self.key)
     }
 }
 
-/// The composer's "answer" target while the user answers an approval in
-/// their own words (`scope.answerLabel`).
 pub fn approval_answer_question(approval_id: &str) -> String {
     format!("{ANSWER_QUESTION}{approval_id}")
 }
 
-/// The approval a composer answer goes to, when it is one.
 pub fn answered_approval(question: &str) -> Option<&str> {
     question.strip_prefix(ANSWER_QUESTION)
 }
 
-/// The decision that answers an approval with the user's words.
 pub fn approval_answer_decision(answer: &str) -> String {
     format!("{ANSWER_DECISION}{answer}")
 }
 
-/// The user's words, when `decision` answers an approval.
 pub fn approval_answer(decision: &str) -> Option<&str> {
     decision.strip_prefix(ANSWER_DECISION).map(str::trim).filter(|answer| !answer.is_empty())
 }
 
-/// The composer's placeholder while it answers an approval.
 pub const APPROVAL_ANSWER_PLACEHOLDER: &str = "Answer the agent: what you gave it, or what it should know or do instead";
 
 const ANSWER_QUESTION: &str = "approval-answer:";
 const ANSWER_DECISION: &str = "answer:";
 
-/// The approval cards in a transcript still waiting for a decision: each
-/// `approval.requested` whose `approval.resolved` is not in the transcript.
-/// A tool approval only means something while its harness waits on it, so it
-/// is open only while the turn that asked is `running` (as a workstream's
-/// projection drops it when its run ends). A chat whose server sends no list
-/// of open approvals (design, and the PM, breakout and canvas chats) pins these.
+/// A tool approval is open only while the turn that asked is `running`.
 pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
     let waiting = |entry: &ChatEntry| {
         entry.widget_data().text("action") != "tool"
@@ -555,16 +505,11 @@ pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Ve
         .collect()
 }
 
-/// The ids of approval cards, as the chat's open decisions name them.
 pub fn approval_ids(approvals: &[ChatEntry]) -> HashSet<String> {
     approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect()
 }
 
-/// Pinned approvals are built from attention items, whose scope carries only
-/// a tool approval's rule. Every card that reads more of its scope (an
-/// investigation's command and parts, discovery's options to choose from, an
-/// access request's own labels) takes it from the transcript's
-/// `approval.requested` entry; what the pinned entry already set wins.
+/// Pinned approvals carry only a tool approval's rule; the rest of the scope comes from the transcript, and pinned fields win.
 pub fn fill_pinned_scopes(pinned: &[ChatEntry], entries: &[ChatEntry]) -> Vec<ChatEntry> {
     pinned
         .iter()
@@ -596,8 +541,6 @@ pub fn fill_pinned_scopes(pinned: &[ChatEntry], entries: &[ChatEntry]) -> Vec<Ch
         .collect()
 }
 
-/// Whether an entry is a PM report that asks the user to decide something.
-/// These are the "decision logs" the transcript stacks.
 pub fn is_decision_report(entry: &ChatEntry) -> bool {
     entry.widget.as_ref().is_some_and(|widget| {
         widget.kind == WidgetKind::PmReport
@@ -605,17 +548,12 @@ pub fn is_decision_report(entry: &ChatEntry) -> bool {
     })
 }
 
-/// One row of the transcript as rendered: a lone entry, or a run of at least
-/// two consecutive decision reports folded into one stack.
 #[derive(Debug, PartialEq)]
 pub enum TranscriptItem<'a> {
     Entry(&'a ChatEntry),
     Decisions(Vec<&'a ChatEntry>),
 }
 
-/// Fold consecutive decision reports into stacks so they stay in the log
-/// without taking a full card each. A lone report stays a card, and any
-/// other entry breaks the run so the transcript keeps its order.
 pub fn transcript_items(entries: &[ChatEntry]) -> Vec<TranscriptItem<'_>> {
     fn flush<'a>(items: &mut Vec<TranscriptItem<'a>>, stack: &mut Vec<&'a ChatEntry>) {
         match stack.len() {
@@ -653,8 +591,7 @@ pub struct ChatView {
     /// Messages accepted but not yet delivered, in delivery order.
     #[serde(deserialize_with = "de::vec")]
     pub pending: Vec<PendingMessage>,
-    /// The harness the user chose for this chat, kept by the control plane
-    /// for every client; `None` is the surface's default routing.
+    /// `None` is the surface's default routing.
     #[serde(deserialize_with = "de::opt")]
     pub harness: Option<ChatHarnessChoice>,
     /// A workstream chat: the workstream version the page holds at least.
@@ -662,7 +599,6 @@ pub struct ChatView {
     pub version: Option<i64>,
 }
 
-/// `ChatHarnessChoice`: an explicit harness, account and model for a chat.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatHarnessChoice {
@@ -674,7 +610,6 @@ pub struct ChatHarnessChoice {
     pub model: Option<String>,
 }
 
-/// Add referenced context without discarding an unfinished user message.
 pub fn append_draft_context(draft: &str, context: &str) -> String {
     if draft.trim().is_empty() {
         context.to_owned()
@@ -735,7 +670,6 @@ mod tests {
         assert_eq!(open, vec!["2".to_owned()]);
         assert_eq!(approval_ids(&open_approvals(&entries, Some(&running))), HashSet::from(["apv_b".to_owned()]));
         assert!(open_approvals(&entries[2..], Some(&running)).is_empty());
-        // The turn that asked has ended: nothing waits on its tool approval any more.
         assert!(open_approvals(&entries, Some(&turn("failed"))).is_empty());
         assert!(open_approvals(&entries, None).is_empty());
     }

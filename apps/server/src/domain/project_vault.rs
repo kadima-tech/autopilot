@@ -1,12 +1,3 @@
-//! The project vault: a project's files (metadata only) and its
-//! repositories' checkouts, every file's ciphertext for a vault-key rotation,
-//! saving and removing a file (`project.vault.file.save`, `remove`) and
-//! recording a checkout (`project.repository.linkCheckout`), and what a
-//! workstream lease carries (`leaseProjectFiles`, `localSeedFor`). Port of
-//! `apps/plugin-host/src/domain/project-vault.ts`, which keeps its copies for the
-//! TypeScript grant and its own `localSourcesByRepo` for its in-process
-//! project views.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::commands::{ProjectRepositoryLinkCheckout, ProjectVaultFileRemove, ProjectVaultFileSave};
@@ -32,7 +23,7 @@ use crate::stream;
 
 const FILE_COLUMNS: &str = "f.id, f.repo_id, r.name as repo_name, f.rel_path, f.size, f.sha256, f.mode, f.source_machine, f.created_at, f.updated_at";
 
-/// The name each known machine goes by: its worker's, else its app's.
+/// Its worker's name, else its app's.
 async fn computer_names(db: &PgPool) -> sqlx::Result<HashMap<String, String>> {
     let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "select machine_id, name, host from (
@@ -71,7 +62,6 @@ fn file_view(row: &PgRow, names: &HashMap<String, String>) -> sqlx::Result<Proje
     })
 }
 
-/// A project's vault page: its files and its repositories' checkouts.
 pub async fn project_vault(db: &PgPool, project_id: &str) -> sqlx::Result<ProjectVaultView> {
     let rows = sqlx::query(&format!(
         "select {FILE_COLUMNS} from project_vault_files f join repos r on r.id = f.repo_id
@@ -97,7 +87,6 @@ pub async fn project_vault(db: &PgPool, project_id: &str) -> sqlx::Result<Projec
     })
 }
 
-/// The computers each repository is checked out on, for the project views.
 pub async fn local_sources_by_repo(db: &PgPool, repo_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<RepositoryLocalSource>>> {
     let mut out: HashMap<String, Vec<RepositoryLocalSource>> = HashMap::new();
     if repo_ids.is_empty() {
@@ -120,7 +109,7 @@ pub async fn local_sources_by_repo(db: &PgPool, repo_ids: &[String]) -> sqlx::Re
     Ok(out)
 }
 
-/// `saveLocalSource`: where a repository is checked out on one computer, replacing that computer's earlier path.
+/// Replaces that computer's earlier path.
 pub async fn save_local_source(conn: &mut PgConnection, repo_id: &str, checkout: &LocalCheckoutInput) -> sqlx::Result<()> {
     sqlx::query(
         "insert into repo_local_sources (repo_id, machine_id, path) values ($1,$2,$3)
@@ -134,7 +123,7 @@ pub async fn save_local_source(conn: &mut PgConnection, repo_id: &str, checkout:
     Ok(())
 }
 
-/// `isLocalPath`: whether `value` names a folder on some computer's disk rather than a git remote.
+/// A folder on some computer's disk rather than a git remote.
 pub fn is_local_path(value: Option<&str>) -> bool {
     let text = js::trim(value.unwrap_or_default());
     if text.is_empty() {
@@ -164,7 +153,7 @@ fn on_this_disk(value: &str) -> std::path::PathBuf {
     std::env::current_dir().map(|cwd| cwd.join(text)).unwrap_or_else(|_| text.into())
 }
 
-/// `localPathRefusal`: why a local path cannot be a repository's source here, or `None` when this computer has it.
+/// `None` when this computer has it.
 pub fn local_path_refusal(value: &str) -> Option<String> {
     if on_this_disk(value).exists() {
         return None;
@@ -175,7 +164,6 @@ pub fn local_path_refusal(value: &str) -> Option<String> {
     ))
 }
 
-/// `project.repository.linkCheckout`: record (or move) where a repository is checked out on one computer.
 pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -> anyhow::Result<Result<Value, String>> {
     let repo: Option<i32> =
         sqlx::query_scalar("select 1 from repos where id = $1 and project_id = $2").bind(&input.repo_id).bind(&input.project_id).fetch_optional(db).await?;
@@ -190,7 +178,7 @@ pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -
     Ok(Ok(json!({ "projectId": input.project_id, "repoId": input.repo_id, "project": project })))
 }
 
-/// `localSeedFor`: the checkout of `repo_id` on the computer `runtime_id` runs on, when the app recorded one.
+/// `None` when the app recorded no checkout for that computer.
 pub async fn local_seed_for(db: &PgPool, runtime_id: &str, repo_id: &str) -> sqlx::Result<Option<String>> {
     let path: Option<Option<String>> = sqlx::query_scalar(
         "select s.path from repo_local_sources s
@@ -204,7 +192,7 @@ pub async fn local_seed_for(db: &PgPool, runtime_id: &str, repo_id: &str) -> sql
     Ok(path.flatten().filter(|path| !path.is_empty()))
 }
 
-/// `leaseProjectFiles`: a repository's vault files as a lease carries them, each naming the project it was encrypted under.
+/// Each naming the project it was encrypted under.
 pub async fn lease_project_files(db: &PgPool, repo_id: &str) -> sqlx::Result<Vec<Value>> {
     let rows: Vec<(String, String, String, Option<i32>, String, Value)> = sqlx::query_as(
         "select project_id, repo_id, rel_path, mode, sha256, ciphertext
@@ -222,7 +210,7 @@ pub async fn lease_project_files(db: &PgPool, repo_id: &str) -> sqlx::Result<Vec
         .collect())
 }
 
-/// Every vault file's ciphertext, for the one client action that re-encrypts the vault.
+/// For the one client action that re-encrypts the vault.
 pub async fn rotation_project_files(db: &PgPool) -> sqlx::Result<Vec<VaultRotationProjectFile>> {
     let rows: Vec<(String, String, String, String, Value)> =
         sqlx::query_as("select id, project_id, repo_id, rel_path, ciphertext from project_vault_files order by id").fetch_all(db).await?;
@@ -243,7 +231,7 @@ async fn file_by_id(db: &PgPool, id: &str) -> sqlx::Result<Option<ProjectVaultFi
     Ok(Some(file_view(&row, &computer_names(db).await?)?))
 }
 
-/// Store one encrypted file, or replace the one at that path.
+/// Replaces the file at that path.
 pub async fn save_vault_file(db: &PgPool, input: &ProjectVaultFileSave) -> anyhow::Result<Result<ProjectVaultFileView, String>> {
     if let Some(error) = project_vault_path_error(&input.path) {
         return Ok(Err(error.into()));
@@ -347,7 +335,6 @@ pub async fn save_vault_file(db: &PgPool, input: &ProjectVaultFileSave) -> anyho
     Ok(file_by_id(db, &id).await?.ok_or_else(|| "The vault file could not be read after saving".to_string()))
 }
 
-/// Delete one stored file.
 pub async fn remove_vault_file(db: &PgPool, input: &ProjectVaultFileRemove) -> anyhow::Result<Result<(), String>> {
     let row: Option<(String, String, String)> = sqlx::query_as(
         "select f.repo_id, f.rel_path, r.name from project_vault_files f join repos r on r.id = f.repo_id

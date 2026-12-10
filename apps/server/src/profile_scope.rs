@@ -1,24 +1,4 @@
-//! Data isolation between profiles.
-//!
-//! Every project, ticket, note, memory, workstream, task, run and worktree
-//! belongs to one profile (`owner_profile_id`), and every row hanging off one
-//! of them (a planning conversation, an attachment, a step run…) belongs to
-//! its parent's profile. A request acts as one profile ([`ActingProfile`]):
-//!
-//! - [`guard`] finds every owned id the request names, in its path, query or
-//!   JSON body, and answers `404 Not found` when one belongs to another
-//!   profile, the same answer a missing row gets. Writes are refused the same
-//!   way, so one profile can neither read nor change another's data.
-//! - Reads that list or aggregate (the snapshot, lists, search, reports, the
-//!   PM's portfolio and the stream) filter by [`current`].
-//! - New rows take the owner of the project or workstream they belong to
-//!   (database triggers in `migrations.sql`), and a new project the acting
-//!   profile.
-//!
-//! Which tables own an id is read from the live schema once
-//! ([`owner_index`]): a table with `owner_profile_id`, or with a
-//! `project_id`, `workstream_id` or `run_id` naming an owned parent. A table
-//! added later is covered without a change here.
+//! Ownership is read from the live schema (`owner_index`), so a new table with `owner_profile_id` or an owned parent column is covered unchanged.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -50,21 +30,18 @@ pub const NOT_FOUND: &str = "Not found";
 /// request naming another profile's account is refused the same way.
 const NOT_DATA: &[&str] = &["profiles", "credential_vaults"];
 
-/// At most this many distinct ids are checked in one request; a body naming
-/// more is refused rather than checked in part.
+/// A body naming more ids is refused rather than checked in part.
 const MAX_IDS: usize = 500;
 
 tokio::task_local! {
     static ACTING: String;
 }
 
-/// The profile the current request acts as; the default profile outside one
-/// (boot, background work started by the server itself).
+/// The default profile outside a request.
 pub fn current() -> String {
     ACTING.try_with(Clone::clone).unwrap_or_else(|_| DEFAULT_PROFILE_ID.to_owned())
 }
 
-/// Run `future` acting as `profile`, so [`current`] answers it.
 pub async fn acting<F: std::future::Future>(profile: String, future: F) -> F::Output {
     ACTING.scope(profile, future).await
 }
@@ -114,7 +91,6 @@ fn push(out: &mut Vec<String>, text: &str) {
     }
 }
 
-/// Every id-shaped string in a JSON value, keys excluded.
 pub fn ids_in_value(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::String(text) => push(out, text),
@@ -124,7 +100,6 @@ pub fn ids_in_value(value: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Every id-shaped path segment and query value of a request URI.
 pub fn ids_in_uri(path: &str, query: Option<&str>, out: &mut Vec<String>) {
     for segment in path.split('/') {
         push(out, &percent_decode(segment));
@@ -154,7 +129,6 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// One `select id, owner` per table that owns ids, unioned, for `id = any($1)`.
 async fn owner_index(db: &PgPool) -> sqlx::Result<&'static str> {
     static INDEX: OnceCell<String> = OnceCell::const_new();
     INDEX
@@ -181,7 +155,6 @@ async fn owner_index(db: &PgPool) -> sqlx::Result<&'static str> {
         .map(String::as_str)
 }
 
-/// The union [`owner_index`] runs, from each table's text columns.
 fn owner_index_sql(tables: &HashMap<String, HashSet<String>>) -> String {
     let mut names: Vec<&String> = tables.keys().collect();
     names.sort();
@@ -208,7 +181,6 @@ fn owner_index_sql(tables: &HashMap<String, HashSet<String>>) -> String {
     parts.join("\nunion all\n")
 }
 
-/// The owner of each of `ids` that names an owned row; ids nobody owns are absent.
 pub async fn owners(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
@@ -221,13 +193,10 @@ pub async fn owners(db: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String,
     Ok(rows.into_iter().collect())
 }
 
-/// Whether any of `ids` belongs to a profile other than `profile`.
 pub async fn names_foreign(db: &PgPool, profile: &str, ids: &[String]) -> sqlx::Result<bool> {
     Ok(owners(db, ids).await?.values().any(|owner| owner != profile))
 }
 
-/// The profile a client asked to act as, when it names one that may act:
-/// an active profile. `Err` for an unknown or disabled profile.
 pub async fn resolve(db: &PgPool, requested: Option<&str>) -> Result<String, Box<Response>> {
     let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(DEFAULT_PROFILE_ID.to_owned());
@@ -243,11 +212,8 @@ pub async fn resolve(db: &PgPool, requested: Option<&str>) -> Result<String, Box
     }
 }
 
-/// What another profile hears from the Head of Product's and the voice
-/// agent's routes: they are one conversation each, the default profile's.
 pub const SUPERVISOR_ONLY: &str = "The Head of Product and voice chats belong to the default profile.";
 
-/// The Head of Product's and the voice agent's routes, and their chat pages.
 fn supervisor_route(path: &str) -> bool {
     path == "/api/supervisor" || path.starts_with("/api/supervisor/") || path.starts_with("/api/voice/") || path.starts_with("/api/chat/supervisor/")
 }
@@ -261,10 +227,7 @@ fn has_json_body(request: &Request) -> bool {
             .is_some_and(|kind| kind.to_ascii_lowercase().contains("json"))
 }
 
-/// The profile a scoped token's route acts as: a run's tool token acts as
-/// its run's profile, a PM turn's as its project's, the voice agent's as the
-/// Head of Product's. `None` for any other route, or a token that names
-/// nothing live (the route refuses it itself).
+/// A run's tool token acts as its run's profile, a PM turn's as its project's, the voice agent's as the Head of Product's.
 async fn token_profile(db: &PgPool, path: &str, token: Option<&str>) -> sqlx::Result<Option<String>> {
     if path.starts_with("/api/voice/tools/") {
         return Ok(Some(crate::domain::supervisor::SUPERVISOR_PROFILE.to_owned()));
@@ -286,10 +249,6 @@ async fn token_profile(db: &PgPool, path: &str, token: Option<&str>) -> sqlx::Re
     sqlx::query_scalar(sql).bind(token).fetch_optional(db).await
 }
 
-/// Refuse a request that names another profile's data, then run it acting
-/// as its profile: the operator's choice ([`ActingProfile`]), or what a
-/// scoped token names ([`token_profile`]). A route with neither (git, MCP,
-/// a worker's socket) is left to its own check.
 pub async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let operator = request.extensions().get::<ActingProfile>().map(|ActingProfile(profile)| profile.clone());
     let path = request.uri().path().to_owned();
@@ -340,10 +299,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     }
 }
 
-/// A project slug nobody uses yet: `slug`, else `slug-2`, `slug-3`… Slugs are
-/// unique across profiles (they name mirrors and worktrees), so a name
-/// another profile took gets a suffix instead of an error that would say it
-/// exists.
+/// Slugs are unique across profiles, so another profile's slug gets a suffix rather than an error revealing it.
 pub async fn free_slug(db: &PgPool, slug: &str) -> sqlx::Result<String> {
     let taken: HashSet<String> = sqlx::query_scalar("select slug from projects where slug = $1 or slug like $1 || '-%'")
         .bind(slug)
@@ -354,9 +310,7 @@ pub async fn free_slug(db: &PgPool, slug: &str) -> sqlx::Result<String> {
     Ok((1..).map(|n| if n == 1 { slug.to_owned() } else { format!("{slug}-{n}") }).find(|candidate| !taken.contains(candidate)).expect("an unused suffix"))
 }
 
-/// The profiles a stream message is about: the owners of the ids it names,
-/// and the Head of Product's for its chat. Empty for a message about no
-/// profile's data (a computer, a settings refresh), which everyone gets.
+/// Empty for a message about no profile's data, which everyone gets.
 pub async fn audience(db: &PgPool, messages: &[&Value]) -> sqlx::Result<Vec<Vec<String>>> {
     let named: Vec<Vec<String>> = messages
         .iter()
@@ -383,13 +337,10 @@ pub async fn audience(db: &PgPool, messages: &[&Value]) -> sqlx::Result<Vec<Vec<
         .collect())
 }
 
-/// Whether a message about `profiles` ([`audience`]) may reach `profile`.
 pub fn visible_to(profiles: &[String], profile: &str) -> bool {
     profiles.iter().all(|owner| owner == profile)
 }
 
-/// Keep the items of a JSON list that name no other profile's data. For
-/// reads that gather rows by something other than an owned id.
 pub async fn keep_own(db: &PgPool, profile: &str, items: Vec<Value>) -> sqlx::Result<Vec<Value>> {
     let mut all = Vec::new();
     for item in &items {
@@ -406,8 +357,6 @@ pub async fn keep_own(db: &PgPool, profile: &str, items: Vec<Value>) -> sqlx::Re
         .collect())
 }
 
-/// [`keep_own`] for anything that serializes to a JSON list, as the acting
-/// profile sees it.
 pub async fn own_list(db: &PgPool, items: &impl serde::Serialize) -> anyhow::Result<Value> {
     let items = match serde_json::to_value(items)? {
         Value::Array(items) => items,

@@ -1,8 +1,3 @@
-//! The design canvas's routes (`routes/canvas.rs`) against a real database:
-//! the canvas conversation it offers, design tickets listed, picked up and
-//! chosen on, a ticket's proposals reset, and an approval that pins the
-//! proposal for engineering only when the workflow can carry it.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -39,7 +34,6 @@ async fn the_canvas_offers_only_the_projects_canvas_kind_conversation() {
     run(&db, &["insert into projects (id, name, slug) values ('p1', 'One', 'one')"]).await;
     let linked = async || server.call("GET", "/api/canvas/p1", None).await.1["links"]["conversationId"].clone();
 
-    // The design agent began as a PM breakout; opened as the canvas chat its history would not load.
     run(&db, &["insert into planning_conversations (id, project_id, title, kind) values ('pconv_breakout', 'p1', 'Design canvas', 'breakout')"]).await;
     assert_eq!(linked().await, Value::Null);
     run(&db, &["insert into planning_conversations (id, project_id, title, kind) values ('pconv_canvas', 'p1', 'Design canvas', 'canvas')"]).await;

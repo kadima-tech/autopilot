@@ -1,7 +1,4 @@
-//! The computer the user acts from. Port of
-//! `apps/api/src/domain/user-computer.ts`: "my computer" in an investigation
-//! means the machine the app named with the user's last action, not the
-//! computer the agent runs on. Both processes record it, under one setting.
+//! "My computer" means the machine the app named with the user's last action, not the one the agent runs on.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -14,7 +11,7 @@ use sqlx::PgPool;
 
 use crate::state::AppState;
 
-/// The header the app names its computer in (`apps/native/shared/src/api.rs`).
+/// Defined by `apps/native/shared/src/api.rs`.
 pub const MACHINE_HEADER: &str = "x-autopilot-machine";
 const KEY: &str = "client.user_machine";
 /// An unchanged machine is written again at most this often.
@@ -22,7 +19,6 @@ const REFRESH: Duration = Duration::from_secs(60);
 
 static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
-/// `recordUserMachine`: remember the machine id the app sent with a command or a message.
 pub async fn record_user_machine(db: &PgPool, value: Option<&str>) -> sqlx::Result<()> {
     let machine_id = autopilot_contracts::js::truncate(autopilot_contracts::js::trim(value.unwrap_or_default()), 200);
     if machine_id.is_empty() {
@@ -46,14 +42,14 @@ pub async fn record_user_machine(db: &PgPool, value: Option<&str>) -> sqlx::Resu
     Ok(())
 }
 
-/// `userMachine`: the machine id the user last acted from; empty when no app has said.
+/// Empty when no app has said.
 pub async fn user_machine(db: &PgPool) -> sqlx::Result<String> {
     let value: Option<Value> = sqlx::query_scalar("select value from app_settings where key = $1").bind(KEY).fetch_optional(db).await?;
     let value = value.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);
     Ok(value.get("machineId").and_then(Value::as_str).unwrap_or_default().to_string())
 }
 
-/// `userRuntime`: the approved runtime on the computer the user last acted from, as its id and name.
+/// As its id and name.
 pub async fn user_runtime(db: &PgPool) -> sqlx::Result<Option<(String, String)>> {
     let machine_id = user_machine(db).await?;
     if machine_id.is_empty() {

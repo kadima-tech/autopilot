@@ -1,16 +1,10 @@
-//! Queue and steer: messages a chat accepted while a turn was running, a
-//! port of `ChatPendingMessage`/`ChatDelivery` in
-//! `packages/contracts/src/chat.ts`. The server keeps and delivers them
-//! (`apps/server/src/domain/chat_engine.rs`); this module holds the wording
-//! and the command payloads every chat surface shares.
-
 use super::ChatRef;
 use crate::de;
 use crate::present::clock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// `ChatDeliveryMode`: wait for the running turn, or stop it and go next.
+/// Wait for the running turn, or stop it and go next.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeliveryMode {
@@ -37,7 +31,6 @@ impl DeliveryMode {
         }
     }
 
-    /// What switching to the other mode does, as its button says it.
     pub fn switch_label(self) -> &'static str {
         match self {
             DeliveryMode::Queue => "Send now",
@@ -53,7 +46,6 @@ impl DeliveryMode {
     }
 }
 
-/// `ChatDelivery`, on a delivered user message that waited.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Delivery {
@@ -63,8 +55,7 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    /// The line under a delivered message: how it waited and when it was
-    /// sent; the entry's own time is when it was delivered.
+    /// The entry's own time is when it was delivered.
     pub fn line(&self, delivered_at: &str) -> String {
         let (sent, delivered) = (clock(&self.sent_at), clock(delivered_at));
         let how = match self.mode {
@@ -79,7 +70,6 @@ impl Delivery {
     }
 }
 
-/// `ChatPendingMessage`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PendingMessage {
@@ -87,7 +77,6 @@ pub struct PendingMessage {
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub text: String,
-    /// `AttachmentRef`s recorded with a message that carried images.
     pub attachments: Vec<Value>,
     pub mode: DeliveryMode,
     /// `pending`, `delivering` or `failed`.
@@ -106,8 +95,6 @@ impl PendingMessage {
         self.status == "failed"
     }
 
-    /// The `theme::pill` status its badge is drawn in: a steer stands out
-    /// from a queued message, and a failed one reads as failed.
     pub fn pill_status(&self) -> &'static str {
         match (self.failed(), self.mode) {
             (true, _) => "failed",
@@ -121,8 +108,6 @@ impl PendingMessage {
         matches!(self.status.as_str(), "pending" | "failed")
     }
 
-    /// The images waiting with this message, so a queued send never looks
-    /// like text only.
     pub fn attachment_line(&self) -> Option<String> {
         if self.attachments.is_empty() {
             return None;
@@ -144,7 +129,6 @@ impl PendingMessage {
         Some(format!("{count} {noun} attached{detail}"))
     }
 
-    /// The status beside the badge.
     pub fn status_line(&self) -> String {
         let sent = clock(&self.sent_at);
         let sent = if sent.is_empty() {
@@ -168,9 +152,7 @@ impl PendingMessage {
     }
 }
 
-/// Why pending messages are not moving while nothing runs, or `None` when
-/// they are on their way. A failed or stopped turn holds the queue for the
-/// user; a failed delivery holds the messages behind it.
+/// A failed or stopped turn holds the queue for the user; a failed delivery holds the messages behind it.
 pub fn held_line(
     pending: &[PendingMessage],
     running: bool,
@@ -196,7 +178,6 @@ pub fn held_line(
     }
 }
 
-/// What the user can do to a pending message before it is delivered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingAction {
     Edit {
@@ -210,14 +191,13 @@ pub enum PendingAction {
     Remove {
         id: String,
     },
-    /// Deliver held messages now; with `id`, that failed message is retried first.
+    /// With `id`, that failed message is retried first.
     Deliver {
         id: Option<String>,
     },
 }
 
 impl PendingAction {
-    /// The message this acts on, if one.
     pub fn id(&self) -> Option<&str> {
         match self {
             PendingAction::Edit { id, .. }
@@ -227,7 +207,6 @@ impl PendingAction {
         }
     }
 
-    /// The write key the chat tracks this action's request under.
     pub fn key(&self) -> String {
         let verb = match self {
             PendingAction::Edit { .. } => "edit",
@@ -238,7 +217,6 @@ impl PendingAction {
         format!("pending-{verb}:{}", self.id().unwrap_or(""))
     }
 
-    /// The `/api/commands` type and payload.
     pub fn command(&self, chat: &ChatRef) -> (&'static str, Value) {
         match self {
             PendingAction::Edit { id, text } => (
@@ -259,7 +237,6 @@ impl PendingAction {
         }
     }
 
-    /// The refusal shown when the command fails without the server's words.
     pub fn fallback(&self) -> &'static str {
         match self {
             PendingAction::Edit { .. } | PendingAction::SetMode { .. } => {

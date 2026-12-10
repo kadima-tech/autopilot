@@ -1,5 +1,4 @@
-//! Replays `crates/contracts/data/fixtures/prompts.json`: each run's lease
-//! `chat` block and composed prompt must be byte-identical to the frozen one.
+//! Replays `data/fixtures/prompts.json`: each run's lease `chat` block and composed prompt must be byte-identical.
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::DesignHandoffReference;

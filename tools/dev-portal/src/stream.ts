@@ -1,7 +1,4 @@
-/**
- * The messages `/api/stream` sends, read from the `StreamMessage` union in
- * the contracts package.
- */
+/** Read from the `StreamMessage` union in the contracts package. */
 import ts from "typescript";
 import { code, table } from "./markdown";
 import { flat, jsDoc, parse, propertyName } from "./tsdoc";

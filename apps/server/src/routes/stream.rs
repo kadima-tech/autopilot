@@ -1,9 +1,4 @@
-//! `GET /api/stream`: server-sent events, as the TypeScript route sends them.
-//! Every row after the client's cursor (`?cursor=` or `Last-Event-ID`,
-//! whichever is later) is replayed with its seq as the id, then a `snapshot`,
-//! then each live message from the [`StreamHub`]. Messages that arrived
-//! during the replay follow it, without the rows it already sent. A comment
-//! every 20 s keeps the connection alive.
+//! The cursor is the later of `?cursor=` and `Last-Event-ID`; a comment every 20 s keeps the connection alive.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -28,7 +23,6 @@ use crate::stream::Outgoing;
 const PAGE: i64 = 1000;
 const PING: Duration = Duration::from_secs(20);
 
-/// `Number(text) || 0`.
 fn cursor_of(text: Option<&str>) -> f64 {
     let value = text.map_or(0.0, js_string_to_number);
     if value.is_nan() {
@@ -70,9 +64,7 @@ async fn ping(out: mpsc::Sender<Bytes>) {
     }
 }
 
-/// The replay, then the snapshot. A failure skips the rest of both, as the
-/// TypeScript route's `catch` did; a cursor that is no whole number fails its
-/// query there.
+/// A failure skips the rest of both.
 async fn replay(db: &PgPool, cursor: &mut f64, out: &mpsc::Sender<Bytes>, profile: &str) -> Result<(), ()> {
     if cursor.fract() != 0.0 || !cursor.is_finite() || cursor.abs() > i64::MAX as f64 {
         return Ok(());

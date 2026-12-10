@@ -1,6 +1,3 @@
-//! GitLab CI pipelines (`CiSource`), read with the token the forge holds. A
-//! pipeline is a run and a job is a check; GitLab has no steps inside a job.
-
 use autopilot_contracts::js;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
@@ -10,7 +7,6 @@ use crate::auth::encode_uri_component;
 use crate::domain::forge_ci::{ci_error, ci_failure_for_status, log_state_for_status, merge_runs, rollup_status, run_seconds, BRANCH_RUNS, COMMIT_RUNS_PAGE, COMMIT_RUNS_PAGES, RUN_LOG_JOBS};
 use crate::plugin_host::process::CallError;
 
-/// `gitlabCheckStatus`: a GitLab job or pipeline status as a shared status.
 pub fn check_status(status: Option<&str>) -> &'static str {
     match status {
         Some("success") => "passed",
@@ -22,7 +18,7 @@ pub fn check_status(status: Option<&str>) -> &'static str {
     }
 }
 
-/// A conclusion worth naming beside the status; GitLab's statuses are already the words it shows.
+/// GitLab's statuses are already the words it shows.
 fn conclusion(status: Option<&str>) -> Value {
     match status {
         Some(word @ ("failed" | "canceled" | "skipped" | "manual")) => json!(word),
@@ -41,7 +37,6 @@ fn seconds(value: Option<f64>) -> Value {
     value.map_or(Value::Null, js::number_value)
 }
 
-/// A duration GitLab reported, rounded to whole seconds.
 fn duration(value: &Value) -> Option<f64> {
     value.get("duration").and_then(Value::as_f64).map(f64::round)
 }
@@ -50,7 +45,6 @@ fn present<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|found| !found.is_null())
 }
 
-/// `gitlabRun`: a pipeline as a run.
 pub fn gitlab_run(pipeline: &Value, now_ms: f64) -> Value {
     let raw = text(pipeline, "status");
     let status = check_status(raw);
@@ -75,7 +69,6 @@ pub fn gitlab_run(pipeline: &Value, now_ms: f64) -> Value {
     })
 }
 
-/// `gitlabCheck`: a job as a check.
 pub fn gitlab_check(job: &Value, now_ms: f64) -> Value {
     let status = check_status(text(job, "status"));
     let started_at = text(job, "started_at");
@@ -119,7 +112,7 @@ impl GitLab<'_> {
         serde_json::from_str(&reply.body).map_err(|err| CallError::new(err.to_string()))
     }
 
-    /// A job's trace; one that cannot be read says why instead of failing the run.
+    /// One that cannot be read says why instead of failing the run.
     async fn job_log(&self, project: &str, job: &Value) -> Result<(Value, &'static str), CallError> {
         if present(job, "erased_at").is_some() {
             return Ok((Value::Null, "expired"));

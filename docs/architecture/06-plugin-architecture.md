@@ -341,8 +341,8 @@ definition declares how an account for it is added (`credentials`: a vault
 token or key, or a broker subscription), and an account added that way is
 the only thing a run uses (`isConfiguredAccount`,
 `packages/contracts/src/accounts.ts`). The control plane routes only to
-harnesses that have one (`harnessAvailability`), every run resolves to one
-(`resolveHarnessAccount`: the one named, the project's, else the harness's
+harnesses that have one (`harness_availability`), every run resolves to one
+(`resolve_harness_account`: the one named, the project's, else the harness's
 first), and clients list only those. What a worker finds on its computer is
 served separately as `HarnessView.found`: candidates to set up, never run on.
 

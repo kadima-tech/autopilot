@@ -1,14 +1,8 @@
-//! Subscription credential broker: the app's read model and wording.
-//!
-//! The API owns the refresh lineage and the vendor call. The native app shows
-//! which account backs a harness, whether it needs a reconnect, and whether a
-//! live billing test has actually been recorded. That last distinction matters:
-//! a successful token does not prove how the vendor billed it, so an
-//! unrecorded harness keeps saying "credit-backed".
+//! A successful token does not prove how the vendor billed it, so an unrecorded harness keeps saying "credit-backed".
 
 use serde::Deserialize;
 
-/// One subscription account as Settings shows it. Never a token or ciphertext.
+/// Never a token or ciphertext.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BrokerAccountView {
@@ -45,8 +39,6 @@ impl BrokerAccountView {
         self.billing_evidence == "recorded"
     }
 
-    /// "Codex · Personal · plus"; the account id stays available but is not the
-    /// primary label.
     pub fn title(&self) -> String {
         let name = if self.display_name.trim().is_empty() {
             self.harness_name.clone()
@@ -60,7 +52,6 @@ impl BrokerAccountView {
     }
 }
 
-/// One harness's broker readiness, including "no account connected".
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BrokerHarnessView {
@@ -87,7 +78,6 @@ impl BrokerSettingsView {
         self.accounts.iter().find(|account| account.id == id)
     }
 
-    /// Accounts a human has to act on, needs-reconnect first.
     pub fn attention(&self) -> Vec<&BrokerAccountView> {
         let mut out: Vec<&BrokerAccountView> = self
             .accounts
@@ -108,10 +98,6 @@ pub fn account_status_label(status: &str) -> &'static str {
     }
 }
 
-/// The billing label a harness currently deserves.
-///
-/// A connected but unproven subscription account still reads as unverified, so
-/// the app never claims subscription billing without the recorded test.
 pub fn harness_billing_label(harness: &BrokerHarnessView) -> String {
     match harness.account.as_ref() {
         Some(account) if !account.billing_label.is_empty() => account.billing_label.clone(),
@@ -120,7 +106,6 @@ pub fn harness_billing_label(harness: &BrokerHarnessView) -> String {
     }
 }
 
-/// The clear in-app re-login, or `None` when the account is healthy.
 pub fn reconnect_banner(account: &BrokerAccountView) -> Option<String> {
     if !account.needs_reconnect() {
         return None;
@@ -138,7 +123,6 @@ pub fn reconnect_banner(account: &BrokerAccountView) -> Option<String> {
     ))
 }
 
-/// Why no subscription token can be minted, shown above the account list.
 pub fn broker_unavailable_banner(settings: &BrokerSettingsView) -> Option<String> {
     if settings.available {
         return None;
@@ -148,7 +132,6 @@ pub fn broker_unavailable_banner(settings: &BrokerSettingsView) -> Option<String
     }))
 }
 
-/// The seal prompt: the broker cannot open the vault key until the app seals it.
 pub fn vault_seal_banner(settings: &BrokerSettingsView) -> Option<String> {
     if !settings.available || settings.vault_key_sealed || settings.public_key.is_none() {
         return None;
@@ -159,7 +142,6 @@ pub fn vault_seal_banner(settings: &BrokerSettingsView) -> Option<String> {
     )
 }
 
-/// A compact Settings summary, e.g. `2 connected · 1 needs reconnect`.
 pub fn broker_summary(settings: &BrokerSettingsView) -> String {
     if !settings.available {
         return "Broker not configured".to_owned();

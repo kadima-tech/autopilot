@@ -1,14 +1,7 @@
-//! Design proposal previews: the view model the full-screen viewer and the
-//! gallery show (a port of `DesignProposalViewer`'s `DesignProposal`), the
-//! document an HTML preview loads, and the preview's navigation policy.
-
 use super::{DesignAnnotation, DesignImage, DesignOption, DesignVersion};
 
-/// The policy the web's sandboxed frames prepend (`designPreviewDocument`):
-/// inline scripts and styles run, nothing reaches the network.
 pub const PREVIEW_POLICY: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'\">";
 
-/// The document an HTML preview loads: the agent's HTML behind the policy.
 pub fn preview_document(body: &str) -> String {
     format!("{PREVIEW_POLICY}{body}")
 }
@@ -30,7 +23,6 @@ impl ProposalFormat {
         }
     }
 
-    /// `DESIGN_PROPOSAL_FORMAT_LABELS`.
     pub fn label(self) -> &'static str {
         match self {
             Self::Markdown => "Annotated spec",
@@ -39,7 +31,6 @@ impl ProposalFormat {
         }
     }
 
-    /// The viewer footer's hint.
     pub fn hint(self) -> &'static str {
         match self {
             Self::Html => "Scroll and interact inside the prototype",
@@ -49,8 +40,7 @@ impl ProposalFormat {
     }
 }
 
-/// One proposal as the full-screen viewer shows it. Opening one never
-/// writes to the review.
+/// Opening one never writes to the review.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proposal {
     pub id: String,
@@ -69,7 +59,6 @@ fn present(text: Option<&str>) -> Option<String> {
 }
 
 impl Proposal {
-    /// `designProposalFromOption`.
     pub fn from_option(option: &DesignOption) -> Self {
         let html = present(option.html.as_deref());
         Self {
@@ -88,7 +77,6 @@ impl Proposal {
         }
     }
 
-    /// `designProposalFromVersion`.
     pub fn from_version(version: &DesignVersion) -> Self {
         let artifact = &version.artifact;
         let format = ProposalFormat::parse(&artifact.format);
@@ -109,7 +97,6 @@ impl Proposal {
         }
     }
 
-    /// `proposalFormat`: the declared format, else what the proposal carries.
     pub fn format(&self) -> ProposalFormat {
         if let Some(format) = self.format {
             return format;
@@ -123,7 +110,6 @@ impl Proposal {
         }
     }
 
-    /// The image to show, when the artifact is an image that has a file.
     pub fn image_url(&self) -> Option<&str> {
         self.image
             .as_ref()
@@ -135,9 +121,6 @@ impl Proposal {
 
 pub use crate::images::{image_kind, image_source, ImageSource};
 
-/// What a navigation inside a preview does. The preview is a document the
-/// agent wrote, so it never navigates away: an activated web link opens in
-/// the system browser, as a reviewer expects, and anything else is dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewNavigation {
     Allow,
@@ -145,8 +128,7 @@ pub enum PreviewNavigation {
     Cancel,
 }
 
-/// `url` is the request's URL; `link` is a user's link click (or a
-/// `target=_blank` open, which has no target frame).
+/// `link` is a user's link click, or a `target=_blank` open, which has no target frame.
 pub fn preview_navigation(url: &str, link: bool) -> PreviewNavigation {
     let lower = url.trim().to_ascii_lowercase();
     if lower.is_empty() || lower.starts_with("about:") {
@@ -162,7 +144,6 @@ pub fn preview_navigation(url: &str, link: bool) -> PreviewNavigation {
     }
 }
 
-/// The neighbour of `index` in a gallery of `len`, if there is one.
 pub fn neighbour(index: usize, len: usize, forward: bool) -> Option<usize> {
     if forward {
         (index + 1 < len).then_some(index + 1)

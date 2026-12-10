@@ -1,33 +1,22 @@
-//! The project's MCP servers for one run (`LeaseMcp`), opened and shaped for
-//! a harness CLI.
-//!
-//! The control plane leases only the servers granted to this run's agent; a
-//! harness that takes MCP servers is given exactly these and none of its own
-//! configuration. Credential values arrive sealed to this runtime's key and
-//! live only in memory, the harness child's environment and a private config
-//! file in the run's own home; every value is redacted from what leaves.
+//! Credential values arrive sealed to this runtime's key and live only in memory, the child's environment and a private config file.
 
 use autopilot_contracts::harness_credentials::open_sealed_value;
 use autopilot_contracts::project_mcps::{LeaseMcp, ProjectMcpTransport};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-/// What a server that would not start is reported as.
 pub const UNREACHABLE: &str = "Server not reachable";
 
-/// One server, with its credentials opened.
 #[derive(Clone)]
 pub struct RunMcpServer {
-    /// The project's id for it, which a report names.
     pub id: String,
-    /// The key a harness config names it by: unique and `[a-z0-9_-]`.
+    /// Unique and `[a-z0-9_-]`.
     pub key: String,
     pub name: String,
     pub transport: ProjectMcpTransport,
     pub command: Option<String>,
     pub args: Vec<String>,
     pub url: Option<String>,
-    /// `(variable, value)` for each credential the server reads.
     pub env: Vec<(String, String)>,
 }
 
@@ -38,16 +27,14 @@ impl std::fmt::Debug for RunMcpServer {
     }
 }
 
-/// The servers this run is given. Present only when the project manages MCP
-/// servers, and then authoritative: the harness sees these and no others.
+/// Authoritative: the harness sees these and no others.
 #[derive(Debug, Clone, Default)]
 pub struct RunMcp {
     pub servers: Vec<RunMcpServer>,
-    /// Servers left out because their credentials could not be opened here.
+    /// Left out because their credentials could not be opened here.
     pub skipped: Vec<String>,
 }
 
-/// `name` as a config key: lower case, anything else a dash.
 fn key_of(name: &str, taken: &[String]) -> String {
     let mut base: String = name
         .trim()
@@ -69,9 +56,7 @@ fn key_of(name: &str, taken: &[String]) -> String {
 }
 
 impl RunMcp {
-    /// Open the lease's servers with this runtime's secret key. A server whose
-    /// credentials cannot be opened is left out (and named in `skipped`), never
-    /// started without them.
+    /// A server whose credentials cannot be opened is left out, never started without them.
     pub fn open(lease: &LeaseMcp, secret_key: &str) -> Self {
         let secrets: HashMap<String, String> = lease
             .secrets
@@ -104,12 +89,10 @@ impl RunMcp {
         run
     }
 
-    /// Every credential value, to redact from what leaves the run.
     pub fn secrets(&self) -> impl Iterator<Item = &str> {
         self.servers.iter().flat_map(|server| server.env.iter().map(|(_, value)| value.as_str()))
     }
 
-    /// One progress line naming what the run was given.
     pub fn summary(&self) -> String {
         let names: Vec<&str> = self.servers.iter().map(|server| server.name.as_str()).collect();
         let mut line = if names.is_empty() {
@@ -123,8 +106,7 @@ impl RunMcp {
         line
     }
 
-    /// Claude Code's `--mcp-config` document. An HTTP server sends its first
-    /// credential as a bearer token.
+    /// An HTTP server sends its first credential as a bearer token.
     pub fn claude_config(&self) -> Value {
         let mut servers = Map::new();
         for server in &self.servers {
@@ -146,9 +128,7 @@ impl RunMcp {
         json!({ "mcpServers": servers })
     }
 
-    /// Claude Code's arguments for these servers and no others: the config is
-    /// written to a file in `dir` only the user can read, so no credential
-    /// value goes on the command line.
+    /// The config goes in a file only the user can read, so no credential value is on the command line.
     pub async fn claude_args(&self, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
         let file = dir.join("autopilot-mcp.json");
         let mut options = tokio::fs::OpenOptions::new();
@@ -156,7 +136,7 @@ impl RunMcp {
         #[cfg(unix)]
         options.mode(0o600);
         let mut handle = options.open(&file).await?;
-        // A file left from an earlier run keeps its mode; make it private too.
+        // A file left from an earlier run keeps its mode.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -166,9 +146,7 @@ impl RunMcp {
         Ok(vec!["--mcp-config".into(), file.display().to_string(), "--strict-mcp-config".into()])
     }
 
-    /// Codex `-c` overrides: the servers table replaced by exactly these. No
-    /// value goes on the command line; each credential is forwarded from the
-    /// environment by name (`codex_env`).
+    /// No value goes on the command line; each credential is forwarded from the environment by name.
     pub fn codex_args(&self) -> Vec<String> {
         let toml = |value: &str| serde_json::to_string(value).unwrap_or_default();
         let list = |values: &[String]| format!("[{}]", values.iter().map(|value| toml(value)).collect::<Vec<_>>().join(","));
@@ -195,8 +173,7 @@ impl RunMcp {
         args
     }
 
-    /// The variables Codex forwards to its servers, first server first: a later
-    /// server naming the same variable gets the earlier one's value.
+    /// A later server naming the same variable gets the earlier one's value.
     pub fn codex_env(&self) -> Vec<(String, String)> {
         let mut env: Vec<(String, String)> = Vec::new();
         for (name, value) in self.servers.iter().flat_map(|server| server.env.iter()) {
@@ -207,9 +184,7 @@ impl RunMcp {
         env
     }
 
-    /// The `run.progress` payload reporting which servers started, from
-    /// Claude's `init` list (`[{ name, status }]`). `None` when it names none
-    /// of ours; a server still connecting is not reported.
+    /// A server still connecting is not reported.
     pub fn claude_report(&self, listed: &Value) -> Option<Value> {
         let statuses: HashMap<&str, &str> = listed
             .as_array()?
@@ -248,7 +223,6 @@ mod tests {
     use autopilot_contracts::harness_credentials::{seal_bytes_for_recipient, sealed_box_public_key};
     use base64::Engine;
 
-    /// A runtime's secret key (as the worker holds it) and its public key, from `seed`.
     fn keys(seed: u8) -> (String, String) {
         (base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([seed; 32]), sealed_box_public_key(&[seed; 32]))
     }
@@ -328,7 +302,6 @@ mod tests {
 
     #[test]
     fn an_http_server_given_a_token_sends_it_as_a_bearer_to_both_harnesses() {
-        // An OAuth server's lease: one variable holding the access token.
         let (secret, public) = keys(7);
         let lease = LeaseMcp {
             servers: vec![LeaseMcpServer {

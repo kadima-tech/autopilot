@@ -1,15 +1,8 @@
-//! This machine's identity for Settings.
-//!
-//! The native app and a worker on the same computer hold separate keys, so the
-//! control plane needs one more fact to show them as one computer: a machine id
-//! both report. It is derived with the contracts' `machine_id_from_raw` (a
-//! hash of the OS hardware id, so the raw id never leaves the machine), and
-//! both clients read it here.
+//! A machine id both the native app and a worker report, so the control plane shows them as one computer; the raw OS id never leaves the machine.
 
 use std::process::Command;
 
-/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw id;
-/// the contracts' derivation, shared with the worker.
+/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw id.
 pub use autopilot_contracts::computers::machine_id_from_raw;
 
 /// macOS `IOPlatformUUID` from `ioreg` output.
@@ -57,7 +50,6 @@ pub fn machine_id() -> Option<String> {
     raw_machine_id().and_then(|raw| machine_id_from_raw(&raw))
 }
 
-/// The host name, as a worker on this machine reports it.
 pub fn host_name() -> Option<String> {
     command_output("hostname", &[])
         .map(|value| value.trim().to_owned())
@@ -83,7 +75,6 @@ mod tests {
 
     #[test]
     fn the_machine_id_matches_the_contract_vector() {
-        // Same vector as `machineIdFromRaw` in packages/contracts/src/computers.test.ts.
         let raw = "6F1C2A5E-0B9D-4C8E-9F3A-2D7E1B4C5A60";
         assert_eq!(
             machine_id_from_raw(raw).as_deref(),

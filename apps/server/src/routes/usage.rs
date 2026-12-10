@@ -1,6 +1,4 @@
-//! `GET /api/usage`: what runs consumed. `projectId` scopes the report;
-//! `since` (epoch milliseconds, the app's session start) bounds it, and
-//! wins over `period` (`week` or `month`), the detail view's rolling windows.
+//! `since` (epoch milliseconds) wins over `period`.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -23,7 +21,7 @@ struct UsageParams {
     period: Option<String>,
 }
 
-/// `since` as `Number(since)` reads it: only a finite instant after the epoch counts.
+/// Only a finite instant after the epoch counts.
 fn since_ms(value: Option<&str>) -> Option<DateTime<Utc>> {
     let ms: f64 = value?.trim().parse().ok()?;
     if !ms.is_finite() || ms <= 0.0 {

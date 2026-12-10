@@ -1,14 +1,4 @@
-//! Importing from Conductor. Port of `apps/plugin-host/src/domain/conductor.ts`:
-//! reading Conductor's SQLite catalog (repositories, workspaces, sessions,
-//! chat and attachments, whose columns are discovered because the schema
-//! changed across releases), the status read (`GET /api/import/conductor`),
-//! `project.importConductor`, `project.syncConductor` and the sync this
-//! server runs when it starts, which adopts each open workspace as a
-//! workstream with its history, chat and images.
-//!
-//! The catalog is read-only: opened read-only first, and with
-//! `immutable=1` when Conductor's journal cannot be shared, as the
-//! TypeScript API fell back to the `sqlite3` CLI.
+//! Conductor's SQLite catalog is read-only (`immutable=1` when its journal cannot be shared); its columns vary across releases.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -65,7 +55,6 @@ fn remote_parts(remote_url: Option<&str>) -> Option<(String, String)> {
     Some((captures[1].to_string(), captures[2].trim_start_matches('/').to_string()))
 }
 
-/// `decodeURIComponent`, keeping the text as it is where that would throw.
 fn decode_uri_component(text: &str) -> String {
     crate::auth::decode_uri_component(text).unwrap_or_else(|| text.to_string())
 }
@@ -82,11 +71,7 @@ pub fn normalize_remote_url(remote_url: Option<&str>) -> Option<String> {
     Some(format!("{}/{}", host.to_lowercase(), path.to_lowercase()))
 }
 
-/* ------------------------------------------------------------------ */
-/* Reading the catalog                                                  */
-/* ------------------------------------------------------------------ */
-
-/// `conductorDbCandidates`: `CONDUCTOR_DB_PATH`, then where Conductor keeps its catalog on macOS.
+/// `CONDUCTOR_DB_PATH`, then where Conductor keeps its catalog on macOS.
 pub fn conductor_db_candidates() -> Vec<String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let support = Path::new(&home).join("Library").join("Application Support");
@@ -156,7 +141,6 @@ async fn read_rows(path: &str, sql: String) -> Result<Vec<Row>, String> {
     tokio::task::spawn_blocking(move || read_rows_blocking(&path, &sql)).await.map_err(|error| error.to_string())?
 }
 
-/// `String(value)`.
 fn string_of(value: Option<&Value>) -> String {
     match value {
         None => "undefined".into(),
@@ -165,7 +149,7 @@ fn string_of(value: Option<&Value>) -> String {
     }
 }
 
-/// `firstText`: the first value that is text with something in it (trimmed), or a finite number.
+/// The first value that is non-blank text (trimmed), or a finite number.
 fn first_text(values: &[Option<&Value>]) -> Option<String> {
     values.iter().find_map(|value| match value {
         Some(Value::String(text)) => Some(js::trim(text).to_string()).filter(|text| !text.is_empty()),
@@ -238,7 +222,6 @@ group by r.id
 order by coalesce(r.display_order, 0) asc, r.name asc
 ";
 
-/// A repository as Conductor stores it, with its workspace counts.
 struct ConductorRepo {
     id: String,
     name: String,
@@ -252,7 +235,6 @@ struct ConductorRepo {
     workspaces: Vec<ConductorWorkspace>,
 }
 
-/// A workspace as Conductor's catalog stores it.
 struct ConductorWorkspace {
     summary: ConductorWorkspaceSummary,
     repository_id: String,
@@ -350,7 +332,6 @@ fn open_conductor_workspace(workspace: &ConductorWorkspaceSummary) -> bool {
     !workspace.archived && js::trim(&workspace.state).to_lowercase() != "archived"
 }
 
-/// `conductorAdapter`: the Autopilot adapter that drives a Conductor harness.
 /// ACP names its harness in the model's provider prefix (`opencode:…`).
 pub fn conductor_adapter(harness: Option<&str>, model: Option<&str>) -> Option<String> {
     let name = js::trim(harness.unwrap_or_default()).to_lowercase();
@@ -359,7 +340,7 @@ pub fn conductor_adapter(harness: Option<&str>, model: Option<&str>) -> Option<S
     harness_by_name(&wanted).and_then(|definition| definition.spec.adapter)
 }
 
-/// `conductorModel`: Conductor's `opencode:provider/model` as `opencode/provider/model`.
+/// Conductor's `opencode:provider/model` as `opencode/provider/model`.
 pub fn conductor_model(model: Option<&str>) -> Option<String> {
     let value = js::trim(model?);
     if value.is_empty() {
@@ -376,7 +357,7 @@ struct ConductorSession {
     summary: ConductorSessionSummary,
 }
 
-/// `readConductorSessions`: newest first, so choosing the active or last one does not depend on row order.
+/// Newest first, so choosing the active or last one does not depend on row order.
 async fn read_conductor_sessions(path: &str, workspace_ids: &[String]) -> Result<Vec<ConductorSession>, String> {
     let ids = unique(workspace_ids.iter().cloned());
     if ids.is_empty() {
@@ -425,7 +406,7 @@ async fn read_conductor_sessions(path: &str, workspace_ids: &[String]) -> Result
     Ok(result)
 }
 
-/// `selectConductorSession`: the active session, else the most recent one.
+/// The active session, else the most recent one.
 fn select_conductor_session(workspace: &ConductorWorkspace, sessions: &[ConductorSession]) -> Option<ConductorSessionSummary> {
     let own: Vec<&ConductorSession> = sessions.iter().filter(|session| session.workspace_id == workspace.summary.id).collect();
     let active = workspace.active_session_id.as_ref().and_then(|active| own.iter().find(|session| session.summary.id == *active));
@@ -441,8 +422,7 @@ async fn conductor_git(cwd: &str, args: &[&str]) -> Option<String> {
     output.status.success().then(|| js::trim(&String::from_utf8_lossy(&output.stdout)).to_string())
 }
 
-/// `readConductorWorkspaceChanges`: committed and uncommitted changes against
-/// the base, plus untracked files. Best-effort: a missing checkout is none.
+/// Committed, uncommitted and untracked changes against the base; a missing checkout is none.
 async fn read_conductor_workspace_changes(workspace_path: Option<&str>, base_branch: Option<&str>) -> Option<ConductorChangeSummary> {
     let path = workspace_path.filter(|path| !path.is_empty() && is_git_checkout(path))?;
     let base = base_branch.map(js::trim).filter(|base| !base.is_empty()).unwrap_or("HEAD");
@@ -476,7 +456,6 @@ async fn read_conductor_workspace_changes(workspace_path: Option<&str>, base_bra
     Some(ConductorChangeSummary { files_changed: files.len() as i64, additions, deletions })
 }
 
-/// `conductorWorkstreamStatus`: Conductor's backlog, in progress, in review, done and canceled as a workstream status.
 pub fn conductor_workstream_status(status: Option<&str>, changes: Option<&ConductorChangeSummary>) -> &'static str {
     static SEPARATORS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s_]+").unwrap());
     let value = SEPARATORS.replace_all(&js::trim(status.unwrap_or_default()).to_lowercase(), "-").to_string();
@@ -517,7 +496,7 @@ struct ChatMessage {
     attachments: Vec<ChatAttachment>,
 }
 
-/// `conductorAssistantText`: the text the user saw. Tool calls and reasoning are activity, not chat.
+/// The text the user saw: tool calls and reasoning are activity, not chat.
 pub fn conductor_assistant_text(content: &str) -> Option<String> {
     let raw = js::trim(content);
     if raw.is_empty() {
@@ -581,12 +560,11 @@ fn conductor_chat_message(row: &Row) -> Option<ChatMessage> {
     })
 }
 
-/// `path.basename`.
 fn basename(path: &str) -> String {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string()
 }
 
-/// `readConductorMessageAttachments`: the attachments Conductor linked to the messages, drafts left out.
+/// Drafts are left out.
 async fn read_message_attachments(path: &str, message_ids: &[String]) -> HashMap<String, Vec<ChatAttachment>> {
     let mut result: HashMap<String, Vec<ChatAttachment>> = HashMap::new();
     let ids = unique(message_ids.iter().cloned());
@@ -631,7 +609,7 @@ async fn read_message_attachments(path: &str, message_ids: &[String]) -> HashMap
     result
 }
 
-/// A stable merge sort that never panics on a comparator JavaScript would accept.
+/// Unlike `sort_by`, never panics on an inconsistent comparator.
 fn stable_sort<T: Clone>(items: &mut [T], before: &impl Fn(&T, &T) -> std::cmp::Ordering) {
     if items.len() < 2 {
         return;
@@ -653,7 +631,7 @@ fn stable_sort<T: Clone>(items: &mut [T], before: &impl Fn(&T, &T) -> std::cmp::
     }
 }
 
-/// `readConductorChatMessages`: each workspace's conversation, oldest first, with its attachments.
+/// Oldest first, with attachments.
 async fn read_conductor_chat_messages(path: &str, workspace_ids: &[String]) -> Result<Vec<(String, Vec<ChatMessage>)>, String> {
     let mut result: Vec<(String, Vec<ChatMessage>)> = Vec::new();
     let ids = unique(workspace_ids.iter().cloned());
@@ -741,7 +719,7 @@ async fn read_conductor_chat_messages(path: &str, workspace_ids: &[String]) -> R
     Ok(result)
 }
 
-/// `imageMimeType`: an image identified by its bytes, the extension only as a fallback.
+/// Identified by its bytes, the extension only as a fallback.
 fn image_mime_type(data: &[u8], name: &str) -> Option<&'static str> {
     if data.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
         return Some("image/png");
@@ -788,8 +766,7 @@ struct PreparedChat {
     prepared: Vec<PreparedAttachment>,
 }
 
-/// `prepareConductorChatAttachments`: read the images a prompt mentioned; a
-/// file deleted since degrades to its name.
+/// A file deleted since degrades to its name.
 async fn prepare_chat_attachments(message: &ChatMessage) -> PreparedChat {
     let mentions = parse_attachment_mentions(&message.text);
     let sources = &message.attachments;
@@ -838,7 +815,6 @@ async fn prepare_chat_attachments(message: &ChatMessage) -> PreparedChat {
     PreparedChat { text, prepared }
 }
 
-/// `buildConductorCandidates`: the repositories, with what is already imported and what can be.
 fn build_candidates(rows: Vec<ConductorRepo>, existing: &[Row]) -> Vec<ConductorProjectCandidate> {
     let mut by_external: HashMap<String, String> = HashMap::new();
     let mut by_remote: HashMap<String, String> = HashMap::new();
@@ -911,7 +887,6 @@ fn empty_status(db_path: Option<String>, detail: String) -> ConductorImportStatu
     }
 }
 
-/// `loadConductorImportStatus`: the catalog's repositories as candidates for the import dialog.
 pub async fn load_import_status(db: &PgPool) -> Result<ConductorImportStatus> {
     let Some(path) = find_conductor_db() else {
         return Ok(empty_status(None, format!("No Conductor database found. Looked in {}.", conductor_db_candidates().join(", "))));
@@ -960,10 +935,6 @@ pub async fn load_import_status(db: &PgPool) -> Result<ConductorImportStatus> {
         checked_at: iso(chrono::Utc::now()),
     })
 }
-
-/* ------------------------------------------------------------------ */
-/* Adopting workspaces as workstreams                                   */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Default, Clone, Copy, serde::Serialize)]
 pub struct SyncResult {
@@ -1026,7 +997,7 @@ fn stored_object(value: Option<&Value>) -> Option<Map<String, Value>> {
     }
 }
 
-/// `sameImportedSession`: compared by field, since jsonb does not keep key order.
+/// Compared by field, since jsonb does not keep key order.
 fn same_session(current: Option<&Value>, next: Option<&Value>) -> bool {
     let (left, right) = (stored_object(current), stored_object(next));
     let (Some(left), Some(right)) = (&left, &right) else { return left.is_none() && right.is_none() };
@@ -1053,7 +1024,6 @@ fn same_stats(current: Option<&Value>, changes: Option<&ConductorChangeSummary>)
         && field("deletions") == changes.map_or(0, |changes| changes.deletions) as f64
 }
 
-/// `conductorChatEvents`: each message as the event the live chat surfaces use.
 fn chat_events(messages: &[ChatMessage], prepared: Option<&HashMap<String, PreparedChat>>) -> Vec<PendingEvent> {
     let mut events = Vec::new();
     for message in messages {
@@ -1077,7 +1047,7 @@ fn chat_events(messages: &[ChatMessage], prepared: Option<&HashMap<String, Prepa
     events
 }
 
-/// `prepareConductorChat`: the images of one transcript, read before the transaction opens.
+/// Read before the transaction opens.
 async fn prepare_chat(messages: &[ChatMessage]) -> HashMap<String, PreparedChat> {
     let mut prepared = HashMap::new();
     for message in messages.iter().filter(|message| message.user) {
@@ -1089,7 +1059,7 @@ async fn prepare_chat(messages: &[ChatMessage]) -> HashMap<String, PreparedChat>
     prepared
 }
 
-/// `insertPreparedChatAttachments`: imported chat has no task or run, so the workstream is the only scope.
+/// Imported chat has no task or run, so the workstream is the only scope.
 async fn insert_prepared(tx: &mut PgConnection, data_dir: &Path, workstream_id: &str, prepared: Option<&HashMap<String, PreparedChat>>) -> Result<()> {
     for message in prepared.into_iter().flat_map(HashMap::values) {
         for attachment in &message.prepared {
@@ -1099,8 +1069,7 @@ async fn insert_prepared(tx: &mut PgConnection, data_dir: &Path, workstream_id: 
     Ok(())
 }
 
-/// `backfillConductorChatImages`: attach the images to a transcript imported
-/// before image support, in place: a second copy would duplicate the prompt.
+/// For a transcript imported before image support; in place, since a second copy would duplicate the prompt.
 async fn backfill_chat_images(
     tx: &mut PgConnection,
     data_dir: &Path,
@@ -1143,10 +1112,7 @@ async fn backfill_chat_images(
     Ok(updated)
 }
 
-/// `syncConductorWorkspaces`: adopt the open workspaces of the imported
-/// Conductor projects (`project_ids`, or all) as workstreams, keyed by
-/// Conductor's id so a repeat changes nothing, and repair the rows an older
-/// importer left without history. A branch with runs of its own is left alone.
+/// Keyed by Conductor's id so a repeat changes nothing; a branch with runs of its own is left alone.
 pub async fn sync_workspaces(db: &PgPool, data_dir: &Path, candidates: Option<Vec<ConductorProjectCandidate>>, project_ids: &[String]) -> Result<SyncResult> {
     let mut result = SyncResult::default();
     let project_rows = sqlx::query(
@@ -1423,7 +1389,6 @@ pub async fn sync_workspaces(db: &PgPool, data_dir: &Path, candidates: Option<Ve
     Ok(result)
 }
 
-/// The sync this server runs when it starts: it repairs what an older build imported and adopts workspaces opened since.
 pub async fn sync_at_start(db: &PgPool, data_dir: &Path) {
     if let Err(error) = crate::plugins::refresh_harness_registry(db).await {
         eprintln!("[server] could not read the harnesses for the Conductor sync: {error:#}");
@@ -1437,8 +1402,7 @@ pub async fn sync_at_start(db: &PgPool, data_dir: &Path) {
     }
 }
 
-/// `project.importConductor`: register the chosen repositories as projects
-/// (their checkouts seed the mirrors, so nothing is cloned), then adopt their workspaces.
+/// The checkouts seed the mirrors, so nothing is cloned.
 async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportConductor) -> Result<Value> {
     let status = load_import_status(db).await?;
     if !status.available {
@@ -1568,7 +1532,6 @@ async fn import_projects(db: &PgPool, data_dir: &Path, payload: &ProjectImportCo
     })))
 }
 
-/// `project.importConductor` and `project.syncConductor`.
 pub async fn execute(db: &PgPool, data_dir: &Path, command: &CommandInput) -> Result<Value> {
     Ok(match command {
         CommandInput::ProjectImportConductor(payload) => import_projects(db, data_dir, payload).await?,

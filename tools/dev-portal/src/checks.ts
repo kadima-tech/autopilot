@@ -1,8 +1,3 @@
-/**
- * Checks on what a portal page says about the code. Each one turns a kind of
- * drift into a failing test: a renamed file, a removed script, a constant or
- * environment variable the code no longer has, an invalid example manifest.
- */
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { PluginManifest, manifestProblem } from "@autopilot/contracts";
@@ -58,11 +53,7 @@ export function repoPath(span: string): string | null {
   return REPO_ROOTS.test(cleaned) ? cleaned : null;
 }
 
-/**
- * Names a page mentions that are not ours to check (another repository's
- * paths, a third-party API's identifiers), declared on the page itself:
- * `<!-- docs-check: external github_repos -->`.
- */
+/** Declared on the page itself: `<!-- docs-check: external github_repos -->`. */
 export function externalNames(markdown: string): Set<string> {
   const names = new Set<string>();
   for (const match of markdown.matchAll(/<!-- docs-check: external ([^>]*?) -->/g)) {

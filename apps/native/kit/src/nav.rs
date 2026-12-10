@@ -1,11 +1,6 @@
-//! Pure navigation rules for the sidebar: which status groups are open, and
-//! j/k movement through the open groups' rows.
-
 use autopilot_shared::present::{GroupKey, SidebarGroup};
 use std::collections::BTreeMap;
 
-/// Whether a group is open: the user's choice, else the status group's own
-/// default.
 pub fn is_open(key: &str, saved: &BTreeMap<String, bool>) -> bool {
     saved
         .get(key)
@@ -13,7 +8,6 @@ pub fn is_open(key: &str, saved: &BTreeMap<String, bool>) -> bool {
         .unwrap_or_else(|| GroupKey::from_key(key).is_some_and(GroupKey::open_by_default))
 }
 
-/// One selectable sidebar row, in display order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowRef {
     pub group: GroupKey,
@@ -21,7 +15,6 @@ pub struct RowRef {
     pub workstream_id: String,
 }
 
-/// Every row of the open groups, top to bottom: what j/k walks.
 pub fn navigable(groups: &[SidebarGroup], open: impl Fn(GroupKey) -> bool) -> Vec<RowRef> {
     groups
         .iter()
@@ -36,8 +29,6 @@ pub fn navigable(groups: &[SidebarGroup], open: impl Fn(GroupKey) -> bool) -> Ve
         .collect()
 }
 
-/// The row j/k moves from: the remembered row while it still shows the
-/// selected workstream, else that workstream's first row.
 pub fn current_row(
     rows: &[RowRef],
     remembered: Option<usize>,
@@ -81,7 +72,6 @@ mod tests {
         saved.insert("backlog".to_owned(), false);
         assert!(is_open("ready", &saved));
         assert!(!is_open("backlog", &saved));
-        // Only status groups have a default.
         assert!(!is_open("not_a_group", &saved));
     }
 

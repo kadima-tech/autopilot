@@ -1,7 +1,3 @@
-/**
- * Comments read from TypeScript source with the compiler's parser, so a
- * reference page shows the same words the code is documented with.
- */
 import ts from "typescript";
 import { read } from "./repo";
 

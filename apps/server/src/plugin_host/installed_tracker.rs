@@ -1,8 +1,4 @@
-//! A tracker an installed plugin provides (`pluginTrackerDriver`).
-//!
-//! The plugin only lists tickets; everything that touches the board happens
-//! here, in the control plane, with the plugin's answer treated as data. Such
-//! a tracker imports: it does not claim tickets or push board changes back.
+//! An installed plugin's tracker only imports: it lists tickets, and never claims them or pushes board changes back.
 
 use autopilot_contracts::domain::ProjectTaskStatus;
 use autopilot_contracts::js;
@@ -13,10 +9,8 @@ use super::process::CallError;
 use crate::domain::ids::new_id;
 use crate::plugins::native::{no_such_method, TrackerAnswer};
 
-/// At most this many tickets are read from one answer.
 const MAX_TICKETS: usize = 500;
 
-/// One ticket a plugin listed, checked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ticket {
     pub id: String,
@@ -27,7 +21,6 @@ pub struct Ticket {
     pub url: Option<String>,
 }
 
-/// `String(value ?? "")`.
 fn text(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
@@ -35,7 +28,6 @@ fn text(value: Option<&Value>) -> String {
     }
 }
 
-/// What a plugin returned, checked: a plugin's output is data from outside the control plane.
 pub fn tickets(value: &Value) -> Result<Vec<Ticket>, String> {
     let Value::Array(entries) = value else { return Err("The tracker did not return a list of tickets".into()) };
     Ok(entries
@@ -69,15 +61,7 @@ pub fn tickets(value: &Value) -> Result<Vec<Ticket>, String> {
         .collect())
 }
 
-/// Bring a tracker's tickets onto a project's board (`importTickets`): a card
-/// per ticket, matched by the tracker's own id. A ticket seen before has its
-/// title, description and link refreshed; a card is never deleted here, so a
-/// ticket the tracker stops listing keeps its card and its history.
-///
-/// The tracker's status is recorded as the card's external state, and the
-/// card's column follows it only when it changes there. A card the user moved
-/// on the board stays where it was put until the tracker itself moves on,
-/// instead of being snapped back on every sync pass.
+/// A card is never deleted, and its column follows the tracker only when the tracker's state changes, so a user's move sticks.
 pub async fn import_tickets(db: &PgPool, project_id: &str, provider: &str, list: &[Ticket]) -> anyhow::Result<(u32, u32)> {
     let (mut imported, mut updated) = (0, 0);
     for ticket in list {
@@ -121,8 +105,7 @@ pub async fn import_tickets(db: &PgPool, project_id: &str, provider: &str, list:
         let url: Option<String> = existing.try_get("external_url")?;
         let identifier: Option<String> = existing.try_get("external_identifier")?;
         let state: Option<String> = existing.try_get("external_state_id")?;
-        // A card imported before the tracker's state was recorded adopts the
-        // current one without moving: its column may be the user's choice.
+        // Adopt the current state without moving: the column may be the user's choice.
         let remote_moved = state.as_deref().is_some_and(|state| state != ticket.status);
         let next = if remote_moved { ticket.status.clone() } else { status.clone() };
         let changed = title.as_deref() != Some(&ticket.title)
@@ -155,8 +138,6 @@ pub async fn import_tickets(db: &PgPool, project_id: &str, provider: &str, list:
     Ok((imported, updated))
 }
 
-/// An installed tracker as the plugin host calls it: its registry key and label,
-/// and how to ask its plugin for one connection's tickets.
 pub struct InstalledTracker<'a> {
     pub provider: &'a str,
     pub label: &'a str,
@@ -167,8 +148,7 @@ impl InstalledTracker<'_> {
         format!("The {} ticket", self.label)
     }
 
-    /// `method` with the arguments the TypeScript driver took, less the
-    /// database. `list` asks the plugin for one connection's tickets.
+    /// `list` asks the plugin for one connection's tickets.
     pub async fn call<L, F>(&self, db: &PgPool, method: &str, args: &[Value], list: L) -> Result<TrackerAnswer, CallError>
     where
         L: Fn(String, Value) -> F,
@@ -220,7 +200,7 @@ impl InstalledTracker<'_> {
         }
     }
 
-    /// One connection's pass; whether it changed the board.
+    /// Whether one connection's pass changed the board.
     async fn sync_one<L, F>(&self, db: &PgPool, row: &sqlx::postgres::PgRow, list: &L) -> anyhow::Result<(Value, bool)>
     where
         L: Fn(String, Value) -> F,
@@ -250,8 +230,6 @@ impl InstalledTracker<'_> {
     }
 }
 
-/// `markIntegrationStatus` for an installed tracker's connection: the status
-/// merged over what it had, then its view published again.
 async fn set_status(db: &PgPool, integration_id: &str, status: Value, synced: bool) -> anyhow::Result<()> {
     let synced = if synced { ", last_synced_at = now()" } else { "" };
     sqlx::query(&format!("update project_integrations set status = coalesce(status, '{{}}'::jsonb) || $2::jsonb{synced}, updated_at = now() where id = $1"))
@@ -262,7 +240,6 @@ async fn set_status(db: &PgPool, integration_id: &str, status: Value, synced: bo
     Ok(())
 }
 
-/// `parseConfig`: a stored config object, or an empty one.
 pub fn config_object(value: Option<&Value>) -> Value {
     match value {
         Some(Value::Object(config)) => Value::Object(config.clone()),

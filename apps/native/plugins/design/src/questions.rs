@@ -1,7 +1,3 @@
-//! The inline answer form for the questions a design turn stopped on: option
-//! chips and a text field per question, pinned above the composer. Sending
-//! posts one ordinary reply, so the next run receives the answers as notes.
-
 use autopilot_kit::cards::{dim, hint, row, title};
 use autopilot_shared::design::questions::{
     answer_message, assumption_line, Answer, DesignQuestion, FORM_HINT, FORM_LABEL, FORM_TITLE,
@@ -17,10 +13,8 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Where the screen keeps the open form, so the pinned widget can render it.
 pub(super) type Slot = Rc<RefCell<Option<Entity<QuestionForm>>>>;
 
-/// The reply the reviewer chose to send.
 pub(super) struct SendAnswers(pub String);
 
 pub(super) struct QuestionForm {
@@ -66,7 +60,6 @@ impl QuestionForm {
         &self.turn_id
     }
 
-    /// The picks with each field's current text.
     fn answers(&self, cx: &App) -> Vec<Answer> {
         self.answers
             .iter()

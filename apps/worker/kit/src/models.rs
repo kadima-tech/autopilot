@@ -1,6 +1,3 @@
-//! Shared pieces for a harness's model probe: running the CLI, parsing lists,
-//! redacting errors. [`cli_model_catalog`] is the whole probe for a CLI with a
-//! `models` command; harnesses that need more provide their own.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -28,7 +25,6 @@ pub struct CommandResult {
     pub stderr: String,
 }
 
-/// What a model probe reads the outside world through; tests replace it.
 #[async_trait]
 pub trait ModelProbe: Send + Sync {
     async fn run(&self, binary: &str, args: &[String], env: &Env) -> CommandResult;
@@ -36,7 +32,6 @@ pub trait ModelProbe: Send + Sync {
     async fn read_json(&self, file: &Path) -> Option<Value>;
 }
 
-/// The real probe: the CLI with a timeout, the network with sanitised errors.
 pub struct LiveProbe;
 
 #[async_trait]
@@ -54,7 +49,6 @@ impl ModelProbe for LiveProbe {
     }
 }
 
-/// Run a probe command with `NO_COLOR` and `CI` set and the probe timeout.
 pub async fn run_command(binary: &str, args: &[String], env: &Env) -> CommandResult {
     let mut full = env.clone();
     full.insert("NO_COLOR".into(), "1".into());
@@ -71,7 +65,7 @@ pub fn clean_lines(text: &str) -> Vec<String> {
     strip_ansi(text).split('\n').map(|line| line.trim_end_matches('\r').trim().to_owned()).filter(|line| !line.is_empty()).collect()
 }
 
-/// A model id from a list entry; headers and blanks are not ids.
+/// Headers and blanks are not ids.
 pub fn model_id(value: Option<&Value>) -> Option<String> {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(available models|default model|models|name|id)[:.]?$").unwrap());
     let raw = value?.as_str()?.trim();
@@ -82,7 +76,7 @@ pub fn model_id(value: Option<&Value>) -> Option<String> {
     Some(id.to_owned())
 }
 
-/// `value.replace(/^["']|["']$/g, "")`: at most one quote off each end.
+/// At most one quote off each end.
 fn strip_one_quote(raw: &str) -> &str {
     let start = raw.strip_prefix(['"', '\'']).unwrap_or(raw);
     start.strip_suffix(['"', '\'']).unwrap_or(start)
@@ -118,35 +112,29 @@ pub fn strip_bullet(line: &str) -> String {
     BULLET.replace(line, "").trim().to_owned()
 }
 
-/// A list item line (`- x`, `* x`, `• x`).
 pub fn is_bullet(line: &str) -> bool {
     BULLET.is_match(line)
 }
 
-/// A CLI's list heading (`Available models:`), never a model.
 pub fn is_list_heading(line: &str) -> bool {
     static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(available models|models)[:.]?$").unwrap());
     HEADING.is_match(line)
 }
 
-/// The id in a `Default model: <id>` line.
 pub fn default_model_line(line: &str) -> Option<String> {
     static DEFAULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^default model:\s*(\S*)").unwrap());
     DEFAULT.captures(line).map(|caps| caps[1].to_owned())
 }
 
-/// Strip a trailing `(default)` marker; `true` when there was one.
 pub fn strip_default_mark(line: &str) -> (String, bool) {
     static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(default\)$").unwrap());
     let marked = MARK.is_match(line);
     (MARK.replace(line, "").into_owned(), marked)
 }
 
-/// Provider model endpoints differ only in wrapper key; normalise all of them.
 pub fn parse_provider_models(payload: &Value) -> Vec<HarnessModel> {
     let Some(root) = payload.as_object() else { return Vec::new() };
-    // `additional_model_options` is Claude Code's bootstrap endpoint; the rest
-    // are the provider APIs and Codex's `debug models`.
+    // `additional_model_options` is Claude Code's bootstrap endpoint; the rest are provider APIs and Codex's `debug models`.
     let Some(rows) = ["data", "models", "items", "results", "additional_model_options"].iter().find_map(|key| root.get(*key)?.as_array())
     else {
         return Vec::new();
@@ -160,8 +148,7 @@ pub fn parse_provider_models(payload: &Value) -> Vec<HarnessModel> {
             continue;
         }
         let Some(entry) = row.as_object() else { continue };
-        // A disabled Claude option is not usable; a model hidden from Codex's
-        // own picker is not a choice the user should see.
+        // A disabled Claude option or a model hidden from Codex's own picker is not offered.
         let disabled_reason = entry.get("disabled_reason").and_then(Value::as_str).is_some_and(|reason| !reason.trim().is_empty());
         let hidden = entry.get("visibility").and_then(Value::as_str).is_some_and(|v| v.to_lowercase() == "hide");
         if entry.get("disabled") == Some(&Value::Bool(true)) || disabled_reason || hidden {
@@ -183,7 +170,7 @@ pub fn parse_provider_models(payload: &Value) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-/// The first line of an error, with anything token-shaped redacted.
+/// Anything token-shaped is redacted.
 pub fn sanitize_detail(text: &str, fallback: &str) -> String {
     static JWT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{8,}\b").unwrap());
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(sk|pk|api|key|token|secret)[-_][A-Za-z0-9_-]{8,}\b").unwrap());
@@ -205,17 +192,14 @@ pub fn sanitize_detail(text: &str, fallback: &str) -> String {
     }
 }
 
-/// A catalog listing `models` live now.
 pub fn ok_catalog(models: Vec<HarnessModel>) -> HarnessModelCatalog {
     HarnessModelCatalog { status: HarnessModelStatus::Ok, models, stale: false, checked_at: Some(autopilot_contracts::js::now_iso()), detail: None }
 }
 
-/// A catalog that could not be read.
 pub fn error_catalog(detail: String) -> HarnessModelCatalog {
     HarnessModelCatalog { status: HarnessModelStatus::Error, models: Vec::new(), stale: false, checked_at: None, detail: Some(detail) }
 }
 
-/// A catalog from the CLI's own model command, parsed by `parse`.
 pub async fn cli_model_catalog(
     harness: &DetectedHarness,
     args: &[String],

@@ -1,17 +1,4 @@
-//! A separate vendor sign-in, driven by the harness's declared sign-in spec.
-//!
-//! Connecting an account must not reuse this computer's own CLI login: vendors
-//! that rotate refresh tokens revoke a login when two refreshers share one
-//! token. So the vendor's own CLI signs in once more, in a private throwaway
-//! home (the spec's `homeEnv`), and the credential is read from what it leaves
-//! behind:
-//! - a login file, through the declared field paths (Codex, Grok), or
-//! - its output, through the declared pattern (Claude's `setup-token`); a
-//!   `terminal` spec runs in Terminal under `script`, which records the session
-//!   to a file in the private home, so interactive prompts still work.
-//!
-//! Nothing here names a harness; a new one only declares its spec. The secret
-//! goes straight to vault encryption and is wiped when dropped.
+//! The vendor's CLI signs in again in a throwaway home: vendors that rotate refresh tokens revoke a login two refreshers share.
 
 use crate::api::Harness;
 use crate::harness::definition::{CredentialMethod, SignInSpec};
@@ -27,7 +14,7 @@ use zeroize::Zeroize;
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SESSION_LOG: &str = "session.log";
 
-/// What a fresh sign-in yields. The secret is wiped when dropped.
+/// The secret is wiped when dropped.
 pub struct VendorLogin {
     /// The refresh token (broker) or the token/key (vault).
     pub secret: String,
@@ -44,7 +31,6 @@ impl Drop for VendorLogin {
 }
 
 impl VendorLogin {
-    /// "Codex · me@example.com"; the account id when there is no email.
     pub fn label(&self, vendor: &str) -> String {
         match self.email.as_deref().filter(|email| !email.is_empty()) {
             Some(email) => format!("{vendor} · {email}"),
@@ -53,10 +39,6 @@ impl VendorLogin {
         }
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Reading a login file through declared paths                         */
-/* ------------------------------------------------------------------ */
 
 /// Split `a."b.c".d` into `["a", "b.c", "d"]`.
 fn path_segments(path: &str) -> Vec<String> {
@@ -118,12 +100,10 @@ fn read_path(root: &Value, path: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The first of `paths` that resolves to a non-empty string.
 fn first(root: &Value, paths: &[String]) -> Option<String> {
     paths.iter().find_map(|path| read_path(root, path))
 }
 
-/// Read a login file the way its spec declares.
 pub fn parse_login_file(
     json: &str,
     spec: &SignInSpec,
@@ -147,24 +127,14 @@ pub fn parse_login_file(
     })
 }
 
-/// A credential found in a CLI's output.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
     pub secret: String,
-    /// Whether the output shows where the credential stops: something other
-    /// than more of it follows. Until then the rest may not have been written.
+    /// Whether something other than more of the credential follows; until then it may be cut off.
     pub ended: bool,
 }
 
-/// The credential in a CLI's output, by the declared pattern; colour codes
-/// and hyperlinks are ignored.
-///
-/// A terminal UI wraps a long token at the window's width, so one printed in
-/// an 80-column window arrives as several lines. A match that runs to the end
-/// of its line takes in each following line that is nothing but more of the
-/// same characters, and is `ended` only once a complete line that is not
-/// follows it. Reading a session while it is being written, a match that has
-/// not ended may be a token cut off at whatever had been written so far.
+/// A terminal wraps a long token at its width, so a match takes in following lines that are only more of it.
 pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
     // CSI sequences (colour, cursor movement) and OSC ones (hyperlinks, titles).
     let escapes =
@@ -198,9 +168,7 @@ pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
     Some(Found { secret, ended })
 }
 
-/// What a device-code sign-in asks the user to do: open `url` (on any
-/// device) and confirm `code`. Neither is a credential; the code only lets
-/// the person who started the sign-in approve it.
+/// Neither field is a credential; the code only lets the person who started the sign-in approve it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePrompt {
     pub url: String,
@@ -208,8 +176,6 @@ pub struct DevicePrompt {
     pub code: Option<String>,
 }
 
-/// The approval page a device-code sign-in printed, by the declared pattern;
-/// colour codes are ignored. `None` until the CLI has printed it.
 pub fn device_prompt(output: &str, pattern: &str) -> Option<DevicePrompt> {
     let escapes = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").ok()?;
     let clean = escapes.replace_all(output, "");
@@ -222,16 +188,10 @@ pub fn device_prompt(output: &str, pattern: &str) -> Option<DevicePrompt> {
     Some(DevicePrompt { url, code })
 }
 
-/// [`scan_output`]'s credential, for output that is complete.
 pub fn find_in_output(output: &str, pattern: &str) -> Option<String> {
     scan_output(output, pattern).map(|found| found.secret)
 }
 
-/* ------------------------------------------------------------------ */
-/* Running the sign-in                                                 */
-/* ------------------------------------------------------------------ */
-
-/// A private folder that is removed on drop, whatever happens.
 struct ThrowawayHome(PathBuf);
 
 impl ThrowawayHome {
@@ -268,8 +228,7 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// The first installed binary that actually runs: a stale shim earlier on PATH
-/// must not hide a working install. The harness's declared extra paths count.
+/// A stale shim earlier on PATH must not hide a working install.
 fn working_binary(name: &str, extra: &[String]) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| {
@@ -314,12 +273,9 @@ fn wait(mut child: std::process::Child, vendor: &str) -> Result<(), String> {
     }
 }
 
-/// How long a token with nothing after it must stay unchanged before it is
-/// taken as whole: a CLI may print it last and wait.
+/// A CLI may print the token last and wait, so one with nothing after it is taken once unchanged this long.
 const SETTLE: Duration = Duration::from_secs(3);
 
-/// Run `binary args` in Terminal under `script`, recording the session to
-/// `log`, and wait until `pattern` appears in it.
 fn terminal_capture(
     binary: &Path,
     args: &[String],
@@ -336,8 +292,7 @@ fn terminal_capture(
         .collect::<Vec<_>>()
         .join(" ");
     let home_text = home.display().to_string();
-    // `-F`: the recording is otherwise flushed only every 30 seconds, so a
-    // printed token could sit unwritten, or half written, while this waits.
+    // `-F`: `script` otherwise flushes only every 30 seconds.
     let script = format!(
         "cd {home} && {env}={home} script -q -F {log} {command}; exit",
         home = quote(&home_text),
@@ -356,8 +311,7 @@ fn terminal_capture(
         return Err("Could not open Terminal for the sign-in.".to_owned());
     }
     let started = Instant::now();
-    // The token as last read, and since when it has read the same: one the
-    // output does not yet show the end of is taken only after it stops growing.
+    // A token whose end the output does not yet show is taken only after it stops growing.
     let mut pending: Option<(String, Instant)> = None;
     while started.elapsed() < SIGN_IN_TIMEOUT {
         if let Ok(mut output) = std::fs::read_to_string(&log) {
@@ -383,9 +337,7 @@ fn terminal_capture(
     ))
 }
 
-/// Run a device-code sign-in: the CLI prints where to approve it and waits.
-/// Its output is read as it arrives, so `on_prompt` hears of the page the
-/// moment it is printed; the output itself is kept only in memory.
+/// The output is kept only in memory.
 fn device_code_sign_in(
     binary: &Path,
     args: &[String],
@@ -453,13 +405,11 @@ fn device_code_sign_in(
     result
 }
 
-/// Sign in with `method` of `harness` and return the fresh credential. Blocks
-/// until the sign-in ends; run it off the UI thread.
+/// Blocks until the sign-in ends; run it off the UI thread.
 pub fn sign_in(harness: &Harness, method: &CredentialMethod) -> Result<VendorLogin, String> {
     sign_in_with(harness, method, &|_| {})
 }
 
-/// [`sign_in`], telling `on_prompt` where to approve a device-code sign-in.
 pub fn sign_in_with(
     harness: &Harness,
     method: &CredentialMethod,
@@ -675,7 +625,6 @@ mod tests {
                 ended: true
             })
         );
-        // A following line of words, or a blank one, is not part of the token.
         let spaced = "sk-ant-oat01-AbC_123\nAll done now\n";
         assert_eq!(
             find_in_output(spaced, pattern).as_deref(),
@@ -692,12 +641,10 @@ mod tests {
     fn a_token_still_being_written_is_not_taken_as_whole() {
         let pattern = "sk-ant-oat01-[A-Za-z0-9_-]+";
         let ended = |output: &str| scan_output(output, pattern).map(|found| found.ended);
-        // Read part-way through: the first row, the first row and its line break, half of the next row.
         assert_eq!(ended("Your token:\n sk-ant-oat01-AbC"), Some(false));
         assert_eq!(ended("Your token:\n sk-ant-oat01-AbC\n"), Some(false));
         assert_eq!(ended("Your token:\n sk-ant-oat01-AbC\n xy"), Some(false));
         assert_eq!(ended("Your token:\n sk-ant-oat01-AbC\n xyz\n"), Some(false));
-        // Only a finished line that is not more of it shows where it stops.
         assert_eq!(
             scan_output("Your token:\n sk-ant-oat01-AbC\n xyz\n\n", pattern),
             Some(Found {

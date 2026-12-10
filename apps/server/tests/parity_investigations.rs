@@ -1,20 +1,3 @@
-//! The agent's investigation tool (`POST /api/agent/tools/investigate/:op`)
-//! and the watching bar answer as the TypeScript `Investigations` they
-//! replaced did.
-//!
-//! With no worker online, the `investigate-tools` group holds every operation
-//! to answers recorded from the TypeScript tool: requests of each kind and
-//! their refusals, proposals, the control plane's reads, the gate (rules,
-//! approvals asked, consumed and refused, deny rules, logins, a live system's
-//! write and its missing credential), watches, the repeat report's note, the
-//! user's computer, with the rows and events each leaves.
-//!
-//! A scripted worker then answers `investigate.exec` and the transcript must
-//! match `tests/fixtures/parity/live/investigations.json`: reads and commands
-//! relayed with their output redacted, the project's hook deciding, and
-//! watches streaming lines that `output` pages, stopped by the user, by the
-//! agent and when their run ends, and one whose computer disconnects.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -28,9 +11,7 @@ use support::parity::{Check, compare_transcript, normalize, rows_json};
 use support::worker::{admit, wait_for, Worker, KEY, RUNTIME, SETTLE};
 use support::{start, Database, Server, TOKEN};
 
-/// Ids this module generates, and a worker request's id (a UUID, or a watch's `req_…`).
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(itg|iwt|call|req|irl|gnt)_[0-9a-f]{10}\b").unwrap());
-/// When the seed ran, as the control plane's reads print it.
 static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\b").unwrap());
 
 fn scrub(value: &Value) -> Value {
@@ -44,7 +25,7 @@ fn scrub(value: &Value) -> Value {
 }
 
 async fn seed(db: &PgPool) {
-    // The TypeScript API seeds `rt_local` with the platform it boots on; pin it so a recording made anywhere matches.
+    // Pin `rt_local`'s platform so a recording made on any machine matches.
     wait_for(db, "select count(*) = 1 from runtimes where id = 'rt_local'").await;
     sqlx::query("update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'").execute(db).await.unwrap();
     for statement in [
@@ -84,7 +65,6 @@ async fn sql(db: &PgPool, statement: &str) {
     sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
 }
 
-/// One call of the tool with the recorded run's token, observed scrubbed.
 async fn tool(check: &mut Check<'_>, op: &str, body: Value) -> Value {
     call(check, &format!("/api/agent/tools/investigate/{op}"), Some(body), Some("tok-rec")).await
 }
@@ -114,14 +94,12 @@ fn id(answer: &Value, key: &str) -> String {
     answer["result"][key].as_str().unwrap_or_else(|| panic!("no {key} in {answer}")).to_string()
 }
 
-/// Every operation with no worker online, held to the TypeScript tool's recorded answers.
 async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     let mut check = Check::new(server, "investigate-tools");
     call(&mut check, "/api/agent/tools/investigate/targets", Some(json!({})), None).await;
     tool(&mut check, "targets", json!({})).await;
     tool(&mut check, "nope", json!({})).await;
 
-    // Requests of every kind, and their refusals.
     tool(&mut check, "request", json!({})).await;
     tool(&mut check, "request", json!({ "target": "MyApp" })).await;
     tool(&mut check, "request", json!({ "target": "MyApp", "scope": "Why", "computer": "nowhere" })).await;
@@ -149,7 +127,6 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "propose", json!({ "environment": "Production", "kind": "postgres", "identity": "autopilot-reader" })).await;
     observe_rows(&mut check, db, "after the requests").await;
 
-    // The repeat report's note, before the run has looked.
     tool(&mut check, "note", json!({ "why": "x" })).await;
     sql(db, "update project_tasks set investigation = '{\"status\": \"investigating\", \"earlier\": [\"#12 Capture fails\"], \"workstreamId\": \"ws_rec\", \"updatedAt\": \"2026-01-01T00:00:00.000Z\"}'::jsonb where id = 'ptask_rec'").await;
     tool(&mut check, "note", json!({})).await;
@@ -162,17 +139,14 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "note", json!({ "why": "Because" })).await;
     sql(db, "update project_tasks set investigation = jsonb_set(investigation, '{status}', '\"investigating\"') where id = 'ptask_rec'").await;
 
-    // The user approves some targets.
     sql(db, "update investigation_targets set state = 'approved', approved_by = 'local-user', approved_at = now() where name in ('MyApp (dev)', 'Autopilot control plane', 'Build box')").await;
 
-    // The control plane answers reads only.
     for view in ["runtimes", "Checkouts", "tool-errors", "secrets"] {
         tool(&mut check, "read", json!({ "target": "Autopilot control plane", "path": view })).await;
     }
     tool(&mut check, "run", json!({ "target": "autopilot control plane", "command": "ls" })).await;
     tool(&mut check, "watch", json!({ "target": "Autopilot control plane", "path": "/tmp/x" })).await;
 
-    // Targets that cannot be used.
     tool(&mut check, "run", json!({ "command": "ls" })).await;
     tool(&mut check, "run", json!({ "target": "Nothing", "command": "ls" })).await;
     tool(&mut check, "read", json!({ "target": "MyApp", "path": "/tmp" })).await;
@@ -181,11 +155,9 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "read", json!({ "target": "MyApp (dev)" })).await;
     tool(&mut check, "run", json!({ "target": "MyApp (dev)" })).await;
 
-    // Allowed, but the computer is offline.
     tool(&mut check, "read", json!({ "target": "MyApp (dev)", "path": "~/Library/Logs/MyApp/today.log", "lines": "20" })).await;
     tool(&mut check, "read", json!({ "target": "myapp-dev", "path": "crash.log" })).await;
 
-    // A command outside the target asks, once; an approval is used once.
     let asked = tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "ls -la /tmp" })).await;
     let approval = id(&asked, "approvalId");
     tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "ls -la /tmp" })).await;
@@ -199,7 +171,6 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "read", json!({ "target": "MyApp (dev)", "path": "/etc/hosts", "approvalId": declined })).await;
     tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "curl -s http://localhost:8080 | head -5 > out.txt" })).await;
 
-    // A deny rule always wins; a login asks first; bypass mode is noted once.
     sql(db, "insert into investigation_rules (id, level, behavior, pattern, project_id, source, created_by) values
                ('irl_deny', 'project', 'deny', 'Run(rm:*)', 'proj_rec', 'settings', 'local-user'),
                ('irl_allow', 'project', 'allow', 'Run(uptime)', 'proj_rec', 'settings', 'local-user')").await;
@@ -211,7 +182,6 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "run", json!({ "target": "Build box", "command": "du -sh /var" })).await;
     sql(db, "update projects set configuration = '{}'::jsonb where id = 'proj_rec'").await;
 
-    // A live system: reads need its credential, a write asks every time.
     tool(&mut check, "run", json!({ "target": "Prod DB", "command": "psql \"$DATABASE_URL\" -c \"select 1\"" })).await;
     let write = tool(&mut check, "run", json!({ "target": "Prod DB", "command": "psql \"$DATABASE_URL\" -c \"delete from users\"" })).await;
     tool(&mut check, "run", json!({ "target": "Prod DB", "command": "psql \"$DATABASE_URL\" -c \"delete from users\"" })).await;
@@ -224,7 +194,6 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "run", json!({ "target": "Prod DB", "command": "psql \"$DATABASE_URL\" -c \"delete from orders\"" })).await;
     tool(&mut check, "run", json!({ "target": "Prod DB", "command": "psql \"$DATABASE_URL\" -c \"select 2\"" })).await;
 
-    // Watches.
     tool(&mut check, "watch", json!({ "target": "MyApp (dev)" })).await;
     tool(&mut check, "watch", json!({ "target": "MyApp (dev)", "path": "~/Library/Logs/MyApp/today.log" })).await;
     tool(&mut check, "watch", json!({ "target": "MyApp (dev)", "command": "tail -f /var/log/system.log" })).await;
@@ -234,11 +203,9 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     call(&mut check, "/api/workstreams/ws_rec/investigations/watches", None, None).await;
     call(&mut check, "/api/investigations/watches/iwt_0123456789/stop", None, None).await;
 
-    // The note, now that the run has looked.
     tool(&mut check, "note", json!({ "why": " The cache outlived the fix ", "evidence": ["today.log: crash at 10:02"] })).await;
     tool(&mut check, "note", json!({ "why": "Again" })).await;
 
-    // The user's computer: where a request goes when it names none.
     sql(db, "insert into app_settings (key, value) values ('client.user_machine', '{\"machineId\": \"machine-home\"}'::jsonb)").await;
     tool(&mut check, "targets", json!({})).await;
     tool(&mut check, "request", json!({ "target": "Notes app", "scope": "Sync" })).await;
@@ -251,7 +218,6 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// A request to the default route, as a harness sends it: status and body.
 async fn request(server: &Server, path: &str, body: Option<Value>, token: &str) -> Value {
     let method = if body.is_some() { reqwest::Method::POST } else { reqwest::Method::GET };
     let mut request = server.http.request(method, format!("{}{path}", server.base)).bearer_auth(token);
@@ -268,7 +234,6 @@ async fn live(server: &Server, op: &str, body: Value) -> Value {
     request(server, &format!("/api/agent/tools/investigate/{op}"), Some(body), "tok-live").await
 }
 
-/// The steps of one live transcript.
 struct Transcript {
     steps: Vec<Value>,
 }
@@ -280,7 +245,6 @@ impl Transcript {
     }
 }
 
-/// A call the worker answers: it waits for `investigate.exec`, then sends `reply` with that request's id.
 async fn relayed(server: &Server, worker: &mut Worker, op: &str, body: Value, reply: Value) -> Value {
     let answering = async {
         let frame = worker.until(Some("investigate.exec")).await;
@@ -314,7 +278,6 @@ async fn live_rows(db: &PgPool) -> Value {
     })
 }
 
-/// A scripted worker answers the tool's commands and streams a watch.
 async fn live_transcript(server: &Server, db: &PgPool, worker: &mut Worker, t: &mut Transcript) {
     sql(db, "insert into leases (id, run_id, runtime_id, epoch, expires_at, status, tool_token) values ('lease_live', 'run_live', 'rt_parity', 1, now() + interval '1 hour', 'active', 'tok-live')").await;
     t.step("targets", live(server, "targets", json!({})).await, worker);
@@ -354,7 +317,6 @@ async fn live_transcript(server: &Server, db: &PgPool, worker: &mut Worker, t: &
     t.step("the hook allows", answer, worker);
     sql(db, "update projects set configuration = '{}'::jsonb where id = 'proj_live'").await;
 
-    // A watch streams lines that `output` pages; the user stops it.
     let started = live(server, "watch", json!({ "target": "Server", "path": "/var/log/app/today.log", "label": "App log", "seconds": 30 })).await;
     let watch = started["body"]["result"]["watchId"].as_str().expect("a watch").to_string();
     let exec = worker.until(Some("investigate.exec")).await;
@@ -382,7 +344,6 @@ async fn live_transcript(server: &Server, db: &PgPool, worker: &mut Worker, t: &
     t.step("stopping it again", live(server, "stop", json!({ "watchId": watch })).await, worker);
     t.step("the bar is empty", request(server, "/api/workstreams/ws_live/investigations/watches", None, TOKEN).await, worker);
 
-    // A watch the agent stops, one that ends with its command, and one whose run ended.
     let started = live(server, "watch", json!({ "target": "Server", "path": "/var/log/app/other.log" })).await;
     let watch = started["body"]["result"]["watchId"].as_str().expect("a watch").to_string();
     let exec = worker.until(Some("investigate.exec")).await;
@@ -410,7 +371,6 @@ async fn live_transcript(server: &Server, db: &PgPool, worker: &mut Worker, t: &
     let output = watch_output(server, &watch, 0, true).await;
     t.step("a watch whose run ended stops", json!({ "started": started, "bar": bar, "output": output }), worker);
 
-    // A watch whose computer disconnects.
     let started = live(server, "watch", json!({ "target": "Server", "path": "/var/log/app/fifth.log" })).await;
     let watch = started["body"]["result"]["watchId"].as_str().expect("a watch").to_string();
     worker.until(Some("investigate.exec")).await;

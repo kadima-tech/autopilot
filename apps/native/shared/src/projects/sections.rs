@@ -1,22 +1,11 @@
-//! Where everything about a project lives: the project page's areas
-//! (Overview, Design), the settings pages (the Settings tab of the Planning
-//! view) grouped by what they
-//! affect, and the scope each page writes to. The Projects view renders
-//! this; it decides nothing about the structure itself.
-//!
-//! The project page's tabs ([`DetailTab`]) keep their keys, so layouts and
-//! state files from before the grouping still open the same content.
+//! [`DetailTab`] keys are stable so layouts and state files from before the grouping still open the same content.
 
 use super::DetailTab;
 
-/// The cross-project home: what the Projects view shows when no project is
-/// open.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Home {
-    /// The Head of Product, who supervises every project. Its one front door.
     #[default]
     HeadOfProduct,
-    /// Every project, grouped by stage.
     Portfolio,
 }
 
@@ -45,14 +34,10 @@ impl Home {
     }
 }
 
-/// A project page's top-level areas, in the order they are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Area {
-    /// What the project is and what is happening in it.
     Overview,
-    /// The project's design reviews.
     Design,
-    /// How the project is configured.
     Settings,
 }
 
@@ -66,8 +51,7 @@ impl Area {
     }
 }
 
-/// A page of the project page: one of its tabs, or Settings' General page,
-/// which every project has whatever the layout lists.
+/// General is on every project whatever the layout lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectPage {
     Tab(DetailTab),
@@ -125,7 +109,6 @@ impl ProjectPage {
         }
     }
 
-    /// The settings group the page belongs to; `None` outside Settings.
     pub fn group(self) -> Option<SettingsGroup> {
         Some(match self {
             ProjectPage::General
@@ -145,7 +128,6 @@ impl ProjectPage {
         })
     }
 
-    /// Whom a change on this page reaches.
     pub fn scope(self) -> Scope {
         match self {
             ProjectPage::Tab(DetailTab::Harnesses) => Scope::OverridesAccount,
@@ -157,7 +139,6 @@ impl ProjectPage {
         }
     }
 
-    /// One line on what the page changes, under its title.
     pub fn summary(self) -> &'static str {
         match self {
             ProjectPage::General => {
@@ -196,16 +177,11 @@ impl ProjectPage {
     }
 }
 
-/// Settings grouped by the object they affect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsGroup {
-    /// The project itself: details, repositories, environments.
     Project,
-    /// Who does the work: harnesses, models, agent access and tools.
     Agents,
-    /// Outside services the project is linked to.
     Connections,
-    /// What every run is told: rules and skills.
     Guidance,
 }
 
@@ -227,10 +203,8 @@ impl SettingsGroup {
     }
 }
 
-/// Whom a setting reaches when it is changed, stated where it is edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// Only this project.
     Project,
     /// This project, overriding the account-wide defaults in Preferences.
     OverridesAccount,
@@ -241,7 +215,6 @@ pub enum Scope {
 }
 
 impl Scope {
-    /// The short label on the page header.
     pub fn label(self) -> &'static str {
         match self {
             Scope::Project => "This project",
@@ -251,7 +224,6 @@ impl Scope {
         }
     }
 
-    /// The sentence that says what a change here does and does not reach.
     pub fn explain(self) -> &'static str {
         match self {
             Scope::Project => "Changes here apply to this project only.",
@@ -268,9 +240,7 @@ impl Scope {
     }
 }
 
-/// The areas the Projects view's project page shows for the tabs the layout
-/// lists. Overview is always there. Settings is not one of them: it is the
-/// Settings tab of the Planning view.
+/// Settings is not an area: it is the Planning view's Settings tab.
 pub fn areas(tabs: &[DetailTab]) -> Vec<Area> {
     [Area::Overview, Area::Design]
         .into_iter()
@@ -283,8 +253,7 @@ pub fn areas(tabs: &[DetailTab]) -> Vec<Area> {
         .collect()
 }
 
-/// The settings pages for the tabs the layout lists, grouped and in group
-/// order, General first. Within a group the layout's order is kept.
+/// General first; within a group the layout's order is kept.
 pub fn settings_pages(tabs: &[DetailTab]) -> Vec<(SettingsGroup, Vec<ProjectPage>)> {
     let pages: Vec<ProjectPage> = std::iter::once(ProjectPage::General)
         .chain(tabs.iter().copied().map(ProjectPage::Tab))
@@ -304,8 +273,6 @@ pub fn settings_pages(tabs: &[DetailTab]) -> Vec<(SettingsGroup, Vec<ProjectPage
         .collect()
 }
 
-/// The page an area opens on: the page already selected when it is in that
-/// area, else the area's first page.
 pub fn area_page(area: Area, current: ProjectPage, tabs: &[DetailTab]) -> ProjectPage {
     if current.area() == area {
         return current;
@@ -323,7 +290,6 @@ pub fn area_page(area: Area, current: ProjectPage, tabs: &[DetailTab]) -> Projec
     }
 }
 
-/// Whether a page is on show for the tabs the layout lists.
 pub fn is_listed(page: ProjectPage, tabs: &[DetailTab]) -> bool {
     match page {
         ProjectPage::General | ProjectPage::Tab(DetailTab::Overview) => true,

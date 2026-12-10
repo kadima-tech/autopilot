@@ -1,10 +1,4 @@
-//! A finished ticket's kept virtual desktop, streamed into the workstream's
-//! Try tab: where it stands, how a pointer position on the picture maps to a
-//! pixel of the desktop, and the input events the keyboard and mouse send it.
-//!
-//! The control plane relays everything (`/api/workstreams/:id/desktop…`); the
-//! desktop's own address and password never reach this app. The rules for
-//! which projects have one are `autopilot_contracts::virtual_desktop`.
+//! The control plane relays everything; the desktop's own address and password never reach this app.
 
 use crate::terminal::KeyPress;
 use crate::projects::virtual_desktop;
@@ -14,10 +8,8 @@ use serde_json::{json, Map, Value};
 
 pub const TITLE: &str = "Try it";
 
-/// How often the screen is read while the desktop is open.
 pub const FRAME_INTERVAL_MS: u64 = 120;
 
-/// Where the workstream's kept desktop stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeptState {
@@ -29,15 +21,12 @@ pub enum KeptState {
     None,
     /// Kept and ready to open.
     Suspended,
-    /// Waking up.
     Starting,
-    /// Open, its screen streams.
     Running,
     /// Its computer is offline or too old.
     Unavailable,
 }
 
-/// The control plane's answer for `GET /api/workstreams/:id/desktop`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct KeptView {
     #[serde(default)]
@@ -47,7 +36,6 @@ pub struct KeptView {
 }
 
 impl KeptState {
-    /// The line above the picture, or what the empty state says.
     pub fn headline(self) -> &'static str {
         match self {
             KeptState::Unknown => "Looking for this ticket's desktop…",
@@ -59,13 +47,11 @@ impl KeptState {
         }
     }
 
-    /// Whether the open button is offered.
     pub fn can_open(self) -> bool {
         self == KeptState::Suspended
     }
 }
 
-/// What the empty state tells the user to do next.
 pub fn empty_hint(state: KeptState) -> &'static str {
     match state {
         KeptState::None => {
@@ -79,8 +65,7 @@ pub fn empty_hint(state: KeptState) -> &'static str {
     }
 }
 
-/// Whether the project's runs keep a desktop this tab can open: a Linux
-/// virtual desktop (the container and micro VM kinds) that the project turned on.
+/// A Linux virtual desktop (the container and micro VM kinds) that the project turned on.
 pub fn offered(configuration: &Map<String, Value>) -> bool {
     virtual_desktop::enabled(configuration) && virtual_desktop::kind(configuration) != DesktopKind::MacOs
 }
@@ -105,8 +90,7 @@ pub fn input_path(workstream_id: &str) -> String {
     format!("{}/input", state_path(workstream_id))
 }
 
-/// Where a picture of `frame` pixels sits when scaled to fit `area` (both in
-/// the same units): its left, top, width and height.
+/// `frame` and `area` in the same units; returns left, top, width and height.
 pub fn fit(frame: (u32, u32), area: (f32, f32)) -> (f32, f32, f32, f32) {
     let (fw, fh) = (frame.0.max(1) as f32, frame.1.max(1) as f32);
     let scale = (area.0 / fw).min(area.1 / fh).max(0.0);
@@ -114,8 +98,7 @@ pub fn fit(frame: (u32, u32), area: (f32, f32)) -> (f32, f32, f32, f32) {
     ((area.0 - w) / 2.0, (area.1 - h) / 2.0, w, h)
 }
 
-/// The desktop pixel under `point` (in the area's own coordinates), nearest
-/// edge pixel when the point is on the margin around the picture.
+/// The nearest edge pixel when the point is on the margin around the picture.
 pub fn desktop_point(point: (f32, f32), frame: (u32, u32), area: (f32, f32)) -> (u32, u32) {
     let (left, top, w, h) = fit(frame, area);
     let unit = |offset: f32, extent: f32, pixels: u32| {
@@ -128,7 +111,7 @@ pub fn desktop_point(point: (f32, f32), frame: (u32, u32), area: (f32, f32)) -> 
     (unit(point.0 - left, w, frame.0), unit(point.1 - top, h, frame.1))
 }
 
-/// The mouse buttons the desktop's pointer takes: 1 left, 2 middle, 4 right.
+/// 1 left, 2 middle, 4 right.
 pub fn buttons(left: bool, middle: bool, right: bool) -> u8 {
     u8::from(left) | (u8::from(middle) << 1) | (u8::from(right) << 2)
 }
@@ -137,13 +120,12 @@ pub fn pointer_event(point: (u32, u32), buttons: u8) -> Value {
     json!({ "type": "pointer", "x": point.0, "y": point.1, "buttons": buttons })
 }
 
-/// A wheel turn at `point`: negative `lines` scroll up.
+/// Negative `lines` scroll up.
 pub fn scroll_event(point: (u32, u32), lines: i32) -> Value {
     json!({ "type": "scroll", "x": point.0, "y": point.1, "lines": lines })
 }
 
-/// The input a key press sends: the characters it types, or a named key or
-/// chord (`return`, `ctrl+a`). Command (macOS) shortcuts are the app's own.
+/// Command (macOS) shortcuts are the app's own and send nothing.
 pub fn key_event(press: &KeyPress<'_>) -> Option<Value> {
     if press.platform {
         return None;

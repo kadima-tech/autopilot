@@ -1,8 +1,3 @@
-//! Settings › Voice: whether voice mode is on, which engine turns speech into
-//! text and where the audio goes for each, the voice that reads replies, and
-//! the downloaded models. The host's voice service owns the state; this
-//! shows the snapshot it publishes and asks for changes.
-
 use crate::jev::InstallJevPanel;
 use crate::settings::SettingsSection;
 use autopilot_kit::screen::{section_head, ScreenEvent};
@@ -28,13 +23,11 @@ pub struct VoicePanel {
     key_input: Entity<TextInput>,
     key_saving: bool,
     key_error: Option<String>,
-    /// The mode is waiting for a second press to delete the models.
     confirm_remove: bool,
     jev: Entity<InstallJevPanel>,
     _jev: Subscription,
 }
 
-/// Show another of the Settings sections.
 #[derive(Debug, Clone, Copy)]
 pub struct OpenSection(pub SettingsSection);
 
@@ -60,7 +53,6 @@ impl VoicePanel {
         }
     }
 
-    /// One line on fast answers; the key itself is under Harness defaults.
     fn fast_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let line = jev_key::voice_line(self.jev.read(cx).jev()?);
         Some(
@@ -77,8 +69,7 @@ impl VoicePanel {
         )
     }
 
-    /// The host's latest reading. The command field follows the saved
-    /// command unless the user is part-way through changing it.
+    /// The command field follows the saved command unless the user is part-way through changing it.
     pub fn set_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         if snapshot == self.snapshot {
             return;

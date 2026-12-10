@@ -1,6 +1,3 @@
-//! A scripted worker on `/api/worker`, for the tests that hold the hub to
-//! the frames the TypeScript hub sent.
-
 #![allow(dead_code)]
 
 use std::time::Duration;
@@ -25,7 +22,6 @@ pub struct Worker {
     pub capabilities: Value,
     /// Dropped once the server closed it, as a worker drops its connection.
     pub socket: Option<Socket>,
-    /// What a step received, in order.
     pub received: Vec<Value>,
     pub closed: Option<(u16, String)>,
 }
@@ -49,12 +45,10 @@ impl Worker {
         self.hello_running(incarnation, None).await;
     }
 
-    /// A hello that names the runs the worker is still executing.
     pub async fn hello_running(&mut self, incarnation: &str, active_runs: Option<&[&str]>) {
         self.hello_listing(incarnation, active_runs, None).await;
     }
 
-    /// A hello that names the runs and the leases the worker is still executing.
     pub async fn hello_listing(&mut self, incarnation: &str, active_runs: Option<&[&str]>, active_leases: Option<&[&str]>) {
         let mut hello = json!({
             "type": "hello", "runtimeId": self.runtime, "token": TOKEN, "name": "Parity worker",
@@ -132,7 +126,6 @@ pub async fn answer_probe(worker: &mut Worker, ok: &Value) {
     worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
 }
 
-/// A queued scripted run `id` in its own workstream of project `proj_parity`.
 pub async fn queue_run(db: &PgPool, id: &str) {
     for statement in [
         format!("insert into workstreams (id, project_id, title, branch) values ('ws_{id}', 'proj_parity', '{id}', '{id}')"),
@@ -154,9 +147,7 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     panic!("timed out waiting for {sql}");
 }
 
-/// Values that differ between two runs by design: lease ids and tokens,
-/// whatever names the server's port, its data directory or this checkout, and
-/// the platform of the machine the server runs on (its own `rt_local`).
+/// Values that differ between runs by design: lease ids and tokens, the server's port, data directory, checkout and platform.
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(

@@ -1,9 +1,5 @@
-//! The project vault: local configuration files a
-//! checkout needs but its repository does not hold.
-//!
-//! The native app encrypts each file under the install vault key and uploads
-//! ciphertext only. The AAD binds a ciphertext to one project, repository and
-//! path, so it cannot be replayed somewhere else.
+//! The project vault: local configuration files a checkout needs but its repository does not hold.
+//! Only ciphertext is uploaded; the AAD binds it to one project, repository and path.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -36,12 +32,11 @@ pub struct ProjectVaultFileRef<'a> {
     pub path: &'a str,
 }
 
-/// `projectVaultAad`.
 pub fn project_vault_aad(file: ProjectVaultFileRef<'_>) -> String {
     [PROJECT_VAULT_AAD, file.project_id, file.repo_id, file.path].join("\n")
 }
 
-/// `projectVaultPathError`: why `path` cannot hold a vault file, or `None`.
+/// Why `path` cannot hold a vault file, or `None`.
 pub fn project_vault_path_error(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("A vault file needs a path");
@@ -73,7 +68,7 @@ pub fn project_vault_path_error(path: &str) -> Option<&'static str> {
     None
 }
 
-/// `encryptProjectVaultFile`: the plaintext is the bytes as base64url, so a key file survives.
+/// The plaintext is the bytes as base64url, so a key file survives.
 pub fn encrypt_project_vault_file(vault_key: &str, bytes: &[u8], file: ProjectVaultFileRef<'_>) -> Result<CredentialCiphertext, String> {
     let mut encoded = URL_SAFE_NO_PAD.encode(bytes);
     let sealed = encrypt_harness_credential_with_aad(vault_key, &encoded, None, &project_vault_aad(file));
@@ -81,7 +76,7 @@ pub fn encrypt_project_vault_file(vault_key: &str, bytes: &[u8], file: ProjectVa
     sealed.map_err(|error| error.replace("a credential", "a vault file").replace("the credential", "the vault file"))
 }
 
-/// `decryptProjectVaultFile`: opens only for the project, repository and path it was stored under.
+/// Opens only for the project, repository and path it was stored under.
 pub fn decrypt_project_vault_file(vault_key: &str, ciphertext: &CredentialCiphertext, file: ProjectVaultFileRef<'_>) -> Result<Vec<u8>, String> {
     let mut encoded = decrypt_credential_with_aad(vault_key, ciphertext, &project_vault_aad(file))
         .map_err(|error| error.replace("the credential", "the vault file"))?;

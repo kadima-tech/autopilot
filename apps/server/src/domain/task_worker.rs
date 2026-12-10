@@ -1,7 +1,3 @@
-//! One ticket's worker harness/account/model choice as the board shows it,
-//! what a run start routes to (`storedTaskWorker`, `taskWorkerRequest`), and
-//! the harness a workflow step's agent turn is queued on.
-
 use autopilot_contracts::harnesses::harness_definition;
 use autopilot_contracts::js;
 use autopilot_contracts::planning::PlanningSettings;
@@ -15,7 +11,7 @@ use crate::domain::harness_resolver::{
     account_not_configured, account_required, harness_availability, resolve_workstream_harness, HarnessAccounts, HarnessAvailability,
 };
 
-/// The project's planning settings, with the schema's defaults for old projects.
+/// With the schema's defaults for old projects.
 pub fn planning_settings_from(configuration: &Value) -> PlanningSettings {
     let planning = match crate::db::stored_json(configuration) {
         Value::Object(config) => config.get("planning").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| json!({})),
@@ -24,7 +20,6 @@ pub fn planning_settings_from(configuration: &Value) -> PlanningSettings {
     parse_opt(&planning).unwrap_or_else(|| parse(&json!({})).expect("empty planning settings parse"))
 }
 
-/// A trimmed, non-empty text column.
 fn trimmed(row: &Map<String, Value>, key: &str) -> Option<String> {
     let text = js::trim(row.get(key)?.as_str()?);
     (!text.is_empty()).then(|| text.to_string())
@@ -52,7 +47,7 @@ pub fn project_worker_default(settings: &PlanningSettings) -> ProjectTaskWorkerD
     ProjectTaskWorkerDefault { label: worker_label(adapter.as_deref(), model.as_deref()), adapter, model, profile_id: None }
 }
 
-/// The view of a ticket whose project is unknown: no project default.
+/// No project default.
 pub fn default_task_worker_view() -> ProjectTaskWorkerChoice {
     ProjectTaskWorkerChoice {
         explicit: false,
@@ -85,17 +80,13 @@ pub async fn task_worker_availability(db: &PgPool) -> anyhow::Result<TaskWorkerA
     Ok(TaskWorkerAvailability { availability: harness_availability(&runtimes, &accounts), accounts, fallback_order })
 }
 
-/// What an explicit worker choice runs on: the adapter and model, and with the
-/// project's harness fallback on, why the chosen harness was skipped.
 pub struct CheckedWorker {
     pub adapter: String,
     pub model: String,
     pub fell_back: Option<String>,
 }
 
-/// `checkWorkerChoice`: an explicit choice checked through the run start's
-/// resolver. `Ok` is what it runs on; `Err` the sentence naming the missing
-/// piece. A fallback runs on the project's account for its own harness.
+/// A fallback runs on the project's account for its own harness.
 pub fn check_worker_choice(
     adapter: &str,
     model: Option<&str>,
@@ -128,7 +119,6 @@ pub fn check_worker_choice(
     })
 }
 
-/// Whether an explicit choice can run now; the sentence naming the missing piece when it cannot.
 fn worker_choice_problem(
     adapter: &str,
     model: Option<&str>,
@@ -193,7 +183,6 @@ async fn node_turn_harness_as_owner(db: &PgPool, project_id: &str, node: Option<
     }
 }
 
-/// Where a run's harness/account/model choice came from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WorkerChoiceSource {
     Request,
@@ -209,13 +198,12 @@ pub struct WorkerChoice {
     pub source: WorkerChoiceSource,
 }
 
-/// `storedTaskWorker`: the ticket's own choice, when it has one.
 pub fn stored_task_worker(row: &Map<String, Value>) -> Option<WorkerChoice> {
     let adapter = trimmed(row, "worker_adapter")?;
     Some(WorkerChoice { adapter, model: trimmed(row, "worker_model"), profile_id: trimmed(row, "worker_profile_id"), source: WorkerChoiceSource::Task })
 }
 
-/// `taskWorkerRequest` without a request: the ticket's choice, else the project worker default.
+/// The ticket's choice, else the project worker default.
 pub fn task_worker_request(row: Option<&Map<String, Value>>, settings: &PlanningSettings) -> Option<WorkerChoice> {
     if let Some(stored) = row.and_then(stored_task_worker) {
         return Some(stored);
@@ -224,7 +212,6 @@ pub fn task_worker_request(row: Option<&Map<String, Value>>, settings: &Planning
     project.adapter.map(|adapter| WorkerChoice { adapter, model: project.model, profile_id: project.profile_id, source: WorkerChoiceSource::Project })
 }
 
-/// The ticket's choice as the board reads it; `row` is the ticket row.
 pub fn task_worker_view(row: &Map<String, Value>, settings: &PlanningSettings, policy: &ProjectHarnessPolicy, fleet: &TaskWorkerAvailability) -> ProjectTaskWorkerChoice {
     let project = project_worker_default(settings);
     let Some(adapter) = trimmed(row, "worker_adapter") else {

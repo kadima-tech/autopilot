@@ -1,10 +1,3 @@
-//! Routing policies: authoring, validation, dry runs and the project's
-//! selection. Port of `apps/api/src/domain/routing.ts`. The graph engine
-//! (validation, evaluation, node kinds) is `autopilot_contracts::routing`;
-//! this module reads and writes the rows around it, and applies the selected
-//! policy to new work (`resolvePolicyRoute`). The TypeScript copy of that stays
-//! for its in-process run starts (planning, the MCP endpoint).
-
 use autopilot_contracts::js;
 use autopilot_contracts::routing::{
     automatic_routing, config_record, dry_run_routing_policy, project_routing_selection, routing_catalog_from_entries,
@@ -29,7 +22,6 @@ const MAX_EDGES: usize = 400;
 const MAX_NAME: usize = 120;
 const MAX_DESCRIPTION: usize = 2000;
 
-/// `value.trim().slice(0, limit)` for a string, `""` for anything else.
 fn text(value: Option<&Value>, limit: usize) -> String {
     value.and_then(Value::as_str).map(|s| js::truncate(js::trim(s), limit)).unwrap_or_default()
 }
@@ -42,17 +34,11 @@ fn finite(value: Option<&Value>, fallback: f64) -> f64 {
     value.and_then(Value::as_f64).filter(|n| n.is_finite()).unwrap_or(fallback)
 }
 
-/// `a ?? b`.
 fn either<'a>(row: &'a Map<String, Value>, first: &str, second: &str) -> Option<&'a Value> {
     row.get(first).filter(|value| !value.is_null()).or_else(|| row.get(second))
 }
 
-/* ------------------------------------------------------------------ */
-/* Node-kind registry and live catalog                                 */
-/* ------------------------------------------------------------------ */
-
-/// The live model catalog, aggregated from every online runtime. This is the
-/// same catalog the harness/model picker uses; no second registry exists.
+/// The same catalog the harness/model picker uses; no second registry exists.
 pub async fn load_routing_catalog(db: &PgPool) -> anyhow::Result<RoutingCatalog> {
     refresh_harness_registry(db).await?;
     let rows = sqlx::query("select capabilities from runtimes where status = 'online' order by last_seen desc")
@@ -83,8 +69,6 @@ fn allowed_harnesses(configuration: &Value) -> Option<Vec<String>> {
     project_harness_policy(configuration).allowed_harnesses
 }
 
-/// The project's configuration with its harness settings resolved against
-/// the global defaults, or `None` when there is no such project.
 pub async fn project_configuration(db: &PgPool, project_id: &str) -> anyhow::Result<Option<Value>> {
     let row = sqlx::query("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
     match row {
@@ -92,10 +76,6 @@ pub async fn project_configuration(db: &PgPool, project_id: &str) -> anyhow::Res
         None => Ok(None),
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Reading and writing policies                                        */
-/* ------------------------------------------------------------------ */
 
 fn node_of(value: &Value) -> Option<RoutingNode> {
     let row = value.as_object()?;
@@ -142,7 +122,7 @@ fn graph_of(row: &Map<String, Value>) -> (Vec<RoutingNode>, Vec<RoutingEdge>) {
     (nodes, edges)
 }
 
-/// A stored definition (`jsonb`, or a string an old row double-encoded).
+/// `jsonb`, or a string an old row double-encoded.
 fn stored_definition(value: Value) -> Map<String, Value> {
     match value {
         Value::String(text) => serde_json::from_str::<Value>(&text).map(|v| config_record(&v)).unwrap_or_default(),
@@ -150,7 +130,6 @@ fn stored_definition(value: Value) -> Map<String, Value> {
     }
 }
 
-/// One `routing_policies` row as the API serves it.
 pub fn policy_from_row(row: &PgRow) -> RoutingPolicy {
     let (nodes, edges) = graph_of(&stored_definition(row.get("definition")));
     let column = |name: &str| row.get::<Option<String>, _>(name).map(Value::String);
@@ -190,9 +169,7 @@ pub async fn get_routing_policy(db: &PgPool, id: &str) -> sqlx::Result<Option<Ro
     Ok(live_row(db, id).await?.as_ref().map(policy_from_row))
 }
 
-/// Coerce a client-authored policy body. The graph is data; node behaviour
-/// is resolved by the registry, so an unknown node kind is caught by
-/// validation rather than being trusted here.
+/// An unknown node kind is caught by validation rather than trusted here.
 pub fn parse_policy_draft(value: &Value) -> RoutingPolicyDefinition {
     let row = config_record(value);
     let (nodes, edges) = graph_of(&row);
@@ -206,7 +183,6 @@ pub fn parse_policy_draft(value: &Value) -> RoutingPolicyDefinition {
     }
 }
 
-/// A new policy starts as a valid graph, so "New policy" is immediately usable.
 fn starter_graph(catalog: &RoutingCatalog, allowed: Option<&[String]>) -> (Vec<RoutingNode>, Vec<RoutingEdge>) {
     let first = catalog.values().find(|entry| {
         entry.status == autopilot_contracts::harness::HarnessModelStatus::Ok
@@ -238,7 +214,6 @@ fn starter_graph(catalog: &RoutingCatalog, allowed: Option<&[String]>) -> (Vec<R
     (vec![input, fallback], vec![edge])
 }
 
-/// Why a write was refused; `report` when validation was what refused it.
 #[derive(Debug)]
 pub struct Refusal {
     pub error: String,
@@ -388,11 +363,7 @@ pub async fn archive_routing_policy(db: &PgPool, id: &str) -> Outcome<()> {
     Ok(Ok(()))
 }
 
-/* ------------------------------------------------------------------ */
-/* Validation and dry run for a draft                                  */
-/* ------------------------------------------------------------------ */
-
-/// The report with the coerced draft beside it, as `{ ...report, policy }`.
+/// `{ ...report, policy }`.
 pub async fn validate_policy_draft(db: &PgPool, project_id: &str, body: &Value) -> anyhow::Result<Value> {
     let policy = parse_policy_draft(body);
     let report = match project_configuration(db, project_id).await? {
@@ -436,11 +407,6 @@ pub async fn dry_run_policy_draft(
     Ok(dry_run_routing_policy(&draft, routing_node_registry(), sample, &options))
 }
 
-/* ------------------------------------------------------------------ */
-/* Applying a policy to new work                                       */
-/* ------------------------------------------------------------------ */
-
-/// What a project's selected policy routes one new work item to.
 pub struct PolicyRoute {
     pub adapter: String,
     pub model: String,
@@ -451,7 +417,6 @@ pub struct PolicyRoute {
     pub reasons: Vec<String>,
 }
 
-/// `resolvePolicyRoute`: the selected policy's route for a new work item;
 /// `Ok(None)` with automatic routing, `Err` when the policy cannot route it.
 pub async fn resolve_policy_route(db: &PgPool, project_id: &str, sample: &RoutingSample) -> anyhow::Result<Result<Option<PolicyRoute>, String>> {
     let Some(configuration) = project_configuration(db, project_id).await? else { return Ok(Err("Unknown project.".into())) };
@@ -481,10 +446,6 @@ pub async fn resolve_policy_route(db: &PgPool, project_id: &str, sample: &Routin
         }
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Project selection                                                   */
-/* ------------------------------------------------------------------ */
 
 pub async fn load_routing_selection(db: &PgPool, project_id: &str) -> anyhow::Result<RoutingSelection> {
     Ok(project_configuration(db, project_id).await?.map_or_else(automatic_routing, |c| project_routing_selection(&c)))
@@ -526,8 +487,7 @@ pub async fn save_routing_selection(
         .clone()
         .flatten()
         .and_then(|account| optional_text(Some(&Value::String(account)), 80));
-    // As the TypeScript API did: the configuration written back is the
-    // effective one, with the global harness defaults resolved into it.
+    // The configuration written back is the effective one, with the global harness defaults resolved into it.
     let next = with_project_routing_selection(
         &configuration,
         &RoutingSelection { mode: selection.mode, policy_id: chosen, account_id: account.map(Some) },

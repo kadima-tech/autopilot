@@ -1,6 +1,3 @@
-//! Moving cards: the drag payload and preview, the drop targets, and the
-//! `projectTask.reorder` write that shows at once and restores on refusal.
-
 use super::{PendingMove, COLUMN_WIDTH};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
@@ -12,7 +9,6 @@ use autopilot_shared::planning::board::{
 use autopilot_ui::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, Context, FontWeight, Window};
 
-/// What a dragged card carries, and the preview under the pointer.
 #[derive(Debug, Clone)]
 pub struct CardDrag {
     pub(super) id: String,
@@ -52,9 +48,6 @@ impl Render for CardDrag {
 }
 
 impl PlanningScreen {
-    /// Move a card: show it at once, post the full destination order, and
-    /// drop just this move if the server refuses. Reads that land meanwhile
-    /// replay pending moves, so neither they nor a refusal undo other changes.
     pub(super) fn move_task(&mut self, mv: TaskMove, cx: &mut Context<Self>) {
         self.board.end_drag();
         let Some(current) = self.tasks.value.clone() else {
@@ -77,7 +70,6 @@ impl PlanningScreen {
         });
         self.tasks.value = Some(next);
         self.board.error = None;
-        // A start can take a tracker claim or two; say so until it answers.
         self.board.notice = move_starting(&from, &mv, design);
         let payload = reorder_payload(&mv, &ordered);
         cx.notify();

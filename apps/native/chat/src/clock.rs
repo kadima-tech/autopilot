@@ -1,27 +1,15 @@
-//! Text in the transcript that changes with the time: an activity's elapsed
-//! span, the status line.
-//!
-//! The transcript is rebuilt whenever the chat changes, never once a second:
-//! each such piece is a tiny entity that ticks itself while its face is live.
-//! When the work finishes the timer stops and the stored text takes over, so
-//! late or duplicate transcript state can only settle to the same value.
-
 use autopilot_shared::present::{format_elapsed, now_seconds, parse_iso_seconds};
 use gpui::{div, prelude::*, AnyElement, Context, Render, SharedString, Task, Window};
 use std::time::Duration;
 
 const TICK: Duration = Duration::from_secs(1);
 
-/// What a clock draws for a given `now`. Kept apart from the entity so the
-/// ticking rules are testable without a window.
 pub trait Face: PartialEq + 'static {
-    /// The drawing still changes with the time.
     fn live(&self) -> bool;
 
     fn render(&self, now: i64) -> AnyElement;
 }
 
-/// An elapsed span: running from its start while live, its stored text after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElapsedDisplay {
     start: Option<i64>,
@@ -59,13 +47,11 @@ impl Face for ElapsedDisplay {
     }
 }
 
-/// A face that repaints itself once a second while it is live.
 pub struct Clock<F: Face> {
     face: F,
     timer: Option<Task<()>>,
 }
 
-/// The ticking span of an activity group or a running tool call.
 pub type ActivityClock = Clock<ElapsedDisplay>;
 
 impl<F: Face> Clock<F> {
@@ -75,9 +61,6 @@ impl<F: Face> Clock<F> {
         clock
     }
 
-    /// Follow the chat: a new start, a new final text, or work that just
-    /// ended. The parent only calls this when the chat changes, not on every
-    /// tick.
     pub fn sync(&mut self, face: F, cx: &mut Context<Self>) {
         if face != self.face {
             self.face = face;
@@ -148,8 +131,6 @@ mod tests {
         let start = parse_iso_seconds(&at(10)).unwrap();
         let mut display = ElapsedDisplay::new(&at(10), true, "");
         assert_eq!(display.text(start + 10), "10s");
-        // Finished by an event stored before the last tick: the stored span
-        // wins, and it is still ten seconds.
         display = ElapsedDisplay::new(&at(10), false, "10s");
         assert_eq!(display.text(start + 30), "10s");
     }

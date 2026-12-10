@@ -1,13 +1,9 @@
-//! The window's side of global capture: ⌘⇧M, the menu-bar item, the top
-//! bar's Capture button, and "Open note" from the filed toast.
-
 use super::AppWindow;
 use crate::capture::{self, CaptureCenter, OpenNotes, ToggleCapture};
 use autopilot_plugin::{intents, Intent};
 use gpui::{Context, Entity, IntoElement, Window};
 
 impl AppWindow {
-    /// Bring the window forward with the quick capture open.
     pub fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         cx.activate(true);

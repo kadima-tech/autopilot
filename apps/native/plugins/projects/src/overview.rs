@@ -1,7 +1,3 @@
-//! The portfolio: title and summary, stage filters, search, and the
-//! projects as cards grouped by stage (`ProjectsOverview.tsx`); a card dragged
-//! onto another of its stage reorders them ([`super::reorder`]).
-
 use super::ProjectsScreen;
 use autopilot_shared::panel_sizes::panels;
 use autopilot_ui::resizable;
@@ -17,7 +13,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, SharedString, Window,
 };
 
-/// `.project-card-grid`: `repeat(auto-fill, minmax(275px, 1fr))`.
 const CARD_MIN: f32 = 275.;
 const CARD_GAP: f32 = 10.;
 const PAGE_PADDING: f32 = 18.;
@@ -50,8 +45,6 @@ impl ProjectsScreen {
             .flex_wrap()
             .items_center()
             .gap(px(12.))
-            // No page title: the navbar's tab already says this is the
-            // portfolio.
             .child(
                 div()
                     .flex_1()

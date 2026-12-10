@@ -1,11 +1,4 @@
-//! Images embedded in a tracker ticket's description (`ticket-images.ts`).
-//!
-//! A bug report carries its screenshot as a link that only the tracker's
-//! credential can open, and an agent's sandbox has neither the network nor
-//! the token. When work starts on a ticket the control plane downloads those
-//! images with the connection's credential and hands them to the run as
-//! ordinary attachments (`attachments::with_ticket_images`). A tracker says
-//! which URLs it will send its credential to; every other URL is skipped.
+//! A tracker says which URLs it will send its credential to; every other URL is skipped.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -17,14 +10,12 @@ use futures_util::future::join_all;
 use regex::Regex;
 use serde_json::{json, Value};
 
-/// One image a ticket body embeds: its URL, and the alt text or file name the agent is told it is.
 #[derive(Debug, PartialEq)]
 pub struct TicketImageReference {
     pub url: String,
     pub name: String,
 }
 
-/// How a tracker fetches one image: the URL and its credential headers.
 pub struct ImageRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -60,7 +51,7 @@ fn name_for(url: &url::Url, alt: &str) -> String {
     }
 }
 
-/// `ticketImageReferences`: the http(s) images a ticket body embeds, in order, without duplicates.
+/// Http(s) images only, in order, without duplicates.
 pub fn ticket_image_references(markdown: &str) -> Vec<TicketImageReference> {
     let mut found: Vec<(usize, String, String)> = MARKDOWN_IMAGE
         .captures_iter(markdown)
@@ -84,7 +75,7 @@ pub fn ticket_image_references(markdown: &str) -> Vec<TicketImageReference> {
     references
 }
 
-/// The image type the bytes are; SVG is excluded, as for user attachments, because it can carry script.
+/// SVG is excluded, as for user attachments, because it can carry script.
 pub fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
     let at = |range: std::ops::Range<usize>| bytes.get(range).unwrap_or_default();
     if at(0..8) == [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] {
@@ -102,10 +93,7 @@ pub fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// `downloadTicketImage`: one image as `{ name, mimeType, data }`, or `None`
-/// for anything that is not a supported image within the attachment limit. A
-/// broken link must not stop the work from starting. The type comes from the
-/// bytes, not the response header.
+/// A broken link must not stop the work from starting; the type comes from the bytes, not the response header.
 async fn download(request: ImageRequest, name: String) -> Option<Value> {
     let mut builder = crate::http::client().get(&request.url).timeout(Duration::from_secs(15));
     for (header, value) in &request.headers {
@@ -123,8 +111,6 @@ async fn download(request: ImageRequest, name: String) -> Option<Value> {
     Some(json!({ "name": name, "mimeType": mime_type, "data": base64::engine::general_purpose::STANDARD.encode(&bytes) }))
 }
 
-/// `downloadTicketImages`: the images a ticket body embeds, at most as many
-/// as can be attached, each fetched as `request_for` asks or skipped.
 pub async fn download_ticket_images(markdown: &str, request_for: impl Fn(&str) -> Option<ImageRequest>) -> Vec<Value> {
     let downloads = ticket_image_references(markdown)
         .into_iter()

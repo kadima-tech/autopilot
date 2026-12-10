@@ -1,9 +1,3 @@
-//! Investigation in the app: the approval beside a command in the run's
-//! conversation, the "agent is watching" bar, and the targets and rules in
-//! Settings › Access. Wording and rules come from
-//! `autopilot_contracts::investigate`; this module holds the app's lenient
-//! read models, the calls to the control plane and what the views show.
-
 pub use autopilot_contracts::investigate::{InvestigationBehavior, InvestigationMode, InvestigationReach, INVESTIGATION_BEHAVIORS};
 use autopilot_contracts::investigate::{
     control_plane_view_labels, investigation_rule_label, investigation_rule_line, investigation_target_kind_label,
@@ -16,11 +10,6 @@ use crate::api::{encode, ApiClient, ApiResult};
 use crate::chat::ChatWidgetData;
 use crate::de;
 
-/* ------------------------------------------------------------------ */
-/* The approval in the conversation                                    */
-/* ------------------------------------------------------------------ */
-
-/// The approval actions this module renders.
 pub const COMMAND_ACTION: &str = "investigate_command";
 pub const TARGET_ACTION: &str = "investigate_target";
 
@@ -28,7 +17,6 @@ pub fn is_investigation_approval(data: &ChatWidgetData) -> bool {
     matches!(data.text("action").as_str(), COMMAND_ACTION | TARGET_ACTION)
 }
 
-/// One part of a compound command, with how the rules decided it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApprovalPart {
     pub text: String,
@@ -36,7 +24,6 @@ pub struct ApprovalPart {
     pub reason: String,
 }
 
-/// What an investigation approval card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvestigationApproval {
     pub target_kind: bool,
@@ -44,7 +31,6 @@ pub struct InvestigationApproval {
     pub has_reach: bool,
     /// A write to a live system through one of the user's logins: one write, never remembered.
     pub write: bool,
-    /// The approve button's words.
     pub approve_label: String,
     pub title: String,
     /// `<target> · <computer> · <project>`, plus the mode for a command.
@@ -54,7 +40,6 @@ pub struct InvestigationApproval {
     pub parts: Vec<ApprovalPart>,
     /// The words "Yes, don't ask again" covers; none when no rule can.
     pub prefix_label: Option<String>,
-    /// The target's logs, data folder, process and port.
     pub facts: Vec<String>,
 }
 
@@ -143,7 +128,6 @@ impl InvestigationApproval {
     }
 }
 
-/// The reach choices, in the order the select shows them.
 pub fn reach_options() -> Vec<&'static str> {
     INVESTIGATION_REACHES.iter().map(|reach| reach.label()).collect()
 }
@@ -156,7 +140,6 @@ pub fn reach_index(reach: InvestigationReach) -> usize {
     INVESTIGATION_REACHES.iter().position(|candidate| *candidate == reach).unwrap_or(0)
 }
 
-/// The "Yes, don't ask again" button's label.
 pub fn dont_ask_again_label(prefix: &str) -> String {
     format!("Yes, don’t ask again for {prefix}")
 }
@@ -172,9 +155,6 @@ pub fn behavior_pill(behavior: InvestigationBehavior) -> &'static str {
     }
 }
 
-/// A decision on an investigation approval as the chat passes it to its
-/// source (`ChatSource::decide(approvalId, decision)`): yes, yes and don't
-/// ask again, or no with the user's instructions, each with its reach.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvestigationDecision {
     pub approved: bool,
@@ -220,7 +200,6 @@ pub fn decline_question(approval_id: &str) -> String {
     format!("{DECISION_PREFIX}decline:{approval_id}")
 }
 
-/// The approval a composer answer declines, when it is one.
 pub fn declined_approval(question: &str) -> Option<&str> {
     question.strip_prefix(DECISION_PREFIX)?.strip_prefix("decline:")
 }
@@ -229,10 +208,6 @@ pub fn declined_approval(question: &str) -> Option<&str> {
 pub fn reach_key(approval_id: &str) -> String {
     format!("{DECISION_PREFIX}reach:{approval_id}")
 }
-
-/* ------------------------------------------------------------------ */
-/* Read models                                                         */
-/* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -268,7 +243,6 @@ pub struct TargetView {
     pub environment: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub env_var: Option<String>,
-    /// A login target: which login.
     #[serde(deserialize_with = "de::opt_string")]
     pub login: Option<String>,
 }
@@ -283,19 +257,15 @@ impl TargetView {
         format!("{} · {}", self.computer, self.reach().label())
     }
 
-    /// "Live system", "Your login", … as the row's tag.
     pub fn kind_label(&self) -> &'static str {
         investigation_target_kind_label(&self.kind)
     }
 
-    /// Whether the user picks this target's reach: a live system and the
-    /// control plane cover the whole project.
+    /// A live system and the control plane cover the whole project.
     pub fn has_reach(&self) -> bool {
         !matches!(self.kind.as_str(), "system" | "control_plane")
     }
 
-    /// Where the row says it reaches: the computer and reach, the grant a
-    /// live system reads through, or the control plane.
     pub fn where_line(&self) -> String {
         match self.kind.as_str() {
             "system" => {
@@ -370,7 +340,6 @@ impl RuleView {
         }
     }
 
-    /// The command or path the rule names.
     pub fn label(&self) -> String {
         investigation_rule_label(&self.pattern)
     }
@@ -435,7 +404,6 @@ pub struct InvestigationOverview {
     pub computers: Vec<ComputerOption>,
 }
 
-/// A watch running on a workstream: what the bar names.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WatchView {
@@ -456,12 +424,10 @@ impl WatchView {
 
 pub const WATCHING: &str = "The agent is watching";
 
-/// Whether a stored event changes what the watching bar shows.
 pub fn touches_watches(kind: &str) -> bool {
     matches!(kind, "investigate.watch.started" | "investigate.watch.stopped")
 }
 
-/// What Settings › Access says after each change.
 pub mod notes {
     pub const TARGET_REACH: &str = "Target reach updated.";
     pub const TARGET_REVOKED: &str = "Target revoked. Future target reads need approval.";
@@ -470,10 +436,6 @@ pub mod notes {
     pub const RULE_ADDED: &str = "Rule added.";
     pub const MODE: &str = "Mode updated.";
 }
-
-/* ------------------------------------------------------------------ */
-/* Calls                                                               */
-/* ------------------------------------------------------------------ */
 
 impl ApiClient {
     pub fn investigations(&self) -> ApiResult<InvestigationOverview> {
@@ -518,7 +480,6 @@ impl ApiClient {
     }
 }
 
-/// A rule added in Settings › Access.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewRule {
     pub behavior: InvestigationBehavior,
@@ -530,7 +491,6 @@ pub struct NewRule {
 }
 
 impl NewRule {
-    /// A rule for one project is a project rule; one for every project is the user's.
     pub fn level(&self) -> InvestigationRuleLevel {
         if self.project_id.is_some() {
             InvestigationRuleLevel::Project

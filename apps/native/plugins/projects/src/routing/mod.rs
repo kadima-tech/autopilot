@@ -1,10 +1,4 @@
-//! A project's model-routing pane: named, project-scoped policies authored on
-//! a routing-only node canvas or in a complete ordered form.
-//!
-//! There is one draft (`Policy`) and one meaning. The canvas and the form both
-//! edit that draft; Validate and Dry run post it to the control plane, whose
-//! `@autopilot/contracts` registry is the only implementation of node
-//! behaviour. The pane never evaluates a node itself.
+//! The control plane's registry is the only implementation of node behaviour; the pane never evaluates a node.
 
 mod canvas;
 mod fields;
@@ -36,7 +30,6 @@ pub enum EditMode {
 }
 
 pub enum RoutingEvent {
-    /// The project's selected route changed; the host re-reads the project.
     Refresh,
 }
 
@@ -58,10 +51,8 @@ pub struct RoutingPanel {
     draft: Option<Policy>,
     mode: EditMode,
     selected_node: Option<String>,
-    /// A connection selected on the canvas, which Delete removes.
     selected_edge: Option<String>,
     viewport: Viewport,
-    /// The pointer gesture in progress on the canvas, and its open add menu.
     drag: Option<canvas::Drag>,
     menu: Option<canvas::AddMenu>,
     canvas_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -165,8 +156,6 @@ impl RoutingPanel {
         panel
     }
 
-    /// The panel on a policy and node kinds it is handed, with nothing fetched,
-    /// for a capture or an example. Nothing is saved.
     pub fn preview(kinds: Vec<NodeKind>, policy: Policy, cx: &mut Context<Self>) -> Self {
         let mut panel = Self::blank(ApiClient::new("http://127.0.0.1:9"), "preview".to_owned(), "Preview".to_owned(), cx);
         panel.loading = false;
@@ -177,7 +166,6 @@ impl RoutingPanel {
         panel
     }
 
-    /// The pane as a capture draws it, with a step selected and a line half-pulled.
     pub fn preview_gesture(&mut self, from: (&str, &str), end: (f64, f64), cx: &mut Context<Self>) {
         self.drag = Some(canvas::Drag::connect(from.0, from.1, end));
         cx.notify();
@@ -334,7 +322,6 @@ impl RoutingPanel {
         cx.notify();
     }
 
-    /// Delete removes whatever the canvas has selected: a connection, else a step.
     fn delete_selection(&mut self, cx: &mut Context<Self>) {
         let Some(policy) = self.draft.as_mut() else {
             return;

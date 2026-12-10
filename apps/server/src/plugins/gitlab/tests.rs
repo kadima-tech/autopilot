@@ -5,10 +5,8 @@ use serde_json::{json, Value};
 use super::ci::{check_status, gitlab_check};
 use super::*;
 
-/// A request as sent: method, URL and body.
 type Sent = (String, String, Value);
 
-/// How the fake answers a path: a status and a body.
 type Answer = Box<dyn Fn(&str) -> (u16, Value) + Send + Sync>;
 
 /// GitLab answering by path (the part after `/api/v4`), recording each request.
@@ -22,7 +20,6 @@ impl FakeGitLab {
         FakeGitLab { answer: Box::new(answer), sent: Mutex::new(Vec::new()) }
     }
 
-    /// Every request answered with the same reply.
     fn always(status: u16, body: Value) -> FakeGitLab {
         FakeGitLab::new(move |_| (status, body.clone()))
     }

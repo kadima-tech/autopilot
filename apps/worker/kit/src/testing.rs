@@ -1,5 +1,3 @@
-//! Helpers for testing a harness without a lease: a context over a directory
-//! and a sink that records what the run emitted.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,7 +10,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::context::{AdapterContext, RunSink, Task};
 
-/// Everything a run sent through its sink.
 #[derive(Default)]
 pub struct Recorded {
     pub events: Mutex<Vec<(String, Map<String, Value>)>>,
@@ -32,12 +29,10 @@ impl RunSink for Recorded {
     }
 }
 
-/// A git-worktree run over `worktree` with no tools, profile or credential.
 pub fn context(worktree: &Path) -> AdapterContext {
     context_with(worktree, Arc::new(Recorded::default()))
 }
 
-/// The same, recording into `sink`.
 pub fn context_with(worktree: &Path, sink: Arc<dyn RunSink>) -> AdapterContext {
     AdapterContext {
         run_id: "run_test".into(),

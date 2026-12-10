@@ -1,9 +1,3 @@
-//! Terminals answer as recorded (`terminals`): the listings, refusals and
-//! shapes, and what a real shell in a real checkout does when it is typed
-//! into, resized, streamed, exited, closed and left open at shutdown. The
-//! shell's output is reduced to what it says, so the recording holds no
-//! machine's paths, prompts or process ids.
-
 mod support;
 
 use std::path::Path;
@@ -31,7 +25,6 @@ fn git(cwd: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-/// A mirror with one commit on `main`, as a project's repository has.
 fn build_mirror(root: &Path, data_dir: &Path) {
     let source = root.join("source");
     std::fs::create_dir_all(&source).unwrap();
@@ -86,7 +79,6 @@ fn mask(value: Value, replacements: &[(String, String)]) -> Value {
     }
 }
 
-/// One server-sent events response, read a frame at a time.
 struct Events {
     response: reqwest::Response,
     buffer: Vec<u8>,
@@ -126,7 +118,6 @@ impl<'a> Terminals<'a> {
         server.http.request(method.parse().unwrap(), format!("{}{path}", server.base)).bearer_auth(TOKEN)
     }
 
-    /// Each terminal id as `<term-N>`, numbered in the order the ids appear.
     fn learn_ids(&mut self, value: &Value) {
         match value {
             Value::String(text) if text.starts_with("term_") && text.len() == 21 => {
@@ -156,7 +147,6 @@ impl<'a> Terminals<'a> {
         self.call_described(method, path, body.clone(), body).await
     }
 
-    /// As [`Terminals::call`], recording `described` in place of a body too large to keep.
     async fn call_described(&mut self, method: &str, path: &str, body: Option<Value>, described: Option<Value>) -> (u16, Value) {
         let mut request = self.request(method, path);
         if let Some(body) = &body {
@@ -182,7 +172,6 @@ impl<'a> Terminals<'a> {
         (status, content_type, Events { response, buffer: Vec::new() })
     }
 
-    /// The replayed output, read again until `pattern` matches it; its first capture group.
     async fn wait_for(&self, id: &str, pattern: &str) -> String {
         let pattern = Regex::new(pattern).unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -202,7 +191,6 @@ impl<'a> Terminals<'a> {
         assert_eq!(response.status().as_u16(), 200, "typing into {id}");
     }
 
-    /// Run `command` in the shell and record what it printed after `label:`.
     async fn ask(&mut self, id: &str, label: &str, command: &str) {
         self.type_line(id, &format!("printf '{label}:%s:end\\n' \"{command}\"")).await;
         let said = self.wait_for(id, &format!("{label}:([^%\r\n]*):end\r?\n")).await;
@@ -223,7 +211,6 @@ impl<'a> Terminals<'a> {
         }
     }
 
-    /// Frames until the stream ends, each masked; `output` frames are counted, not kept.
     async fn drain(&self, events: &mut Events) -> Value {
         let mut frames = Vec::new();
         while let Some(frame) = events.next().await {
@@ -260,7 +247,6 @@ async fn terminals_answer_as_recorded() {
     let data_dir = database.data_dir();
     let root = tempfile::tempdir().unwrap();
     build_mirror(root.path(), &data_dir);
-    // A known shell and a terminal type the shell must be given in its place.
     let server = start_with(&data_dir, &database.url, &[("SHELL", "/bin/sh"), ("TERM", "dumb")]).await;
     let db = database.pool().await;
     seed(&db, &data_dir).await;
@@ -272,7 +258,6 @@ async fn terminals_answer_as_recorded() {
     let mut t = Terminals { check: Check::new(&server, "terminals"), masks, ids: Vec::new(), served: Vec::new() };
     let ws = "/api/workstreams/ws_term/terminals";
 
-    // Unknown scopes, and scopes with nowhere to open.
     t.call("GET", "/api/workstreams/ws_none/terminals", None).await;
     t.call("POST", "/api/workstreams/ws_none/terminals", Some(json!({}))).await;
     t.call("GET", "/api/repositories/repo_none/terminals", None).await;
@@ -280,7 +265,6 @@ async fn terminals_answer_as_recorded() {
     t.call("POST", "/api/workstreams/ws_norepo/terminals", Some(json!({}))).await;
     t.call("POST", "/api/repositories/repo_absent/terminals", Some(json!({}))).await;
 
-    // Opening prepares the checkout; sizes are truncated and clamped, names trimmed and cut.
     t.call("GET", ws, None).await;
     let (_, opened) = t.call("POST", ws, Some(json!({ "cols": 90.7, "rows": 20 }))).await;
     let first = opened["terminal"]["id"].as_str().unwrap().to_string();
@@ -290,7 +274,6 @@ async fn terminals_answer_as_recorded() {
     let third = opened["terminal"]["id"].as_str().unwrap().to_string();
     t.call("GET", ws, None).await;
 
-    // A login shell on a pty, in the checkout, with the terminal's environment.
     t.ask(&first, "ready", "$((6*7))").await;
     t.ask(&first, "size", "$(stty size)").await;
     t.ask(&first, "cwd", "$(pwd -P)").await;
@@ -298,7 +281,6 @@ async fn terminals_answer_as_recorded() {
     t.ask(&first, "tty", "$([ -t 0 ] && echo yes || echo no)").await;
     t.ask(&first, "unicode", "$(printf '\\303\\251\\360\\237\\230\\200')").await;
 
-    // Resizing reaches the shell; values are read as JavaScript's Number reads them.
     let resize = format!("/api/terminals/{first}/resize");
     t.call("POST", &resize, Some(json!({ "cols": "120", "rows": 33.9 }))).await;
     t.ask(&first, "resized", "$(stty size)").await;
@@ -307,7 +289,6 @@ async fn terminals_answer_as_recorded() {
     t.call("POST", &resize, Some(json!([]))).await;
     t.call("POST", "/api/terminals/term_nope/resize", Some(json!({ "cols": 80, "rows": 24 }))).await;
 
-    // Input refusals.
     let input = format!("/api/terminals/{first}/input");
     t.call("POST", &input, Some(json!({}))).await;
     t.call("POST", &input, Some(json!({ "data": "" }))).await;
@@ -315,7 +296,6 @@ async fn terminals_answer_as_recorded() {
     t.call_described("POST", &input, Some(json!({ "data": "x".repeat(64_001) })), Some(json!({ "data": "<64001 characters>" }))).await;
     t.call("POST", "/api/terminals/term_nope/input", Some(json!({ "data": "ls\n" }))).await;
 
-    // The output stream: a snapshot with the recent output, then live output.
     let (status, content_type, mut events) = t.events(&first).await;
     let snapshot = events.next().await.unwrap();
     let replayed = snapshot["data"].as_str().unwrap_or_default().contains("ready:42:end");
@@ -341,7 +321,6 @@ async fn terminals_answer_as_recorded() {
     let units = capped.next().await.unwrap()["data"].as_str().unwrap().encode_utf16().count();
     t.check.observe("replay length", None, (200, json!(units)));
 
-    // A shell that exits: its status, a stream opened afterwards, and what it still accepts.
     t.type_line(&third, "exit 3").await;
     t.wait_exited(ws, &third).await;
     t.call("GET", ws, None).await;
@@ -353,7 +332,6 @@ async fn terminals_answer_as_recorded() {
     t.call("DELETE", &format!("/api/terminals/{third}"), None).await;
     t.call("DELETE", &format!("/api/terminals/{third}"), None).await;
 
-    // Closing ends the shell and every stream following it.
     t.type_line(&first, "printf 'pid:%s:end\\n' $$").await;
     let pid: i32 = t.wait_for(&first, r"pid:(\d+):end").await.parse().unwrap();
     let (_, _, mut events) = t.events(&first).await;
@@ -370,11 +348,9 @@ async fn terminals_answer_as_recorded() {
     t.call("DELETE", &format!("/api/terminals/{first}"), None).await;
     t.call("POST", &input, Some(json!({ "data": "ls\n" }))).await;
 
-    // A new terminal takes the first free number among the ones left.
     t.call("POST", ws, Some(json!({}))).await;
     t.call("GET", ws, None).await;
 
-    // The planning view's shells work in the repository's main-branch checkout.
     let repo = "/api/repositories/repo_term/terminals";
     t.call("GET", repo, None).await;
     let (_, opened) = t.call("POST", repo, Some(json!({ "name": "Main", "cols": 80, "rows": 24 }))).await;
@@ -384,7 +360,6 @@ async fn terminals_answer_as_recorded() {
     t.call("GET", repo, None).await;
     t.call("GET", ws, None).await;
 
-    // Shells still open when the server stops are ended with it.
     t.type_line(&main, "printf 'pid:%s:end\\n' $$").await;
     let pid: i32 = t.wait_for(&main, r"pid:(\d+):end").await.parse().unwrap();
     // SAFETY: plain signal delivery to the server this test started.

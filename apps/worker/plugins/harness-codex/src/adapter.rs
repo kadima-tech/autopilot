@@ -1,9 +1,4 @@
-//! Codex CLI.
-//!
-//! Non-interactive shape: `codex exec --json`. Events are item-based:
-//! `item.completed` wraps agent messages, file changes, commands and MCP tool
-//! calls, so one parser handles every tool kind. `--skip-git-repo-check`
-//! matters: Codex's idea of "a repo" is stricter than a fresh worktree.
+//! `--skip-git-repo-check` matters: Codex's idea of "a repo" is stricter than a fresh worktree.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,25 +25,18 @@ use autopilot_worker_kit::tools::TOOLCHAIN_HOME_ENV;
 
 use crate::app_server::{codex_tool_item, run_codex_app_server, AppServerEvent, AppServerOptions, CodexToolItem, Mint};
 
-/// Configuration a sandbox needs. `workspace-write` blocks the network by
-/// default, but every tool a run is given reaches the control plane over
-/// HTTP; the sandbox still confines writes to the worktree.
+/// `workspace-write` blocks the network by default, but every run tool reaches the control plane over HTTP.
 pub fn sandbox_config(sandbox: &str, writable_roots: &[String]) -> Vec<String> {
     if sandbox != "workspace-write" {
         return Vec::new();
     }
     let mut config = vec!["-c".into(), "sandbox_workspace_write.network_access=true".into()];
-    // Directories outside the worktree the run may write to, such as the
-    // per-project toolchain home where the agent installs a missing compiler.
     if !writable_roots.is_empty() {
         config.extend(["-c".into(), format!("sandbox_workspace_write.writable_roots={}", serde_json::to_string(writable_roots).unwrap_or_default())]);
     }
     config
 }
 
-/// The directories a run may write besides its worktree: the toolchain home
-/// and the git directories (`writable_git_dirs`) a linked worktree keeps its
-/// index, objects and refs in, so standard git works on the run's branch.
 pub fn writable_roots_for(env: &autopilot_worker_kit::Env, git_dirs: &[PathBuf]) -> Vec<String> {
     let mut roots: Vec<String> = env.get(TOOLCHAIN_HOME_ENV).cloned().into_iter().collect();
     for dir in git_dirs.iter().map(|dir| dir.display().to_string()) {
@@ -70,9 +58,7 @@ pub struct CodexArgs<'a> {
     pub prompt: &'a str,
 }
 
-/// The Codex invocation. `codex exec resume` accepts a narrower option set
-/// than `codex exec`: no `-C` and no `-s`, so a resumed run expresses the
-/// sandbox as configuration and runs in the worktree as its cwd.
+/// `codex exec resume` takes no `-C` and no `-s`, so a resumed run sets the sandbox as configuration.
 pub fn codex_args(options: &CodexArgs<'_>) -> Vec<String> {
     let mut args: Vec<String> = vec!["exec".into()];
     if let Some(session) = options.resume_session_id {
@@ -95,7 +81,6 @@ pub fn codex_args(options: &CodexArgs<'_>) -> Vec<String> {
     if let Some(model) = options.model {
         args.extend(["-m".into(), model.to_owned()]);
     }
-    // Codex attaches images natively, which beats asking it to read a path.
     for image in options.images {
         args.extend(["--image".into(), image.clone()]);
     }
@@ -119,15 +104,12 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ctx.log(&format!("codex: ignoring configured approval policy \"{approval}\"; approvals are decided by Autopilot"));
     }
     let model = harness_model(ctx, "codex");
-    // A subscription run is the app-server path, never `codex exec`: exec
-    // refreshes ChatGPT auth itself and would become a second refresher.
+    // `codex exec` refreshes ChatGPT auth itself and would become a second refresher.
     let using_broker = subscription_billing(ctx)?;
     let images = ctx.attachment_paths();
     let worktree = ctx.worktree.display().to_string();
 
-    // Codex keeps auth in CODEX_HOME, so the per-run home links the real
-    // one's credentials. A vault credential supplies OPENAI_API_KEY instead,
-    // and a broker run must never see a machine login.
+    // A broker run must never see a machine login.
     let using_vault = !using_broker && vault_credential(ctx);
     let ambient = autopilot_worker_kit::env::raw_var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".codex"));
     let credential_source = match ctx.profile_source().map(PathBuf::from) {
@@ -148,8 +130,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     };
     let tool_env = agent_tool_env(ctx).await?;
     let writable_roots = writable_roots_for(&tool_env, &writable_git_dirs(&ctx.worktree).await);
-    // The project's servers granted to this agent, leased afresh for every
-    // turn, so a grant reaches the next turn of the same session.
+    // Leased afresh every turn, so a grant reaches the next turn of the same session.
     let mcp_config = ctx.mcp.as_ref().map(|mcp| mcp.codex_args()).unwrap_or_default();
     if let Some(mcp) = ctx.mcp.as_ref() {
         ctx.progress(mcp.summary());
@@ -177,8 +158,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         }
     }
     if using_broker {
-        // A machine login would refresh the lineage locally; an ambient API
-        // key would silently switch the run to credits.
+        // A machine login would refresh the lineage locally; an ambient API key would silently switch the run to credits.
         remove_path(&codex_home.join("auth.json")).await;
         let label = ctx.billing.as_ref().map(|billing| billing.label.clone()).unwrap_or_default();
         ctx.progress(format!("Billing: {label}. Codex runs through the app-server chatgptAuthTokens mode; no local auth.json is read."));
@@ -210,7 +190,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Codex finished without file changes.").await
 }
 
-/// Report a tool item: announced, or finished under the same id.
 fn report_tool(ctx: &AdapterContext, tools: &mut ToolCalls, tool: CodexToolItem, started: bool) {
     let call = ToolCallRef { call_id: tool.call_id.clone(), name: Some(tool.name.clone()), args: Some(tool.args.clone()) };
     if started {
@@ -277,8 +256,7 @@ async fn run_subscription(
     };
     let log = |line: &str| ctx.log(line);
     let result = run_codex_app_server(options, &on_event, &log).await;
-    // The app-server may persist the short-lived host token in its home; a
-    // worker should not leave even that behind.
+    // The app-server may persist the short-lived host token in its home.
     remove_path(&codex_home.join("auth.json")).await;
     let result = result?;
     if let Some(session) = result.session_id.as_ref() {
@@ -287,7 +265,6 @@ async fn run_subscription(
     finalize_run(ctx, &result.last_text, result.tool_calls, "Codex finished without file changes.").await
 }
 
-/// What `codex exec --json` gathered for the run.
 pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
@@ -301,7 +278,6 @@ impl Stream {
     }
 }
 
-/// Maps one `codex exec --json` line to events.
 pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     let Ok(event) = serde_json::from_str::<Value>(line) else { return };
     let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
@@ -329,7 +305,6 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
     let Some(item) = event.get("item").filter(|item| !item.is_null()) else { return };
     let item_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
     if item_type == "reasoning" {
-        // Reasoning is scratchpad context, not the answer.
         let text = reasoning_text(item);
         if !text.is_empty() && text != stream.last_thinking {
             stream.last_thinking = text.clone();

@@ -1,7 +1,3 @@
-//! The sidebar: the status groups (`sidebar_groups`), each a Collapsible.
-//! Rows are plain data so the component holds no borrow of the screen's
-//! state.
-
 use crate::marks::state_glyph;
 use autopilot_shared::present::palette::NEW_TASK;
 use autopilot_shared::panel_sizes::{panels, Edge};
@@ -22,13 +18,8 @@ pub struct Row {
     pub title: SharedString,
     pub sub: SharedString,
     pub dot: Option<DotTone>,
-    /// A state drawn as its glyph before the title, in place of the dot;
-    /// its label is in [`Row::detail`].
     pub state: Option<StateMark>,
-    /// What the row leaves out, on hover: the state and the full status.
     pub detail: Option<SharedString>,
-    /// What kind of item it is, as a quiet tag before [`Row::sub`] (a
-    /// workstream's workflow step); `None` for the usual kind.
     pub tag: Option<SharedString>,
 }
 
@@ -36,7 +27,6 @@ pub struct Group {
     pub key: GroupKey,
     pub open: bool,
     pub rows: Rc<Vec<Row>>,
-    /// The highlighted row in this group, if the selection is here.
     pub selected: Option<usize>,
     /// Index of this group's first row among all navigable rows.
     pub offset: usize,
@@ -56,8 +46,6 @@ pub struct Sidebar {
     pub on_new_task: OnPress,
 }
 
-/// A sidebar's own search box (when it filters the list) and the primary
-/// create button above its groups (`.search`, `.sidebar-new-task`).
 pub fn tools(search: Option<SearchField>, create: Button) -> AnyElement {
     div()
         .flex_none()
@@ -74,8 +62,6 @@ pub fn tools(search: Option<SearchField>, create: Button) -> AnyElement {
         .into_any_element()
 }
 
-/// One collapsible section of selectable rows, the shape every screen's
-/// list takes (status groups, conversations, design reviews).
 pub struct RowGroup {
     pub key: SharedString,
     pub label: SharedString,
@@ -237,7 +223,6 @@ impl RenderOnce for Sidebar {
         let panel = Panel::new()
             .size_full()
             .border_r_1()
-            // Search is in the top navbar, for every view.
             .child(tools(
                 None,
                 Button::new("sidebar-new-task", format!("+ {NEW_TASK}"))
