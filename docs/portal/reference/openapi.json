@@ -1269,7 +1269,7 @@
           "subscription",
           "credits"
         ],
-        "description": "How a run pays, stated before the harness starts. A failed subscription refresh never switches to credits.",
+        "description": "How a run pays, stated before the harness starts; a failed subscription refresh never switches to credits.",
         "x-generated": "rust"
       },
       "BillingSource": {
@@ -1854,7 +1854,7 @@
           "pm",
           "design"
         ],
-        "description": "Who made a call that failed: an engineering run, a canvas turn, a PM turn or a design turn (`BUG_REPORT_CALLER_KINDS`).",
+        "description": "Who made a call that failed: an engineering run, a canvas turn, a PM turn or a design turn.",
         "x-generated": "rust"
       },
       "BugReportClientError": {
@@ -1929,7 +1929,7 @@
           "host",
           "runtime"
         ],
-        "description": "The computer the user was on when they reported, named the way an investigation target names it: the machine id both the app and a worker report, and the runtime registered for that machine when there is one.",
+        "description": "The computer the user was on, named the way an investigation target names it.",
         "x-generated": "rust"
       },
       "BugReportComputerRuntime": {
@@ -2252,7 +2252,7 @@
             },
             "maxItems": 10,
             "default": [],
-            "description": "Earlier reports of the same symptom (\"still fails after #573\"), by issue number."
+            "description": "Earlier reports of the same symptom, by issue number."
           }
         },
         "required": [
@@ -2265,8 +2265,7 @@
         "type": "object",
         "properties": {
           "ok": {
-            "type": "boolean",
-            "description": "Always true."
+            "type": "boolean"
           },
           "dryRun": {
             "type": "boolean"
@@ -2454,7 +2453,7 @@
           "browser",
           "native"
         ],
-        "description": "Which client filed the report. The shells that no longer exist stay accepted so older reports still read.",
+        "description": "Which client filed the report; retired shells stay accepted so older reports still read.",
         "x-generated": "rust"
       },
       "BugReportTitledRef": {
@@ -3844,7 +3843,7 @@
           "queue",
           "steer"
         ],
-        "description": "How a message sent while a turn is running is delivered: `queue` waits for the turn to end; `steer` stops it and is delivered next.",
+        "description": "`queue` waits for the running turn to end; `steer` stops it and is delivered next.",
         "x-generated": "rust"
       },
       "ChatEntry": {
@@ -3910,7 +3909,7 @@
           },
           "author": {
             "type": "string",
-            "description": "The agent that wrote a user-role message (the Head of Product or a PM instructing another agent), by name. Absent on the user's own messages."
+            "description": "The agent that wrote a user-role message, by name; absent on the user's own messages."
           }
         },
         "required": [
@@ -3967,7 +3966,7 @@
           "profileId",
           "model"
         ],
-        "description": "The harness a user explicitly chose for a chat (`chat.harness.select`): kept until changed, on every client, and used by turns sent without one.",
+        "description": "The harness a user chose for a chat (`chat.harness.select`), used by turns sent without one.",
         "x-generated": "rust"
       },
       "ChatOutputKind": {
@@ -4838,7 +4837,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Harness names a worker on this computer can run right now: installed, and signed in here or through an account."
+            "description": "Installed, and signed in here or through an account."
           },
           "installable": {
             "type": "array",
@@ -4852,7 +4851,7 @@
             "items": {
               "$ref": "#/components/schemas/InstallableHarness"
             },
-            "description": "Harnesses installed here that cannot run yet: no sign-in on this computer and no account covers them. Never in `harnesses`."
+            "description": "Installed but with no sign-in here and no covering account; never in `harnesses`."
           },
           "unavailable": {
             "type": "array",
@@ -5508,7 +5507,7 @@
           "taskId",
           "decision"
         ],
-        "description": "Resolve an open discovery: split the ticket (as suggested or adjusted) or accept the risk and continue. `task_title` is filled by the control plane when it is proposed, so the approval card names the ticket.",
+        "description": "Resolve an open discovery: split the ticket or accept the risk and continue.",
         "x-generated": "rust"
       },
       "DefaultBranchCiView": {
@@ -5638,7 +5637,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 80,
-            "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default; `model` and `profile_id` need `adapter`."
+            "description": "Explicit worker harness/account/model; omitted means the ticket's saved choice, then the project's worker default. `model` and `profile_id` need `adapter`."
           },
           "model": {
             "type": "string",
@@ -5774,7 +5773,7 @@
           "title",
           "body"
         ],
-        "description": "The fixed artifact each stage produces. A harness may emit Markdown or HTML; the image format is the platform's own.",
+        "description": "A harness may emit Markdown or HTML; the image format is the platform's own.",
         "x-generated": "rust"
       },
       "DesignArtifactImage": {
@@ -6432,7 +6431,7 @@
           "provisional",
           "notes"
         ],
-        "description": "The current-product grounding attached to one design pass: an evidence pack, never a second component library.",
+        "description": "The current-product grounding of one design pass: an evidence pack, never a second component library.",
         "x-generated": "rust"
       },
       "DesignGroundingComponent": {
@@ -9978,7 +9977,7 @@
           "checkedAt",
           "detail"
         ],
-        "description": "A harness's live model catalog. `stale` keeps the last good list after a failed refresh, and says so.",
+        "description": "`stale` keeps the last good list after a failed refresh.",
         "x-generated": "rust"
       },
       "HarnessModelStatus": {
@@ -10255,7 +10254,7 @@
           "secret",
           "accountId"
         ],
-        "description": "Where the credential and its identity live in a vendor login file. Each list is tried in order.",
+        "description": "Where the credential and its identity live in a vendor login file; each list is tried in order.",
         "x-generated": "rust"
       },
       "HarnessSignInSpec": {
@@ -10294,7 +10293,7 @@
           },
           "verificationUrlPattern": {
             "type": "string",
-            "description": "A device-code sign-in: a regular expression over the CLI's output that finds the page where the user approves it (the code is in the URL or printed beside it). The app opens that page and shows the code; the CLI needs no browser or terminal of its own."
+            "description": "A device-code sign-in: a regular expression over the CLI's output finding the approval page the app opens."
           }
         },
         "required": [
@@ -10560,7 +10559,7 @@
           },
           "signedIn": {
             "type": "boolean",
-            "description": "Whether the CLI has its own sign-in on this machine; absent when the harness cannot tell, which reads as signed in."
+            "description": "Whether the CLI has its own sign-in here; absent when it cannot tell, which reads as signed in."
           },
           "runtimeId": {
             "anyOf": [
@@ -10599,7 +10598,7 @@
             "items": {
               "$ref": "#/components/schemas/HarnessInstance"
             },
-            "description": "Sign-ins and config folders found that are not configured accounts: candidates to set up, never offered for a run."
+            "description": "Sign-ins and config folders that are not configured accounts; never offered for a run."
           },
           "settingsFields": {
             "type": "array",
@@ -10705,7 +10704,7 @@
           "mimeType",
           "size"
         ],
-        "description": "An image produced by an agent run rather than supplied by the user. The caption is what makes a screenshot readable on a completed task.",
+        "description": "An image produced by an agent run rather than supplied by the user.",
         "x-generated": "rust"
       },
       "ImportSource": {
@@ -14877,7 +14876,7 @@
             "minimum": 1,
             "maximum": 8,
             "default": 2,
-            "description": "No longer enforced: a project may use every agent slot its computers offer (\"Agents at once\"). Kept so saved settings still parse."
+            "description": "Unused; kept so saved settings still parse."
           },
           "autoContinue": {
             "type": "boolean",
@@ -15336,7 +15335,7 @@
             },
             "maxItems": 32,
             "default": [],
-            "description": "The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission."
+            "description": "The only hosts a WebAssembly server half may send HTTP requests to; needs the `network:fetch` permission."
           }
         },
         "required": [
@@ -15739,7 +15738,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "The project repository the application's code lives in; absent means the project's only (or first) repository."
+            "description": "The repository the application's code lives in; absent means the project's first."
           }
         },
         "required": [
@@ -16884,7 +16883,7 @@
           "label",
           "open"
         ],
-        "description": "A repeat report's investigation on a ticket: why the earlier fixes didn't hold, written before any code.",
+        "description": "A repeat report's investigation: why the earlier fixes didn't hold, written before any code.",
         "x-generated": "rust"
       },
       "ProjectTaskKind": {
@@ -16983,7 +16982,7 @@
           "done",
           "cancelled"
         ],
-        "description": "The planning-level state of a task: where it sits on the board, not the progress of the workstreams that execute it.",
+        "description": "Where a task sits on the board, not the progress of the workstreams that execute it.",
         "x-generated": "rust"
       },
       "ProjectTaskSummary": {
@@ -17654,7 +17653,7 @@
           "blocking",
           "project"
         ],
-        "description": "What a board card and a ticket page share: everything except the potentially large objective, pinned spec body and origin note. The worker harness/account/model a ticket starts on.",
+        "description": "The worker harness/account/model a ticket starts on.",
         "x-generated": "rust"
       },
       "ProjectTaskWorkerDefault": {
@@ -18206,7 +18205,7 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$",
             "maxLength": 80,
-            "description": "The event the target sends back to the source along this link, such as `work.reported` answering `ticket.ready`. Routed like a link from `to` to `from`, and drawn as a return line beside it."
+            "description": "The event the target sends back along this link, such as `work.reported` answering `ticket.ready`."
           }
         },
         "required": [
@@ -18241,7 +18240,7 @@
             "type": "string",
             "pattern": "^[a-z0-9.-]+\\/[a-z0-9.-]+$",
             "maxLength": 161,
-            "description": "The view it opens, as `<plugin>/<contribution>`. Absent when the container has no screen of its own."
+            "description": "The view it opens, as `<plugin>/<contribution>`; absent when the container has no screen of its own."
           },
           "agent": {
             "type": "string",
@@ -18281,7 +18280,7 @@
               "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$",
               "maxLength": 80
             },
-            "description": "Values for the options its container declares, by option id. An option left out uses its default; a key the container no longer declares is kept and ignored."
+            "description": "Option values by option id; a left-out option uses its default, an undeclared key is kept and ignored."
           },
           "harness": {
             "allOf": [
@@ -18289,7 +18288,7 @@
                 "$ref": "#/components/schemas/ProjectWorkflowNodeHarness"
               }
             ],
-            "description": "The harness this step runs on, for a container that declares `harnessChoice`. Absent means the project worker default."
+            "description": "The harness this step runs on, for a container that declares `harnessChoice`."
           }
         },
         "required": [
@@ -18324,7 +18323,7 @@
         "required": [
           "adapter"
         ],
-        "description": "The harness a plugin step runs its agent turns on, chosen on the workflow screen. Absent means the project worker default ([`node_harness_choice`]). An unset account is the project's assigned one; an unset model is the project's saved model or the harness default.",
+        "description": "The harness a plugin step runs its agent turns on; absent means the project worker default ([`node_harness_choice`]).",
         "x-generated": "rust"
       },
       "ProjectWorkflowSource": {
@@ -18456,7 +18455,7 @@
           "rule",
           "other"
         ],
-        "description": "Why a forge refused a push: the branch moved, the credential, a GitHub Actions workflow change without that scope, a branch rule or hook, or anything else.",
+        "description": "Why a forge refused a push.",
         "x-generated": "rust"
       },
       "RecoveryWrap": {
@@ -18736,7 +18735,7 @@
           "check",
           "step"
         ],
-        "description": "What one entry of a release's record is: the tracked deployment status read before or after, a pre-release check, or a step of the runbook.",
+        "description": "The deployment status read before or after, a pre-release check, or a runbook step.",
         "x-generated": "rust"
       },
       "ReleaseStepState": {
@@ -19058,7 +19057,7 @@
           "label",
           "kind"
         ],
-        "description": "One field of a node's config form. `placeholder` belongs to text-like kinds, `options` to selects and `multiple` to model/harness pickers.",
+        "description": "One field of a node's config form; `placeholder` is for text-like kinds, `options` for selects, `multiple` for model/harness pickers.",
         "x-generated": "rust"
       },
       "RoutingConfigFieldKind": {
@@ -21431,7 +21430,7 @@
             "maxLength": 200
           }
         },
-        "description": "Add, rename, relink or remove one of the project's applications. Linking a repository or removing an application always waits for approval; `application_name` and `repo_name` are filled when it is proposed.",
+        "description": "Add, rename, relink or remove an application; linking a repository or removing one always waits for approval.",
         "x-generated": "rust"
       },
       "SaveMcpAction": {
@@ -21633,7 +21632,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 80,
-            "description": "An explicit harness, model and account for the investigation, as delegate takes them from context.harnesses. Omitted means the project's worker default, then normal routing; `model` and `profile_id` need `adapter`. An unavailable choice fails the action with its reason, or, with the project's harness fallback on, runs on another allowed harness with a \"Fell back to\" note."
+            "description": "Explicit harness, model and account; omitted means the project's worker default, then normal routing. `model` and `profile_id` need `adapter`."
           },
           "model": {
             "type": "string",
@@ -21649,7 +21648,7 @@
         "required": [
           "question"
         ],
-        "description": "Start a read-only investigation engineer for evidence the PM cannot get itself. It runs as a workstream with no branch, checkout or change request; its findings return to the PM's conversation as a message that starts a turn.",
+        "description": "Start a read-only investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn.",
         "x-generated": "rust"
       },
       "StepEvidence": {
@@ -22157,7 +22156,7 @@
           "headline",
           "updatedAt"
         ],
-        "description": "One of a project's major initiatives as the Head of Product tracks it: the outcome and where it stands, one level above the PM's view. Items, phases and evidence stay with the project's PM.",
+        "description": "One of a project's major initiatives as the Head of Product tracks it; items, phases and evidence stay with the PM.",
         "x-generated": "rust"
       },
       "SupervisorMessage": {
@@ -22831,7 +22830,7 @@
             ]
           }
         },
-        "description": "Editing a definition appends a version. Not a partial of the input: an omitted field keeps what is stored instead of taking a default.",
+        "description": "Editing a definition appends a version; an omitted field keeps what is stored instead of taking a default.",
         "x-generated": "rust"
       },
       "ToolDefinitionView": {
@@ -23775,7 +23774,7 @@
                 "type": "null"
               }
             ],
-            "description": "`machineIdFromRaw` of the OS hardware id; groups keys into one computer."
+            "description": "`machine_id_from_raw` of the OS hardware id; groups keys into one computer."
           },
           "publicKey": {
             "anyOf": [
@@ -25037,7 +25036,7 @@
           "debt",
           "release"
         ],
-        "description": "What a workstream is for, which is also the step of the workflow it is. `work` is the engineering step and ends in a change request; an `investigation` only reads and reports its findings to the PM that started it. `discovery`, `review` and `debt` are the workflow's node steps (a node turn's own workstream): they read and judge, never write.\n\nWorkstreams form a chain shaped like the workflow they follow (Discovery → Engineering → Review), linked by [`WorkstreamLinkRelation`].",
+        "description": "What a workstream is for, which is also its workflow step: `work` ends in a change request; `investigation`, `discovery`, `review` and `debt` only read. Steps chain via [`WorkstreamLinkRelation`].",
         "x-generated": "rust"
       },
       "WorkstreamLink": {
@@ -25064,7 +25063,7 @@
           "continue",
           "return"
         ],
-        "description": "How one workstream hands control to another. `next` follows the workflow forward (Discovery → Engineering → Review); `continue` carries the same step on in a new workstream (a fork); `return` hands control back to an earlier step (a review sending the work back to engineering).",
+        "description": "`next` follows the workflow forward; `continue` carries the same step on in a new workstream; `return` hands control back to an earlier step.",
         "x-generated": "rust"
       },
       "WorkstreamPresentation": {
@@ -25511,7 +25510,7 @@
         "required": [
           "workstreamId"
         ],
-        "description": "The workstream a PM workstream control names: archive, unarchive, stop, retry or fix conflicts, each the same command as the workstream header's control. `workstream_title` is filled by the control plane when it is proposed, so the approval card names it.",
+        "description": "Archive, unarchive, stop, retry or fix conflicts on a workstream, as its header control does.",
         "x-generated": "rust"
       },
       "WorkstreamTaskRef": {

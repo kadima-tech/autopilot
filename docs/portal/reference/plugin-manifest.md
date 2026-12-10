@@ -54,7 +54,7 @@ Where the code comes from. A kind this build does not know is kept and ignored.
 | `entry` | string |  |  | The module inside the source the plugin host loads; none for a native one. 1–400 characters. |
 | `runtime` | "node" \| "native" \| "wasm" |  |  | Where a plugin's server half runs. Absent means `node`. |
 | `api` | integer | yes |  | The server plugin API version it was written against. At least 1. |
-| `network` | array of string |  | `[]` | The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission. At most 32 items. |
+| `network` | array of string |  | `[]` | The only hosts a WebAssembly server half may send HTTP requests to; needs the `network:fetch` permission. At most 32 items. |
 
 ## `worker`
 

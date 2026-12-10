@@ -1769,7 +1769,7 @@
         "answered",
         "failed"
       ],
-      "description": "`waiting`: queued until the answering agent is free. `asked`: it is answering. `answered`: the reply is in. `failed`: there will be no reply, and the thread says why."
+      "description": "`waiting`: queued until the answering agent is free; `asked`: being answered; `failed`: no reply, and the thread says why."
     },
     "AgentImage": {
       "type": "object",
@@ -1967,7 +1967,7 @@
         "status",
         "messages"
       ],
-      "description": "The `agent.thread` widget's data: one exchange's line in a main conversation, with the whole thread between the two agents behind it."
+      "description": "The `agent.thread` widget's data: one exchange's line, with the whole thread behind it."
     },
     "AgentToolAccess": {
       "type": "object",
@@ -2189,7 +2189,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 6,
-          "description": "A discovery choice: the number (1-based) of the approach the user chose. Left out with a `note`, the user chose their own approach."
+          "description": "A discovery choice (1-based); left out with a `note`, the user chose their own approach."
         }
       },
       "required": [
@@ -2414,7 +2414,7 @@
         "subscription",
         "credits"
       ],
-      "description": "How a run pays, stated before the harness starts. A failed subscription refresh never switches to credits."
+      "description": "How a run pays, stated before the harness starts; a failed subscription refresh never switches to credits."
     },
     "BillingSource": {
       "type": "string",
@@ -3044,7 +3044,7 @@
         "pm",
         "design"
       ],
-      "description": "Who made a call that failed: an engineering run, a canvas turn, a PM turn or a design turn (`BUG_REPORT_CALLER_KINDS`)."
+      "description": "Who made a call that failed: an engineering run, a canvas turn, a PM turn or a design turn."
     },
     "BugReportClientError": {
       "type": "object",
@@ -3117,7 +3117,7 @@
         "host",
         "runtime"
       ],
-      "description": "The computer the user was on when they reported, named the way an investigation target names it: the machine id both the app and a worker report, and the runtime registered for that machine when there is one."
+      "description": "The computer the user was on, named the way an investigation target names it."
     },
     "BugReportComputerRuntime": {
       "type": "object",
@@ -3429,7 +3429,7 @@
           },
           "maxItems": 10,
           "default": [],
-          "description": "Earlier reports of the same symptom (\"still fails after #573\"), by issue number."
+          "description": "Earlier reports of the same symptom, by issue number."
         }
       },
       "required": [
@@ -3441,8 +3441,7 @@
       "type": "object",
       "properties": {
         "ok": {
-          "type": "boolean",
-          "description": "Always true."
+          "type": "boolean"
         },
         "dryRun": {
           "type": "boolean"
@@ -3626,7 +3625,7 @@
         "browser",
         "native"
       ],
-      "description": "Which client filed the report. The shells that no longer exist stay accepted so older reports still read."
+      "description": "Which client filed the report; retired shells stay accepted so older reports still read."
     },
     "BugReportTitledRef": {
       "type": "object",
@@ -4036,7 +4035,7 @@
         "canvas",
         "supervisor"
       ],
-      "description": "The chats a harness choice may be kept for: the command surfaces and the supervisor, which sends through its own route but picks its harness here."
+      "description": "The command surfaces plus the supervisor, which sends through its own route but picks its harness here."
     },
     "ChatDecide": {
       "type": "object",
@@ -4111,7 +4110,7 @@
         "queue",
         "steer"
       ],
-      "description": "How a message sent while a turn is running is delivered: `queue` waits for the turn to end; `steer` stops it and is delivered next."
+      "description": "`queue` waits for the running turn to end; `steer` stops it and is delivered next."
     },
     "ChatEntry": {
       "type": "object",
@@ -4176,7 +4175,7 @@
         },
         "author": {
           "type": "string",
-          "description": "The agent that wrote a user-role message (the Head of Product or a PM instructing another agent), by name. Absent on the user's own messages."
+          "description": "The agent that wrote a user-role message, by name; absent on the user's own messages."
         }
       },
       "required": [
@@ -4267,7 +4266,7 @@
         "profileId",
         "model"
       ],
-      "description": "The harness a user explicitly chose for a chat (`chat.harness.select`): kept until changed, on every client, and used by turns sent without one."
+      "description": "The harness a user chose for a chat (`chat.harness.select`), used by turns sent without one."
     },
     "ChatHarnessSelect": {
       "type": "object",
@@ -4315,7 +4314,7 @@
       "required": [
         "ref"
       ],
-      "description": "Choose the harness, account and model for a chat with a harness picker; kept until changed and applied to every turn sent without one."
+      "description": "Choose the harness, account and model for a chat; applied to every turn sent without one."
     },
     "ChatOutputKind": {
       "type": "string",
@@ -5126,7 +5125,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Harness names a worker on this computer can run right now: installed, and signed in here or through an account."
+          "description": "Installed, and signed in here or through an account."
         },
         "installable": {
           "type": "array",
@@ -5140,7 +5139,7 @@
           "items": {
             "$ref": "#/components/schemas/InstallableHarness"
           },
-          "description": "Harnesses installed here that cannot run yet: no sign-in on this computer and no account covers them. Never in `harnesses`."
+          "description": "Installed but with no sign-in here and no covering account; never in `harnesses`."
         },
         "unavailable": {
           "type": "array",
@@ -5849,7 +5848,7 @@
         "path",
         "sealed"
       ],
-      "description": "Write one approved credential into a file of a run's checkout, answered by `workspace.exec.result`. The value is sealed to this runtime's key; the worker opens it, writes it at `path` inside the run's worktree (refusing a path that leaves it or that git tracks), keeps the file out of commits and pushes, and redacts the value from what the run reports. The answer names the path and size, never the value."
+      "description": "Write one approved credential into a file of a run's checkout, sealed to this runtime's key. The worker refuses a path that leaves the worktree or that git tracks, keeps the file out of commits, and reports the path and size, never the value."
     },
     "CredentialProfileRef": {
       "type": "object",
@@ -5956,7 +5955,7 @@
         "taskId",
         "decision"
       ],
-      "description": "Resolve an open discovery: split the ticket (as suggested or adjusted) or accept the risk and continue. `task_title` is filled by the control plane when it is proposed, so the approval card names the ticket."
+      "description": "Resolve an open discovery: split the ticket or accept the risk and continue."
     },
     "DelegateAction": {
       "type": "object",
@@ -5996,7 +5995,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80,
-          "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default; `model` and `profile_id` need `adapter`."
+          "description": "Explicit worker harness/account/model; omitted means the ticket's saved choice, then the project's worker default. `model` and `profile_id` need `adapter`."
         },
         "model": {
           "type": "string",
@@ -6130,7 +6129,7 @@
         "title",
         "body"
       ],
-      "description": "The fixed artifact each stage produces. A harness may emit Markdown or HTML; the image format is the platform's own."
+      "description": "A harness may emit Markdown or HTML; the image format is the platform's own."
     },
     "DesignArtifactFormat": {
       "type": "string",
@@ -6929,7 +6928,7 @@
         "provisional",
         "notes"
       ],
-      "description": "The current-product grounding attached to one design pass: an evidence pack, never a second component library."
+      "description": "The current-product grounding of one design pass: an evidence pack, never a second component library."
     },
     "DesignGroundingComponent": {
       "type": "object",
@@ -8806,14 +8805,14 @@
         },
         "workstreamId": {
           "type": "string",
-          "description": "The workstream whose kept desktop a viewer operation (`state`, `resume`, `frame`, `input`, `suspend`, `release`) is about; empty from the agent's tool."
+          "description": "The workstream whose kept desktop a viewer operation is about; empty from the agent's tool."
         },
         "op": {
           "type": "string"
         },
         "kind": {
           "type": "string",
-          "description": "Which kind of desktop `start` boots (`container`, `microvm`, `macos`); empty from a control plane that predates kinds, which meant `macos`."
+          "description": "Which kind of desktop `start` boots; empty means `macos`."
         },
         "image": {
           "type": "string",
@@ -8838,7 +8837,7 @@
         "args",
         "timeoutMs"
       ],
-      "description": "One operation on a run's virtual desktop (`autopilot desktop <op>`), answered by `workspace.exec.result`; a screenshot travels as `screenshot`."
+      "description": "One operation on a run's virtual desktop (`autopilot desktop <op>`); a screenshot travels as `screenshot`."
     },
     "DesktopsRelease": {
       "type": "object",
@@ -8853,7 +8852,7 @@
       "required": [
         "workstreamIds"
       ],
-      "description": "Delete the kept virtual desktops of workstreams that were merged, archived or discarded. Ids the runtime holds no desktop for cost nothing."
+      "description": "Delete the kept virtual desktops of workstreams that were merged, archived or discarded."
     },
     "DetectedHarness": {
       "type": "object",
@@ -8926,7 +8925,7 @@
         },
         "signedIn": {
           "type": "boolean",
-          "description": "Whether the CLI has its own sign-in on this machine; absent when the harness cannot tell, which reads as signed in."
+          "description": "Whether the CLI has its own sign-in here; absent when it cannot tell, which reads as signed in."
         }
       },
       "required": [
@@ -9640,7 +9639,7 @@
       "required": [
         "recommendation"
       ],
-      "description": "What the engineering agent records with `autopilot discovery record` (`DiscoveryRecordSchema`)."
+      "description": "What the engineering agent records with `autopilot discovery record`."
     },
     "DiscoveryRecorded": {
       "type": "object",
@@ -9666,7 +9665,7 @@
         "projectTaskId",
         "status"
       ],
-      "description": "The engineering agent recorded the result of discovery on the ticket. `message` is the conversation's account of it."
+      "description": "The engineering agent recorded the result of discovery; `message` is the conversation's account of it."
     },
     "DiscoveryRequest": {
       "type": "object",
@@ -11156,7 +11155,7 @@
         "help",
         "maxLength"
       ],
-      "description": "One headless credential kind, as a harness declares it (its first vault credential method)."
+      "description": "One headless credential kind: a harness's first vault credential method."
     },
     "HarnessCredentialStatus": {
       "type": "string",
@@ -11625,7 +11624,7 @@
         "checkedAt",
         "detail"
       ],
-      "description": "A harness's live model catalog. `stale` keeps the last good list after a failed refresh, and says so."
+      "description": "`stale` keeps the last good list after a failed refresh."
     },
     "HarnessModelStatus": {
       "type": "string",
@@ -11981,7 +11980,7 @@
         "secret",
         "accountId"
       ],
-      "description": "Where the credential and its identity live in a vendor login file. Each list is tried in order."
+      "description": "Where the credential and its identity live in a vendor login file; each list is tried in order."
     },
     "HarnessSignInSpec": {
       "type": "object",
@@ -12019,7 +12018,7 @@
         },
         "verificationUrlPattern": {
           "type": "string",
-          "description": "A device-code sign-in: a regular expression over the CLI's output that finds the page where the user approves it (the code is in the URL or printed beside it). The app opens that page and shows the code; the CLI needs no browser or terminal of its own."
+          "description": "A device-code sign-in: a regular expression over the CLI's output finding the approval page the app opens."
         }
       },
       "required": [
@@ -12437,7 +12436,7 @@
         },
         "signedIn": {
           "type": "boolean",
-          "description": "Whether the CLI has its own sign-in on this machine; absent when the harness cannot tell, which reads as signed in."
+          "description": "Whether the CLI has its own sign-in here; absent when it cannot tell, which reads as signed in."
         },
         "runtimeId": {
           "anyOf": [
@@ -12476,7 +12475,7 @@
           "items": {
             "$ref": "#/components/schemas/HarnessInstance"
           },
-          "description": "Sign-ins and config folders found that are not configured accounts: candidates to set up, never offered for a run."
+          "description": "Sign-ins and config folders that are not configured accounts; never offered for a run."
         },
         "settingsFields": {
           "type": "array",
@@ -12655,7 +12654,7 @@
         "mimeType",
         "size"
       ],
-      "description": "An image produced by an agent run rather than supplied by the user. The caption is what makes a screenshot readable on a completed task."
+      "description": "An image produced by an agent run rather than supplied by the user."
     },
     "ImportSource": {
       "type": "string",
@@ -13693,7 +13692,7 @@
           "items": {
             "$ref": "#/components/schemas/InvestigateCredential"
           },
-          "description": "Credentials from #398 grants, as vault ciphertext: the worker opens each into its variable and redacts its value from the output. One that does not open stops the command before it runs."
+          "description": "Grant credentials as vault ciphertext, opened into their variables and redacted from output; one that fails to open stops the command."
         }
       },
       "required": [
@@ -13702,7 +13701,7 @@
         "timeoutMs",
         "stream"
       ],
-      "description": "Run one investigation command through the shell on this computer, outside any checkout; answered by `workspace.exec.result` (with `exit_code`). With `stream`, each output line is a `workspace.exec.progress` while it runs."
+      "description": "Run one investigation command through the shell on this computer, outside any checkout; with `stream`, each output line is a `workspace.exec.progress` while it runs."
     },
     "InvestigateStop": {
       "type": "object",
@@ -14292,7 +14291,7 @@
         },
         "commitLimitOverride": {
           "type": "string",
-          "description": "The approval (`commit_limit`) that lets this one run commit more files than the per-run limit. Generated directories new to the branch are still left out. Absent: the limit applies as usual."
+          "description": "The approval (`commit_limit`) that lets this one run commit more files than the per-run limit; generated directories stay out."
         },
         "tools": {
           "anyOf": [
@@ -14477,7 +14476,7 @@
               "$ref": "#/components/schemas/ChatSession"
             }
           ],
-          "description": "`harness-resume`: the chat continues one harness session, so its scratch workspace is kept per chat rather than per turn. Absent: each turn starts fresh."
+          "description": "`harness-resume`: one harness session per chat, so its scratch workspace is kept per chat; absent, each turn starts fresh."
         },
         "contextFile": {
           "$ref": "#/components/schemas/LeaseContextFile"
@@ -14594,7 +14593,7 @@
         "file",
         "objective"
       ],
-      "description": "The lease's task objective is written to `file`; the harness gets `objective` with `{path}` replaced by the file's path."
+      "description": "The lease's task objective is written to `file`; the harness gets `objective` with `{path}` replaced by its path."
     },
     "LeaseCredential": {
       "type": "object",
@@ -14679,7 +14678,7 @@
         },
         "refreshUrl": {
           "type": "string",
-          "description": "Where the worker asks, with its run token, for the credential as it is now; absent on a control plane that cannot renew one."
+          "description": "Where the worker asks, with its run token, for the current credential; absent when the control plane cannot renew one."
         }
       },
       "required": [
@@ -14857,7 +14856,7 @@
       "required": [
         "servers"
       ],
-      "description": "The servers granted to this run's agent. Present only when the project manages MCP servers: the harness then sees these and no others."
+      "description": "The servers granted to this run's agent; present only when the project manages MCP servers, and then the harness sees no others."
     },
     "LeaseMcpEnv": {
       "type": "object",
@@ -15036,7 +15035,7 @@
         },
         "message": {
           "type": "string",
-          "description": "What is new for the agent this turn (the user's latest messages). When the objective goes to a context file it is still given inline, so the agent sees it without reading the file: a resumed session that already read the file once, or a read cut short, would otherwise miss it."
+          "description": "What is new for the agent this turn, inline even when the objective goes to a context file so a resumed session sees it."
         },
         "attachments": {
           "type": "array",
@@ -17948,7 +17947,7 @@
           "minimum": 1,
           "maximum": 8,
           "default": 2,
-          "description": "No longer enforced: a project may use every agent slot its computers offer (\"Agents at once\"). Kept so saved settings still parse."
+          "description": "Unused; kept so saved settings still parse."
         },
         "autoContinue": {
           "type": "boolean",
@@ -18309,7 +18308,7 @@
           },
           "maxItems": 32,
           "default": [],
-          "description": "The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission."
+          "description": "The only hosts a WebAssembly server half may send HTTP requests to; needs the `network:fetch` permission."
         }
       },
       "required": [
@@ -18805,7 +18804,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "The project repository the application's code lives in; absent means the project's only (or first) repository."
+          "description": "The repository the application's code lives in; absent means the project's first."
         }
       },
       "required": [
@@ -18961,7 +18960,7 @@
         },
         "harnessFallback": {
           "type": "boolean",
-          "description": "Run on another allowed harness when the chosen one is not assigned or not online, recording why; on unless `harnessFallback: false`."
+          "description": "Run on another allowed harness when the chosen one is not assigned or online; on unless `harnessFallback: false`."
         }
       },
       "required": [
@@ -18972,7 +18971,7 @@
         "autoRouteModels",
         "harnessFallback"
       ],
-      "description": "A project's harness assignment, read from `project.configuration`. `allowed_harnesses: None` means the project has not narrowed the fleet."
+      "description": "A project's harness assignment from `project.configuration`; `allowed_harnesses: None` means the fleet is not narrowed."
     },
     "ProjectImportConductor": {
       "type": "object",
@@ -19404,7 +19403,7 @@
         "mcpId",
         "apiUrl"
       ],
-      "description": "`project.mcp.oauth.start`: begin a browser sign-in; `api_url` is the address the client reaches the API on. `redirect_uri` is the client's own loopback listener (`http://localhost:<port>/…`) that relays the browser's return to the API; without it the browser returns to the API's callback, which providers accept only on https or localhost."
+      "description": "`project.mcp.oauth.start`: begin a browser sign-in; `redirect_uri` is the client's loopback listener that relays the browser's return to the API."
     },
     "ProjectMcpOAuthView": {
       "type": "object",
@@ -21010,7 +21009,8 @@
         "workstreams",
         "stats",
         "progress"
-      ]
+      ],
+      "description": "What a board card and a ticket page share: everything except the large objective, pinned spec body and origin note."
     },
     "ProjectTaskChooseDiscoveryOption": {
       "type": "object",
@@ -21034,7 +21034,7 @@
       "required": [
         "taskId"
       ],
-      "description": "Choose among the approaches discovery offered on a ticket, from the ticket page: one by number, or the user's own in `text`. A run waiting on the choice receives it, as from the workstream's card; when nothing waits (the separate Discovery step), the ticket starts with it."
+      "description": "Choose a discovery approach by number, or the user's own in `text`; when no run waits, the ticket starts with it."
     },
     "ProjectTaskCreate": {
       "type": "object",
@@ -21159,7 +21159,7 @@
         "taskId",
         "decision"
       ],
-      "description": "Resolve an open discovery: split the ticket or accept the risk. The PM or the ticket's decision form sends it; the engineering agent never does."
+      "description": "Resolve an open discovery: split the ticket or accept the risk; the engineering agent never sends it."
     },
     "ProjectTaskDelivery": {
       "type": "object",
@@ -21635,7 +21635,7 @@
         "label",
         "open"
       ],
-      "description": "A repeat report's investigation on a ticket: why the earlier fixes didn't hold, written before any code."
+      "description": "A repeat report's investigation: why the earlier fixes didn't hold, written before any code."
     },
     "ProjectTaskKind": {
       "type": "string",
@@ -21900,7 +21900,7 @@
         "done",
         "cancelled"
       ],
-      "description": "The planning-level state of a task: where it sits on the board, not the progress of the workstreams that execute it."
+      "description": "Where a task sits on the board, not the progress of the workstreams that execute it."
     },
     "ProjectTaskSummary": {
       "type": "object",
@@ -22663,7 +22663,7 @@
       "required": [
         "taskId"
       ],
-      "description": "Set or clear the worker harness/account/model this ticket starts on.\n\nThis records a choice; it never starts, approves, retries or merges work."
+      "description": "Set or clear the worker harness/account/model this ticket starts on; it never starts or changes work."
     },
     "ProjectTaskWorkerChoice": {
       "type": "object",
@@ -22735,7 +22735,7 @@
         "blocking",
         "project"
       ],
-      "description": "What a board card and a ticket page share: everything except the potentially large objective, pinned spec body and origin note. The worker harness/account/model a ticket starts on."
+      "description": "The worker harness/account/model a ticket starts on."
     },
     "ProjectTaskWorkerDefault": {
       "type": "object",
@@ -23373,7 +23373,7 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$",
           "maxLength": 80,
-          "description": "The event the target sends back to the source along this link, such as `work.reported` answering `ticket.ready`. Routed like a link from `to` to `from`, and drawn as a return line beside it."
+          "description": "The event the target sends back along this link, such as `work.reported` answering `ticket.ready`."
         }
       },
       "required": [
@@ -23407,7 +23407,7 @@
           "type": "string",
           "pattern": "^[a-z0-9.-]+\\/[a-z0-9.-]+$",
           "maxLength": 161,
-          "description": "The view it opens, as `<plugin>/<contribution>`. Absent when the container has no screen of its own."
+          "description": "The view it opens, as `<plugin>/<contribution>`; absent when the container has no screen of its own."
         },
         "agent": {
           "type": "string",
@@ -23447,7 +23447,7 @@
             "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$",
             "maxLength": 80
           },
-          "description": "Values for the options its container declares, by option id. An option left out uses its default; a key the container no longer declares is kept and ignored."
+          "description": "Option values by option id; a left-out option uses its default, an undeclared key is kept and ignored."
         },
         "harness": {
           "allOf": [
@@ -23455,7 +23455,7 @@
               "$ref": "#/components/schemas/ProjectWorkflowNodeHarness"
             }
           ],
-          "description": "The harness this step runs on, for a container that declares `harnessChoice`. Absent means the project worker default."
+          "description": "The harness this step runs on, for a container that declares `harnessChoice`."
         }
       },
       "required": [
@@ -23489,7 +23489,7 @@
       "required": [
         "adapter"
       ],
-      "description": "The harness a plugin step runs its agent turns on, chosen on the workflow screen. Absent means the project worker default ([`node_harness_choice`]). An unset account is the project's assigned one; an unset model is the project's saved model or the harness default."
+      "description": "The harness a plugin step runs its agent turns on; absent means the project worker default ([`node_harness_choice`])."
     },
     "ProjectWorkflowSource": {
       "type": "string",
@@ -23652,7 +23652,7 @@
         "auth",
         "authFrom"
       ],
-      "description": "What the tracker in effect computes for one connection, stored on the row (`project_integrations.published`) by the plugin runtime. Never a secret."
+      "description": "What the tracker in effect computes for one connection, stored on `project_integrations.published`. Never a secret."
     },
     "PushRefusalKind": {
       "type": "string",
@@ -23663,7 +23663,7 @@
         "rule",
         "other"
       ],
-      "description": "Why a forge refused a push: the branch moved, the credential, a GitHub Actions workflow change without that scope, a branch rule or hook, or anything else."
+      "description": "Why a forge refused a push."
     },
     "RecoveryWrap": {
       "type": "object",
@@ -23970,7 +23970,7 @@
       "required": [
         "projectId"
       ],
-      "description": "Start the release agent: it runs the pre-release checks and, when nothing blocks, rolls out a release the way the project's release runbook says. The press is the user's decision to release now; the agent decides nothing about timing. Refused when the project has no release runbook."
+      "description": "Start the release agent, which checks and releases per the project's runbook; refused without a runbook."
     },
     "ReleaseStatus": {
       "type": "string",
@@ -24023,7 +24023,7 @@
         "check",
         "step"
       ],
-      "description": "What one entry of a release's record is: the tracked deployment status read before or after, a pre-release check, or a step of the runbook."
+      "description": "The deployment status read before or after, a pre-release check, or a runbook step."
     },
     "ReleaseStepState": {
       "type": "string",
@@ -24396,7 +24396,7 @@
         "returned",
         "return_failed"
       ],
-      "description": "What the workflow did on its own after a review: the reason, shown in the timeline so the user can see why it happened."
+      "description": "What the workflow did on its own after a review, shown in the timeline."
     },
     "Risk": {
       "type": "string",
@@ -24551,7 +24551,7 @@
         "label",
         "kind"
       ],
-      "description": "One field of a node's config form. `placeholder` belongs to text-like kinds, `options` to selects and `multiple` to model/harness pickers."
+      "description": "One field of a node's config form; `placeholder` is for text-like kinds, `options` for selects, `multiple` for model/harness pickers."
     },
     "RoutingConfigFieldKind": {
       "type": "string",
@@ -27517,7 +27517,7 @@
           "maxLength": 200
         }
       },
-      "description": "Add, rename, relink or remove one of the project's applications. Linking a repository or removing an application always waits for approval; `application_name` and `repo_name` are filled when it is proposed."
+      "description": "Add, rename, relink or remove an application; linking a repository or removing one always waits for approval."
     },
     "SaveMcpAction": {
       "type": "object",
@@ -27765,7 +27765,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 80,
-          "description": "An explicit harness, model and account for the investigation, as delegate takes them from context.harnesses. Omitted means the project's worker default, then normal routing; `model` and `profile_id` need `adapter`. An unavailable choice fails the action with its reason, or, with the project's harness fallback on, runs on another allowed harness with a \"Fell back to\" note."
+          "description": "Explicit harness, model and account; omitted means the project's worker default, then normal routing. `model` and `profile_id` need `adapter`."
         },
         "model": {
           "type": "string",
@@ -27781,7 +27781,7 @@
       "required": [
         "question"
       ],
-      "description": "Start a read-only investigation engineer for evidence the PM cannot get itself. It runs as a workstream with no branch, checkout or change request; its findings return to the PM's conversation as a message that starts a turn."
+      "description": "Start a read-only investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn."
     },
     "StepState": {
       "type": "string",
@@ -27810,14 +27810,14 @@
         },
         "recordsTurns": {
           "type": "boolean",
-          "description": "The turn's agent events are kept on this workstream. Absent on a step recorded before they were, so its empty activity is told apart."
+          "description": "The turn's agent events are kept on this workstream; absent on steps recorded before they were."
         }
       },
       "required": [
         "turnId",
         "status"
       ],
-      "description": "A workflow step workstream's node turn moved on (`discovery`, `review`, `debt`); the message says how, in words."
+      "description": "A workflow step workstream's node turn moved on (`discovery`, `review`, `debt`)."
     },
     "StoredEvent": {
       "type": "object",
@@ -28225,7 +28225,7 @@
         "headline",
         "updatedAt"
       ],
-      "description": "One of a project's major initiatives as the Head of Product tracks it: the outcome and where it stands, one level above the PM's view. Items, phases and evidence stay with the project's PM."
+      "description": "One of a project's major initiatives as the Head of Product tracks it; items, phases and evidence stay with the PM."
     },
     "SupervisorMessage": {
       "type": "object",
@@ -28443,7 +28443,7 @@
         "investigation": {
           "type": "boolean",
           "default": false,
-          "description": "A read-only investigation: no repository, branch or change request. The run reports its findings in its final message. Started for a PM's question, so it takes no planning task."
+          "description": "A read-only investigation for a PM's question: no repository, branch, change request or planning task."
         },
         "runtimeId": {
           "type": "string",
@@ -28873,7 +28873,7 @@
           ]
         }
       },
-      "description": "Editing a definition appends a version. Not a partial of the input: an omitted field keeps what is stored instead of taking a default."
+      "description": "Editing a definition appends a version; an omitted field keeps what is stored instead of taking a default."
     },
     "ToolDefinitionView": {
       "type": "object",
@@ -29851,7 +29851,7 @@
           "description": "Configured accounts whose subscription the broker holds; their allowance is read with a minted token."
         }
       },
-      "description": "The encrypted material an approved runtime receives on connect and when the vault changes: one sealed copy of the vault key and credential ciphertexts."
+      "description": "The encrypted material an approved runtime receives on connect and when the vault changes."
     },
     "VaultDeviceView": {
       "type": "object",
@@ -29904,7 +29904,7 @@
               "type": "null"
             }
           ],
-          "description": "`machineIdFromRaw` of the OS hardware id; groups keys into one computer."
+          "description": "`machine_id_from_raw` of the OS hardware id; groups keys into one computer."
         },
         "publicKey": {
           "anyOf": [
@@ -31028,7 +31028,7 @@
               "type": "null"
             }
           ],
-          "description": "The short line under the title in a list (\"2 resulting tickets\", \"PR #214\")."
+          "description": "The short line under the title in a list (\"2 resulting tickets\")."
         },
         "at": {
           "anyOf": [
@@ -31145,7 +31145,7 @@
               "type": "null"
             }
           ],
-          "description": "A closing line (\"Reviewed PR #214 · ran the app\")."
+          "description": "A closing line under the conclusion."
         }
       },
       "required": [
@@ -31156,7 +31156,7 @@
         "tickets",
         "footnote"
       ],
-      "description": "What a stage concluded, apart from any pull request: Discovery's findings, the review's summary."
+      "description": "What a stage concluded apart from any pull request: Discovery's findings, the review's summary."
     },
     "WorkStageSection": {
       "type": "object",
@@ -31209,7 +31209,7 @@
         "id",
         "title"
       ],
-      "description": "A ticket a stage produced or points at. `id` is absent for a package that is proposed and not yet a ticket."
+      "description": "A ticket a stage produced or points at; `id` is absent for a proposed package that is not yet a ticket."
     },
     "WorkStages": {
       "type": "object",
@@ -31304,7 +31304,7 @@
         },
         "checkoutOnDemand": {
           "type": "boolean",
-          "description": "Prepares a workstream's checkout on demand for `workspace.exec` (`WorkspaceExec::checkout`); an older worker must not be sent one."
+          "description": "Prepares a workstream's checkout on demand for `workspace.exec`; an older worker must not be sent one."
         },
         "investigate": {
           "type": "boolean",
@@ -31327,7 +31327,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The kinds of virtual desktop it can start (`container`, `microvm`, `macos`); absent with `desktop` means only `macos`, the one kind older workers have."
+          "description": "The kinds of virtual desktop it can start; absent with `desktop` means only `macos`."
         },
         "commit": {
           "type": "string",
@@ -31384,14 +31384,14 @@
           "items": {
             "type": "string"
           },
-          "description": "Run ids this process is actually executing (for a control plane that does not read `active_leases`)."
+          "description": "Run ids this process is actually executing, for a control plane that does not read `active_leases`."
         },
         "activeLeases": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Lease ids this process is actually executing. Exact where `active_runs` is not: an old turn of a run can still be running beside a newer lease of the same run."
+          "description": "Lease ids this process is actually executing; exact where `active_runs` is not, since an old turn can run beside a newer lease."
         },
         "capabilities": {
           "$ref": "#/components/schemas/WorkerCapabilities"
@@ -31513,7 +31513,7 @@
       "required": [
         "event"
       ],
-      "description": "A workflow event was sent along the project's links: from which node and which nodes it reached (none when no link carries it); the message says so in words."
+      "description": "A workflow event was sent along the project's links; `reached` is empty when no link carries it."
     },
     "WorkflowNodeRef": {
       "type": "object",
@@ -31555,7 +31555,7 @@
               "type": "null"
             }
           ],
-          "description": "The branch tip the control plane recorded. The prepared checkout must hold exactly this commit, or nothing runs."
+          "description": "The branch tip the control plane recorded; the prepared checkout must hold exactly this commit, or nothing runs."
         },
         "git": {
           "anyOf": [
@@ -31575,7 +31575,7 @@
         "expectedHead",
         "git"
       ],
-      "description": "What a runtime needs to prepare a workstream's checkout for one `workspace.exec`, under a checkout lease: it is valid for `ttl_ms` from when it arrives and only for this request. `git` is a lease's own git block: a mirror block carries a read-only token for the control plane's git endpoint, a forge block the forge credential sealed to this runtime, with no way to renew it."
+      "description": "What a runtime needs to prepare a workstream's checkout for one `workspace.exec`; valid for `ttl_ms` from arrival and only for this request, with no way to renew its credential."
     },
     "WorkspaceConfig": {
       "type": "object",
@@ -31664,7 +31664,7 @@
               "$ref": "#/components/schemas/WorkspaceCheckout"
             }
           ],
-          "description": "Prepare the checkout first: this runtime never ran the workstream (or its checkout is not the one that ran last). Sent only to a runtime that advertised `checkoutOnDemand`."
+          "description": "Prepare the checkout first; sent only to a runtime that advertised `checkoutOnDemand`."
         }
       },
       "required": [
@@ -31989,7 +31989,7 @@
         "debt",
         "release"
       ],
-      "description": "What a workstream is for, which is also the step of the workflow it is. `work` is the engineering step and ends in a change request; an `investigation` only reads and reports its findings to the PM that started it. `discovery`, `review` and `debt` are the workflow's node steps (a node turn's own workstream): they read and judge, never write.\n\nWorkstreams form a chain shaped like the workflow they follow (Discovery → Engineering → Review), linked by [`WorkstreamLinkRelation`]."
+      "description": "What a workstream is for, which is also its workflow step: `work` ends in a change request; `investigation`, `discovery`, `review` and `debt` only read. Steps chain via [`WorkstreamLinkRelation`]."
     },
     "WorkstreamLink": {
       "type": "object",
@@ -32014,7 +32014,7 @@
         "continue",
         "return"
       ],
-      "description": "How one workstream hands control to another. `next` follows the workflow forward (Discovery → Engineering → Review); `continue` carries the same step on in a new workstream (a fork); `return` hands control back to an earlier step (a review sending the work back to engineering)."
+      "description": "`next` follows the workflow forward; `continue` carries the same step on in a new workstream; `return` hands control back to an earlier step."
     },
     "WorkstreamMessage": {
       "type": "object",
@@ -32376,7 +32376,7 @@
       "required": [
         "workstreamId"
       ],
-      "description": "The workstream a PM workstream control names: archive, unarchive, stop, retry or fix conflicts, each the same command as the workstream header's control. `workstream_title` is filled by the control plane when it is proposed, so the approval card names it."
+      "description": "Archive, unarchive, stop, retry or fix conflicts on a workstream, as its header control does."
     },
     "WorkstreamTaskRef": {
       "type": "object",

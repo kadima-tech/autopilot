@@ -50,7 +50,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | `attachments[].mimeType` | string | yes |  | 1–100 characters. |
 | `attachments[].data` | string | yes |  | Not empty. |
 | `projectTaskId` | string |  |  | Spawn this execution from a planning task. Not empty. |
-| `investigation` | boolean |  | `false` | A read-only investigation: no repository, branch or change request. The run reports its findings in its final message. Started for a PM's question, so it takes no planning task. |
+| `investigation` | boolean |  | `false` | A read-only investigation for a PM's question: no repository, branch, change request or planning task. |
 | `runtimeId` | string |  |  | Limit the workstream's runs to this computer. Not empty. |
 | `ticket` | boolean |  | `false` | Open a board ticket for this work and start it through the board's start, so the project's workflow decides it like any other ticket. Ignored when `projectTaskId` names one. |
 
@@ -181,7 +181,7 @@ Push commits the forge refused once more, after the cause was fixed (e.g. the cr
 | `remember` | boolean |  |  | Also allow matching tool calls in this project from now on. |
 | `autoApprove` | boolean |  |  | Approve this call and switch the project to auto-approve. |
 | `reach` | "computer" \| "project" |  |  | An investigation approval's reach: the computer it was asked for, or every computer the project uses. |
-| `option` | integer |  |  | A discovery choice: the number (1-based) of the approach the user chose. Left out with a `note`, the user chose their own approach. 1–6. |
+| `option` | integer |  |  | A discovery choice (1-based); left out with a `note`, the user chose their own approach. 1–6. |
 
 ## harness
 
@@ -590,7 +590,7 @@ Planning tasks live above workstreams. Creating one only records intent; it neve
 | `projectId` | string | yes |  | Not empty. |
 | `title` | string | yes |  | Not empty. |
 | `objective` | string |  | `""` |  |
-| `status` | "backlog" \| "planned" \| "in_progress" \| "in_review" \| "done" \| "cancelled" |  | `"backlog"` | The planning-level state of a task: where it sits on the board, not the progress of the workstreams that execute it. |
+| `status` | "backlog" \| "planned" \| "in_progress" \| "in_review" \| "done" \| "cancelled" |  | `"backlog"` | Where a task sits on the board, not the progress of the workstreams that execute it. |
 | `kind` | "feature" \| "design" |  | `"feature"` | Ordinary feature tickets are the norm. A design ticket is normally created by the Needs design flag; accepting the kind here keeps imports and tests able to create one explicitly. |
 | `applicationId` | string |  |  | The project application the ticket's work belongs to. 1–64 characters. |
 | `needsDesign` | boolean |  | `false` | Default-off; setting it creates/links exactly one design ticket. |
@@ -621,7 +621,7 @@ Planning tasks live above workstreams. Creating one only records intent; it neve
 | `projectId` | string |  |  | Not empty. |
 | `title` | string |  |  | Not empty. |
 | `objective` | string |  |  |  |
-| `status` | "backlog" \| "planned" \| "in_progress" \| "in_review" \| "done" \| "cancelled" |  |  | The planning-level state of a task: where it sits on the board, not the progress of the workstreams that execute it. |
+| `status` | "backlog" \| "planned" \| "in_progress" \| "in_review" \| "done" \| "cancelled" |  |  | Where a task sits on the board, not the progress of the workstreams that execute it. |
 | `trigger` | "drag" \| "reorder" \| "keyboard" \| "status_edit" \| "board" |  | `"board"` | The gesture that caused this write; recorded on a start, never trusted for eligibility. |
 | `applicationId` | string \| null |  |  | The project application the ticket's work belongs to; null clears it. |
 | `needsDesign` | boolean |  |  | Toggling this on a feature ticket creates or links one design ticket; toggling it off before any stage work removes that ticket without an orphan. Once design work has started the flag cannot silently delete it. |
@@ -689,7 +689,7 @@ Move/reorder a task on the board.
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
-| `status` | "backlog" \| "planned" \| "in_progress" \| "in_review" \| "done" \| "cancelled" | yes |  | The planning-level state of a task: where it sits on the board, not the progress of the workstreams that execute it. |
+| `status` | "backlog" \| "planned" \| "in_progress" \| "in_review" \| "done" \| "cancelled" | yes |  | Where a task sits on the board, not the progress of the workstreams that execute it. |
 | `taskIds` | array of string | yes |  | Not empty. |
 | `trigger` | "drag" \| "reorder" \| "keyboard" \| "status_edit" \| "board" |  | `"board"` | The gesture that caused the move. Only a board command can reach the start path; sync writes the row directly and planning automation uses a `planning:` actor, so neither can start a worker. |
 
@@ -1177,7 +1177,7 @@ Choose the harness, account and model for a chat that has a harness picker. It i
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ref` | object | yes |  | The chat a harness choice is kept for. |
-| `ref.surface` | "workstream" \| "planning" \| "breakout" \| "design" \| "canvas" \| "supervisor" | yes |  | The chats a harness choice may be kept for: the command surfaces and the supervisor, which sends through its own route but picks its harness here. |
+| `ref.surface` | "workstream" \| "planning" \| "breakout" \| "design" \| "canvas" \| "supervisor" | yes |  | The command surfaces plus the supervisor, which sends through its own route but picks its harness here. |
 | `ref.id` | string | yes |  | Not empty. |
 | `adapter` | string \| null |  |  | Null or omitted returns the chat to its default routing. |
 | `model` | string \| null |  |  |  |
@@ -1192,7 +1192,7 @@ Choose the harness, account and model for a chat that has a harness picker. It i
 | `ref.id` | string | yes |  | Not empty. |
 | `id` | string | yes |  | Not empty. |
 | `text` | string |  |  | 1–30000 characters. |
-| `mode` | "queue" \| "steer" |  |  | How a message sent while a turn is running is delivered: `queue` waits for the turn to end; `steer` stops it and is delivered next. |
+| `mode` | "queue" \| "steer" |  |  | `queue` waits for the running turn to end; `steer` stops it and is delivered next. |
 
 ### chat.pending.remove
 
