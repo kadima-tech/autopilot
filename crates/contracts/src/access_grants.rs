@@ -45,6 +45,65 @@ pub fn next_setup_step_text(steps: &[AccessSetupStep]) -> Option<String> {
     remaining_setup_steps(steps).first().map(|step| format!("{}: {}", step.owner, step.text))
 }
 
+/// Where the person stores the issued credential; the one place the vault key is available.
+pub const CREDENTIAL_STORE_HINT: &str = "Open Settings › External access, find this grant and store the agent's credential there";
+
+/// One thing verification looks at, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupCheck {
+    pub label: String,
+    pub passed: bool,
+    /// What to do when it failed.
+    pub fix: String,
+}
+
+/// One check per setup step, in order.
+pub fn setup_checks(steps: &[AccessSetupStep]) -> Vec<SetupCheck> {
+    steps
+        .iter()
+        .map(|step| match step.kind {
+            AccessSetupStepKind::Credential => SetupCheck {
+                label: "The agent's credential is stored in the vault".into(),
+                passed: step.done,
+                fix: format!("{CREDENTIAL_STORE_HINT}, then verify again."),
+            },
+            AccessSetupStepKind::Manual => SetupCheck {
+                label: format!("{}: {}", step.owner, step.text),
+                passed: step.done,
+                fix: "Do this step, then verify again.".into(),
+            },
+        })
+        .collect()
+}
+
+/// A passed check is a tick; a failed one says what to fix. Never includes a secret value.
+pub fn setup_report(checks: &[SetupCheck]) -> String {
+    checks
+        .iter()
+        .map(|check| if check.passed { format!("✓ {}", check.label) } else { format!("✗ {} — to fix: {}", check.label, check.fix) })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The GCP project of a service-account identity (`name@project.iam.gserviceaccount.com`).
+fn gcp_service_account(identity: &str) -> Option<(&str, &str)> {
+    let (name, host) = identity.trim().split_once('@')?;
+    let project = host.strip_suffix(".iam.gserviceaccount.com")?;
+    (!name.is_empty() && !project.is_empty() && !name.contains(char::is_whitespace) && !project.contains(char::is_whitespace)).then_some((name, project))
+}
+
+/// Exact commands the person runs to create a GCP service account and its key; `None` for any other identity.
+/// The role bindings come from the proposal's own steps, so none are guessed here.
+pub fn gcp_setup_commands(identity: &str) -> Option<String> {
+    let (name, project) = gcp_service_account(identity)?;
+    let email = identity.trim();
+    Some(format!(
+        "gcloud iam service-accounts create {name} --project {project}\n\
+         gcloud iam service-accounts keys create {name}-key.json --iam-account {email}\n\
+         gcloud iam service-accounts describe {email} --project {project}"
+    ))
+}
+
 /// The fields both access moments show.
 pub fn access_grant_fields(id: &str, environment: &str, identity: &str, state: &str) -> String {
     format!("Environment: {environment}\nAgent identity: {identity}\nGrant: {id} · {state}")
@@ -128,6 +187,15 @@ mod tests {
         let step = |id: &str, done| AccessSetupStep { id: id.into(), owner: "You".into(), text: id.into(), kind: AccessSetupStepKind::Manual, done };
         assert_eq!(next_setup_step_text(&[step("a", true), step("b", false)]).as_deref(), Some("You: b"));
         assert_eq!(next_setup_step_text(&[step("a", true)]), None);
+        let steps = [step("a", true), AccessSetupStep { kind: AccessSetupStepKind::Credential, ..step("credential", false) }];
+        let report = setup_report(&setup_checks(&steps));
+        assert!(report.starts_with("✓ You: a\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access"), "{report}");
+        let sa = "autopilot-sops@smikkel-development.iam.gserviceaccount.com";
+        let commands = gcp_setup_commands(sa).unwrap();
+        assert!(commands.contains("gcloud iam service-accounts create autopilot-sops --project smikkel-development"));
+        assert!(commands.contains(&format!("--iam-account {sa}")));
+        assert_eq!(gcp_setup_commands("autopilot-reader"), None);
+        assert_eq!(gcp_setup_commands("a b@p.iam.gserviceaccount.com"), None);
         assert_eq!(access_grant_fields("gnt_1", "Prod", "bot", "Ready"), "Environment: Prod\nAgent identity: bot\nGrant: gnt_1 · Ready");
     }
 }

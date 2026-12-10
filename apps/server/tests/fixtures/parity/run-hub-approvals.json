@@ -14494,7 +14494,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
@@ -15355,7 +15355,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
@@ -15519,7 +15519,7 @@
     },
     "status": 400,
     "response": {
-      "error": "Setup is not finished. Remaining: You: Create the read-only role.",
+      "error": "Verification failed. Setup is not finished:\n✓ You: Create the read-only role.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.",
       "ok": false
     }
   },
@@ -16216,7 +16216,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
@@ -17095,7 +17095,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
@@ -18030,7 +18030,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
@@ -19025,7 +19025,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
@@ -20081,7 +20081,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nRemaining: You: Create the read-only role.",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_prod · Identity approved · Setup pending\n\nSetup checklist:\n✗ You: Create the read-only role. — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,

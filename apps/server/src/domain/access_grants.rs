@@ -1,6 +1,6 @@
 use anyhow::Result;
 use autopilot_contracts::access_grants::{
-    access_environment_key, access_grant_fields, next_setup_step_text, remaining_setup_steps, AccessGrantView, AccessSetupStep, AccessSetupStepKind,
+    access_environment_key, access_grant_fields, gcp_setup_commands, next_setup_step_text, remaining_setup_steps, setup_checks, setup_report, AccessGrantView, AccessSetupStep, AccessSetupStepKind,
     ACCESS_SETUP_MODES, ACCESS_WRITE_NEVER_RETAINED,
 };
 use autopilot_contracts::harness_credentials::is_credential_ciphertext;
@@ -232,13 +232,23 @@ pub async fn insert_approval(tx: &mut PgConnection, run: &AgentRun, approval_id:
     Ok(())
 }
 
+/// What is done, what remains and the exact commands, so the card says how to finish and not only that setup is waiting.
+fn verify_card_body(grant: &AccessGrantView) -> String {
+    let mut body = format!("{}\n\nSetup checklist:\n{}", fields(grant), setup_report(&setup_checks(&grant.setup)));
+    if let Some(commands) = gcp_setup_commands(&grant.identity) {
+        body.push_str(&format!("\n\nTo create the service account and its key, run:\n{commands}"));
+    }
+    body.push_str("\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.");
+    body
+}
+
 /// A needs-you card with exactly one action; a blocked setup or a declined request stays visible with what remains.
 async fn request_followup(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, next: &str, extra: Map<String, Value>) -> Result<String> {
     let (title, approve, body) = match next {
         "verify_setup" => (
             "Waiting for access setup",
             "Verify setup",
-            format!("{}\n\nRemaining: {}", fields(grant), next_setup_step_text(&grant.setup).unwrap_or_else(|| "verification".into())),
+            verify_card_body(grant),
         ),
         "reconsider_identity" => (
             "Identity declined · Needs you",
@@ -602,14 +612,22 @@ pub async fn precheck_access_approval(db: &PgPool, approval: &Map<String, Value>
     if load_grant_row(&mut *tx, &grant_id).await?.is_none() {
         return Ok(Err("Unknown access grant".into()));
     }
+    // Pressing "Verify setup" is the person's word that the manual steps are done; the credential is the one thing checked.
+    let grant = load_grant(&mut tx, &grant_id).await?;
+    if grant.state == "setup_pending" {
+        let steps: Vec<AccessSetupStep> =
+            grant.setup.iter().map(|step| AccessSetupStep { done: step.done || step.kind == AccessSetupStepKind::Manual, ..step.clone() }).collect();
+        update_steps(&mut tx, &grant_id, &steps).await?;
+    }
     let grant = settle_setup(&mut tx, &grant_id).await?;
     tx.commit().await?;
     if grant.state == "ready" {
         return Ok(Ok(()));
     }
-    Ok(Err(match next_setup_step_text(&grant.setup) {
-        Some(remaining) => format!("Setup is not finished. Remaining: {remaining}"),
-        None => "This grant is not waiting for setup".into(),
+    Ok(Err(if grant.state == "setup_pending" {
+        format!("Verification failed. Setup is not finished:\n{}", setup_report(&setup_checks(&grant.setup)))
+    } else {
+        "This grant is not waiting for setup".into()
     }))
 }
 
