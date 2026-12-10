@@ -95,6 +95,70 @@ async fn a_pm_starts_an_investigation_and_hears_how_it_ended() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_paused_run_does_not_answer_for_the_investigation() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+
+    let answer = tool(&server, "action", investigate(None)).await;
+    assert_eq!(answer["result"]["status"], "applied", "{answer}");
+    let workstream_id: String = sqlx::query_scalar("select id from workstreams where project_id = 'proj_inv'").fetch_one(&db).await.unwrap();
+    let first: String = sqlx::query_scalar("select id from runs where workstream_id = $1").bind(&workstream_id).fetch_one(&db).await.unwrap();
+
+    let pause = |run: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query("update runs set status = 'paused', paused_until = now() + interval '1 hour' where id = $1").bind(run).execute(&db).await.unwrap();
+        }
+    };
+    let command = |kind: &str, payload: Value| {
+        let (kind, server) = (kind.to_string(), &server);
+        async move {
+            let (status, answer) = server.call("POST", "/api/commands", Some(&json!({ "type": kind, "payload": payload }))).await;
+            assert_eq!(status, 200, "{answer}");
+        }
+    };
+    let exchange_status = || async { sqlx::query_scalar::<_, String>("select status from agent_exchanges").fetch_one(&db).await.unwrap() };
+
+    // A paused run replaced by a retry of the same task: the retry's report is the answer.
+    pause(first.clone()).await;
+    command("task.retry", json!({ "runId": first })).await;
+    let retry: String = sqlx::query_scalar("select id from runs where workstream_id = $1 and id <> $2").bind(&workstream_id).bind(&first).fetch_one(&db).await.unwrap();
+    // It pauses too, then a follow-up replaces it: the superseded pause is cancelled, which answers nothing.
+    pause(retry.clone()).await;
+    command("workstream.message", json!({ "workstreamId": workstream_id, "text": "Look at the render queue as well" })).await;
+    wait_for(&db, "select exists (select 1 from events where type = 'run.cancelled' and payload->>'reason' like 'Superseded%')").await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(exchange_status().await, "asked", "the replacement run has not reported yet");
+    let replies: i64 = sqlx::query_scalar("select count(*) from events where type = 'agent.reply' and chat_id = 'pconv_inv'").fetch_one(&db).await.unwrap();
+    assert_eq!(replies, 0, "the PM heard nothing yet");
+
+    let mut worker = Worker::connect(&server).await;
+    // Admitted by hand: the lease comes while it settles, and `admit` would discard it.
+    worker.hello("inc_dispatch").await;
+    let ok = worker.until(Some("hello.ok")).await;
+    let (status, approved) = server.call("POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
+    assert_eq!(status, 200, "{approved}");
+    worker.until(Some("plugins.update")).await;
+    support::worker::answer_probe(&mut worker, &ok).await;
+    let lease = worker.until(Some("lease")).await;
+    let latest: String = sqlx::query_scalar("select id from runs where workstream_id = $1 order by created_at desc, id desc limit 1").bind(&workstream_id).fetch_one(&db).await.unwrap();
+    assert_eq!(lease["runId"], latest.as_str(), "{lease}");
+    let event = json!({ "type": "event", "event": { "type": "agent.message", "payload": { "text": "The render queue is healthy.", "final": true } } });
+    worker.send(support::worker::with(&support::worker::fence(&lease), event)).await;
+    let complete = json!({ "type": "complete", "status": "completed", "summary": "The render queue is healthy." });
+    worker.send(support::worker::with(&support::worker::fence(&lease), complete)).await;
+    wait_for(&db, "select exists (select 1 from agent_exchanges where status = 'answered')").await;
+    let reply: Value = sqlx::query_scalar("select payload from events where type = 'agent.reply' and chat_id = 'pconv_inv'").fetch_one(&db).await.unwrap();
+    assert!(reply["text"].as_str().unwrap().contains("The render queue is healthy."), "{reply}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_investigation_waits_for_approval_below_delegate_autonomy() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;

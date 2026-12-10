@@ -147,13 +147,17 @@ pub async fn answer_from_turn(db: &PgPool, surface: ChatSurface, chat_id: &str, 
 /// The run events that end a run a worker answers in.
 pub const RUN_ENDS: [&str; 3] = ["run.completed", "run.failed", "run.cancelled"];
 
-/// Answers the question the run was started for (or the first run after a queued question), then sends the next waiting one.
+/// Answers the question the run was started for (or the first run after a queued question; an investigation answers only from its latest run, since a paused run is replaced by a retry or a follow-up), then sends the next waiting one.
 pub async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str, kind: &str, error: Option<&str>) -> anyhow::Result<()> {
     let db = hub.db();
     let open: Option<String> = sqlx::query_scalar(
         "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
           where t.answerer_kind='workstream' and t.answerer_chat_id=$1 and e.status='asked'
-            and (e.answer_turn_id=$2 or (e.answer_turn_id is null and exists(select 1 from runs r where r.id=$2 and r.created_at>=e.created_at)))
+            and case when exists(select 1 from workstreams w where w.id=$1 and w.kind='investigation')
+                 then exists(select 1 from runs r where r.id=$2 and r.workstream_id=$1 and (e.answer_turn_id=r.id or r.created_at>=e.created_at)
+                             and not exists(select 1 from runs n where n.workstream_id=$1 and (n.created_at, n.id) > (r.created_at, r.id)))
+                 else (e.answer_turn_id=$2 or (e.answer_turn_id is null and exists(select 1 from runs r where r.id=$2 and r.created_at>=e.created_at)))
+            end
           order by e.created_at limit 1",
     )
     .bind(workstream_id)
