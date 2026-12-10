@@ -32,6 +32,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::view;
+
 /// The compose file names, in the order `docker compose` looks for them.
 pub const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 
@@ -198,6 +200,155 @@ impl ServiceState {
             ServiceState::Unused => "unused",
         }
     }
+
+    /// Which of two computers' states the app shows: one that runs the
+    /// service says more than one that stopped it.
+    fn rank(self) -> u8 {
+        match self {
+            ServiceState::Running => 4,
+            ServiceState::Starting => 3,
+            ServiceState::Failed => 2,
+            ServiceState::Stopped => 1,
+            ServiceState::Unused => 0,
+        }
+    }
+}
+
+/// One service of a project, as the app shows it. Never holds a credential:
+/// workstreams are named, their assignments are not.
+#[view]
+pub struct ProjectServiceView {
+    pub name: String,
+    pub image: Option<String>,
+    /// Autopilot runs it for the project's workstreams (its `x-autopilot` key asks it to and nothing is wrong).
+    pub managed: bool,
+    /// One container for every workstream, each with its own database in it.
+    pub shared: bool,
+    pub engine: Option<Engine>,
+    /// The variable a run finds the service's connection URL in.
+    pub env: Option<String>,
+    pub state: ServiceState,
+    /// Why it is not run, or why it failed to start.
+    pub detail: Option<String>,
+    /// The workstreams that hold an assignment in it.
+    pub workstreams: Vec<String>,
+    /// The containers running it: at most one per computer when shared.
+    pub containers: u32,
+    /// The computers it runs on, by name; empty until one ran it.
+    pub runtimes: Vec<String>,
+}
+
+/// `GET /api/projects/{id}/services`, and what a worker reports for one project (`services.report`).
+#[view]
+pub struct ProjectServicesView {
+    pub project_id: String,
+    /// The compose file the services are declared in, relative to the repository root.
+    pub file: Option<String>,
+    /// What is wrong with the file itself.
+    pub problem: Option<String>,
+    pub services: Vec<ProjectServiceView>,
+}
+
+/// A service as declared, before any computer runs it.
+pub fn declared_view(service: &ComposeService) -> ProjectServiceView {
+    let settings = service.settings.as_ref();
+    let managed = service.managed();
+    ProjectServiceView {
+        name: service.name.clone(),
+        image: service.image.clone(),
+        managed,
+        shared: managed && settings.is_some_and(|settings| settings.share),
+        engine: settings.and_then(|settings| settings.engine),
+        env: settings.filter(|settings| settings.engine.is_some()).map(|settings| settings.env.clone()),
+        state: if service.settings.is_none() {
+            ServiceState::Unused
+        } else if service.problem.is_some() {
+            ServiceState::Failed
+        } else {
+            ServiceState::Stopped
+        },
+        detail: service.problem.clone().or_else(|| service.settings.is_none().then(|| NOT_RUN.to_owned())),
+        workstreams: Vec::new(),
+        containers: 0,
+        runtimes: Vec::new(),
+    }
+}
+
+/// A compose file's services as the app shows them before anything runs,
+/// with the services read from it. A broken file is a `problem` and no services.
+pub fn declaration(project_id: &str, file: &str, text: &str, dotenv: Option<&str>) -> (ProjectServicesView, Vec<ComposeService>) {
+    let variables = dotenv.map(parse_dotenv).unwrap_or_default();
+    let (services, problem) = match parse_compose(text, &variables) {
+        Ok(services) => (services, None),
+        Err(problem) => (Vec::new(), Some(problem)),
+    };
+    let view = ProjectServicesView {
+        project_id: project_id.to_owned(),
+        file: Some(file.to_owned()),
+        problem,
+        services: services.iter().map(declared_view).collect(),
+    };
+    (view, services)
+}
+
+/// What the app says about a service without the extension key.
+pub const NOT_RUN: &str = "Not run by Autopilot: add `x-autopilot: true` to this service to run it for workstreams";
+
+/// The project's services: the declaration read from its repository (when
+/// the control plane holds a copy of it) with what each computer reported.
+/// A service only a computer reported (declared on a branch) is listed too.
+pub fn merge_reports(project_id: &str, declared: Option<ProjectServicesView>, reports: &[(String, ProjectServicesView)]) -> ProjectServicesView {
+    let mut view = declared.unwrap_or_else(|| {
+        // Without a copy of the repository, the declaration is the newest report's (the first).
+        let newest = reports.first().map(|(_, report)| report);
+        ProjectServicesView {
+            project_id: project_id.to_owned(),
+            file: newest.and_then(|report| report.file.clone()),
+            problem: newest.and_then(|report| report.problem.clone()),
+            services: newest
+                .map(|report| report.services.iter().map(|service| ProjectServiceView { state: rest_state(service), detail: rest_detail(service), workstreams: Vec::new(), containers: 0, runtimes: Vec::new(), ..service.clone() }).collect())
+                .unwrap_or_default(),
+        }
+    });
+    view.project_id = project_id.to_owned();
+    for (runtime, report) in reports {
+        for reported in &report.services {
+            let index = match view.services.iter().position(|service| service.name == reported.name) {
+                Some(index) => index,
+                None => {
+                    view.services.push(ProjectServiceView { state: rest_state(reported), detail: rest_detail(reported), workstreams: Vec::new(), containers: 0, runtimes: Vec::new(), ..reported.clone() });
+                    view.services.len() - 1
+                }
+            };
+            let service = &mut view.services[index];
+            if reported.state.rank() > service.state.rank() || (reported.state == service.state && service.detail.is_none()) {
+                service.state = reported.state;
+                service.detail = reported.detail.clone();
+            }
+            for workstream in &reported.workstreams {
+                if !service.workstreams.contains(workstream) {
+                    service.workstreams.push(workstream.clone());
+                }
+            }
+            service.containers += reported.containers;
+            if reported.containers > 0 && !service.runtimes.contains(runtime) {
+                service.runtimes.push(runtime.clone());
+            }
+        }
+    }
+    view
+}
+
+/// The state a service declared in a report has before any computer's state is laid over it.
+fn rest_state(service: &ProjectServiceView) -> ServiceState {
+    if !service.managed {
+        return if service.state == ServiceState::Unused { ServiceState::Unused } else { ServiceState::Failed };
+    }
+    ServiceState::Stopped
+}
+
+fn rest_detail(service: &ProjectServiceView) -> Option<String> {
+    (!service.managed).then(|| service.detail.clone()).flatten()
 }
 
 /// Read a compose file. `variables` are the values `${NAME}` interpolates
@@ -242,7 +393,7 @@ pub fn interpolate(text: &str, variables: &IndexMap<String, String>) -> String {
             out.push('$');
             rest = tail;
         } else if let Some(braced) = after.strip_prefix('{') {
-            let Some(end) = braced.find('}') else {
+            let Some(end) = closing_brace(braced) else {
                 out.push_str(&rest[at..]);
                 return out;
             };
@@ -260,6 +411,20 @@ pub fn interpolate(text: &str, variables: &IndexMap<String, String>) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Where the `}` that closes an expression is, past any `${…}` nested in its default.
+fn closing_brace(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(at),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn expand(expression: &str, variables: &IndexMap<String, String>) -> String {
@@ -578,6 +743,71 @@ services:
         assert!(parse_compose("services: [", &IndexMap::new()).unwrap_err().contains("not valid YAML"));
         assert!(parse_compose("services: 3", &IndexMap::new()).unwrap_err().contains("map of services"));
         assert!(read("name: nothing-here\n").is_empty());
+    }
+
+    fn running(name: &str, workstreams: &[&str]) -> ProjectServiceView {
+        ProjectServiceView {
+            name: name.into(),
+            image: Some("postgres:17".into()),
+            managed: true,
+            shared: true,
+            engine: Some(Engine::Postgres),
+            env: Some("DATABASE_URL".into()),
+            state: ServiceState::Running,
+            detail: None,
+            workstreams: workstreams.iter().map(|id| id.to_string()).collect(),
+            containers: 1,
+            runtimes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_declaration_shows_every_service_and_why_one_is_not_run() {
+        let (view, services) = declaration(
+            "proj_a",
+            "docker-compose.yml",
+            "services:\n  db:\n    image: postgres:${PG:-16}\n    x-autopilot: true\n  cache:\n    image: redis:7\n  broken:\n    image: redis\n    x-autopilot: { share: true }\n",
+            Some("PG=17\n"),
+        );
+        assert_eq!(services.len(), 3);
+        assert_eq!(view.file.as_deref(), Some("docker-compose.yml"));
+        let states: Vec<_> = view.services.iter().map(|s| (s.name.as_str(), s.state, s.shared)).collect();
+        assert_eq!(states, [("db", ServiceState::Stopped, true), ("cache", ServiceState::Unused, false), ("broken", ServiceState::Failed, false)]);
+        assert_eq!(view.services[0].image.as_deref(), Some("postgres:17"));
+        assert_eq!(view.services[0].env.as_deref(), Some("DATABASE_URL"));
+        assert!(view.services[1].detail.as_deref().unwrap().contains("x-autopilot"));
+        let (broken, _) = declaration("proj_a", "compose.yaml", "services: [", None);
+        assert!(broken.problem.unwrap().contains("YAML") && broken.services.is_empty());
+    }
+
+    #[test]
+    fn reports_lay_each_computers_state_over_the_declaration() {
+        let (declared, _) = declaration("proj_a", "compose.yaml", "services:\n  db:\n    image: postgres:17\n    x-autopilot: true\n", None);
+        let mac = ProjectServicesView { services: vec![running("db", &["ws_1", "ws_2"])], ..declared.clone() };
+        let mut stopped = running("db", &["ws_3"]);
+        stopped.state = ServiceState::Stopped;
+        stopped.containers = 0;
+        let linux = ProjectServicesView { services: vec![stopped, running("search", &["ws_3"])], ..declared.clone() };
+        let view = merge_reports("proj_a", Some(declared), &[("Mac".into(), mac), ("Linux".into(), linux)]);
+        let db = &view.services[0];
+        assert_eq!((db.state, db.containers, db.runtimes.clone()), (ServiceState::Running, 1, vec!["Mac".to_owned()]));
+        assert_eq!(db.workstreams, ["ws_1", "ws_2", "ws_3"]);
+        assert_eq!(view.services[1].name, "search", "a service only a computer reported is listed too");
+        let alone = merge_reports("proj_a", None, &[]);
+        assert!(alone.services.is_empty() && alone.file.is_none());
+    }
+
+    #[test]
+    fn a_failure_is_shown_with_its_reason() {
+        let mut failed = running("db", &["ws_1"]);
+        failed.state = ServiceState::Failed;
+        failed.containers = 0;
+        failed.detail = Some("Docker is not running".into());
+        let report = ProjectServicesView { project_id: "proj_a".into(), file: Some("compose.yaml".into()), problem: None, services: vec![failed] };
+        let view = merge_reports("proj_a", None, &[("Mac".into(), report)]);
+        assert_eq!(view.services[0].state, ServiceState::Failed);
+        assert_eq!(view.services[0].detail.as_deref(), Some("Docker is not running"));
+        assert_eq!(view.file.as_deref(), Some("compose.yaml"));
     }
 
     #[test]

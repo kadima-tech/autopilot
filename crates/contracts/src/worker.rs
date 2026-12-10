@@ -327,6 +327,9 @@ pub enum WorkerToControl {
     WorkspaceExecResult(WorkspaceExecResult),
     #[serde(rename = "workspace.exec.progress")]
     WorkspaceExecProgress(WorkspaceExecProgress),
+    /// A project's services on this computer and their state, never a credential.
+    #[serde(rename = "services.report")]
+    ServicesReport(crate::project_services::ProjectServicesView),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the
@@ -452,6 +455,9 @@ pub struct Lease {
     pub epoch: i64,
     pub run_id: String,
     pub workstream_id: String,
+    /// The project the workstream belongs to: its services (`project_services`) are run once per project on a computer.
+    #[contract(optional)]
+    pub project_id: Option<String>,
     pub adapter: String,
     pub model: String,
     pub task: LeaseTask,
