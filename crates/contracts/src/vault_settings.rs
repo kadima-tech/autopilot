@@ -17,6 +17,7 @@ pub struct HarnessCredentialView {
     pub id: String,
     pub kind: String,
     pub env_var: String,
+    /// What the form calls it, from `HARNESS_CREDENTIAL_SPECS`.
     pub label: String,
     pub harness_id: String,
     pub harness_name: String,
@@ -50,6 +51,7 @@ pub struct VaultDeviceView {
     pub approved_by: Option<String>,
     pub approved_at: Option<String>,
     pub removed_at: Option<String>,
+    /// The runtime's socket state; a client device is online while it reports.
     pub online: bool,
     pub last_seen: Option<String>,
     pub created_at: String,
@@ -141,11 +143,14 @@ pub struct VaultRotationRecipientRef {
 pub struct VaultRotationView {
     #[contract(default)]
     pub credentials: Vec<VaultRotationCredential>,
+    /// Broker refresh-token ciphertexts under the same vault key. They must be re-encrypted in the
+    /// same rotation or the broker loses the lineage.
     #[contract(default)]
     pub broker_accounts: Vec<VaultRotationBrokerAccount>,
     /// Project vault files, each re-encrypted under its own AAD.
     #[contract(default)]
     pub project_files: Vec<VaultRotationProjectFile>,
+    /// Environment access credentials under the same vault key; re-encrypted in the same rotation.
     #[contract(default)]
     pub access_grants: Vec<VaultRotationAccessGrant>,
     #[contract(default)]

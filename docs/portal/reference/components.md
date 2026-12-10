@@ -2,7 +2,7 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 51 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 50 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
@@ -54,7 +54,7 @@ The only client: a GPUI app in Rust. The host window knows no view by type; ever
 
 ## Contracts and shared libraries
 
-The wire contract (`crates/contracts`, with docs-only TypeScript types in `packages/contracts`), the server plugin API, and what the native app and the worker share from the operating system.
+The wire contract (`crates/contracts`), the server plugin API, and what the native app and the worker share from the operating system.
 
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
@@ -62,7 +62,6 @@ The wire contract (`crates/contracts`, with docs-only TypeScript types in `packa
 | [`crates/contracts/derive`](../../../crates/contracts/derive/Cargo.toml) | `autopilot-contracts-derive` | Rust crate | The #[contract] and #[view] attributes that give contract types their serde shape and zod-compatible schema |
 | [`crates/platform`](../../../crates/platform/Cargo.toml) | `autopilot-platform` | Rust crate | What the native app and the worker need from the operating system: the secure secret store and this machine's identity |
 | [`crates/plugin-sdk`](../../../crates/plugin-sdk/Cargo.toml) | `autopilot-plugin-sdk` | Rust crate | Write an installed Autopilot plugin in Rust, compiled to a WebAssembly component (wasm32-wasip2) |
-| [`packages/contracts`](../../../packages/contracts/package.json) | `@autopilot/contracts` | npm package | Docs-only TypeScript types and zod schemas for the wire contract, read by the docs portal. The Rust crate crates/contracts is the source of truth. |
 
 ## Built-in server plugins
 

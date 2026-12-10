@@ -44,7 +44,7 @@ every "open this task" link follow, because none of them names a view type.
 
 A plugin is a manifest plus up to two pieces of code. The manifest is the only
 part every side reads; the schema is `PluginManifest` in
-`packages/contracts/src/workspace.ts`.
+`crates/contracts/src/workspace.rs`.
 
 ```json
 {
@@ -84,7 +84,7 @@ part every side reads; the schema is `PluginManifest` in
 | Kind | What it is | Where it goes |
 |---|---|---|
 | `view` | A top-level view. `handles` lists the intents it receives. | A layout view. |
-| `node` | An agent container a project can opt into. It does not appear in a workflow until the project lists it. `view` is the view it opens. The chat it runs, the events it subscribes to and emits, and the capability it provides are the workflow event contract (`packages/contracts/src/workflow-events.ts`). Two plugins may provide the same capability. `subscribes` is the actions it accepts as input: the workflow canvas only links a node with an action it accepts. `options` declares its settings (`toggle`, `number` or `choice`, each with a default); a project's values are stored on the workflow node as `config` and reach the container's workflow handlers as `delivery.config`. | A project's workflow, when that project lists the container. |
+| `node` | An agent container a project can opt into. It does not appear in a workflow until the project lists it. `view` is the view it opens. The chat it runs, the events it subscribes to and emits, and the capability it provides are the workflow event contract (`crates/contracts/src/workflow_events.rs`). Two plugins may provide the same capability. `subscribes` is the actions it accepts as input: the workflow canvas only links a node with an action it accepts. `options` declares its settings (`toggle`, `number` or `choice`, each with a default); a project's values are stored on the workflow node as `config` and reach the container's workflow handlers as `delivery.config`. | A project's workflow, when that project lists the container. |
 | `tab` | A tab or section inside a view. | A view's tab slot, such as `autopilot.planning/tabs` or `autopilot.settings/sections`. A view's own tabs are listed first, then other plugins'. |
 | `command` | A palette entry. `group` is its type column. | The host's `autopilot/palette` slot. |
 | `widgets` | Chat widgets, added to a chat's own set; a widget of the same kind replaces the built-in one. | A chat slot: `autopilot.engineering/chat`, `autopilot.planning/chat`, `autopilot.design/chat`. |
@@ -315,7 +315,7 @@ client can offer a connection for a tracker without knowing it.
 ## Harness plugins
 
 A harness has two halves. Its **definition** (`HarnessDefinition`, in
-`packages/contracts/src/harnesses/types.ts`) is data: its name, how to detect
+`crates/contracts/src/harnesses.rs`) is data: its name, how to detect
 it, its settings, its sign-in methods, where it keeps its config. A built-in
 harness keeps it in `plugins/harness-*/definition.json`, which the server
 compiles in and registers (the harness plugins' server half is native) and
@@ -325,22 +325,20 @@ crate, `apps/worker/plugins/harness-*`, implementing `WorkerHarness`
 account, usage and model probes and a helper command its CLI can call back
 (`autopilot-worker harness-helper <id>`).
 
-`packages/contracts/src/harnesses` holds no harness. It is a registry
-(`HARNESS_DEFINITIONS`, replaced in place by `setHarnessDefinitions`) and the
-tables derived from it are functions, so they follow the plugins in effect.
-The control plane fills it with the harnesses the plugins in effect define: a
-built-in plugin's `definition.json`, an installed plugin's
-`host.harnesses.define`;
-the worker fills the Rust registry (`harnesses::set_harness_definitions`) and
-its module map from the harness crates listed in
+`crates/contracts/src/harnesses.rs` holds no harness. It is a registry
+(replaced in place by `set_harness_definitions`) and the tables derived from
+it are functions, so they follow the plugins in effect. The control plane
+fills it with the harnesses the plugins in effect define: a built-in plugin's
+`definition.json`, an installed plugin's `host.harnesses.define`; the worker
+fills the same registry and its module map from the harness crates listed in
 `apps/worker/src/registry.rs`. `scripted` is not a plugin: it is the
 platform's own test double.
 
 **A harness is offered only when it has a configured account.** A harness's
 definition declares how an account for it is added (`credentials`: a vault
 token or key, or a broker subscription), and an account added that way is
-the only thing a run uses (`isConfiguredAccount`,
-`packages/contracts/src/accounts.ts`). The control plane routes only to
+the only thing a run uses (`is_configured_account`,
+`crates/contracts/src/accounts.rs`). The control plane routes only to
 harnesses that have one (`harness_availability`), every run resolves to one
 (`resolve_harness_account`: the one named, the project's, else the harness's
 first), and clients list only those. What a worker finds on its computer is

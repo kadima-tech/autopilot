@@ -161,8 +161,7 @@ Postgres:
   workstream row as `{ kind: "event", seq }` and a refreshed projection as
   `{ kind: "workstream", workstreamId }`; a refresh hint (`projects`,
   `planning`, …) travels as it is. Payloads stay far below Postgres'
-  8000-byte limit. The shapes are `crates/contracts/src/stream.rs` (and
-  `packages/contracts/src/stream.ts` for the plugins).
+  8000-byte limit. The shapes are `crates/contracts/src/stream.rs`.
 - `domain::store::append_chat` stores a chat row and announces it in one
   transaction. `domain::store::append_workstream` stores workstream rows,
   refreshes the projection (`domain/projector.rs`) and announces both in the

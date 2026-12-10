@@ -60,8 +60,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test -p autopilot-contracts
-      - run: cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --all-targets -- -D warnings
+      - run: cargo test -p autopilot-contracts --features docs
+      - run: cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --features docs --all-targets -- -D warnings
+      - run: cargo run -p autopilot-contracts --features docs --bin contracts-docs -- --check
 
   # The Rust worker: its kit, the harness plugins' worker halves and the OS
   # layer it shares with the native app. The Codex app-server bridge test

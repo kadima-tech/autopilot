@@ -112,14 +112,18 @@ pub struct HarnessSignInFields {
 pub struct HarnessSignInSpec {
     /// argv; the first entry is the harness binary.
     pub command: Vec<String>,
+    /// Variable that points the CLI at the throwaway home (`CODEX_HOME`, `HOME`).
     pub home_env: String,
+    /// The login file the CLI writes, relative to that home.
     #[contract(optional)]
     pub login_file: Option<String>,
+    /// Where the credential and its identity live in the login file.
     #[contract(optional)]
     pub fields: Option<HarnessSignInFields>,
     /// For a CLI that prints the credential: a regular expression over its output.
     #[contract(optional)]
     pub output_pattern: Option<String>,
+    /// The CLI needs a terminal (it draws an interactive prompt).
     #[contract(optional)]
     pub terminal: Option<bool>,
     /// A device-code sign-in: a regular expression over the CLI's output finding the approval page the app opens.
@@ -141,6 +145,8 @@ pub struct HarnessBrokerProvider {
     pub token_endpoint: String,
     pub client_id: String,
     pub scope: Option<String>,
+    /// Where a refreshed id token says which account and plan it is for: a claim holding an object
+    /// with these keys.
     #[contract(optional)]
     pub identity: Option<HarnessBrokerIdentity>,
 }
@@ -156,7 +162,9 @@ pub enum CredentialStorage {
 pub struct HarnessCredentialMethod {
     /// Stable id (`claude-subscription`, `openai-api-key`).
     pub id: String,
+    /// What the Add account list calls it ("Claude subscription").
     pub label: String,
+    /// One sentence under the label.
     pub description: String,
     pub billing: BillingMode,
     pub storage: CredentialStorage,
@@ -166,6 +174,7 @@ pub struct HarnessCredentialMethod {
     /// The variable a run receives (vault methods).
     #[contract(optional)]
     pub env_var: Option<String>,
+    /// Field hints for pasting the value.
     #[contract(optional)]
     pub field_label: Option<String>,
     #[contract(optional)]
@@ -174,8 +183,10 @@ pub struct HarnessCredentialMethod {
     pub help: Option<String>,
     #[contract(optional)]
     pub max_length: Option<u32>,
+    /// Automatic sign-in, when the CLI can produce the credential itself.
     #[contract(optional)]
     pub sign_in: Option<HarnessSignInSpec>,
+    /// Broker methods: the vendor client to refresh with.
     #[contract(optional)]
     pub broker: Option<HarnessBrokerProvider>,
 }
@@ -207,6 +218,7 @@ pub struct HarnessDefinition {
     /// Ways to add an account, in the order Add account lists them.
     #[contract(optional)]
     pub credentials: Option<Vec<HarnessCredentialMethod>>,
+    /// Design surfaces this harness can produce. Absent: none.
     #[contract(optional)]
     pub design: Option<HarnessDesignCapability>,
     /// Position in the default chat fallback order; lower first.

@@ -104,26 +104,36 @@ pub fn discovery_state_label(status: &str) -> Option<&'static str> {
 #[view]
 pub struct DiscoveryOption {
     pub title: String,
+    /// What this approach changes.
     pub changes: String,
+    /// What a person would still have to do by hand (database operations, console clicks, a
+    /// runbook). Empty when nothing.
     pub manual_steps: Vec<String>,
+    /// Every repository it touches, by name.
     pub repositories: Vec<String>,
     /// One of [`DiscoveryOptionSize`], as stored.
     pub size: String,
+    /// The risk it carries, when it differs from the others.
     pub risk: String,
+    /// The user's stated constraints it breaks, quoted as the brief states them.
     pub violates: Vec<String>,
 }
 
 /// One option in words, as the workstream's choice card shows it.
 #[view]
 pub struct DiscoveryOptionCard {
+    /// 1-based, the number the user chooses by.
     pub number: i64,
     pub title: String,
     pub size: String,
     pub changes: String,
+    /// What is left by hand, or that nothing is.
     pub manual: String,
+    /// Whether the option leaves anything for a person to do by hand.
     pub has_manual_steps: bool,
     pub repositories: String,
     pub risk: Option<String>,
+    /// The constraints it breaks, or null.
     pub breaks: Option<String>,
 }
 
@@ -241,7 +251,9 @@ pub struct DiscoveryPackageInput {
 #[view]
 pub struct DiscoveryPackage {
     pub title: String,
+    /// The risk this package removes.
     pub risk: String,
+    /// The repository this package targets, when discovery named one.
     #[contract(optional)]
     pub repo_id: Option<String>,
     #[contract(optional)]
@@ -253,9 +265,13 @@ pub struct DiscoveryPackage {
 pub struct ProjectTaskReproduction {
     /// One of [`ReproductionHow`].
     pub how: String,
+    /// The investigation target (or computer) it ran on, for an investigate run.
     pub target: Option<String>,
+    /// What was run; the hand-off runs the same thing again.
     pub command: String,
+    /// The output that showed the failure, before the change.
     pub before: String,
+    /// The same reproduction's output after the change; null until the hand-off.
     pub after: Option<String>,
     pub proved_at: Option<String>,
 }
@@ -263,8 +279,11 @@ pub struct ProjectTaskReproduction {
 /// What the user chose among the options: one of them, or their own approach.
 #[view]
 pub struct ProjectTaskDiscoveryChoice {
+    /// The chosen option's number (1-based); null when the user wrote their own approach.
     pub option: Option<i64>,
+    /// The chosen option's title, or "Your own approach".
     pub title: String,
+    /// What the user wrote: their own approach, or a note beside an option.
     pub text: String,
     pub decided_by: String,
     pub decided_at: String,
@@ -276,8 +295,11 @@ pub struct ProjectTaskDiscoveryDecision {
     pub kind: String,
     pub decided_by: String,
     pub decided_at: String,
+    /// The risks the user accepted; empty for a split.
     pub accepted: Vec<String>,
+    /// The packages recorded as tickets; empty when the risk was accepted.
     pub packages: Vec<DiscoveryPackage>,
+    /// The tickets the split created, in package order.
     pub created_task_ids: Vec<String>,
 }
 

@@ -16,8 +16,8 @@
     "native:run": "cargo run -p autopilot-engineering --",
     "native:test": "cargo test -p autopilot-shared",
     "native:clippy": "cargo clippy --workspace --exclude autopilot-contracts --exclude autopilot-contracts-derive --all-targets",
-    "contracts:test": "node scripts/cargo-test.mjs -p autopilot-contracts",
-    "contracts:clippy": "cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --all-targets",
+    "contracts:test": "node scripts/cargo-test.mjs -p autopilot-contracts --features docs",
+    "contracts:clippy": "cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --features docs --all-targets",
     "server:test": "node scripts/cargo-test.mjs -p autopilot-server",
     "server:clippy": "cargo clippy -p autopilot-server --all-targets -- -D warnings",
     "worker:test": "cargo test -p 'autopilot-worker*' -p autopilot-platform",
@@ -25,7 +25,8 @@
     "worker:check-windows": "node scripts/worker-windows-check.mjs",
     "reset": "node scripts/reset.mjs",
     "harnesses": "cargo run -q -p autopilot-worker -- harnesses",
-    "docs:generate": "pnpm --filter @autopilot/dev-portal generate",
+    "contracts:docs": "cargo run -q -p autopilot-contracts --features docs --bin contracts-docs",
+    "docs:generate": "pnpm contracts:docs && pnpm --filter @autopilot/dev-portal generate",
     "docs:check": "pnpm --filter @autopilot/dev-portal check"
   },
   "devDependencies": {

@@ -26,6 +26,36 @@ pub enum StreamHintKind {
 
 pub const STREAM_HINT_KINDS: &[&str] = StreamHintKind::WIRE;
 
+/// One kind of message `/api/stream` sends a client: its `kind`, its other fields and what it means.
+pub struct StreamMessageDoc {
+    pub kind: &'static str,
+    pub fields: &'static [&'static str],
+    pub doc: &'static str,
+}
+
+/// Every message a client receives, as the docs portal lists them.
+pub const STREAM_MESSAGES: &[StreamMessageDoc] = &[
+    StreamMessageDoc { kind: "event", fields: &["seq", "event"], doc: "A stored workstream row." },
+    StreamMessageDoc {
+        kind: "chat",
+        fields: &["seq", "surface", "id", "event"],
+        doc: "A stored row from a chat other than a workstream. It travels as its own kind so every consumer of `kind: \"event\"` keeps seeing workstream rows only.",
+    },
+    StreamMessageDoc { kind: "chat", fields: &["surface", "id"], doc: "A chat's turn or cards changed without a stored row; clients refetch its view." },
+    StreamMessageDoc { kind: "workstream", fields: &["workstream"], doc: "A workstream's view changed; `workstream` is the new view." },
+    StreamMessageDoc { kind: "planning", fields: &["projectId", "conversationId"], doc: "" },
+    StreamMessageDoc { kind: "design", fields: &[], doc: "" },
+    StreamMessageDoc { kind: "board", fields: &[], doc: "" },
+    StreamMessageDoc { kind: "notes", fields: &["projectId"], doc: "" },
+    StreamMessageDoc { kind: "note-capture", fields: &["capture"], doc: "A note capture changed; `capture` is its view." },
+    StreamMessageDoc { kind: "note-captures", fields: &[], doc: "" },
+    StreamMessageDoc { kind: "projects", fields: &[], doc: "" },
+    StreamMessageDoc { kind: "runtime", fields: &[], doc: "" },
+    StreamMessageDoc { kind: "workspace", fields: &[], doc: "" },
+    StreamMessageDoc { kind: "canvas", fields: &["projectId"], doc: "" },
+    StreamMessageDoc { kind: "ready", fields: &[], doc: "" },
+];
+
 /// A stored chat row, for the listener to read back by `seq` and publish.
 pub fn chat_pointer(seq: i64) -> Value {
     json!({ "kind": "chat", "seq": seq })
@@ -268,5 +298,12 @@ mod tests {
         assert_eq!(message_seq(&json!({ "kind": "chat", "seq": 8, "surface": "planning", "id": "c", "event": {} })), Some(8));
         assert_eq!(message_seq(&json!({ "kind": "chat", "surface": "planning", "id": "c" })), None);
         assert_eq!(message_seq(&json!({ "kind": "workstream", "workstream": {} })), None);
+    }
+
+    #[test]
+    fn every_hint_kind_is_a_documented_stream_message() {
+        for kind in STREAM_HINT_KINDS {
+            assert!(STREAM_MESSAGES.iter().any(|message| message.kind == *kind), "{kind} is missing from STREAM_MESSAGES");
+        }
     }
 }

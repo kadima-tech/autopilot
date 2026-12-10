@@ -1,6 +1,7 @@
 //! How a workstream is presented: its state, sidebar group, whether it is active or needs the user, and the "This run stopped." banner.
 
 use crate::change_request::{change_request_readiness, ChangeRequestReadiness, ChangeRequestStatus};
+use crate::domain::{PushRefusalKind, RunStatus};
 
 #[crate::contract]
 pub enum WorkstreamState {
@@ -88,6 +89,7 @@ pub const ACTIVE_WORKSTREAM_STATUSES: &[&str] = &["queued", "running", "in_progr
 pub struct CiObservation {
     /// `ok` when it was read; anything else says why it was not.
     pub state: String,
+    /// The newest commit's runs rolled up: passed, failed, running, pending, cancelled, skipped.
     pub status: Option<String>,
     pub conclusion: Option<String>,
     pub verified_at: Option<String>,
@@ -119,6 +121,59 @@ pub struct WorkstreamPresentation {
     pub needs_action: bool,
     /// The "This run stopped." banner: the latest run failed or stalled.
     pub stopped: bool,
+}
+
+/// Commits only one computer holds, and why the forge refused them when it did.
+#[crate::view]
+pub struct BriefUnpushed {
+    pub computer: String,
+    pub sha: String,
+    pub refused: Option<PushRefusalKind>,
+    pub fix: Option<String>,
+}
+
+#[crate::view]
+pub struct BriefChangeRequest {
+    pub url: String,
+    pub number: i64,
+    pub state: String,
+    pub readiness: ChangeRequestReadiness,
+}
+
+/// How the run before this one ended: completed, failed or cancelled.
+#[crate::view]
+pub struct BriefPreviousRun {
+    pub id: String,
+    pub status: RunStatus,
+    pub error: Option<String>,
+}
+
+#[crate::view]
+pub struct BriefAttention {
+    pub kind: String,
+    pub severity: String,
+    pub title: String,
+}
+
+/// A workstream's state as the platform recorded it: what a run is briefed with and what `autopilot status` returns.
+#[crate::view]
+pub struct WorkstreamStateBrief {
+    pub workstream_id: String,
+    pub title: String,
+    pub branch: String,
+    pub base_branch: String,
+    pub status: String,
+    /// The last event folded into this state.
+    pub version: i64,
+    pub presentation: WorkstreamPresentation,
+    /// The newest commit known to be on the forge.
+    pub head_sha: Option<String>,
+    pub unpushed: Option<BriefUnpushed>,
+    pub change_request: Option<BriefChangeRequest>,
+    pub ci: Option<CiObservation>,
+    /// How the run before this one ended; null on a first run.
+    pub previous_run: Option<BriefPreviousRun>,
+    pub attentions: Vec<BriefAttention>,
 }
 
 pub fn workstream_active(status: &str, archived: bool) -> bool {

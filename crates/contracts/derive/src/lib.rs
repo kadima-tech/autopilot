@@ -26,7 +26,7 @@
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, ToTokens};
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{
@@ -58,7 +58,7 @@ fn expand(mode: Mode, attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as DeriveInput);
     let result = match &input.data {
         Data::Struct(_) => expand_struct(mode, options, input),
-        Data::Enum(_) => expand_enum(options, input),
+        Data::Enum(_) => expand_enum(mode, options, input),
         Data::Union(_) => Err(syn::Error::new(input.span(), "contract types are structs or enums")),
     };
     result.unwrap_or_else(|err| err.to_compile_error()).into()
@@ -70,7 +70,10 @@ struct ContainerOptions {
     refine: Option<Path>,
     tag: Option<String>,
     untagged: bool,
-    /// Extra derives the type needs (`Eq`, `Default`, `Hash`).
+    /// A view documented by its hand-written `Contract` schema.
+    schema: bool,
+    /// Extra derives the type needs (`Eq`, `Default`, `Hash`), so the macro
+    /// stays the one place that lists the standard ones.
     derives: Vec<Path>,
 }
 
@@ -93,6 +96,7 @@ impl Parse for ContainerOptions {
                     options.tag = Some(input.parse::<LitStr>()?.value());
                 }
                 "untagged" => options.untagged = true,
+                "schema" => options.schema = true,
                 "derive" => {
                     let content;
                     parenthesized!(content in input);
@@ -300,6 +304,57 @@ fn krate() -> TokenStream2 {
     quote!(::autopilot_contracts)
 }
 
+fn doc_lines(attrs: &[Attribute]) -> Vec<String> {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("doc"))
+        .filter_map(|attr| match &attr.meta {
+            syn::Meta::NameValue(syn::MetaNameValue { value: Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }), .. }) => Some(text.value()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn doc_tokens(attrs: &[Attribute]) -> TokenStream2 {
+    let k = krate();
+    let lines = doc_lines(attrs);
+    quote!(#k::docs::doc_text(&[#(#lines),*]))
+}
+
+fn option_inner(ty: &Type) -> Option<&Type> {
+    let segment = last_segment(ty)?;
+    if segment.ident != "Option" {
+        return None;
+    }
+    generic_args(segment).first().copied()
+}
+
+/// The component registration and `DocType` impl every documented type gets.
+fn docs_tokens(mode: Mode, name: &syn::Ident, build: TokenStream2, has_schema: bool) -> TokenStream2 {
+    let k = krate();
+    let kind = if mode == Mode::Contract { quote!(#k::docs::Kind::Contract) } else { quote!(#k::docs::Kind::View) };
+    let schema = if has_schema { quote!(::core::option::Option::Some(<#name as #k::schema::Contract>::schema)) } else { quote!(::core::option::Option::None) };
+    let build_fn = format_ident!("__docs_build_{}", name);
+    quote! {
+        #[cfg(feature = "docs")]
+        const _: () = {
+            const PATH: &str = ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#name));
+            #[allow(non_snake_case)]
+            fn #build_fn(docs: &mut #k::docs::Docs) -> ::serde_json::Value {
+                #build
+            }
+            impl #k::docs::DocType for #name {
+                fn doc_type(docs: &mut #k::docs::Docs) -> ::serde_json::Value {
+                    docs.reference(PATH)
+                }
+            }
+            ::inventory::submit! {
+                #k::docs::Entry { path: PATH, name: ::core::stringify!(#name), kind: #kind, build: #build_fn, schema: #schema }
+            }
+        };
+    }
+}
+
 fn check_tokens(checks: &[Check], numeric: bool) -> TokenStream2 {
     let mut out = TokenStream2::new();
     for check in checks {
@@ -436,11 +491,20 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
     let mut schema_fields = Vec::new();
     let mut helpers = Vec::new();
     let mut loose = false;
+    let mut doc_fields = Vec::new();
+    let mut view_fields = Vec::new();
     for field in fields.named.iter_mut() {
         let span = field.span();
         let opts = field_options(&mut field.attrs)?;
         let ident = field.ident.clone().expect("named field");
         let wire = opts.rename.clone().unwrap_or_else(|| field_wire_name(&ident.to_string(), &rename_all));
+        let field_doc = doc_tokens(&field.attrs);
+        let field_ty = field.ty.clone();
+        let serde_flatten = field.attrs.iter().any(|attr| attr.path().is_ident("serde") && attr.meta.to_token_stream().to_string().contains("flatten"));
+        if serde_flatten && matches!(classify(&field.ty), Kind::Map(_)) {
+            loose = true;
+            continue;
+        }
         let mut serde_attrs: Vec<TokenStream2> = Vec::new();
         if opts.rename.is_some() {
             serde_attrs.push(quote!(rename = #wire));
@@ -457,6 +521,15 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             if mode == Mode::Contract {
                 let ty = &field.ty;
                 schema_fields.push(quote!(fields.extend(#k::schema::Schema::object_fields(<#ty as #k::schema::Contract>::schema()));));
+            } else {
+                view_fields.push(quote! {
+                    let referenced = <#field_ty as #k::docs::DocType>::doc_type(docs);
+                    let (properties, required) = docs.object_parts(referenced);
+                    for (name, schema) in properties {
+                        let is_required = required.iter().any(|item| item.as_str() == ::core::option::Option::Some(name.as_str()));
+                        fields.push((name, schema, is_required, ::std::string::String::new()));
+                    }
+                });
             }
             continue;
         }
@@ -544,8 +617,23 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         if !serde_attrs.is_empty() {
             field.attrs.push(syn::parse_quote!(#[serde(#(#serde_attrs),*)]));
         }
+        doc_fields.push(quote!((#wire, #field_doc)));
         if mode == Mode::Contract {
             schema_fields.push(quote!(fields.push(#k::schema::Field::new(#wire, #schema));));
+        } else {
+            let (schema, required) = if let Some(expr) = &opts.literal {
+                (quote!(::serde_json::json!({ "const": #expr })), true)
+            } else {
+                match option_inner(&field_ty) {
+                    Some(inner) => match option_inner(inner) {
+                        Some(innermost) => (quote!(#k::docs::nullable(<#innermost as #k::docs::DocType>::doc_type(docs))), false),
+                        None if opts.optional => (quote!(<#inner as #k::docs::DocType>::doc_type(docs)), false),
+                        None => (quote!(#k::docs::nullable(<#inner as #k::docs::DocType>::doc_type(docs))), true),
+                    },
+                    None => (quote!(<#field_ty as #k::docs::DocType>::doc_type(docs)), !opts.optional && opts.default.is_none()),
+                }
+            };
+            view_fields.push(quote!(fields.push((::std::string::String::from(#wire), #schema, #required, #field_doc));));
         }
     }
 
@@ -561,13 +649,36 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         #vis struct #name #body
         #(#helpers)*
     };
-    if mode == Mode::View {
-        return Ok(header);
+    let type_doc = doc_tokens(&input.attrs);
+    if mode == Mode::View && options.schema {
+        let docs = docs_tokens(mode, &name, quote!(#k::docs::documented_input(docs, <#name as #k::schema::Contract>::schema(), &#type_doc, &[#(#doc_fields),*])), true);
+        return Ok(quote!(#header #docs));
     }
+    if mode == Mode::View {
+        let docs = docs_tokens(
+            mode,
+            &name,
+            quote! {
+                #[allow(unused_mut)]
+                let mut fields: ::std::vec::Vec<(::std::string::String, ::serde_json::Value, bool, ::std::string::String)> = ::std::vec::Vec::new();
+                #(#view_fields)*
+                #k::docs::object(&#type_doc, fields, #loose)
+            },
+            false,
+        );
+        return Ok(quote!(#header #docs));
+    }
+    let docs = docs_tokens(
+        mode,
+        &name,
+        quote!(#k::docs::documented_input(docs, <#name as #k::schema::Contract>::schema(), &#type_doc, &[#(#doc_fields),*])),
+        true,
+    );
     let refine = options.refine.as_ref().map(|path| quote!(let schema = #k::schema::Schema::refine(schema, #path);));
     let object = if loose { quote!(#k::schema::Schema::loose_object(fields)) } else { quote!(#k::schema::Schema::object(fields)) };
     Ok(quote! {
         #header
+        #docs
         impl #k::schema::Contract for #name {
             fn schema() -> &'static #k::schema::Schema {
                 static SCHEMA: ::std::sync::OnceLock<#k::schema::Schema> = ::std::sync::OnceLock::new();
@@ -599,7 +710,11 @@ fn field_base(kind: &Kind, opts: &FieldOptions, span: Span) -> syn::Result<Token
     Ok(base)
 }
 
-fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
+/* ------------------------------------------------------------------ */
+/* Enums                                                               */
+/* ------------------------------------------------------------------ */
+
+fn expand_enum(mode: Mode, options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
     let k = krate();
     let name = input.ident.clone();
     let Data::Enum(data) = &mut input.data else { unreachable!() };
@@ -617,8 +732,15 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
     let attrs = &input.attrs;
     let vis = &input.vis;
     let variants = &data.variants;
+    let type_doc = doc_tokens(attrs);
 
     if unit {
+        let docs = docs_tokens(
+            mode,
+            &name,
+            quote!(#k::docs::described(::serde_json::json!({ "type": "string", "enum": #name::WIRE }), &#type_doc)),
+            true,
+        );
         let idents: Vec<_> = wires.iter().map(|(ident, _, _)| ident).collect();
         let names: Vec<_> = wires.iter().map(|(_, wire, _)| wire).collect();
         return Ok(quote! {
@@ -655,12 +777,15 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
                     SCHEMA.get_or_init(|| #k::schema::Schema::enumeration(#name::WIRE))
                 }
             }
+
+            #docs
         });
     }
 
     // A union of contracts: newtype variants, each wrapping a contract struct.
     let mut arms = Vec::new();
     let mut members = Vec::new();
+    let mut doc_members = Vec::new();
     for (ident, wire, fields) in &wires {
         let Fields::Unnamed(unnamed) = fields else {
             return Err(syn::Error::new(ident.span(), "union variants wrap one contract type: `Variant(Type)`"));
@@ -670,6 +795,15 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
         }
         let ty = &unnamed.unnamed[0].ty;
         arms.push(quote!((#wire, <#ty as #k::schema::Contract>::schema())));
+        doc_members.push(match &options.tag {
+            Some(tag) => quote! {
+                ::serde_json::json!({ "allOf": [
+                    { "type": "object", "properties": { #tag: { "type": "string", "const": #wire } }, "required": [#tag] },
+                    <#ty as #k::docs::DocType>::doc_type(docs),
+                ] })
+            },
+            None => quote!(<#ty as #k::docs::DocType>::doc_type(docs)),
+        });
         members.push(quote!(#k::schema::Schema::reference(<#ty as #k::schema::Contract>::schema())));
     }
     let (serde_tag, schema) = match (&options.tag, options.untagged) {
@@ -687,6 +821,16 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
         Some(path) => quote!(#k::schema::Schema::refine(#schema, #path)),
         None => schema,
     };
+    let union_key = if options.tag.is_some() { "oneOf" } else { "anyOf" };
+    let docs = docs_tokens(
+        mode,
+        &name,
+        quote! {
+            let members: ::std::vec::Vec<::serde_json::Value> = ::std::vec![#(#doc_members),*];
+            #k::docs::described(::serde_json::json!({ #union_key: members }), &#type_doc)
+        },
+        true,
+    );
     Ok(quote! {
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize #(, #derives)*)]
         #serde_tag
@@ -699,5 +843,7 @@ fn expand_enum(options: ContainerOptions, mut input: DeriveInput) -> syn::Result
                 SCHEMA.get_or_init(|| #schema)
             }
         }
+
+        #docs
     })
 }

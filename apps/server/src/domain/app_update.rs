@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use autopilot_contracts::views::AppVersion;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::process::Command;
@@ -86,9 +87,10 @@ fn current_sha() -> String {
     updater().sha.lock().expect("the version is not poisoned").clone()
 }
 
-pub fn snapshot() -> Value {
+/// `GET /api/version`.
+pub fn snapshot() -> AppVersion {
     let updater = updater();
-    json!({ "sha": current_sha(), "branch": updater.branch, "startedAt": updater.started_at })
+    AppVersion { sha: current_sha(), branch: updater.branch.clone(), started_at: updater.started_at.clone() }
 }
 
 /// Chat turns queued, leased, running or recovering: work an update must not happen underneath.

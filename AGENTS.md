@@ -99,13 +99,14 @@ adds its before and after output to the pull request. See
 
 `crates/contracts` (Rust, `autopilot-contracts`) is the wire contract and its
 source of truth. Rust code uses the crate, never a copy of a contract type or
-rule. `packages/contracts` is docs-only: it keeps the TypeScript types and zod
-schemas the docs portal (`tools/dev-portal`) reads, and has no logic or tests.
+rule. The docs portal reads it too: every `#[contract]` and `#[view]` type,
+with its doc comments, is exported as JSON Schema to
+`tools/dev-portal/contracts.json`.
 
-- A contract change is made in `crates/contracts`. When it changes a shape
-  the docs portal shows (a command payload, a read model, an MCP tool, the
-  plugin manifest), update the matching type or schema in `packages/contracts`
-  in the same commit, then run `pnpm docs:generate`.
+- A contract change is made in `crates/contracts`, documented with `///` on
+  the type and its fields. Run `pnpm docs:generate` (it runs
+  `pnpm contracts:docs` first) and commit what it changes; CI fails when
+  `contracts.json` is out of date.
 - `crates/contracts/data/fixtures` is frozen test data, recorded from the
   former TypeScript implementation: `conformance.json` (every schema's
   verdicts), `constants.json` (long texts and tables, read at runtime),

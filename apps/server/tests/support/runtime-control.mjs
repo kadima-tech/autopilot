@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
-import { runtimeFingerprint } from "../../../../packages/contracts/src/runtime-identity.ts";
+import { createHash, generateKeyPairSync } from "node:crypto";
+
+const runtimeFingerprint = (publicKey) => {
+  const raw = Buffer.from(publicKey.slice("x25519:".length), "base64url");
+  const hex = createHash("sha256").update("autopilot.runtime-key.v1").update("\0").update(raw).digest().subarray(0, 10).toString("hex").toUpperCase();
+  return `rtfp-${hex.match(/.{4}/g).join("-")}`;
+};
 
 // `revocation` waits to be disconnected as removed; `vault` waits for a vault push.
 const [base, token, expect = "revocation"] = process.argv.slice(2);

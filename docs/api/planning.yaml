@@ -421,7 +421,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/BreakoutOpen" }
+            schema: { $ref: "#/components/schemas/BreakoutOpenInput" }
             example: { title: Login, problem: Work out how users sign in before we plan the account tickets. }
       responses:
         "200":
@@ -454,7 +454,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/BreakoutReturn" }
+            schema: { $ref: "#/components/schemas/BreakoutReturnInput" }
             example: { summary: Sign-in is email links only; two tickets are proposed., noteIds: [pnote_a633468e6b] }
       responses:
         "200":

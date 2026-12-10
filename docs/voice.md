@@ -311,7 +311,7 @@ tab is shown only while a project is open.
 
 A client that meets a kind it does not know stays where it is.
 
-The schema is `VoiceTargetSchema` (`packages/contracts/src/voice.ts`, Rust
+The schema is `VoiceTargetSchema` (`crates/contracts/src/voice.rs`, Rust
 `autopilot_contracts::voice::VoiceTarget`). The server checks that the ids
 exist and belong together and fills in the parent project before emitting, so
 a `ui.focus` target is always complete.

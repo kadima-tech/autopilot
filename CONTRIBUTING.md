@@ -45,9 +45,8 @@ agents alike. The rules you are most likely to meet:
   or UI pattern; extract it into the shared module and reuse it.
 - **The native app is the only client.** New screens and client behaviour go
   in `apps/native`; new API routes go in the Rust server (`apps/server`).
-- **Contracts live in Rust.** `crates/contracts` is the source of truth;
-  `packages/contracts` keeps only the types the docs portal reads, updated in
-  the same commit when a documented shape changes.
+- **Contracts live in Rust.** `crates/contracts` is the source of truth, and
+  the docs portal's reference is generated from its types and doc comments.
 - **Docs follow the code.** Routes, commands, MCP tools and crates are
   documented where they are declared; run `pnpm docs:generate` and commit what
   it writes. `pnpm docs:check` runs on every pull request.

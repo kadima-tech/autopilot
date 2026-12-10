@@ -79,6 +79,13 @@ pub enum LeaseGit {
     Mirror(LeaseGitMirror),
 }
 
+#[cfg(feature = "docs")]
+impl crate::docs::DocType for LeaseGit {
+    fn doc_type(docs: &mut crate::docs::Docs) -> serde_json::Value {
+        serde_json::json!({ "anyOf": [<LeaseGitForgeWorkspace as crate::docs::DocType>::doc_type(docs), <LeaseGitMirror as crate::docs::DocType>::doc_type(docs)] })
+    }
+}
+
 /// The branch lives on the forge; the control plane is sent only commit ids.
 #[view]
 pub struct LeaseGitForgeWorkspace {

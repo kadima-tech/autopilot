@@ -129,7 +129,7 @@ type Refinement = Arc<dyn Fn(&Value) -> Vec<Issue> + Send + Sync>;
 #[derive(Debug, Clone)]
 #[doc(hidden)]
 pub struct Bound<T> {
-    value: T,
+    pub(crate) value: T,
     message: Option<String>,
 }
 
@@ -165,6 +165,10 @@ impl Field {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn schema(&self) -> &Schema {
+        &self.schema
     }
 }
 

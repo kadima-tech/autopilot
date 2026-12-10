@@ -140,6 +140,7 @@ pub struct NoteRouteCandidate {
     pub project_id: String,
     pub project_name: String,
     pub score: f64,
+    /// A short, human explanation such as “matches the project name”.
     pub reason: String,
 }
 
@@ -156,6 +157,7 @@ pub struct NoteCaptureView {
     pub project_note_id: Option<String>,
     pub routing: Option<NoteRoutingInfo>,
     pub candidates: Vec<NoteRouteCandidate>,
+    /// Human-readable reason for `needs_project` or `failed`.
     pub reason: Option<String>,
     pub error: Option<String>,
     pub created_at: String,
@@ -174,6 +176,7 @@ pub struct ProjectNoteTransfer {
     pub to_project_name: Option<String>,
     pub moved_at: String,
     pub moved_by: String,
+    /// The note revision created by the move.
     pub note_revision: i64,
 }
 
@@ -235,6 +238,7 @@ pub fn project_integration_provider_schema() -> crate::schema::Schema {
 /// A provider-neutral assignee captured on a planning task.
 #[view]
 pub struct ProjectTaskAssignee {
+    /// Provider user id (Linear user id for an imported ticket).
     pub id: Option<String>,
     pub name: String,
     pub email: Option<String>,

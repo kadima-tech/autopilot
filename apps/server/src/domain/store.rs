@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, Result};
 use autopilot_contracts::chat::{continues_streamed_message, ChatEventRow, ChatSurface};
-use autopilot_contracts::events::{cap_event_payload, cap_stored_event, event_payload_schema, StoredEvent};
+use autopilot_contracts::events::{cap_event_payload, cap_stored_event, event_payload_schema, StoredEvent, WorkstreamEventPage};
 use autopilot_contracts::stream::{self, chat_pointer, event_pointer, workstream_pointer};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
@@ -192,8 +192,9 @@ fn stored_event(row: &PgRow) -> sqlx::Result<StoredEvent> {
     }))
 }
 
-/// Oldest first, ending just before `before` (or at the newest), as `{ events, hasMore }`.
-pub async fn workstream_page(db: &PgPool, workstream_id: &str, before: Option<i64>, limit: i64) -> sqlx::Result<Value> {
+/// One page of a workstream's events, oldest first, ending just before
+/// `before` (or at the newest).
+pub async fn workstream_page(db: &PgPool, workstream_id: &str, before: Option<i64>, limit: i64) -> sqlx::Result<WorkstreamEventPage> {
     let limit = limit.clamp(1, 2000);
     let rows = sqlx::query(
         "select seq, workstream_id, run_id, type, payload, actor_id, created_at
@@ -207,7 +208,7 @@ pub async fn workstream_page(db: &PgPool, workstream_id: &str, before: Option<i6
     let has_more = rows.len() as i64 > limit;
     let mut events = rows.iter().take(limit as usize).map(stored_event).collect::<sqlx::Result<Vec<_>>>()?;
     events.reverse();
-    Ok(json!({ "events": events, "hasMore": has_more }))
+    Ok(WorkstreamEventPage { events, has_more })
 }
 
 /// The row and its announcement commit together; a streamed `agent.message` grows its turn's open row instead.

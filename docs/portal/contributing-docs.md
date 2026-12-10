@@ -23,10 +23,10 @@ request as the code they describe.
 
 | Page | Source |
 | --- | --- |
-| [API reference](../api/openapi.yaml) ([openapi.json](reference/openapi.json)) | The area files in `docs/api`, plus from the code: which routes exist (axum routes in `apps/server/src`, the built-in plugins' Fastify registrations in `plugins/*`), who may call each (`is_public_route` in `apps/server/src/auth.rs`), which process serves it, and every schema the area files name but do not define (the contracts' zod schemas and TypeScript types of that name) |
-| [Commands](reference/commands.md) | `CommandPayloads` in `packages/contracts/src/index.ts` (schemas and their JSDoc) |
-| [MCP tool reference](reference/mcp-tools.md) | `MCP_TOOLS` and the scopes in `packages/contracts/src/mcp.ts` |
-| [Plugin manifest](reference/plugin-manifest.md) | The manifest schemas in `packages/contracts/src/workspace.ts` and every `plugin.json` and example manifest |
+| [API reference](../api/openapi.yaml) ([openapi.json](reference/openapi.json)) | The area files in `docs/api`, plus from the code: which routes exist (axum routes in `apps/server/src`, the built-in plugins' Fastify registrations in `plugins/*`), who may call each (`is_public_route` in `apps/server/src/auth.rs`), which process serves it, and every schema the area files name but do not define (the `#[contract]` and `#[view]` types of that name in `crates/contracts`, from `tools/dev-portal/contracts.json`) |
+| [Commands](reference/commands.md) | The `payloads!` list in `crates/contracts/src/commands.rs` (each payload's contract and doc comments) |
+| [MCP tool reference](reference/mcp-tools.md) | `MCP_TOOLS` in `crates/contracts/data/fixtures/constants.json` and the scopes in `crates/contracts/src/mcp.rs` |
+| [Plugin manifest](reference/plugin-manifest.md) | The manifest contracts in `crates/contracts/src/workspace.rs` and every `plugin.json` and example manifest |
 | [Components](reference/components.md) | `Cargo.toml`, `pnpm-workspace.yaml`, each component's own `description`, and `docs/portal/areas.json` |
 
 A hand-written page can also hold a generated region, filled in by
@@ -41,9 +41,10 @@ A hand-written page can also hold a generated region, filled in by
 ```
 
 Better wording belongs in the code it is generated from. A command's
-description is the JSDoc above it in `CommandPayloads`, a manifest field's is
-the JSDoc in `workspace.ts`, and an MCP tool's is its `description`. Improving
-one there improves the API, the editor tooltip and the portal at once.
+description is the `///` above it in the `payloads!` list in `commands.rs`, a
+field's is the `///` on the Rust field, and an MCP tool's is its
+`description`. Improving one there improves the API, the editor tooltip and
+the portal at once.
 
 ## What the check enforces
 
@@ -58,13 +59,10 @@ one there improves the API, the editor tooltip and the portal at once.
   it takes, or an `x-unverified` response gives no reason.
 - **A component has no description** (`description` in its `Cargo.toml` or
   `package.json`) or belongs to no area in `docs/portal/areas.json`.
-- **A plugin manifest is invalid**: any `plugins/*/plugin.json`, any example's
-  `autopilot-plugin.json`, and any JSON block on a portal page that contains
-  `"manifestVersion"`.
 - **A portal page names something that does not exist**:
   - a repository path in backticks or a relative link (`apps/server/src/proxy.rs`,
     `[Plugin architecture](../architecture/06-plugin-architecture.md)`);
-  - a `pnpm` script (`pnpm worker:test`, `pnpm --filter @autopilot/contracts typecheck`);
+  - a `pnpm` script (`pnpm worker:test`, `pnpm --filter @autopilot/dev-portal typecheck`);
   - an identifier in backticks that cannot be a plain word (`SCREAMING_CASE`,
     `snake_case`, `camelCase`, `PascalCase`, and their `a.b` and `a::b`
     forms), or a variable assigned at the start of a shell line

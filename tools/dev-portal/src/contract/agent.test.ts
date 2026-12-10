@@ -14,7 +14,7 @@ import {
   encryptHarnessCredential,
   sealVaultKeyForRecipient,
   wrapVaultKeyForRecovery,
-} from "@autopilot/contracts";
+} from "./crypto";
 import { contract } from "./harness";
 import { connectWorker } from "./worker";
 

@@ -19,8 +19,7 @@ pub fn is_investigate_approval_action(action: &str) -> bool {
 }
 
 /// Where an approval applies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[crate::contract(derive(Default))]
 pub enum InvestigationReach {
     /// The computer it was asked for.
     #[default]
@@ -29,16 +28,9 @@ pub enum InvestigationReach {
     Project,
 }
 
-pub const INVESTIGATION_REACHES: &[InvestigationReach] = &[InvestigationReach::Computer, InvestigationReach::Project];
+pub const INVESTIGATION_REACHES: &[InvestigationReach] = InvestigationReach::ALL;
 
 impl InvestigationReach {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Computer => "computer",
-            Self::Project => "project",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Computer => "This computer",
@@ -1014,15 +1006,14 @@ pub fn investigation_target_paths(logs: &[String], data_dir: Option<&str>) -> Ve
 }
 
 /// One investigation target as Settings › Access lists it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[crate::view]
 pub struct InvestigationTargetView {
     pub id: String,
     pub project_id: String,
     pub project_name: String,
     pub name: String,
     /// One of [`INVESTIGATION_TARGET_KINDS`].
-    pub kind: &'static str,
+    pub kind: String,
     /// The computer it was asked for.
     pub runtime_id: String,
     pub computer: String,
@@ -1034,9 +1025,12 @@ pub struct InvestigationTargetView {
     pub port: Option<i64>,
     /// Where relative paths resolve.
     pub cwd: Option<String>,
+    /// A live system: the grant its credential comes from, that grant's environment, and the
+    /// variable it is in.
     pub grant_id: Option<String>,
     pub environment: Option<String>,
     pub env_var: Option<String>,
+    /// A login target: which login (`gcloud`, `aws`, …).
     pub login: Option<String>,
     pub reach: InvestigationReach,
     /// `awaiting_approval`, `approved`, `declined` or `revoked`, as stored.
@@ -1049,8 +1043,7 @@ pub struct InvestigationTargetView {
 }
 
 /// One investigation rule as Settings › Access lists it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[crate::view]
 pub struct InvestigationRuleView {
     pub id: String,
     /// `user`, `project` or `computer`, as stored.

@@ -9,6 +9,14 @@ use serde_json::{Map, Value};
 use crate::github_access::{github_intercept, GithubInterceptMatch};
 use crate::{constant_table, view};
 
+/// Where a tool approval rule comes from: built in, the operator's playbook commands, or "always allow".
+#[crate::contract]
+pub enum ToolApprovalRuleSource {
+    Default,
+    Playbook,
+    Project,
+}
+
 #[crate::contract]
 pub enum ToolApprovalDecision {
     Allow,

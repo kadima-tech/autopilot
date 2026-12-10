@@ -29,7 +29,6 @@
 //! `docs/architecture/08-project-services.md`.
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::view;
@@ -52,23 +51,13 @@ pub const IDLE_STOP_SECONDS: u64 = 60;
 pub const UNAVAILABLE_HOST: &str = "service-unavailable.invalid";
 
 /// A database engine Autopilot can give each workstream its own database in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[crate::contract]
 pub enum Engine {
     Postgres,
     Mysql,
 }
 
 impl Engine {
-    pub const ALL: [Engine; 2] = [Engine::Postgres, Engine::Mysql];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Engine::Postgres => "postgres",
-            Engine::Mysql => "mysql",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Engine> {
         match value.trim().to_ascii_lowercase().as_str() {
             "postgres" | "postgresql" => Some(Engine::Postgres),
@@ -178,8 +167,7 @@ pub fn env_name(name: &str) -> String {
 }
 
 /// The state of a service, as the app shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[crate::contract(derive(Default))]
 pub enum ServiceState {
     Starting,
     Running,
@@ -191,16 +179,6 @@ pub enum ServiceState {
 }
 
 impl ServiceState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ServiceState::Starting => "starting",
-            ServiceState::Running => "running",
-            ServiceState::Stopped => "stopped",
-            ServiceState::Failed => "failed",
-            ServiceState::Unused => "unused",
-        }
-    }
-
     /// Which of two computers' states the app shows: one that runs the
     /// service says more than one that stopped it.
     fn rank(self) -> u8 {

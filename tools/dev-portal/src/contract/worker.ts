@@ -1,7 +1,7 @@
 /** A stand-in worker: connects as the seeded runtime `rt_local`, collects leases and heartbeats them, and never runs anything. */
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { runtimeFingerprint } from "@autopilot/contracts";
+import { runtimeFingerprint } from "./crypto";
 import type { Contract } from "./harness";
 
 /** The seeded runtime's id and token (apps/server/src/domain/seed.rs). */
@@ -49,7 +49,7 @@ export async function connectWorker(
 ): Promise<StandInWorker> {
   const { publicKey: key } = generateKeyPairSync("x25519");
   const publicKey = `x25519:${key.export({ format: "jwk" }).x}`;
-  const fingerprint = runtimeFingerprint(publicKey)!;
+  const fingerprint = runtimeFingerprint(publicKey);
   const messages: Array<Record<string, any>> = [];
   const leases: Lease[] = [];
   const socket = new WebSocket(`${api.api.base.replace(/^http/, "ws")}/api/worker`);

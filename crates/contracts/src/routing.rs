@@ -10,6 +10,19 @@ use serde_json::{json, Map, Value};
 
 use crate::{contract, view};
 
+/* ------------------------------------------------------------------ */
+/* Ports, config schema and node kinds                                 */
+/* ------------------------------------------------------------------ */
+
+/// Model-routing policy: node kinds, typed ports, graph validation and the deterministic dry-run
+/// evaluator. This module is the one description of what a routing policy *means*. The control
+/// plane validates and evaluates with it, and the native canvas, the ordered form and the dry-run
+/// strip all read the same node-kind descriptors and post the same draft to the same endpoints.
+/// There is deliberately no second graph model in the UI. A node kind is a stable identity plus
+/// typed labelled ports, a declared config schema and its own behaviour. `RoutingNodeRegistry`
+/// accepts new kinds without a change to the graph, policy or evaluation code below; the bundled
+/// kinds are just the first callers of `register`. Routing only chooses a model. A kind returns one
+/// of its declared outputs; it never runs code, calls a tool or performs a side effect.
 #[contract]
 pub enum RoutingPortType {
     Context,

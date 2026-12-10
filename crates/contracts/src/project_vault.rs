@@ -120,6 +120,7 @@ pub struct ProjectVaultFileView {
 pub struct RepositoryLocalSource {
     pub repo_id: String,
     pub machine_id: String,
+    /// The computer's name; null when no runtime or device with that machine id is known.
     pub computer_name: Option<String>,
     pub path: String,
 }
@@ -139,6 +140,7 @@ pub struct VaultRotationProjectFile {
     pub id: String,
     pub project_id: String,
     pub repo_id: String,
+    /// Relative to the repository root, `/`-separated.
     pub path: String,
     pub ciphertext: CredentialCiphertext,
 }
