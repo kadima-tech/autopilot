@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
-use crate::attachments::ImageOutput;
+use crate::attachments::{AttachmentRef, ImageOutput};
 use crate::change_request::ChangeRequestStatus;
 use crate::workstream_presentation::{CiObservation, WorkstreamPresentation};
 use crate::credential_broker::{BillingMode, BillingSource};
@@ -17,6 +17,8 @@ use crate::harness::normalize_harness_model;
 use crate::harness_settings::{HarnessSettingKey, HarnessSettingSource, HarnessSettings};
 use crate::project_vault::RepositoryLocalSource;
 use crate::runtime_identity::RuntimeApprovalState;
+use crate::tool_approval::ToolApprovalRuleSource;
+use crate::tools::ToolScopeKind;
 use crate::visual_evidence::VisualEvidence;
 use crate::workspace::{PluginProvides, PluginServerStatus};
 use crate::view;
@@ -64,7 +66,9 @@ pub struct RunUsage {
     pub output_tokens: Option<f64>,
     pub cost_usd: Option<f64>,
     pub duration_ms: Option<f64>,
+    /// `harness` reported the numbers, `platform` only measured the duration.
     pub source: RunUsageSource,
+    /// Which numbers are missing and why, when the harness said.
     pub detail: Option<String>,
     pub recorded_at: Option<String>,
 }
@@ -101,10 +105,13 @@ pub struct UsageTotals {
     pub cost_usd: Option<f64>,
     pub duration_ms: Option<f64>,
     pub runs: i64,
+    /// Runs with at least one harness-reported token/cost value.
     pub measured_runs: i64,
+    /// Runs that recorded no token or cost value at all.
     pub unavailable_runs: i64,
 }
 
+/// One run in a usage report, attributed to its project and task.
 #[view]
 pub struct UsageRunRow {
     pub run_id: String,
@@ -124,6 +131,7 @@ pub struct UsageRunRow {
     pub finished_at: Option<String>,
 }
 
+/// Usage aggregated for one task (all its runs in the period).
 #[view]
 pub struct UsageTaskRow {
     pub task_id: String,
@@ -140,6 +148,7 @@ pub struct UsageTaskRow {
     pub last_run_at: Option<String>,
 }
 
+/// Usage aggregated for one harness/model pair.
 #[view]
 pub struct UsageHarnessRow {
     pub harness: String,
@@ -162,6 +171,7 @@ pub struct UsageReport {
     pub runs: Vec<UsageRunRow>,
     pub by_task: Vec<UsageTaskRow>,
     pub by_harness: Vec<UsageHarnessRow>,
+    /// Newest recorded reading in the report; null when nothing was recorded.
     pub updated_at: Option<String>,
 }
 
@@ -311,6 +321,7 @@ pub struct WorkstreamLink {
 pub struct WorkstreamView {
     pub id: String,
     pub project_id: String,
+    /// Planning task this workstream was spawned from, when any.
     #[contract(optional)]
     pub project_task_id: Option<Option<String>>,
     pub title: String,
@@ -318,16 +329,27 @@ pub struct WorkstreamView {
     pub status: WorkstreamStatus,
     pub branch: String,
     pub base_branch: String,
+    /// The workflow step this workstream is. `work` is engineering and ends in a change request;
+    /// `investigation` reads and reports findings to the PM that started it (no branch, checkout or
+    /// change request); `discovery`, `review` and `debt` are a workflow node turn's own workstream
+    /// and only read. Absent from an older control plane means `work`.
     #[contract(default)]
     pub kind: WorkstreamKind,
     pub repo_id: Option<String>,
+    /// Repository name inside the project, when the workstream is linked.
     #[contract(optional)]
     pub repo_name: Option<Option<String>>,
+    /// Remote URL of the linked repository, when known.
     #[contract(optional)]
     pub repo_url: Option<Option<String>>,
+    /// Provider that owns the linked repository, when known.
     #[contract(optional)]
     pub repo_provider: Option<Option<String>>,
+    /// Where the workstream came from, when it was imported rather than created here.
     pub source: Option<ImportSource>,
+    /// Harness and model recorded by the source tool for an imported session. Autopilot has no run
+    /// for this workstream yet, so `latestRun` is null; this is what lets the UI show how the
+    /// branch was produced and lets the next turn continue with the same harness and model.
     #[contract(optional)]
     pub imported_session: Option<Option<ConductorSessionSummary>>,
     pub created_at: String,
@@ -344,6 +366,7 @@ pub struct WorkstreamView {
     /// The branch's CI as last observed; null when nothing was read.
     #[contract(optional)]
     pub ci: Option<Option<CiObservation>>,
+    /// Hidden from the normal lists, but kept so it can be restored.
     pub archived: bool,
     pub latest_run: Option<RunView>,
     pub run_count: i64,
@@ -375,8 +398,11 @@ pub struct ProjectTaskWorkstreamView {
     pub latest_run: Option<RunView>,
     pub run_count: i64,
     pub stats: WorkstreamStats,
+    /// The answer the last completed run left behind, when there is one.
     pub result_summary: Option<String>,
+    /// Screenshots published by that run.
     pub result_images: Vec<ImageOutput>,
+    /// That run's visual-evidence decision; null when it recorded none.
     pub result_visual_evidence: Option<VisualEvidence>,
     pub result_diffstat: Option<Diffstat>,
     /// Optional recommendations the engineer left at sign-off; not blockers.
@@ -400,9 +426,12 @@ pub struct ProjectTaskDesignLink {
 /// Why a feature ticket is waiting on its design; derived, never stored.
 #[view]
 pub struct ProjectTaskDesignBlock {
+    /// The linked design ticket the label opens.
     pub design_task_id: String,
     pub design_task_title: String,
+    /// Current design stage; null when the review has not started.
     pub stage: Option<DesignStage>,
+    /// The human gate the design is waiting on, if any.
     pub awaiting_gate: Option<DesignGate>,
 }
 
@@ -460,13 +489,22 @@ pub struct ProjectTaskDiscovery {
 #[view]
 pub struct ProjectTaskInvestigation {
     pub status: String,
+    /// The earlier attempts it answers for, as the ticket names them ("#573"; a done ticket's
+    /// title).
     pub earlier: Vec<String>,
+    /// Why the earlier fixes didn't hold. Empty until recorded.
     pub why_earlier_fixes_did_not_hold: String,
+    /// What `autopilot investigate` showed: the reads, commands and output that support it.
     pub evidence: Vec<String>,
+    /// The access that is missing, when blocked.
     pub missing_access: Option<String>,
+    /// The investigation run's workstream.
     pub workstream_id: Option<String>,
     pub updated_at: String,
+    /// The state in words: one wording for the board, the ticket and the conversation.
     pub label: String,
+    /// True while nothing may be implemented: the investigation has not been written yet, or waits
+    /// on the user.
     pub open: bool,
 }
 
@@ -526,11 +564,13 @@ pub struct ProjectTaskOriginNote {
 pub struct ProjectNoteSummary {
     pub id: String,
     pub project_id: String,
+    /// May be empty for a raw note; the editor falls back to the first body line.
     pub title: String,
     pub excerpt: String,
     pub status: ProjectNoteStatus,
     /// The first ticket this note produced.
     pub promoted_task: Option<ProjectNoteTicketLink>,
+    /// Every ticket this note produced, newest last.
     pub produced_tickets: Vec<ProjectNoteTicketLink>,
     pub revision: i64,
     pub created_at: String,
@@ -562,14 +602,20 @@ pub struct ProjectNoteView {
     #[contract(flatten)]
     pub summary: ProjectNoteSummary,
     pub body: String,
+    /// The lifecycle state an archived note returns to on restore.
     pub archived_from: Option<NoteRestoreState>,
+    /// The lifecycle state a dismissed note returns to on restore.
     pub dismissed_from: Option<NoteRestoreState>,
     pub created_by: String,
     pub updated_by: String,
+    /// Present when the note arrived through global capture or the PM chat. Omitted for notes
+    /// created inside a project, so the existing editor payload is unchanged.
     #[contract(optional)]
     pub captured_via: Option<Option<ProjectNoteCapturedVia>>,
+    /// How the destination was chosen, recorded when the note was filed.
     #[contract(optional)]
     pub routing: Option<Option<NoteRoutingInfo>>,
+    /// Newest-last provenance, present only after a note has moved projects.
     #[contract(optional)]
     pub transfers: Option<Vec<ProjectNoteTransfer>>,
 }
@@ -622,6 +668,7 @@ pub struct ProjectTaskWorkerChoice {
     pub label: String,
     /// Null when usable; otherwise what is missing and where to fix it.
     pub blocking: Option<String>,
+    /// The project default this ticket falls back to when it has no explicit choice.
     pub project: ProjectTaskWorkerDefault,
 }
 
@@ -683,7 +730,11 @@ pub struct ProjectTaskView {
     #[contract(flatten)]
     pub card: ProjectTaskCard,
     pub objective: String,
+    /// Present on the implementation ticket once G3 pins a spec.
     pub design_spec: Option<ProjectTaskDesignSpec>,
+    /// The rough note this ticket was promoted from, when there is one. Loaded by the single-ticket
+    /// read, not by the board list; the board payload must stay honest about not carrying the note
+    /// join.
     pub origin_note: Option<ProjectTaskOriginNote>,
 }
 
@@ -692,6 +743,7 @@ pub struct ProjectTaskView {
 pub struct ProjectTaskSummary {
     #[contract(flatten)]
     pub card: ProjectTaskCard,
+    /// Pinned spec metadata, without the (potentially large) artifact body.
     pub design_spec_summary: Option<ProjectTaskDesignSpecSummary>,
 }
 
@@ -703,9 +755,11 @@ pub type TrackerLabels = IndexMap<String, String>;
 
 #[view]
 pub struct ProjectTaskDelivery {
+    /// Who currently owns delivery-state changes for this task.
     pub source: DeliverySource,
     /// "Platform", "Linear", "GitHub Issues".
     pub label: String,
+    /// The tracker this task belongs to (or would be exported to), when known.
     pub provider: Option<ProjectIntegrationProvider>,
     /// True only while a configured tracker is actually driving this task.
     pub active: bool,
@@ -715,6 +769,9 @@ pub struct ProjectTaskDelivery {
     pub needs_reauthorization: bool,
 }
 
+/// One repository inside a project. A project is no longer defined by a repository: it owns a
+/// collection of them. The workstream still targets exactly one repository, which is why this read
+/// model carries the counts per repository as well as provider metadata.
 #[view]
 pub struct ProjectRepositoryView {
     pub id: String,
@@ -723,9 +780,11 @@ pub struct ProjectRepositoryView {
     pub has_remote: bool,
     /// github, gitlab, or local.
     pub provider: String,
+    /// Owner/group parsed from the remote, when one exists.
     pub organization: Option<String>,
     pub default_branch: String,
     pub sort_order: f64,
+    /// Non-archived workstreams working in this repository.
     pub workstream_count: i64,
     pub active_workstreams: i64,
     /// The computers this repository is checked out on.
@@ -733,6 +792,10 @@ pub struct ProjectRepositoryView {
     pub local_sources: Vec<RepositoryLocalSource>,
 }
 
+/// Whether a stored credential can still be used. This is deliberately separate from `status` (the
+/// last sync outcome): a connection can have a perfectly readable config and still be unable to
+/// authenticate. Exactly one of these states is reported, so the UI never has to guess "configured
+/// but broken" from a generic sync error.
 #[crate::contract]
 pub enum ProjectIntegrationAuthState {
     Connected,
@@ -743,7 +806,9 @@ pub enum ProjectIntegrationAuthState {
 #[view]
 pub struct ProjectIntegrationAuth {
     pub state: ProjectIntegrationAuthState,
+    /// Secret-free reason when the state is not `connected`; null when healthy.
     pub message: Option<String>,
+    /// True when an in-place OAuth reconnect can repair this connection.
     pub reconnectable: bool,
 }
 
@@ -772,8 +837,11 @@ pub struct ProjectIntegrationView {
     pub name: String,
     pub enabled: bool,
     pub config: Map<String, Value>,
+    /// Whether the provider has the credentials it needs.
     pub configured: bool,
+    /// Durable authentication state, independent of the last sync result.
     pub auth: ProjectIntegrationAuth,
+    /// Last sync outcome, kept readable even when it failed.
     pub status: ProjectIntegrationStatus,
     pub last_synced_at: Option<String>,
     pub created_at: String,
@@ -1028,7 +1096,9 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub slug: String,
+    /// Lifecycle stage in the portfolio.
     pub stage: ProjectStage,
+    /// Optional project-level description, independent of any repository.
     #[contract(optional)]
     pub description: Option<String>,
     /// Optional so older snapshots still parse; the API always returns it.
@@ -1036,31 +1106,50 @@ pub struct ProjectView {
     pub repositories: Option<Vec<ProjectRepositoryView>>,
     #[contract(optional)]
     pub repository_count: Option<i64>,
+    /// Primary repository name, kept for the one-repository call sites.
     pub repo_name: Option<String>,
+    /// Whether any repository has a remote a provider could push to.
     pub has_remote: bool,
+    /// Provider of the primary repository: github, gitlab, or local.
     pub provider: Option<String>,
     /// Null is the local-only bucket, not "no organisation yet".
     pub organization: Option<String>,
+    /// Explicit tab order. Lower first; ties fall back to creation time.
     pub sort_order: f64,
+    /// Where this project came from, when it was imported.
     pub source: Option<ImportSource>,
+    /// Projects with in-flight work or open Conductor workspaces.
     pub active: bool,
     pub active_workstreams: i64,
+    /// Planning tasks attached to this project.
     #[contract(optional)]
     pub task_count: Option<i64>,
+    /// Project-level configuration, currently free-form. It lives on the project rather than on a
+    /// repository so settings that apply to the whole combination (conventions, harness defaults,
+    /// future metadata) have a home that is not an arbitrary repository row.
     #[contract(optional)]
     pub configuration: Option<Map<String, Value>>,
+    /// The applications the project contains; empty means one implicit application.
     #[contract(optional)]
     pub applications: Option<Vec<crate::applications::ProjectApplication>>,
+    /// `configuration` with harness settings resolved against the global defaults.
     #[contract(optional)]
     pub effective_configuration: Option<Map<String, Value>>,
+    /// Where each harness setting in `effectiveConfiguration` came from.
     #[contract(optional)]
     pub configuration_sources: Option<IndexMap<HarnessSettingKey, HarnessSettingSource>>,
+    /// Automatic model routing for this project: the switch and whether a Jev credential is
+    /// available. The key itself never appears here.
     #[contract(optional)]
     pub routing: Option<ProjectRoutingView>,
+    /// Tracker connections that belong to this project. They are project-scoped because two
+    /// projects commonly point at different Linear teams.
     #[contract(optional)]
     pub integrations: Option<Vec<ProjectIntegrationView>>,
+    /// Open/total Conductor workspaces, refreshed on import and boot sync.
     pub open_workspaces: i64,
     pub total_workspaces: i64,
+    /// Most recent activity seen in the source workspace catalog.
     pub last_active_at: Option<String>,
     #[contract(optional)]
     pub created_at: Option<String>,
@@ -1071,15 +1160,18 @@ pub struct ProjectView {
 /// Harness-native session metadata captured from the source tool.
 #[view]
 pub struct ConductorSessionSummary {
+    /// Conductor's session row id.
     pub id: String,
     /// The harness as Conductor names it.
     pub harness: String,
     /// Autopilot adapter for that harness, when one exists.
     pub adapter: Option<String>,
     pub model: Option<String>,
+    /// Harness-native conversation id, when Conductor recorded one.
     pub session_id: Option<String>,
 }
 
+/// Working-tree change summary read from the imported checkout.
 #[view]
 pub struct ConductorChangeSummary {
     pub files_changed: i64,
@@ -1087,6 +1179,8 @@ pub struct ConductorChangeSummary {
     pub deletions: i64,
 }
 
+/// One Conductor workspace (a git worktree on its own branch) captured while reading the catalog.
+/// Only the open/unarchived rows become Autopilot workstreams at import time.
 #[view]
 pub struct ConductorWorkspaceSummary {
     pub id: String,
@@ -1097,12 +1191,16 @@ pub struct ConductorWorkspaceSummary {
     pub state: String,
     pub archived: bool,
     pub updated_at: Option<String>,
+    /// Conductor's own derived or manual status (`backlog`, `in-progress`, …).
     #[contract(optional)]
     pub status: Option<String>,
+    /// Active/latest harness session for this workspace.
     #[contract(optional)]
     pub session: Option<Option<ConductorSessionSummary>>,
+    /// Repository remote, carried on the workspace so the importer can link changes.
     #[contract(optional)]
     pub remote_url: Option<Option<String>>,
+    /// Change summary when the workspace checkout could be read.
     #[contract(optional)]
     pub changes: Option<Option<ConductorChangeSummary>>,
 }
@@ -1115,11 +1213,13 @@ pub struct ConductorProjectCandidate {
     pub slug: String,
     pub organization: Option<String>,
     pub remote_url: Option<String>,
+    /// Conductor's main checkout, used to seed the mirror without a network clone.
     pub root_path: Option<String>,
     pub root_path_exists: bool,
     pub default_branch: String,
     pub workspace_count: i64,
     pub open_workspace_count: i64,
+    /// Individual workspaces, so import can create a workstream per open one.
     pub workspaces: Vec<ConductorWorkspaceSummary>,
     pub last_active_at: Option<String>,
     pub hidden: bool,
@@ -1150,9 +1250,12 @@ pub struct ConductorImportStatus {
 /// Install-wide preferences.
 #[view]
 pub struct AppSettings {
+    /// Apply available updates automatically while no run is active.
     pub auto_update: bool,
+    /// Harness adapters every chat surface tries, in order, when nothing else picks one.
     #[contract(optional)]
     pub harness_fallback_order: Option<Vec<String>>,
+    /// Harness setup every project inherits unless it overrides a value.
     #[contract(optional)]
     pub harness_defaults: Option<HarnessSettings>,
     /// Whether a Jev key is available to everything that spans projects (voice); never the key.
@@ -1177,6 +1280,7 @@ pub struct RuntimeView {
     pub id: String,
     pub name: String,
     pub host: Option<String>,
+    /// `machineIdFromRaw` reported by the worker; null for workers older than computers.
     pub machine_id: Option<String>,
     pub os: Option<String>,
     pub arch: Option<String>,
@@ -1189,11 +1293,14 @@ pub struct RuntimeView {
     pub max_concurrent: i64,
     /// The limit set for it in the app; null when it follows the worker or the default.
     pub max_concurrent_setting: Option<i64>,
+    /// Canonical X25519 public key; null until the runtime presents one.
     pub public_key: Option<String>,
+    /// Derived from the presented public key; null until the runtime presents one.
     pub fingerprint: Option<String>,
     pub approval_state: RuntimeApprovalState,
     pub approved_by: Option<String>,
     pub approved_at: Option<String>,
+    /// Set when a known id returned with a different key; the approval does not carry over.
     pub key_changed_at: Option<String>,
     pub rejected_at: Option<String>,
     pub removed_at: Option<String>,
@@ -1206,6 +1313,307 @@ pub struct Snapshot {
     pub workstreams: Vec<WorkstreamView>,
     pub runtimes: Vec<RuntimeView>,
     pub now: String,
+}
+
+/// The build the server runs (`GET /api/version`).
+#[view]
+pub struct AppVersion {
+    pub sha: String,
+    pub branch: String,
+    pub started_at: String,
+}
+
+/// A ticket named by id and title.
+#[view]
+pub struct TicketRef {
+    pub id: String,
+    pub title: String,
+}
+
+/// The pinned design spec's identity (not its body).
+#[view]
+pub struct RunTaskDesignSpec {
+    pub review_id: String,
+    pub version_id: String,
+    pub version: i64,
+    pub title: String,
+}
+
+/// A reference to an image the run was given.
+#[view]
+pub struct RunTaskAttachment {
+    #[contract(flatten)]
+    pub attachment: AttachmentRef,
+    /// False when the bytes could not be read at run start. Absent on older captures.
+    #[contract(optional)]
+    pub readable: Option<bool>,
+    /// Why an unreadable attachment was missing from the lease.
+    pub reason: Option<Option<String>>,
+}
+
+/// The ticket as a run started from it, persisted on the run once; later edits never rewrite it.
+#[view]
+pub struct RunTaskSnapshot {
+    pub task_id: String,
+    pub title: String,
+    /// The full description, untruncated.
+    pub description: String,
+    pub kind: ProjectTaskKind,
+    /// Tracker identity, when the ticket came from one.
+    pub identifier: Option<String>,
+    pub url: Option<String>,
+    /// The tracker's workflow state name at that point.
+    pub state: Option<String>,
+    /// The pinned design spec's identity (not its body), when one was attached.
+    pub design_spec: Option<RunTaskDesignSpec>,
+    pub design_ticket: Option<TicketRef>,
+    /// The design ticket this ticket serves, when it is one.
+    pub design_for: Option<TicketRef>,
+    /// References to the images the run was given.
+    pub attachments: Vec<RunTaskAttachment>,
+    /// Hash of the content fields; compared with the live ticket for the notice.
+    pub fingerprint: String,
+    pub captured_at: String,
+}
+
+/// One project instruction entry as the run received it.
+#[view]
+pub struct RunContextPlaybookEntry {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+    /// The agent-recorded caveat shown with this entry, when there is one.
+    pub note: Option<String>,
+    /// The run that recorded this entry, when an agent did.
+    pub recorded_by: Option<String>,
+}
+
+/// One tool the lease advertised.
+#[view]
+pub struct RunContextToolGrant {
+    pub id: String,
+    pub name: String,
+    pub permission: String,
+    pub version: i64,
+    pub scope: ToolScopeKind,
+    /// What a plugin tool tells the agent, verbatim; absent for the built-in tools.
+    pub usage: Option<String>,
+}
+
+/// A tool the run did not get, and why.
+#[view]
+pub struct RunContextWithheldTool {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// One command or tool a run may use without asking.
+#[view]
+pub struct RunContextApprovalRule {
+    /// `bash:<words>` or `tool:<Name>`; `tool_approval_rule_label` gives the text the user reads.
+    pub rule: String,
+    pub source: ToolApprovalRuleSource,
+}
+
+/// One pinned design file materialised for the run.
+#[view]
+pub struct RunContextDesignAsset {
+    pub path: String,
+    /// The chosen visual's HTML, when the pinned spec is written text.
+    pub body: Option<String>,
+}
+
+/// The approved, pinned design this run received.
+#[view]
+pub struct RunContextDesign {
+    pub review_id: String,
+    pub version_id: String,
+    pub version: i64,
+    pub title: String,
+    pub mode: String,
+    pub format: String,
+    pub path: String,
+    pub relative_path: Option<String>,
+    /// The artifact itself, captured so a later design edit cannot rewrite it.
+    pub body: Option<String>,
+    pub asset: Option<RunContextDesignAsset>,
+}
+
+/// One environment grant as it stood when the run started: presence, scope and revocation, never the credential.
+#[view]
+pub struct RunContextAccessGrant {
+    pub id: String,
+    pub environment: String,
+    pub identity: String,
+    pub kind: String,
+    pub scope: String,
+    pub state: String,
+    pub state_label: String,
+    pub revoked_at: Option<String>,
+    pub last_used_at: Option<String>,
+}
+
+/// A plugin tool advertised to the run, with what the agent was told about it.
+#[view]
+pub struct RunContextPluginTool {
+    pub id: String,
+    pub usage: String,
+}
+
+#[view]
+pub struct RunContextPrompt {
+    pub title: String,
+    pub risk: String,
+    /// The exact objective handed to the worker, after instructions, discovery and memory.
+    pub objective: String,
+    /// The prompt parts the lease granted, in order.
+    pub parts: Vec<String>,
+    /// What plugins added to this role's instructions, verbatim.
+    pub plugin_instructions: Vec<String>,
+    /// Plugin tools advertised to the run, with what the agent was told about each.
+    pub plugin_tools: Vec<RunContextPluginTool>,
+}
+
+#[view]
+pub struct RunContextProjectInstructions {
+    pub entries: Vec<RunContextPlaybookEntry>,
+    /// The entries the run was told to record, when recording was granted.
+    pub record_offered: bool,
+    pub missing: Vec<String>,
+}
+
+#[view]
+pub struct RunContextHarness {
+    pub adapter: String,
+    pub model: Option<String>,
+    pub profile_id: Option<String>,
+    pub profile_name: Option<String>,
+    pub runtime_id: Option<String>,
+    pub runtime_name: Option<String>,
+    pub resume_session: bool,
+    pub conflict_fix: bool,
+}
+
+/// Shell commands and harness tools the run could use without a per-call approval when it started.
+#[view]
+pub struct RunContextApprovals {
+    /// The project allowed every tool call without asking.
+    pub auto_approve: bool,
+    pub rules: Vec<RunContextApprovalRule>,
+}
+
+#[view]
+pub struct RunContextTools {
+    pub granted: Vec<RunContextToolGrant>,
+    pub withheld: Vec<RunContextWithheldTool>,
+    /// Absent on runs captured before approvals were recorded.
+    #[contract(optional)]
+    pub approvals: Option<RunContextApprovals>,
+}
+
+/// The vault credential the lease carried; never its ciphertext.
+#[view]
+pub struct RunContextHarnessCredential {
+    pub present: bool,
+    pub kind: Option<String>,
+    pub env_var: Option<String>,
+    pub profile_id: Option<String>,
+}
+
+/// A subscription broker capability; never its token.
+#[view]
+pub struct RunContextBrokerCredential {
+    pub present: bool,
+    pub account_id: Option<String>,
+    pub harness_id: Option<String>,
+}
+
+#[view]
+pub struct RunContextCredentials {
+    pub billing: Option<RunBilling>,
+    pub harness: Option<RunContextHarnessCredential>,
+    pub broker: Option<RunContextBrokerCredential>,
+    pub access: Vec<RunContextAccessGrant>,
+}
+
+#[view]
+pub struct RunContextRepository {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub remote: Option<String>,
+    pub provider: Option<String>,
+    pub provider_label: Option<String>,
+    pub branch: String,
+    pub base_branch: String,
+    pub base_sha: Option<String>,
+    pub mode: String,
+    /// The branch this run may push, when it has a repository.
+    pub push_branch: Option<String>,
+    pub read: bool,
+    pub push: bool,
+    pub open_change_request: bool,
+    pub forge_credential: bool,
+}
+
+/// An image the run was given, and whether its bytes reached the lease.
+#[view]
+pub struct RunContextAttachment {
+    #[contract(flatten)]
+    pub attachment: AttachmentRef,
+    pub readable: bool,
+    pub reason: Option<String>,
+}
+
+/// What a run was given and what it could reach when it was leased; captured once, never rewritten.
+#[view]
+pub struct RunContextSnapshot {
+    pub captured_at: String,
+    pub prompt: RunContextPrompt,
+    pub project_instructions: RunContextProjectInstructions,
+    pub harness: RunContextHarness,
+    pub tools: RunContextTools,
+    pub credentials: RunContextCredentials,
+    pub repository: RunContextRepository,
+    pub design: Option<RunContextDesign>,
+    pub attachments: Vec<RunContextAttachment>,
+}
+
+/// Whether a run's context snapshot exists, is still pending, or predates capture.
+#[crate::contract]
+pub enum RunContextState {
+    Captured,
+    Pending,
+    Missing,
+    None,
+}
+
+/// The ticket as it is now, for the link.
+#[view]
+pub struct WorkstreamTaskRef {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+}
+
+/// `GET /api/workstreams/:id/task-snapshot`.
+#[view]
+pub struct WorkstreamTaskSnapshot {
+    pub run_id: Option<String>,
+    pub run_status: Option<String>,
+    /// The linked ticket, from the workstream or else the snapshot.
+    pub task_id: Option<String>,
+    /// Null: no linked ticket, or a run recorded before snapshots existed.
+    pub snapshot: Option<RunTaskSnapshot>,
+    /// The ticket now, for the link; null when it no longer exists.
+    pub current: Option<WorkstreamTaskRef>,
+    /// The ticket's content differs from the snapshot (or it is gone).
+    pub changed: bool,
+    /// What the run was given; null when it predates capture.
+    pub context: Option<RunContextSnapshot>,
+    /// Why the run was stopped before it started (`design_missing`): its design is missing, unpinned or unreadable.
+    pub design_missing: Option<String>,
+    pub context_state: RunContextState,
 }
 
 #[cfg(test)]

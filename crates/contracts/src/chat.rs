@@ -134,8 +134,10 @@ pub enum HarnessQualify {
 pub struct HarnessPolicySpec {
     pub allow_open_shell: bool,
     pub allow_per_turn_override: bool,
+    /// Design filters candidates by mode/skill-pack support before the global order applies.
     #[contract(optional)]
     pub qualify: Option<HarnessQualify>,
+    /// A follow-up keeps the previous turn's harness only while the project policy still allows it.
     pub inherit_from_previous_turn: bool,
 }
 
@@ -146,6 +148,8 @@ pub struct ComposerPlaceholders {
     pub locked: String,
 }
 
+/// Enter sends, Shift+Enter inserts a newline and Cmd/Ctrl+Enter sends now (interrupting) on every
+/// surface.
 #[view]
 pub struct ComposerSpec {
     pub attachments: bool,
@@ -220,6 +224,7 @@ pub struct ChatTurnState {
     pub status: ChatTurnStatus,
     pub adapter: String,
     pub model: String,
+    /// The imported account the turn runs under; null for the ambient config.
     #[contract(optional)]
     pub profile_id: Option<Option<String>>,
     pub error: Option<String>,
@@ -237,7 +242,11 @@ pub struct ChatActivity {
     pub latest: String,
     pub summary: String,
     pub live: bool,
+    /// The burst's duration. While `live`, clients tick it from the entry's `createdAt` (its first
+    /// action); once finished it is the stored span from that action to the event that ended the
+    /// burst (a message, run status or the last action).
     pub duration: String,
+    /// One entry per folded event, for the expanded view.
     pub entries: Vec<ChatEntry>,
 }
 
@@ -362,6 +371,7 @@ pub struct ChatHarnessChoice {
     pub adapter: String,
     /// `None` is the project's account for the harness.
     pub profile_id: Option<String>,
+    /// `null` leaves the model to the project's saved one or the harness default.
     pub model: Option<String>,
 }
 
@@ -372,6 +382,7 @@ pub struct ChatView {
     pub turn: Option<ChatTurnState>,
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
+    /// Messages accepted but not yet delivered, in delivery order.
     pub pending: Vec<ChatPendingMessage>,
     /// The explicit harness choice; `None` is the surface's default routing.
     pub harness: Option<ChatHarnessChoice>,

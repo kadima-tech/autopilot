@@ -10,7 +10,7 @@ Evidence comes from a render that does not depend on the screen. Grabbing the
 physical screen (`screencapture`, a desktop screenshot tool, a screen
 recorder) is never the way: on a locked or sleeping screen it fails or returns
 a blank image. The run prompt says this to every engineering agent
-(`IMAGE_TOOL_PROMPT` in `packages/contracts/src/prompt-parts.ts`), in terms of
+(`IMAGE_TOOL_PROMPT` in `crates/contracts/src/prompt_parts.rs`), in terms of
 UI stacks, not of any one project.
 
 Each project gives its own way to do it in its playbook

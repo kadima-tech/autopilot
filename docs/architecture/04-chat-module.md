@@ -1,7 +1,7 @@
 # Unified Chat module
 
-Status: the backend is unified. The contract (`packages/contracts/src/chat.ts`)
-and prompt parts (`packages/contracts/src/prompt-parts.ts`) exist, every chat is
+Status: the backend is unified. The contract (`crates/contracts/src/chat.rs`)
+and prompt parts (`crates/contracts/src/prompt_parts.rs`) exist, every chat is
 stored in `events` (S1), the worker runs every surface through one chat runner
 on worker protocol v2 (C4, C5), every leased turn goes through a `TurnSource`
 and PM, breakout and design turns share `chat_turns` (C6), and `chat.send`,
@@ -30,7 +30,7 @@ Duplicated three times:
   `commands.ts:800-948` tries opencode first (:926), `planning.ts:569-609`
   tries codex first (:588), `design-review.ts:922-958` takes the first
   qualified harness.
-- Wire messages (`packages/contracts/src/index.ts:3127-3133`); the worker
+- Wire messages (`crates/contracts/src`); the worker
   branches on `purpose` in seven places.
 - Composers with different send keys (Enter, Return, Cmd+Enter) and three
   copies of transcript stick-to-bottom.
@@ -66,7 +66,7 @@ Known defects found on the way:
    `runs`, and the `chat_turns_all` view reads both. See "Why runs did not
    move" below.
 
-## Contract (`packages/contracts/src/chat.ts`)
+## Contract (`crates/contracts/src/chat.rs`)
 
 ```ts
 type ChatSurface = "workstream" | "planning" | "breakout" | "design"; // zod enum
@@ -197,7 +197,7 @@ Parity is tested: the workstream fixture's expected grouping
 former workbench's DetailPane functions. The native app has no projector; it
 shows the entries the server projected.
 
-### Prompt parts (`packages/contracts/src/prompt-parts.ts`)
+### Prompt parts (`crates/contracts/src/prompt_parts.rs`)
 
 The rule, role and tool prompt text moved verbatim from the runtime agent,
 keyed by `PromptPartId`: `rules.worktree`, `rules.conflict-fix`, `tool.pr`,
@@ -372,7 +372,7 @@ with `planning_events_legacy`.
   | planning, breakout | `PlanningService.message` | `PlanningService.cancel` + hub cancel | `planning.action` → `applyAction`/`dismiss`; `planning.refinement` → `decideRefinement`; `approval` (a fetch or command the turn asked to run) → `approval.resolve` |
   | design | `CommandService.sendDesignMessageNow` (`sendDesignMessage`) | hub `cancelTurn("design")`: the stage is `cancelled`, the review is not blocked | `design.gate` → `design.gate.decide` (gate from the version's stage, `ids[0]` is the direction); `design.options` (`pick`) → `design.design.pick` |
 
-- **Commands** (`packages/contracts/src/index.ts`): `chat.send { ref, text,
+- **Commands** (`crates/contracts/src`): `chat.send { ref, text,
   attachments?, interrupt?, adapter?, model?, requestKey }`, `chat.stop
   { ref }`, `chat.decide { ref, widget, targetId, decision, ids?, note? }`,
   `chat.harness.select { ref, adapter?, profileId?, model? }`. The choice is
@@ -480,7 +480,7 @@ client contract is `docs/voice.md`.
   speech can start early; completion writes the `final: true` message. The
   projection and the next turn's transcript skip `final: false` rows.
   `ui.focus` is a stream event only, not a transcript entry.
-- **`VoiceTarget`** (`packages/contracts/src/voice.ts`, mirrored in
+- **`VoiceTarget`** (`crates/contracts/src/voice.rs`, mirrored in
   `crates/contracts/src/voice.rs`): a kind and the ids it needs
   (`VOICE_TARGET_REQUIRED`). `resolveVoiceTarget` (`voice-pending.ts`) checks
   the ids exist and belong together and fills in the parent project. A
@@ -529,7 +529,7 @@ client contract is `docs/voice.md`.
 
 ### Worker protocol v2 and the chat runner (C4, C5, built)
 
-- Versions (`packages/contracts/src/worker-protocol.ts`): v1 leases carry
+- Versions (`crates/contracts/src/worker_protocol.rs`): v1 leases carry
   `purpose` and worker messages are prefixed by it (`heartbeat`/`event`/
   `complete`, `planning.*`, `design.*`). v2 leases also carry
   `chat: LeaseChat { surface, promptParts, toolGrants: {id,url}[], workspace,

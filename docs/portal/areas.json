@@ -22,7 +22,7 @@
     {
       "id": "contracts",
       "title": "Contracts and shared libraries",
-      "description": "The wire contract (`crates/contracts`, with docs-only TypeScript types in `packages/contracts`), the server plugin API, and what the native app and the worker share from the operating system.",
+      "description": "The wire contract (`crates/contracts`), the server plugin API, and what the native app and the worker share from the operating system.",
       "match": ["packages", "crates"]
     },
     {

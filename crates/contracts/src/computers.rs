@@ -42,6 +42,7 @@ pub struct ComputerView {
     /// Features this install offers that do not work on this computer's OS, with the reason.
     #[contract(default)]
     pub unavailable: Vec<PlatformLimit>,
+    /// Every key on this computer, for the Details view and the batch actions.
     #[contract(default)]
     pub keys: Vec<VaultDeviceView>,
 }

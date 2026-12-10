@@ -1,11 +1,8 @@
-/** From zod's `z.toJSONSchema` or an MCP tool's `inputSchema`. */
-import { z } from "zod";
-
+/**
+ * JSON Schema (a contract's, or an MCP tool's `inputSchema`) turned into the
+ * rows of a field table.
+ */
 export type JsonSchema = Record<string, any>;
-
-export function toJsonSchema(schema: z.ZodType): JsonSchema {
-  return z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as JsonSchema;
-}
 
 function range(min: unknown, max: unknown, unit: string): string {
   const hasMin = typeof min === "number" && min > 0;

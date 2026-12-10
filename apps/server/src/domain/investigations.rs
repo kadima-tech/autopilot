@@ -68,7 +68,7 @@ fn target(row: &PgRow, projects: &HashMap<String, String>, computers: &HashMap<S
         project_name: projects.get(&project_id).cloned().unwrap_or_else(|| project_id.clone()),
         project_id,
         name: row.try_get("name")?,
-        kind,
+        kind: kind.to_string(),
         computer: if kind == "control_plane" {
             "Control plane".to_string()
         } else {

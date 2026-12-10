@@ -40,10 +40,13 @@ pub const CONTRIBUTION_KINDS: &[&str] = &["view", "node", "tab", "panel", "widge
 /// One thing a plugin adds: a view, a tab in a slot, a command, …
 #[contract]
 pub struct PluginContribution {
+    /// Unique within the plugin; the contribution is referred to as `<plugin id>/<id>`.
     #[contract(schema = local_id())]
     pub id: String,
+    /// What it is: one of the kinds below, or a later one this build keeps and ignores.
     #[contract(schema = kind_schema())]
     pub kind: String,
+    /// Its name in navigation, tabs and the palette.
     #[contract(trim, min = 1, max = 80)]
     pub title: String,
     /// The slot a tab, panel or widget set fills, as `<plugin>/<slot>`.
@@ -63,8 +66,9 @@ pub struct PluginContribution {
     pub rest: Map<String, Value>,
 }
 
-/// Where a plugin's code comes from: `builtin`, a `git` repository at a revision, a `path` on the control plane's disk, or a later kind kept as written.
-#[view]
+/// Where a plugin's code comes from: `builtin`, a `git` repository at a
+/// revision, a `path` on the control plane's disk, or a later kind kept as written.
+#[view(schema)]
 pub struct PluginSource {
     pub kind: String,
     #[contract(optional)]
@@ -140,6 +144,7 @@ pub struct PluginServer {
     #[contract(trim, min = 1, max = 400)]
     pub entry: Option<String>,
     pub runtime: Option<PluginServerRuntime>,
+    /// The server plugin API version it was written against.
     #[contract(min = 1)]
     pub api: i64,
     /// The only hosts a WebAssembly server half may send HTTP requests to; needs the `network:fetch` permission.
@@ -152,8 +157,10 @@ pub struct PluginServer {
 /// The worker's half of a plugin, such as a harness's adapter.
 #[contract]
 pub struct PluginWorker {
+    /// The module inside the source the worker loads.
     #[contract(trim, min = 1, max = 400)]
     pub entry: String,
+    /// The worker plugin API version it was written against.
     #[contract(min = 1)]
     pub api: i64,
     #[contract(rest)]
@@ -223,14 +230,20 @@ pub struct PluginManifest {
     /// The manifest format; absent means 1.
     #[contract(min = 1, default = 1)]
     pub manifest_version: i64,
+    /// The plugin's id, such as `acme.kanban`. It namespaces everything the plugin contributes.
     #[contract(schema = plugin_id())]
     pub id: String,
+    /// The name people see in Settings → Plugins.
     #[contract(trim, min = 1, max = 80)]
     pub name: String,
+    /// The plugin's own version, free-form.
     #[contract(trim, min = 1, max = 40)]
     pub version: String,
+    /// One or two sentences on what the plugin does.
     #[contract(trim, max = 400, default)]
     pub description: String,
+    /// Where the code comes from: `builtin`, `git` (a url and revision) or `path` (a folder on the
+    /// control plane).
     pub source: PluginSource,
     /// What the plugin asks to be allowed to do, as `<area>:<action>` names.
     #[contract(max = 64, items(trim, min = 1, max = 80), default)]
@@ -238,9 +251,13 @@ pub struct PluginManifest {
     /// Other plugins this one needs enabled.
     #[contract(max = 64, items(trim, regex("^[a-z0-9]+(?:[.-][a-z0-9]+)*$", "", "A plugin id is lowercase words joined by dots or dashes"), max = 80), default)]
     pub requires: Vec<String>,
+    /// The native half: a Rust crate built into the app on each computer that approves it.
     pub client: Option<PluginClient>,
+    /// The control-plane half: the module whose default export has `setup(host)`.
     pub server: Option<PluginServer>,
+    /// The worker half: code loaded into the worker process. Needs the `worker:execute` permission.
     pub worker: Option<PluginWorker>,
+    /// What the plugin provides; each entry is named `<plugin id>/<contribution id>`.
     #[contract(max = 200, default)]
     pub contributes: Vec<PluginContribution>,
     #[contract(rest)]
@@ -309,6 +326,7 @@ pub enum PluginServerState {
 #[view]
 pub struct PluginServerStatus {
     pub state: PluginServerState,
+    /// Why it failed, in a sentence.
     #[contract(optional)]
     pub error: Option<String>,
 }
@@ -323,6 +341,8 @@ pub struct PluginTracker {
 /// What a plugin's server half registered that a client lists by name.
 #[view]
 pub struct PluginProvides {
+    /// The trackers a project can connect: the provider id a connection is saved under, and its
+    /// name.
     #[contract(optional)]
     pub trackers: Option<Vec<PluginTracker>>,
 }
@@ -333,8 +353,10 @@ pub struct InstalledPlugin {
     pub enabled: bool,
     /// Shipped with the app: it can be disabled but not uninstalled.
     pub builtin: bool,
+    /// How the plugin's server half is doing, when it has one.
     #[contract(optional)]
     pub server: Option<PluginServerStatus>,
+    /// What its server half registered that a client lists by name. Absent when nothing.
     #[contract(optional)]
     pub provides: Option<PluginProvides>,
 }

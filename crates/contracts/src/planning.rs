@@ -509,13 +509,16 @@ pub struct PlanningBreakout {
     pub id: String,
     pub project_id: String,
     pub parent_conversation_id: String,
+    /// The PM thread title, so a breakout list never relies on the caller's cache.
     pub parent_conversation_title: String,
     pub conversation_id: String,
     pub title: String,
     pub problem: String,
     pub status: PlanningBreakoutStatus,
     pub summary: Option<String>,
+    /// Notes selected in the return dialog; always in the project's note store.
     pub note_ids: Vec<String>,
+    /// Pending ticket proposals selected in the return dialog; never auto-applied.
     pub action_ids: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -556,6 +559,7 @@ pub enum PlanningActionStatus {
     Superseded,
 }
 
+/// A superseded proposal is retained for audit, but is never live or approvable.
 #[view]
 pub struct PlanningAction {
     pub id: String,
@@ -605,7 +609,9 @@ pub struct PlanningDetail {
     pub refinements: Vec<NoteRefinementSession>,
     pub turn: Option<PlanningTurn>,
     pub settings: PlanningSettings,
+    /// Set only when this conversation is a breakout.
     pub breakout: Option<PlanningBreakout>,
+    /// Breakouts opened from this PM thread, so its links survive a reload.
     pub breakouts: Vec<PlanningBreakout>,
 }
 
@@ -623,7 +629,9 @@ pub struct NoteRefinementItem {
     pub title: String,
     pub note_status: ProjectNoteStatus,
     pub state: NoteRefinementState,
+    /// Why the note was dismissed from this refinement session.
     pub reason: String,
+    /// Tickets this note already produced, if it was promoted earlier.
     pub produced_tickets: Vec<ProjectNoteTicketLink>,
     pub proposals: Vec<NoteRefinementProposal>,
 }
@@ -633,7 +641,9 @@ pub struct NoteRefinementItem {
 pub struct RefinementDraftRevision {
     pub kind: RefinementRevisionKind,
     pub reason: String,
+    /// Draft fields that changed (revised), or an empty list for lineage entries.
     pub fields: Vec<String>,
+    /// The other drafts this one was split from/into or merged with.
     pub related_action_ids: Vec<String>,
     pub created_at: String,
 }
@@ -654,6 +664,7 @@ pub struct NoteRefinementProposal {
     pub title: String,
     pub status: PlanningActionStatus,
     pub task_id: Option<String>,
+    /// What the discussion changed in this draft and why, oldest first.
     pub revisions: Vec<RefinementDraftRevision>,
 }
 
@@ -663,6 +674,7 @@ pub enum NoteRefinementSessionStatus {
     Completed,
 }
 
+/// A refinement session as the conversation renders it after a reload.
 #[view]
 pub struct NoteRefinementSession {
     pub id: String,

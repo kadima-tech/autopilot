@@ -59,7 +59,7 @@ Native accounts are supported. Accounts requiring OpenShell are explicitly
 rejected for PM turns; their sandbox requirement is never silently disabled.
 Planning instructions express project workflow conventions. Which nodes a project
 runs, and which events move between them, is the project's workflow
-(`packages/contracts/src/workflow-events.ts`), not a state machine inside planning;
+(`crates/contracts/src/workflow_events.rs`), not a state machine inside planning;
 tracker sync stays project-scoped,
 with Linear and GitHub Issues configured on the project's Integrations tab. Native
 source-state metadata remains available.

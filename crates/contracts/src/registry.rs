@@ -434,7 +434,7 @@ constants! {
     "INITIATIVE_EVIDENCE_KINDS" => initiatives::INITIATIVE_EVIDENCE_KINDS,
     "INITIATIVE_STATUSES" => initiatives::INITIATIVE_STATUSES,
     "INITIATIVE_STATUS_LABELS" => labels(initiatives::InitiativeStatus::ALL, initiatives::InitiativeStatus::as_str, |v| v.label().into()),
-    "INITIATIVE_STATUS_TONES" => labels(initiatives::InitiativeStatus::ALL, initiatives::InitiativeStatus::as_str, |v| v.tone().into()),
+    "INITIATIVE_STATUS_TONES" => labels(initiatives::InitiativeStatus::ALL, initiatives::InitiativeStatus::as_str, |v| v.tone().as_str().into()),
     "INITIATIVE_LIMITS" => initiatives::initiative_limits(),
     "PM_REPORTABLE_EVENT_TYPES" => pm_reports::PM_REPORTABLE_EVENT_TYPES,
     "PM_REPORT_EVENT" => pm_reports::PM_REPORT_EVENT,

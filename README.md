@@ -35,7 +35,7 @@ does the typing:
 | Control plane | `apps/server` (Rust), with the built-in plugins compiled in and installed WebAssembly plugins run by `apps/plugin-runner` | Projects, tickets, workstreams, leases, approvals, the event log, the HTTP and MCP APIs |
 | Worker | `apps/worker` (Rust) | Runs on each computer, takes leases and drives the harness CLIs |
 | Native app | `apps/native` (Rust, GPUI) | The client: planning, engineering, design, approvals, diffs |
-| Contracts | `crates/contracts`, `packages/contracts` | The wire contract in Rust; the TypeScript package keeps only the types the docs read |
+| Contracts | `crates/contracts` | The wire contract in Rust, which the docs portal's reference is generated from |
 | Plugins | `plugins/`, `apps/native/plugins/`, `apps/worker/plugins/` | Trackers (Linear, GitHub Issues), forges (GitHub, GitLab), harnesses, views |
 
 The native app is macOS-focused today. The control plane and worker also run

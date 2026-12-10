@@ -45,8 +45,12 @@ pub struct AccountView {
     pub billing: Option<BillingMode>,
     pub kind: AccountKind,
     pub status: AccountStatus,
+    /// Why it needs attention, in a sentence.
     pub detail: Option<String>,
+    /// The vendor plan, when known ("plus").
     pub plan: Option<String>,
+    /// The broker account behind a subscription, for reconnect and revoke.
     pub broker_account_id: Option<String>,
+    /// The computer folder a local account was imported from.
     pub source_path: Option<String>,
 }

@@ -6,7 +6,7 @@ use crate::agent_threads::{AgentAuthorInput, AgentThreadRef};
 use crate::attachments::{AttachmentRef, ImageOutput};
 use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
-use crate::{contract, payloads};
+use crate::{contract, payloads, view};
 
 #[contract]
 pub struct Diffstat {
@@ -909,6 +909,19 @@ pub struct StoredEvent {
     pub actor_id: String,
     pub created_at: String,
 }
+
+/// A page of one workstream's events (`GET /api/workstreams/:id/events`).
+#[view]
+pub struct WorkstreamEventPage {
+    /// Oldest first, so a backwards page can be prepended as-is.
+    pub events: Vec<StoredEvent>,
+    /// True when events older than `events[0]` still exist.
+    pub has_more: bool,
+}
+
+/* ------------------------------------------------------------------ */
+/* Caps                                                                */
+/* ------------------------------------------------------------------ */
 
 /// How much text each high-volume event field may carry, by event type.
 pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[

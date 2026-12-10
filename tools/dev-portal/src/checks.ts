@@ -1,6 +1,5 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
-import { PluginManifest, manifestProblem } from "@autopilot/contracts";
 import { codeBlocks, codeSpans, links, type Located } from "./markdown";
 import type { Problem } from "./problem";
 import { abs, exists, isDirectory, readJson } from "./repo";
@@ -176,32 +175,8 @@ export function checkScripts(file: string, markdown: string): Problem[] {
   return problems;
 }
 
-/** A JSON block that is a plugin manifest must be one this build accepts. */
-export function checkManifestExamples(file: string, markdown: string): Problem[] {
-  const problems: Problem[] = [];
-  for (const block of codeBlocks(markdown) as Array<Located<{ info: string; body: string }>>) {
-    if (!block.value.info.startsWith("json") || !block.value.body.includes('"manifestVersion"')) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(block.value.body);
-    } catch (error) {
-      problems.push({ file, line: block.line, message: `This plugin manifest is not valid JSON: ${(error as Error).message}` });
-      continue;
-    }
-    const parsed = PluginManifest.safeParse(value);
-    if (!parsed.success) {
-      problems.push({ file, line: block.line, message: `This plugin manifest would be refused: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}` });
-    } else {
-      const problem = manifestProblem(parsed.data);
-      if (problem) problems.push({ file, line: block.line, message: `This plugin manifest would be refused: ${problem}` });
-    }
-  }
-  return problems;
-}
-
 export const PAGE_CHECKS = {
   paths: checkPaths,
   identifiers: checkIdentifiers,
   scripts: checkScripts,
-  manifests: checkManifestExamples,
 } as const;

@@ -43,7 +43,7 @@ macro_rules! payloads {
     (
         $(#[$meta:meta])*
         $enum:ident, schema: $schema_fn:ident, parse: $parse_fn:ident, unknown: $unknown:literal,
-        { $($wire:literal => $variant:ident($ty:ty)),* $(,)? }
+        { $($(#[doc = $doc:literal])* $wire:literal => $variant:ident($ty:ty)),* $(,)? }
     ) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
@@ -55,6 +55,9 @@ macro_rules! payloads {
         impl $enum {
             /// Every type, in declaration order.
             pub const TYPES: &'static [&'static str] = &[$($wire),*];
+
+            /// Each type's doc comment, in declaration order.
+            pub const DOCS: &'static [&'static str] = &[$(::core::concat!("" $(, $doc, "\n")*)),*];
 
             /// The wire `type` of this payload.
             pub fn kind(&self) -> &'static str {

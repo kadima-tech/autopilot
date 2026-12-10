@@ -18,14 +18,21 @@ pub fn access_grant_state_labels() -> std::collections::BTreeMap<&'static str, &
     .collect()
 }
 
-/// A step the user owns; `credential` is satisfied when the credential is in the vault.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+/// `credential` is satisfied when the credential is in the vault; `manual` when the user says it is done.
+#[crate::contract]
+pub enum AccessSetupStepKind {
+    Manual,
+    Credential,
+}
+
+/// A step the user owns.
+#[crate::view]
 pub struct AccessSetupStep {
     pub id: String,
+    /// Who performs it, as a role ("Repository maintainer"), never a name.
     pub owner: String,
     pub text: String,
-    /// `manual` or `credential`.
-    pub kind: &'static str,
+    pub kind: AccessSetupStepKind,
     pub done: bool,
 }
 
@@ -62,13 +69,16 @@ pub fn access_environment_key(environment: &str) -> String {
 }
 
 /// One grant as the app reads it, never its ciphertext.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[crate::view]
 pub struct AccessGrantView {
     pub id: String,
     pub project_id: String,
+    /// Human environment name, e.g. "Acme / storefront / Production".
     pub environment: String,
+    /// What the environment is, in the agent's words ("cloud project"). Two environments of one
+    /// kind are separate grants.
     pub kind: String,
+    /// The agent's own identity in that environment. Never the user's login.
     pub identity: String,
     pub state: String,
     pub state_label: String,
@@ -82,8 +92,7 @@ pub struct AccessGrantView {
 }
 
 /// One write approved through a grant.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[crate::view]
 pub struct AccessInventoryWrite {
     pub operation: String,
     pub target: String,
@@ -92,14 +101,17 @@ pub struct AccessInventoryWrite {
 }
 
 /// One row of Settings › External access.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[crate::view]
 pub struct AccessInventoryEntry {
-    #[serde(flatten)]
+    #[contract(flatten)]
     pub grant: AccessGrantView,
     pub project_name: String,
+    /// The read scope as the agent described it in its identity proposal; falls back to the
+    /// environment kind.
     pub read_scope: String,
+    /// The conversation that asked, as its title.
     pub source: Option<String>,
+    /// The identity approval waiting on the user, when the grant is awaiting one.
     pub pending_approval_id: Option<String>,
     pub writes: Vec<AccessInventoryWrite>,
 }
@@ -113,7 +125,7 @@ mod tests {
         assert_eq!(access_environment_key("  Acme / Storefront / Production! "), "acme-storefront-production");
         assert_eq!(access_environment_key("--"), "");
         assert_eq!(access_environment_key("Ünïcode db"), "n-code-db");
-        let step = |id: &str, done| AccessSetupStep { id: id.into(), owner: "You".into(), text: id.into(), kind: "manual", done };
+        let step = |id: &str, done| AccessSetupStep { id: id.into(), owner: "You".into(), text: id.into(), kind: AccessSetupStepKind::Manual, done };
         assert_eq!(next_setup_step_text(&[step("a", true), step("b", false)]).as_deref(), Some("You: b"));
         assert_eq!(next_setup_step_text(&[step("a", true)]), None);
         assert_eq!(access_grant_fields("gnt_1", "Prod", "bot", "Ready"), "Environment: Prod\nAgent identity: bot\nGrant: gnt_1 · Ready");

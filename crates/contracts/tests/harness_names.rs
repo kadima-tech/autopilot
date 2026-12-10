@@ -66,7 +66,7 @@ fn quoted(ids: &[String]) -> String {
 
 #[test]
 fn shared_code_names_no_harness() {
-    let found = code_matches(&quoted(&driven_ids()), &["crates/contracts/src", "packages/contracts/src", ":!*.test.ts"]);
+    let found = code_matches(&quoted(&driven_ids()), &["crates/contracts/src"]);
     assert!(found.is_empty(), "harness ids in shared code:\n{}", found.join("\n"));
 }
 

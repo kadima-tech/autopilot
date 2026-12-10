@@ -937,7 +937,7 @@ async fn collect(hub: &WorkerHub, project_id: &str, context: &Value) -> anyhow::
     let db = hub.db();
     let requested = requested_grounding_screens(context);
     let runtime_url = Some(configured_source("AUTOPILOT_WORKBENCH_URL")).filter(|url| !url.is_empty());
-    let runtime_commit = crate::domain::app_update::snapshot()["sha"].as_str().map(js::trim).filter(|sha| !sha.is_empty()).map(str::to_string);
+    let runtime_commit = Some(js::trim(&crate::domain::app_update::snapshot().sha).to_string()).filter(|sha| !sha.is_empty());
     let repo = sqlx::query(
         "select id, name, remote_url, source_path, mirror_path, default_branch from repos where project_id = $1
           order by sort_order asc, created_at asc limit 1",

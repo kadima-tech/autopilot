@@ -44,12 +44,15 @@ impl HarnessSettingKey {
 #[view]
 #[derive(Default)]
 pub struct HarnessSettings {
+    /// Harness adapters projects may use; absent means every ready harness.
     #[contract(optional)]
     pub allowed_harnesses: Option<Vec<String>>,
     #[contract(optional)]
     pub default_harness: Option<String>,
+    /// Account (profile id) per adapter.
     #[contract(optional)]
     pub harness_accounts: Option<IndexMap<String, String>>,
+    /// Model per adapter.
     #[contract(optional)]
     pub harness_models: Option<IndexMap<String, String>>,
     #[contract(optional)]

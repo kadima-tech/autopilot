@@ -104,6 +104,7 @@ pub struct MemorySourceRef {
 pub struct MemoryItem {
     pub id: String,
     pub project_id: String,
+    /// The project that owns the memory; differs from `projectId` only when shared.
     pub owner_project_id: String,
     pub title: String,
     pub statement: String,
@@ -125,6 +126,7 @@ pub struct MemoryItem {
     pub shared_from_project_id: Option<String>,
     /// `mem_… · v2 · pm · 2026-11-12`.
     pub citation: String,
+    /// Present on search results.
     #[contract(optional)]
     pub score: Option<f64>,
     #[contract(optional)]
@@ -192,10 +194,12 @@ pub struct MemoryEmbeddingState {
 
 #[view]
 pub struct MemoryIndexState {
+    /// `building` means a rebuild is running or rows still lack a vector.
     pub status: MemoryIndexStatus,
     pub indexed_at: Option<String>,
     pub pending: i64,
     pub error: Option<String>,
+    /// No embedder is configured in this install; keyword retrieval is active.
     pub embedding: MemoryEmbeddingState,
 }
 

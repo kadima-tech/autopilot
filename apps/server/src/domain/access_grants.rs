@@ -1,6 +1,6 @@
 use anyhow::Result;
 use autopilot_contracts::access_grants::{
-    access_environment_key, access_grant_fields, next_setup_step_text, remaining_setup_steps, AccessGrantView, AccessSetupStep,
+    access_environment_key, access_grant_fields, next_setup_step_text, remaining_setup_steps, AccessGrantView, AccessSetupStep, AccessSetupStepKind,
     ACCESS_SETUP_MODES, ACCESS_WRITE_NEVER_RETAINED,
 };
 use autopilot_contracts::harness_credentials::is_credential_ciphertext;
@@ -117,7 +117,7 @@ pub async fn complete_setup_step(db: &PgPool, grant_id: &str, step_id: &str) -> 
     }
     let Some(step) = grant.setup.iter().find(|candidate| candidate.id == step_id) else { return Ok(Err("Unknown setup step".into())) };
     // The credential step is satisfied by the vault, never by a claim.
-    if step.kind == "credential" {
+    if step.kind == AccessSetupStepKind::Credential {
         return Ok(Err("Store the credential in the vault to finish this step".into()));
     }
     let steps: Vec<AccessSetupStep> =
@@ -148,7 +148,7 @@ pub async fn store_access_credential(db: &PgPool, grant_id: &str, ciphertext: &V
         .execute(&mut *tx)
         .await?;
     let steps: Vec<AccessSetupStep> =
-        grant.setup.iter().map(|step| AccessSetupStep { done: step.done || step.kind == "credential", ..step.clone() }).collect();
+        grant.setup.iter().map(|step| AccessSetupStep { done: step.done || step.kind == AccessSetupStepKind::Credential, ..step.clone() }).collect();
     update_steps(&mut tx, grant_id, &steps).await?;
     let rotated = js::truthy(row.try_get::<Option<Value>, _>("ciphertext")?.as_ref());
     audit(&mut tx, if rotated { "access.credential.rotate" } else { "access.credential.store" }, &grant).await?;
@@ -178,14 +178,14 @@ fn proposal_steps(value: Option<&Value>) -> Vec<AccessSetupStep> {
                 return None;
             }
             let owner = Some(text(step.and_then(|step| step.get("owner")), 80)).filter(|owner| !owner.is_empty()).unwrap_or_else(|| "You".into());
-            Some(AccessSetupStep { id: format!("step_{}", index + 1), owner, text: body, kind: "manual", done: false })
+            Some(AccessSetupStep { id: format!("step_{}", index + 1), owner, text: body, kind: AccessSetupStepKind::Manual, done: false })
         })
         .collect();
     steps.push(AccessSetupStep {
         id: "credential".into(),
         owner: "Environment administrator".into(),
         text: "Store the issued agent credential for this environment in the vault.".into(),
-        kind: "credential",
+        kind: AccessSetupStepKind::Credential,
         done: false,
     });
     steps

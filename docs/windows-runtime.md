@@ -38,7 +38,7 @@ the problems showed up at run time.
 | OS shown in Settings | The raw `win32` string | "Windows", plus a "Not available on Windows" list with the reasons |
 
 The OS names and the "not available" reasons live in one place,
-`OS_LABELS` and `PLATFORM_LIMITS` in `packages/contracts/src/computers.ts`
+`OS_LABELS` and `PLATFORM_LIMITS` in `crates/contracts/src/computers.rs`
 (read by Rust from the generated constants). The worker logs the same text
 when it starts without the feature.
 

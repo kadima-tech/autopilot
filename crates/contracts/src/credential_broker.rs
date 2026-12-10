@@ -151,6 +151,8 @@ pub fn reconnect_reason_label(code: Option<&str>) -> &'static str {
 #[view]
 pub struct BrokerAccountView {
     pub id: String,
+    /// The profile this account was added as; null for an account from before accounts were
+    /// profiles.
     pub profile_id: Option<String>,
     pub harness_id: String,
     pub harness_name: String,
@@ -160,8 +162,11 @@ pub struct BrokerAccountView {
     pub plan_type: Option<String>,
     pub status: BrokerAccountStatus,
     pub status_reason: Option<String>,
+    /// Human explanation of `statusReason`.
     pub reconnect_reason: Option<String>,
+    /// The harness-level subscription evidence gate.
     pub billing_evidence: BillingEvidence,
+    /// What a run on this account is labelled, e.g. `Subscription usage (unverified)`.
     pub billing_label: String,
     pub access_token_expires_at: Option<String>,
     pub last_refresh_at: Option<String>,
@@ -177,15 +182,21 @@ pub struct BrokerHarnessView {
     pub harness_id: String,
     pub harness_name: String,
     pub account: Option<BrokerAccountView>,
+    /// Always present: the label the app shows when the harness has no account.
     pub billing_label: String,
+    /// A clear action, or null when the account is healthy.
     pub action: Option<String>,
 }
 
 #[view]
 pub struct BrokerSettingsView {
+    /// False when the API has no broker key at all; no account can mint.
     pub available: bool,
+    /// Why it is unavailable, or the broker public key fingerprint when it is.
     pub detail: Option<String>,
+    /// The X25519 public key the native app seals the vault key to.
     pub public_key: Option<String>,
+    /// True when the app has sealed the current vault key to the broker.
     pub vault_key_sealed: bool,
     pub accounts: Vec<BrokerAccountView>,
     pub harnesses: Vec<BrokerHarnessView>,

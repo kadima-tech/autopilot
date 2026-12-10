@@ -156,6 +156,7 @@ pub struct DesignDirectionSelectionView {
     pub direction_name: String,
     pub decision: DesignDirectionDecision,
     pub note: String,
+    /// The directions version this decision belongs to.
     pub version_id: String,
     pub version: i64,
     pub decided_at: String,
@@ -173,10 +174,12 @@ pub struct DesignPrototypeLink {
     pub direction_id: String,
     #[contract(min = 1, max = 300)]
     pub direction_name: String,
+    /// The directions version the source direction came from.
     #[contract(min = 1, max = 200)]
     pub source_version_id: String,
     #[contract(positive)]
     pub source_version: i64,
+    /// Same as `sourceVersion`; named for the review surface.
     #[contract(positive)]
     pub iteration: i64,
 }
@@ -219,8 +222,10 @@ pub struct DesignSessionView {
     pub stage: DesignSessionStage,
     pub requested_count: i64,
     pub produced_count: i64,
+    /// The latest directions version, which is the current iteration.
     pub iteration: i64,
     pub selections: Vec<DesignDirectionSelectionView>,
+    /// Directions kept in the latest iteration; what carries into the next stage.
     pub carried_forward: Vec<DesignDirectionSelectionView>,
     pub prototype: DesignPrototypeView,
 }
@@ -264,6 +269,7 @@ pub struct DesignGroundingRepository {
 #[contract]
 pub struct DesignGroundingProvenance {
     pub repository: DesignGroundingRepository,
+    /// Ref the commit was resolved from, e.g. refs/remotes/origin/main.
     #[contract(min = 1, max = 500)]
     pub r#ref: String,
     #[contract(regex("^[0-9a-f]{7,64}$", "i", "a grounding commit must be a git SHA"))]
@@ -272,10 +278,12 @@ pub struct DesignGroundingProvenance {
     pub short_commit: String,
     #[contract(min = 1, max = 100)]
     pub captured_at: String,
+    /// The running app the screenshots were taken from, if any.
     #[contract(max = 2000, nullable)]
     pub runtime_url: Option<String>,
     #[contract(max = 64, nullable)]
     pub runtime_commit: Option<String>,
+    /// True only when both commits are known and equal.
     #[contract(nullable)]
     pub commit_matches_runtime: Option<bool>,
 }
@@ -289,10 +297,13 @@ pub struct DesignGroundingScreen {
     pub name: String,
     #[contract(max = 2000)]
     pub route: String,
+    /// API URL of the captured PNG; null when capture failed.
     #[contract(max = 2000, nullable)]
     pub url: Option<String>,
+    /// UI steps used to reach a state-routed screen, when it needed any.
     #[contract(max = 20, items(max = 200))]
     pub clicks: Option<Vec<String>>,
+    /// Stored attachment id, so a reviewer can resolve the image.
     #[contract(max = 200, nullable)]
     pub attachment_id: Option<String>,
     #[contract(max = 300)]
@@ -387,6 +398,7 @@ pub struct DesignGrounding {
 /// What a proposal reuses, changes and adds.
 #[contract]
 pub struct DesignProposalImpact {
+    /// Names that must resolve against the grounding inventory.
     #[contract(max = 100, items(max = 500))]
     pub reuse: Vec<String>,
     #[contract(max = 100, items(max = 500))]
@@ -495,6 +507,7 @@ pub struct DesignDirectionVariant {
     pub tradeoffs: Vec<String>,
     #[contract(min = 1, max = 5000)]
     pub best_for: String,
+    /// Reuse/change/add summary and any new-pattern justification.
     pub impact: Option<DesignProposalImpact>,
 }
 
@@ -523,6 +536,7 @@ pub struct DesignVisualOption {
     pub body: Option<String>,
     #[contract(max = 100)]
     pub annotations: Option<Vec<DesignAnnotation>>,
+    /// Reuse/change/add summary and any new-pattern justification.
     pub impact: Option<DesignProposalImpact>,
 }
 
@@ -547,16 +561,21 @@ pub struct DesignArtifact {
     pub title: String,
     #[contract(trim, min = 1, max = 2000000)]
     pub body: String,
+    /// The artifact-level reuse/change/add summary for the chosen proposal.
     pub impact: Option<DesignProposalImpact>,
     #[contract(max = 10)]
     pub directions: Option<Vec<DesignDirectionVariant>>,
+    /// Concrete visual designs a reviewer can compare and choose from.
     #[contract(max = 12)]
     pub options: Option<Vec<DesignVisualOption>>,
     #[contract(max = 100)]
     pub annotations: Option<Vec<DesignAnnotation>>,
     pub image: Option<DesignArtifactImage>,
+    /// The current-product evidence this pass started from.
     pub grounding: Option<DesignGrounding>,
+    /// The artifact's current-state section, derived from `grounding`.
     pub current_state: Option<DesignCurrentState>,
+    /// Set on a spec artifact that is a clickable prototype for a direction.
     pub prototype: Option<DesignPrototypeLink>,
     pub meta: Option<Map<String, Value>>,
 }
@@ -610,7 +629,9 @@ pub struct DesignVersionView {
     pub pack_id: Option<String>,
     pub harness: String,
     pub harness_reason: String,
+    /// Which executor produced the artifact. v1 is the built-in compiler.
     pub generator: String,
+    /// The exact stage prompt recorded for provenance.
     pub prompt: String,
     pub notes: String,
     pub status: DesignVersionStatus,
@@ -642,8 +663,10 @@ pub struct DesignGateDecisionView {
 pub struct DesignReviewSummary {
     pub id: String,
     pub project_id: String,
+    /// The design ticket that owns this review.
     pub project_task_id: Option<String>,
     pub project_task_title: Option<String>,
+    /// The feature/implementation ticket this design serves.
     pub design_for_task_id: Option<String>,
     pub design_for_task_title: Option<String>,
     pub intent: DesignIntent,
@@ -654,6 +677,7 @@ pub struct DesignReviewSummary {
     pub pack_name: Option<String>,
     pub status: DesignReviewStatus,
     pub stage: DesignStage,
+    /// The requested directions count for the next/current iteration.
     pub design_count: i64,
     pub session: DesignSessionView,
     pub awaiting_gate: Option<DesignGate>,
@@ -667,6 +691,7 @@ pub struct DesignReviewView {
     #[contract(flatten)]
     pub summary: DesignReviewSummary,
     pub brief: String,
+    /// Current-product evidence attached to this pass; null before a pass starts.
     #[contract(optional)]
     pub grounding: Option<Option<DesignGrounding>>,
     pub stage_versions: IndexMap<DesignStage, Vec<DesignVersionView>>,
@@ -680,6 +705,7 @@ pub struct DesignReviewView {
     pub last_error: Option<String>,
     #[contract(optional)]
     pub executions: Option<Vec<DesignExecutionView>>,
+    /// A chronological transcript derived from the immutable review record.
     #[contract(optional)]
     pub conversation: Option<Vec<DesignConversationEntry>>,
     pub created_at: String,
@@ -699,6 +725,7 @@ pub struct DesignQuestion {
     pub multiple: Option<bool>,
     /// Defaults to true.
     pub allow_text: Option<bool>,
+    /// What the agent will assume if the question goes unanswered.
     #[contract(max = 2000)]
     pub assumption: Option<String>,
 }
@@ -756,10 +783,13 @@ pub struct DesignConversationEntry {
     pub body: String,
     pub stage: Option<DesignStage>,
     pub version_id: Option<String>,
+    /// The design turn this user message triggered, when the record still knows it.
     #[contract(optional)]
     pub turn_id: Option<Option<String>>,
+    /// Structured questions a turn stopped on; the reviewer answers them inline.
     #[contract(optional)]
     pub questions: Option<Vec<DesignQuestion>>,
+    /// Whether a later turn has already followed these questions.
     #[contract(optional)]
     pub answered: Option<bool>,
     pub created_at: String,
@@ -818,11 +848,13 @@ pub struct DesignExecutionView {
     pub stage: DesignStage,
     pub status: DesignExecutionStatus,
     pub harness: String,
+    /// Model the stage ran with; empty means the harness default.
     #[contract(optional)]
     pub model: Option<String>,
     pub notes: String,
     pub progress: String,
     pub error: Option<String>,
+    /// Set when the turn completed by asking the reviewer instead of producing an artifact.
     #[contract(optional)]
     pub questions: Option<Vec<DesignQuestion>>,
     pub created_at: String,
@@ -834,11 +866,15 @@ pub struct DesignExecutionView {
 pub struct DesignHarnessCapability {
     pub adapter: String,
     pub name: String,
+    /// Detection state as the runtime reported it.
     pub status: crate::harness::HarnessStatus,
+    /// Whether the project's harness policy permits this adapter.
     pub allowed: bool,
     pub modes: Vec<DesignOutputMode>,
     pub needs: Vec<DesignHarnessNeed>,
+    /// Human-readable reason this harness is or is not qualified.
     pub reason: String,
+    /// Live model list; omitted by older control planes and treated as unavailable.
     #[contract(optional)]
     pub models: Option<HarnessModelCatalog>,
 }
@@ -890,6 +926,7 @@ pub struct DesignCapabilityView {
     pub modes: Vec<DesignModeOffering>,
     pub packs: Vec<DesignPackOffering>,
     pub harnesses: Vec<DesignHarnessCapability>,
+    /// Built-in prompts are always offered when at least one mode is available.
     pub builtin: DesignBuiltinOffering,
     pub generated_at: String,
 }

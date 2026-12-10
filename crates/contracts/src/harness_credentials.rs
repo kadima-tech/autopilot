@@ -161,8 +161,10 @@ pub struct SealedBoxEnvelope {
     pub v: u8,
     #[contract(literal = SEALED_BOX_ALGORITHM)]
     pub alg: String,
+    /// `x25519:<base64url>` ephemeral public key.
     #[contract(id)]
     pub ephemeral_public_key: String,
+    /// base64url of the XSalsa20-Poly1305 ciphertext (includes the tag).
     #[contract(id)]
     pub ciphertext: String,
 }
@@ -183,8 +185,10 @@ pub struct CredentialCiphertext {
     pub v: u8,
     #[contract(literal = CREDENTIAL_AEAD_ALGORITHM)]
     pub alg: String,
+    /// base64url of the 24-byte XChaCha20 nonce.
     #[contract(id)]
     pub nonce: String,
+    /// base64url of the ciphertext plus Poly1305 tag.
     #[contract(id)]
     pub ciphertext: String,
 }
@@ -205,10 +209,13 @@ pub struct RecoveryWrap {
     pub v: u8,
     #[contract(literal = RECOVERY_AEAD_ALGORITHM)]
     pub alg: String,
+    /// base64url of the HKDF salt.
     #[contract(id)]
     pub salt: String,
+    /// base64url of the 24-byte XChaCha20 nonce.
     #[contract(id)]
     pub nonce: String,
+    /// base64url of the wrapped vault key plus Poly1305 tag.
     #[contract(id)]
     pub ciphertext: String,
 }

@@ -19,7 +19,8 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::{iso, stored_object};
-use crate::domain::initiatives::{list_initiatives, InitiativeView};
+use crate::domain::initiatives::list_initiatives;
+use autopilot_contracts::initiatives::InitiativeView;
 use crate::domain::{agent_threads, views};
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -43,7 +44,7 @@ fn supervisor_initiative(initiative: &InitiativeView) -> SupervisorInitiative {
         owner: initiative.owner.clone(),
         status: initiative.status.as_str().to_string(),
         status_label: initiative.status_label.to_string(),
-        tone: initiative.tone.to_string(),
+        tone: initiative.tone.as_str().to_string(),
         headline: initiative.headline.clone(),
         updated_at: initiative.updated_at.clone(),
     }

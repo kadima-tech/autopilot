@@ -212,7 +212,9 @@ pub struct VoiceRoute {
     /// One of `VOICE_ROUTE_REASONS`.
     pub reason: String,
     /// With `low_confidence`: how sure Jev was, and what it needed to be.
+    #[contract(optional)]
     pub confidence: Option<f64>,
+    #[contract(optional)]
     pub threshold: Option<f64>,
 }
 

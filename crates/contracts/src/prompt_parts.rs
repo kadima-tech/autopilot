@@ -5,6 +5,9 @@ use crate::design_review::DesignHandoffReference;
 use crate::pr_skill::{compose_agent_prompt, design_handoff_section, AgentPromptInput};
 use crate::{contract, view};
 
+/// Prompt text every Autopilot agent run is built from, keyed by part. A chat surface declares
+/// which parts it grants; `composePrompt` lays them out for the harness. Harnesses with a real
+/// system-prompt channel take `system` plus `task`; single-channel harnesses take `combined`.
 #[contract]
 pub enum PromptPartId {
     #[contract(rename = "rules.worktree")]

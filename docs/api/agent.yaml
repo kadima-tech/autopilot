@@ -1722,7 +1722,7 @@ components:
       required: true
       content:
         application/json:
-          schema: { $ref: "#/components/schemas/MemoryCandidateSchema" }
+          schema: { $ref: "#/components/schemas/MemoryCandidateInput" }
           example: { statement: The notes API stores notes in memory only., evidence: src/store.ts, tags: [storage] }
     AgentOpenChange:
       required: true

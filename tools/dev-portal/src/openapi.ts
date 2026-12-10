@@ -1,4 +1,21 @@
-/** Hand-written per area in `docs/api/`; the code supplies which routes exist, who may call them, and schemas no area defines. */
+/**
+ * The HTTP API reference as OpenAPI 3.1.
+ *
+ * Written by hand, one file per area, in `docs/api/`: `openapi.yaml` holds what
+ * every area shares (info, security schemes, common responses) and lists the
+ * areas in order; `docs/api/<area>.yaml` documents that area's routes. The
+ * code supplies everything else, so it is never restated:
+ *
+ * - which routes exist (`routes.ts`): every registered route must be
+ *   documented, and nothing else;
+ * - who may call each (`isPublicRoute`) and which process serves it;
+ * - the schemas of named types: a `$ref` to `#/components/schemas/Foo` that
+ *   no area defines is the contracts crate's type of that name (`typeschema.ts`).
+ *
+ * The bundle is written to `docs/portal/reference/openapi.json`, which the
+ * portal renders and publishes, and which the contract tests
+ * (`src/contract/*.test.ts`) hold the running API to.
+ */
 import { readdirSync } from "node:fs";
 import { code, relativePath, table } from "./markdown";
 import { parse as parseYaml } from "yaml";
@@ -180,7 +197,7 @@ export function bundleOpenApi(): Bundle {
   }
   for (const [name, schema] of types.schemas) spec.components.schemas[name] ??= schema;
   for (const name of missing) {
-    problems.push({ file: API_DIR, message: `#/components/schemas/${name} is neither defined in ${API_DIR} nor a zod schema or type exported by the contracts.`, check: "openapi" });
+    problems.push({ file: API_DIR, message: `#/components/schemas/${name} is neither defined in ${API_DIR} nor a contract or view in crates/contracts.`, check: "openapi" });
   }
   for (const ref of refsIn(spec)) {
     if (ref.startsWith("#/components/schemas/") && missing.has(ref.slice(21))) continue;

@@ -7,14 +7,14 @@
 > records `blocked` with the missing access, the needs-you item.
 > `autopilot pr open --reproduced …` must carry the same reproduction's output
 > after the change, and the pull request gains its before and after
-> (`packages/contracts/src/discovery.ts`, `apps/plugin-host/src/domain/discovery.ts`).
+> (`crates/contracts/src/discovery.rs`, `apps/plugin-host/src/domain/discovery.ts`).
 > The "platform before user" rule is in AGENTS.md and the run rules. Step 2 (§3.3) is implemented: a report
 > names the computer (machine id and its runtime), a report from a failed
 > call carries that call with a symptom key, and a follow-up links the earlier
 > issues and their pull requests (reproductions follow with step 3). Step 1
 > (§3.1, §3.2, §5) is implemented for computers and apps on them:
 > `autopilot investigate targets|request|read|run|watch|output|stop`
-> (`packages/contracts/src/investigate.ts` and its Rust port decide each call;
+> (`crates/contracts/src/investigate.rs` and its Rust port decide each call;
 > `apps/plugin-host/src/domain/investigate.ts` keeps targets, rules and watches; the
 > worker runs `investigate.exec` outside any checkout), the approval beside
 > the command, the watching bar and Settings › Access. Step 4 is
@@ -28,7 +28,7 @@
 > is listed and revocable in Settings › Access, and every write through it
 > asks (§6 amendment). Tickets: #589 (step 1), #590 (2), #591 (3), #592 (4), #593 (5), #594 (6). Extends #555 ("Agents
 > should request access to things they don't have yet") and builds on the
-> shipped access grants from #398 (`packages/contracts/src/access-grants.ts`).
+> shipped access grants from #398 (`crates/contracts/src/access_grants.rs`).
 >
 > **Trigger:** two workstreams on the canvas capture failure (#573, #583)
 > each fixed something real, passed their suites and merged. The user still

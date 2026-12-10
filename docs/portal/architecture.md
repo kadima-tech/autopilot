@@ -94,9 +94,8 @@ step:
 ## Contracts
 
 Everything that crosses a process boundary is defined once, in
-`crates/contracts` (Rust, used by the server, the worker and the native app).
-`packages/contracts` keeps TypeScript types and zod schemas for the docs
-portal only. Worker messages
+`crates/contracts` (Rust, used by the server, the worker and the native app,
+and read by the docs portal). Worker messages
 (`ControlToWorker`, `WorkerToControl`), command payloads, chat parts and
 harness definitions are all there.
 

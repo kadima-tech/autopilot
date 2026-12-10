@@ -1,7 +1,5 @@
 //! The wire contract: the schemas, read models and shared rules the server,
-//! the worker and the native app agree on.
-//! Fixtures in `crates/contracts/data/fixtures` pin the wire behaviour; a
-//! deliberate change updates them in the same commit.
+//! the worker, the native app and the docs portal agree on.
 
 // `#[contract]` expands to `::autopilot_contracts::...` paths, which must also resolve here.
 extern crate self as autopilot_contracts;
@@ -11,6 +9,8 @@ pub use autopilot_contracts_derive::{contract, view};
 pub mod access_grants;
 pub mod applications;
 pub mod schema;
+#[cfg(feature = "docs")]
+pub mod docs;
 pub mod database;
 pub mod serde_helpers;
 pub mod js;
