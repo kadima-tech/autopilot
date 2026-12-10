@@ -804,7 +804,7 @@ mod tests {
         };
         let brief = debt_ticket_brief(&item);
         assert_eq!(brief["title"], "Resolve technical debt: Slow query");
-        assert_eq!(brief["objective"], "N+1.\n\nWhere: src/db.ts\nWhy it matters: Latency.\nPriority: medium\nFound after merging Add the queue (https://example.com/pr/7).");
+        assert_eq!(brief["objective"], "N+1.\n\nWhere: src/db.ts\nWhy it matters: Latency.\nPriority: medium\nFound after merging Add the queue (https://example.com/pr/7).\n\nTechnical debt item: debt_1");
     }
 
     #[test]
