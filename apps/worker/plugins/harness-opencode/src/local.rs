@@ -50,8 +50,19 @@ pub fn local_model(model: &str, base_setting: Option<&str>) -> Result<Option<Loc
     if !local {
         return Ok(None);
     }
-    let base_url = openai_base(base_setting.or(Some(DEFAULT_BASE)))?;
+    let env_host = raw_var("OLLAMA_HOST");
+    let base_url = openai_base(base_setting.or(env_host.as_deref()).or(Some(DEFAULT_BASE)))?;
     Ok(Some(LocalModel { model: format!("{PROVIDER}/{model_id}"), model_id: model_id.to_owned(), base_url }))
+}
+
+/// What the server stores on a lease is `<harness>/<native id>`, so `opencode/ollama/qwen4:35b` means the native id `ollama/qwen4:35b`.
+/// A bare `opencode/<name>` is OpenCode's own hosted provider and stays as it is.
+pub fn native_model(model: &str) -> &str {
+    let model = model.trim();
+    match model.strip_prefix("opencode/") {
+        Some(rest) if rest.contains('/') => rest,
+        _ => model,
+    }
 }
 
 pub fn tags_url(base: &str) -> String {
@@ -105,6 +116,38 @@ pub async fn discover(probe: &dyn ModelProbe) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
+fn has_model(body: &Value, wanted: &str) -> bool {
+    let latest = format!("{wanted}:latest");
+    let rows = body.get("models").and_then(Value::as_array).or_else(|| body.get("data").and_then(Value::as_array));
+    rows.is_some_and(|rows| rows.iter().filter_map(model_name).any(|name| name == wanted || name == latest))
+}
+
+/// Fails with a plain message when the server is down or the model is not installed, instead of OpenCode's generic "Unexpected server error".
+pub async fn preflight(probe: &dyn ModelProbe, local: &LocalModel) -> Result<(), String> {
+    let host = host_label(&local.base_url);
+    let result = probe.fetch_json(&tags_url(&local.base_url), &[]).await;
+    if result.status == 0 {
+        return Err(format!(
+            "The local model server at {host} is not reachable. Start it (for Ollama: `ollama serve`) or set OLLAMA_HOST or the harness baseUrl setting to where it runs, then start the run again."
+        ));
+    }
+    if result.error.is_some() {
+        return Err(format!(
+            "The local model server at {host} answered {} to the model list request, so it does not look like an Ollama server. Check the address.",
+            result.error.unwrap_or_default()
+        ));
+    }
+    if !has_model(&result.body, &local.model_id) {
+        let installed: Vec<String> = parse_local_models(&result.body).into_iter().map(|model| model.label).collect();
+        let have = if installed.is_empty() { "none".to_owned() } else { installed.join(", ") };
+        return Err(format!(
+            "The model {id} is not installed on the local model server at {host} (installed: {have}). Run `ollama pull {id}`, or choose an installed model.",
+            id = local.model_id
+        ));
+    }
+    Ok(())
+}
+
 pub fn merge_models(catalog: &mut HarnessModelCatalog, extra: Vec<HarnessModel>) {
     if extra.is_empty() {
         return;
@@ -128,20 +171,15 @@ pub fn merge_models(catalog: &mut HarnessModelCatalog, extra: Vec<HarnessModel>)
     }
 }
 
-fn model_entry(model_id: &str, current: bool) -> Value {
-    let limit = json!({ "context": CONTEXT_TOKENS, "output": OUTPUT_TOKENS });
-    if current {
-        json!({ "name": model_id, "limit": limit, "capabilities": { "tools": true } })
-    } else {
-        json!({ "name": model_id, "tool_call": true, "limit": limit })
-    }
+fn model_entry(model_id: &str) -> Value {
+    json!({ "name": model_id, "tool_call": true, "limit": { "context": CONTEXT_TOKENS, "output": OUTPUT_TOKENS } })
 }
 
-fn upsert_model(provider: &mut Value, model_id: &str, current: bool) {
+fn upsert_model(provider: &mut Value, model_id: &str) {
     let Some(object) = provider.as_object_mut() else { return };
     let models = object.entry("models").or_insert_with(|| Value::Object(Map::new()));
     if let Some(models) = models.as_object_mut() {
-        models.insert(model_id.to_owned(), model_entry(model_id, current));
+        models.insert(model_id.to_owned(), model_entry(model_id));
     }
 }
 
@@ -187,30 +225,7 @@ pub fn merge_provider(mut existing: Value, base_url: &str, model_id: &str) -> Re
                 options.entry("apiKey").or_insert_with(|| json!("ollama"));
             }
         }
-        upsert_model(entry, model_id, false);
-    }
-    {
-        let root = object_mut(&mut existing);
-        let providers = root.entry("providers").or_insert_with(|| Value::Object(Map::new()));
-        if !providers.is_object() {
-            *providers = Value::Object(Map::new());
-        }
-        let entry = providers.as_object_mut().expect("just set").entry(PROVIDER).or_insert_with(|| json!({ "name": "Ollama", "settings": {} }));
-        if !entry.is_object() {
-            *entry = json!({ "name": "Ollama", "settings": {} });
-        }
-        if let Some(object) = entry.as_object_mut() {
-            object.entry("name").or_insert_with(|| json!("Ollama"));
-            let settings = object.entry("settings").or_insert_with(|| Value::Object(Map::new()));
-            if !settings.is_object() {
-                *settings = Value::Object(Map::new());
-            }
-            if let Some(settings) = settings.as_object_mut() {
-                settings.insert("baseURL".into(), json!(base_url));
-                settings.entry("apiKey").or_insert_with(|| json!("ollama"));
-            }
-        }
-        upsert_model(entry, model_id, true);
+        upsert_model(entry, model_id);
     }
     if existing.get("$schema").is_none() {
         object_mut(&mut existing).insert("$schema".into(), json!("https://opencode.ai/config.json"));
@@ -238,6 +253,7 @@ pub async fn write_provider(config_home: &Path, base_url: &str, model_id: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use autopilot_worker_kit::http::FetchJsonResult;
     use serde_json::json;
 
     #[test]
@@ -264,6 +280,47 @@ mod tests {
         assert_eq!(named.model, "ollama/qwen4:35b");
         assert_eq!(named.base_url, "http://mac.local:11434/v1");
         assert!(local_model("provider/model", Some("http://mac.local:11434")).unwrap().is_none());
+    }
+
+    struct Fixed(FetchJsonResult);
+
+    #[async_trait::async_trait]
+    impl ModelProbe for Fixed {
+        async fn run(&self, _: &str, _: &[String], _: &autopilot_worker_kit::env::Env) -> autopilot_worker_kit::models::CommandResult {
+            unreachable!()
+        }
+        async fn fetch_json(&self, _: &str, _: &[(String, String)]) -> FetchJsonResult {
+            FetchJsonResult { status: self.0.status, body: self.0.body.clone(), retry_after: None, error: self.0.error.clone() }
+        }
+        async fn read_json(&self, _: &Path) -> Option<Value> {
+            None
+        }
+    }
+
+    fn reply(status: u16, body: Value, error: Option<&str>) -> Fixed {
+        Fixed(FetchJsonResult { status, body, retry_after: None, error: error.map(str::to_owned) })
+    }
+
+    #[test]
+    fn a_stored_lease_model_loses_only_the_harness_prefix() {
+        assert_eq!(native_model("opencode/ollama/qwen4:35b-a3b-nvfp4"), "ollama/qwen4:35b-a3b-nvfp4");
+        assert_eq!(native_model("opencode/big-pickle"), "opencode/big-pickle");
+        assert_eq!(native_model("ollama/qwen4:35b"), "ollama/qwen4:35b");
+        assert_eq!(native_model("anthropic/claude-sonnet-4"), "anthropic/claude-sonnet-4");
+    }
+
+    #[tokio::test]
+    async fn a_down_server_or_missing_model_fails_with_a_plain_message() {
+        let local = local_model("ollama/qwen4:35b-a3b-nvfp4", None).unwrap().unwrap();
+        let down = preflight(&reply(0, Value::Null, Some("network request failed")), &local).await.unwrap_err();
+        assert!(down.contains("127.0.0.1:11434 is not reachable") && down.contains("ollama serve"), "{down}");
+        let wrong = preflight(&reply(404, Value::Null, Some("HTTP 404")), &local).await.unwrap_err();
+        assert!(wrong.contains("HTTP 404"), "{wrong}");
+        let missing = preflight(&reply(200, json!({ "models": [{ "name": "other:7b" }] }), None), &local).await.unwrap_err();
+        assert!(missing.contains("ollama pull qwen4:35b-a3b-nvfp4") && missing.contains("other:7b"), "{missing}");
+        preflight(&reply(200, json!({ "models": [{ "name": "qwen4:35b-a3b-nvfp4" }] }), None), &local).await.unwrap();
+        let bare = local_model("ollama/qwen4", None).unwrap().unwrap();
+        preflight(&reply(200, json!({ "models": [{ "name": "qwen4:latest" }] }), None), &bare).await.unwrap();
     }
 
     #[test]
@@ -298,11 +355,8 @@ mod tests {
         assert_eq!(next["provider"]["ollama"]["options"]["apiKey"], "ollama");
         assert_eq!(next["provider"]["ollama"]["models"]["qwen4:35b"]["limit"]["context"], 65536);
         assert_eq!(next["provider"]["ollama"]["models"]["qwen4:35b"]["tool_call"], true);
-        assert!(next["provider"]["ollama"]["models"]["qwen4:35b"].get("capabilities").is_none());
+        assert!(next.get("providers").is_none(), "OpenCode 1.18 rejects unknown top-level keys");
         assert_eq!(next["provider"]["ollama"]["models"]["kept:7b"]["name"], "kept");
-        assert_eq!(next["providers"]["ollama"]["settings"]["baseURL"], "http://127.0.0.1:11434/v1");
-        assert_eq!(next["providers"]["ollama"]["models"]["qwen4:35b"]["capabilities"]["tools"], true);
-        assert!(next["providers"]["ollama"].get("package").is_none());
         assert_eq!(next["$schema"], "https://opencode.ai/config.json");
         assert!(merge_provider(json!(["nope"]), "http://127.0.0.1:11434/v1", "qwen").is_err());
     }
