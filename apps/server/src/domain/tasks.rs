@@ -292,7 +292,7 @@ async fn create_workstream_task(
     continuing: Option<&Continuing>,
     kind: Option<WorkstreamKind>,
 ) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(reach.db, &payload.project_id, create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind)).await?
+    crate::profile_scope::for_owner(reach.db, &payload.project_id, Box::pin(create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind))).await?
 }
 
 async fn create_workstream_task_as_owner(
@@ -690,7 +690,7 @@ async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> 
 /// allows it (the ticket's own choice wins), and the previous task's gate.
 /// It acts as its workstream's profile ([`create_workstream_task`]).
 pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(db, workstream_id, start_continuation_as_owner(db, workstream_id, text, actor_id, attachments, mode)).await?
+    crate::profile_scope::for_owner(db, workstream_id, Box::pin(start_continuation_as_owner(db, workstream_id, text, actor_id, attachments, mode))).await?
 }
 
 async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
@@ -861,7 +861,7 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
 /// and keeps its harness unless the ticket's choice or the project changed.
 /// It acts as the run's profile ([`create_workstream_task`]).
 pub async fn retry_task(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
-    crate::profile_scope::for_owner(db, run_id, retry_task_as_owner(db, run_id, actor_id)).await?
+    crate::profile_scope::for_owner(db, run_id, Box::pin(retry_task_as_owner(db, run_id, actor_id))).await?
 }
 
 async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
