@@ -1714,3 +1714,9 @@ alter table environment_releases add column if not exists failed_step text
 -- control-plane restart before the run is finished then finishes it from
 -- this instead of queuing the run to run again (`lease_fence::recover`).
 alter table leases add column if not exists completion jsonb
+
+-- migration
+-- A node turn asks before a tool call with its own bearer token, and keeps the
+-- calls it was refused, so a review that lacked access says so.
+alter table node_turns add column if not exists tool_token text;
+alter table node_turns add column if not exists access_denied jsonb not null default '[]'::jsonb

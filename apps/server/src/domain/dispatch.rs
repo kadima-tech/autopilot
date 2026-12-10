@@ -262,7 +262,7 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
         if turn.workstream_id.as_ref().is_some_and(|id| busy.contains(id)) {
             continue;
         }
-        if let Some(mut lease) = node_turns::claim_turn(hub.db(), &context.plugin_host, &context.data_dir, &slot.runtime_id, node_turns::Reaches { git: slot.git, forge_workspace: slot.forge_workspace }, &turn.id).await? {
+        if let Some(mut lease) = node_turns::claim_turn(hub.db(), &context.plugin_host, (&context.data_dir, &context.public_url), &slot.runtime_id, node_turns::Reaches { git: slot.git, forge_workspace: slot.forge_workspace }, &turn.id).await? {
             if slot.git {
                 lease["workspace"]["transport"] = json!("git");
             }
