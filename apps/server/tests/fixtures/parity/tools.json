@@ -8,7 +8,7 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
-          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
           "executable": true,
           "grants": [
             {
@@ -59,7 +59,7 @@
           "versions": [
             {
               "createdAt": "<generated>",
-              "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
               "name": "Act on a debt item the user answered",
               "parameters": [
                 {
@@ -248,7 +248,7 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
-          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
           "executable": true,
           "grants": [
             {
@@ -274,7 +274,7 @@
               "type": "string"
             },
             {
-              "description": "solve or prioritise.",
+              "description": "solve, prioritise, resolve or dismiss.",
               "name": "kind",
               "required": true,
               "type": "string"
@@ -299,7 +299,7 @@
           "versions": [
             {
               "createdAt": "<generated>",
-              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
               "name": "Ask the user about a debt item",
               "parameters": [
                 {
@@ -309,7 +309,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "solve or prioritise.",
+                  "description": "solve, prioritise, resolve or dismiss.",
                   "name": "kind",
                   "required": true,
                   "type": "string"
@@ -2872,7 +2872,7 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
-          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
           "executable": true,
           "grants": [
             {
@@ -2923,7 +2923,7 @@
           "versions": [
             {
               "createdAt": "<generated>",
-              "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
               "name": "Act on a debt item the user answered",
               "parameters": [
                 {
@@ -3112,7 +3112,7 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
-          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
           "executable": true,
           "grants": [
             {
@@ -3138,7 +3138,7 @@
               "type": "string"
             },
             {
-              "description": "solve or prioritise.",
+              "description": "solve, prioritise, resolve or dismiss.",
               "name": "kind",
               "required": true,
               "type": "string"
@@ -3163,7 +3163,7 @@
           "versions": [
             {
               "createdAt": "<generated>",
-              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
               "name": "Ask the user about a debt item",
               "parameters": [
                 {
@@ -3173,7 +3173,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "solve or prioritise.",
+                  "description": "solve, prioritise, resolve or dismiss.",
                   "name": "kind",
                   "required": true,
                   "type": "string"
@@ -5755,7 +5755,7 @@
           "source": "environment"
         },
         {
-          "available": false,
+          "available": true,
           "label": "GH_TOKEN (environment)",
           "ref": "env:GH_TOKEN",
           "source": "environment"
@@ -5800,7 +5800,7 @@
           "source": "environment"
         },
         {
-          "available": false,
+          "available": true,
           "label": "GH_TOKEN (environment)",
           "ref": "env:GH_TOKEN",
           "source": "environment"
@@ -5962,7 +5962,7 @@
           "version": 1.0
         },
         {
-          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
           "grantId": "<generated>",
           "handler": "autopilot.tech-debt.act",
           "key": "autopilot.tech-debt.act",
@@ -5975,7 +5975,7 @@
           "version": 1.0
         },
         {
-          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
           "grantId": "<generated>",
           "handler": "autopilot.tech-debt.ask",
           "key": "autopilot.tech-debt.ask",
@@ -6717,7 +6717,7 @@
           "version": 1.0
         },
         {
-          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
           "grantId": "<generated>",
           "handler": "autopilot.tech-debt.act",
           "key": "autopilot.tech-debt.act",
@@ -6730,7 +6730,7 @@
           "version": 1.0
         },
         {
-          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
           "grantId": "<generated>",
           "handler": "autopilot.tech-debt.ask",
           "key": "autopilot.tech-debt.ask",
@@ -6970,7 +6970,7 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
-          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
           "executable": true,
           "grants": [
             {
@@ -7021,7 +7021,7 @@
           "versions": [
             {
               "createdAt": "<generated>",
-              "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
               "name": "Act on a debt item the user answered",
               "parameters": [
                 {
@@ -7210,7 +7210,7 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
-          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
           "executable": true,
           "grants": [
             {
@@ -7236,7 +7236,7 @@
               "type": "string"
             },
             {
-              "description": "solve or prioritise.",
+              "description": "solve, prioritise, resolve or dismiss.",
               "name": "kind",
               "required": true,
               "type": "string"
@@ -7261,7 +7261,7 @@
           "versions": [
             {
               "createdAt": "<generated>",
-              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
               "name": "Ask the user about a debt item",
               "parameters": [
                 {
@@ -7271,7 +7271,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "solve or prioritise.",
+                  "description": "solve, prioritise, resolve or dismiss.",
                   "name": "kind",
                   "required": true,
                   "type": "string"

@@ -520,7 +520,7 @@
       {
         "created_by": "plugin:autopilot.tech-debt",
         "current_version": 1.0,
-        "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+        "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
         "grants": [
           {
             "by": "plugin:autopilot.tech-debt",
@@ -561,7 +561,7 @@
       {
         "created_by": "plugin:autopilot.tech-debt",
         "current_version": 1.0,
-        "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+        "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
         "grants": [
           {
             "by": "plugin:autopilot.tech-debt",
@@ -579,7 +579,7 @@
             "type": "string"
           },
           {
-            "description": "solve or prioritise.",
+            "description": "solve, prioritise, resolve or dismiss.",
             "name": "kind",
             "required": true,
             "type": "string"
@@ -8877,7 +8877,7 @@
       {
         "created_by": "plugin:autopilot.tech-debt",
         "current_version": 1.0,
-        "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+        "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
         "grants": [
           {
             "by": "plugin:autopilot.tech-debt",
@@ -8918,7 +8918,7 @@
       {
         "created_by": "plugin:autopilot.tech-debt",
         "current_version": 1.0,
-        "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+        "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
         "grants": [
           {
             "by": "plugin:autopilot.tech-debt",
@@ -8936,7 +8936,7 @@
             "type": "string"
           },
           {
-            "description": "solve or prioritise.",
+            "description": "solve, prioritise, resolve or dismiss.",
             "name": "kind",
             "required": true,
             "type": "string"
@@ -13976,7 +13976,7 @@
       {
         "created_by": "plugin:autopilot.tech-debt",
         "current_version": 1.0,
-        "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+        "description": "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
         "grants": [
           {
             "by": "plugin:autopilot.tech-debt",
@@ -14017,7 +14017,7 @@
       {
         "created_by": "plugin:autopilot.tech-debt",
         "current_version": 1.0,
-        "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+        "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
         "grants": [
           {
             "by": "plugin:autopilot.tech-debt",
@@ -14035,7 +14035,7 @@
             "type": "string"
           },
           {
-            "description": "solve or prioritise.",
+            "description": "solve, prioritise, resolve or dismiss.",
             "name": "kind",
             "required": true,
             "type": "string"

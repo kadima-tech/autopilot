@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin, NativeStorage, NativeTool, WorkflowCall};
 use super::node_kit::{self, bounded, list_field, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
 use crate::domain::hosted_commands::Reach;
+use crate::domain::project_notes::{file_system_note, update_system_note};
 use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
 use crate::plugin_host::ToolCaller;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
@@ -47,7 +48,7 @@ const SCANNER_INSTRUCTIONS: [&str; 4] = [
     OUTPUT,
 ];
 
-const PM_INSTRUCTIONS: &str = "Technical debt. If the autopilot.tech-debt tools are offered to you, the project keeps a record of technical debt found after merges and by codebase scans. Read it with autopilot.tech-debt.list; start a scan with autopilot.tech-debt.scan only when the user asks for one.\nNever solve or reprioritise a debt item on your own. To propose solving one (starting a workstream for it) or prioritising it, call autopilot.tech-debt.ask, put the question to the user in your reply and stop. Only after they answer, call autopilot.tech-debt.act. A yes to solving gives you a ticket brief: propose it with planning.action, so the project's autonomy and worker-start rules still apply. A failed or missing debt check is never a reason to hold up a ticket or a merge.";
+const PM_INSTRUCTIONS: &str = "Technical debt. If the autopilot.tech-debt tools are offered to you, the project keeps a record of technical debt found after merges and by codebase scans. Read it with autopilot.tech-debt.list; start a scan with autopilot.tech-debt.scan only when the user asks for one.\nNever solve or reprioritise a debt item on your own. To propose solving one (starting a workstream for it), prioritising it, marking it resolved or dismissing it, call autopilot.tech-debt.ask, put the question to the user in your reply and stop. Only after they answer, call autopilot.tech-debt.act. A yes to solving gives you a ticket brief: propose it with planning.action, so the project's autonomy and worker-start rules still apply. A failed or missing debt check is never a reason to hold up a ticket or a merge.";
 
 const PRIORITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 const ORIGINS: [&str; 3] = ["shortcut", "code_change", "existing"];
@@ -175,7 +176,7 @@ pub fn debt_ticket_brief(item: &DebtItem) -> Value {
     } else {
         "Found by a codebase scan.".to_string()
     };
-    let objective = [item.description.clone(), String::new(), format!("Where: {}", item.location), format!("Why it matters: {}", item.why_it_matters), format!("Priority: {}", item.priority), from].join("\n");
+    let objective = [item.description.clone(), String::new(), format!("Where: {}", item.location), format!("Why it matters: {}", item.why_it_matters), format!("Priority: {}", item.priority), from, String::new(), ticket_marker(&item.id)].join("\n");
     json!({ "title": js::truncate(&format!("Resolve technical debt: {}", item.title), 300), "objective": objective })
 }
 
@@ -261,6 +262,9 @@ pub async fn on_merged(reach: &Reach<'_>, project_id: &str, payload: &Value, nod
 /// `diff` is none when the change names no remote.
 pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: Option<std::result::Result<Value, String>>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let workstream_id = text(payload, "workstreamId");
+    if let Some(id) = &workstream_id {
+        close_solved_by(db, project_id, id, text(payload, "taskId").as_deref(), &js::now_iso()).await;
+    }
     let title = text(payload, "title").unwrap_or_else(|| "the merged change".into());
     let number = payload.get("number").and_then(Value::as_i64);
     let url = text(payload, "url");
@@ -363,12 +367,20 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
         return Ok(saved);
     };
     let mut found = 0;
+    let mut reported: Vec<DebtItem> = Vec::new();
     for finding in &output.findings {
         let id = item_id(project_id, &finding.location, &finding.title);
         // A finding already on record keeps its priority, status and any question put to the user.
         let item = match store.item(project_id, &id).await? {
+            // Found again after it was solved: it came back, so it is open again and reported again. A dismissed item stays dismissed.
+            Some(existing) if existing.status == "done" => {
+                let item = DebtItem { description: finding.description.clone(), why_it_matters: finding.why_it_matters.clone(), status: "open".into(), source: source.clone(), updated_at: now.to_string(), ..existing };
+                reported.push(item.clone());
+                item
+            }
             Some(existing) => DebtItem { description: finding.description.clone(), why_it_matters: finding.why_it_matters.clone(), updated_at: now.to_string(), ..existing },
-            None => DebtItem {
+            None => {
+              let item = DebtItem {
                 id,
                 project_id: project_id.to_string(),
                 title: finding.title.clone(),
@@ -384,11 +396,15 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
                 ticket_id: None,
                 workstream_id: None,
                 proposal: None,
-            },
+              };
+              reported.push(item.clone());
+              item
+            }
         };
         store.put_item(&item).await?;
         found += 1;
     }
+    report_new_items(store.0.db, project_id, turn_id, &source, &reported).await;
     let state = match (output.checked, output.could_not_inspect.is_empty()) {
         (true, true) => "checked",
         (true, false) => "incomplete",
@@ -397,6 +413,84 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
     let saved = check(state, output.summary, found, output.could_not_inspect);
     store.put_check(&saved).await?;
     Ok(saved)
+}
+
+/// The note a check files, keyed by the check's turn so a replay files it once.
+fn report_key(turn_id: &str) -> String {
+    format!("debt-check:{turn_id}")
+}
+
+/// The report note for the items one check recorded: each item's status shows, so the note stays true as they close.
+fn report_note(source: &DebtSource, items: &[DebtItem]) -> (String, String) {
+    let from = match (source.kind.as_str(), source.title.as_deref()) {
+        ("merge", Some(title)) => format!("after merging {title}"),
+        _ => "in a codebase scan".to_string(),
+    };
+    let open = items.iter().filter(|item| item.status == "open" || item.status == "solving").count();
+    let mut title = format!("Technical debt: {} {} found {from}", items.len(), if items.len() == 1 { "item" } else { "items" });
+    if open < items.len() {
+        title.push_str(&format!(" ({open} still open)"));
+    }
+    let mut lines = vec![
+        format!("{open} of {} still open. Owner: the Project Lead triages these; nothing is solved or reprioritised until you agree.", items.len()),
+        String::new(),
+    ];
+    lines.extend(items.iter().map(|item| format!("- [{}] {} ({}) - {}: {}", item.status, item.title, item.location, item.priority, item.why_it_matters)));
+    if open > 0 {
+        lines.push(String::new());
+        lines.push("Ask the Project Lead to solve, reprioritise or dismiss any of them. The full record is autopilot.tech-debt.list.".to_string());
+    }
+    (title, lines.join("\n"))
+}
+
+/// One note in the project's note inbox per check, listing only the items not reported before: the Project Lead reads that inbox and the user sees it. A failure to file it is logged and never fails the check.
+async fn report_new_items(db: &PgPool, project_id: &str, turn_id: &str, source: &DebtSource, items: &[DebtItem]) {
+    if items.is_empty() {
+        return;
+    }
+    let (title, body) = report_note(source, items);
+    if let Err(error) = file_system_note(db, project_id, &report_key(turn_id), "tech-debt", &title, &body).await {
+        plugin_log(TECH_DEBT_PLUGIN_ID, &format!("technical debt was recorded but not reported: {error}"));
+    }
+}
+
+/// An item changed status: the note that reported it says so, and leaves the inbox once none of its items is open.
+async fn refresh_report(db: &PgPool, item: &DebtItem) {
+    let refreshed = async {
+        let reported: Vec<DebtItem> = DebtStore::new(db).items(&item.project_id).await?.into_iter().filter(|other| other.source.turn_id == item.source.turn_id).collect();
+        let (title, body) = report_note(&item.source, &reported);
+        let closed = reported.iter().all(|other| other.status == "done" || other.status == "dismissed");
+        update_system_note(db, &item.project_id, &report_key(&item.source.turn_id), &title, &body, closed).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(error) = refreshed {
+        plugin_log(TECH_DEBT_PLUGIN_ID, &format!("a debt report was not updated: {error}"));
+    }
+}
+
+/// The marker a solving ticket carries, so merging it finds the item whatever workstream does the work.
+fn ticket_marker(item_id: &str) -> String {
+    format!("Technical debt item: {item_id}")
+}
+
+/// A merged change solves the items being solved through it: by the workstream or ticket recorded on the item, or by the marker in the ticket's objective. Never fails the merge.
+async fn close_solved_by(db: &PgPool, project_id: &str, workstream_id: &str, task_id: Option<&str>, now: &str) {
+    let store = DebtStore::new(db);
+    let Ok(items) = store.items(project_id).await else { return };
+    let objective: String = match task_id {
+        Some(task) => sqlx::query_scalar("select objective from project_tasks where id = $1 and project_id = $2").bind(task).bind(project_id).fetch_optional(db).await.ok().flatten().unwrap_or_default(),
+        None => String::new(),
+    };
+    let solved = |item: &DebtItem| {
+        item.workstream_id.as_deref() == Some(workstream_id) || (task_id.is_some() && item.ticket_id.as_deref() == task_id) || objective.contains(&ticket_marker(&item.id))
+    };
+    for item in items.into_iter().filter(|item| item.status == "solving" && solved(item)) {
+        let item = DebtItem { status: "done".into(), updated_at: now.to_string(), ..item };
+        if store.put_item(&item).await.is_ok() {
+            refresh_report(db, &item).await;
+        }
+    }
 }
 
 fn describe(item: &DebtItem) -> Value {
@@ -476,8 +570,8 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
                 return Ok(refused("That debt item does not exist."));
             };
             let kind = arg("kind").unwrap_or_default();
-            if kind != "solve" && kind != "prioritise" {
-                return Ok(refused("kind is solve or prioritise."));
+            if !["solve", "prioritise", "resolve", "dismiss"].contains(&kind.as_str()) {
+                return Ok(refused("kind is solve, prioritise, resolve or dismiss."));
             }
             let priority = arg("priority").filter(|priority| PRIORITIES.contains(&priority.as_str()));
             if kind == "prioritise" && priority.is_none() {
@@ -511,6 +605,13 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
                 store.put_item(&DebtItem { priority: priority.clone(), proposal: Some(done), updated_at: now.to_string(), ..item }).await?;
                 return Ok(json!({ "ok": true, "message": format!("Priority set to {priority} (rank {rank} of 4).") }));
             }
+            if proposal.kind == "resolve" || proposal.kind == "dismiss" {
+                let status = if proposal.kind == "resolve" { "done" } else { "dismissed" };
+                let closed = DebtItem { status: status.into(), proposal: Some(done), updated_at: now.to_string(), ..item };
+                store.put_item(&closed).await?;
+                refresh_report(db, &closed).await;
+                return Ok(json!({ "ok": true, "message": format!("The item is now {status}.") }));
+            }
             let brief = debt_ticket_brief(&item);
             store
                 .put_item(&DebtItem {
@@ -524,7 +625,7 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
                 .await?;
             Ok(json!({
                 "ok": true,
-                "message": "The user agreed. Propose the ticket with planning.action (create_task, then delegate); the project's autonomy and worker-start rules still apply, and nothing has been started.",
+                "message": "The user agreed. Propose the ticket with planning.action (create_task, then delegate), keeping the \"Technical debt item\" line of the brief in the ticket objective so its merge closes the item; the project's autonomy and worker-start rules still apply, and nothing has been started.",
                 "brief": brief,
             }))
         }
@@ -610,12 +711,12 @@ impl NativePlugin for TechDebtPlugin {
             NativeTool {
                 id: "ask",
                 name: "Ask the user about a debt item",
-                description: "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
-                usage: "Call it, then put the question to the user in your reply and stop. Only after they answer, call autopilot.tech-debt.act. kind is solve or prioritise; for prioritise give the priority you propose.",
+                description: "Record that you are asking the user whether to solve a debt item (start a workstream for it), prioritise it, mark it resolved (solved some other way) or dismiss it. Nothing is started or changed by this call.",
+                usage: "Call it, then put the question to the user in your reply and stop. Only after they answer, call autopilot.tech-debt.act. kind is solve, prioritise, resolve or dismiss; for prioritise give the priority you propose.",
                 permission: "debt:ask",
                 parameters: json!([
                     param("id", "string", "The debt item's id.", true),
-                    param("kind", "string", "solve or prioritise.", true),
+                    param("kind", "string", "solve, prioritise, resolve or dismiss.", true),
                     param("question", "string", "The question as you put it to the user.", true),
                     param("priority", "string", "For prioritise: critical, high, medium or low.", false),
                 ]),
@@ -625,7 +726,7 @@ impl NativePlugin for TechDebtPlugin {
             NativeTool {
                 id: "act",
                 name: "Act on a debt item the user answered",
-                description: "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+                description: "Carry out what the user agreed to for a debt item: record the new priority, close it as resolved or dismissed, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
                 usage: "Call it after the user answered. answer is yes or no as they said it. For a yes to solving, take the returned brief to planning.action (create_task, then delegate), which asks for approval and follows the project's autonomy rules; pass ticketId or workstreamId here once they exist.",
                 permission: "debt:act",
                 parameters: json!([

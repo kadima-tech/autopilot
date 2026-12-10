@@ -354,6 +354,54 @@ pub async fn create(db: &PgPool, input: &ProjectNoteCreate) -> sqlx::Result<Resu
     Ok(Ok(changed(db, &input.project_id, &note_id).await?))
 }
 
+/// A note a plugin files on its own. The same `origin_key` files it once; true when it was new.
+pub async fn file_system_note(db: &PgPool, project_id: &str, origin_key: &str, via: &str, title: &str, body: &str) -> sqlx::Result<bool> {
+    let mut tx = db.begin().await?;
+    let inserted: Option<String> = sqlx::query_scalar(
+        "insert into project_notes (id, project_id, title, body, status, captured_via, created_by, updated_by, origin_key)
+         values ($1,$2,$3,$4,'raw',$5,$5,$5,$6)
+         on conflict (origin_key) where origin_key is not null do nothing
+         returning id",
+    )
+    .bind(new_id("pnote"))
+    .bind(project_id)
+    .bind(js::slice(title, 0, MAX_PROJECT_NOTE_TITLE))
+    .bind(js::slice(body, 0, MAX_PROJECT_NOTE_BODY))
+    .bind(via)
+    .bind(origin_key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if inserted.is_some() {
+        announce(&mut tx, project_id).await?;
+    }
+    tx.commit().await?;
+    Ok(inserted.is_some())
+}
+
+/// Rewrites a note a plugin filed; `close` archives it out of the inbox when it is still raw or shaping.
+pub async fn update_system_note(db: &PgPool, project_id: &str, origin_key: &str, title: &str, body: &str, close: bool) -> sqlx::Result<()> {
+    let mut tx = db.begin().await?;
+    let updated = sqlx::query(
+        "update project_notes set title = $3, body = $4, revision = revision + 1, updated_at = now(),
+                archived_from = case when $5 and status in ('raw','shaping') then status else archived_from end,
+                archived_at = case when $5 and status in ('raw','shaping') then now() else archived_at end,
+                status = case when $5 and status in ('raw','shaping') then 'archived' else status end
+          where project_id = $1 and origin_key = $2",
+    )
+    .bind(project_id)
+    .bind(origin_key)
+    .bind(js::slice(title, 0, MAX_PROJECT_NOTE_TITLE))
+    .bind(js::slice(body, 0, MAX_PROJECT_NOTE_BODY))
+    .bind(close)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() > 0 {
+        announce(&mut tx, project_id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 pub enum Step<'a> {
     Update { title: Option<&'a str>, body: Option<&'a str> },
     Shape,
