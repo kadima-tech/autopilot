@@ -64,6 +64,7 @@ pub mod pm_reports;
 pub mod profiles;
 pub mod pr_skill;
 pub mod project_mcps;
+pub mod project_services;
 pub mod project_vault;
 pub mod project_workflow;
 pub mod node_turns;

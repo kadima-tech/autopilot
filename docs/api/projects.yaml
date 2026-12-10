@@ -476,6 +476,62 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Unknown project }
+  /api/projects/{id}/services:
+    get:
+      summary: List a project's services
+      description: |
+        The supporting services (a database, first of all) the docker-compose
+        file committed in the project's repository declares, read from the
+        default branch of its first repository that has one (`compose.yaml`,
+        `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`), each
+        with the state the computers that run it reported. A service with an
+        `x-autopilot` key is run by Autopilot for the project's workstreams:
+        shared (one container per computer, a database and login of its own
+        for each workstream) or, with `share: false`, a container per
+        workstream. Read only: the file is the configuration. No credential
+        is ever part of the answer.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+      responses:
+        "200":
+          description: The compose file and its services.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projectId: { type: string }
+                  file: { type: [string, "null"], description: The compose file, relative to the repository root; null when the project has none. }
+                  problem: { type: [string, "null"], description: What is wrong with the file itself. }
+                  services:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        image: { type: [string, "null"] }
+                        managed: { type: boolean, description: Autopilot runs it (its `x-autopilot` key asks it to and nothing is wrong). }
+                        shared: { type: boolean, description: One container for every workstream, each with its own database in it. }
+                        engine: { type: [string, "null"], enum: [postgres, mysql, null] }
+                        env: { type: [string, "null"], description: The variable a run finds its connection URL in. }
+                        state: { type: string, enum: [starting, running, stopped, failed, unused] }
+                        detail: { type: [string, "null"], description: Why it is not run, or why it failed to start. }
+                        workstreams: { type: array, items: { type: string }, description: The workstreams holding an assignment in it. }
+                        containers: { type: integer, description: How many containers run it. }
+                        runtimes: { type: array, items: { type: string }, description: The computers it runs on, by name. }
+                      required: [name, image, managed, shared, engine, env, state, detail, workstreams, containers, runtimes]
+                required: [projectId, file, problem, services]
+              example:
+                projectId: proj_notes
+                file: null
+                problem: null
+                services: []
+        "404":
+          description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown project }
   /api/mcp-oauth/callback:
     get:
       summary: Finish signing in to an OAuth MCP server

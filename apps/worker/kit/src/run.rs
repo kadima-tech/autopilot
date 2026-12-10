@@ -74,7 +74,8 @@ pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
 /// with an identical contract.
 pub async fn run_harness(ctx: &AdapterContext, run: HarnessRun<'_>) -> anyhow::Result<HarnessRunResult> {
     let HarnessRun { binary, args, cwd, env, idle, max, on_line, on_stderr } = run;
-    let env = with_git_access(ctx, env);
+    let mut env = with_git_access(ctx, env);
+    env.extend(ctx.service_env.iter().cloned());
     let limits = harness_limits(idle, max);
     let sink = ctx.sink.clone();
     let mut sniff = |line: &str| {

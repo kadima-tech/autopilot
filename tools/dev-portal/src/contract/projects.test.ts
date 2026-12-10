@@ -59,6 +59,11 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}/mcps", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}/mcps", { params: unknown })).status, 404);
+  // Services: a project without a compose file lists none; the file is the configuration.
+  const services = await api.call("get", "/api/projects/{id}/services", { params: project });
+  assert.equal(services.status, 200);
+  assert.deepEqual(services.body.services, []);
+  assert.equal((await api.call("get", "/api/projects/{id}/services", { params: unknown })).status, 404);
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: unknown })).status, 404);
 
   // The workflow: read the default, save it back, and refuse what is invalid.

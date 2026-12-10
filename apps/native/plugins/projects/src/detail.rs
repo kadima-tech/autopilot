@@ -4,6 +4,7 @@
 //! Skills settings pages (shown by the Settings tab of the Planning view).
 
 use super::playbook::PlaybookEditor;
+use super::services::ServicesPanel;
 use super::{columns, empty, panel, prose, ProjectsScreen};
 use autopilot_kit::screen::{show, ScreenEvent};
 use autopilot_shared::api::Project;
@@ -459,8 +460,23 @@ impl ProjectsScreen {
         editor
     }
 
+    /// The Services panel for `project`, created once per opened project.
+    fn services_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<ServicesPanel> {
+        if let Some((id, panel)) = &self.services {
+            if *id == project.id {
+                return panel.clone();
+            }
+        }
+        let client = self.client.clone();
+        let project_id = project.id.clone();
+        let panel = cx.new(|cx| ServicesPanel::new(client, project_id, cx));
+        self.services = Some((project.id.clone(), panel.clone()));
+        panel
+    }
+
     pub(super) fn repositories_tab(&mut self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let playbook = self.playbook_editor_for(project, cx);
+        let services = self.services_for(project, cx);
         let base = theme().base;
         let manage = project.id.clone();
         let mut list = panel(
@@ -506,9 +522,12 @@ impl ProjectsScreen {
         };
         columns(
             vec![list.into_any_element(), playbook.into_any_element()],
-            vec![panel("Ownership", None, Vec::new())
-                .child(prose("A repository belongs to exactly one project. Assigning an existing checkout moves its workstreams with it, which is how a plan that started as several imported projects becomes one container."))
-                .into_any_element()],
+            vec![
+                services.into_any_element(),
+                panel("Ownership", None, Vec::new())
+                    .child(prose("A repository belongs to exactly one project. Assigning an existing checkout moves its workstreams with it, which is how a plan that started as several imported projects becomes one container."))
+                    .into_any_element(),
+            ],
         )
         .into_any_element()
     }

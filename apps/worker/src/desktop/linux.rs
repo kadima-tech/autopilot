@@ -121,6 +121,11 @@ impl Runtime {
         Ok(runtime)
     }
 
+    /// The engine's CLI.
+    pub(crate) fn bin(&self) -> &std::path::Path {
+        &self.bin
+    }
+
     async fn cli(&self, args: &[&str], timeout: Duration) -> CommandOutput {
         command::output(&self.bin.display().to_string(), args, CommandOptions { timeout: Some(timeout), ..Default::default() }).await
     }
@@ -362,7 +367,7 @@ pub fn open_script(path: &str, args: &[String]) -> String {
     )
 }
 
-fn last_line(out: &CommandOutput) -> String {
+pub(crate) fn last_line(out: &CommandOutput) -> String {
     let text = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
     text.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("no output").trim().to_owned()
 }

@@ -29,6 +29,7 @@ mod registry;
 mod scripted;
 mod self_update;
 mod setup;
+mod services;
 mod sleep_guard;
 mod state;
 mod vault;
@@ -169,6 +170,10 @@ async fn release(shared: &Arc<state::Shared>) {
     for name in desktop::sweep().await {
         shared.log(&format!("deleted the virtual desktop {name} as the worker stops"));
     }
+    // A project's services hold memory for runs that are gone; their data stays for the next.
+    for name in services::sweep().await {
+        shared.log(&format!("stopped the project service {name} as the worker stops"));
+    }
     // A sandbox left behind keeps a container and its credentials around.
     autopilot_worker_kit::openshell::reap_sandboxes();
     let workspace = shared.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -280,11 +285,21 @@ async fn serve() -> i32 {
             shut_down(&updating, self_update::UPDATE_EXIT_CODE).await;
         });
     }
+    let reporting = shared.clone();
+    services::init(&shared.config.data_dir, move |view| {
+        if let Ok(value) = serde_json::to_value(autopilot_contracts::worker::WorkerToControl::ServicesReport(view)) {
+            reporting.send(value);
+        }
+    });
     let sweeping = shared.clone();
     tokio::spawn(async move {
         // A worker that crashed left its runs' desktops behind; no run owns them now.
         for name in desktop::sweep().await {
             sweeping.log(&format!("deleted the virtual desktop {name}, left by an earlier worker"));
+        }
+        // No run holds a project's service yet, so one an earlier worker left running is stopped.
+        for name in services::sweep().await {
+            sweeping.log(&format!("stopped the project service {name}, left running by an earlier worker"));
         }
     });
     control::run(shared).await;

@@ -530,16 +530,18 @@ impl WorkerHub {
                 }
             }
         }
-        if mode == "git" && previous != Some("git") && approved {
-            self.release_finished_on(conn, desktops).await;
+        if matches!(mode, "git" | "shared") && previous != Some(mode) && approved {
+            self.release_finished_on(conn, mode == "git", desktops).await;
         }
         if mode != "none" {
             self.wake();
         }
     }
 
-    /// `releaseFinishedOn`: the most recently finished workstreams, whose worktrees and kept desktops a `git` runtime may still hold.
-    async fn release_finished_on(&self, conn: u64, desktops: bool) {
+    /// `releaseFinishedOn`: the most recently finished workstreams, whose
+    /// worktrees and kept desktops a `git` runtime may still hold, and whose
+    /// service assignments any runtime may.
+    async fn release_finished_on(&self, conn: u64, git: bool, desktops: bool) {
         let ids: Vec<String> = sqlx::query_scalar(&format!(
             "select id from workstreams where archived = true or status = 'done' order by updated_at desc limit {FINISHED_RELEASE_LIMIT}"
         ))
@@ -547,6 +549,10 @@ impl WorkerHub {
         .await
         .unwrap_or_default();
         if ids.is_empty() {
+            return;
+        }
+        self.send(conn, &json!({ "type": "services.release", "workstreamIds": ids }));
+        if !git {
             return;
         }
         if desktops {
@@ -1331,18 +1337,23 @@ impl WorkerHub {
     }
 
     /// `releaseWorkspaces`: every approved computer that keeps its own
-    /// checkouts (`git`) removes those of these finished workstreams. Their
-    /// kept desktops are released by the lifecycle (`release_desktops`).
+    /// checkouts (`git`) removes those of these finished workstreams, and
+    /// every computer that takes leases removes their assignments in the
+    /// project's services (`services.release`). Their kept desktops are
+    /// released by the lifecycle (`release_desktops`).
     pub fn release_workspaces(&self, workstream_ids: &[String]) {
         if workstream_ids.is_empty() {
             return;
         }
-        let conns: Vec<u64> = {
+        let conns: Vec<(u64, bool)> = {
             let state = self.state();
-            state.live.values().filter(|live| live.approved && live.mode == Some("git")).map(|live| live.conn).collect()
+            state.live.values().filter(|live| live.approved && matches!(live.mode, Some("git") | Some("shared"))).map(|live| (live.conn, live.mode == Some("git"))).collect()
         };
-        for conn in conns {
-            self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
+        for (conn, git) in conns {
+            if git {
+                self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
+            }
+            self.send(conn, &json!({ "type": "services.release", "workstreamIds": workstream_ids }));
         }
     }
 
@@ -1796,6 +1807,10 @@ impl WorkerHub {
                 }
             }
             "broker.token" => self.answer_broker_token(conn, runtime_id, message).await,
+            "services.report" => {
+                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
+                if approved { crate::domain::project_services::record_report(&self.db, runtime_id, message).await } else { Ok(()) }
+            }
             _ => return false,
         };
         if let Err(err) = outcome {

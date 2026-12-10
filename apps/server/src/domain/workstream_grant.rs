@@ -1011,6 +1011,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         "epoch": epoch,
         "runId": run_id,
         "workstreamId": ws_id,
+        "projectId": id(&project, "project_id"),
         "adapter": adapter,
         "model": text_or(run, "model", ""),
         "task": task_value,

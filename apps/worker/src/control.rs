@@ -344,6 +344,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let protocol = if ok.protocol.unwrap_or(1) >= 2 { 2 } else { 1 };
             shared.protocol.store(protocol, Ordering::Relaxed);
             shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
+            // A report sent while the worker was away was lost: send each project's services again.
+            tokio::spawn(crate::services::report_all());
             if let Some(approval) = ok.approval.as_ref() {
                 let fingerprint = approval.fingerprint.clone().unwrap_or_else(|| shared.identity.fingerprint.clone());
                 shared.log(&match approval.state {
@@ -483,6 +485,17 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         "workspaces.release" => {
             let ids = message.get("workstreamIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default();
             tokio::spawn(handle_workspaces_release(shared.clone(), ids));
+        }
+        "services.release" => {
+            // Finished workstreams: their assignments in the project's services go, and the containers of their own.
+            if let Some(request) = parse::<autopilot_contracts::worker::ServicesRelease>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    for note in crate::services::release_workstreams(&request.workstream_ids).await {
+                        shared.log(&note);
+                    }
+                });
+            }
         }
         "cancel" => {
             let run_id = text_field(&message, "runId");

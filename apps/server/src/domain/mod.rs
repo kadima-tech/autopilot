@@ -87,6 +87,7 @@ pub mod plugin_tools;
 pub mod png_evidence;
 pub mod project_integrations;
 pub mod project_mcps;
+pub mod project_services;
 pub mod project_notes;
 pub mod project_playbook;
 pub mod project_repositories;

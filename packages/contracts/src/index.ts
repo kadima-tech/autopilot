@@ -3813,6 +3813,10 @@ export type WorkerToControl =
       requestId: string;
       detail: string;
     }
+  | ({
+      /** A project's services on this computer and their state, never a credential. Sent on every change and after a reconnect. */
+      type: "services.report";
+    } & import("./project-services").ProjectServicesView)
   | { type: "heartbeat"; runId: string; leaseId: string; epoch: number }
   | {
       type: "sandbox.install.result";
@@ -3976,6 +3980,8 @@ export type ControlToWorker =
       epoch: number;
       runId: string;
       workstreamId: string;
+      /** The project the workstream belongs to: its services are run once per project on a computer. */
+      projectId?: string;
       adapter: string;
       model: string;
       task: {
@@ -4095,6 +4101,17 @@ export type ControlToWorker =
        * later run re-creates the worktree.
        */
       type: "workspaces.release";
+      workstreamIds: string[];
+    }
+  | {
+      /**
+       * These workstreams finished (merged, archived or discarded): remove
+       * their assignments (database and login) in the project's shared
+       * services and the containers that were theirs alone. Sent to every
+       * computer that takes leases, and on connect for the ones that finished
+       * while it was away.
+       */
+      type: "services.release";
       workstreamIds: string[];
     }
   | {
@@ -4235,6 +4252,7 @@ export * from "./design-review";
 
 export * from "./mcp";
 export * from "./project-mcps";
+export * from "./project-services";
 export * from "./workstream-presentation";
 
 export * from "./bug-report";
