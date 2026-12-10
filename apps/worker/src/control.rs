@@ -253,10 +253,6 @@ async fn handle_workspaces_release(shared: Arc<Shared>, ids: Vec<String>) {
     if ids.is_empty() {
         return;
     }
-    // Their assignments in the project's services go with them, and the containers of their own.
-    for note in crate::services::release_workstreams(&ids).await {
-        shared.log(&note);
-    }
     let busy: HashSet<String> = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().map(|run| run.workstream_id.clone()).collect();
     let released = release_git_worktrees(&shared.git, &ids, &busy).await;
     if !released.is_empty() {
@@ -479,6 +475,17 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         "workspaces.release" => {
             let ids = message.get("workstreamIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default();
             tokio::spawn(handle_workspaces_release(shared.clone(), ids));
+        }
+        "services.release" => {
+            // Finished workstreams: their assignments in the project's services go, and the containers of their own.
+            if let Some(request) = parse::<autopilot_contracts::worker::ServicesRelease>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    for note in crate::services::release_workstreams(&request.workstream_ids).await {
+                        shared.log(&note);
+                    }
+                });
+            }
         }
         "cancel" => {
             let run_id = text_field(&message, "runId");

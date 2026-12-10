@@ -513,6 +513,14 @@ pub struct WorkspacesRelease {
     pub workstream_ids: Vec<String>,
 }
 
+/// Workstreams that finished (merged, archived or discarded): every runtime
+/// that takes leases removes their assignments in the project's services and
+/// the containers that were theirs alone.
+#[view]
+pub struct ServicesRelease {
+    pub workstream_ids: Vec<String>,
+}
+
 /// Run one playbook command in a workstream's checkout; answered by `workspace.exec.result`.
 #[view]
 pub struct WorkspaceExec {
