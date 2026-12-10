@@ -55,11 +55,15 @@ const LOG_LIMIT: usize = 100;
 const DIFF_CHARS: usize = 12_000;
 
 /// What the worker must write to `verdict.json`.
-const REVIEW_VERDICT_INSTRUCTIONS: [&str; 3] = [
-    "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout, run the tests, and check the pull request's CI with the forge's command line when it is installed. The objective's diff may be truncated; your checkout has all of it.",
-    r#"Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}."#,
+const REVIEW_VERDICT_INSTRUCTIONS: [&str; 4] = [
+    "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout (it is the pull request's head), run the project's tests and build, read git history, and check the pull request's CI with the forge's read-only commands (`gh pr view`, `gh pr checks`, `gh run view`) when it is installed. Run these without asking; they are allowed. The objective's diff may be truncated; your checkout has all of it.",
+    r#"Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes"|"blocked","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}."#,
     "appRunPassed is true only if you ran the application and it passed. Approve only when that is true and the change is ready.",
+    r#"Use "blocked" when you could not verify something because a command or access was refused or missing (name each one in the summary). That is not a verdict on the code: do not request changes for it. Request changes only for what you verified is wrong."#,
 ];
+
+/// What a review that could not verify something for want of access is told apart by.
+const BLOCKED_OUTCOME: &str = "blocked";
 
 /// What the project's review node asks the workflow to do on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,6 +271,34 @@ async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, p
         objective: ["Linked ticket:".to_string(), ticket_text(payload, linked), String::new(), "Diff:".into(), diff].join("\n"),
         workstream_id: workstream_of(payload),
     })
+}
+
+/// A review that lacked access to verify leaves the package with a person, not with engineering.
+fn blocked_on_access(record: ReviewDecisionRecord, why: &str) -> ReviewDecisionRecord {
+    ReviewDecisionRecord {
+        state: ReviewState::HumanReview,
+        action: ReviewAction::RouteHuman,
+        merge: false,
+        verified: false,
+        board_status: BoardStatus::InReview,
+        summary: clip_summary(&format!("The review is blocked on access, not on the code, so a person has it. {why}")),
+        ..record
+    }
+}
+
+/// Why a finished turn could not verify the change, when it could not: the worker said it was
+/// blocked, or it asked for changes after the control plane refused one of its commands.
+fn access_blocked(result: &Value) -> Option<String> {
+    let output = result.get("output").unwrap_or(&Value::Null);
+    let said = output.get("outcome").and_then(Value::as_str) == Some(BLOCKED_OUTCOME);
+    let refused: Vec<&str> = result.get("accessDenied").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let requested = output.get("outcome").and_then(Value::as_str) == Some("request_changes");
+    if !said && !(requested && !refused.is_empty()) {
+        return None;
+    }
+    let summary = output.get("summary").and_then(Value::as_str).map(js::trim).filter(|summary| !summary.is_empty()).unwrap_or("The review did not say what it lacked.");
+    let denied = if refused.is_empty() { String::new() } else { format!(" Refused: {}.", refused.join("; ")) };
+    Some(format!("{summary}{denied}"))
 }
 
 /// Any failure leaves the package with a person and claims no merge.
@@ -607,6 +639,16 @@ pub async fn complete_review_turn(ports: &impl ReviewPorts, result: &Value, now:
     } else {
         Err(text(result, "error").unwrap_or_else(|| "The review did not finish.".into()))
     };
+    if let Some(why) = result.get("status").and_then(Value::as_str).filter(|status| *status == "completed").and_then(|_| access_blocked(result)) {
+        if let Some(workstream) = workstream_of(&payload) {
+            ports.note(&workstream, automated("blocked_on_access", format!("The review could not verify the change for want of access, so it is not a request for changes. {why}"), None)).await?;
+        }
+        let mut record = blocked_on_access(prior, &why);
+        record.event = Some("review.completed".into());
+        let stored = record_step(ports, &project_id, &key, log, record, Settled::default(), Sender::of(source_node_id, &payload)).await?;
+        ports.delete(PENDING, &pending_key).await?;
+        return Ok(stored);
+    }
     let (mut record, settled) = match verdict {
         Ok(verdict) => settle(ports, prior, &project_id, &payload, (&policy, &settings), now, Some(&verdict), source_node_id.as_deref()).await,
         Err(error) => (person_has_it(prior, &error), Settled::default()),
@@ -1124,6 +1166,42 @@ mod tests {
         assert_eq!(ticket.source_node_id.as_deref(), Some("review"));
         assert!(state.merges.is_empty());
         assert!(!state.data.contains_key(&(PENDING.to_string(), "prj_1:nturn_1".to_string())), "the pending note is gone");
+    }
+
+    async fn finish_denied(fake: &Fake, output: Value, denied: Value) -> Value {
+        run(fake, "pr.opened", json!({ "id": "pr_1", "paths": ["README.md"], "ci": "green", "number": 7, "workstreamId": "ws_1" })).await;
+        let result = json!({ "turnId": format!("nturn_{}", fake.state().queued.len()), "projectId": "prj_1", "agent": REVIEW_AGENT, "status": "completed", "accessDenied": denied, "output": output });
+        complete_review_turn(fake, &result, "2026-11-24T00:01:00.000Z").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_review_that_says_it_is_blocked_on_access_goes_to_a_person_not_back_to_engineering() {
+        let fake = Fake::default();
+        let blocked = json!({ "outcome": "blocked", "summary": "cargo test and gh pr checks were refused.", "comments": [], "appRunPassed": false });
+        let result = finish_denied(&fake, blocked, json!([])).await;
+        assert_eq!((result["state"].as_str(), result["action"].as_str()), (Some("human_review"), Some("route_human")));
+        assert!(result["summary"].as_str().unwrap().contains("blocked on access"));
+        let state = fake.state();
+        assert!(state.comments.is_empty() && state.merges.is_empty() && state.retriggered.is_empty());
+        assert!(state.emitted.iter().all(|emission| emission.kind != "ticket.ready"), "nothing goes back to engineering");
+    }
+
+    #[tokio::test]
+    async fn a_request_for_changes_after_a_refused_command_is_blocked_on_access_instead() {
+        let fake = Fake::default();
+        let denied = json!(["Run `cargo test`"]);
+        let result = finish_denied(&fake, json!({ "outcome": "request_changes", "summary": "Tests unverified.", "comments": ["Run the tests."], "appRunPassed": false }), denied).await;
+        assert_eq!(result["state"], "human_review");
+        assert!(result["summary"].as_str().unwrap().contains("Refused: Run `cargo test`"));
+        let state = fake.state();
+        assert!(state.emitted.iter().all(|emission| emission.kind != "ticket.ready") && state.comments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_for_changes_with_nothing_refused_still_goes_back_to_engineering() {
+        let fake = Fake::default();
+        let result = finish_denied(&fake, changes(), json!([])).await;
+        assert_eq!(result["state"], "changes_requested");
     }
 
     #[tokio::test]

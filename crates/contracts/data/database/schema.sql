@@ -799,6 +799,10 @@ create table if not exists node_turns (
   summary          text,
   error            text,
   waiting          text,
+  -- The turn's bearer token for the tool-approval endpoint, and the tool calls
+  -- it was refused: a turn nobody can answer an approval for is told no.
+  tool_token       text,
+  access_denied    jsonb not null default '[]'::jsonb,
   created_at       timestamptz not null default now(),
   started_at       timestamptz,
   finished_at      timestamptz,
