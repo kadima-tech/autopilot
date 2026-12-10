@@ -1,8 +1,3 @@
-//! A web preview inside a GPUI window: the fixture for a capture that has to
-//! draw a native WebKit view into the frame GPUI rendered.
-//!
-//!   cargo run -p autopilot-ui --example web_preview [-- --capture out.png] [--capture-hidden]
-
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, text, theme, UI_FONT};
 use autopilot_ui::web_preview::web_preview;

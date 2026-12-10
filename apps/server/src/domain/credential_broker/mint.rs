@@ -1,14 +1,4 @@
-//! `POST /api/broker/mint`: port of `mintBrokerToken` and the mint path it
-//! shares (`mintFor`, `refreshAndMint`, `exchangeRefreshToken`) in
-//! `apps/plugin-host/src/domain/credential-broker.ts`.
-//!
-//! The capability is the only authority: it names the lease, the runtime and
-//! the account, and a revoked runtime, a stale lease, a revoked account or a
-//! generation bump all fail before any vendor call. The vendor refresh token
-//! is single-use, so it is spent only under the account's durable refresh
-//! lease, after an `in_flight` attempt is written: a crash between the
-//! vendor's rotation and the persist leaves that attempt behind, and the next
-//! mint asks for a reconnect instead of replaying the old token.
+//! The single-use vendor refresh token is spent only under the account's refresh lease, after an `in_flight` attempt is written.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -35,7 +25,6 @@ use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::plugins::refresh_harness_registry;
 
-/// Identifies this process as a refresh-lease owner; the TypeScript API has its own.
 static BROKER_OWNER_ID: LazyLock<String> = LazyLock::new(|| new_id("broker_owner"));
 /// A refresh lease must be renewed before the vendor budget can exceed it.
 const REFRESH_LEASE_SECONDS: i64 = 30;
@@ -43,7 +32,6 @@ const VENDOR_TIMEOUT: Duration = Duration::from_millis(8_000);
 const LEASE_WAIT: Duration = Duration::from_millis(7_000);
 const LEASE_POLL: Duration = Duration::from_millis(150);
 
-/// Why a mint was refused: the code the status is chosen from, and the message.
 #[derive(Clone, Debug)]
 pub struct MintRefusal {
     pub code: &'static str,
@@ -75,7 +63,6 @@ fn code_name(code: BrokerErrorCode) -> &'static str {
 
 pub type Minted = Result<BrokerMintedToken, MintRefusal>;
 
-/// What a capability was issued to.
 #[derive(Clone)]
 struct LeaseAccess {
     lease_id: String,
@@ -95,7 +82,6 @@ fn optional_text(row: &Row, key: &str) -> Option<String> {
     row.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-/// `Number(row[key] ?? fallback)` of an integer column.
 fn number(row: &Row, key: &str, fallback: i64) -> i64 {
     match row.get(key) {
         Some(Value::Number(number)) => number.as_i64().unwrap_or(fallback),
@@ -118,7 +104,6 @@ fn access_of(row: &Row, run_key: &str) -> LeaseAccess {
     }
 }
 
-/// The active lease, running chat turn or running node turn a capability was issued to.
 async fn lease_for_capability(db: &PgPool, token: &str) -> sqlx::Result<Option<LeaseAccess>> {
     let lease = one(
         db,
@@ -165,7 +150,6 @@ async fn lease_for_capability(db: &PgPool, token: &str) -> sqlx::Result<Option<L
     Ok(turn.filter(|row| row.get("approval_state").and_then(Value::as_str) == Some("approved")).map(|row| access_of(&row, "id")))
 }
 
-/// Mint one access token for the capability a lease carries (`mintBrokerToken`).
 pub async fn mint_broker_token(db: &PgPool, capability: &str, force_refresh: bool) -> anyhow::Result<Minted> {
     let token = js::trim(capability);
     if token.is_empty() || js::length(token) > 200 {
@@ -178,10 +162,10 @@ pub async fn mint_broker_token(db: &PgPool, capability: &str, force_refresh: boo
     mint_for(db, access, account, force_refresh).await
 }
 
-/// The lease id an allowance read is recorded under; it holds no lease.
+/// It holds no lease.
 const USAGE_LEASE: &str = "usage";
 
-/// A token for an approved runtime to read one account's allowance (`mintUsageToken`, a worker's `broker.token`).
+/// A worker's `broker.token`.
 pub async fn mint_usage_token(db: &PgPool, runtime_id: &str, profile_id: &str) -> anyhow::Result<Minted> {
     let approval: Option<String> = sqlx::query_scalar("select approval_state from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
     if approval.as_deref() != Some("approved") {
@@ -206,7 +190,7 @@ fn needs_reconnect(reason: Option<&str>, harness_id: &str) -> MintRefusal {
     MintRefusal::new(BrokerErrorCode::AccountNeedsReconnect, format!("{} {}", reconnect_reason_label(reason), reconnect_instruction(harness_id)))
 }
 
-/// The install vault key, opened in memory from its copy sealed to the broker.
+/// Opened in memory from its copy sealed to the broker.
 async fn open_broker_vault_key(db: &PgPool) -> sqlx::Result<Result<String, MintRefusal>> {
     let Some(secret) = broker_secret_key() else { return Ok(Err(MintRefusal::of(BrokerErrorCode::BrokerUnavailable))) };
     let envelope: Option<Value> =
@@ -238,7 +222,7 @@ fn ciphertext(value: Option<&Value>) -> Option<CredentialCiphertext> {
     value.filter(|value| is_credential_ciphertext(value)).and_then(|value| serde_json::from_value(value.clone()).ok())
 }
 
-/// The cached access token while it is good for longer than the safety margin.
+/// Only while it is good for longer than the safety margin.
 fn read_cached_token(vault_key: &str, account: &Row) -> Option<BrokerMintedToken> {
     let sealed = ciphertext(account.get("access_ciphertext"))?;
     let expires_at = optional_text(account, "access_expires_at")?;
@@ -260,10 +244,9 @@ fn read_cached_token(vault_key: &str, account: &Row) -> Option<BrokerMintedToken
 
 type SharedMint = Shared<BoxFuture<'static, Result<Minted, Arc<anyhow::Error>>>>;
 
-/// In-process waiters: two runs on one account share a single vendor call.
+/// Two runs on one account share a single vendor call.
 static INFLIGHT: LazyLock<Mutex<HashMap<String, SharedMint>>> = LazyLock::new(Default::default);
 
-/// The account checks, cache and refresh every lease mint shares (`mintFor`).
 async fn mint_for(db: &PgPool, access: LeaseAccess, account: Option<Row>, force_refresh: bool) -> anyhow::Result<Minted> {
     let Some(account) = account else { return Ok(Err(MintRefusal::of(BrokerErrorCode::AccountMissing))) };
     let status = account.get("status").and_then(Value::as_str);
@@ -318,7 +301,7 @@ fn account_label(account: &Row) -> String {
     format!("{} · {}", subscription_harness_name(&text(account, "harness_id")), text(account, "display_name"))
 }
 
-/// Which run and worker asked for which account, never the token.
+/// Never records the token.
 async fn record_mint(db: &PgPool, access: &LeaseAccess, account: &Row, outcome: &str) -> sqlx::Result<()> {
     settings_audit::record(
         db,
@@ -501,7 +484,6 @@ async fn refresh_under_lease(db: &PgPool, access: &LeaseAccess, account_id: &str
     }
 }
 
-/// Store the rotated refresh token and the new access token, and record the refresh.
 #[allow(clippy::too_many_arguments)]
 async fn persist_refresh(
     db: &PgPool,
@@ -590,14 +572,12 @@ struct Exchanged {
     plan_type: Option<String>,
 }
 
-/// A refresh the vendor refused or that never reached it (`VendorRefreshError`).
 struct VendorRefusal {
     code: String,
     message: String,
     terminal: bool,
 }
 
-/// The claims of a JWT, as `Buffer.from(…, "base64url")` reads its payload.
 fn jwt_claims(token: Option<&str>) -> Map<String, Value> {
     let Some(payload) = token.filter(|token| token.contains('.')).and_then(|token| token.split('.').nth(1)) else { return Map::new() };
     let normalized: String = payload.trim_end_matches('=').chars().map(|c| match c {
@@ -612,15 +592,13 @@ fn jwt_claims(token: Option<&str>) -> Map<String, Value> {
     }
 }
 
-/// The account and plan an id token names, from the claim the harness's definition points at.
 fn plan_from_id_token(id_token: Option<&str>, identity: Option<&autopilot_contracts::harnesses::HarnessBrokerIdentity>) -> Option<String> {
     let identity = identity?;
     let claims = jwt_claims(id_token);
     claims.get(&identity.claim)?.as_object()?.get(&identity.plan_type)?.as_str().map(str::to_string)
 }
 
-/// One OAuth `refresh_token` grant: the only place a refresh token is sent to a
-/// vendor. Neither the request nor the response body is ever logged.
+/// The only place a refresh token is sent to a vendor; neither request nor response body is ever logged.
 async fn exchange_refresh_token(input: &RefreshExchange) -> Result<Exchanged, VendorRefusal> {
     let form = {
         let mut form = url::form_urlencoded::Serializer::new(String::new());

@@ -1,14 +1,3 @@
-//! The routes this server owns answer as recorded.
-//!
-//! Each group's requests run in order, over a fresh
-//! database, and every answer (status and JSON, with generated ids and
-//! timestamps masked) must equal the one in `tests/fixtures/parity/<group>.json`.
-//! The recordings were written from the TypeScript handlers these routes
-//! replaced, so they hold the port to what clients got before; the handlers
-//! have since been deleted, and a route is changed in Rust alone. A
-//! deliberate change is re-recorded with `PARITY_RECORD=rust` and reviewed as
-//! a fixture diff (see `docs/server.md`).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -51,8 +40,6 @@ async fn owned_routes_answer_as_recorded() {
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
 
-    // One online runtime reporting a healthy catalog, a failed one, a legacy
-    // model list and harnesses this control plane does not offer.
     let capabilities = json!({
         "harnesses": [
             { "id": "claude", "adapter": "claude", "models": { "status": "ok", "checkedAt": "2026-11-01T00:00:00.000Z",
@@ -105,7 +92,6 @@ async fn owned_routes_answer_as_recorded() {
     idempotency_replays(&server, &db).await;
     stream(&server, &db).await;
 
-    // Auth: a request without the operator token is refused.
     let anonymous = server.http.get(format!("{}/api/routing/node-kinds", server.base)).send().await.unwrap();
     assert_eq!(anonymous.status(), 401);
     assert_eq!(anonymous.headers().get("x-autopilot-auth").unwrap(), "required");
@@ -148,7 +134,6 @@ async fn routing(server: &Server) -> Vec<String> {
     }
     check.same("POST", "/api/routing/policies/dry-run", Some(json!({ "projectId": "nope", "policy": { "name": "" } }))).await;
 
-    // Creates: a full graph with a fixed position, a starter graph, refusals.
     let mut placed = valid.clone();
     placed["policy"]["position"] = json!(7);
     let created = check.same("POST", "/api/routing/policies", Some(placed)).await;
@@ -160,12 +145,10 @@ async fn routing(server: &Server) -> Vec<String> {
     check.same("GET", &policy, None).await;
     check.same("GET", &format!("/api/routing/policies?projectId={p}"), None).await;
 
-    // Updates: a rename that keeps the stored position, and refusals.
     check.same("PUT", &policy, Some(json!({ "policy": named("Renamed", "claude/opus") }))).await;
     check.same("PUT", &policy, Some(json!({ "policy": invalid_graph() }))).await;
     check.same("PUT", "/api/routing/policies/rpol_missing", Some(json!({}))).await;
 
-    // Selection: choosing the policy, then archiving the selected one is refused.
     for body in [
         json!({ "projectId": p, "selection": { "mode": "policy", "policyId": id, "accountId": " acct " } }),
         json!({ "projectId": p, "selection": { "mode": "policy" } }),
@@ -177,7 +160,6 @@ async fn routing(server: &Server) -> Vec<String> {
     check.same("GET", &format!("/api/routing/selection?projectId={p}"), None).await;
     check.same("DELETE", &policy, None).await;
     check.same("PUT", "/api/routing/selection", Some(json!({ "projectId": p, "selection": { "mode": "automatic" } }))).await;
-    // Archiving, then a second archive is refused.
     check.same("DELETE", &policy, None).await;
     check.same("DELETE", &policy, None).await;
     check.same("GET", &format!("/api/routing/policies?projectId={p}"), None).await;
@@ -187,7 +169,6 @@ async fn routing(server: &Server) -> Vec<String> {
 async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "tools");
     let p = "proj_notes";
-    // A project integration whose config holds a secret a definition may name.
     sqlx::query(
         "insert into project_integrations (id, project_id, provider, name, config)
          values ('int_parity', 'proj_notes', 'linear', 'Linear', '{\"apiKey\": \"secret\", \"token\": \"  \"}'::jsonb)",
@@ -209,7 +190,6 @@ async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         check.same("GET", &path, None).await;
     }
 
-    // A create, then the refusals.
     let definition = |key: &str| json!({
         "key": key,
         "name": "  Parity search ",
@@ -234,7 +214,6 @@ async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         check.same("POST", "/api/tools", Some(refused)).await;
     }
 
-    // Updates: a new version, then the same again (no change), a key change, refusals.
     let tool = format!("/api/tools/{id}");
     for patch in [
         json!({ "name": "Renamed", "parameters": [{ "name": "query", "required": true }], "secretRef": null }),
@@ -247,7 +226,6 @@ async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     check.same("PUT", "/api/tools/tool_missing", Some(json!({ "name": "x" }))).await;
 
-    // Grants, then revoking them.
     let grants = format!("{tool}/grants");
     let mut granted = Vec::new();
     for body in [
@@ -270,8 +248,7 @@ async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     check.same("DELETE", &format!("{grants}/toolg_missing"), None).await;
     let listed = check.same("GET", &format!("/api/tools?projectId={p}"), None).await;
-    // The plugin tool is executable only because the plugin runtime recorded
-    // it as in effect; a recording of `false` would hide a broken record.
+    // A recording of `false` would hide a broken plugin runtime record.
     let plugin_tool = listed["tools"]
         .as_array()
         .and_then(|tools| tools.iter().find(|tool| tool["key"] == "autopilot.github.repository.search"))
@@ -286,7 +263,6 @@ fn named(name: &str, model: &str) -> Value {
     policy
 }
 
-/// A graph whose only path ends on a harness the project may not run.
 fn invalid_graph() -> Value {
     let mut graph = graph("ghost/x");
     graph["nodes"][2]["config"]["model"] = json!("opencode/whatever");
@@ -300,7 +276,6 @@ async fn mcp(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("GET", "/api/mcp", None).await;
     check.same("GET", "/api/mcp/clients", None).await;
 
-    // Creates, with and without a project grant, then the refusals.
     let created = check
         .same("POST", "/api/mcp/clients", Some(json!({ "name": "  Parity ", "projectId": p, "scopes": ["note:read", "project:read"] })))
         .await;
@@ -317,7 +292,6 @@ async fn mcp(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     check.same("GET", "/api/mcp/clients", None).await;
 
-    // Grants on the client.
     let client = format!("/api/mcp/clients/{id}");
     let grants = format!("{client}/grants/{p}");
     for body in [json!({ "scopes": ["ticket:read", "project:read", "ticket:read"] }), json!({ "scopes": [] }), json!({ "scopes": "x" }), json!({})] {
@@ -326,7 +300,6 @@ async fn mcp(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("PUT", &format!("{client}/grants/nope"), Some(json!({ "scopes": [] }))).await;
     check.same("PUT", &format!("/api/mcp/clients/mcp_missing/grants/{p}"), Some(json!({ "scopes": [] }))).await;
 
-    // The call log, read with every filter and limit shape.
     sqlx::query(
         "insert into mcp_calls (id, client_id, client_name, project_id, tool, request_key, outcome, detail, created_at) values
            ('mcpcall_a', 'mcp_x', 'X', 'proj_notes', 'project.read', null, 'ok', '{}'::jsonb, now() - interval '1 minute'),
@@ -339,7 +312,6 @@ async fn mcp(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         check.same("GET", &format!("/api/mcp/calls{query}"), None).await;
     }
 
-    // Rotating, then revoking grants and the client, and what a revoked client refuses.
     let rotate = format!("{client}/rotate");
     check.same("POST", &rotate, None).await;
     check.same("POST", "/api/mcp/clients/mcp_missing/rotate", None).await;
@@ -417,7 +389,6 @@ async fn memory(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         check.same("GET", &path, None).await;
     }
 
-    // Sharing is idempotent; then the refusals.
     let share = format!("{base}/mem_billing/share");
     check.same("POST", &share, Some(json!({ "projectId": "proj_other" }))).await;
     check.same("POST", &share, Some(json!({ "projectId": "proj_other" }))).await;
@@ -440,9 +411,16 @@ async fn settings(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     sqlx::query(
         "insert into app_settings (key, value) values
            ('jev:apiKey', '{\"apiKey\": \" saved \"}'),
-           ('autoUpdate', 'false'),
-           ('harnessFallbackOrder', '[\" codex \", \"claude\", \"codex\"]')
+           ('autoUpdate', 'false')
          on conflict (key) do update set value = excluded.value",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into profile_settings (owner_profile_id, key, value) values
+           ('profile_default', 'harnessFallbackOrder', '[\" codex \", \"claude\", \"codex\"]')
+         on conflict (owner_profile_id, key) do update set value = excluded.value",
     )
     .execute(db)
     .await
@@ -451,7 +429,6 @@ async fn settings(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Corrections and index rebuilds, with the chat events the corrections write.
 async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "memory-writes");
     let p = "proj_notes";
@@ -481,7 +458,6 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("PATCH", "/api/projects/nope/memories/mem_fix", Some(json!({ "expectedRevision": 1 }))).await;
     check.same("GET", &memory, None).await;
 
-    // The chat events the corrections wrote.
     let rows: Vec<(String, String, String, Option<String>, Value)> = sqlx::query_as(
         "select type, chat_surface, chat_id, turn_id, payload from events
           where chat_id = 'pconv_mem' and type = 'memory.corrected' order by seq",
@@ -493,7 +469,6 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let events = Value::Array(rows.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4])).collect());
     check.observe("memory.corrected events", None, (200, events));
 
-    // A rebuild answers `building`, then finishes `ready`.
     let rebuild = format!("{base}/rebuild-index");
     let unindexed: i64 = sqlx::query_scalar("select count(*) from memories where project_id = 'proj_notes' and search_vector is null")
         .fetch_one(db)
@@ -512,9 +487,7 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         assert!(Instant::now() < deadline, "the rebuild never finished (status {state})");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    // TypeScript counted the unindexed memories after scheduling the rebuild,
-    // so its `pending` depended on whether the rebuild already ran; it is not
-    // recorded. This server answers before the rebuild starts: the count it started from.
+    // `pending` races the rebuild it scheduled, so it is not recorded.
     assert_eq!(answer["index"]["pending"], json!(unindexed), "{answer}");
     answer["index"].as_object_mut().map(|index| index.remove("pending"));
     check.observe(&format!("POST {rebuild}"), None, (status, answer));
@@ -523,11 +496,6 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Writes this server makes reach a client holding `/api/stream`, which the
-/// TypeScript API serves: the chat event of a correction, the planning hint
-/// beside it, the projects hint after a workflow is saved, the workspace hint
-/// after a layout reset, and the notes and capture tray hints a note's
-/// creation and move send.
 async fn stream(server: &Server, db: &sqlx::PgPool) {
     let mut response = server
         .http
@@ -654,8 +622,6 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     reader.abort();
 }
 
-/// The command types this server runs: settings and layouts, and the
-/// settings routes that run the same update.
 async fn commands(server: &Server) -> Vec<String> {
     let mut check = Check::new(server, "commands");
     for payload in [
@@ -678,7 +644,6 @@ async fn commands(server: &Server) -> Vec<String> {
     check.same("POST", "/api/commands", Some(json!({ "type": "app.settings.update" }))).await;
     check.same("GET", "/api/settings", None).await;
 
-    // Layouts, starting from the stored one.
     let workspace = server.call("GET", "/api/workspace", None).await;
     assert_eq!(workspace.0, 200, "{}", workspace.1);
     let layout = workspace.1["layout"].clone();
@@ -699,8 +664,6 @@ async fn commands(server: &Server) -> Vec<String> {
     check.finish()
 }
 
-/// A command type no handler knows, or a body without one, is refused as
-/// `parseCommand` refused it.
 async fn unknown_commands(server: &Server) {
     for (body, kind) in [
         (json!({ "type": "no.such.command", "payload": {} }), "no.such.command"),
@@ -712,8 +675,6 @@ async fn unknown_commands(server: &Server) {
     }
 }
 
-/// An idempotency key replays the answer it was recorded with, and the
-/// replay does not run the command again.
 async fn idempotency_replays(server: &Server, db: &sqlx::PgPool) {
     let first = command("app.settings.update", json!({ "autoUpdate": true }));
     let second = command("app.settings.update", json!({ "autoUpdate": false }));
@@ -726,8 +687,6 @@ async fn idempotency_replays(server: &Server, db: &sqlx::PgPool) {
     assert_eq!(stored, json!(true), "a replayed command does not run again");
 }
 
-/// A project's notes: the collection with each filter, and single notes with
-/// their routing, produced tickets and moves between projects.
 async fn notes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "notes");
     for statement in [
@@ -767,9 +726,6 @@ async fn notes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Client devices: registering (again, with a changed decision, or refused),
-/// approving, rejecting and removing, with the audit entries and the wrapped
-/// vault key a refusal deletes.
 async fn client_devices(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "client-devices");
     let key = "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
@@ -826,7 +782,6 @@ async fn client_devices(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// What runs consumed, for one project, over each window.
 async fn usage(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "usage");
     // Whole seconds: a duration derived from the timestamps is then exact on both sides.
@@ -870,8 +825,6 @@ async fn usage(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The note lifecycle commands: create, edit, shape, archive, restore and
-/// move between projects, with every refusal.
 async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "note-commands");
     let p = "proj_notes";
@@ -896,7 +849,6 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         run(kind, payload)
     };
 
-    // Edits: a change, a stale revision, emptying it, the title alone.
     for payload in [
         step("projectNote.update", &note, json!({ "title": "Export data", "expectedRevision": 1 })),
         step("projectNote.update", &note, json!({ "body": "stale", "expectedRevision": 1 })),
@@ -906,7 +858,6 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     ] {
         check.same("POST", "/api/commands", Some(payload)).await;
     }
-    // Shaping: an untitled note is refused only when its title is blank.
     sqlx::query("update project_notes set title = '' where id = $1").bind(&bare).execute(db).await.unwrap();
     for payload in [
         step("projectNote.shape", &bare, json!({})),
@@ -916,7 +867,6 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     ] {
         check.same("POST", "/api/commands", Some(payload)).await;
     }
-    // Archiving and restoring, and what an archived note refuses.
     for payload in [
         step("projectNote.archive", &note, json!({})),
         step("projectNote.update", &note, json!({ "title": "x" })),
@@ -930,7 +880,6 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     ] {
         check.same("POST", "/api/commands", Some(payload)).await;
     }
-    // A dismissed note comes back as it was, and its refinement item is offered again.
     for statement in [
         "insert into planning_conversations (id, project_id, title) values ('pconv_refine', 'proj_notes', 'Refine')",
         "insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_notes', 'pconv_refine')",
@@ -943,7 +892,6 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let item: (String, String) = sqlx::query_as("select state, reason from note_refinement_items where id = 'nri_1'").fetch_one(db).await.unwrap();
     check.observe("refinement item after restore", None, (200, json!([item.0, item.1])));
 
-    // Moving between projects: the refusals, then a move that a capture follows.
     sqlx::query(
         "insert into note_captures (id, title, body, status, project_id, project_note_id) values ('ncap_1', 'Export', 'CSV', 'filed', 'proj_notes', $1)",
     )
@@ -968,9 +916,6 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The worker computers: the list (with the runs each holds leases for),
-/// approving, limiting, rejecting and removing one, with the audit entries
-/// and the wrapped vault key a refusal deletes.
 async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "runtimes");
     for statement in [
@@ -980,7 +925,6 @@ async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
                  '{\"harnesses\": [{\"id\": \"claude\", \"name\": \"Claude Code\"}, {\"id\": \"ghost\"}], \"adapters\": [\"claude\", \"ghost\"], \"maxConcurrent\": 5}'::jsonb,
                  now() + interval '1 second'),
                 ('rt_named', '', 'tok2', null, null, null, '', 'offline', null, null, 'approved', 2, '{}'::jsonb, now() + interval '2 seconds')",
-        // The local runtime reports the machine the test runs on.
         "update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'",
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, status) values ('lease_rt', 'run_mem', 'rt_parity', 1, now() + interval '1 hour', 'active'),
                 ('lease_old', 'run_bare', 'rt_parity', 1, now() - interval '1 hour', 'released')",
@@ -1024,12 +968,10 @@ async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Settings › Access: the targets agents asked for, the rules, each
-/// project's mode, and the audit entries every change writes.
 async fn investigations(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "investigations");
     for statement in [
-        // No worker is connected here, so none is online (the hub keeps `status` in step with its connections).
+        // No worker is connected, so the hub reports none online.
         "update runtimes set approval_state = 'approved', removed_at = null, status = 'offline' where id in ('rt_parity', 'rt_pending')",
         "insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, reach, state, approved_by, approved_at, created_at) values
            ('itg_logs', 'proj_notes', 'API logs', 'api logs', 'app', 'rt_parity', 'Why requests fail',
@@ -1108,8 +1050,6 @@ async fn investigations(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Settings reads: the accounts across harnesses, the vault, and the vault
-/// settings screen with its devices, computers and audit ledger.
 async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "vault");
     check.same("GET", "/api/vault", None).await;
@@ -1152,9 +1092,6 @@ async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The capture tray: the recent captures (bounded, newest first, with the
-/// stored routing and candidates read leniently), one capture, and
-/// acknowledging one.
 async fn note_captures(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "note-captures");
     for statement in [
@@ -1188,8 +1125,6 @@ async fn note_captures(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Skipping a ticket's design gate: only a feature its design still blocks
-/// can be skipped, once, with a reason.
 async fn project_task_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "project-task-commands");
     for statement in [
@@ -1245,8 +1180,6 @@ async fn project_task_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String
     check.finish()
 }
 
-/// What a project can run for a design review, from the online runtimes and
-/// the project's harness policy.
 async fn design_capabilities(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "design-capabilities");
     sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_design', 'Design', 'design', '{\"allowedHarnesses\": [\"codex\"]}'::jsonb)")
@@ -1260,8 +1193,6 @@ async fn design_capabilities(server: &Server, db: &sqlx::PgPool) -> Vec<String> 
     check.finish()
 }
 
-/// Every harness in effect, with each runtime's report overlaid and the
-/// accounts set up for it. The rows it seeds are removed afterwards.
 async fn harnesses(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "harnesses");
     check.same("GET", "/api/harnesses", None).await;
@@ -1326,7 +1257,6 @@ async fn harnesses(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Creating, editing and deleting harness profiles, with every refusal.
 async fn harness_commands(server: &Server) -> Vec<String> {
     let mut check = Check::new(server, "harness-commands");
     let mut created = Vec::new();
@@ -1365,7 +1295,6 @@ async fn harness_commands(server: &Server) -> Vec<String> {
     check.finish()
 }
 
-/// A project's applications and its model-routing settings.
 async fn project_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "project-commands");
     for statement in [
@@ -1417,7 +1346,6 @@ async fn project_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// A workstream's events, a page at a time from the newest.
 async fn workstream_events(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "workstream-events");
     for statement in [
@@ -1443,8 +1371,6 @@ async fn workstream_events(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Environment access grants: a project's grants, the install-wide inventory
-/// with its identity requests and approved writes, and revoking.
 async fn access_grants(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "access-grants");
     for statement in [
@@ -1505,10 +1431,6 @@ async fn access_grants(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The credential broker in Settings (its read, the sealed vault key,
-/// connecting, reconnecting and revoking accounts, billing evidence), a
-/// project's vault and the vault-key rotation read, with the ledger entries
-/// and the refresh lineage each write ends.
 async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "broker");
     let ciphertext = |text: &str| json!({ "v": 1, "alg": "xchacha20poly1305-ietf", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ciphertext": text });
@@ -1590,7 +1512,6 @@ async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
     check.same("GET", "/api/broker/settings", None).await;
-    // Enrolling the same vendor account again is a reconnect of the same row.
     check
         .same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("YWdhaW4"), "displayName": "Again" })))
         .await;
@@ -1612,7 +1533,6 @@ async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("POST", &format!("/api/broker/accounts/{grok}/revoke"), None).await;
     check.same("POST", "/api/broker/accounts/brk_old/revoke", None).await;
     check.same("POST", "/api/broker/accounts/brk_missing/revoke", None).await;
-    // A revoked account is connected again by enrolling it.
     check.same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "grok", "accountId": "acct_grok", "ciphertext": ciphertext("YmFjaw") }))).await;
     // The rotation read lists accounts by id, so leave one generated id in it.
     check.same("POST", &format!("/api/broker/accounts/{codex}/revoke"), None).await;
@@ -1655,9 +1575,6 @@ async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// A project's MCPs tab: every server state the list reports (stored and
-/// missing credentials, signed-in and signed-out OAuth, a run's error) and
-/// rows written leniently by older builds.
 async fn project_mcps(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "project-mcps");
     check.same("GET", "/api/projects/nope/mcps", None).await;
@@ -1689,9 +1606,6 @@ async fn project_mcps(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// The `project.mcp.*` commands this server runs and the protected reply's
-/// `config.value.*`, with their refusals and what each leaves in the
-/// credential store, the request ledger and the PM conversation.
 async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "project-mcp-commands");
     sqlx::query("insert into projects (id, name, slug) values ('proj_mcpc', 'MCP commands', 'mcpc')").execute(db).await.unwrap();
@@ -1742,7 +1656,6 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
         check.same("POST", "/api/commands", Some(body)).await;
     }
 
-    // Credentials are asked for in the PM conversation, which is opened for the first.
     let credential = |mcp: &str, env_var: &str| command("project.mcp.credential", json!({ "projectId": p, "mcpId": mcp, "envVar": env_var }));
     let token = check.same("POST", "/api/commands", Some(credential(&docs_id, "TOKEN"))).await;
     let token_request = id_of(&token, "/result/request/id");
@@ -1759,7 +1672,6 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     let secret = check.same("POST", "/api/commands", Some(credential(&docs_id, "SECRET"))).await;
     let secret_request = id_of(&secret, "/result/request/id");
 
-    // The protected reply stores values and reports only their presence.
     let value = |request: &str, value: &str, scope: &str| command("config.value.save", json!({ "requestId": request, "value": value, "scope": scope }));
     for body in [
         value(&token_request, "   ", "project"),
@@ -1774,9 +1686,8 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     check.same("GET", "/api/projects/proj_mcpc/mcps", None).await;
     let stored = "select provider, name, enabled, config->>'value' as value, config->>'setBy' as set_by from project_integrations
                    where project_id = 'proj_mcpc' order by name";
-    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from app_settings where key like 'config:mcp:%' order by key";
+    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from profile_settings where key like 'config:mcp:%' order by key";
     check.observe("stored values", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
-    // Moving a value to the other scope removes the old copy.
     check.same("POST", "/api/commands", Some(value(&secret_request, "mine", "project"))).await;
     check.observe("stored values after a move", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
     for body in [
@@ -1788,16 +1699,14 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
         check.same("POST", "/api/commands", Some(body)).await;
     }
     check.observe("stored values after a revoke", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
-    // A credential asked for after an account value exists is reported set.
     sqlx::query("delete from configuration_requests where id = $1").bind(&secret_request).execute(db).await.unwrap();
-    sqlx::query("insert into app_settings (key, value) values ($1, '{\"value\": \"acct\", \"setBy\": \"someone\", \"setAt\": \"2026-11-01T00:00:00.000Z\"}'::jsonb)")
+    sqlx::query("insert into profile_settings (owner_profile_id, key, value) values ('profile_default', $1, '{\"value\": \"acct\", \"setBy\": \"someone\", \"setAt\": \"2026-11-01T00:00:00.000Z\"}'::jsonb)")
         .bind(format!("config:mcp:{docs_id}:SECRET"))
         .execute(db)
         .await
         .unwrap();
     check.same("POST", "/api/commands", Some(credential(&docs_id, "SECRET"))).await;
 
-    // Changing a server: a new way to reach it clears the last report, and a dropped credential leaves the store.
     sqlx::query("update project_mcp_servers set last_error = 'refused', last_checked_at = now() where id = $1").bind(&docs_id).execute(db).await.unwrap();
     let docs_fields = |command_line: &str, credentials: Value| {
         save(json!({ "mcpId": docs_id, "name": "Docs", "transport": "stdio", "command": command_line, "credentials": credentials, "access": ["pm"] }))
@@ -1811,7 +1720,6 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     check.observe("requests after a dropped credential", None, (200, rows_json(db, ledger).await));
     check.observe("stored values after a dropped credential", None, (200, rows_json(db, stored).await));
 
-    // An OAuth server's sign-in is forgotten when anything about signing in changes, and on disconnect.
     let sign_in = |id: &str| {
         [
             format!("update project_mcp_servers set oauth_connected = true, oauth_error = null, oauth_expires_at = now() + interval '1 hour' where id = '{id}'"),
@@ -1850,7 +1758,6 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     }
     check.observe("sign-in forgotten by a disconnect", None, (200, rows_json(db, &oauth_state).await));
 
-    // Removing deletes the server with its credentials and tokens.
     let remove = |mcp: &str| command("project.mcp.remove", json!({ "projectId": p, "mcpId": mcp }));
     for body in [remove("pmcp_nope"), remove(&docs_id), remove(&docs_id), command("project.mcp.remove", json!({ "projectId": p }))] {
         check.same("POST", "/api/commands", Some(body)).await;
@@ -1859,7 +1766,6 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     check.observe("stored values after a remove", None, (200, rows_json(db, stored).await));
     check.same("GET", "/api/projects/proj_mcpc/mcps", None).await;
 
-    // Each value write left one masked chat event in the PM conversation.
     let events = format!("select type, chat_surface, turn_id, actor_id, payload from events where chat_id = '{conversation}' and type = 'config.updated' order by seq");
     check.observe("config.updated events", None, (200, rows_json(db, &events).await));
     check.finish()

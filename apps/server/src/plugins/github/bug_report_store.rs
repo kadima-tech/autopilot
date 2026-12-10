@@ -1,16 +1,4 @@
-//! The private store for bug report screenshots (`bug-report-store.ts`).
-//!
-//! Issues on the Autopilot repository are public, so a screenshot must not
-//! live in it (it used to be committed to a branch there). The bug reporter
-//! submits it to the store, an endpoint in autopilot-web backed by a private
-//! bucket. Submitting is open; reading needs the store's read key, which
-//! maintainers and their workers hold through the project vault. The issue
-//! links the stored copy, and work started from the issue downloads it with
-//! that key (`image_request`).
-//!
-//! The wire contract is in docs/bug-report-store.md:
-//!   POST {base}/v1/bug-reports/screenshots   {repository, title, reportedAt, image}  → 201 {id, url}
-//!   GET  {base}/v1/bug-reports/screenshots/{id}   Authorization: Bearer <read key>  → the image
+//! Issues are public, so screenshots live in a private store; wire contract in docs/bug-report-store.md.
 
 use autopilot_contracts::js;
 use serde_json::{json, Value};
@@ -20,16 +8,14 @@ use crate::domain::ticket_images::ImageRequest;
 
 pub const STORE_PATH: &str = "/v1/bug-reports/screenshots";
 
-/// Where screenshots are kept: the base URL (`AUTOPILOT_BUG_REPORT_STORE_URL`,
-/// without a trailing slash) and the read key (`AUTOPILOT_BUG_REPORT_READ_KEY`),
-/// which only reading needs.
+/// The base URL has no trailing slash; only reading needs the read key.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BugReportStore {
     pub url: Option<String>,
     pub read_key: Option<String>,
 }
 
-/// `bugReportStoreFromEnv`: an `http:` URL is accepted only for a loopback host.
+/// An `http:` URL is accepted only for a loopback host.
 pub fn store_from_env(url: Option<&str>, read_key: Option<&str>) -> BugReportStore {
     let raw = js::trim(url.unwrap_or_default()).trim_end_matches('/').to_string();
     let read_key = Some(js::trim(read_key.unwrap_or_default()).to_string()).filter(|key| !key.is_empty());
@@ -51,7 +37,6 @@ fn is_loopback(url: &url::Url) -> bool {
     }
 }
 
-/// The origin of an acceptable store URL, else `None`.
 fn store_origin(raw: &str) -> Option<url::Origin> {
     let url = url::Url::parse(raw).ok()?;
     (url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url))).then(|| url.origin())
@@ -64,8 +49,6 @@ fn is_store_screenshot_url(raw: &str, base: &str) -> bool {
     url.origin() == origin && url.path().starts_with(&prefix) && url.path().len() > prefix.len()
 }
 
-/// `submitBugReportScreenshot`: the stored copy's id and the URL that reads it
-/// back with the read key; the error says why it was not stored.
 pub async fn submit(http: &dyn Http, store: &BugReportStore, repository: &str, title: &Value, reported_at: &str, image: &str) -> Result<(String, String), String> {
     let Some(base) = store.url.as_deref() else {
         return Err("no private screenshot store is configured (AUTOPILOT_BUG_REPORT_STORE_URL)".into());
@@ -85,9 +68,7 @@ pub async fn submit(http: &dyn Http, store: &BugReportStore, repository: &str, t
     Ok((id, url))
 }
 
-/// `bugReportStoreImageRequest`: how to download a screenshot an issue links
-/// from the store, with the read key, which is sent nowhere else. `None` for
-/// any other URL, or without a key.
+/// The read key is sent nowhere else; `None` for any other URL, or without a key.
 pub fn image_request(raw: &str, store: &BugReportStore) -> Option<ImageRequest> {
     let (base, key) = (store.url.as_deref()?, store.read_key.as_deref()?);
     is_store_screenshot_url(raw, base).then(|| ImageRequest { url: raw.to_string(), headers: vec![("authorization".into(), format!("Bearer {key}")), ("accept".into(), "image/*".into())] })

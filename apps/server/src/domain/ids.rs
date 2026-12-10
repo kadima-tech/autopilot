@@ -1,7 +1,4 @@
-//! Port of `apps/plugin-host/src/domain/ids.ts`.
-
-/// Short, prefixed ids: the prefix and ten hex characters of a random UUID.
-/// The prefix is for humans reading logs, not semantics.
+/// The prefix and ten hex characters of a random UUID; the prefix is for humans, not semantics.
 pub fn new_id(prefix: &str) -> String {
     let mut bytes = [0u8; 5];
     getrandom::getrandom(&mut bytes).expect("the OS random source is available");
@@ -9,7 +6,7 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{hex}")
 }
 
-/// `crypto.randomUUID()`: a version 4 UUID.
+/// Version 4.
 pub fn random_uuid() -> String {
     let mut bytes = [0u8; 16];
     getrandom::getrandom(&mut bytes).expect("the OS random source is available");

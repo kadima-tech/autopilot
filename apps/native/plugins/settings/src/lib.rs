@@ -1,8 +1,7 @@
-//! The Settings plugin: accounts, computers, harness defaults, security and voice.
-
 mod access;
 mod investigate;
 mod jev;
+mod permissions;
 mod plugin;
 mod settings;
 mod voice;

@@ -1,5 +1,3 @@
-//! Port of `slugify` and `projectSlug` from `apps/plugin-host/src/domain/slug.ts`: project slugs and branch fragments.
-
 /// Lowercase ASCII words joined by `-`, at most 40 characters, `work` when nothing is left.
 pub fn slugify(input: &str) -> String {
     let mut slug = String::new();
@@ -23,7 +21,7 @@ pub fn slugify(input: &str) -> String {
     }
 }
 
-/// `projectSlug`: an imported repository's slug, with its owner when the name alone is taken.
+/// With its owner when the name alone is taken.
 pub fn project_slug(name: &str, organization: Option<&str>) -> String {
     match organization {
         Some(organization) if !organization.is_empty() => slugify(&format!("{name}-{organization}")),
@@ -41,7 +39,7 @@ mod tests {
         assert_eq!(slugify("Ünïcode & co"), "n-code-co");
         assert_eq!(slugify("!!!"), "work");
         assert_eq!(slugify(&"a".repeat(50)), "a".repeat(40));
-        // A cut can leave a trailing dash, as `slice(0, 40)` does.
+        // A cut can leave a trailing dash.
         assert_eq!(slugify(&format!("{} b", "a".repeat(39))), format!("{}-", "a".repeat(39)));
     }
 }

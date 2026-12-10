@@ -1,9 +1,6 @@
-//! Repository path globs, one matcher for every rule that names files: the
-//! review plugin's risk rules and the formal model registry's covered paths.
+//! One matcher for every rule that names repository files.
 
-/// Match a repo-relative path against a glob: `**` crosses directories,
-/// including none; `*` stays inside one segment. A path that escapes its
-/// directory (`..`) never matches.
+/// `**` crosses directories, including none; `*` stays inside one segment; a path escaping its directory (`..`) never matches.
 pub fn path_matches(pattern: &str, file_path: &str) -> bool {
     let path = segments(file_path);
     if path.contains(&"..") {

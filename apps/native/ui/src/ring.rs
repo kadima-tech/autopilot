@@ -1,11 +1,6 @@
-//! The 12px ring beside a status: round and accent while work runs, square
-//! and dim for every state that is not running.
-
 use crate::theme::{color, theme};
 use gpui::{div, prelude::*, px, App, Window};
 
-/// Native surfaces do not animate yet, so the running ring is the still one
-/// the design shows under reduced motion.
 #[derive(IntoElement)]
 pub struct Ring {
     running: bool,

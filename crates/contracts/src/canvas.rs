@@ -1,47 +1,22 @@
-//! The design canvas: one document per project that the user and the agent
-//! edit with the same operations.
-//!
-//! - Rooms group frames. The `app` room is the application as it is;
-//!   `proposal` rooms are design-shotgun directions for one feature: the
-//!   agent proposes several, the user makes one current, combines frames
-//!   from several into a new one, and adds the chosen one to the app.
-//! - Frames are screens: a heading, a detail line and one action whose link
-//!   (`next`) is the flow to the next frame. A design frame carries the
-//!   screen as an element tree ([`crate::canvas_design`]); a frame may
-//!   instead carry a full HTML page or an image.
-//! - Every change is an operation batch. The user's batches apply at once.
-//!   The agent's apply at once only when they stay inside its own
-//!   uncommitted proposals; anything else waits as a pending change.
-//!
-//! Design tickets get an isolated canvas of their own: each feedback round is
-//! a proposal room, each proposal one or more frames in it, and nothing there
-//! reaches the app canvas until a proposal is approved through the ticket's
-//! design gate.
-//!
-//! This is the strict write side the server applies; the native app's canvas
-//! reads documents leniently and shares the frame geometry from here.
+//! The design canvas: one document per project that the user and the agent edit with the same operation batches.
 
 use crate::canvas_design::{self as design, child, parse_id, Issue};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
-/// A frame's footprint on the canvas: always this wide, with a name tag above
-/// the screen, and at least this tall; a design taller than its width
-/// stretches the frame ([`frame_size`]).
+/// A frame's minimum footprint; a taller design stretches it ([`frame_size`]).
 pub const FRAME_WIDTH: f64 = 240.0;
 pub const FRAME_HEIGHT: f64 = 206.0;
 pub const FRAME_TAG: f64 = 26.0;
 /// The space left beside a frame that had to be moved off another.
 pub const FRAME_GAP: f64 = 40.0;
-/// Horizontal step between frames placed in a row.
 pub const FRAME_STEP_X: f64 = FRAME_WIDTH + FRAME_GAP;
 /// Vertical step between rows of frames: room under each for its label.
 pub const FRAME_STEP_Y: f64 = 263.0;
 /// Where the first room starts, and the gap left above a new room.
 pub const CANVAS_ORIGIN: (f64, f64) = (60.0, 120.0);
 pub const ROOM_GAP: f64 = 140.0;
-/// Frames placed in one row before wrapping.
 pub const ROW_LENGTH: usize = 4;
 
 pub const MAX_TITLE: usize = 80;
@@ -83,8 +58,7 @@ pub struct CanvasFrame {
     #[serde(serialize_with = "js_number::serialize")]
     pub y: f64,
     pub note: String,
-    /// The proposal this frame belongs to on a ticket's canvas; frames of one
-    /// round that share it are one proposal. Empty or absent: a proposal by itself.
+    /// Frames of one round sharing this id are one proposal; empty or absent is a proposal by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<String>,
     pub style: String,
@@ -243,8 +217,7 @@ pub fn read_canvas(project_id: &str, value: &Value, now: &str) -> CanvasDoc {
     doc
 }
 
-/// A frame's size on the canvas: [`FRAME_WIDTH`] wide, and as tall as its
-/// design's page scaled to that width (with its tag), never under [`FRAME_HEIGHT`].
+/// [`FRAME_WIDTH`] wide and as tall as the design's page scaled to that width, never under [`FRAME_HEIGHT`].
 pub fn frame_size(kind: &str, design: Option<&Value>) -> (f64, f64) {
     let page = design.filter(|_| kind == "design");
     let tall = match page.map(|page| (page["width"].as_f64(), page["height"].as_f64())) {
@@ -266,8 +239,7 @@ fn covers(a: &CanvasFrame, b: &CanvasFrame) -> bool {
     a.x + OVERLAP_SLACK < b.x + bw && b.x + OVERLAP_SLACK < a.x + aw && a.y + OVERLAP_SLACK < b.y + bh && b.y + OVERLAP_SLACK < a.y + ah
 }
 
-/// Keep frame `index` where it was put unless that covers another of
-/// `others`; then move it right, past what it lands on, until it is clear.
+/// Moves frame `index` right only while it covers one of `others`.
 fn clear_spot(frames: &mut [CanvasFrame], index: usize, others: &[usize]) {
     loop {
         let frame = &frames[index];
@@ -351,7 +323,6 @@ fn fresh_id(taken: &mut HashSet<String>, prefix: &str, hint: &str) -> String {
     candidate
 }
 
-/* Operations ----------------------------------------------------------------- */
 
 #[derive(Clone, Copy)]
 enum Check {
@@ -478,7 +449,7 @@ pub fn parse_op(value: &Value, path: &[String]) -> Result<Value, Issue> {
     Ok(Value::Object(clean))
 }
 
-/// `CanvasOps`: 1 to [`MAX_OPS`] operations, each checked.
+/// 1 to [`MAX_OPS`] operations, each checked.
 pub fn parse_ops(value: &Value) -> Result<Vec<Value>, Issue> {
     let list = value.as_array().ok_or_else(|| Issue::new(&[], "Expected an array of operations"))?;
     if list.is_empty() || list.len() > MAX_OPS {
@@ -572,9 +543,7 @@ impl Batch<'_> {
     }
 }
 
-/// Apply one batch (as [`parse_ops`] cleaned it) and return the new document.
-/// All or nothing: an operation naming a room or frame that does not exist
-/// refuses the whole batch with a sentence saying which.
+/// All or nothing: one operation naming a missing room or frame refuses the whole batch.
 pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasDoc, CanvasError> {
     let mut batch = Batch {
         rooms: doc.rooms.clone(),
@@ -810,8 +779,7 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
             other => return refuse(format!("\"{other}\" is not a canvas operation.")),
         }
     }
-    // The agent places frames where it likes, and the user drops them where
-    // they like; only a frame placed for someone moves, and only off another.
+    // Only a frame placed for someone moves, and only off another.
     let mut unsettled: Vec<usize> = Vec::new();
     for id in &placed {
         if let Some(index) = batch.frames.iter().position(|frame| &frame.id == id) {
@@ -842,9 +810,7 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
     Ok(CanvasDoc { rooms: batch.rooms, frames: batch.frames, ..doc.clone() })
 }
 
-/// Whether an agent's batch only touches its own uncommitted proposals (new
-/// rooms, or proposals it wrote that are not current and not in the app).
-/// Those apply at once; anything else waits for the user as a pending change.
+/// Whether an agent's batch only touches its own uncommitted proposals; anything else waits as a pending change.
 pub fn agent_applies_directly(doc: &CanvasDoc, ops: &[Value]) -> bool {
     let mut own: HashSet<String> = doc.rooms.iter().filter(|room| room.role == "proposal" && room.author == "agent" && !room.current && !room.merged).map(|room| room.id.clone()).collect();
     let mut own_frames: HashSet<String> = doc.frames.iter().filter(|frame| own.contains(&frame.room)).map(|frame| frame.id.clone()).collect();
@@ -958,12 +924,10 @@ pub fn version_of(doc: &CanvasDoc, title: &str, author: &str, at: &str) -> Canva
     CanvasVersion { revision: doc.revision, title: title.into(), author: author.into(), at: at.into(), rooms: doc.rooms.clone(), frames: doc.frames.clone() }
 }
 
-/* Design tickets ---------------------------------------------------------------- */
 
 /// Separates the project from the design ticket in an isolated canvas's storage key.
 pub const TICKET_SEPARATOR: &str = ":";
 
-/// The storage key of a design ticket's isolated canvas.
 pub fn ticket_canvas_key(project_id: &str, ticket_id: &str) -> String {
     format!("{project_id}{TICKET_SEPARATOR}{ticket_id}")
 }
@@ -986,7 +950,6 @@ pub struct TicketLink {
     pub picked_at: String,
 }
 
-/// Read a stored link leniently.
 pub fn read_link(value: &Value) -> Option<TicketLink> {
     if !value.is_object() {
         return None;
@@ -1066,8 +1029,7 @@ fn normal(value: &str) -> String {
     out.trim().to_string()
 }
 
-/// The app screens a ticket affects: the view it was picked up for while it
-/// is still in the app room, then every app frame its design context names.
+/// The view the ticket was picked up for while still in the app room, then every app frame its design context names.
 pub fn ticket_views(app_frames: &[CanvasFrame], link: Option<&TicketLink>, hints: &[String]) -> Vec<CanvasFrame> {
     let said: Vec<String> = hints.iter().map(|hint| normal(hint)).filter(|hint| !hint.is_empty()).collect();
     let named: Vec<&CanvasFrame> = app_frames
@@ -1109,9 +1071,7 @@ pub fn ticket_hints(context: &Value, title: &str, feature: Option<&str>) -> Vec<
 /// Refused once a ticket's proposal is approved: its canvas is closed to choices and resets.
 pub const APPROVED_CLOSED: &str = "A proposal on this ticket is already approved and handed to engineering.";
 
-/// Why an approved proposal would have nowhere to go, or none when it reaches
-/// engineering. `reaches` says whether `design.approved` from a node gets to
-/// an engineering node. The sentence says what to change.
+/// Why an approved proposal would not reach engineering; `reaches` says whether `design.approved` from a node gets there.
 pub fn handoff_blocked(nodes: &[(String, String, String)], plugin: &str, reaches: impl Fn(&str) -> bool) -> Option<String> {
     let canvas: Vec<&(String, String, String)> = nodes.iter().filter(|(_, node_plugin, _)| node_plugin == plugin).collect();
     let Some((_, _, title)) = canvas.first() else {
@@ -1127,9 +1087,7 @@ pub fn handoff_blocked(nodes: &[(String, String, String)], plugin: &str, reaches
 
 const SPEC_IMAGE_MAX: usize = 1_500_000;
 
-/// The spec an approved proposal becomes: the design ticket's pinned
-/// artifact, which engineering builds from. A single HTML proposal is its
-/// page; any other is written out, with its elements when it has them.
+/// The design ticket's pinned artifact engineering builds from; a single HTML proposal is its page.
 pub fn proposal_spec(frames: &[CanvasFrame], ticket_title: &str, label: &str) -> Value {
     let first = &frames[0];
     let title = crate::js::truncate(&format!("{ticket_title} · {label} {}", first.name), 500);

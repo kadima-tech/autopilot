@@ -1,15 +1,3 @@
-//! The one harness/model picker: a *harness instance* select (harness ×
-//! account) and a *model* select over the live catalog. Field layouts carry
-//! the catalog's status line and Refresh / Retry; the composer's inline layout
-//! is quiet, with no border or catalog chrome, and keeps the effective pair at
-//! the tray's bottom left. Every surface that chooses a harness renders it from
-//! a [`PickerView`] (`autopilot_shared::harness`).
-//!
-//! [`HarnessCatalog`] is the app-wide catalog state: the detected harnesses,
-//! the runtimes' reports, each project's policy and which lists are being
-//! re-read. Every picker reads it, so they all show the same models and the
-//! same refresh state.
-
 use crate::button::Button;
 use crate::form::{hint_text, Field};
 use crate::select::Select;
@@ -47,7 +35,6 @@ struct GlobalCatalog(Entity<HarnessCatalog>);
 
 impl Global for GlobalCatalog {}
 
-/// Install the catalog for `client`'s control plane and read it once.
 pub fn init(client: ApiClient, cx: &mut App) -> Entity<HarnessCatalog> {
     let catalog = cx.new(|cx| {
         let mut catalog = HarnessCatalog {
@@ -69,7 +56,6 @@ pub fn init(client: ApiClient, cx: &mut App) -> Entity<HarnessCatalog> {
     catalog
 }
 
-/// The app's catalog, once [`init`] ran.
 pub fn catalog(cx: &App) -> Option<Entity<HarnessCatalog>> {
     cx.try_global::<GlobalCatalog>()
         .map(|global| global.0.clone())
@@ -88,7 +74,6 @@ impl HarnessCatalog {
         self.loaded
     }
 
-    /// The policy of `project_id`; the open policy without one.
     pub fn policy(&self, project_id: Option<&str>) -> HarnessPolicy {
         project_id
             .and_then(|id| self.policies.get(id))
@@ -116,21 +101,16 @@ impl HarnessCatalog {
         }
     }
 
-    /// Whether the catalog has read this project's configuration yet.
     pub fn knows_project(&self, project_id: &str) -> bool {
         self.configurations.contains_key(project_id)
     }
 
-    /// Switch a project's tool auto-approve on or off. The new value shows at
-    /// once; the project's own update then confirms it, and a failure puts the
-    /// old value back.
     pub fn set_auto_approve(&mut self, project_id: &str, on: bool, cx: &mut Context<Self>) {
         let Some(configuration) = self.configurations.get(project_id).cloned() else {
             return;
         };
         let previous = self.policies.get(project_id).cloned();
         let next = with_auto_approve(&configuration, on);
-        // Only auto-approve changes; the rest of the policy in effect stays.
         if let Some(policy) = self.policies.get_mut(project_id) {
             policy.auto_approve_tools = on;
         }
@@ -164,8 +144,6 @@ impl HarnessCatalog {
         .detach();
     }
 
-    /// Show these harnesses and runtimes, as a capture's fixture does instead
-    /// of reading a control plane.
     pub fn show(&mut self, harnesses: Vec<Harness>, runtimes: Vec<Runtime>, cx: &mut Context<Self>) {
         self.harnesses = harnesses;
         self.runtimes = runtimes;
@@ -173,8 +151,6 @@ impl HarnessCatalog {
         cx.notify();
     }
 
-    /// Re-read `/api/harnesses` and `/api/runtimes`. A call while a read is
-    /// in flight runs once more after it.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if self.loading {
             self.again = true;
@@ -216,8 +192,6 @@ impl HarnessCatalog {
         self.refresh_errors.get(adapter).map(String::as_str)
     }
 
-    /// `harness.models.refresh` for `adapter`, then re-read the catalog, as
-    /// the web's `refreshHarnessModels`.
     pub fn refresh_models(&mut self, adapter: &str, cx: &mut Context<Self>) {
         if adapter.is_empty() || !self.refreshing.insert(adapter.to_owned()) {
             return;
@@ -271,16 +245,12 @@ type PickInstance = Rc<dyn Fn(InstanceChoice, &mut Window, &mut App)>;
 type PickModel = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type Refresh = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The space between the quiet selects of a composer's bottom row.
 pub const INLINE_GAP: Pixels = px(8.);
-/// An inline select is as wide as its value, up to this.
 const INLINE_MAX: Pixels = px(240.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layout {
-    /// Two labelled fields with the status lines under them (dialogs, tabs).
     Fields,
-    /// One compact row with the catalog line under it (a composer).
     Inline,
 }
 
@@ -340,20 +310,16 @@ impl HarnessPicker {
         self
     }
 
-    /// The surface cannot change its harness; both selects show the values
-    /// disabled and `reason` explains why.
     pub fn fixed(mut self, reason: impl Into<SharedString>) -> Self {
         self.fixed = Some(reason.into());
         self
     }
 
-    /// The composer's tab stops for the instance and model selects.
     pub fn focus(mut self, instance: FocusHandle, model: FocusHandle) -> Self {
         self.focus = Some((instance, model));
         self
     }
 
-    /// Refresh / Retry through the app-wide catalog, with its shared state.
     pub fn catalog(mut self, catalog: &Entity<HarnessCatalog>, cx: &App) -> Self {
         let adapter = self.view.adapter.clone();
         let state = catalog.read(cx);
@@ -425,9 +391,6 @@ impl HarnessPicker {
         match &self.view.model {
             ModelPart::Hint(hint) => {
                 if inline {
-                    // The composer's quiet row is one line: show the model's
-                    // short name, clipped if the row is tight. The full hint
-                    // belongs under a labelled field, where it can wrap.
                     let label = if self.view.model_label.is_empty() {
                         hint.clone()
                     } else {
@@ -534,19 +497,13 @@ impl RenderOnce for HarnessPicker {
                 .children(refresh.map(|button| div().flex().child(button)))
                 .into_any_element(),
             Layout::Inline => {
-                // The composer's tray: the effective pair sits in the
-                // bottom-left as two quiet selects. The catalog's freshness
-                // and refresh chrome belongs to dialogs, not the writing tray.
                 let row = div()
                     .id(ElementId::Name(format!("{}-row", self.id).into()))
                     .flex()
                     .items_center()
                     .gap(INLINE_GAP)
                     .min_w_0()
-                    // Both controls stay at their content's size, with a
-                    // readable floor: a zero-width model control wraps its
-                    // label one character per line and turns the composer into
-                    // a full-height panel.
+                    // Without a floor a zero-width model control wraps its label one character per line.
                     .child(
                         div()
                             .flex_none()
@@ -606,9 +563,6 @@ mod tests {
         }
     }
 
-    /// The composer's quiet pair is one line. A hint used to take the model
-    /// control to zero width, wrap the sentence one character per line and
-    /// stretch the composer over the transcript.
     #[gpui::test]
     fn an_inline_hint_keeps_the_composer_row_one_line(cx: &mut TestAppContext) {
         cx.update(crate::init);

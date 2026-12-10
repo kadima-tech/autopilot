@@ -1,13 +1,4 @@
-//! What every native tracker's two-way sync shares (`domain/trackers.ts`
-//! and the parts the Linear and GitHub syncs had in common): the ticket a
-//! card mirrors written to `project_tasks`, the snapshot comparison that
-//! decides between pushing and pulling, a connection's status, the per-project
-//! and background passes, and a claim's answer.
-//!
-//! The rule for agent starts holds by construction: a sync only writes
-//! `project_tasks` and never starts anything, so a status read from a tracker
-//! moves a card but cannot start an agent. The board's own move is the only
-//! start path.
+//! A sync only writes `project_tasks` and never starts anything; the board's own move is the only agent start path.
 
 use std::future::Future;
 
@@ -29,7 +20,6 @@ pub fn optional(row: &Row, key: &str) -> Option<String> {
     row.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-/// One row as JSON, or none.
 pub async fn task_row(db: &PgPool, sql: &str, binds: &[&str]) -> Result<Option<Row>> {
     let mut query = sqlx::query(sql);
     for bind in binds {
@@ -38,12 +28,11 @@ pub async fn task_row(db: &PgPool, sql: &str, binds: &[&str]) -> Result<Option<R
     Ok(query.fetch_optional(db).await?.as_ref().map(node_row))
 }
 
-/// The project's first enabled connection to `provider`: the one that owns its tickets.
+/// The first one owns the project's tickets.
 pub async fn first_connection(db: &PgPool, provider: &str, project_id: &str) -> Result<Option<Row>> {
     task_row(db, "select * from project_integrations where project_id = $1 and provider = $2 and enabled = true order by created_at asc limit 1", &[project_id, provider]).await
 }
 
-/// The board values a sync agreed with the tracker (`SyncSnapshot.local`).
 pub fn local_values(task: &Row) -> Value {
     json!({ "title": text(task, "title"), "objective": text(task, "objective"), "status": task.get("status").cloned().unwrap_or(Value::Null), "assigneeId": task.get("assignee_id").cloned().unwrap_or(Value::Null) })
 }
@@ -54,7 +43,6 @@ fn same(a: &Value, b: &Value, keys: &[&str]) -> bool {
     a.is_object() && b.is_object() && keys.iter().all(|key| a.get(*key).unwrap_or(&Value::Null) == b.get(*key).unwrap_or(&Value::Null))
 }
 
-/// What one pass does with a card that already mirrors a ticket.
 #[derive(Debug, PartialEq)]
 pub enum Decision {
     Push,
@@ -62,10 +50,7 @@ pub enum Decision {
     Unchanged,
 }
 
-/// Compare the card and the ticket with what the last pass agreed: a side
-/// that changed wins; when both did, the connection's `conflict_policy`
-/// decides (`local` by default: the person moving the card is the strongest
-/// signal). Also whether it was a conflict.
+/// A side that changed wins; when both did, `conflict_policy` decides (`local` by default). Also whether it was a conflict.
 pub fn decide(snapshot: &Map<String, Value>, local_now: &Value, remote_now: &Value, remote_keys: &[&str], conflict_policy: &str) -> (Decision, bool) {
     let local_changed = snapshot.get("local").is_some_and(|local| !same(local_now, local, &LOCAL_KEYS));
     let remote_changed = snapshot.get("remote").is_none_or(|remote| !same(remote_now, remote, remote_keys));
@@ -80,12 +65,10 @@ pub fn decide(snapshot: &Map<String, Value>, local_now: &Value, remote_now: &Val
     (decision, local_changed && remote_changed)
 }
 
-/// `{ provider, local, remote, lastOrigin, lastError: null }`.
 pub fn next_snapshot(provider: &str, local: Value, remote: Value, origin: &str) -> Value {
     json!({ "provider": provider, "local": local, "remote": remote, "lastOrigin": origin, "lastError": null })
 }
 
-/// The fields a card keeps of the ticket it mirrors.
 pub struct Ticket<'a> {
     pub provider: &'a str,
     pub id: &'a str,
@@ -97,24 +80,22 @@ pub struct Ticket<'a> {
     pub state_id: Option<&'a str>,
     pub state_name: Option<&'a str>,
     pub state_type: Option<&'a str>,
-    /// `updatedAt || null`.
     pub updated_at: Option<&'a str>,
     /// (id, display name, email).
     pub assignee: Option<(&'a str, &'a str, Option<&'a str>)>,
 }
 
 impl Ticket<'_> {
-    /// `{ provider, issueId, syncedAt }`, merged into the card's metadata on every write.
+    /// Merged into the card's metadata on every write.
     pub fn metadata(&self) -> Value {
         json!({ "provider": self.provider, "issueId": self.id, "syncedAt": js::now_iso() })
     }
 
-    /// The board values a pull leaves on the card.
     pub fn local(&self, status: &str) -> Value {
         json!({ "title": self.title, "objective": self.body, "status": status, "assigneeId": self.assignee.map(|(id, ..)| id) })
     }
 
-    /// A new card for a ticket it imports, at the end of its column.
+    /// At the end of its column.
     pub async fn insert(&self, db: &PgPool, project_id: &str, status: &str, metadata: Value, snapshot: Value) -> Result<()> {
         sqlx::query(
             "insert into project_tasks
@@ -151,8 +132,7 @@ impl Ticket<'_> {
         Ok(())
     }
 
-    /// The ticket's values onto the card, only over the row the sync compared:
-    /// a card moved meanwhile keeps its move (`unchangedLocalGuard`).
+    /// Only over the row the sync compared: a card moved meanwhile keeps its move.
     pub async fn pull(&self, db: &PgPool, task: &Row, status: &str, snapshot: Value) -> Result<()> {
         sqlx::query(
             "update project_tasks
@@ -192,8 +172,7 @@ impl Ticket<'_> {
         Ok(())
     }
 
-    /// What the tracker answered for a card the sync wrote to it; `linked`
-    /// gives a card with no ticket yet this one.
+    /// `linked` gives a card with no ticket yet this one.
     pub async fn record(&self, db: &PgPool, task_id: &str, snapshot: Value, linked: bool) -> Result<()> {
         let link = if linked { "external_source = $12, external_id = $11," } else { "" };
         let sql = format!(
@@ -223,7 +202,7 @@ impl Ticket<'_> {
         Ok(())
     }
 
-    /// The agreed values did not change; the ticket's number, URL and state still follow the tracker.
+    /// The ticket's number, URL and state still follow the tracker.
     pub async fn refresh(&self, db: &PgPool, task_id: &str) -> Result<()> {
         sqlx::query(
             "update project_tasks
@@ -246,7 +225,6 @@ impl Ticket<'_> {
     }
 }
 
-/// A card's sync error, kept on its snapshot.
 pub async fn record_sync_error(db: &PgPool, task_id: &str, message: &str) -> Result<()> {
     sqlx::query("update project_tasks set sync_state = coalesce(sync_state, '{}'::jsonb) || jsonb_build_object('lastError', $2::text), updated_at = now() where id = $1")
         .bind(task_id)
@@ -256,8 +234,7 @@ pub async fn record_sync_error(db: &PgPool, task_id: &str, message: &str) -> Res
     Ok(())
 }
 
-/// `markIntegrationStatus`: a connection's status merged over what it had,
-/// then its view published again.
+/// Merged over what the connection had, then its view published again.
 pub async fn set_status(db: &PgPool, provider: &str, integration_id: &str, status: Value, synced: bool) -> Result<()> {
     let synced = if synced { ", last_synced_at = now()" } else { "" };
     sqlx::query(&format!("update project_integrations set status = coalesce(status, '{{}}'::jsonb) || $2::jsonb{synced}, updated_at = now() where id = $1"))
@@ -268,7 +245,6 @@ pub async fn set_status(db: &PgPool, provider: &str, integration_id: &str, statu
     crate::domain::project_integrations::publish_native_views(db, &json!({ "id": integration_id }), &[provider.to_string()]).await
 }
 
-/// The summary of one connection's pass.
 #[derive(Default)]
 pub struct Summary {
     pub imported: u32,
@@ -305,7 +281,6 @@ impl Summary {
         summary
     }
 
-    /// The counts the connection's status keeps.
     pub fn stats(&self) -> Value {
         let mut stats = json!({
             "imported": self.imported,
@@ -323,8 +298,6 @@ impl Summary {
     }
 }
 
-/// Why a connection's pass failed: the message its status shows, and whether
-/// only a reconnect can fix it.
 pub struct Failure {
     pub message: String,
     pub needs_reauth: bool,
@@ -339,8 +312,7 @@ async fn integration_failed(db: &PgPool, provider: &str, integration_id: &str, f
     set_status(db, provider, integration_id, status, false).await
 }
 
-/// `sync<Provider>Project`: every enabled connection of a project (or the one
-/// named); one broken connection never stops another.
+/// One broken connection never stops another.
 pub async fn sync_project<'a, F, Fut>(db: &'a PgPool, provider: &str, project_id: &'a str, integration_id: Option<&str>, sync: F, failure: fn(&anyhow::Error) -> Failure) -> Result<Value>
 where
     F: Fn(String) -> Fut,
@@ -370,7 +342,6 @@ where
     Ok(json!({ "projectId": project_id, "integrations": integrations, "errors": errors }))
 }
 
-/// `syncAll<Provider>Integrations`: every enabled connection, for the background tick.
 pub async fn sync_all<F, Fut>(db: &PgPool, provider: &str, sync: F, failure: fn(&anyhow::Error) -> Failure) -> Result<Value>
 where
     F: Fn(String, String) -> Fut,
@@ -397,15 +368,11 @@ where
     Ok(json!({ "projects": projects.len(), "integrations": integrations, "errors": errors }))
 }
 
-/// A claim's answer (`ClaimResult`).
 pub fn claim_result(ok: bool, claimed: bool, required: bool, assignee: Option<Value>, integration_id: Option<&str>, error: Option<String>) -> Value {
     json!({ "ok": ok, "claimed": claimed, "required": required, "assignee": assignee, "integrationId": integration_id, "error": error })
 }
 
-/// After a claim: the card's assignee, with the snapshot agreeing only the
-/// assignee with the tracker. The rest of the snapshot stays as last synced,
-/// so the move that led to the claim still reads as a local change and is
-/// pushed on the next sync instead of pulled back.
+/// The rest of the snapshot stays as last synced, so the move behind the claim is pushed on the next sync instead of pulled back.
 pub async fn record_claim(db: &PgPool, provider: &str, task: &Row, assignee: (&str, &str, Option<&str>), remote_assignee: &str, remote_fallback: Value) -> Result<()> {
     let mut snapshot = stored_object(task.get("sync_state").cloned());
     let mut local = match snapshot.get("local") {

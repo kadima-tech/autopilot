@@ -1,6 +1,3 @@
-//! Form pieces: [`Field`] (`.field`: a label over a control, with a hint)
-//! and [`Checkbox`] (a checkbox with its label, `.filter-toggle`).
-
 use crate::events::ToggleHandler;
 use crate::theme::{color, text, theme};
 use gpui::{
@@ -8,7 +5,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// An uppercase label above a control, and an optional hint below it.
 #[derive(IntoElement)]
 pub struct Field {
     label: SharedString,
@@ -50,7 +46,6 @@ impl RenderOnce for Field {
     }
 }
 
-/// `.hint`: faint helper text.
 pub fn hint_text(hint: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_size(text::small())
@@ -59,7 +54,6 @@ pub fn hint_text(hint: impl Into<SharedString>) -> gpui::Div {
         .child(hint.into())
 }
 
-/// `.section-title`: a small uppercase heading inside a form.
 pub fn section_title(title: impl Into<SharedString>) -> gpui::Div {
     let title: SharedString = title.into();
     div()
@@ -70,8 +64,6 @@ pub fn section_title(title: impl Into<SharedString>) -> gpui::Div {
         .child(title.to_uppercase())
 }
 
-/// A checkbox and its label. Controlled: it shows `checked` and reports the
-/// state the user asked for through [`Checkbox::on_toggle`].
 #[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,

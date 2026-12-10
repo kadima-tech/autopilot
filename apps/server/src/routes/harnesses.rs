@@ -1,6 +1,4 @@
-//! `GET /api/harnesses`: every harness in effect, with what runtimes report
-//! about it and the accounts set up for it. "Not installed" is a state, not
-//! a 404.
+//! "Not installed" is a state, not a 404.
 
 use axum::extract::State;
 use axum::routing::get;

@@ -1,9 +1,4 @@
-/**
- * Every route behind the operator token answers 401 as documented when the
- * token is required and the request carries none. The reference adds that
- * response to each such route (`x-from-code`), and this test is what holds
- * all of them to it.
- */
+/** The reference adds the 401 to each operator route (`x-from-code`); this test holds all of them to it. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolve } from "../openapi";

@@ -1,8 +1,3 @@
-//! The project page's tracker connections (`LinearIntegrationPanel.tsx`,
-//! `GithubIntegrationPanel.tsx`): the form drafts, their
-//! `project.integration.*` payloads, the delivery line
-//! (`projectTaskDelivery`) and the web's result sentences.
-
 use crate::api::ProjectIntegration;
 use crate::present::plural;
 use serde_json::{json, Map, Value};
@@ -18,7 +13,6 @@ fn provider_label(provider: &str) -> Option<&'static str> {
     }
 }
 
-/// `integration.auth?.state ?? (configured ? "connected" : "disconnected")`.
 pub fn auth_state(integration: &ProjectIntegration) -> &str {
     match integration.auth.state.as_str() {
         "" if integration.configured => "connected",
@@ -69,8 +63,6 @@ fn unavailable_reason(provider: &str, integration: Option<&ProjectIntegration>) 
     )
 }
 
-/// Which delivery state wins (`ProjectTaskDelivery`), reduced to what the
-/// panels show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
     pub label: &'static str,
@@ -78,7 +70,6 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    /// `Delivery source of truth: <label> — <reason>`.
     pub fn line(&self) -> String {
         match &self.reason {
             Some(reason) => format!("Delivery source of truth: {} — {reason}", self.label),
@@ -87,7 +78,6 @@ impl Delivery {
     }
 }
 
-/// `projectTaskDelivery({ externalSource }, integrations)`.
 pub fn task_delivery(external: Option<&str>, integrations: &[ProjectIntegration]) -> Delivery {
     let platform = |reason: String| Delivery {
         label: "Platform",
@@ -139,7 +129,6 @@ fn config_on(integration: Option<&ProjectIntegration>, key: &str) -> bool {
     integration.is_none_or(|i| i.config_on(key))
 }
 
-/// The three sync toggles both panels share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyncToggles {
     pub import_issues: bool,
@@ -182,7 +171,6 @@ fn save_payload(
     Value::Object(payload)
 }
 
-/// `project.integration.sync`.
 pub fn sync_payload(project_id: &str, existing: Option<&ProjectIntegration>) -> Value {
     match existing {
         Some(existing) => json!({ "projectId": project_id, "integrationId": existing.id }),
@@ -190,13 +178,10 @@ pub fn sync_payload(project_id: &str, existing: Option<&ProjectIntegration>) -> 
     }
 }
 
-/// `project.integration.delete`.
 pub fn delete_payload(project_id: &str, existing: &ProjectIntegration) -> Value {
     json!({ "projectId": project_id, "integrationId": existing.id })
 }
 
-/// The note after `project.integration.sync`: the first per-issue error, or
-/// `complete`.
 pub fn sync_note(result: Option<&Value>, complete: &str) -> String {
     let errors = result
         .and_then(|r| r.get("errors"))
@@ -216,7 +201,6 @@ pub fn sync_note(result: Option<&Value>, complete: &str) -> String {
     }
 }
 
-/// `Last synced … · N imported, N pushed`, once a sync has run.
 pub fn last_synced(integration: &ProjectIntegration) -> Option<String> {
     let at = integration.last_synced_at.as_deref()?;
     let stats = integration.status.stats.as_ref().map(|stats| {
@@ -230,7 +214,6 @@ pub fn last_synced(integration: &ProjectIntegration) -> Option<String> {
     Some(format!("Last synced {at}{}", stats.unwrap_or_default()))
 }
 
-/// The confirmation the web asks before `project.integration.delete`.
 pub fn remove_question(provider: &str) -> &'static str {
     match provider {
         LINEAR => "Remove this project's Linear connection? Existing tickets stay on the board.",
@@ -238,11 +221,6 @@ pub fn remove_question(provider: &str) -> &'static str {
     }
 }
 
-/* -------------------------------------------------------------------- */
-/* Linear                                                                */
-/* -------------------------------------------------------------------- */
-
-/// The Linear form as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearDraft {
     pub team_id: String,
@@ -252,7 +230,6 @@ pub struct LinearDraft {
 }
 
 impl LinearDraft {
-    /// The form for a connection; the API key always starts blank.
     pub fn read(integration: Option<&ProjectIntegration>) -> Self {
         Self {
             team_id: config_string(integration, "teamId"),
@@ -262,7 +239,7 @@ impl LinearDraft {
         }
     }
 
-    /// `project.integration.save` for Linear. A blank key keeps the saved one.
+    /// A blank key keeps the saved one.
     pub fn save_payload(
         &self,
         project_id: &str,
@@ -298,7 +275,6 @@ impl LinearDraft {
     }
 }
 
-/// The note after saving a Linear connection.
 pub fn linear_saved(existing: bool) -> &'static str {
     if existing {
         "Linear connection updated."
@@ -307,7 +283,6 @@ pub fn linear_saved(existing: bool) -> &'static str {
     }
 }
 
-/// The API key field's placeholder.
 pub fn linear_key_placeholder(integration: Option<&ProjectIntegration>) -> &'static str {
     let saved = integration.is_some_and(|i| {
         i.configured
@@ -322,11 +297,6 @@ pub fn linear_key_placeholder(integration: Option<&ProjectIntegration>) -> &'sta
     }
 }
 
-/* -------------------------------------------------------------------- */
-/* GitHub Issues                                                         */
-/* -------------------------------------------------------------------- */
-
-/// The GitHub Issues form as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubDraft {
     pub repository: String,
@@ -360,7 +330,6 @@ impl GithubDraft {
         }
     }
 
-    /// `connectionConfig(repositoryOverride)`.
     pub fn config(&self, repository: Option<&str>) -> Value {
         let mut config = Map::new();
         let repository = repository.unwrap_or(&self.repository).trim();
@@ -387,7 +356,6 @@ impl GithubDraft {
         Value::Object(config)
     }
 
-    /// `validRepository`: an `owner/name` must be linked before saving.
     pub fn check_repository(&self, has_token: bool) -> Result<(), &'static str> {
         let repo = self.repository.trim();
         let valid = repo
@@ -402,8 +370,6 @@ impl GithubDraft {
         }
     }
 
-    /// `project.integration.save` for GitHub Issues, optionally linking
-    /// `repository` instead of the draft's.
     pub fn save_payload(
         &self,
         project_id: &str,
@@ -424,7 +390,6 @@ fn valid_part(part: &str) -> bool {
     !part.is_empty() && !part.contains('/') && !part.chars().any(char::is_whitespace)
 }
 
-/// The note after saving a GitHub Issues connection.
 pub fn github_saved(existing: bool) -> &'static str {
     if existing {
         "GitHub Issues connection updated."
@@ -433,20 +398,17 @@ pub fn github_saved(existing: bool) -> &'static str {
     }
 }
 
-/// What the GitHub panel knows about the connection's credential.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GithubAccount {
     pub has_token: bool,
     pub token_source: Option<String>,
     pub oauth_login: Option<String>,
     pub scopes: Vec<String>,
-    /// Scopes Autopilot requests that this connection was not granted: it
-    /// was authorized before they were requested. Reconnecting adds them.
+    /// Granted before Autopilot requested them; reconnecting adds them.
     pub missing_scopes: Vec<String>,
     pub needs_reauth: bool,
     pub auth_message: Option<String>,
-    /// The credential is the install's GitHub account, shared by every
-    /// project, rather than one saved on this connection.
+    /// The install's GitHub account, shared by every project, rather than one saved on this connection.
     pub shared: bool,
 }
 
@@ -481,9 +443,7 @@ impl GithubAccount {
         }
     }
 
-    /// The install's already-authorized account from
-    /// `GET /api/integrations/github/oauth/status`, for a project that has no
-    /// connection of its own yet: it can pick a repository straight away.
+    /// From `GET /api/integrations/github/oauth/status`, for a project with no connection of its own yet.
     pub fn shared(status: &Value) -> Option<Self> {
         let account = status.get("account")?.as_object()?;
         Some(Self {
@@ -500,7 +460,6 @@ impl GithubAccount {
         })
     }
 
-    /// The account line under "GitHub account".
     pub fn summary(&self) -> String {
         match (&self.token_source, &self.oauth_login) {
             (Some(source), Some(login)) if source == "oauth" => {
@@ -524,8 +483,6 @@ impl GithubAccount {
             .unwrap_or_else(|| REAUTH_FALLBACK.to_owned())
     }
 
-    /// The warning for a connection missing requested scopes, naming what
-    /// each one is for so the user knows why to reconnect.
     pub fn missing_scopes_message(&self) -> Option<String> {
         if self.missing_scopes.is_empty() {
             return None;
@@ -544,7 +501,6 @@ impl GithubAccount {
         ))
     }
 
-    /// The reconnect button's label.
     pub fn reconnect_label(&self) -> &'static str {
         if self.needs_reauth {
             "Reconnect GitHub"
@@ -555,7 +511,6 @@ impl GithubAccount {
         }
     }
 
-    /// The repository line when none is linked.
     pub fn repository_placeholder(&self) -> &'static str {
         if self.has_token {
             "No repository linked yet"
@@ -573,7 +528,6 @@ impl GithubAccount {
     }
 }
 
-/// What runs use a scope Autopilot requests for.
 fn scope_purpose(scope: &str) -> Option<&'static str> {
     match scope {
         "repo" => Some("runs fetch and push repositories"),
@@ -599,7 +553,6 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `oauthAvailable` as an unconnected project's row carries it, if it does.
 pub fn oauth_available_flag(integration: Option<&ProjectIntegration>) -> Option<bool> {
     integration
         .and_then(|i| i.config.get("oauthAvailable"))

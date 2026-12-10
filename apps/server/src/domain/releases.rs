@@ -1,19 +1,4 @@
-//! A release the user starts with one press: the release agent.
-//!
-//! `release.start` (and a confirmed `environment.release`) starts a `release`
-//! workstream in the environment's repository. Its brief carries the
-//! project's release runbook (the playbook's `release` entry), the tracked
-//! deployment status of every environment and the ledger's blockers. The
-//! agent runs the pre-release checks and, only when nothing blocks, follows
-//! the runbook, reporting each check, each step and the outcome with
-//! `release.report`; each report lands on the release record the ledger
-//! shows. The platform reads the tracked status itself before the agent
-//! starts and again after its outcome, so the record names both.
-//!
-//! The agent never decides when to release: the user's press is the decision.
-//! It holds only what the project granted: the run's forge credential and
-//! the project's environment grants (`autopilot investigate`), never the
-//! user's own logins.
+//! The release agent: the user's press is the decision to release, and the agent holds only the project's grants, never the user's own logins.
 
 use anyhow::Result;
 use autopilot_contracts::commands::{CommandInput, TaskCreate};
@@ -43,7 +28,6 @@ pub const COMMANDS: &[&str] = &["release.start"];
 
 /// The playbook entry that holds the release runbook.
 pub const RUNBOOK_FIELD: &str = "release";
-/// The tool a release run reports with.
 pub const REPORT_TOOL: &str = "release.report";
 
 pub const NO_RUNBOOK: &str = "This project has no release runbook, so nothing was started. Add the release steps to the project's playbook (Release runbook) and press Release again.";
@@ -53,13 +37,11 @@ const DETAIL_MAX: usize = 2_000;
 const NAME_MAX: usize = 200;
 const STEPS_MAX: usize = 100;
 
-/// The project's release runbook, when its playbook has one.
 pub async fn runbook(db: &PgPool, project_id: &str) -> sqlx::Result<Option<String>> {
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
     Ok(configuration.and_then(|configuration| project_playbook(&configuration).remove(RUNBOOK_FIELD)))
 }
 
-/// What the tracked deployment status of an environment says, or that it cannot be determined.
 pub fn status_detail(environment: &EnvironmentView) -> String {
     let state = &environment.state;
     if state.source == EnvironmentStateSource::Unknown {
@@ -86,7 +68,6 @@ fn status_step(environment: &EnvironmentView, when: &str) -> ReleaseStep {
     }
 }
 
-/// The release agent's brief: the target, the tracked status, the blockers the ledger sees and the runbook.
 pub fn release_brief(ledger: &EnvironmentLedger, environment: &EnvironmentView, runbook: &str) -> String {
     let statuses: Vec<String> = ledger.environments.iter().map(|env| format!("- {}: {}", env.name, status_detail(env))).collect();
     let blockers: Vec<String> = environment.blockers.iter().map(|blocker| format!("- {}", environment_blocker_line(blocker))).collect();
@@ -153,7 +134,7 @@ async fn running_release(db: &PgPool, project_id: &str) -> sqlx::Result<Option<S
     sqlx::query_scalar("select id from environment_releases where project_id = $1 and status = 'running' limit 1").bind(project_id).fetch_optional(db).await
 }
 
-/// A running release whose agent has no run left that could report: failed, saying so.
+/// A running release whose agent has no run left that could report fails, saying so.
 pub async fn settle_abandoned(db: &PgPool, project_id: &str) -> sqlx::Result<()> {
     sqlx::query(
         "update environment_releases r
@@ -181,7 +162,7 @@ pub struct StartInput<'a> {
     pub commit: Option<&'a str>,
 }
 
-/// Start the release agent for one environment, recording the release with the status read before it.
+/// Records the release with the status read before it.
 pub async fn start(reach: &Reach<'_>, input: &StartInput<'_>) -> Result<Result<ReleaseView, String>> {
     let db = reach.db;
     let Some(runbook) = runbook(db, input.project_id).await? else { return Ok(Err(NO_RUNBOOK.into())) };
@@ -249,7 +230,6 @@ async fn board_changed(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// `release.start`.
 pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) -> Result<Value> {
     let CommandInput::ReleaseStart(input) = command else { anyhow::bail!("{} is not a release command", command.kind()) };
     let start_input = StartInput {
@@ -266,11 +246,6 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
     })
 }
 
-/* ------------------------------------------------------------------ */
-/* What the agent reports                                               */
-/* ------------------------------------------------------------------ */
-
-/// One report, validated.
 #[derive(Debug, PartialEq)]
 pub enum Report {
     Entry(ReleaseStep),
@@ -283,7 +258,6 @@ fn field(input: &Map<String, Value>, key: &str, max: usize) -> Option<String> {
     (!text.is_empty()).then(|| js::truncate(text, max))
 }
 
-/// A report as the agent sent it, or what is wrong with it.
 pub fn parse_report(input: &Map<String, Value>, at: &str) -> std::result::Result<Report, String> {
     let kind = field(input, "kind", 20).unwrap_or_default();
     let state = field(input, "state", 20).unwrap_or_default();
@@ -353,7 +327,7 @@ fn blockers_from(steps: &[ReleaseStep], detail: &str) -> Vec<EnvironmentBlocker>
     }
 }
 
-/// `autopilot tool release.report`: one check, step or the outcome, on the release this run carries out.
+/// One check, step or the outcome, on the release this run carries out.
 pub async fn report(db: &PgPool, host: &PluginHost, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
     let run = match tool_run(db, token, "The run has already finished; it cannot report on the release", Some(REPORT_TOOL)).await? {
         Ok(run) => run,

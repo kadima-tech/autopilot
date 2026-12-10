@@ -1,13 +1,7 @@
 #!/usr/bin/env node
-// Seed a canvas shaped like the Autopilot app room, for checking the canvas's
-// zoom, pan and frame previews against a realistic document: an app room of
-// ten design screens (a sidebar, a header and a few hundred elements each),
-// and a proposal room with two older HTML screens and a written one.
+// Adds rooms to the project's canvas: run it against a preview stack (`PORT=… DATA_DIR=.data-preview/… pnpm dev`), never real data.
 //
 //   node scripts/canvas-seed.mjs http://127.0.0.1:3471 proj_…
-//
-// Run it against a preview stack (`PORT=… DATA_DIR=.data-preview/… pnpm dev`),
-// never against real data: it adds rooms to the project's canvas.
 
 const [api, project] = process.argv.slice(2);
 if (!api || !project) {

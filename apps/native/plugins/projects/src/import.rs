@@ -1,8 +1,3 @@
-//! Import from Conductor (`ImportProjectsDialog.tsx`): read the Conductor
-//! catalog, pick repositories (grouped by organisation, searchable, Active
-//! only / Select all / None), `project.importConductor` them, or re-sync the
-//! ones imported earlier with `project.syncConductor`.
-
 use super::{ProjectsScreen, WriteStatus};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, ApiClient};
@@ -22,9 +17,7 @@ use std::collections::BTreeSet;
 
 pub enum ImportEvent {
     Close,
-    /// Projects were imported; the first one, if any, becomes the project tab.
     Imported(Option<String>),
-    /// A re-sync changed imported workspaces; the host re-reads the snapshot.
     Changed,
 }
 

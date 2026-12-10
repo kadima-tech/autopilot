@@ -1,9 +1,3 @@
-//! The multi-line layout of [`super::TextInput`]: hard lines split on `\n`,
-//! each soft-wrapped to the field's width, growing from one row up to the
-//! field's `max_rows` and scrolling vertically past that. With a heading the
-//! first hard line is shaped larger and bold (a note's title), so every line
-//! keeps its own height.
-
 use super::TextInput;
 use crate::theme::{color, theme};
 use gpui::{
@@ -13,8 +7,7 @@ use gpui::{
 };
 use std::ops::Range;
 
-/// Byte ranges of the `\n`-separated lines of `text`, a trailing newline
-/// giving a last empty line, as `shape_text` lays them out.
+/// A trailing newline gives a last empty line, as `shape_text` lays them out.
 pub fn hard_lines(text: &str) -> Vec<Range<usize>> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -26,10 +19,8 @@ pub fn hard_lines(text: &str) -> Vec<Range<usize>> {
     lines
 }
 
-/// How much larger the heading line is than the rest.
 const HEADING_SCALE: f32 = 1.6;
 
-/// `runs` cut at byte `at`: the runs before it and the runs from it on.
 fn split_runs(runs: &[TextRun], at: usize) -> (Vec<TextRun>, Vec<TextRun>) {
     let (mut before, mut after) = (Vec::new(), Vec::new());
     let mut start = 0;
@@ -54,13 +45,11 @@ fn split_runs(runs: &[TextRun], at: usize) -> (Vec<TextRun>, Vec<TextRun>) {
     (before, after)
 }
 
-/// The wrapped lines of the last paint, for hit-testing and IME bounds.
 #[derive(Clone)]
 pub struct AreaLayout {
     lines: Vec<WrappedLine>,
     starts: Vec<usize>,
     tops: Vec<Pixels>,
-    /// Each hard line's row height: larger for a heading.
     heights: Vec<Pixels>,
     line_height: Pixels,
     height: Pixels,
@@ -151,7 +140,6 @@ impl AreaLayout {
         self.line_height
     }
 
-    /// The row height at `offset`: the heading's on the first line.
     pub fn line_height_at(&self, offset: usize) -> Pixels {
         if self.lines.is_empty() {
             return self.line_height;
@@ -166,7 +154,6 @@ impl AreaLayout {
         }
     }
 
-    /// Top-left of the glyph at `offset`, relative to the text's origin.
     pub fn position(&self, offset: usize) -> Point<Pixels> {
         if self.lines.is_empty() {
             return point(px(0.), px(0.));
@@ -181,13 +168,11 @@ impl AreaLayout {
         point(at.x, at.y + self.tops[ix])
     }
 
-    /// The offset closest to `position` (relative to the text's origin).
     pub fn index_at(&self, position: Point<Pixels>) -> usize {
         let Some(last) = self.lines.len().checked_sub(1) else {
             return 0;
         };
         let y = position.y.max(px(0.));
-        // Below the last line (a tall field's empty space) is the end.
         if y >= self.tops[last] + self.lines[last].size(self.heights[last]).height {
             return self.starts[last] + self.lines[last].len();
         }
@@ -242,8 +227,7 @@ impl gpui::Element for AreaElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        // The measure callback runs outside this element's text style, so
-        // capture it now.
+        // The measure callback runs outside this element's text style, so capture it now.
         let text_style = window.text_style();
         let line_height = window.line_height();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
@@ -302,7 +286,6 @@ impl gpui::Element for AreaElement {
         let cursor_at = layout.position(input.cursor_offset());
         let cursor_row = layout.line_height_at(input.cursor_offset());
 
-        // Keep the cursor's row in view, never scrolling past the text.
         let mut scroll_y = input.scroll_y;
         if cursor_at.y < scroll_y {
             scroll_y = cursor_at.y;

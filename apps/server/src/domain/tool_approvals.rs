@@ -1,19 +1,4 @@
-//! A harness asking whether it may run a tool call, and polling the answer.
-//! Port of `requestToolApproval`, `toolApprovalStatus`, `toolApprovalRequester`
-//! and the approval half of `appendApprovalEvents` in
-//! `apps/api/src/domain/commands.ts`.
-//!
-//! A call covered by the project's policy, or any call in a project that
-//! auto-approves, is allowed at once; anything else becomes a pending `tool`
-//! approval the user decides in the app. A rule is decided once per run: a
-//! call whose rule is waiting shares that approval, one approved in this run
-//! is allowed, and one denied is answered again without a new card. An
-//! intercepted GitHub operation is decided first: a platform-tracked one is
-//! refused, and an approval-gated one always asks, whatever auto-approve and
-//! the rules say. Before even that, a command that would change a GitHub
-//! repository outside the project (`github_repository_writes`) is refused: a
-//! run reads any repository its sign-in reaches but works only in the
-//! project's own. Resolving one is `approval_resolution.rs`'s.
+//! Tool-call approvals: writes to repositories outside the project are refused first, then intercepted GitHub operations, then policy and auto-approve; a rule is decided once per run.
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
@@ -22,7 +7,7 @@ use autopilot_contracts::github_access::{
 };
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
-use autopilot_contracts::tool_approval::{tool_approval_allowed, tool_approval_reach, tool_approval_subject, tool_denial_message};
+use autopilot_contracts::tool_approval::{review_tool_approval_rules, tool_approval_allowed, REVIEW_ACCESS_REFUSAL, tool_approval_reach, tool_approval_subject, tool_denial_message};
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
@@ -35,17 +20,18 @@ use crate::stream;
 
 /// The note `approval.resolve` leaves on a call auto-approve released.
 pub(crate) const AUTO_APPROVED_NOTE: &str = "auto-approved";
-/// The chats a PM, breakout or canvas turn asks from (`PLANNING_SURFACES`).
+/// The chats a PM, breakout or canvas turn asks from.
 pub(crate) const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 
-/// Where an asking run's conversation is: a workstream, a design review, or a planning chat.
 pub(crate) enum Conversation {
     Workstream(String),
     Review(String),
     Chat { surface: String, id: String, project_id: String },
+    /// A review turn: nobody is there to answer, so a call its rules do not allow is refused.
+    NodeTurn,
 }
 
-/// `appendApprovalEvents`: approval events go where the asking run's conversation is, with that page's hint.
+/// Approval events go where the asking run's conversation is, with that page's hint.
 pub(crate) async fn append_approval_events(
     tx: &mut sqlx::PgConnection,
     conversation: &Conversation,
@@ -64,6 +50,7 @@ pub(crate) async fn append_approval_events(
             }
             stream::publish_planning(tx, project_id, id).await?;
         }
+        Conversation::NodeTurn => {}
         Conversation::Review(id) => {
             for (kind, payload) in events {
                 append_chat(tx, ChatSurface::Design, id, run_id, kind, payload.as_object().expect("an object"), actor_id).await?;
@@ -81,8 +68,7 @@ struct Requester {
     conversation: Conversation,
 }
 
-/// Who a run token belongs to: an engineering run, or a design, PM, breakout
-/// or canvas turn (whose token is on the turn).
+/// A design, PM, breakout or canvas turn's token is on the turn.
 async fn requester(db: &PgPool, token: &str, finished_error: &str) -> sqlx::Result<Result<Requester, Refusal>> {
     let refusal = match active_run_for_token(db, token, finished_error).await? {
         Ok(run) => {
@@ -98,6 +84,9 @@ async fn requester(db: &PgPool, token: &str, finished_error: &str) -> sqlx::Resu
     let token = js::trim(token);
     if token.is_empty() {
         return Ok(Err(refusal));
+    }
+    if let Some((turn_id, project_id)) = crate::domain::node_turns::running_turn_for_token(db, token).await? {
+        return Ok(Ok(Requester { run_id: turn_id.clone(), project_id, task_id: None, conversation: Conversation::NodeTurn }));
     }
     let surfaces: Vec<String> = PLANNING_SURFACES.iter().map(|surface| surface.to_string()).collect();
     let turn = sqlx::query(
@@ -131,7 +120,7 @@ fn decision(decision: &str) -> Value {
     json!({ "decision": decision })
 }
 
-/// `POST /api/agent/tools/approval`: allow, deny or ask the user.
+/// Allow, deny or ask the user.
 pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value>, input: Option<&Value>) -> Result<ToolAnswer> {
     let requester = match requester(db, token, "The run has already finished; it cannot run tools").await? {
         Ok(requester) => requester,
@@ -160,6 +149,9 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     if let Some(intercept) = &subject.intercept {
         match intercept.handling {
             GithubInterceptHandling::Platform => return Ok(Ok(json!({ "decision": "deny", "message": github_platform_message(intercept) }))),
+            GithubInterceptHandling::Approval if matches!(requester.conversation, Conversation::NodeTurn) => {
+                return refuse_node_turn(db, &requester, &subject.summary).await;
+            }
             GithubInterceptHandling::Approval => {
                 let scope = json!({ "tool": tool, "rule": null, "input": tool_input, "alwaysAsk": true, "operation": intercept.operation });
                 let detail = format!("{}\n\n{}", subject.detail, github_approval_reach(intercept));
@@ -172,6 +164,14 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     let stored: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&requester.project_id).fetch_optional(db).await?.flatten();
     let configuration = Value::Object(effective_configuration(db, &stored.unwrap_or(Value::Null)).await?);
     let policy = tool_approval_policy(db, &requester.project_id, &configuration).await?;
+    if let Conversation::NodeTurn = &requester.conversation {
+        // Auto-approve is a person's choice for runs a person watches; a review gets the read-only set.
+        let rules = review_tool_approval_rules(&policy.rules);
+        if tool_approval_allowed(&subject, &rules) {
+            return Ok(Ok(decision("allow")));
+        }
+        return refuse_node_turn(db, &requester, &subject.summary).await;
+    }
     if policy.auto_approve || tool_approval_allowed(&subject, &policy.rules) {
         return Ok(Ok(decision("allow")));
     }
@@ -207,13 +207,19 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     ask(db, &requester, scope, &subject.summary, &detail).await.map(Ok)
 }
 
+/// Refuse a review's call, and keep it for the verdict: the review is then blocked on access.
+async fn refuse_node_turn(db: &PgPool, requester: &Requester, call: &str) -> Result<ToolAnswer> {
+    crate::domain::node_turns::record_access_denied(db, &requester.run_id, &js::slice(call, 0, 300)).await?;
+    Ok(Ok(json!({ "decision": "deny", "message": REVIEW_ACCESS_REFUSAL })))
+}
+
 /// Record a pending `tool` approval and tell the conversation; the harness hook polls its status.
 async fn ask(db: &PgPool, requester: &Requester, scope: Value, title: &str, detail: &str) -> Result<Value> {
     let approval_id = new_id("apv");
     let (workstream_id, review_id) = match &requester.conversation {
         Conversation::Workstream(id) => (Some(id.as_str()), None),
         Conversation::Review(id) => (None, Some(id.as_str())),
-        Conversation::Chat { .. } => (None, None),
+        Conversation::Chat { .. } | Conversation::NodeTurn => (None, None),
     };
     let mut stored_scope = scope.clone();
     if let Conversation::Chat { surface, id, project_id } = &requester.conversation {
@@ -246,7 +252,6 @@ async fn ask(db: &PgPool, requester: &Requester, scope: Value, title: &str, deta
     Ok(json!({ "decision": "pending", "approvalId": approval_id }))
 }
 
-/// `GET /api/agent/tools/approval/:id`: the decision the harness hook is waiting on.
 pub async fn tool_approval_status(db: &PgPool, token: &str, approval_id: &str) -> Result<ToolAnswer> {
     let requester = match requester(db, token, "The run has already finished").await? {
         Ok(requester) => requester,

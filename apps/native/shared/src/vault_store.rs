@@ -1,18 +1,4 @@
-//! Where the native app keeps the vault key and recovery key.
-//!
-//! The two values never leave this module in a request or a log. The default
-//! store is the OS secure store:
-//!
-//! - macOS: the login Keychain through `security`;
-//! - Linux: libsecret / Secret Service through `secret-tool`, with a stated
-//!   mode-600 file fallback for a headless box without a daemon;
-//! - Windows: DPAPI (CurrentUser) around a stored blob;
-//! - `AUTOPILOT_NATIVE_VAULT_STORE=file` forces the file store for tests and
-//!   headless CI.
-//!
-//! A test can inject a [`MemoryStore`] instead. Only the vault key and the
-//! recovery key are stored here; credential ciphertext lives on the control
-//! plane.
+//! The vault and recovery keys never leave this module in a request or a log.
 
 use std::path::{Path, PathBuf};
 
@@ -24,14 +10,12 @@ pub const VAULT_SERVICE: &str = "tech.kadima.autopilot.native.vault";
 pub const VAULT_KEY_ACCOUNT: &str = "vault-key";
 pub const RECOVERY_KEY_ACCOUNT: &str = "vault-recovery-key";
 
-/** The keys of one vault. Both values are secrets; neither is serializable. */
 #[derive(Clone)]
 pub struct VaultState {
     pub vault_key: String,
     pub recovery_key: String,
 }
 
-/** Read the stored vault, or `None` when this device has never created one. */
 pub fn load_vault(store: &dyn SecretStore) -> Result<Option<VaultState>, String> {
     let Some(vault_key) = store.read(VAULT_KEY_ACCOUNT)? else {
         return Ok(None);
@@ -60,7 +44,6 @@ pub fn load_vault(store: &dyn SecretStore) -> Result<Option<VaultState>, String>
     }))
 }
 
-/** Load the vault, creating the key and recovery key on first use. */
 pub fn ensure_vault(store: &dyn SecretStore) -> Result<VaultState, String> {
     if let Some(state) = load_vault(store)? {
         return Ok(state);
@@ -73,7 +56,6 @@ pub fn ensure_vault(store: &dyn SecretStore) -> Result<VaultState, String> {
     Ok(state)
 }
 
-/** Save both keys. Called on first creation and after a recovery. */
 pub fn persist_vault(store: &dyn SecretStore, state: &VaultState) -> Result<(), String> {
     if !is_vault_key(&state.vault_key) {
         return Err("the vault key is not a 32-byte base64url value".to_owned());
@@ -86,7 +68,6 @@ pub fn persist_vault(store: &dyn SecretStore, state: &VaultState) -> Result<(), 
     Ok(())
 }
 
-/** Replace a missing vault with the key opened by the user's recovery key. */
 pub fn restore_vault(
     store: &dyn SecretStore,
     vault_key: &str,
@@ -107,14 +88,9 @@ pub fn restore_vault(
     Ok(state)
 }
 
-/* ------------------------------------------------------------------ */
-/* Platform stores                                                     */
-/* ------------------------------------------------------------------ */
-
 pub use autopilot_platform::secret_store::{FileStore, MemoryStore, SecretStore};
 use autopilot_platform::secret_store::{platform_store, StoreSpec};
 
-/// The native vault's keychain service, Secret Service label and error noun.
 pub const VAULT_STORE: StoreSpec = StoreSpec { service: VAULT_SERVICE, label: "Autopilot credential vault", noun: "the vault key" };
 
 pub fn vault_dir() -> PathBuf {
@@ -140,7 +116,6 @@ pub fn vault_dir() -> PathBuf {
     }
 }
 
-/// The platform store, or a forced file store for tests/headless CI.
 pub fn default_store() -> Box<dyn SecretStore> {
     let force_file = std::env::var("AUTOPILOT_NATIVE_VAULT_STORE")
         .map(|value| value.eq_ignore_ascii_case("file"))

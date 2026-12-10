@@ -149,6 +149,7 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "projectId": "proj_parity",
         "resumeSessionId": null,
         "runId": "run_d2",
         "task": {
@@ -237,6 +238,7 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "projectId": "proj_parity",
         "resumeSessionId": null,
         "runId": "run_d3",
         "task": {
@@ -387,6 +389,7 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "projectId": "proj_parity",
         "resumeSessionId": null,
         "runId": "run_d4",
         "task": {

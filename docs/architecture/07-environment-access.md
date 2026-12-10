@@ -18,12 +18,12 @@ Two approvals, never one (`apps/server/src/domain/access_grants.rs`):
   `approveLabel`, `declineLabel` and `alwaysAsk`; the chat approval widget
   reads them (`ChatWidgetData::approval_labels`).
 - Tool auto-approve and "always allow" never decide these. The module does not
-  read the project configuration, and `resolveApproval` refuses `remember` and
+  read the project configuration, and `resolve_approval` refuses `remember` and
   `autoApprove` on any non-tool action.
 - The credential is the native app's ciphertext under the install vault key
   (`access_grants.ciphertext`). It reaches a run only through
   `read_environment_access`, behind the same runtime gate as every vault entry
-  (`runtimeVaultAccess`). It rotates with the vault (`accessGrants` in
+  (`runtime_vault_access`). It rotates with the vault (`accessGrants` in
   `harness.vault.rotate`) and is deleted on revoke. When no ready grant exists
   the run stops with the exact remaining step; the user's own login is never a
   fallback.

@@ -1,9 +1,6 @@
-//! One write's progress, as the dialogs and panels that send it show it.
-
 use autopilot_ui::Banner;
 use gpui::{prelude::*, AnyElement};
 
-/// One write's progress: pending, then the server's refusal or a note.
 #[derive(Debug, Clone, Default)]
 pub struct WriteStatus {
     pub busy: bool,

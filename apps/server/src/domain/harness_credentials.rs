@@ -1,10 +1,4 @@
-//! Credential metadata for the harness views, and what an approved runtime is
-//! sent on connecting. Port of `credentialSummaries`, `credentialKeyForProfile`,
-//! `vaultEnvelopeForRuntime`, `runtimeVaultAccess`, `credentialProbesForRuntime` and the vault
-//! writes (`saveVault`, `rewrapVault`, `saveCredential`, `rotateVault`,
-//! `vaultAcceptsSecrets`) and the credential a workstream lease carries
-//! (`leaseCredentialFor`) in `apps/plugin-host/src/domain/harness-credentials.ts`,
-//! which keeps its writers and its lease path for its in-process callers.
+//! Credential metadata for the harness views, and what an approved runtime is sent on connecting.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,16 +19,21 @@ use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::{self, INSTALL_VAULT_ID};
 use crate::domain::credential_broker;
 use crate::plugins::refresh_harness_registry;
+use crate::profile_scope::current;
 
 /// The key a profile's allowance and run serialisation are counted under.
 pub fn credential_key_for_profile(profile_id: &str) -> Option<String> {
     (!profile_id.is_empty()).then(|| format!("credential:{profile_id}"))
 }
 
-/// Each profile's credentials, oldest first, by profile id. Never a value.
+/// The acting profile's credentials, oldest first, by harness account id.
+/// Never a value.
 pub async fn credential_summaries(db: &PgPool) -> sqlx::Result<HashMap<String, Vec<HarnessCredentialSummary>>> {
     let rows: Vec<(String, String, DateTime<Utc>)> =
-        sqlx::query_as("select profile_id, kind, created_at from harness_credentials order by created_at asc").fetch_all(db).await?;
+        sqlx::query_as("select profile_id, kind, created_at from harness_credentials where owner_profile_id = $1 order by created_at asc")
+            .bind(current())
+            .fetch_all(db)
+            .await?;
     let mut by_profile: HashMap<String, Vec<HarnessCredentialSummary>> = HashMap::new();
     for (profile_id, kind, created_at) in rows {
         let Some(spec) = credential_spec_for_kind(&kind) else { continue };
@@ -71,14 +70,12 @@ pub async fn runtime_vault_access(db: &PgPool, runtime_id: &str, vault_id: &str)
     }))
 }
 
-/// `runtimeVaultAccess(db, runtimeId)` over the install vault: whether this runtime may be sent its ciphertext.
+/// Over the install vault.
 pub async fn runtime_vault_access_ok(db: &PgPool, runtime_id: &str) -> sqlx::Result<bool> {
     Ok(runtime_vault_access(db, runtime_id, INSTALL_VAULT_ID).await?.is_none())
 }
 
-/// What `leaseCredentialFor` answers: `ok` false when the credential cannot
-/// travel to this runtime (`error` says why); `credential` is null for a
-/// profile without one.
+/// `ok` false when the credential cannot travel to this runtime (`error` says why); `credential` is null for a profile without one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeaseCredential {
     pub ok: bool,
@@ -96,20 +93,24 @@ impl LeaseCredential {
     }
 }
 
-/// `credentialUnavailableReason`: why a turn waits for another computer.
+/// Why a turn waits for another computer.
 pub fn credential_unavailable_reason(detail: &str) -> String {
     format!("Waiting for a computer that can open this account's credential ({detail}).")
 }
 
-/// `leaseCredentialFor`: one profile's credential for a lease, ciphertext
-/// only, or why it cannot be delivered. Records that it was used.
+/// `leaseCredentialFor`: one account's credential for a lease, ciphertext
+/// only, or why it cannot be delivered. Records that it was used. Only the
+/// acting profile's: a lease built for one profile's run never carries
+/// another profile's credential, even when it names its account.
 pub async fn lease_credential_for(db: &PgPool, runtime_id: &str, profile_id: Option<&str>) -> anyhow::Result<LeaseCredential> {
     let Some(profile_id) = profile_id.filter(|id| !id.is_empty()) else { return Ok(LeaseCredential::none()) };
-    let row: Option<(String, String, Option<String>, Option<Value>)> =
-        sqlx::query_as("select id, kind, vault_id, ciphertext from harness_credentials where profile_id = $1 order by created_at asc limit 1")
-            .bind(profile_id)
-            .fetch_optional(db)
-            .await?;
+    let row: Option<(String, String, Option<String>, Option<Value>)> = sqlx::query_as(
+        "select id, kind, vault_id, ciphertext from harness_credentials where profile_id = $1 and owner_profile_id = $2 order by created_at asc limit 1",
+    )
+    .bind(profile_id)
+    .bind(current())
+    .fetch_optional(db)
+    .await?;
     let Some((id, kind, vault_id, ciphertext)) = row else { return Ok(LeaseCredential::none()) };
     let Some(spec) = credential_spec_for_kind(&kind) else {
         return Ok(LeaseCredential::refused(format!("the credential attached to profile {profile_id} has an unknown kind")));
@@ -146,8 +147,7 @@ pub async fn vault_envelope_for_runtime(db: &PgPool, runtime_id: &str, fingerpri
     Ok(envelope.filter(is_sealed_box_envelope).unwrap_or(Value::Null))
 }
 
-/// The credential ciphertexts this runtime can open. A profile whose vault is
-/// not wrapped for its key is left out: a lease would fail.
+/// A profile whose vault is not wrapped for its key is left out: a lease would fail.
 pub async fn credential_probes_for_runtime(db: &PgPool, runtime_id: &str, fingerprint: Option<&str>) -> anyhow::Result<Vec<Value>> {
     let Some(fingerprint) = fingerprint else { return Ok(Vec::new()) };
     refresh_harness_registry(db).await?;
@@ -314,8 +314,11 @@ pub async fn save_credential(db: &PgPool, input: &HarnessCredentialSave) -> anyh
     if !input.ciphertext.valid() {
         return Ok(Err("The credential must be the native app's ciphertext envelope".into()));
     }
-    let profile: Option<(String, Option<String>)> =
-        sqlx::query_as("select harness_id, name from harness_profiles where id = $1").bind(&profile_id).fetch_optional(db).await?;
+    let profile: Option<(String, Option<String>)> = sqlx::query_as("select harness_id, name from harness_profiles where id = $1 and owner_profile_id = $2")
+        .bind(&profile_id)
+        .bind(current())
+        .fetch_optional(db)
+        .await?;
     let Some((harness_id, name)) = profile else { return Ok(Err("Unknown harness profile".into())) };
     if harness_id != spec.harness_id {
         return Ok(Err(format!("{} belongs to {}, not {harness_id}", spec.label, spec.harness_id)));
@@ -368,8 +371,7 @@ pub async fn save_credential(db: &PgPool, input: &HarnessCredentialSave) -> anyh
     Ok(Ok(HarnessCredentialSummary { kind: spec.kind, env_var: spec.env_var, created_at: iso(created_at.unwrap_or_else(Utc::now)) }))
 }
 
-/// One kind of rotated ciphertext against the rows it replaces: every stored id exactly once, nothing unknown, each valid.
-/// A kind the client may omit (named by `omitted`) is refused only while something of it is stored.
+/// Every stored id exactly once, nothing unknown; a kind named by `omitted` is refused only while something of it is stored.
 fn rotation_replacements(
     expected: &[String],
     candidates: Option<&[RotatedCiphertext]>,
@@ -417,8 +419,7 @@ async fn update_ciphertexts(tx: &mut PgConnection, table: &str, replacements: &I
     Ok(())
 }
 
-/// Re-encrypt every secret and re-wrap the vault key in one transaction. The
-/// replacement sets must cover exactly the stored rows, or nothing is written.
+/// The replacement sets must cover exactly the stored rows, or nothing is written.
 pub async fn rotate_vault(db: &PgPool, input: &HarnessVaultRotate) -> anyhow::Result<Result<VaultView, String>> {
     if !input.recovery_wrap.valid() {
         return Ok(Err("the recovery wrap must be the app's new vault-key ciphertext".into()));

@@ -1,9 +1,3 @@
-//! The board answers as recorded: `GET /api/project-tasks` and one ticket,
-//! with the legacy design reviews they move into tickets first, a
-//! workstream's task snapshot, and the ticket commands that only write the
-//! row (`projectTask.ignore`, `worker`, `assign`, `delete`). See
-//! `tests/support/parity.rs` and `docs/server.md`.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -36,14 +30,10 @@ async fn run(db: &sqlx::PgPool, statements: &[&str]) {
     }
 }
 
-/// What a run records as its ticket's content, as the run start computes it.
 fn fingerprint(title: &str, objective: &str, version: Option<&str>) -> String {
     Sha256::digest(json!([title, objective, version]).to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Tickets of every kind and source, their design reviews (current and
-/// legacy), discovery and investigation records, workstreams with results,
-/// worker choices against an online fleet, and a tracker in effect.
 async fn seed(server: &Server, db: &sqlx::PgPool) {
     let (status, answer) = server
         .call("POST",

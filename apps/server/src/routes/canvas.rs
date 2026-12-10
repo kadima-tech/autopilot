@@ -1,6 +1,4 @@
-//! `/api/canvas/:projectId/…`: the design canvas's routes, served while the
-//! canvas plugin is enabled. Writes are refused with the canvas's own
-//! sentence; a stale pending change is a 409 so the app can offer a refresh.
+//! A stale pending change is a 409 so the app can offer a refresh.
 
 use autopilot_contracts::canvas::{app_frames, handoff_blocked, proposal_key, proposal_spec, room_stamp, rounds_of, ticket_canvas_key, ticket_views, CanvasDoc, CanvasVersion, APPROVED_CLOSED};
 use autopilot_contracts::canvas_design::design_tokens;
@@ -50,7 +48,6 @@ fn respond(outcome: Outcome) -> Response {
     }
 }
 
-/// A body field's refusal, worded as zod words it.
 fn invalid(message: impl Into<String>) -> StoreError {
     StoreError::Invalid(autopilot_contracts::canvas_design::Issue { path: Vec::new(), message: message.into() })
 }
@@ -66,7 +63,6 @@ fn received(value: &Value) -> &'static str {
     }
 }
 
-/// An optional string of at most `max` characters, trimmed when `trim`; `null` allowed when `nullable`.
 fn text_field(body: &Value, key: &str, (min, max): (usize, usize), trim: bool, nullable: bool, required: bool) -> Result<Option<Option<String>>, StoreError> {
     match body.get(key) {
         None if required => Err(invalid("Invalid input: expected string, received undefined")),
@@ -91,7 +87,6 @@ fn title_field(body: &Value) -> Result<Option<String>, StoreError> {
     Ok(text_field(body, "title", (0, 200), false, false, false)?.flatten())
 }
 
-/// The request's JSON body; none is `{}`.
 async fn body_of(request: Request) -> Result<Value, StoreError> {
     let bytes: Bytes = axum::body::to_bytes(request.into_body(), 25 * 1024 * 1024).await.map_err(|_| refused("The request body is too large."))?;
     if bytes.iter().all(u8::is_ascii_whitespace) {
@@ -139,7 +134,6 @@ fn compact(version: CanvasVersion) -> Value {
     json!({ "revision": version.revision, "title": version.title, "author": version.author, "at": version.at, "rooms": rooms, "frames": serde_json::to_value(&doc.frames).unwrap_or(Value::Null) })
 }
 
-/// The design sub-agent conversation's title for a ticket.
 fn ticket_agent_title(title: &str) -> String {
     autopilot_contracts::js::truncate(&format!("Design: {title}"), 160)
 }
@@ -150,9 +144,7 @@ struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    /// The project's design agent conversation. Only the canvas-kind
-    /// conversation counts: one the agent once ran in under another kind (it
-    /// began as a PM breakout) is not opened as the canvas chat.
+    /// Only the canvas-kind conversation counts, not one the agent once ran in under another kind.
     async fn links(&self, project_id: &str) -> Outcome {
         let id: Option<String> = sqlx::query_scalar("select id from planning_conversations where project_id=$1 and kind='canvas' and design_task_id is null")
             .bind(project_id)
@@ -162,7 +154,6 @@ impl Canvas<'_> {
         Ok(json!({ "conversationId": id }))
     }
 
-    /// A design ticket as the view lists it, against the project's canvas.
     async fn ticket_of(&self, project_id: &str, row: &TicketRow, canvas: &CanvasDoc) -> Outcome {
         let key = ticket_canvas_key(project_id, &row.id);
         let link = self.store.link(&key).await?;
@@ -207,7 +198,6 @@ impl Canvas<'_> {
     }
 }
 
-/// The canvas routes answer only while the plugin is enabled.
 async fn serve<F>(state: AppState, request: Request, work: F) -> Response
 where
     F: AsyncFnOnce(&Canvas<'_>, Value) -> Outcome,
@@ -246,7 +236,6 @@ async fn read(State(state): State<AppState>, Path(project_id): Path<String>, req
     .await
 }
 
-/// A design ticket's isolated canvas: its rounds of proposals, the ticket and its sub-agent's conversation.
 async fn ticket_canvas(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     serve(state, request, async |c, _| {
         project(c.db, &project_id).await?;
@@ -261,9 +250,7 @@ async fn ticket_canvas(State(state): State<AppState>, Path((project_id, ticket_i
     .await
 }
 
-/// Pick a design ticket up from the canvas, for a view of the app room when
-/// one is given: it gets its isolated canvas and its design sub-agent's
-/// conversation. Picking it up again keeps both and may change the view.
+/// Picking it up again keeps its canvas and conversation and may change the view.
 async fn pickup(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     serve(state, request, async |c, body| {
         project(c.db, &project_id).await?;
@@ -284,10 +271,7 @@ async fn pickup(State(state): State<AppState>, Path((project_id, ticket_id)): Pa
     .await
 }
 
-/// Reset a design ticket's proposals to zero so its design agent starts over
-/// from the brief: a turn still running is stopped, the sub-agent gets a
-/// fresh conversation, and the isolated canvas is emptied as a new version
-/// with nothing chosen. The brief, the view and every other canvas are kept.
+/// A running turn is stopped; the brief, the view and every other canvas are kept.
 async fn reset(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     let hub = state.hub.clone();
     serve(state, request, async |c, _| {
@@ -347,10 +331,7 @@ async fn choose(State(state): State<AppState>, Path((project_id, ticket_id)): Pa
     .await
 }
 
-/// Approve the chosen proposal and hand it to engineering. It is refused,
-/// with what to change, when the project's workflow does not carry an
-/// approved design from the Canvas node to engineering, or when the design
-/// gate refuses it; nothing is written then and the user can approve again.
+/// Refused, with nothing written, when the workflow carries no approved design from the Canvas node to engineering or the design gate refuses.
 async fn approve(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     let host = state.plugin_host.clone();
     serve(state, request, async |c, _| {
@@ -452,8 +433,7 @@ async fn pending(State(state): State<AppState>, Path((project_id, decision)): Pa
     .await
 }
 
-/// The canvas's design agent: the project's canvas conversation, opened the
-/// first time and reused after. Its messages go through the chat routes.
+/// Opened the first time and reused after; its messages go through the chat routes.
 async fn agent(State(state): State<AppState>, Path(project_id): Path<String>, request: Request) -> Response {
     serve(state, request, async |c, _| {
         let found = project(c.db, &project_id).await?;

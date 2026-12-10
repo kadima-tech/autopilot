@@ -1,23 +1,8 @@
-//! Measures an offline speech-to-text model on the commands this app is
-//! given, spoken by macOS voices into files. Nothing is played and no
-//! microphone is opened; the audio and the models stay out of the repository.
-//!
 //! ```sh
 //! cargo run --release -p autopilot-voice --example stt_eval -- synth <audio-dir>
-//! /usr/bin/time -l cargo run --release -p autopilot-voice --example stt_eval -- \
-//!     run <family> <model-dir> <audio-dir> [threads] [tight]
+//! cargo run --release -p autopilot-voice --example stt_eval -- run|speed <family> <model-dir> <audio-dir> [threads] [tight]
 //! ```
-//!
-//! `speed` in place of `run` skips the accuracy pass and only times the model.
-//! `family` is one of `moonshine`, `moonshine-v1`, `whisper`, `transducer`,
-//! `nemo-transducer`, `nemo-ctc`, `sense-voice`. Every clip goes the way the
-//! app sends it: through the capture pipeline on the installed wake and
-//! speech-detector models (turn voice mode on once to have them), with the
-//! wake phrase starting the capture where a phrase begins with it. `tight`
-//! hands the model the bare speech instead.
-//!
-//! Synthesised voices are cleaner than a person at a desk, so these numbers
-//! are an upper bound on real accuracy.
+//! Synthesised voices are cleaner than a person at a desk, so the numbers are an upper bound.
 
 use autopilot_shared::voice::models::{manifest, voice_dir};
 use autopilot_shared::voice::{is_stop, strip_wake_phrase};
@@ -43,18 +28,14 @@ const VOICES: [&str; 8] = [
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    /// One or two words answering a question; the ones that must be right.
     Confirmation,
     Command,
 }
 
 struct Phrase {
-    /// What `say` is given.
     spoken: &'static str,
-    /// What the app should get.
     expected: &'static str,
     kind: Kind,
-    /// A name that must survive, as it reads once normalised.
     name: Option<&'static str>,
 }
 
@@ -154,7 +135,6 @@ fn synth(dir: &Path) {
     assert!(say(VOICES[0], LONG, &dir.join("long.wav")));
 }
 
-/// Room tone: a fixed pseudo-random hiss at `level`.
 fn hiss(seconds: f32, level: f32) -> Vec<f32> {
     let mut state = 0x2545_f491u32;
     (0..(seconds * RATE as f32) as usize)
@@ -185,7 +165,6 @@ const NUMBERS: [(&str, &str); 10] = [
     ("eight", "8"),
     ("nine", "9"),
 ];
-/// Spellings that are the same word said aloud.
 const SAME: [(&str, &str); 4] = [
     ("core", "cor"),
     ("prioritize", "prioritise"),
@@ -193,8 +172,6 @@ const SAME: [(&str, &str); 4] = [
     ("okay", "ok"),
 ];
 
-/// Lower-case words; digits one by one, spelled-out letters joined
-/// ("C D N" is "cdn"), and "auto pilot" as one word.
 fn words(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut letters = String::new();
@@ -314,8 +291,6 @@ fn hear(model: &SherpaStt, clip: &Clip) -> String {
     model.transcribe(clip).expect("a transcript")
 }
 
-/// How many of each phrase came out right, the names that survived, and
-/// every miss as it was heard.
 fn accuracy(model: &SherpaStt, audio: &Path, tight: bool) {
     let mut pipeline = (!tight).then(pipeline);
     if let Some(pipeline) = &mut pipeline {
@@ -397,7 +372,6 @@ fn accuracy(model: &SherpaStt, audio: &Path, tight: bool) {
     println!("every miss:\n{}", wrong.join("\n"));
 }
 
-/// What it makes of noise, and how long 2, 6 and 15 seconds of speech take.
 fn speed(model: &SherpaStt, audio: &Path) {
     for (label, noise) in [
         ("room tone", hiss(2., 0.0005)),

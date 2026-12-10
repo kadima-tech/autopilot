@@ -1,16 +1,13 @@
-//! Who a plugin tool call comes from. Port of `CommandService.runToolCaller`
-//! and `PlanningService.turnToolCaller`: an engineering run's tool token, or
-//! a running PM, breakout or canvas turn's.
+//! Who a plugin tool call comes from: an engineering run's tool token, or a running PM, breakout or canvas turn's.
 
 use sqlx::{PgPool, Row};
 
 use crate::domain::agent_tools::{active_run_for_token, text_field};
 use crate::plugin_host::ToolCaller;
 
-/// The turn surfaces a planning conversation's turns run on (`PLANNING_SURFACES`).
 const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 
-/// `conversationToolRole`: the role a conversation's turns are leased and checked under.
+/// The role a conversation's turns are leased and checked under.
 fn conversation_tool_role(kind: Option<&str>) -> &'static str {
     match kind {
         Some("breakout") => "breakout",

@@ -1,7 +1,3 @@
-//! The project page's Agents tab (`McpAccessPanel.tsx`): external MCP
-//! clients, their per-project grants, the recent call log, and the
-//! `/api/mcp/*` requests and wording the web panel uses.
-
 use crate::api::{encode, ApiClient, ApiError};
 use crate::de;
 use crate::present::{relative_time, Tone};
@@ -10,17 +6,15 @@ use serde_json::{json, Value};
 
 use autopilot_contracts::mcp::{McpScope, MCP_DEFAULT_SCOPES};
 
-/// `MCP_SCOPES` with `MCP_SCOPE_LABELS`, in grant order.
+/// In grant order.
 pub fn scopes() -> impl Iterator<Item = (&'static str, &'static str)> {
     McpScope::ALL.iter().map(|scope| (scope.as_str(), scope.label()))
 }
 
-/// `MCP_DEFAULT_SCOPES`: every scope a new grant starts with.
 pub fn default_scopes() -> Vec<String> {
     MCP_DEFAULT_SCOPES.iter().map(|scope| scope.as_str().to_owned()).collect()
 }
 
-/// The web input's `maxLength`.
 pub const NAME_MAX: usize = 120;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -53,7 +47,7 @@ pub struct McpClient {
     pub grants: Vec<McpGrant>,
 }
 
-/// A raw `mcp_calls` row, which `/api/mcp/calls` returns in snake case.
+/// `/api/mcp/calls` returns it in snake case.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct McpCall {
@@ -69,7 +63,6 @@ pub struct McpCall {
     pub created_at: String,
 }
 
-/// The client's live grant on this project.
 pub fn grant_for<'a>(client: &'a McpClient, project_id: &str) -> Option<&'a McpGrant> {
     client
         .grants
@@ -83,8 +76,7 @@ pub fn scopes_for(client: &McpClient, project_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `toggleScope`: the grant's scopes with `scope` set or cleared, in the
-/// canonical order.
+/// In the canonical order.
 pub fn toggle_scope(current: &[String], scope: &str, checked: bool) -> Vec<String> {
     if checked {
         scopes()
@@ -104,7 +96,6 @@ pub fn split_clients(clients: &[McpClient]) -> (Vec<&McpClient>, Vec<&McpClient>
         .partition(|client| client.revoked_at.is_none())
 }
 
-/// The panel head's count: live clients granted to this project.
 pub fn granted_count(clients: &[McpClient], project_id: &str) -> usize {
     clients
         .iter()
@@ -129,7 +120,6 @@ pub fn call_tone(outcome: &str) -> Tone {
     }
 }
 
-/// The create form's body, or the web's refusal for a blank name.
 pub fn create_payload(name: &str, project_id: &str) -> Result<Value, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -139,8 +129,6 @@ pub fn create_payload(name: &str, project_id: &str) -> Result<Value, String> {
     Ok(json!({ "name": name, "projectId": project_id, "scopes": default_scopes() }))
 }
 
-/// `jsonRequest`'s wording: the server's `error`, else the HTTP status, and
-/// a fixed sentence when nothing answered.
 pub fn request_error(error: &ApiError) -> String {
     error.panel_message("MCP settings")
 }
@@ -161,21 +149,19 @@ pub const CREATED_NOTE: &str = "Client created. Copy the token now; it is not sh
 pub const ROTATED_NOTE: &str = "Token rotated. The previous token stopped working immediately.";
 pub const COPIED_NOTE: &str = "Token copied. Store it in the client's own secret store.";
 
-/// A freshly minted secret, held only in memory until dismissed.
+/// Held only in memory until dismissed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Minted {
     pub client_id: String,
     pub token: String,
 }
 
-/// What the tab loads: every client, and this project's last 12 calls
-/// (`None` when that read failed, which the web ignores).
+/// `None` when the calls read failed.
 pub struct McpState {
     pub clients: Vec<McpClient>,
     pub calls: Option<Vec<McpCall>>,
 }
 
-/// `GET /api/mcp/clients` and `GET /api/mcp/calls?projectId=…&limit=12`.
 pub fn load(client: &ApiClient, project_id: &str) -> Result<McpState, String> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -210,7 +196,6 @@ fn token_of(body: &Value) -> String {
         .to_owned()
 }
 
-/// `POST /api/mcp/clients`: the new client's id and its one-time token.
 pub fn create(client: &ApiClient, payload: Value) -> Result<Minted, String> {
     let body = client
         .send_json("POST", "/api/mcp/clients", payload)
@@ -233,7 +218,6 @@ fn grant_path(client_id: &str, project_id: &str) -> String {
     )
 }
 
-/// `PUT /api/mcp/clients/:id/grants/:projectId`.
 pub fn set_grant(
     client: &ApiClient,
     client_id: &str,
@@ -250,7 +234,6 @@ pub fn set_grant(
         .map_err(|error| request_error(&error))
 }
 
-/// `DELETE /api/mcp/clients/:id/grants/:projectId`.
 pub fn revoke_grant(client: &ApiClient, client_id: &str, project_id: &str) -> Result<(), String> {
     client
         .send_json("DELETE", &grant_path(client_id, project_id), json!({}))
@@ -258,7 +241,6 @@ pub fn revoke_grant(client: &ApiClient, client_id: &str, project_id: &str) -> Re
         .map_err(|error| request_error(&error))
 }
 
-/// `POST /api/mcp/clients/:id/revoke`.
 pub fn revoke_client(client: &ApiClient, client_id: &str) -> Result<(), String> {
     client
         .send_json(
@@ -270,7 +252,6 @@ pub fn revoke_client(client: &ApiClient, client_id: &str) -> Result<(), String> 
         .map_err(|error| request_error(&error))
 }
 
-/// `POST /api/mcp/clients/:id/rotate`: the replacement token.
 pub fn rotate_client(client: &ApiClient, client_id: &str) -> Result<Minted, String> {
     let body = client
         .send_json(

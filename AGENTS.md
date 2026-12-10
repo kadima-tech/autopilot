@@ -58,6 +58,23 @@ WebAssembly components (Rust SDK in `crates/plugin-sdk`) run by
   `autopilot-shared` with unit tests; GPUI code only renders it. Contract
   logic comes from `autopilot-contracts`, never a copy in `shared`.
 
+## Comments
+
+Don't add comments. Names, types and tests carry what the code does; git
+history carries what it used to do and why it changed.
+
+- A comment is allowed only for a fact the code cannot show: a unit, a limit
+  an outside system imposes, a `SAFETY:` note on `unsafe`, or the reason for a
+  lint `allow`. Keep it to one line.
+- Never write history in a comment: porting notes, the former TypeScript
+  implementation, ticket or pull request numbers, what the code used to do.
+  Put rationale in the pull request description.
+- Doc comments that a macro reads (clap help, the contract macros) are
+  output, not comments: keep those.
+- A pattern the code must follow is enforced by a lint or a check, not by a
+  comment asking for it. Prefer a clippy lint or a test; for comment text,
+  extend `scripts/check-comments.mjs` (`pnpm lint:comments`, run in CI).
+
 ## Platform before user
 
 Before an error, a prompt or a screen asks the user to configure, choose or
@@ -82,13 +99,14 @@ adds its before and after output to the pull request. See
 
 `crates/contracts` (Rust, `autopilot-contracts`) is the wire contract and its
 source of truth. Rust code uses the crate, never a copy of a contract type or
-rule. `packages/contracts` is docs-only: it keeps the TypeScript types and zod
-schemas the docs portal (`tools/dev-portal`) reads, and has no logic or tests.
+rule. The docs portal reads it too: every `#[contract]` and `#[view]` type,
+with its doc comments, is exported as JSON Schema to
+`tools/dev-portal/contracts.json`.
 
-- A contract change is made in `crates/contracts`. When it changes a shape
-  the docs portal shows (a command payload, a read model, an MCP tool, the
-  plugin manifest), update the matching type or schema in `packages/contracts`
-  in the same commit, then run `pnpm docs:generate`.
+- A contract change is made in `crates/contracts`, documented with `///` on
+  the type and its fields. Run `pnpm docs:generate` (it runs
+  `pnpm contracts:docs` first) and commit what it changes; CI fails when
+  `contracts.json` is out of date.
 - `crates/contracts/data/fixtures` is frozen test data, recorded from the
   former TypeScript implementation: `conformance.json` (every schema's
   verdicts), `constants.json` (long texts and tables, read at runtime),

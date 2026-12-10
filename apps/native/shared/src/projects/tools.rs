@@ -1,11 +1,4 @@
-//! Shared tool management for the native project Agents tab.
-//!
-//! The library is install-wide, grants are scoped to an agent role or a
-//! project, and every grant pins a definition version. This module mirrors
-//! `packages/contracts/src/tools.ts` and owns the `/api/tools/*` requests and
-//! the wording the native panel shows. Secret values never cross this module:
-//! a tool only carries a `secret_ref`, and the refs endpoint returns names and
-//! availability, never the value.
+//! Secret values never cross this module: a tool carries only a `secret_ref`.
 
 use crate::api::{encode, ApiClient, ApiError};
 use autopilot_contracts::tools::ToolRole;
@@ -13,7 +6,6 @@ use crate::de;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Agent surfaces a tool can be granted to, in `TOOL_ROLES` order: wire key and label.
 pub fn roles() -> impl Iterator<Item = (&'static str, &'static str)> {
     ToolRole::WIRE.iter().filter_map(|key| ToolRole::from_wire(key).map(|role| (*key, role.label())))
 }
@@ -26,8 +18,7 @@ pub const PERMISSION_MAX: usize = 120;
 pub const DESCRIPTION_MAX: usize = 2000;
 pub const PARAMETER_MAX: usize = 32;
 
-/// One argument in a tool's call contract. A secret parameter's value comes
-/// from `secret_ref`, never from the definition.
+/// A secret parameter's value comes from `secret_ref`, never from the definition.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ToolParameter {
@@ -44,7 +35,6 @@ pub struct ToolParameter {
 }
 
 impl ToolParameter {
-    /// `name:type` plus `?` when optional and ` (secret)` when it reads a ref.
     pub fn summary(&self) -> String {
         format!(
             "{}{}:{}{}",
@@ -124,8 +114,7 @@ pub struct ToolDefinition {
     pub secret_ref: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub current_version: i64,
-    /// A runtime handler exists for this key; otherwise the definition is
-    /// management-only until a runtime ships one.
+    /// Without a runtime handler the definition is management-only.
     #[serde(deserialize_with = "de::flag")]
     pub executable: bool,
     #[serde(deserialize_with = "de::string")]
@@ -141,13 +130,10 @@ pub struct ToolDefinition {
 }
 
 impl ToolDefinition {
-    /// Live grants, in the server's order.
     pub fn live_grants(&self) -> impl Iterator<Item = &ToolGrant> {
         self.grants.iter().filter(|grant| grant.live())
     }
 
-    /// The grants that apply to this project: its own project grants plus the
-    /// role grants every project shares.
     pub fn visible_grants<'a>(
         &'a self,
         project_id: &'a str,
@@ -216,7 +202,6 @@ pub fn scope_label(grant: &ToolGrant, project_id: &str) -> String {
     role_label(&grant.scope_id).to_owned()
 }
 
-/// Tools with at least one grant visible in this project, in library order.
 pub fn toolbox<'a>(tools: &'a [ToolDefinition], project_id: &str) -> Vec<&'a ToolDefinition> {
     tools
         .iter()
@@ -224,7 +209,6 @@ pub fn toolbox<'a>(tools: &'a [ToolDefinition], project_id: &str) -> Vec<&'a Too
         .collect()
 }
 
-/// Live grants still pinned below the definition's current version.
 pub fn stale_grants(tool: &ToolDefinition, project_id: &str) -> usize {
     tool.visible_grants(project_id)
         .filter(|grant| grant.version < tool.current_version)
@@ -242,8 +226,7 @@ pub fn parameters_summary(parameters: &[ToolParameter]) -> String {
         .join(", ")
 }
 
-/// Parse the call contract the editor accepts as JSON. An array only; the
-/// server validates each field.
+/// The server validates each field.
 pub fn parse_parameters(text: &str) -> Result<Vec<ToolParameter>, String> {
     let parsed: Vec<ToolParameter> =
         serde_json::from_str(if text.trim().is_empty() { "[]" } else { text })
@@ -260,7 +243,6 @@ fn non_empty(value: &str) -> bool {
     !value.trim().is_empty()
 }
 
-/// The create payload, or the same readable refusal the web form gives.
 pub fn definition_payload(
     key: &str,
     name: &str,
@@ -297,7 +279,7 @@ pub fn definition_payload(
     }))
 }
 
-/// The update payload. The key is omitted: it is immutable after creation.
+/// The key is immutable after creation.
 pub fn update_payload(
     name: &str,
     permission: &str,
@@ -329,15 +311,11 @@ pub fn grant_payload(scope_kind: &str, scope_id: &str, version: Option<i64>) -> 
     body
 }
 
-/// `jsonRequest`'s wording: the server's `error`, else the HTTP status, and a
-/// fixed sentence when nothing answered.
 pub fn request_error(error: &ApiError) -> String {
     error.panel_message("tool")
 }
 
-/// `GET /api/tools?projectId=…` and `GET /api/tools/secrets?projectId=…`.
-/// A failed secrets read leaves the definitions usable without ref choices;
-/// the web panel does the same.
+/// A failed secrets read leaves the definitions usable without ref choices.
 pub fn load(client: &ApiClient, project_id: &str) -> Result<ToolsState, String> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -366,7 +344,6 @@ pub fn load(client: &ApiClient, project_id: &str) -> Result<ToolsState, String> 
     Ok(ToolsState { tools, refs })
 }
 
-/// `POST /api/tools`.
 pub fn create(client: &ApiClient, payload: Value) -> Result<ToolDefinition, String> {
     let body = client
         .send_json("POST", "/api/tools", payload)
@@ -379,7 +356,7 @@ pub fn create(client: &ApiClient, payload: Value) -> Result<ToolDefinition, Stri
     .map_err(|error| error.to_string())
 }
 
-/// `PUT /api/tools/:id`; every edit appends a version.
+/// Every edit appends a version.
 pub fn update(client: &ApiClient, tool_id: &str, payload: Value) -> Result<UpdateResult, String> {
     let body = client
         .send_json("PUT", &format!("/api/tools/{}", encode(tool_id)), payload)
@@ -387,7 +364,6 @@ pub fn update(client: &ApiClient, tool_id: &str, payload: Value) -> Result<Updat
     serde_json::from_value(body).map_err(|error| error.to_string())
 }
 
-/// `POST /api/tools/:id/grants`: create, re-enable, or move a grant's version.
 pub fn set_grant(
     client: &ApiClient,
     tool_id: &str,
@@ -410,7 +386,6 @@ pub fn set_grant(
     .map_err(|error| error.to_string())
 }
 
-/// `DELETE /api/tools/:id/grants/:grantId`.
 pub fn revoke(client: &ApiClient, tool_id: &str, grant_id: &str) -> Result<(), String> {
     client
         .send_json(

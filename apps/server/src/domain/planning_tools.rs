@@ -1,9 +1,4 @@
-//! `POST /api/planning/tools`: a running PM, breakout or canvas turn's tools
-//! (context, focus, action, plan, refine, note, memory, config, initiative,
-//! ask). Port of `PlanningService.tool` and the tools it dispatches to
-//! (`apps/api/src/domain/planning.ts`). The role rules are the server's, not
-//! the prompt's: a breakout proposes tickets and works its own sessions, an
-//! agent-to-agent thread reads, asks and takes self-applying actions.
+//! The role rules are the server's, not the prompt's: a breakout proposes tickets and works its own sessions, an agent-to-agent thread reads, asks and takes self-applying actions.
 
 use anyhow::Result;
 use autopilot_contracts::initiatives::InitiativeOperation;
@@ -32,7 +27,7 @@ const AGENT_THREAD_TOOL_REFUSED: &str = "This is an agent-to-agent thread: answe
 /// A turn's id, project, conversation, adapter and model.
 type TurnFacts = (String, String, String, Option<String>, Option<String>);
 
-/// The running planning turn a tool token belongs to (`authorize`).
+/// The running planning turn a tool token belongs to.
 pub async fn authorize(db: &PgPool, token: &str) -> Result<Turn> {
     if token.is_empty() {
         return Err(thrown("Missing PM tool token"));
@@ -49,7 +44,6 @@ pub async fn authorize(db: &PgPool, token: &str) -> Result<Turn> {
     Ok(Turn { id, project_id, conversation_id, adapter, model })
 }
 
-/// The tool role of a conversation's turn (`conversationToolRole`).
 pub fn tool_role(c: &Conversation) -> &'static str {
     match c.kind() {
         "breakout" => "breakout",
@@ -58,7 +52,6 @@ pub fn tool_role(c: &Conversation) -> &'static str {
     }
 }
 
-/// One tool call.
 pub async fn tool(p: &Planning<'_>, token: &str, body: &Value) -> Result<Value> {
     let db = p.db();
     let tool = match body.get("tool").and_then(Value::as_str).filter(|tool| TOOLS.contains(tool)) {
@@ -138,7 +131,7 @@ fn context_error(err: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// `planningContextRequest.safeParse`, refused with the filter it names.
+/// Refused with the filter it names.
 fn context_filter(input: Option<&Value>) -> Result<Map<String, Value>> {
     let refuse = |field: &str, message: &str| thrown(format!("Invalid planning context filter \"{field}\": {message}"));
     let empty = json!({});
@@ -294,7 +287,7 @@ async fn focus_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Valu
     Ok(json!({ "ok": true, "result": { "message": "Planning context panel focused", "focus": focus } }))
 }
 
-/// Ask for one named configuration value; only presence ever reaches the PM (`configTool`).
+/// Only presence ever reaches the PM.
 async fn config_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
     if c.kind() != "pm" {
         return Err(thrown("Configuration can only be requested from the PM conversation."));
@@ -363,7 +356,7 @@ async fn config_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Val
     }))
 }
 
-/// The initiative record; only the PM thread writes it (`initiativeTool`).
+/// Only the PM thread writes it.
 async fn initiative_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
     if c.kind() != "pm" {
         return Err(thrown("Only the PM thread keeps initiatives. Read them from context here."));
@@ -375,7 +368,7 @@ async fn initiative_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<
     Ok(json!({ "ok": true, "result": { "message": message, "duplicate": duplicate, "initiative": initiative } }))
 }
 
-/// Project memory: search for the PM and breakouts; assessing is the PM's only (`memoryTool`).
+/// Search for the PM and breakouts; assessing is the PM's only.
 async fn memory_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
     let empty = json!({});
     let request: MemoryTool = tool_input::parse(Some(input.filter(|input| !input.is_null()).unwrap_or(&empty)))?;
@@ -414,7 +407,7 @@ async fn memory_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Val
     }
 }
 
-/// File raw notes, or read one in full (`noteTool`).
+/// File raw notes, or read one in full.
 async fn note_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
     let empty = json!({});
     let raw = input.filter(|input| !input.is_null()).unwrap_or(&empty);
@@ -487,7 +480,7 @@ async fn note_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Value
     Ok(json!({ "ok": true, "result": result }))
 }
 
-/// One question to one of the project's workers or another project's PM (`askTool`).
+/// One question to one of the project's workers or another project's PM.
 async fn ask_tool(p: &Planning<'_>, t: &Turn, c: &Conversation, input: Option<&Value>) -> Result<Value> {
     let db = p.db();
     let empty = json!({});

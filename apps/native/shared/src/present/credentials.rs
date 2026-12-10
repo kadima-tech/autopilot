@@ -1,14 +1,7 @@
-//! The Runtimes screen's credential and vault state.
-//!
-//! Pure so the screen only renders: which profiles can hold a headless
-//! credential, whether one is attached, and whether the vault key is wrapped
-//! for each approved runtime.
-
 use crate::api::{Harness, HarnessProfile, Runtime};
 use crate::harness_credentials::{CredentialSpec, VaultView};
 use crate::runtime_identity::RuntimeApprovalState;
 
-/// One profile that accepts a headless credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialProfile {
     pub harness_id: String,
@@ -19,15 +12,11 @@ pub struct CredentialProfile {
     /// `None` until a ciphertext is attached.
     pub attached_kind: Option<String>,
     pub attached_env: Option<String>,
-    /// The fleet readiness the control plane computed for this profile.
     pub credential_status: Option<String>,
     pub credential_detail: Option<String>,
 }
 
-/// Every profile of a harness that has a headless credential kind.
-///
-/// Ordered by the contract's catalogue, then profile name, so the screen does
-/// not reorder itself when the server returns harnesses in another order.
+/// Ordered by the contract's catalogue, then profile name, so the screen does not reorder itself.
 pub fn credential_profiles(harnesses: &[Harness]) -> Vec<CredentialProfile> {
     let mut out: Vec<CredentialProfile> = Vec::new();
     for harness in harnesses {
@@ -77,15 +66,11 @@ fn profile_row(
 }
 
 impl CredentialProfile {
-    /// Whether a headless credential is already attached.
     pub fn attached(&self) -> bool {
         self.attached_kind.is_some()
     }
 
-    /// The status tag: ready, stored-but-unchecked, unreadable, or missing.
-    ///
-    /// A profile is ready on a runtime when the CLI is installed there and this
-    /// credential decrypts; a local login is not required.
+    /// Ready on a runtime when the CLI is installed there and this credential decrypts; a local login is not required.
     pub fn status(&self) -> String {
         let Some(env) = self.attached_env.as_deref() else {
             return "No credential".to_owned();
@@ -98,12 +83,10 @@ impl CredentialProfile {
         }
     }
 
-    /// Whether an approved runtime has proved it can decrypt this credential.
     pub fn ready(&self) -> bool {
         self.credential_status.as_deref() == Some("ready")
     }
 
-    /// Whether the last fleet check failed for a reason the user can fix.
     pub fn unreadable(&self) -> bool {
         self.credential_status.as_deref() == Some("unreadable")
     }
@@ -114,12 +97,10 @@ impl CredentialProfile {
     }
 }
 
-/// Whether the native app has a vault key for this install.
 pub fn vault_ready(vault: Option<&VaultView>) -> bool {
     vault.is_some()
 }
 
-/// Where one runtime stands relative to the vault's wrapped copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeVaultState {
     /// Not approved, so it must not receive a copy.
@@ -147,7 +128,6 @@ impl RuntimeVaultState {
     }
 }
 
-/// The approval-with-vault state shown on a runtime card.
 pub fn runtime_vault_state(runtime: &Runtime, vault: Option<&VaultView>) -> RuntimeVaultState {
     if runtime.approval() != RuntimeApprovalState::Approved {
         return RuntimeVaultState::NotApproved;
@@ -167,8 +147,7 @@ pub fn runtime_vault_state(runtime: &Runtime, vault: Option<&VaultView>) -> Runt
                 .zip(runtime.fingerprint.as_deref())
                 .is_some_and(|(left, right)| left == right)
     });
-    // A changed key would carry the old approval's wrap, so require the
-    // fingerprint, not just the id.
+    // A changed key would carry the old approval's wrap, so require the fingerprint.
     if wrapped && !public_key.is_empty() {
         RuntimeVaultState::Wrapped
     } else {
@@ -176,7 +155,6 @@ pub fn runtime_vault_state(runtime: &Runtime, vault: Option<&VaultView>) -> Runt
     }
 }
 
-/// `N approved runtime(s) can decrypt` for the vault panel.
 pub fn wrapped_runtime_count(runtimes: &[Runtime], vault: Option<&VaultView>) -> usize {
     runtimes
         .iter()
@@ -184,7 +162,6 @@ pub fn wrapped_runtime_count(runtimes: &[Runtime], vault: Option<&VaultView>) ->
         .count()
 }
 
-/// `one wrapped copy for each approved runtime` and the count.
 pub fn vault_summary(runtimes: &[Runtime], vault: Option<&VaultView>) -> String {
     match vault {
         None => "No vault key yet. Add a credential to create one.".to_owned(),
@@ -221,8 +198,6 @@ mod tests {
         }
     }
 
-    /// A harness as the API serves it: its definition declares the vault
-    /// credential (here, the real kinds for the harnesses these tests name).
     fn harness(id: &str, name: &str, profiles: Vec<HarnessProfile>) -> Harness {
         let vault = match id {
             "claude" => Some(("claude_code_oauth_token", "CLAUDE_CODE_OAUTH_TOKEN")),

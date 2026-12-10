@@ -1,18 +1,8 @@
-// Build installed plugins' client code into this computer's native app.
-//
-// The control plane says which plugins are installed. A plugin's client half
-// is a Rust crate, compiled into the app, so each computer decides for itself
-// whether to build it: only a plugin approved on this computer (the app's
-// "Install on this computer", or `approve` below) is fetched and built.
+// Only a plugin approved on this computer is fetched and built; `sync` writes a crate outside the repository, so nothing tracked changes.
 //
 //   node scripts/plugins.mjs list            what the control plane has, and where each stands here
 //   node scripts/plugins.mjs approve <id>    agree to build a plugin's client code on this computer
 //   node scripts/plugins.mjs sync            fetch the approved ones and write the build that includes them
-//
-// `sync` writes a small crate outside the repository that depends on the
-// app's library and on each plugin's crate, and starts the app with them
-// registered. `scripts/native.mjs` runs it and builds that crate instead of
-// the plain binary. Nothing tracked changes.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -202,13 +192,7 @@ function writeBuild(dir, crates) {
   return path.join(build, "Cargo.toml");
 }
 
-/**
- * Fetch the approved plugins and write the build that includes them.
- *
- * Returns the build's Cargo.toml, or null when no plugin is to be built in
- * (the plain app is then the right binary). A plugin that cannot be fetched
- * is reported and left out; the others are still built.
- */
+/** The build's Cargo.toml, or null when no plugin is built in; a plugin that cannot be fetched is reported and left out. */
 export async function syncPlugins({ api, token, log = console.log, dir = supportDir() }) {
   const all = candidates(await installedPlugins(api, token), dir);
   const crates = [];

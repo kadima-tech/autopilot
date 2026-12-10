@@ -1,9 +1,3 @@
-//! A small horizontal meter: a track and a filled portion, for a usage window.
-//!
-//! The status bar uses it for the 5-hour and weekly windows; the allowance
-//! popover uses the same meter beside the percentage. A caller supplies the
-//! fraction and tone, so severity stays in the data rules, not the drawing.
-
 use crate::theme::{color, theme};
 use autopilot_shared::present::Tone;
 use gpui::{div, prelude::*, px, App, Pixels, Window};
@@ -17,7 +11,6 @@ pub struct Meter {
 }
 
 impl Meter {
-    /// A 36×4px meter in the accent tone; callers override both.
     pub fn new(fraction: f64) -> Self {
         Self {
             fraction,

@@ -1,16 +1,4 @@
-//! Harness credentials.
-//!
-//! The scheme is defined once; the API, the worker and the native app all use
-//! this implementation:
-//!
-//! - vault key -> approved runtime: libsodium sealed box (`crypto_box`), with
-//!   the nonce derived as BLAKE2b-24(ephemeral pk || recipient pk);
-//! - credential: XChaCha20-Poly1305 IETF under the vault key;
-//! - recovery: HKDF-SHA256(recovery key) -> XChaCha20-Poly1305 over the vault
-//!   key.
-//!
-//! `harness-credentials.vectors.json` holds frozen vectors, so the bytes on
-//! the wire cannot drift.
+//! Harness credentials: the vault key travels in a libsodium sealed box; credentials and recovery wraps are XChaCha20-Poly1305.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -43,12 +31,7 @@ pub const CREDENTIAL_AAD: &str = "autopilot.harness-credential.v1";
 pub const RECOVERY_AAD: &str = "autopilot.vault.recovery.v1";
 pub const RECOVERY_INFO: &str = "autopilot.vault.recovery.v1";
 
-/* ------------------------------------------------------------------ */
-/* Credential catalogue                                                */
-/* ------------------------------------------------------------------ */
-
-/// One headless credential kind, as a harness declares it (its first vault
-/// credential method).
+/// One headless credential kind: a harness's first vault credential method.
 #[view]
 pub struct HarnessCredentialSpec {
     pub harness_id: String,
@@ -104,22 +87,15 @@ fn credential_kind_in_effect(value: &Value) -> Vec<crate::schema::Issue> {
     }
 }
 
-/// `HarnessCredentialKindSchema`: a credential kind some harness in effect
-/// declares, checked when a value is parsed.
+/// A credential kind some harness in effect declares, checked when a value is parsed.
 pub fn harness_credential_kind_schema() -> Schema {
     Schema::refine(Schema::string(), credential_kind_in_effect)
 }
 
-/* ------------------------------------------------------------------ */
-/* Refresh-token refusal                                               */
-/* ------------------------------------------------------------------ */
-
-/// Why a stored sign-in cannot be attached: a headless run cannot renew a
-/// refresh token.
+/// Why a stored sign-in cannot be attached: a headless run cannot renew a refresh token.
 pub const REFRESH_TOKEN_REFUSAL: &str = "Claude keychain logins and Codex auth.json hold refresh tokens that a headless run cannot renew. Enter CLAUDE_CODE_OAUTH_TOKEN or an API key instead.";
 
-/// A file that is a refresh-token login rather than headless configuration:
-/// the id of the (first) harness that declares it in `configLayout.loginFiles`.
+/// The first harness that declares the file a refresh-token login in `configLayout.loginFiles`.
 pub fn refresh_token_login_file(file_path: &str) -> Option<String> {
     let base = file_path.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     if base.is_empty() {
@@ -142,8 +118,7 @@ fn login_field_pattern() -> &'static regex::Regex {
     PATTERN.get_or_init(|| regex::Regex::new(r#""?(claudeAiOauth|refresh_token|refreshToken|access_token|accessToken)"?\s*:"#).unwrap())
 }
 
-/// Whether a pasted value is a refresh-token login blob (the JSON shapes Claude
-/// Code and Codex write), rather than a headless token.
+/// The JSON login shapes Claude Code and Codex write, rather than a headless token.
 pub fn looks_like_refresh_token_login(value: &str) -> bool {
     let text = crate::js::trim(value);
     if text.is_empty() {
@@ -180,24 +155,22 @@ pub fn refresh_token_refusal(value: &str) -> Option<&'static str> {
     looks_like_refresh_token_login(value).then_some(REFRESH_TOKEN_REFUSAL)
 }
 
-/* ------------------------------------------------------------------ */
-/* Envelopes                                                           */
-/* ------------------------------------------------------------------ */
-
 #[contract(derive(Eq))]
 pub struct SealedBoxEnvelope {
     #[contract(literal = 1)]
     pub v: u8,
     #[contract(literal = SEALED_BOX_ALGORITHM)]
     pub alg: String,
+    /// `x25519:<base64url>` ephemeral public key.
     #[contract(id)]
     pub ephemeral_public_key: String,
+    /// base64url of the XSalsa20-Poly1305 ciphertext (includes the tag).
     #[contract(id)]
     pub ciphertext: String,
 }
 
 impl SealedBoxEnvelope {
-    /// `isSealedBoxEnvelope`: well-formed down to the bytes.
+    /// Well-formed down to the bytes.
     pub fn valid(&self) -> bool {
         self.v == 1
             && self.alg == SEALED_BOX_ALGORITHM
@@ -212,14 +185,16 @@ pub struct CredentialCiphertext {
     pub v: u8,
     #[contract(literal = CREDENTIAL_AEAD_ALGORITHM)]
     pub alg: String,
+    /// base64url of the 24-byte XChaCha20 nonce.
     #[contract(id)]
     pub nonce: String,
+    /// base64url of the ciphertext plus Poly1305 tag.
     #[contract(id)]
     pub ciphertext: String,
 }
 
 impl CredentialCiphertext {
-    /// `isCredentialCiphertext`.
+
     pub fn valid(&self) -> bool {
         self.v == 1
             && self.alg == CREDENTIAL_AEAD_ALGORITHM
@@ -234,16 +209,19 @@ pub struct RecoveryWrap {
     pub v: u8,
     #[contract(literal = RECOVERY_AEAD_ALGORITHM)]
     pub alg: String,
+    /// base64url of the HKDF salt.
     #[contract(id)]
     pub salt: String,
+    /// base64url of the 24-byte XChaCha20 nonce.
     #[contract(id)]
     pub nonce: String,
+    /// base64url of the wrapped vault key plus Poly1305 tag.
     #[contract(id)]
     pub ciphertext: String,
 }
 
 impl RecoveryWrap {
-    /// `isRecoveryWrap`.
+
     pub fn valid(&self) -> bool {
         self.v == 1
             && self.alg == RECOVERY_AEAD_ALGORITHM
@@ -253,24 +231,20 @@ impl RecoveryWrap {
     }
 }
 
-/// `isSealedBoxEnvelope` over an untrusted value.
+
 pub fn is_sealed_box_envelope(value: &Value) -> bool {
     serde_json::from_value::<SealedBoxEnvelope>(value.clone()).is_ok_and(|envelope| envelope.valid())
 }
 
-/// `isCredentialCiphertext` over an untrusted value.
+
 pub fn is_credential_ciphertext(value: &Value) -> bool {
     serde_json::from_value::<CredentialCiphertext>(value.clone()).is_ok_and(|envelope| envelope.valid())
 }
 
-/// `isRecoveryWrap` over an untrusted value.
+
 pub fn is_recovery_wrap(value: &Value) -> bool {
     serde_json::from_value::<RecoveryWrap>(value.clone()).is_ok_and(|wrap| wrap.valid())
 }
-
-/* ------------------------------------------------------------------ */
-/* Wire shapes                                                         */
-/* ------------------------------------------------------------------ */
 
 #[contract]
 pub enum VaultRecipientKind {
@@ -352,10 +326,6 @@ pub struct HarnessCredentialSummary {
     pub created_at: String,
 }
 
-/* ------------------------------------------------------------------ */
-/* Encoding                                                            */
-/* ------------------------------------------------------------------ */
-
 fn encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -411,10 +381,6 @@ fn seal_nonce(ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Nonce {
     *Nonce::from_slice(&hasher.finalize())
 }
 
-/* ------------------------------------------------------------------ */
-/* Vault and recovery keys                                             */
-/* ------------------------------------------------------------------ */
-
 /// 32 random bytes, base64url. Stored in the OS secure store, never uploaded.
 pub fn create_vault_key() -> Result<String, String> {
     Ok(encode(&random_bytes::<VAULT_KEY_BYTES>()?))
@@ -467,26 +433,17 @@ pub fn is_vault_key(value: &str) -> bool {
     decode_exact(value, VAULT_KEY_BYTES).is_some()
 }
 
-/* ------------------------------------------------------------------ */
-/* Sealed box                                                          */
-/* ------------------------------------------------------------------ */
-
 /// The canonical public key (`x25519:…`) for a raw X25519 secret key.
 pub fn sealed_box_public_key(secret: &[u8; VAULT_KEY_BYTES]) -> String {
     format!("x25519:{}", encode(SecretKey::from_bytes(*secret).public_key().as_bytes()))
 }
 
-/// The same for a base64url secret key, as `sealedBoxPublicKey` takes it.
+/// The same for a base64url secret key.
 pub fn sealed_box_public_key_for(secret_key_text: &str) -> Result<String, String> {
     Ok(format!("x25519:{}", encode(secret_key(secret_key_text)?.public_key().as_bytes())))
 }
 
-/// Seal arbitrary bytes to a recipient public key (libsodium's sealed box).
-///
-/// `seal_vault_key_for_recipient` is the 32-byte case of this one
-/// construction, so the broker's and the runtime's envelopes cannot drift.
-/// `ephemeral_secret` exists for the fixed cross-language vectors; production
-/// passes `None` and gets an OS-random ephemeral key.
+/// `ephemeral_secret` exists for the fixed test vectors; production passes `None` for an OS-random key.
 pub fn seal_bytes_for_recipient(
     plaintext: &[u8],
     recipient_public_key: &str,
@@ -551,10 +508,6 @@ pub fn open_sealed_vault_key(envelope: &SealedBoxEnvelope, recipient_secret_key:
     }
     Ok(encode(&opened))
 }
-
-/* ------------------------------------------------------------------ */
-/* Credential AEAD                                                     */
-/* ------------------------------------------------------------------ */
 
 /// Encrypt one credential under the vault key.
 pub fn encrypt_harness_credential(
@@ -636,10 +589,6 @@ pub fn decrypt_credential_with_aad(
     plaintext.zeroize();
     Ok(text)
 }
-
-/* ------------------------------------------------------------------ */
-/* Recovery                                                            */
-/* ------------------------------------------------------------------ */
 
 pub fn wrap_vault_key_for_recovery(
     vault_key: &str,

@@ -71,6 +71,7 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "projectId": "proj_parity",
         "resumeSessionId": null,
         "runId": "run_full",
         "task": {
@@ -851,6 +852,7 @@
         "leaseId": "<generated>",
         "model": "scripted/deterministic",
         "profile": null,
+        "projectId": "proj_parity",
         "resumeSessionId": "harness-session-1",
         "runId": "<generated>",
         "task": {

@@ -1,15 +1,4 @@
-//! The board read model: every ticket a board shows, and one ticket with
-//! everything its page reads. Port of `listProjectTaskViews` and
-//! `getProjectTaskView` in `apps/api/src/domain/project-tasks.ts`, which keeps
-//! its copies for the commands that answer with a ticket, planning, the MCP
-//! endpoint, voice and the run start. The ticket commands that only write the
-//! row (`projectTask.ignore`, `worker`, `assign`, `delete`) are here too; those
-//! that start runs or go through the project's workflow are still
-//! `CommandService`'s.
-//!
-//! Each ticket's delivery is the contracts' `project_task_delivery` over the
-//! trackers in effect (`plugin_runtime`) and each connection's published view
-//! (`project_integrations.published`), so no tracker code runs here.
+//! The board read model and the ticket commands that only write the row; delivery comes from each connection's published view, so no tracker code runs here.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,12 +28,10 @@ use crate::stream;
 
 type Row = Map<String, Value>;
 
-/// `row.key == null ? null : String(row.key)`.
 fn text(row: &Row, key: &str) -> Option<String> {
     js::to_string(row.get(key))
 }
 
-/// `row.key ?? null`.
 fn raw(row: &Row, key: &str) -> Value {
     row.get(key).cloned().unwrap_or(Value::Null)
 }
@@ -57,7 +44,6 @@ async fn rows(db: &PgPool, sql: &str, ids: &[String]) -> sqlx::Result<Vec<Row>> 
     Ok(sqlx::query(sql).bind(ids).fetch_all(db).await?.iter().map(node_row).collect())
 }
 
-/// A workstream's latest `run.completed` result, as a card shows it.
 struct RunResult {
     summary: Option<String>,
     images: Value,
@@ -144,7 +130,7 @@ fn task_assignee(row: &Row) -> Value {
     json!({ "id": id, "name": shown, "email": email })
 }
 
-/// `a !== b` for JSON values: objects and arrays are never the same value.
+/// Objects and arrays are never strictly equal.
 fn strictly_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
@@ -189,7 +175,6 @@ fn task_external_state(row: &Row) -> Value {
     })
 }
 
-/// Each project's tracker connections, read once for the page.
 async fn load_integrations_for_projects(db: &PgPool, project_ids: &[String]) -> anyhow::Result<(HashMap<String, Vec<ProjectIntegrationView>>, TrackerLabels)> {
     let trackers = crate::plugins::plugins_in_effect(db).await?.trackers;
     let mut by_project = HashMap::new();
@@ -200,7 +185,6 @@ async fn load_integrations_for_projects(db: &PgPool, project_ids: &[String]) -> 
     Ok((by_project, labels))
 }
 
-/// The design facts of a page of tickets, read once for the page.
 #[derive(Default)]
 struct DesignMeta {
     review_by_design_task: HashMap<String, Row>,
@@ -338,8 +322,7 @@ impl DesignMeta {
         })
     }
 
-    /// Only a feature with a design ticket is blocked, until its design is
-    /// approved, handed off or pinned, the ticket is cancelled, or a person skips it.
+    /// Only a feature with a design ticket is blocked, until its design is approved, handed off or pinned, the ticket cancelled, or a person skips it.
     fn block_for(&self, feature: &Row, ticket: Option<&Row>, review: Option<&Row>) -> Value {
         let Some(ticket) = ticket else { return Value::Null };
         if ticket_kind(feature) == "design" || text(ticket, "status").as_deref() == Some("cancelled") {
@@ -383,8 +366,7 @@ impl DesignMeta {
     }
 }
 
-/// The worker settings and harness policy of each project on the page, and
-/// the one fleet snapshot every choice is checked against.
+/// Per-project worker settings and harness policy, all checked against one fleet snapshot.
 struct WorkerContexts {
     fleet: TaskWorkerAvailability,
     by_project: HashMap<String, (PlanningSettings, ProjectHarnessPolicy)>,
@@ -411,7 +393,6 @@ fn worker_for(row: &Row, contexts: &WorkerContexts) -> Value {
     serde_json::to_value(choice).unwrap_or_default()
 }
 
-/// `Number(value ?? fallback)`.
 fn number(value: Option<&Value>, fallback: f64) -> Value {
     js::number_value(value.filter(|value| !value.is_null()).map_or(fallback, |value| js_to_number(Some(value))))
 }
@@ -424,7 +405,6 @@ struct Page<'a> {
     worker: Value,
 }
 
-/// The ticket page's view of one ticket row; `mapTask`.
 fn map_task(row: &Row, page: Page<'_>, origin_note: Value) -> Map<String, Value> {
     let id = text(row, "id").unwrap_or_default();
     let mut stats = [0.0; 6];
@@ -514,7 +494,6 @@ fn map_task_summary(row: &Row, page: Page<'_>) -> Value {
     Value::Object(summary)
 }
 
-/// One ticket with everything its page shows, or `None` when there is none.
 pub async fn get_project_task_view(db: &PgPool, id: &str) -> anyhow::Result<Option<Value>> {
     ensure_legacy_design_reviews_migrated(db).await?;
     let Some(row) = sqlx::query("select * from project_tasks where id = $1").bind(id).fetch_optional(db).await?.as_ref().map(node_row) else {
@@ -547,8 +526,7 @@ fn workstream_ids(workstreams: &[Value]) -> Vec<String> {
     workstreams.iter().filter_map(|ws| ws["id"].as_str().map(str::to_string)).collect()
 }
 
-/// Every ticket the board shows, scoped to `project_ids` when any are given:
-/// by status column, then priority, then creation time.
+/// Ordered by status column, then priority, then creation time.
 pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Vec<Value>> {
     ensure_legacy_design_reviews_migrated(db).await?;
     let tickets = if project_ids.is_empty() {
@@ -607,18 +585,12 @@ pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> any
     Ok(cards)
 }
 
-/* ------------------------------------------------------------------ */
-/* Ticket commands that only write the row (`CommandService`)           */
-/* ------------------------------------------------------------------ */
-
-/// `{ taskId, task }`: the ticket's board card after the write.
 pub async fn task_result(db: &PgPool, task_id: &str, project_id: &str) -> anyhow::Result<Value> {
     let cards = list_project_task_views(db, &[project_id.to_string()]).await?;
     let task = cards.into_iter().find(|card| card["id"].as_str() == Some(task_id)).unwrap_or(Value::Null);
     Ok(json!({ "taskId": task_id, "task": task }))
 }
 
-/// A ticket write that changes the row alone.
 pub enum TicketWrite<'a> {
     /// Display state only: status, sync snapshot and `updated_at` stay.
     Ignore(&'a ProjectTaskIgnore),
@@ -627,12 +599,10 @@ pub enum TicketWrite<'a> {
     Assign(&'a ProjectTaskAssign),
 }
 
-/// `value?.trim() || null`.
 fn trimmed_or_null(value: Option<&str>) -> Option<String> {
     value.map(js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-/// Write one ticket and tell open boards; `{ taskId, task }` with its card.
 pub async fn write_ticket(db: &PgPool, write: TicketWrite<'_>) -> anyhow::Result<Result<Value, String>> {
     let task_id = match &write {
         TicketWrite::Ignore(input) => &input.task_id,
@@ -688,9 +658,7 @@ pub async fn write_ticket(db: &PgPool, write: TicketWrite<'_>) -> anyhow::Result
 
 const UNKNOWN_TASK: &str = "Unknown planning task";
 
-/// Delete a ticket. Its workstreams stay, unlinked; a note it was the last
-/// ticket of returns to shaping. `{ taskId, detachedWorkstreams }`, with
-/// `revertedNoteId` and `noteProjectId` when a note returned.
+/// Its workstreams stay, unlinked; a note it was the last ticket of returns to shaping.
 pub async fn delete_ticket(db: &PgPool, task_id: &str) -> anyhow::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let exists: Option<String> = sqlx::query_scalar("select id from project_tasks where id = $1 for update").bind(task_id).fetch_optional(&mut *tx).await?;
@@ -760,10 +728,7 @@ pub async fn delete_ticket(db: &PgPool, task_id: &str) -> anyhow::Result<Result<
     Ok(Ok(result))
 }
 
-/// A column's order after a move (`mergeColumnOrder`): the order the client
-/// sent for the cards it knew about, with the column as it is now merged in.
-/// A submitted card that left the column is dropped; one that entered it
-/// since keeps its place right after the card it followed.
+/// The client's order merged with the column as it is now: a card that left is dropped, one that entered keeps its place after the card it followed.
 pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str) -> Vec<String> {
     let in_column = |id: &str| id == moving || current.iter().any(|known| known == id);
     let mut merged: Vec<String> = Vec::new();
@@ -789,7 +754,7 @@ pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str
     }
     merged
 }
-/// A project's ticket by internal id or tracker identifier (COR-12); the internal id wins (`findProjectTaskRow`).
+/// By internal id or tracker identifier (COR-12); the internal id wins.
 pub async fn find_project_task_row(db: &PgPool, project_id: &str, id_or_identifier: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let row = sqlx::query("select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1)) order by (id=$1) desc limit 1")
         .bind(js::trim(id_or_identifier))
@@ -822,7 +787,7 @@ fn like_pattern(term: &str) -> String {
     escaped
 }
 
-/// The body around the first matching word (`bodyExcerpt`), in UTF-16 units.
+/// In UTF-16 units.
 fn body_excerpt(body: &str, terms: &[String]) -> Option<String> {
     let lower = body.to_lowercase();
     let at = terms.iter().filter_map(|term| lower.find(term.as_str()).map(|byte| js::length(&lower[..byte]))).min()?;
@@ -833,8 +798,7 @@ fn body_excerpt(body: &str, terms: &[String]) -> Option<String> {
     Some(format!("{}{text}{}", if start > 0 { "…" } else { "" }, if more { "…" } else { "" }))
 }
 
-/// Search a project's tickets, open and settled, by id, tracker identifier,
-/// title, body and labels; every word must appear in one of them (`searchProjectTasks`).
+/// Every word must appear in the id, tracker identifier, title, body or labels.
 pub async fn search_project_tasks(db: &PgPool, project_id: &str, query: &str) -> anyhow::Result<Value> {
     let whole = js::trim(query).to_string();
     let mut terms: Vec<String> = Vec::new();

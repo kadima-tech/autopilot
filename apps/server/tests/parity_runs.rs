@@ -1,10 +1,3 @@
-//! The worker hub answers a worker as the TypeScript hub did ("The worker
-//! hub" in `docs/server.md`): one scripted worker goes through enrolment,
-//! approval, a leased run, renewal, a stale and a forged fence, an expired
-//! lease and its re-grant, a cancelled run, a vault push, a restart that
-//! rebuilds its lease and removal on a fresh database, and the frames it
-//! receives and the rows left behind must match the recording.
-
 mod support;
 
 use std::time::Duration;
@@ -41,7 +34,6 @@ async fn run_rows(db: &PgPool, run: &str) -> Value {
     })
 }
 
-/// One worker's whole life against one hub.
 async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -173,12 +165,8 @@ async fn a_worker_sees_the_same_hub_whichever_side_holds_its_socket() {
     compare_transcript("runs-worker-hub", &transcript().await);
 }
 
-/// Where the full run's repository lives as far as the control plane knows: a
-/// GitLab project, whose API is a local stub and whose git remote is the
-/// test's own source repository (`url.<source>.insteadOf`).
 const FORGE_REMOTE: &str = "https://gitlab.example.test/acme/app.git";
 
-/// GitLab's API for the full run: the account, opening merge request 12 and its (empty) diff.
 fn gitlab_answer(method: &str, target: &str, _body: &str) -> (u16, String) {
     let path = target.split('?').next().unwrap_or(target);
     match (method, path) {
@@ -191,12 +179,10 @@ fn gitlab_answer(method: &str, target: &str, _body: &str) -> (u16, String) {
     }
 }
 
-/// What the control plane asked of the forge about merge requests, in order.
 fn merge_request_calls(stub: &support::http_stub::Stub) -> Value {
     json!(stub.received().into_iter().filter(|call| call["target"].as_str().is_some_and(|target| target.contains("/merge_requests"))).collect::<Vec<_>>())
 }
 
-/// The rows a full workstream run leaves, without generated ids or clocks.
 async fn full_run_rows(db: &PgPool) -> Value {
     json!({
         "runs": rows_json(db, "select status, runtime_id, branch, worktree_path, base_sha, error, summary, billing_mode, billing_label, billing_source, attempt, waiting
@@ -211,10 +197,6 @@ async fn full_run_rows(db: &PgPool) -> Value {
     })
 }
 
-/// A run on a real repository from lease to completion with its merge
-/// request opened on a stubbed GitLab, a message queued while it worked
-/// becoming the next run, and that run pausing on a usage limit, against one
-/// control plane.
 async fn full_run_transcript() -> Vec<Value> {
     use support::git::{commit, git};
     let database = Database::open().await.expect("pnpm install first");
@@ -271,7 +253,7 @@ async fn full_run_transcript() -> Vec<Value> {
 
     let fenced = fence(&lease);
     let event = |kind: &str, payload: Value| with(&fenced, json!({ "type": "event", "event": { "type": kind, "payload": payload } }));
-    // One at a time: the TypeScript hub handles a worker's frames concurrently, so their stored order is only fixed by waiting.
+    // One at a time: a worker's frames are handled concurrently, so their stored order is fixed only by waiting.
     for (kind, payload) in [
         ("run.started", json!({ "adapter": "scripted", "model": "", "baseSha": base_sha })),
         ("session.started", json!({ "sessionId": "harness-session-1", "resumable": true })),
@@ -319,9 +301,6 @@ async fn a_full_run_is_the_same_whichever_side_runs_its_lifecycle() {
     compare_transcript("runs-full-run", &full_run_transcript().await);
 }
 
-/// A completion races this
-/// server's expiry for leases about to run out: whichever statement takes the
-/// row first wins, and the run is either completed or interrupted, never both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_completion_racing_an_expiry_ends_the_lease_once() {
     let Some(database) = Database::open().await else { return };
@@ -385,7 +364,7 @@ const RUNTIME_A: &str = "rt_dispatch_a";
 const RUNTIME_B: &str = "rt_dispatch_b";
 const KEY_B: &str = "x25519:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
 
-/// Queue runs in one transaction, oldest first: `(id, adapter, the runtime holding its unpushed commits)`.
+/// Queued in one transaction, oldest first: `(id, adapter, the runtime holding its unpushed commits)`.
 async fn queue_runs(db: &PgPool, runs: &[(&str, &str, Option<&str>)]) {
     let mut tx = db.begin().await.unwrap();
     for (index, (id, adapter, unpushed)) in runs.iter().enumerate() {
@@ -419,7 +398,6 @@ async fn queue_runs(db: &PgPool, runs: &[(&str, &str, Option<&str>)]) {
     tx.commit().await.unwrap();
 }
 
-/// Read until `count` leases arrived (and `SETTLE` after the last).
 async fn leases(worker: &mut Worker, count: usize) -> Vec<Value> {
     while worker.received.iter().filter(|frame| frame["type"] == "lease").count() < count {
         worker.until(Some("lease")).await;
@@ -435,9 +413,6 @@ async fn dispatch_rows(db: &PgPool) -> Value {
     })
 }
 
-/// Two workers with different capacities against one hub: who gets which
-/// turn, in what order, what a full computer and a refused grant leave
-/// queued, and what a completion frees.
 async fn dispatch_transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -548,9 +523,6 @@ async fn queue_node_turn(db: &PgPool, id: &str, workstream: Option<&str>) {
     sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
 }
 
-/// A plugin node's turn on one control plane: leased, renewed, its session
-/// kept, a stale fence refused, completed with a failure its plugin records on
-/// the ticket, and a second turn whose lease runs out.
 async fn node_turn_transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();

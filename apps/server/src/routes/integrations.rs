@@ -1,7 +1,3 @@
-//! `POST /api/projects/:id/integrations/:integrationId/sync`: the
-//! `project.integration.sync` command for one connection. Port of the route
-//! in `apps/api/src/routes.ts`.
-
 use axum::extract::{Path, State};
 use axum::routing::post;
 use axum::Router;

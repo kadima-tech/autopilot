@@ -1,7 +1,4 @@
-//! The ticket a workstream's latest run started from: the read model of
-//! `GET /api/workstreams/:id/task-snapshot` and the rules the Task tab shows
-//! it by. The server owns the capture and the "changed since" verdict; this
-//! module never reads the live ticket in place of a missing snapshot.
+//! This module never reads the live ticket in place of a missing snapshot.
 
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::de;
@@ -44,14 +41,12 @@ pub struct SnapshotAttachment {
 }
 
 impl SnapshotAttachment {
-    /// A ticket snapshot only recorded an attachment once its bytes were read;
-    /// a run-context snapshot records the verdict. Absent means readable.
+    /// Absent means readable.
     pub fn is_readable(&self) -> bool {
         self.readable.unwrap_or(true)
     }
 }
 
-/// `RunTaskSnapshot`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskSnapshot {
@@ -82,7 +77,6 @@ pub struct TaskSnapshot {
     pub captured_at: String,
 }
 
-/// `RunContextPrompt`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextPrompt {
@@ -100,7 +94,6 @@ pub struct RunContextPrompt {
     pub plugin_tools: Vec<RunContextPluginTool>,
 }
 
-/// One plugin tool the prompt advertised.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextPluginTool {
@@ -110,7 +103,6 @@ pub struct RunContextPluginTool {
     pub usage: String,
 }
 
-/// One project instruction as it reached the run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextPlaybookEntry {
@@ -126,7 +118,6 @@ pub struct RunContextPlaybookEntry {
     pub recorded_by: Option<String>,
 }
 
-/// `RunContextSnapshot.projectInstructions`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextInstructions {
@@ -138,7 +129,6 @@ pub struct RunContextInstructions {
     pub missing: Vec<String>,
 }
 
-/// `RunContextSnapshot.harness`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextHarness {
@@ -160,7 +150,6 @@ pub struct RunContextHarness {
     pub conflict_fix: bool,
 }
 
-/// One tool the lease advertised.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextToolGrant {
@@ -179,7 +168,6 @@ pub struct RunContextToolGrant {
     pub usage: Option<String>,
 }
 
-/// A tool the run did not get, and why.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextWithheldTool {
@@ -191,7 +179,6 @@ pub struct RunContextWithheldTool {
     pub reason: String,
 }
 
-/// One command or tool the run could use without asking.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextApprovalRule {
@@ -203,7 +190,6 @@ pub struct RunContextApprovalRule {
     pub source: String,
 }
 
-/// `RunContextSnapshot.tools.approvals`: what ran without a per-call approval.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextApprovals {
@@ -213,20 +199,16 @@ pub struct RunContextApprovals {
     pub rules: Vec<RunContextApprovalRule>,
 }
 
-/// One granted rule as the inspector lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRow {
-    /// The command or tool, as the "Always allow" button names it.
     pub label: String,
-    /// Where the grant came from, in the user's words.
     pub source: &'static str,
 }
 
-/// The approval policy a run started with, ready to render.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalSummary {
     pub auto_approve: bool,
-    /// The playbook and "always allow" grants; built-in rules are only counted.
+    /// Built-in rules are only counted, not listed.
     pub listed: Vec<ApprovalRow>,
     pub built_in: usize,
     pub meta: String,
@@ -263,7 +245,6 @@ impl RunContextApprovals {
     }
 }
 
-/// `RunContextSnapshot.tools`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextTools {
@@ -276,7 +257,7 @@ pub struct RunContextTools {
     pub approvals: Option<RunContextApprovals>,
 }
 
-/// How the run was billed; no account token or key is part of it.
+/// Never carries an account token or key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextBilling {
@@ -314,7 +295,6 @@ pub struct RunContextBroker {
     pub harness_id: Option<String>,
 }
 
-/// One retained environment grant as it stood when the run started.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextAccessGrant {
@@ -338,7 +318,6 @@ pub struct RunContextAccessGrant {
     pub last_used_at: Option<String>,
 }
 
-/// `RunContextSnapshot.credentials`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextCredentials {
@@ -352,7 +331,6 @@ pub struct RunContextCredentials {
     pub access: Vec<RunContextAccessGrant>,
 }
 
-/// `RunContextSnapshot.repository`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextRepository {
@@ -386,7 +364,6 @@ pub struct RunContextRepository {
     pub forge_credential: bool,
 }
 
-/// One materialised design file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextDesignAsset {
@@ -396,7 +373,6 @@ pub struct RunContextDesignAsset {
     pub body: Option<String>,
 }
 
-/// The approved, pinned design the run received, captured as it was.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextDesign {
@@ -422,7 +398,6 @@ pub struct RunContextDesign {
     pub asset: Option<RunContextDesignAsset>,
 }
 
-/// `RunContextSnapshot`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextSnapshot {
@@ -440,14 +415,12 @@ pub struct RunContextSnapshot {
     pub attachments: Vec<SnapshotAttachment>,
 }
 
-/// One explicit absence in the run's material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WithheldItem {
     pub item: String,
     pub reason: String,
 }
 
-/// `WorkstreamTaskSnapshot`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkstreamTaskSnapshot {
@@ -469,18 +442,14 @@ pub struct WorkstreamTaskSnapshot {
     /// `captured`, `pending`, `missing` or `none`, from the server.
     #[serde(deserialize_with = "de::string")]
     pub context_state: String,
-    /// Why the run was stopped before it started: its ticket is design-gated
-    /// and the design was missing, unpinned or unreadable.
+    /// Set when a design-gated ticket's design was missing, unpinned or unreadable.
     #[serde(deserialize_with = "de::opt_string")]
     pub design_missing: Option<String>,
 }
 
-/// What the tab says when there is no ticket to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Absent {
-    /// The workstream was not started from a ticket.
     NoTicket,
-    /// The run has not started, so nothing has been captured yet.
     NotStarted,
     /// The run started before snapshots were recorded.
     Missing,
@@ -500,16 +469,12 @@ impl Absent {
     }
 }
 
-/// What the inspector says when the run context is not there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextAbsent {
-    /// No run exists for this workstream.
     NoRun,
-    /// The run has not been leased yet, so nothing has been captured.
     Pending,
     /// The run started before context snapshots were recorded.
     Missing,
-    /// The run was stopped before it started because its design was missing.
     DesignMissing,
 }
 
@@ -536,7 +501,6 @@ fn not_started(status: Option<&str>) -> bool {
 }
 
 impl WorkstreamTaskSnapshot {
-    /// The snapshot to render, or why there is none.
     pub fn shown(&self) -> Result<&TaskSnapshot, Absent> {
         match &self.snapshot {
             Some(snapshot) => Ok(snapshot),
@@ -546,8 +510,7 @@ impl WorkstreamTaskSnapshot {
         }
     }
 
-    /// What the run was given, or why it cannot be shown. Never the live
-    /// project, ticket or settings.
+    /// Never falls back to the live project, ticket or settings.
     pub fn context_shown(&self) -> Result<&RunContextSnapshot, ContextAbsent> {
         if let Some(context) = &self.context {
             return Ok(context);
@@ -565,8 +528,6 @@ impl WorkstreamTaskSnapshot {
         }
     }
 
-    /// The notice for a ticket edited after the run started, naming what the
-    /// link goes to.
     pub fn outdated_notice(&self) -> Option<&'static str> {
         if !self.changed {
             return None;
@@ -578,7 +539,6 @@ impl WorkstreamTaskSnapshot {
     }
 }
 
-/// Where a relation row leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Url(String),
@@ -597,8 +557,7 @@ impl TaskSnapshot {
         self.kind == "design"
     }
 
-    /// The description as written, without the machine marker a tracker
-    /// round trip keeps the pinned design in (`<!-- design-spec:… -->`).
+    /// Strips the `<!-- design-spec:… -->` marker a tracker round trip keeps.
     pub fn visible_description(&self) -> String {
         self.description
             .lines()
@@ -612,8 +571,6 @@ impl TaskSnapshot {
             .to_owned()
     }
 
-    /// The relations the model has: tracker identity, the design ticket or
-    /// feature it is linked to, and the pinned design spec's identity.
     pub fn relations(&self) -> Vec<Relation> {
         let mut out = Vec::new();
         if let Some(identifier) = &self.identifier {
@@ -662,7 +619,6 @@ impl TaskSnapshot {
         out
     }
 
-    /// The images the run was given, as the viewer takes them.
     pub fn images(&self) -> Vec<AttachmentRef> {
         self.attachments
             .iter()
@@ -679,8 +635,7 @@ impl TaskSnapshot {
 }
 
 impl RunContextSnapshot {
-    /// Images the run actually received; an unreadable reference is listed
-    /// separately instead of opening a broken viewer.
+    /// An unreadable reference is listed separately instead of opening a broken viewer.
     pub fn images(&self) -> Vec<AttachmentRef> {
         self.attachments
             .iter()
@@ -695,9 +650,6 @@ impl RunContextSnapshot {
             .collect()
     }
 
-    /// Everything material this run did not get, with the reason. Sections
-    /// show the same facts in place; this is the one explicit list a reader
-    /// can scan, so nothing is silently absent.
     pub fn withheld(&self) -> Vec<WithheldItem> {
         let mut out = Vec::new();
         match &self.design {
@@ -871,8 +823,6 @@ mod tests {
 
         let pending = read(json!({ "runStatus": "queued", "contextState": "pending" }));
         assert_eq!(pending.context_shown().unwrap_err(), ContextAbsent::Pending);
-        // An older control plane has no contextState; the run status still
-        // distinguishes a run that has not captured yet from one that predates capture.
         let legacy = read(json!({ "runStatus": "queued" }));
         assert_eq!(legacy.context_shown().unwrap_err(), ContextAbsent::Pending);
         let none = read(json!({ "contextState": "none" }));
@@ -970,7 +920,6 @@ mod tests {
 
         let auto: RunContextApprovals = serde_json::from_value(json!({ "autoApprove": true, "rules": [] })).unwrap();
         assert!(auto.summary().meta.starts_with("Auto-approve on"));
-        // A run captured before the policy was recorded has none, not an empty one.
         let older: RunContextTools = serde_json::from_value(json!({ "granted": [], "withheld": [] })).unwrap();
         assert_eq!(older.approvals, None);
     }

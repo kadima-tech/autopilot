@@ -64,15 +64,15 @@ message is a hint that tells the client which view to re-read:
 <!-- generated:stream-messages -->
 | `kind` | Fields | Meaning |
 | --- | --- | --- |
-| `event` | `seq`, `event` |  |
+| `event` | `seq`, `event` | A stored workstream row. |
 | `chat` | `seq`, `surface`, `id`, `event` | A stored row from a chat other than a workstream. It travels as its own kind so every consumer of `kind: "event"` keeps seeing workstream rows only. |
 | `chat` | `surface`, `id` | A chat's turn or cards changed without a stored row; clients refetch its view. |
-| `workstream` | `workstream` |  |
+| `workstream` | `workstream` | A workstream's view changed; `workstream` is the new view. |
 | `planning` | `projectId`, `conversationId` |  |
 | `design` | — |  |
 | `board` | — |  |
 | `notes` | `projectId` |  |
-| `note-capture` | `capture` |  |
+| `note-capture` | `capture` | A note capture changed; `capture` is its view. |
 | `note-captures` | — |  |
 | `projects` | — |  |
 | `runtime` | — |  |
@@ -83,9 +83,9 @@ message is a hint that tells the client which view to re-read:
 
 ## Writing with commands
 
-A command is a type and a payload. The payload is parsed by that type's zod
-schema in `packages/contracts/src/index.ts` (`CommandPayloads`), so a field
-with a default may be left out:
+A command is a type and a payload. The payload is parsed by that type's
+contract in `crates/contracts/src/commands.rs`, so a field with a default may
+be left out:
 
 ```sh
 curl -s -X POST http://127.0.0.1:3001/api/commands \
@@ -113,9 +113,8 @@ Request and response shapes come from the contracts:
 
 - `crates/contracts` (Rust, `autopilot-contracts`) is the source. Its
   schemas validate commands and inputs with zod's messages, held to recorded
-  verdicts by the frozen fixtures in `crates/contracts/data/fixtures`.
-- `packages/contracts` (TypeScript, zod) is docs-only: these reference pages
-  are generated from its types and schemas.
+  verdicts by the frozen fixtures in `crates/contracts/data/fixtures`. These
+  reference pages are generated from its types and their doc comments.
 
 A Rust client or tool should depend on `autopilot-contracts` rather than copy a
 type; the native app does.

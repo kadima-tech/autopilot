@@ -1,15 +1,4 @@
-//! A workstream's kept desktop. When a run in a Linux-desktop project ends,
-//! its desktop is suspended and kept here, keyed by the workstream, so the user
-//! can open it from the workstream and try what the run built. It is deleted
-//! when the workstream is merged, archived or discarded (`desktops.release`),
-//! when this computer already keeps [`MAX_KEPT_DESKTOPS`] (the oldest goes), or
-//! when the worker restarts ([`super::sweep`]).
-//!
-//! Docker freezes the desktop's processes in place; Apple's `container` has no
-//! pause, so its micro VM stops and, on resume, starts again and opens the app
-//! the agent last opened. An opened desktop suspends itself again once nobody
-//! has looked at it for [`IDLE`]. The viewer reaches the screen only through
-//! the worker, which keeps the screen's password to itself.
+//! A workstream's kept desktop: suspended when a run ends, deleted on release, past [`MAX_KEPT_DESKTOPS`] or on restart; only the worker knows the screen's password.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +16,6 @@ use super::{destroy, done, linux, rfb, Desktop, Done, Guest, LINUX_BOOT_TIMEOUT}
 /// How long an opened desktop may go unlooked at before it suspends again.
 const IDLE: Duration = Duration::from_secs(120);
 
-/// How many events one `input` may carry.
 const MAX_EVENTS: usize = 200;
 
 struct Kept {
@@ -39,7 +27,7 @@ struct Kept {
 struct Slot {
     name: String,
     since: Instant,
-    /// A resume is under way; `state` answers `starting` without waiting for it.
+    /// `state` answers `starting` without waiting for it.
     starting: AtomicBool,
     kept: tokio::sync::Mutex<Option<Kept>>,
 }
@@ -49,14 +37,13 @@ fn slots() -> &'static Mutex<HashMap<String, Arc<Slot>>> {
     SLOTS.get_or_init(Default::default)
 }
 
-/// Workstreams released as finished. A run of one that is still ending when it
-/// is released (an archive cancels it) must not keep a desktop behind it.
+/// A run still ending when its workstream is released (an archive cancels it) must not keep a desktop behind it.
 fn finished() -> &'static Mutex<std::collections::HashSet<String>> {
     static FINISHED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
     FINISHED.get_or_init(Default::default)
 }
 
-/// A run starts in the workstream: it is live again (a restored one), so its desktop is kept once more.
+/// A restored workstream is live again, so its desktop is kept once more.
 pub(super) fn reopen(workstream: &str) {
     finished().lock().unwrap_or_else(|p| p.into_inner()).remove(workstream);
 }
@@ -65,12 +52,12 @@ fn slot(workstream: &str) -> Option<Arc<Slot>> {
     slots().lock().unwrap_or_else(|p| p.into_inner()).get(workstream).cloned()
 }
 
-/// The names of the desktops kept now, so a sweep leaves them alone.
+/// A sweep leaves these alone.
 pub(super) fn names() -> Vec<String> {
     slots().lock().unwrap_or_else(|p| p.into_inner()).values().map(|slot| slot.name.clone()).collect()
 }
 
-/// Delete a slot's desktop and forget the slot (when it is still the one kept for the workstream).
+/// Only when the slot is still the one kept for the workstream.
 async fn discard(workstream: &str, slot: &Arc<Slot>) -> Option<String> {
     {
         let mut slots = slots().lock().unwrap_or_else(|p| p.into_inner());
@@ -83,8 +70,7 @@ async fn discard(workstream: &str, slot: &Arc<Slot>) -> Option<String> {
     Some(slot.name.clone())
 }
 
-/// Suspend a run's desktop and keep it for its workstream; what cannot be
-/// suspended (a macOS guest, or no workstream) is deleted. Returns the line for the run's log.
+/// What cannot be suspended (a macOS guest, or no workstream) is deleted.
 pub(super) async fn keep(workstream: Option<&str>, desktop: Desktop) -> String {
     let name = desktop.name.clone();
     let workstream = workstream.filter(|id| !finished().lock().unwrap_or_else(|p| p.into_inner()).contains(*id));
@@ -123,7 +109,6 @@ pub(super) async fn keep(workstream: Option<&str>, desktop: Desktop) -> String {
     format!("suspended the virtual desktop {name} and kept it for the workstream")
 }
 
-/// Delete the kept desktops of finished workstreams. Returns the names removed.
 pub(super) async fn release(workstreams: &[String]) -> Vec<String> {
     {
         let mut finished = finished().lock().unwrap_or_else(|p| p.into_inner());
@@ -135,7 +120,7 @@ pub(super) async fn release(workstreams: &[String]) -> Vec<String> {
     delete(workstreams).await
 }
 
-/// Delete the kept desktops of `workstreams`, without calling them finished (a new run replaces its own).
+/// Does not mark them finished (a new run replaces its own).
 pub(super) async fn delete(workstreams: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
     for workstream in workstreams {
@@ -146,7 +131,6 @@ pub(super) async fn delete(workstreams: &[String]) -> Vec<String> {
     removed
 }
 
-/// Answer a viewer operation on a workstream's kept desktop.
 pub(super) async fn handle(request: &DesktopExec) -> Result<Done> {
     let workstream = request.workstream_id.as_str();
     if workstream.is_empty() {
@@ -236,7 +220,7 @@ async fn resume_desktop(slot: &Arc<Slot>) -> Result<Done> {
     let (vnc, gateway) = runtime.endpoint(&name, &password).await?;
     runtime.wait_ready(&name, &vnc, LINUX_BOOT_TIMEOUT).await?;
     if runtime.restarts_on_resume() {
-        // Best effort: what the agent had open opens again, so there is something to try.
+        // Best effort: what the agent had open opens again.
         let reopen = format!("[ ! -f \"{file}\" ] || sh \"{file}\"", file = linux::REOPEN_FILE);
         let _ = runtime.exec(&name, &reopen, Duration::from_secs(30)).await;
     }
@@ -249,7 +233,6 @@ async fn resume_desktop(slot: &Arc<Slot>) -> Result<Done> {
     Ok(state_done("running", "The desktop is open."))
 }
 
-/// Suspend the desktop again once nobody has looked at it for a while.
 fn watch_idle(slot: Arc<Slot>) {
     tokio::spawn(async move {
         loop {
@@ -268,7 +251,6 @@ fn watch_idle(slot: Arc<Slot>) {
     });
 }
 
-/// The open desktop, or why there is none to show.
 fn open(kept: &mut Option<Kept>) -> Result<&mut Kept> {
     let kept = kept.as_mut().ok_or_else(|| anyhow!("the desktop is gone"))?;
     if kept.suspended {

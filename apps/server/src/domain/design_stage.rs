@@ -1,12 +1,4 @@
-//! The design stage engine: queueing a stage as a design turn, recording a
-//! turn's artifact or questions, compiling a picked design's spec, the three
-//! gates and the handoff, and a design ticket's proposal approved on the
-//! canvas (`approve_design_proposal`), which pins the same way as G3. The
-//! commands over it are `design_commands.rs`.
-//!
-//! The context a queued turn's objective carries is the TypeScript
-//! `JSON.stringify`, byte for byte: stored versions keep the key order
-//! Postgres returns their artifacts in, as the TypeScript read model did.
+//! The design stage engine: stage turns, the three gates and the handoff; the commands over it are `design_commands.rs`.
 
 use anyhow::Result;
 use autopilot_contracts::schema::Contract;
@@ -37,7 +29,6 @@ use crate::stream::publish_hint;
 
 pub type Row = Map<String, Value>;
 
-/// What one stage is asked to do (`runDesignStage`'s payload).
 #[derive(Default, Clone)]
 pub struct StageRequest {
     pub review_id: String,
@@ -56,7 +47,7 @@ impl StageRequest {
         StageRequest { review_id: review_id.to_string(), stage: Some(stage), ..StageRequest::default() }
     }
 
-    /// `designHarnessFields`: only what was chosen.
+    /// Sets only what was chosen.
     pub fn choosing(mut self, harness: Option<&str>, model: Option<&str>, profile_id: Option<&str>) -> StageRequest {
         self.harness = harness.filter(|harness| !harness.is_empty()).map(str::to_string);
         self.model = model.map(js::trim).filter(|model| !model.is_empty()).map(str::to_string);
@@ -65,12 +56,9 @@ impl StageRequest {
     }
 }
 
-/// `DesignStageExecution`: how the stage produces its artifact.
 pub enum Execution<'a> {
-    /// Queued as a design turn; the collector (this hub's connected computers)
-    /// grounds a review whose pack captured nothing.
+    /// The collector (this hub's connected computers) grounds a review whose pack captured nothing.
     Enqueue { collector: Option<&'a WorkerHub>, data_dir: &'a std::path::Path },
-    /// A design turn's artifact, recorded.
     Artifact { artifact: &'a Value, expected_version: Option<i64> },
     /// Compiled here without an agent: the spec of a picked design.
     Builtin,
@@ -82,7 +70,6 @@ impl Execution<'_> {
     }
 }
 
-/// `DesignCommandResult` when it succeeded.
 #[derive(Default)]
 pub struct StageOutcome {
     pub review: Option<Value>,
@@ -116,7 +103,6 @@ async fn rows(db: impl sqlx::PgExecutor<'_>, sql: &str, id: &str) -> sqlx::Resul
     Ok(sqlx::query(sql).bind(id).fetch_all(db).await?.iter().map(node_row).collect())
 }
 
-/// `mapVersion`, with the artifact as stored.
 fn version_json(row: &Row) -> Value {
     json!({
         "id": text(row, "id"),
@@ -138,7 +124,6 @@ fn version_json(row: &Row) -> Value {
     })
 }
 
-/// `mapGate`.
 fn gate_json(row: &Row) -> Value {
     json!({
         "id": text(row, "id"),
@@ -169,7 +154,7 @@ fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
-/// `latestVersion`: the first of the highest versions of a stage.
+/// The first of the highest versions of a stage.
 pub fn latest<'a>(versions: &'a [Value], stage: &str) -> Option<&'a Value> {
     let mut best: Option<&Value> = None;
     for version in versions.iter().filter(|version| version["stage"] == stage) {
@@ -180,7 +165,7 @@ pub fn latest<'a>(versions: &'a [Value], stage: &str) -> Option<&'a Value> {
     best
 }
 
-/// `approvedGate`: the newest approval of a gate.
+/// The newest approval of a gate.
 pub fn approved_gate<'a>(gates: &'a [Value], gate: &str) -> Option<&'a Value> {
     let mut best: Option<&Value> = None;
     for decision in gates.iter().filter(|decision| decision["gate"] == gate && decision["decision"] == "approved") {
@@ -192,7 +177,7 @@ pub fn approved_gate<'a>(gates: &'a [Value], gate: &str) -> Option<&'a Value> {
     best
 }
 
-/// `deriveProgress`: the gate waiting for a decision and the next stage.
+/// The gate waiting for a decision and the next stage.
 pub fn derive_progress(versions: &[Value], gates: &[Value], status: &str) -> (Option<&'static str>, Option<&'static str>) {
     if status == "handed_off" {
         return (None, None);
@@ -220,7 +205,6 @@ pub fn derive_progress(versions: &[Value], gates: &[Value], status: &str) -> (Op
     (None, Some("handoff"))
 }
 
-/// `mapDirectionSelection`.
 fn selection_json(row: &Row, versions: &[Value]) -> Option<Value> {
     let version = versions.iter().find(|version| version["id"] == text(row, "version_id"))?;
     let direction_id = text(row, "direction_id");
@@ -255,12 +239,11 @@ fn stage_locked(stage: DesignStage, gates: &[Value], versions: &[Value]) -> Opti
     }
 }
 
-/// `stagePrompt`: the pack's prompt for the stage, else the built-in one.
+/// The pack's prompt for the stage, else the built-in one.
 pub fn stage_prompt(pack: Option<&DesignSkillPack>, stage: DesignStage) -> String {
     pack.and_then(|pack| pack.prompts.get(&stage)).cloned().unwrap_or_else(|| design_stage_prompt(stage).to_string())
 }
 
-/// The pack as the TypeScript `DESIGN_SKILL_PACKS` entry, keys in its order.
 fn pack_json(pack: Option<&DesignSkillPack>) -> Value {
     let Some(pack) = pack else { return Value::Null };
     autopilot_contracts::constants::value("DESIGN_SKILL_PACKS")
@@ -284,7 +267,7 @@ fn review_context(review: &Row, design_for_task_id: Option<String>) -> Value {
     })
 }
 
-/// `attachPrototypeLink`: an HTML spec records which direction and iteration it prototypes.
+/// An HTML spec records which direction and iteration it prototypes.
 fn attach_prototype_link(mut artifact: Value, chosen: Option<&Value>, prototype: bool, versions: &[Value]) -> Value {
     let Some(direction) = chosen else { return artifact };
     if artifact["kind"] != "spec" || artifact["format"] != "html" {
@@ -403,7 +386,6 @@ async fn insert_version(
     Ok(())
 }
 
-/// `runDesignStage`.
 pub async fn run_design_stage(db: &PgPool, payload: StageRequest, execution: Execution<'_>) -> Outcome {
     let mut payload = payload;
     let review_id = payload.review_id.clone();
@@ -898,7 +880,6 @@ fn harness_artifact(raw: &Value, stage: DesignStage, mode: &str, requested_count
     Ok(artifact)
 }
 
-/// `DesignStageRequest` as `DesignAgentService.enqueue` stores it.
 pub struct QueuedStage<'a> {
     pub review_id: &'a str,
     pub stage: DesignStage,
@@ -912,7 +893,7 @@ pub struct QueuedStage<'a> {
     pub expected_version: i64,
 }
 
-/// `DesignAgentService.enqueue`: the queued turn and the reviewer's message, one write.
+/// The queued turn and the reviewer's message, in one write.
 async fn enqueue(db: &PgPool, request: &QueuedStage<'_>) -> Result<()> {
     let project: Option<Value> = sqlx::query_scalar(
         "select json_build_object('name', p.name, 'description', p.description)
@@ -961,14 +942,14 @@ async fn enqueue(db: &PgPool, request: &QueuedStage<'_>) -> Result<()> {
     Ok(())
 }
 
-/// `changed`: the design studio and the board re-read.
+/// The design studio and the board re-read.
 pub async fn design_changed(db: &PgPool) -> sqlx::Result<()> {
     let mut conn = db.acquire().await?;
     publish_hint(&mut conn, StreamHintKind::Design).await?;
     publish_hint(&mut conn, StreamHintKind::Board).await
 }
 
-/// `recordDesignQuestions`: a turn that stopped to ask finishes with nothing versioned.
+/// A turn that stopped to ask finishes with nothing versioned.
 pub async fn record_design_questions(conn: &mut PgConnection, turn_id: &str, review_id: &str, questions: &[Value]) -> Result<()> {
     sqlx::query("update chat_turns set data = data || jsonb_build_object('questions', $2::jsonb) where id = $1")
         .bind(turn_id)
@@ -990,7 +971,6 @@ pub async fn record_design_questions(conn: &mut PgConnection, turn_id: &str, rev
     Ok(())
 }
 
-/// A gate decision as `decideDesignGate` takes it.
 pub struct GateDecision<'a> {
     pub review_id: &'a str,
     pub gate: &'a str,
@@ -1000,7 +980,7 @@ pub struct GateDecision<'a> {
     pub note: &'a str,
 }
 
-/// `decideDesignGate`: record one of the three gates; G3 pins the spec and hands it off.
+/// G3 pins the spec and hands it off.
 pub async fn decide_design_gate(db: &PgPool, input: &GateDecision<'_>, actor_id: &str) -> Result<Result<Option<Value>, String>> {
     let Some(review) = row(db, "select * from design_reviews where id = $1", input.review_id).await? else {
         return Ok(Err("Unknown design review".into()));
@@ -1126,10 +1106,7 @@ pub async fn decide_design_gate(db: &PgPool, input: &GateDecision<'_>, actor_id:
     Ok(Ok(view))
 }
 
-/// `approveDesignProposal`: approve a proposal from a design ticket's canvas as
-/// the review's spec and hand it off, the way G3 does: the spec is recorded as
-/// an approved version with its gate decision, then pinned to the feature
-/// ticket. Returns the feature ticket, or the sentence that refused it.
+/// Approves a canvas proposal the way G3 does: recorded as an approved version with its gate decision, then pinned to the feature ticket.
 pub async fn approve_design_proposal(db: &PgPool, design_task_id: &str, artifact: &Value, note: &str, actor_id: &str) -> Result<Result<String, String>> {
     let Some(review) = row(db, "select * from design_reviews where project_task_id = $1 order by updated_at desc limit 1", design_task_id).await? else {
         return Ok(Err("This design ticket has no design review to approve the proposal into.".into()));
@@ -1204,8 +1181,7 @@ pub struct Pin<'a> {
     pub actor_id: &'a str,
 }
 
-/// `pinApprovedSpec`: attach the approved spec to the implementation ticket,
-/// record the handoff version, close the review and finish the design ticket.
+/// Attaches the spec to the implementation ticket, records the handoff version, closes the review and finishes the design ticket.
 pub async fn pin_approved_spec(tx: &mut PgConnection, pin: &Pin<'_>) -> Result<Result<String, String>> {
     let review_id = text(pin.review, "id");
     let spec = PinnedSpec {
@@ -1277,7 +1253,6 @@ pub async fn pin_approved_spec(tx: &mut PgConnection, pin: &Pin<'_>) -> Result<R
     Ok(Ok(task_id))
 }
 
-/// The stored `data` of a design turn as JSON.
 pub fn turn_data(value: Option<&Value>) -> Value {
     match value {
         Some(value) if !value.is_null() => stored_json(value),

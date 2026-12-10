@@ -1,8 +1,4 @@
-//! The Head of Product's reads: port of `SupervisorService.overview`, its
-//! delegations and its chat projection (`apps/api/src/domain/supervisor.ts`).
-//! Sending, stopping and the supervisor agent start turns held in the
-//! TypeScript API's memory, so they stay there with its own `overview`,
-//! which the agent and voice read.
+//! The Head of Product's reads: the overview, its delegations and its chat projection.
 
 use std::collections::HashSet;
 
@@ -23,7 +19,8 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::{iso, stored_object};
-use crate::domain::initiatives::{list_initiatives, InitiativeView};
+use crate::domain::initiatives::list_initiatives;
+use autopilot_contracts::initiatives::InitiativeView;
 use crate::domain::{agent_threads, views};
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -32,7 +29,6 @@ fn supervisor_chat_ids() -> Vec<&'static str> {
     vec![SUPERVISOR_ID, VOICE_CHAT_ID]
 }
 
-/// A project's initiative one level up: the outcome and its standing (`supervisorInitiative`).
 fn supervisor_initiative(initiative: &InitiativeView) -> SupervisorInitiative {
     let summary = js::trim(&initiative.summary).to_string();
     let summary = if js::length(&summary) > SUPERVISOR_INITIATIVE_SUMMARY_MAX {
@@ -48,14 +44,13 @@ fn supervisor_initiative(initiative: &InitiativeView) -> SupervisorInitiative {
         owner: initiative.owner.clone(),
         status: initiative.status.as_str().to_string(),
         status_label: initiative.status_label.to_string(),
-        tone: initiative.tone.to_string(),
+        tone: initiative.tone.as_str().to_string(),
         headline: initiative.headline.clone(),
         updated_at: initiative.updated_at.clone(),
     }
 }
 
-/// The latest report per workstream and per open decision, newest first.
-/// Reports are source events matched to `pm_reports` by their key.
+/// Newest first; reports are source events matched to `pm_reports` by their key.
 async fn reports(db: &PgPool, project_id: &str) -> anyhow::Result<Vec<SupervisorReport>> {
     let rows = sqlx::query(
         "with reported as materialized (
@@ -87,7 +82,7 @@ async fn reports(db: &PgPool, project_id: &str) -> anyhow::Result<Vec<Supervisor
     Ok(reports)
 }
 
-/// Whether a project's newest report certifies its current health (`coverage`).
+/// Whether a project's newest report certifies its current health.
 fn coverage(reports: &[SupervisorReport], work: &[&Value]) -> SupervisorCoverage {
     let newest = reports.first().map(|report| report.report.occurred_at.as_str()).filter(|at| !at.is_empty());
     let Some(parsed) = newest.and_then(js::parse_date_ms) else { return SupervisorCoverage::Missing };
@@ -138,13 +133,9 @@ async fn delegations(db: &PgPool) -> anyhow::Result<Vec<Value>> {
         .collect()
 }
 
-/// The profile the Head of Product and the voice agent work for. They are one
-/// conversation each, so they belong to the default profile and see only its
-/// projects; other profiles are refused their routes (`profile_scope`).
+/// The Head of Product and the voice agent are one conversation each, so they belong to the default profile; other profiles are refused their routes.
 pub const SUPERVISOR_PROFILE: &str = autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
 
-/// The operator's portfolio (`SupervisorService.overview`): the
-/// [`SUPERVISOR_PROFILE`]'s projects.
 pub async fn overview(db: &PgPool) -> anyhow::Result<Value> {
     let projects = sqlx::query("select id,name,stage from projects where owner_profile_id=$1 order by sort_order,name,id")
         .bind(SUPERVISOR_PROFILE)
@@ -211,9 +202,8 @@ pub async fn overview(db: &PgPool) -> anyhow::Result<Value> {
     }))
 }
 
-/* The chat */
 
-/// Messages as text, the agent's work folded into intent-only activity like a PM chat (`SUPERVISOR_PROJECTION`).
+/// The agent's work folds into intent-only activity like a PM chat.
 struct SupervisorProjection;
 
 impl ChatProjection for SupervisorProjection {
@@ -264,9 +254,7 @@ impl ChatProjection for SupervisorProjection {
     }
 }
 
-/// A supervisor chat page (`SupervisorService.project`). The newest page of
-/// the Head of Product's chat ends with the unresolved escalations, as live
-/// views of the PM reports they come from.
+/// The newest page of the Head of Product's chat ends with the unresolved escalations, as live views of the PM reports they come from.
 pub async fn chat_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, turn_running: bool) -> anyhow::Result<(Value, bool)> {
     let mut types = vec!["user.message", "agent.message", AGENT_THREAD_EVENT];
     types.extend(INTENT_ACTIVITY_TYPES);

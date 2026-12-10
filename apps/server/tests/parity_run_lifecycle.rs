@@ -1,12 +1,3 @@
-//! The workstream commands ("The workstream commands" in `docs/server.md`)
-//! answer as the TypeScript commands did, with the events, runs and forge
-//! requests each leaves: archiving (its runs cancelled, its merge request
-//! closed on the forge), opening a change request's refusals, marking a draft
-//! ready, starting a conflict fix, and retrying and discarding unpushed
-//! commits.
-//!
-//! GitLab runs for real with its API stubbed (`GITLAB_HOST`).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -68,7 +59,6 @@ async fn seed(db: &sqlx::PgPool) {
     }
 }
 
-/// What the commands left: events, runs and the workstreams' change-request and unpushed fields.
 async fn left(db: &sqlx::PgPool, stub: &Stub) -> Value {
     json!({
         "events": rows_json(db, "select workstream_id, run_id, type, actor_id, payload from events where workstream_id like 'ws_%' order by seq").await,

@@ -1,8 +1,3 @@
-//! Harness profiles (accounts): their settings, and creating, importing
-//! (a snapshot of a config folder on this control plane's machine),
-//! editing and deleting one, and what a lease carries of one
-//! (`profilePayload`). Port of `apps/plugin-host/src/domain/harness-profiles.ts`.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -23,6 +18,7 @@ use sqlx::{PgPool, Row};
 use crate::db::iso;
 use crate::domain::harness_credentials::credential_summaries;
 use crate::domain::ids::new_id;
+use crate::profile_scope::current;
 
 /// The fields a harness accepts: common ones plus its own.
 pub fn setting_fields(harness_id: &str) -> Vec<HarnessSettingField> {
@@ -30,18 +26,15 @@ pub fn setting_fields(harness_id: &str) -> Vec<HarnessSettingField> {
     common_harness_settings().into_iter().chain(own.unwrap_or_default()).collect()
 }
 
-/// Approval fields that moved to the platform; an old profile still carries
-/// them, so saving drops them instead of refusing.
+/// Approval fields an old profile may still carry; saving drops them instead of refusing.
 const REMOVED_SETTINGS: &[&str] = &["approvalPolicy", "skipPermissions", "alwaysApprove"];
 
-/// Interactive presets a headless run cannot use; an old profile's value
-/// falls back to the field's default.
+/// Interactive presets a headless run cannot use; an old profile's value falls back to the field's default.
 fn removed_setting_value(key: &str, value: &str) -> bool {
     key == "permissionMode" && matches!(value, "manual" | "auto")
 }
 
-/// Validate and coerce settings against the harness's own fields. Unknown
-/// keys are refused: a typo would otherwise silently do nothing.
+/// Unknown keys are refused: a typo would otherwise silently do nothing.
 pub fn resolve_settings(harness_id: &str, input: Option<&Map<String, Value>>) -> Result<Map<String, Value>, String> {
     let fields = setting_fields(harness_id);
     let mut settings = Map::new();
@@ -118,13 +111,25 @@ fn map_profile(row: &PgRow, credentials: Vec<HarnessCredentialSummary>) -> sqlx:
     })
 }
 
+/// One of the acting profile's harness accounts; another profile's is `None`,
+/// the same as one that does not exist.
 async fn load(db: &PgPool, id: &str) -> sqlx::Result<Option<PgRow>> {
-    sqlx::query("select * from harness_profiles where id = $1").bind(id).fetch_optional(db).await
+    sqlx::query("select * from harness_profiles where id = $1 and owner_profile_id = $2").bind(id).bind(current()).fetch_optional(db).await
 }
 
-/// Every profile, oldest first, with its credentials' metadata.
+/// The acting profile's account of `harness_id` named `name`, if any.
+async fn named(db: &PgPool, harness_id: &str, name: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2 and owner_profile_id = $3")
+        .bind(harness_id)
+        .bind(name)
+        .bind(current())
+        .fetch_optional(db)
+        .await
+}
+
+/// Every account of the acting profile, oldest first, with its credentials' metadata.
 pub async fn list_profiles(db: &PgPool) -> sqlx::Result<Vec<HarnessProfile>> {
-    let rows = sqlx::query("select * from harness_profiles order by created_at asc, id asc").fetch_all(db).await?;
+    let rows = sqlx::query("select * from harness_profiles where owner_profile_id = $1 order by created_at asc, id asc").bind(current()).fetch_all(db).await?;
     let mut credentials = credential_summaries(db).await?;
     rows.iter()
         .map(|row| {
@@ -152,19 +157,14 @@ pub async fn create_profile(
     if name.is_empty() {
         return Ok(Err("A profile name is required".to_string()));
     }
-    let existing: Option<String> = sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2")
-        .bind(harness_id)
-        .bind(&name)
-        .fetch_optional(db)
-        .await?;
-    if existing.is_some() {
+    if named(db, harness_id, &name).await?.is_some() {
         return Ok(Err(format!("A profile named \"{name}\" already exists for {}", spec.name)));
     }
     let layout = harness_definition(harness_id).and_then(|definition| definition.config_layout);
     let id = new_id("prof");
     sqlx::query(
-        "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)
-         values ($1,$2,$3,null,$4,$5::jsonb,$6::jsonb)",
+        "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings, owner_profile_id)
+         values ($1,$2,$3,null,$4,$5::jsonb,$6::jsonb,$7)",
     )
     .bind(&id)
     .bind(harness_id)
@@ -172,6 +172,7 @@ pub async fn create_profile(
     .bind(layout.as_ref().and_then(|layout| layout.config_dir_env.clone()))
     .bind(json!({ "files": {}, "subdir": layout.as_ref().and_then(|layout| layout.subdir.clone()) }))
     .bind(Value::Object(settings))
+    .bind(current())
     .execute(db)
     .await?;
     let row = load(db, &id).await?.ok_or(sqlx::Error::RowNotFound)?;
@@ -207,7 +208,7 @@ static SECRET_PATTERN: LazyLock<Regex> =
 const TEXT_EXTENSIONS: &[&str] = &["", ".json", ".jsonc", ".md", ".toml", ".yaml", ".yml", ".txt", ".conf", ".ini", ".sh", ".zsh", ".js", ".mjs", ".cjs", ".ts"];
 const SKIP_DIRS: &[&str] = &["node_modules", ".git", "cache", "downloads", "backups", "chrome", "paste-cache", "file-history", "projects", "sessions", "debug"];
 
-/// `path.extname`, lower-cased: a leading dot names a file, not an extension.
+/// Lower-cased; a leading dot names a file, not an extension.
 fn extension(name: &str) -> String {
     let stem = name.trim_start_matches('.');
     stem.rfind('.').map(|at| stem[at..].to_lowercase()).unwrap_or_default()
@@ -226,7 +227,7 @@ impl Collected {
     }
 }
 
-/// The allowlisted configuration under a harness's config folder, three levels deep at most.
+/// Three levels deep at most.
 fn collect(allow: &ProfileFiles, root: &Path, current: &Path, depth: usize, acc: &mut Collected) -> std::io::Result<()> {
     if depth > 3 {
         return Ok(());
@@ -297,8 +298,7 @@ fn read_config(harness_id: &str, source: &Path) -> Result<(Map<String, Value>, i
     Ok((files, 0, false))
 }
 
-/// `harness.profile.import`: snapshot a config folder (or one file) on this
-/// machine as a named profile; importing the same name again refreshes it.
+/// Snapshots a config folder (or one file) on this machine; importing the same name again refreshes it.
 pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Option<&str>, settings: Option<&Map<String, Value>>) -> anyhow::Result<Result<Value, String>> {
     if !harness_catalog().iter().any(|spec| spec.id == harness_id) {
         return Ok(Err(format!("Unknown harness: {harness_id}")));
@@ -323,8 +323,7 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
         Ok(settings) => settings,
         Err(error) => return Ok(Err(error)),
     };
-    let existing: Option<String> =
-        sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2").bind(harness_id).bind(&name).fetch_optional(db).await?;
+    let existing = named(db, harness_id, &name).await?;
     let id = existing.clone().unwrap_or_else(|| new_id("prof"));
     let config = json!({ "files": files, "subdir": layout.as_ref().and_then(|layout| layout.subdir.clone()), "skipped": skipped });
     let config_dir_env = layout.as_ref().and_then(|layout| layout.config_dir_env.clone());
@@ -340,7 +339,8 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
             .await?;
     } else {
         sqlx::query(
-            "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)",
+            "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings, owner_profile_id)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8)",
         )
         .bind(&id)
         .bind(harness_id)
@@ -349,6 +349,7 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
         .bind(&config_dir_env)
         .bind(&config)
         .bind(Value::Object(settings))
+        .bind(current())
         .execute(db)
         .await?;
     }
@@ -358,13 +359,16 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
     Ok(Ok(json!({ "profile": profile, "skipped": skipped, "truncated": truncated })))
 }
 
-/// `false` when there is no such profile.
+/// `false` when the acting profile has no such account.
 pub async fn delete_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<bool> {
-    let deleted = sqlx::query("delete from harness_profiles where id = $1").bind(profile_id).execute(db).await?;
+    let deleted = sqlx::query("delete from harness_profiles where id = $1 and owner_profile_id = $2").bind(profile_id).bind(current()).execute(db).await?;
     Ok(deleted.rows_affected() > 0)
 }
 
-/// `profilePayload`: what a worker needs to materialise this profile for a run.
+/// `profilePayload`: what a worker needs to materialise this account for a
+/// run. Only the acting profile's: a lease is built acting as its work's
+/// owner (`profile_scope::for_owner`), so it never carries another
+/// profile's configuration.
 pub async fn profile_payload(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<Value>> {
     let Some(row) = load(db, profile_id).await? else { return Ok(None) };
     let config = row.try_get::<Option<Value>, _>("config")?.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);

@@ -1,5 +1,4 @@
-//! The control plane's half. It runs as WebAssembly in Autopilot's sandbox
-//! and only describes the harness; nothing here runs on a worker.
+//! Only describes the harness; nothing here runs on a worker.
 
 use autopilot_plugin_sdk::{export_plugin, Plugin, Registrar, Value};
 

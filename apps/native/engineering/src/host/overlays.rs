@@ -1,6 +1,3 @@
-//! Search and New task, from any view: ⌘K opens the command palette and ⌘N
-//! creates whatever the view on show creates, else opens the New task dialog.
-
 use super::{AppWindow, KEY_CONTEXT};
 use crate::palette::{CommandPalette, PaletteEvent};
 use autopilot_kit::new_task::{NewTaskDialog, NewTaskEvent};
@@ -32,14 +29,11 @@ impl AppWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The view on show creates its own kind of thing; one that creates
-        // nothing leaves it to the app, which creates a task.
         if !self.tell_active(Intent::new(intents::NEW_ITEM), window, cx) {
             self.open_new_task(window, cx);
         }
     }
 
-    /// ⌘K toggles the palette, as on the web.
     pub(super) fn open_search(
         &mut self,
         _: &OpenSearch,
@@ -116,7 +110,6 @@ impl AppWindow {
             }
             PaletteTarget::Project(id) => {
                 self.set_scope(ProjectScope::Project(id.clone()), cx);
-                // On the view that shows project pages, the page follows.
                 let pages = self
                     .app(cx)
                     .config
@@ -137,8 +130,6 @@ impl AppWindow {
         }
     }
 
-    /// New task, starting on the project tab's project. A created task's
-    /// workstream is selected, as the web's sidebar New task does.
     pub(crate) fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlays.new_task.is_some() {
             return;
@@ -180,8 +171,6 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Give an open New task dialog the latest projects; harnesses come
-    /// from the shared catalog.
     pub(super) fn sync_overlays(&mut self, cx: &mut Context<Self>) {
         if let Some((dialog, _)) = &self.overlays.new_task {
             let projects = self.app(cx).projects.clone();

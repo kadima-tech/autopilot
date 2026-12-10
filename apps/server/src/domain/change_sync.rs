@@ -1,12 +1,4 @@
-//! A workstream's linked change request, read live from its forge through the
-//! plugin host. Port of `ChangeRequestSync.read`
-//! (`apps/api/src/domain/change-sync.ts`): a changed reading is appended as
-//! `change.observed` (which projects onto the workstream and reaches every
-//! client) and every attempt is recorded in `repository_readings`.
-//!
-//! The poller is `integration::start_change_sync` when this server owns the
-//! run lifecycle, and the TypeScript `ChangeRequestSync` otherwise. Closing a superseded change request
-//! is `workstream_lifecycle.rs`'s, over [`linked_change_request`].
+//! A workstream's linked change request read live from its forge: a changed reading is appended as `change.observed`, and every attempt is recorded in `repository_readings`.
 
 use anyhow::Result;
 use autopilot_contracts::change_request::change_request_number;
@@ -32,14 +24,13 @@ fn fail<T>(code: u16, error: impl Into<String>) -> Result<T, ChangeError> {
     Err(ChangeError { code, error: error.into() })
 }
 
-/// `{ slug, remoteUrl }`, as a forge reads a repository.
 fn repo_ref(repo: &Map<String, Value>) -> Value {
     let remote_url = repo.get("remote_url").and_then(Value::as_str);
     let slug = parse_repo_slug(remote_url).map(Value::String).unwrap_or_else(|| repo.get("name").cloned().unwrap_or(Value::Null));
     json!({ "slug": slug, "remoteUrl": remote_url })
 }
 
-/// Two readings' field, `===` as JavaScript compares JSON: a missing field is `undefined`, not `null`.
+/// A missing field differs from `null`.
 fn same_field(left: &Map<String, Value>, right: &Map<String, Value>, key: &str) -> bool {
     match (left.get(key), right.get(key)) {
         (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
@@ -47,7 +38,7 @@ fn same_field(left: &Map<String, Value>, right: &Map<String, Value>, key: &str) 
     }
 }
 
-/// `sameChangeRequest`: whether two readings describe the same state.
+/// Whether two readings describe the same state.
 pub fn same_change_request(left: Option<&Map<String, Value>>, right: Option<&Map<String, Value>>) -> bool {
     let (Some(left), Some(right)) = (left, right) else { return left.is_none() && right.is_none() };
     let draft = |map: &Map<String, Value>| js::truthy(map.get("draft"));
@@ -63,7 +54,7 @@ pub struct Linked {
     pub number: i64,
 }
 
-/// `linkedChangeRequest`: the forge, repository and number, once the forge can answer for it.
+/// Once the forge can answer for it.
 pub async fn linked_change_request(db: &PgPool, host: &PluginHost, ws: &Map<String, Value>) -> Result<Result<Linked, ChangeError>> {
     if !js::truthy(ws.get("pr_url")) && ws.get("pr_number").is_none_or(Value::is_null) {
         return Ok(fail(404, "no change request linked"));
@@ -99,7 +90,7 @@ pub async fn linked_change_request(db: &PgPool, host: &PluginHost, ws: &Map<Stri
     Ok(Ok(Linked { provider: provider.id().to_string(), repo: repo_ref(&repo), number }))
 }
 
-/// `ChangeRequestSync.read`: read one linked change request and cache it for every view.
+/// Cached for every view.
 pub async fn read_change(db: &PgPool, host: &PluginHost, workstream_id: &str) -> Result<Result<Value, ChangeError>> {
     let Some(ws) = sqlx::query("select * from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await?.map(|row| node_row(&row))
     else {

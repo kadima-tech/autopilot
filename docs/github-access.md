@@ -16,7 +16,7 @@ summarises the list. When the two differ, the table is right.
 
 A harness that routes tool calls through Autopilot (the Claude harness, through
 `autopilot approval hook`) sends each shell command to
-`CommandService.requestToolApproval`. The command is parsed into the commands
+`tool_approvals::request_tool_approval`. The command is parsed into the commands
 it runs. Wrappers such as `env`, `timeout` and `xargs` are removed, a
 `sh -c '…'` script is read as its own commands, `git`'s global options
 (`-C`, `-c`) and `gh`'s `--repo` are dropped, and a command with a
@@ -42,7 +42,7 @@ only the project's. A run may read any of them, for example to follow the
 conventions of a sibling repository: `gh repo clone`, `git clone`, `gh api`
 reads, `gh … view`/`list`/`diff`. It works only in the project's own
 repositories (`repos.remote_url`). Before the table below is consulted,
-`githubRepositoryWrites` (`github_repository_writes` in Rust) names the GitHub
+`github_repository_writes` (`github_repository_writes` in Rust) names the GitHub
 repositories a command would change, and the server's tool approval
 (`apps/server/src/domain/tool_approvals.rs`) refuses a command that would
 change one outside the project, whatever auto-approve or an approval says
@@ -110,7 +110,7 @@ permissions or the account.
 ## Credentials
 
 A run gets the project's GitHub token as before: `AUTOPILOT_GITHUB_TOKEN`
-plus a per-command git credential helper (`githubGitEnv` in
+plus a per-command git credential helper (`github_git_env` in
 `apps/server/src/plugins/github/forge.rs`). It now also gets `GH_TOKEN`, set to the
 same value, so `gh` acts as the project's GitHub connection rather than as
 whatever account the machine's `gh` is logged in to. This adds no credential.

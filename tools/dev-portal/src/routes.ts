@@ -1,11 +1,4 @@
-/**
- * The HTTP surface, read from the code that registers it.
- *
- * TypeScript routes are the built-in plugins' Fastify registrations
- * (`plugins/*`), which the server's plugin host serves; Rust routes are the
- * axum `.route(...)` calls in `apps/server/src`. A registration this reader cannot understand is an
- * error, never a silent omission, so the reference can not miss a route.
- */
+/** A registration this reader cannot understand is an error, never a silent omission. */
 import ts from "typescript";
 import { isTestFile, read, walk } from "./repo";
 
@@ -158,12 +151,7 @@ interface PublicRule {
   method: string | null;
 }
 
-/**
- * The routes `is_public_route` in the server's auth lets through without the
- * operator token, read from its clauses (`pathname == "/api/health"`,
- * `pathname.starts_with("/api/git/")`, either with `&& method == Method::POST`).
- * Every path outside `/api` is public too.
- */
+/** Read from the clauses of `is_public_route` in the server's auth; every path outside `/api` is public too. */
 function publicRules(): PublicRule[] {
   const text = read(AUTH_SOURCE);
   const body = /fn is_public_route\b[^]*?\n}/.exec(text)?.[0];

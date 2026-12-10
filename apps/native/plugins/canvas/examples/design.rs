@@ -1,11 +1,7 @@
-//! One design frame of a canvas, drawn at its own size the way the canvas
-//! draws it, to compare a screen rebuilt from elements with the real one.
-//!
+//! Draws one design frame at its own size, to compare with the real screen:
 //!   curl -s $API/api/canvas/<projectId> > page.json
 //!   cargo run -p autopilot-plugin-canvas --example design -- --page page.json --frame eng \
 //!     [--scale 1] --capture out.png --exit-after-capture --capture-hidden
-//!
-//! `--capture-hidden` captures without ever showing the window.
 
 use autopilot_ui::harness;
 use gpui::{

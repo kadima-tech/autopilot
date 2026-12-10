@@ -1,8 +1,3 @@
-//! The interface rules a design is held to, checked against its layout and
-//! the design tokens: spacing on the grid, text on the type scale, readable
-//! contrast, targets large enough to hit, a label on everything a pointer or
-//! a screen reader needs one for, and nothing spilling out of its box.
-
 use super::layout::{visit, Boxed};
 use super::{contrast, Colour, Kind, Node, Tokens};
 
@@ -51,7 +46,6 @@ fn has_text(node: &Node) -> bool {
         .any(|(_, n)| n.kind == Kind::Text && !n.text.trim().is_empty())
 }
 
-/// Every place the design breaks a rule, in the order the elements are drawn.
 pub fn check(root: &Node, laid: &Boxed, tokens: &Tokens) -> Vec<Issue> {
     let mut issues = Vec::new();
     let scale = tokens.scale_sizes();

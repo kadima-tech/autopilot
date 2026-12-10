@@ -1,12 +1,3 @@
-//! A ticket's discovery as its views carry it, and the agent's record of it
-//! (`autopilot discovery record`). Port of `discoveryViewFromRow` in
-//! `apps/api/src/domain/discovery.ts`, of `recordDiscoveryTool`, and of the
-//! answer to a choice of approach (`discoveryChoiceAnswer`), and what a run
-//! is told about discovery when its lease is granted (`prepareDiscoveryRun`,
-//! which starts the record); the rules and wording are the contracts'. Deciding a discovery and choosing an approach
-//! stay in TypeScript: they create tickets, archive workstreams or start and
-//! continue runs.
-
 use anyhow::Result;
 use autopilot_contracts::discovery::{
     check_discovery_record, discovery_attention, discovery_choice_brief, discovery_choice_line, discovery_message, discovery_option_card,
@@ -25,17 +16,14 @@ use crate::domain::store::append_workstream;
 use crate::stream;
 use serde_json::{json, Map, Value};
 
-/// `String(value ?? "")`.
 pub fn js_text(value: Option<&Value>) -> String {
     js::to_string(value).unwrap_or_default()
 }
 
-/// `value ? String(value) : null`.
 pub fn truthy_text(value: Option<&Value>) -> Option<String> {
     js::truthy(value).then(|| js_text(value))
 }
 
-/// Each item as `String(item)`; anything but an array is empty.
 pub fn as_list(value: Option<&Value>) -> Vec<String> {
     match value {
         Some(Value::Array(items)) => items.iter().map(|item| js::to_string(Some(item)).unwrap_or_else(|| "null".to_string())).collect(),
@@ -43,12 +31,11 @@ pub fn as_list(value: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// A JSON column as `asJson` reads it: JSON text is parsed, `null` when it is not JSON.
+/// JSON text is parsed; `null` when it is not JSON.
 fn as_json(value: Option<&Value>) -> Value {
     value.map_or(Value::Null, crate::db::stored_json)
 }
 
-/// A value `typeof … === "object"` accepts (arrays included), read by key.
 fn object(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| value.is_object() || value.is_array())
 }
@@ -112,8 +99,7 @@ fn as_decision(value: Option<&Value>) -> Value {
     })
 }
 
-/// The stored discovery on a ticket row with its option cards and choice in
-/// words, or null when the ticket has none or is a design ticket.
+/// Null when the ticket has none or is a design ticket.
 pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
     if js_text(row.get("kind")).as_str() == "design" {
         return Value::Null;
@@ -162,8 +148,6 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
     })
 }
 
-/// What the agent is told once the user chose (`discoveryChoiceAnswer`), or
-/// `None` when the ticket's discovery holds no choice.
 pub fn discovery_choice_brief_from_row(row: &Map<String, Value>) -> Option<String> {
     if discovery_view_from_row(row).is_null() {
         return None;
@@ -174,10 +158,7 @@ pub fn discovery_choice_brief_from_row(row: &Map<String, Value>) -> Option<Strin
     Some(discovery_choice_brief(&as_options(raw.get("options")), &as_list(raw.get("constraints")), option, &js_text(choice.get("text"))))
 }
 
-/// The agent's record of what discovery found, put on the ticket and in the
-/// run's conversation. A block asks the user for the access it names and
-/// options ask them to choose: either opens an approval and answers "pending",
-/// and the agent waits on it with `autopilot discovery wait`.
+/// A block or options open an approval and answer "pending"; the agent waits with `autopilot discovery wait`.
 pub async fn record_discovery(db: &PgPool, run: &AgentRun, raw: &Value, can_ask: bool) -> Result<ToolAnswer> {
     let project_task_id = js_text(run.ws.get("project_task_id"));
     let task = match truthy_text(run.ws.get("project_task_id")) {
@@ -256,12 +237,11 @@ pub async fn record_discovery(db: &PgPool, run: &AgentRun, raw: &Value, can_ask:
     }))
 }
 
-/// `discoveryApplies`: only engineering (feature) tickets are discovered.
+/// Only engineering (feature) tickets are discovered.
 fn discovery_applies(task: &Map<String, Value>) -> bool {
     task.get("kind").filter(|kind| !kind.is_null()).is_none_or(|kind| js_text(Some(kind)) != "design")
 }
 
-/// `discoveryFromRow`: the stored record, or `None` when the ticket has none (or it does not apply).
 pub fn discovery_from_row(row: &Map<String, Value>) -> Option<ProjectTaskDiscovery> {
     let mut view = discovery_view_from_row(row);
     let map = view.as_object_mut()?;
@@ -273,7 +253,7 @@ pub fn discovery_from_row(row: &Map<String, Value>) -> Option<ProjectTaskDiscove
     serde_json::from_value(view).ok()
 }
 
-/// `taskIsBug`: the ticket reports a failure (a bug label from its tracker, or a report filed from the app).
+/// A bug label from its tracker, or a report filed from the app.
 pub fn task_is_bug(task: &Map<String, Value>) -> bool {
     let metadata = as_json(task.get("external_metadata"));
     ticket_is_bug(metadata.get("labels"), task.get("objective"))
@@ -322,7 +302,6 @@ When you hand off, run the same reproduction again and pass its output to the pu
 
 The pull request then carries the reproduction's before and after output. It is refused without it, or when the output is unchanged."##;
 
-/// What the run is told about the constraints its brief carries, so an option that breaks one is marked.
 fn constraints_prompt(constraints: &[String]) -> String {
     if constraints.is_empty() {
         return String::new();
@@ -334,7 +313,6 @@ fn constraints_prompt(constraints: &[String]) -> String {
     )
 }
 
-/// `discoveryPrompt`: what a run on a ticket is told about discovery; a bug also gets the reproduction rule.
 pub fn discovery_prompt(bug: bool, constraints: &[String]) -> String {
     let prompt = format!("{}{}", discovery_prompt_text(), constraints_prompt(constraints));
     if bug { format!("{prompt}\n\n{REPRODUCTION_PROMPT}") } else { prompt }
@@ -360,7 +338,6 @@ fn accepted_prompt(discovery: &ProjectTaskDiscovery) -> String {
     format!("## Discovery is done\n\n{why}, so implement the ticket as specified. Do not run discovery again and do not record a recommendation.{risks}")
 }
 
-/// What a run is told while a split or a choice waits on the user; it names the item its workstream shows.
 fn open_prompt(discovery: &ProjectTaskDiscovery) -> String {
     let (title, detail) = discovery_attention(&discovery.status).unwrap_or(("undefined", "undefined"));
     let summary = if discovery.summary.is_empty() { String::new() } else { format!("\n\nDiscovery found: {}", discovery.summary) };
@@ -378,23 +355,14 @@ fn open_prompt(discovery: &ProjectTaskDiscovery) -> String {
     )
 }
 
-/// What `prepare_discovery_run` hands the grant.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DiscoveryRun {
-    /// Appended to the run's objective; empty when the ticket gets no discovery or has settled.
     pub prompt: String,
-    /// The `discovery.recorded` payload that puts an open decision on the run's workstream.
     pub attention: Option<Value>,
-    /// The workstream whose blocked or needs-a-person discovery this run supersedes.
     pub superseded_workstream_id: Option<String>,
 }
 
-/// `prepareDiscoveryRun`: what a run on this ticket is told about discovery,
-/// and the record it starts, called when the lease is granted. `brief` is
-/// the run's objective, which carries the user's constraints. With
-/// `node_judges` (the project's workflow sends tickets to a Discovery node)
-/// the run is told what was decided but never discovers itself: the node is
-/// the only judge.
+/// With `node_judges` the run is told what was decided but never discovers itself: the node is the only judge.
 pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str, brief: &str, node_judges: bool) -> sqlx::Result<DiscoveryRun> {
     let none = DiscoveryRun::default();
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(none) };
@@ -441,10 +409,7 @@ pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, w
     Ok(DiscoveryRun { prompt: format!("\n\n{}", discovery_prompt(bug, &constraints)), superseded_workstream_id: superseded, ..none })
 }
 
-/// `proveReproduction`: when discovery reproduced the failure, the pull
-/// request carries the same reproduction passing. Keeps the after output on
-/// the ticket and answers the description's Reproduction section; a ticket
-/// without a recorded reproduction needs nothing (`None`).
+/// When discovery reproduced the failure, the pull request must carry the same reproduction passing.
 pub async fn prove_reproduction(db: &PgPool, project_task_id: Option<&str>, after: Option<&str>) -> sqlx::Result<Result<Option<String>, String>> {
     let task = match project_task_id {
         Some(id) => sqlx::query("select * from project_tasks where id = $1").bind(id).fetch_optional(db).await?.map(|row| node_row(&row)),
@@ -467,7 +432,6 @@ pub async fn prove_reproduction(db: &PgPool, project_task_id: Option<&str>, afte
     Ok(Ok(Some(section)))
 }
 
-/// `accessRequestLine`: one access request as the ticket keeps it, what was asked for and how it ended.
 pub fn access_request_line(body: &Map<String, Value>, result: &ToolAnswer) -> String {
     let word = |key: &str| body.get(key).and_then(Value::as_str).map(|text| js::trim(text).to_string()).unwrap_or_default();
     let or = |text: String, fallback: &str| if text.is_empty() { fallback.to_string() } else { text };
@@ -492,8 +456,7 @@ pub fn access_request_line(body: &Map<String, Value>, result: &ToolAnswer) -> St
     format!("{what} · {outcome}")
 }
 
-/// `noteAccessRequest`: while discovering, the ticket keeps what the agent asked
-/// for and how it ended, which a block needs. Nothing is noted once discovery is recorded.
+/// Nothing is noted once discovery is recorded.
 pub async fn note_access_request(db: &PgPool, project_task_id: &str, workstream_id: &str, line: &str) -> sqlx::Result<()> {
     let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(project_task_id).fetch_optional(db).await? else { return Ok(()) };
     let Some(mut current) = discovery_from_row(&node_row(&task)) else { return Ok(()) };

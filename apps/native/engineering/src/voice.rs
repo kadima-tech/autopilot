@@ -1,12 +1,3 @@
-//! Voice mode in the app: the host-owned service that runs the
-//! `autopilot_shared::voice` state machine on the real engines
-//! (`autopilot_voice`), and the status bar's voice popover.
-//!
-//! The machine decides; this only carries out its actions and reports back
-//! what the microphone, the models, the control plane and the speaker did.
-//! A command is answered here, from what the app already holds, whenever
-//! `autopilot_shared::voice::command` can; only the rest is sent.
-
 use crate::shell::status_bar::VoiceSegment;
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
@@ -34,24 +25,18 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(250);
-/// The longest "last heard" or "last reply" the popover shows.
 const LINE_LIMIT: usize = 180;
 
 pub enum ServiceEvent {
-    /// The agent (or a system question) points at something: show it.
     Navigate(Box<VoiceTarget>),
-    /// The settings or the state changed: save them and tell the views.
     Changed,
-    /// Open Settings on the Voice section.
     OpenSettings,
 }
 
 impl EventEmitter<ServiceEvent> for VoiceService {}
 
-/// What background work reports back.
 enum Signal {
     Heard(Heard),
-    /// The microphone opened (or did not) for the given start.
     Listening(u64, Result<Listener, Unavailable>),
     Progress(u8),
     Fetched(Result<Vec<String>, String>),
@@ -62,22 +47,20 @@ pub struct VoiceService {
     client: ApiClient,
     machine: Voice,
     settings: VoiceSettings,
-    /// Where the models are kept; `None` without a home directory.
+    /// `None` without a home directory.
     root: Option<PathBuf>,
     snapshot: Snapshot,
     listener: Option<Listener>,
     /// Which microphone start is current; a slower, older one is dropped.
     start: u64,
-    /// A model download is running; a second one would fight it for the
-    /// same folder.
+    /// A second download would fight this one for the same folder.
     fetching: bool,
     speaking: Option<(u64, Box<dyn Utterance>)>,
     clock: Instant,
     signals: UnboundedSender<Signal>,
     open: bool,
-    /// What the app holds that a command can be answered from; the host keeps it current.
     scene: Scene,
-    /// A command answered here, and how long that took, until the machine's other actions for it are done.
+    /// Held, with its time in ms, until the machine's other actions for it are done.
     answered: Option<(Local, u64)>,
 }
 
@@ -140,7 +123,6 @@ impl VoiceService {
             .is_some_and(|root| manifest().ready(root, self.settings.engine))
     }
 
-    /// Voice mode as the views see it.
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
     }
@@ -162,7 +144,6 @@ impl VoiceService {
         };
     }
 
-    /// Carry out the machine's actions, then let the host know.
     fn perform(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
         for action in actions {
             self.act(action, cx);
@@ -269,7 +250,6 @@ impl VoiceService {
             .detach();
     }
 
-    /// Load the models and open the microphone, off the UI thread.
     fn start_listening(&mut self, cx: &mut Context<Self>) {
         self.start += 1;
         let (start, signals, root) = (self.start, self.signals.clone(), self.root.clone());
@@ -396,7 +376,6 @@ impl VoiceService {
         }
     }
 
-    /// The voice chat's events, from the live stream.
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         let StreamMessage::Chat {
             surface,
@@ -452,8 +431,6 @@ impl VoiceService {
         }
     }
 
-    /// Start over, downloading what is missing, as turning the mode off and
-    /// on would.
     fn restart(&mut self) -> Vec<Action> {
         self.speaking = None;
         let mut actions = self.machine.turn_off();
@@ -461,8 +438,6 @@ impl VoiceService {
         actions
     }
 
-    /// The engine was changed while the mode is on: get the models it needs,
-    /// or start now that nothing is missing any more.
     fn follow_engine(&mut self) -> Vec<Action> {
         match self.machine.state() {
             State::Off | State::Unavailable(Unavailable::Downloading { .. }) => Vec::new(),
@@ -476,7 +451,6 @@ impl VoiceService {
         }
     }
 
-    /// The user pressed the fix offered beside a problem.
     fn remedy(&mut self, remedy: Remedy, cx: &mut Context<Self>) {
         self.machine.dismiss_problem();
         match remedy {
@@ -508,8 +482,7 @@ impl VoiceService {
         self.perform(actions, cx);
     }
 
-    /// What the agent said last time, so the popover is not empty after a
-    /// relaunch.
+    /// So the popover is not empty after a relaunch.
     fn load_last_reply(&mut self, cx: &mut Context<Self>) {
         screen::fetch(
             &self.client,
@@ -527,9 +500,6 @@ impl VoiceService {
         );
     }
 
-    /// The system starts an exchange: show `target`, ask `question`, listen
-    /// for fifteen seconds. Waits its turn while one is under way; dropped
-    /// while voice mode is off.
     // The events that start one arrive with a later change; this is their entry.
     #[allow(dead_code)]
     pub fn prompt(&mut self, question: &str, target: VoiceTarget, cx: &mut Context<Self>) {
@@ -555,7 +525,6 @@ impl VoiceService {
         cx.notify();
     }
 
-    /// The anchored panel above the status bar's voice control.
     pub fn popover(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<[AnyElement; 2]> {
         if !self.open {
             return None;

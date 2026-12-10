@@ -1,9 +1,4 @@
-//! Runtime identity and approval.
-//!
-//! The key format, fingerprint derivation, approval state and the first-hello
-//! transition are defined once in the contract. The native app reads the same
-//! values the worker and the API produce, and this module keeps that reading
-//! honest with the same fixed test vectors.
+//! Runtime identity and approval: key format, fingerprint, approval state and the first-hello transition.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -25,10 +20,7 @@ pub const RUNTIME_FINGERPRINT_GROUP_SIZE: usize = 4;
 
 const BASE64URL_32_BYTES_LEN: usize = 43;
 
-/// Normalise a public key to the one wire form (`x25519:<base64url>`).
-///
-/// A bare base64url body is accepted; any other algorithm or a key that is not
-/// exactly 32 canonical bytes is rejected rather than stored.
+/// Normalise a public key to `x25519:<base64url>`; a bare body is accepted, anything not exactly 32 canonical bytes is rejected.
 pub fn normalize_runtime_public_key(value: &str) -> Option<String> {
     let mut body = value.trim();
     if body.is_empty() {
@@ -110,7 +102,6 @@ pub enum RuntimeApprovalState {
 pub const RUNTIME_APPROVAL_STATES: &[&str] = RuntimeApprovalState::WIRE;
 
 impl RuntimeApprovalState {
-    /// `parseRuntimeApprovalState`.
     pub fn parse(value: &str) -> Option<Self> {
         Self::from_wire(value)
     }
@@ -185,8 +176,6 @@ fn invalid(reason: &str) -> RuntimeIdentityTransition {
     }
 }
 
-/// Decide what a hello means for one runtime. Port of
-/// `runtimeIdentityAfterHello`.
 pub fn runtime_identity_after_hello(
     existing: Option<&RuntimeIdentityRecord>,
     presented_public_key: &str,

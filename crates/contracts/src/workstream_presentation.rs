@@ -1,10 +1,7 @@
-//! How a workstream is presented: the state its
-//! header and sidebar row show, its sidebar group, whether it is active or
-//! needs the user, and whether the "This run stopped." banner shows.
-//! `fixtures/presentation.json` holds inputs with their frozen answers, and
-//! the tests below hold this module to them.
+//! How a workstream is presented: its state, sidebar group, whether it is active or needs the user, and the "This run stopped." banner.
 
 use crate::change_request::{change_request_readiness, ChangeRequestReadiness, ChangeRequestStatus};
+use crate::domain::{PushRefusalKind, RunStatus};
 
 #[crate::contract]
 pub enum WorkstreamState {
@@ -92,6 +89,7 @@ pub const ACTIVE_WORKSTREAM_STATUSES: &[&str] = &["queued", "running", "in_progr
 pub struct CiObservation {
     /// `ok` when it was read; anything else says why it was not.
     pub state: String,
+    /// The newest commit's runs rolled up: passed, failed, running, pending, cancelled, skipped.
     pub status: Option<String>,
     pub conclusion: Option<String>,
     pub verified_at: Option<String>,
@@ -125,6 +123,59 @@ pub struct WorkstreamPresentation {
     pub stopped: bool,
 }
 
+/// Commits only one computer holds, and why the forge refused them when it did.
+#[crate::view]
+pub struct BriefUnpushed {
+    pub computer: String,
+    pub sha: String,
+    pub refused: Option<PushRefusalKind>,
+    pub fix: Option<String>,
+}
+
+#[crate::view]
+pub struct BriefChangeRequest {
+    pub url: String,
+    pub number: i64,
+    pub state: String,
+    pub readiness: ChangeRequestReadiness,
+}
+
+/// How the run before this one ended: completed, failed or cancelled.
+#[crate::view]
+pub struct BriefPreviousRun {
+    pub id: String,
+    pub status: RunStatus,
+    pub error: Option<String>,
+}
+
+#[crate::view]
+pub struct BriefAttention {
+    pub kind: String,
+    pub severity: String,
+    pub title: String,
+}
+
+/// A workstream's state as the platform recorded it: what a run is briefed with and what `autopilot status` returns.
+#[crate::view]
+pub struct WorkstreamStateBrief {
+    pub workstream_id: String,
+    pub title: String,
+    pub branch: String,
+    pub base_branch: String,
+    pub status: String,
+    /// The last event folded into this state.
+    pub version: i64,
+    pub presentation: WorkstreamPresentation,
+    /// The newest commit known to be on the forge.
+    pub head_sha: Option<String>,
+    pub unpushed: Option<BriefUnpushed>,
+    pub change_request: Option<BriefChangeRequest>,
+    pub ci: Option<CiObservation>,
+    /// How the run before this one ended; null on a first run.
+    pub previous_run: Option<BriefPreviousRun>,
+    pub attentions: Vec<BriefAttention>,
+}
+
 pub fn workstream_active(status: &str, archived: bool) -> bool {
     !archived && ACTIVE_WORKSTREAM_STATUSES.contains(&status)
 }
@@ -151,15 +202,13 @@ fn sidebar_group(input: &PresentationInput) -> SidebarGroup {
 pub struct AutoArchiveInput {
     pub status: String,
     pub archived: bool,
-    /// Someone archived or restored it since it last finished (a merge or an
-    /// integration after the decision makes it finished again).
+    /// Someone archived or restored it since it last finished; a later merge or integration makes it finished again.
     pub archive_decided: bool,
     pub live_run: bool,
     pub unpushed: bool,
     pub open_change: bool,
     pub change_closed: bool,
-    /// The forge reports its change request merged: the work is finished
-    /// even before the local mirror has caught up.
+    /// The forge reports its change request merged, even before the local mirror has caught up.
     pub change_merged: bool,
     pub attention_count: i64,
 }

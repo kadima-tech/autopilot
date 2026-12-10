@@ -1,6 +1,5 @@
-//! Replays `crates/contracts/data/fixtures/conformance.json`: every input zod
-//! was given, with zod's exact answer. Each Rust schema must accept, normalise
-//! and reject the same way, with the same issue codes, paths and messages.
+//! Replays `data/fixtures/conformance.json`: each Rust schema must accept, normalise and reject as zod did,
+//! with the same issue codes, paths and messages.
 
 use autopilot_contracts::registry::named_schema;
 use serde_json::Value;
@@ -69,7 +68,6 @@ fn patch(value: &Value, at: &[Value], replacement: Option<Value>) -> Value {
     out
 }
 
-/// Apply a patched output: the full output with `at` replaced or removed.
 /// zod builds objects in shape order, so a re-inserted key keeps its slot.
 fn expected_output(full: &Value, at: &[Value], output_at: Option<Value>) -> Value {
     let mut out = full.clone();

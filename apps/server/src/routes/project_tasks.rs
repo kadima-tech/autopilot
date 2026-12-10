@@ -1,7 +1,3 @@
-//! The board: `GET /api/project-tasks` (scoped by `projectId` and the
-//! comma-separated `projectIds`) and one ticket, `GET /api/project-tasks/:id`,
-//! which carries the objective the board leaves out. Writes are commands.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::js;

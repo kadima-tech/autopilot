@@ -1,14 +1,3 @@
-//! An approval gate: Approve / Deny on the pinned card while it is open, a
-//! line in the transcript, the decision after.
-//!
-//! Data is the `approval.requested` / `approval.resolved` payload
-//! (`approvalId`, `title`, `detail`, `severity`, `decision`). Decisions go
-//! through `ChatSource::decide(approvalId, "approve" | "always" | "auto" | "deny")`;
-//! "always" is offered only on a tool approval that carries a rule, "auto"
-//! (approve every tool call in the project from now on) on any tool approval.
-//! An approval that asks the user something (`scope.answerLabel`, an agent's
-//! access request) also takes an answer written in the composer.
-
 use super::{detail, tone_line, AttentionCard};
 use crate::registry::{ChatWidget, WidgetCx};
 use crate::write::decide_key;
@@ -26,19 +15,12 @@ use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, SharedS
 
 pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
-/// Approve and remember the tool approval's rule for the project.
 pub const ALWAYS_ALLOW: &str = "always";
-/// Approve and switch the project to auto-approve every tool call.
 pub const AUTO_APPROVE: &str = "auto";
-/// Test selectors for an investigation card and its row of decisions.
 pub const INVESTIGATION_CARD: &str = "investigation-card";
 pub const INVESTIGATION_ACTIONS: &str = "investigation-actions";
-/// Test selector for a discovery choice card.
 pub const CHOICE_CARD: &str = "discovery-choice-card";
 
-/// The command a decision on an approval card sends. Every chat that shows
-/// approval cards (a workstream's, a design review's) decides them with it;
-/// `None` for a decision that is not an approval's.
 pub fn approval_command(approval_id: &str, decision: &str) -> Option<Command> {
     if let Some(number) = chosen_option(decision) {
         return Some(Command::choose_option(approval_id, number));
@@ -84,9 +66,6 @@ impl Approval {
             .on_click(move |_: &ClickEvent, window, cx| decide(&target, &decision, window, cx))
     }
 
-    /// An investigation approval, beside its command (design G2): where it
-    /// runs, the command, how each part was decided, the reach, and Yes /
-    /// Yes, don't ask again / No, tell the agent what to do instead.
     fn investigation(ctx: &WidgetCx, approval: &str, card: InvestigationApproval) -> AnyElement {
         let base = theme().base;
         let key = reach_key(approval);
@@ -170,7 +149,6 @@ impl Approval {
                 )
             })
             .child(actions.debug_selector(|| INVESTIGATION_ACTIONS.to_owned()));
-        // The request's amber edge on the left, as the design's panel has it.
         div()
             .id(SharedString::from(format!("investigate-{approval}")))
             .debug_selector(|| INVESTIGATION_CARD.to_owned())
@@ -189,9 +167,6 @@ impl Approval {
 }
 
 impl Approval {
-    /// Discovery's choice of approach: every option inline with what it
-    /// changes, what is left by hand, the repositories it touches and its
-    /// size, a Choose button on each, and "Write your own".
     fn choice(ctx: &WidgetCx, approval: &str, choice: DiscoveryChoice) -> AnyElement {
         let base = theme().base;
         let answer = ctx.actions.answer.clone();
@@ -239,15 +214,11 @@ impl Approval {
             .into_any_element()
     }
 
-    /// One option with the card's Choose button.
     fn option(ctx: &WidgetCx, approval: &str, option: &ChoiceOption) -> AnyElement {
         choice_option(option, Self::button(ctx, approval, &choose_decision(option.number), choose_label(option)))
     }
 }
 
-/// One of discovery's approaches: its title, size and tags, the facts, and
-/// the button that chooses it (primary unless it breaks a constraint). The
-/// workstream's choice card and the ticket page draw options with it.
 pub fn choice_option(option: &ChoiceOption, choose: Button) -> AnyElement {
     let base = theme().base;
     let choose = if option.breaks.is_some() { choose } else { choose.primary() };

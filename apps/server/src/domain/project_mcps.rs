@@ -1,13 +1,4 @@
-//! A project's own MCP servers and which of its agents may use them: the MCPs
-//! tab's read model and the `project.mcp.save`, `remove`, `credential` and
-//! `oauth.disconnect` commands. Port of `apps/plugin-host/src/domain/project-mcps.ts`.
-//! Credentials are never part of a server row: each is a configuration request
-//! in the project's PM conversation (`configuration.rs`), and this module only
-//! reports whether each one is stored. What a workstream run is leased
-//! (`leaseProjectMcp`) and the workers' reports (`mcpReportsFrom`,
-//! `recordProjectMcpReport`) are here too; a lease renews an OAuth token
-//! close to expiry first (`mcp_oauth::mcp_access_token`), so a signed-in
-//! server is not left out once its first access token expires.
+//! Credentials are never part of a server row: each is a configuration request in the project's PM conversation.
 
 use std::collections::HashSet;
 
@@ -68,7 +59,7 @@ pub fn project_mcp_agents() -> Vec<ProjectMcpAgentView> {
     agents
 }
 
-/// Which credential keys of the project's servers are stored, in one read.
+/// In one read.
 async fn stored_keys(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<HashSet<String>> {
     let rows: Vec<(String, Value)> = sqlx::query_as(
         "select name, config from project_integrations
@@ -181,7 +172,7 @@ async fn server_row(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sq
     row.as_ref().map(ServerRow::read).transpose()
 }
 
-/// The MCPs tab: every server with its state, and the agents it can grant. `None` for an unknown project.
+/// `None` for an unknown project.
 pub async fn list_project_mcps(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<Option<ProjectMcpsView>> {
     if !project_exists(tx, project_id).await? {
         return Ok(None);
@@ -210,7 +201,7 @@ fn access_problem(access: &[String]) -> Option<String> {
     Some(format!("{} cannot use MCP servers. Choose from: {}.", unknown.join(", "), known.join(", ")))
 }
 
-/// Add (no `mcp_id`) or change a server; the view and whether it was created.
+/// Add (no `mcp_id`) or change a server; returns the view and whether it was created.
 pub async fn save_project_mcp(
     tx: &mut PgConnection,
     project_id: &str,
@@ -327,7 +318,7 @@ async fn forget_credential(tx: &mut PgConnection, project_id: &str, mcp_id: &str
     Ok(())
 }
 
-/// Remove a server and every credential and token stored for it; its name.
+/// Also removes every credential and token stored for it; returns its name.
 pub async fn remove_project_mcp(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Result<String, String>> {
     let Some(server) = server_row(tx, project_id, mcp_id).await? else { return Ok(Err("Unknown MCP server".into())) };
     for credential in credentials_of(&server.credentials) {
@@ -348,7 +339,7 @@ pub async fn disconnect_project_mcp_oauth(tx: &mut PgConnection, project_id: &st
     Ok(Ok(load_project_mcp(tx, project_id, mcp_id).await?.expect("the server was just read")))
 }
 
-/// The project's PM conversation, which holds its credential requests; opened when it has none yet.
+/// Opened when it has none yet.
 async fn pm_conversation(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<String> {
     const FIND: &str = "select id from planning_conversations where project_id = $1 and kind = 'pm' order by created_at asc, id asc limit 1";
     if let Some(id) = sqlx::query_scalar::<_, String>(FIND).bind(project_id).fetch_optional(&mut *tx).await? {
@@ -363,8 +354,7 @@ async fn pm_conversation(tx: &mut PgConnection, project_id: &str) -> sqlx::Resul
     sqlx::query_scalar(FIND).bind(project_id).fetch_one(&mut *tx).await
 }
 
-/// A server credential as a configuration request in the project's PM
-/// conversation, which the protected reply fills with `config.value.save`.
+/// The protected reply fills it with `config.value.save`.
 pub async fn request_project_mcp_credential(
     tx: &mut PgConnection,
     project_id: &str,
@@ -394,9 +384,7 @@ pub async fn request_project_mcp_credential(
 
 const REPORT_MAX: usize = 300;
 
-/// `leaseProjectMcp`: the servers one run may start, credentials sealed to
-/// the runtime that claimed it. `None` when the project manages no servers,
-/// so the harness keeps its own configuration.
+/// Credentials sealed to the claiming runtime; `None` when the project manages no servers, so the harness keeps its own.
 pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agents: &[&str], public_key: Option<&str>) -> anyhow::Result<Option<Value>> {
     let Some(project_id) = project_id.filter(|id| !id.is_empty()) else { return Ok(None) };
     let mut tx = db.acquire().await?;
@@ -460,14 +448,13 @@ pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agen
     lease.insert("servers".into(), Value::Array(servers));
     if let (false, Some(key)) = (secrets.is_empty(), public_key) {
         let plaintext = serde_json::to_vec(&Value::Object(secrets))?;
-        // `sealBytesForRecipient` rejects a key it cannot parse, and the lease then fails as in TypeScript.
         let sealed = autopilot_contracts::harness_credentials::seal_bytes_for_recipient(&plaintext, key, None).map_err(anyhow::Error::msg)?;
         lease.insert("secrets".into(), serde_json::to_value(sealed)?);
     }
     Ok(Some(Value::Object(lease)))
 }
 
-/// `mcpReportsFrom`: the servers a worker reported starting, from a raw `run.progress` payload's `mcp` list.
+/// From a raw `run.progress` payload's `mcp` list.
 pub fn mcp_reports_from(payload: &Value) -> Option<Vec<(String, Option<String>)>> {
     let raw = payload.get("mcp")?.as_array()?;
     Some(
@@ -481,7 +468,7 @@ pub fn mcp_reports_from(payload: &Value) -> Option<Vec<(String, Option<String>)>
     )
 }
 
-/// `recordProjectMcpReport`: an error makes a server unavailable; none clears it. True when a server changed.
+/// An error makes a server unavailable; none clears it. True when a server changed.
 pub async fn record_project_mcp_report(db: &sqlx::PgPool, project_id: &str, reports: &[(String, Option<String>)]) -> sqlx::Result<bool> {
     let mut changed = false;
     for (id, error) in reports {

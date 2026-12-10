@@ -1,10 +1,4 @@
-//! The model routing canvas on a policy being built, from a fixture (the app's
-//! own capture cannot click or drag).
-//!
-//!   cargo run -p autopilot-plugin-projects --example routing_canvas -- \
-//!     --capture out.png --capture-delay-ms 1500 --exit-after-capture --capture-hidden
-//!   … --pulling   a line held down from the Jev selector's "No eligible model"
-//!                 output, on its way to a fallback not yet added
+//! cargo run -p autopilot-plugin-projects --example routing_canvas -- [--pulling] --capture out.png
 
 use autopilot_plugin_projects::RoutingPanel;
 use autopilot_shared::routing::{NodeKind, Policy};

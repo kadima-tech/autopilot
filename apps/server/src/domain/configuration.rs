@@ -1,11 +1,7 @@
-//! Named configuration requested from a conversation: the request ledger and
-//! the write-only save and revoke path. Port of the parts of
-//! `apps/plugin-host/src/domain/configuration.ts` that `config.value.*` and
-//! `project.mcp.*` use. A project value is an entry in the project credential
-//! store (`project_integrations`, provider `config`), an account value an
-//! install setting; a value never appears in a request row, a chat event, a
-//! log or an error. Reading a value for a run (`loadConfigurationValue`) and
-//! the requests the PM raises stay in TypeScript with their callers.
+//! A project value is an entry in the project credential store
+//! (`project_integrations`, provider `config`), an account value a setting of
+//! the acting profile (`profile_settings`), never another's; a value never
+//! appears in a request row, a chat event, a log or an error.
 
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope, ConfigurationStatus, MAX_CONFIGURATION_VALUE};
 use autopilot_contracts::js;
@@ -16,6 +12,8 @@ use sqlx::{PgConnection, Row};
 
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
+use crate::domain::profile_settings;
+use crate::profile_scope::current;
 
 pub const CONFIG_PROVIDER: &str = "config";
 const ACCOUNT_KEY_PREFIX: &str = "config:";
@@ -64,7 +62,6 @@ pub fn map_configuration_request(row: &PgRow) -> sqlx::Result<ConfigurationReque
     })
 }
 
-/// A stored `{ value }` record's value when it is a non-empty string.
 pub fn stored_value(config: &Value) -> Option<&str> {
     config.get("value").and_then(Value::as_str).filter(|value| !value.is_empty())
 }
@@ -75,7 +72,7 @@ struct Presence {
     set_at: Option<String>,
 }
 
-/// Where a key's value is set, project first and the shared account value second.
+/// Project first, the shared account value second.
 async fn configuration_presence(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<Presence>> {
     let project = sqlx::query(
         "select config, updated_at from project_integrations
@@ -89,7 +86,7 @@ async fn configuration_presence(tx: &mut PgConnection, project_id: &str, key: &s
     .await?;
     let account = match project {
         Some(row) if stored_value(&row.try_get::<Value, _>("config")?).is_some() => return presence(&row, "config", ConfigurationScope::Project).map(Some),
-        _ => sqlx::query("select value, updated_at from app_settings where key = $1").bind(account_key(key)).fetch_optional(&mut *tx).await?,
+        _ => profile_settings::row(&mut *tx, &current(), &account_key(key)).await?,
     };
     match account {
         Some(row) if stored_value(&row.try_get::<Value, _>("value")?).is_some() => presence(&row, "value", ConfigurationScope::Account).map(Some),
@@ -116,7 +113,6 @@ pub struct NewConfigurationRequest<'a> {
     pub scope: ConfigurationScope,
 }
 
-/// Record a request, or return the one the same conversation already made.
 /// A value that already exists is reported as set.
 pub async fn create_configuration_request(
     tx: &mut PgConnection,
@@ -171,7 +167,6 @@ pub async fn create_configuration_request(
     })
 }
 
-/// Remove one value from the project credential store.
 pub async fn delete_project_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<()> {
     sqlx::query("delete from project_integrations where project_id = $1 and provider = $2 and name = $3")
         .bind(project_id)
@@ -185,8 +180,7 @@ pub async fn delete_project_value(tx: &mut PgConnection, project_id: &str, key: 
 async fn delete_stored_value(tx: &mut PgConnection, project_id: &str, key: &str, scope: ConfigurationScope) -> sqlx::Result<()> {
     match scope {
         ConfigurationScope::Account => {
-            sqlx::query("delete from app_settings where key = $1").bind(account_key(key)).execute(&mut *tx).await?;
-            Ok(())
+            profile_settings::remove(&mut *tx, &current(), &account_key(key)).await
         }
         ConfigurationScope::Project => delete_project_value(tx, project_id, key).await,
     }
@@ -195,20 +189,11 @@ async fn delete_stored_value(tx: &mut PgConnection, project_id: &str, key: &str,
 async fn write_stored_value(tx: &mut PgConnection, request: &ConfigurationRequestView, value: &str, scope: ConfigurationScope, actor: &str) -> sqlx::Result<()> {
     let record = json!({ "value": value, "setBy": actor, "setAt": js::now_iso() });
     match scope {
-        ConfigurationScope::Account => sqlx::query(
-            "insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
-             on conflict (key) do update set value = excluded.value, updated_at = now()",
-        )
-        .bind(account_key(&request.key))
-        .bind(record)
-        .execute(&mut *tx)
-        .await
-        .map(drop),
+        ConfigurationScope::Account => profile_settings::put(&mut *tx, &current(), &account_key(&request.key), &record).await,
         ConfigurationScope::Project => store_project_value(tx, &request.project_id, &request.key, value, actor).await,
     }
 }
 
-/// `storeProjectValue`: write one value to the project credential store.
 pub async fn store_project_value(tx: &mut PgConnection, project_id: &str, key: &str, value: &str, actor: &str) -> sqlx::Result<()> {
     let record = json!({ "value": value, "setBy": actor, "setAt": js::now_iso() });
     sqlx::query(
@@ -227,7 +212,6 @@ pub async fn store_project_value(tx: &mut PgConnection, project_id: &str, key: &
     .map(drop)
 }
 
-/// `loadConfigurationValue` for a project value.
 pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
     let config: Option<Value> = sqlx::query_scalar(
         "select config from project_integrations
@@ -242,8 +226,6 @@ pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &s
     Ok(config.map(|config| crate::db::stored_json(&config)).as_ref().and_then(stored_value).map(str::to_string))
 }
 
-/// A named value for a project's work: the project's own value, else the
-/// shared account value, as [`configuration_presence`] reports it.
 pub async fn load_configuration_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
     if let Some(value) = load_project_value(tx, project_id, key).await? {
         return Ok(Some(value));
@@ -257,8 +239,7 @@ async fn load_request(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<O
     row.as_ref().map(map_configuration_request).transpose()
 }
 
-/// Write the value and keep only presence on the request. Replacing at another
-/// scope removes the old copy, so revocation cannot leave a stale value behind.
+/// Replacing at another scope removes the old copy, so revocation cannot leave a stale value behind.
 pub async fn save_configuration_value(
     tx: &mut PgConnection,
     request_id: &str,
@@ -291,14 +272,12 @@ pub async fn save_configuration_value(
         .await
     }
     .await;
-    // Never echo the value or a database detail.
     Ok(match written {
         Ok(Some(row)) => Ok(map_configuration_request(&row)?),
         _ => Err("Could not store the value.".into()),
     })
 }
 
-/// Remove the stored value so dependent work reports the request as missing.
 pub async fn revoke_configuration_value(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<Result<ConfigurationRequestView, String>> {
     let Some(request) = load_request(tx, request_id).await? else { return Ok(Err("Unknown configuration request".into())) };
     let revoked = async {

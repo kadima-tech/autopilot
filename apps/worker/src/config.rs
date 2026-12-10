@@ -1,5 +1,3 @@
-//! The worker's configuration, read once from its environment.
-
 use std::path::{Path, PathBuf};
 
 use autopilot_worker_kit::env::{raw_var, var, INSIDE_RUN_ENV};
@@ -9,7 +7,7 @@ pub struct Config {
     pub control_url: String,
     pub runtime_id: String,
     pub token: String,
-    /// `RUNTIME_NAME`, else resolved to the computer's own name at start.
+    /// Resolved to the computer's own name at start when `RUNTIME_NAME` is unset.
     pub name: Option<String>,
     /// 0 means the control plane's default.
     pub max_concurrent: i64,
@@ -51,8 +49,7 @@ impl Config {
     }
 }
 
-/// `AUTOPILOT_WORKER_DATA_DIR`, else `<DATA_DIR>/runtimes/<id>`, else
-/// `~/.autopilot/runtimes/<id>`, the fallback a worker inside a run may not take.
+/// `~/.autopilot/runtimes/<id>` is a fallback a worker inside a run may not take.
 fn data_dir(worker_dir: Option<String>, data_dir: Option<String>, inside_run: bool, runtime_id: &str, home: &Path) -> anyhow::Result<PathBuf> {
     if let Some(dir) = worker_dir {
         return Ok(PathBuf::from(dir));

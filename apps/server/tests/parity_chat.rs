@@ -1,12 +1,3 @@
-//! The chat engine's moved half answers as recorded: `GET
-//! /api/chat/:surface/:id` for every chat, `GET /api/planning/conversations/:id`
-//! (with the delegations a planning read reconciles: the rows, the
-//! `action.superseded` events and what `/api/stream` delivers), `GET
-//! /api/supervisor`, and `chat.harness.select`, `chat.pending.update` and
-//! `chat.pending.remove`, with their refusals, the rows each leaves and the
-//! `{ kind: "chat" }` hint `/api/stream` delivers after each. See
-//! `tests/support/parity.rs` and `docs/server.md`.
-
 mod support;
 
 use std::time::Duration;
@@ -43,7 +34,6 @@ async fn run(db: &sqlx::PgPool, statements: &[&str]) {
     }
 }
 
-/// One stored chat row: surface, chat, turn, type, payload and minute.
 fn event(surface: &str, chat: &str, turn: Option<&str>, kind: &str, payload: Value, minute: u32) -> String {
     let turn = turn.map_or("null".to_string(), |turn| format!("'{turn}'"));
     let workstream = if surface == "workstream" { format!("'{chat}'") } else { "null".to_string() };
@@ -168,7 +158,6 @@ async fn reads(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// An open `/api/stream`'s messages, after its snapshot.
 struct Stream {
     messages: mpsc::UnboundedReceiver<Value>,
     reader: tokio::task::JoinHandle<()>,
@@ -211,7 +200,6 @@ async fn open_stream(server: &Server) -> Stream {
 }
 
 impl Stream {
-    /// What arrived after a write, until the stream has been quiet a while.
     async fn after_write(&mut self) -> Vec<Value> {
         let mut messages = Vec::new();
         let mut wait = Duration::from_secs(3);
@@ -266,7 +254,6 @@ async fn commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// A PM report event's payload, as the reporter writes it.
 fn report(key: &str, kind: &str, workstream: &str, attention: Option<&str>, occurred_at: &str, text: &str) -> Value {
     json!({
         "dedupeKey": key, "kind": kind,
@@ -278,8 +265,6 @@ fn report(key: &str, kind: &str, workstream: &str, attention: Option<&str>, occu
     })
 }
 
-/// The PM, breakout, canvas and supervisor chats: delegations to reconcile,
-/// cards, breakouts, refinement sessions and PM reports.
 async fn seed_planning(db: &sqlx::PgPool) {
     let delegate = |task: &str| json!({ "kind": "delegate", "taskId": task, "objective": format!("Work on {task}"), "constraints": [], "risk": "low" }).to_string();
     let refine = json!({

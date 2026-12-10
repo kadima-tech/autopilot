@@ -1,22 +1,11 @@
-//! Announcing a write to open clients, and hearing every announcement for
-//! `/api/stream`.
-//!
-//! This server announces its writes through Postgres: `NOTIFY` on the stream
-//! channel, in the transaction that made the change. Postgres delivers it
-//! only when the transaction commits, so a rolled-back write is never
-//! announced. The message shapes are `autopilot_contracts::stream`.
-//!
-//! [`StreamHub`] listens on that channel and on the one the built-in plugin
-//! host's TypeScript announces its writes on, reads each pointer back, and
-//! hands the message to every open stream, one at a time in delivery order,
-//! so a hint never overtakes the row it follows.
+//! `NOTIFY` runs inside the writing transaction, so a rolled-back write is never announced.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use autopilot_contracts::stream::{
     hint, message_seq, note_capture_message, read_bridged_message, workstream_message, BridgedMessage, StreamHintKind,
-    STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL,
+    STREAM_NOTIFY_CHANNEL,
 };
 use serde_json::{Map, Value};
 use sqlx::postgres::PgListener;
@@ -25,18 +14,15 @@ use tokio::sync::broadcast;
 
 use crate::domain::{note_capture, store, views};
 
-/// Send one message on the stream channel, as part of `tx`'s transaction.
 pub async fn publish(tx: &mut PgConnection, message: &Value) -> sqlx::Result<()> {
     sqlx::query("select pg_notify($1, $2)").bind(STREAM_NOTIFY_CHANNEL).bind(message.to_string()).execute(tx).await?;
     Ok(())
 }
 
-/// A refresh hint with no fields (`{ kind: "projects" }`).
 pub async fn publish_hint(tx: &mut PgConnection, kind: StreamHintKind) -> sqlx::Result<()> {
     publish(tx, &hint(kind, Map::new())).await
 }
 
-/// `{ kind: "planning", projectId, conversationId }`: a project's planning view changed.
 pub async fn publish_planning(tx: &mut PgConnection, project_id: &str, conversation_id: &str) -> sqlx::Result<()> {
     let mut fields = Map::new();
     fields.insert("projectId".into(), Value::String(project_id.to_string()));
@@ -47,15 +33,11 @@ pub async fn publish_planning(tx: &mut PgConnection, project_id: &str, conversat
 /// How far an open stream may fall behind before it is closed to reconnect and replay.
 const BACKLOG: usize = 8192;
 
-/// One message for every open stream.
 #[derive(Clone, Debug)]
 pub enum Outgoing {
-    /// `data` as JSON; `seq` is the SSE id, for a stored row. `audience`
-    /// is the profiles it is about (`profile_scope::audience`); a stream
-    /// acting as another profile skips it.
+    /// `seq` is the SSE id, for a stored row; a stream acting as a profile not in `audience` skips it.
     Message { seq: Option<i64>, data: Arc<str>, audience: Arc<[String]> },
-    /// The notification connection dropped, so announcements may be missing:
-    /// every stream ends, and its client reconnects and replays from its cursor.
+    /// Announcements may be missing: every stream ends so its client reconnects and replays.
     Reset,
 }
 
@@ -67,7 +49,7 @@ impl StreamHub {
     /// Listen before any stream opens, so nothing committed after start is missed.
     pub async fn listen(url: &str, db: PgPool) -> anyhow::Result<Arc<StreamHub>> {
         let mut listener = PgListener::connect(url).await?;
-        listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
+        listener.listen(STREAM_NOTIFY_CHANNEL).await?;
         let (sender, _) = broadcast::channel(BACKLOG);
         tokio::spawn(relay(listener, db, sender.clone()));
         Ok(Arc::new(StreamHub { sender }))
@@ -104,8 +86,7 @@ async fn relay(mut listener: PgListener, db: PgPool, sender: broadcast::Sender<O
     }
 }
 
-/// What a notification publishes to clients, read back in full; `None` for a
-/// message not meant for them or a row that is gone.
+/// `None` for a message not meant for clients or a row that is gone.
 async fn resolve(db: &PgPool, payload: &str) -> Option<Outgoing> {
     let message: anyhow::Result<Option<Value>> = match read_bridged_message(payload)? {
         BridgedMessage::RuntimeControl(_) => return None,

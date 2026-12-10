@@ -1,6 +1,3 @@
-//! A board column: its head, count and drop target, and a virtualized card
-//! list, so a board with hundreds of tickets only builds the cards in view.
-
 use super::drag::CardDrag;
 use super::{icon_button, COLUMN_WIDTH};
 use crate::PlanningScreen;
@@ -15,19 +12,12 @@ use gpui::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Keep a scroll container on the axis it actually scrolls.
-///
-/// GPUI otherwise moves a horizontal-only container sideways from a vertical
-/// wheel delta (and a vertical-only one down from a sideways swipe). The board
-/// nests the two, so without this a trackpad scroll down a column also slid the
-/// whole board sideways. Matching the web, each container now only consumes its
-/// own axis; a column's card list only ever scrolls vertically.
+/// GPUI otherwise scrolls a single-axis container from the other axis's wheel delta.
 pub(super) fn scroll_on_own_axis<E: Styled>(mut element: E) -> E {
     element.style().restrict_scroll_to_axis = Some(true);
     element
 }
 
-/// The board's horizontal strip of columns.
 pub(super) fn board_columns(columns: Vec<AnyElement>) -> impl Styled + IntoElement {
     scroll_on_own_axis(
         div()
@@ -188,8 +178,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// One row of a column's virtualized list: the card, with the gap below
-    /// it, and only the neighbours its ↑ ↓ buttons step past.
     fn render_column_card(
         &self,
         indices: &[usize],

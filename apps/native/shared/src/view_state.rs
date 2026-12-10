@@ -1,7 +1,3 @@
-//! What each built-in view saves in the window's state file, under its view
-//! id in [`ViewState::views`], and the reading of a state file written before
-//! views owned their state.
-
 use crate::planning::board::BoardFilters;
 use crate::surface::{ViewId, ViewState};
 use serde::{Deserialize, Serialize};
@@ -14,8 +10,7 @@ pub struct EngineeringState {
     pub workstream_id: Option<String>,
     /// The detail tab, by key (`activity`, `task`, `stages`, `changes`, `memory`, `verify`, `ci`, `terminal`).
     pub tab: Option<String>,
-    /// Sidebar groups the user opened or closed, by key (`ready`,
-    /// `archived`…). Missing keys use the default.
+    /// By key (`ready`, `archived`…); missing keys use the default.
     pub groups: BTreeMap<String, bool>,
 }
 
@@ -27,7 +22,6 @@ pub struct PlanningState {
     pub tab: Option<String>,
     /// The MCP whose access drawer is open on the MCPs tab.
     pub mcp: Option<String>,
-    /// The board's search, reveal toggles, scope and "who you are".
     pub board: BoardFilters,
 }
 
@@ -41,7 +35,7 @@ pub struct DesignState {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectsState {
-    /// The project page open; `None` is the cross-project home.
+    /// `None` is the cross-project home.
     pub detail_id: Option<String>,
     pub tab: Option<String>,
     /// The cross-project home on show: the Head of Product or the portfolio.
@@ -64,9 +58,7 @@ struct Legacy {
     planning_board: BoardFilters,
 }
 
-/// A state file's text as the current [`ViewState`]. A file that has no
-/// `views` yet is the flat one, whose per-screen fields move under the
-/// built-in view ids so an upgrade keeps the user's place.
+/// A file with no `views` yet is the flat one; its fields move under the built-in view ids.
 pub fn parse(text: &str) -> Option<ViewState> {
     let value: Value = serde_json::from_str(text).ok()?;
     let mut state: ViewState = serde_json::from_value(value.clone()).ok()?;

@@ -1,6 +1,3 @@
-//! What this server answers for a request no route of its own takes: a CORS
-//! preflight, or the 404 Fastify answered.
-
 use axum::extract::{Request, State};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::Next;
@@ -9,7 +6,6 @@ use axum::response::{IntoResponse, Response};
 use crate::http::route_not_found;
 use crate::state::AppState;
 
-/// Every response says who answered it: `rust`, this server.
 pub const SERVED_BY: &str = "x-autopilot-served-by";
 
 fn served_by(mut response: Response, side: &'static str) -> Response {
@@ -17,7 +13,6 @@ fn served_by(mut response: Response, side: &'static str) -> Response {
     response
 }
 
-/// Marks the responses of the routes this server owns.
 pub async fn served_by_rust(request: Request, next: Next) -> Response {
     let response = next.run(request).await;
     if response.headers().contains_key(SERVED_BY) {
@@ -26,7 +21,6 @@ pub async fn served_by_rust(request: Request, next: Next) -> Response {
     served_by(response, "rust")
 }
 
-/// A request no route takes: a preflight, or a 404 for a caller who passed auth.
 pub async fn unrouted(State(state): State<AppState>, request: Request) -> Response {
     if request.method() == Method::OPTIONS {
         return served_by(preflight(&request, &state), "rust");
@@ -37,9 +31,7 @@ pub async fn unrouted(State(state): State<AppState>, request: Request) -> Respon
     served_by(route_not_found(&request), "rust")
 }
 
-/// `@fastify/cors`'s preflight with its defaults: with auth off any origin is
-/// reflected with the headers it asks for; with auth on CORS is off and a
-/// preflight finds no route.
+/// With auth off any origin is reflected; with auth on CORS is off and a preflight finds no route.
 fn preflight(request: &Request, state: &AppState) -> Response {
     if state.config.auth.api_token.is_some() {
         return route_not_found(request);
@@ -61,8 +53,6 @@ fn preflight(request: &Request, state: &AppState) -> Response {
     response
 }
 
-/// CORS for the routes this server answers, as `@fastify/cors` did: with auth
-/// off any origin is reflected, with auth on none is.
 pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let origin = request.headers().get(header::ORIGIN).cloned();
     let response = next.run(request).await.into_response();

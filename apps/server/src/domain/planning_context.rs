@@ -1,9 +1,3 @@
-//! What a PM or breakout turn reads of its project: port of
-//! `PlanningService.readContext` (`apps/api/src/domain/planning.ts`), the turn
-//! brief (`planning-brief.ts`), the workstreams as the PM reads them
-//! (`planning-workstreams.ts`) and the repository freshness they carry
-//! (`repositoryFreshness`, `projectRepositorySync`).
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -22,7 +16,7 @@ use crate::domain::{initiatives, memory, planning, project_mcps, project_tasks, 
 
 /// How much of a worker's last reply the PM reads.
 const WORKSTREAM_REPLY_EXCERPT: usize = 4000;
-/// A reading not confirmed for this long is stale (`REPOSITORY_STALE_AFTER_MS`).
+/// A reading not confirmed for this long is stale.
 const REPOSITORY_STALE_AFTER_MS: f64 = 5.0 * 60_000.0;
 const DECISION_WORKSTREAM_STATUSES: &[&str] = &["needs_action", "failed"];
 const CLOSED_TASK_STATUSES: &[&str] = &["done", "cancelled"];
@@ -35,11 +29,9 @@ pub const TURN_BRIEF_HINT: &str = "This is the turn brief: what needs a decision
 
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 
-/// Why a context read failed, as the PM is told: a domain refusal keeps its
-/// message, anything else is the platform's fault (`contextReadError`).
+/// A domain refusal keeps its message; anything else is the platform's fault.
 pub struct ContextError(pub String);
 
-/// `object[key]` with `undefined` left out, as an object literal built from it serializes.
 fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
     if let Some(value) = value {
         out.insert(key.to_string(), value.clone());
@@ -54,12 +46,11 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// `String(value ?? "unknown")` as a count key.
 fn count_key(value: Option<&Value>) -> String {
     js::to_string(value).unwrap_or_else(|| "unknown".into())
 }
 
-/// Count items by a field, for the history the brief does not list (`countBy`).
+/// For the history the brief does not list.
 pub fn count_by(items: &[Value], field: &str) -> Value {
     let mut counts = Map::new();
     for item in items {
@@ -69,8 +60,6 @@ pub fn count_by(items: &[Value], field: &str) -> Value {
     }
     Value::Object(counts)
 }
-
-/* Repository freshness */
 
 fn reading_freshness(checked_at: Option<String>, attempted_at: Option<String>, error: Option<String>, now: f64) -> Value {
     let checked = checked_at.as_deref().and_then(js::parse_date_ms);
@@ -82,7 +71,7 @@ fn reading_freshness(checked_at: Option<String>, attempted_at: Option<String>, e
     })
 }
 
-/// Each workstream's recorded readings, by workstream id (`repositoryFreshness`).
+/// By workstream id.
 pub async fn repository_freshness(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, Map<String, Value>>> {
     let mut result: HashMap<String, Map<String, Value>> = HashMap::new();
     if workstream_ids.is_empty() {
@@ -102,7 +91,6 @@ pub async fn repository_freshness(db: &PgPool, workstream_ids: &[String]) -> sql
     Ok(result)
 }
 
-/// `freshnessSummary` over the open workstreams and the tracker connections.
 fn freshness_summary(tracked: &[&Value], trackers: Vec<Value>) -> Value {
     let mut oldest: Option<String> = None;
     let mut stale = Vec::new();
@@ -123,7 +111,7 @@ fn freshness_summary(tracked: &[&Value], trackers: Vec<Value>) -> Value {
     json!({ "oldestCheckedAt": oldest, "staleAfterSeconds": REPOSITORY_STALE_AFTER_MS / 1000.0, "stale": stale, "trackers": trackers })
 }
 
-/// `projectRepositorySync`: the open workstreams' readings summarised and when each tracker connection last synced.
+/// The open workstreams' readings summarised and when each tracker connection last synced.
 async fn project_repository_sync(db: &PgPool, project_id: &str, workstreams: &[Value]) -> sqlx::Result<Value> {
     let trackers = sqlx::query(
         "select provider, name, last_synced_at from project_integrations
@@ -146,9 +134,7 @@ async fn project_repository_sync(db: &PgPool, project_id: &str, workstreams: &[V
     Ok(freshness_summary(&open, trackers))
 }
 
-/* Workstreams as the PM reads them */
-
-/// `pmRepository`: the branch, its change request and CI as the forge last reported them; null without a branch or link.
+/// As the forge last reported them; null without a branch or link.
 fn pm_repository(workstream: &Value, freshness: Option<&Map<String, Value>>) -> Value {
     let branch = workstream.get("branch").and_then(Value::as_str).unwrap_or_default();
     let present = |key: &str| workstream.get(key).is_some_and(|value| !value.is_null());
@@ -196,7 +182,6 @@ fn pm_repository(workstream: &Value, freshness: Option<&Map<String, Value>>) -> 
     })
 }
 
-/// `text?.slice(0, max) ?? null` over a nullable string field.
 fn excerpt(value: Option<&Value>, max: usize) -> Value {
     match value.and_then(Value::as_str) {
         Some(text) => json!(js::truncate(text, max)),
@@ -204,7 +189,6 @@ fn excerpt(value: Option<&Value>, max: usize) -> Value {
     }
 }
 
-/// `pmWorkstream`: a workstream with the worker's latest reply and its repository.
 fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&Map<String, Value>>) -> Value {
     let mut out = Map::new();
     put(&mut out, "id", workstream.get("id"));
@@ -237,7 +221,7 @@ fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&
     Value::Object(out)
 }
 
-/// The final reply each workstream's worker gave, by workstream id (`latestWorkstreamReplies`).
+/// By workstream id.
 pub(crate) async fn latest_workstream_replies(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, String>> {
     if workstream_ids.is_empty() {
         return Ok(HashMap::new());
@@ -260,9 +244,7 @@ pub(crate) async fn latest_workstream_replies(db: &PgPool, workstream_ids: &[Str
     Ok(replies)
 }
 
-/* The context */
-
-/// `initiativesForContext`: each open initiative whole enough to reason about, the signed-off ones counted.
+/// Each open initiative whole enough to reason about; signed-off ones only counted.
 fn initiatives_for_context(initiatives: &[Value]) -> Value {
     let open: Vec<&Value> = initiatives.iter().filter(|initiative| text(initiative, "status") != "signed_off").collect();
     let views: Vec<Value> = open
@@ -314,7 +296,6 @@ fn initiatives_for_context(initiatives: &[Value]) -> Value {
     json!({ "open": views, "signedOff": initiatives.len() - open.len() })
 }
 
-/// `pmApplications` over `resolvedApplications`: each with its repository's id and name.
 async fn pm_applications(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<Value>> {
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
     let applications = project_applications(&configuration.map(|configuration| stored_json(&configuration)).unwrap_or(Value::Null));
@@ -336,7 +317,7 @@ async fn pm_applications(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<Valu
         .collect())
 }
 
-/// `pmMcps`: presence of each credential, never a value, and the agents a server may be granted to.
+/// Presence of each credential, never a value.
 async fn pm_mcps(db: &PgPool, project_id: &str) -> Result<Map<String, Value>> {
     let mut conn = db.acquire().await?;
     let Some(view) = project_mcps::list_project_mcps(&mut conn, project_id).await? else { return Ok(Map::new()) };
@@ -432,17 +413,14 @@ fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::Chain
     put(&mut out, "worker", task.pointer("/worker/label"));
     put(&mut out, "workerBlocking", task.pointer("/worker/blocking"));
     put(&mut out, "progress", task.get("progress"));
-    // The ticket's chain, only where it says more than `workstreams` does: an
-    // archived workstream or more than one (a continuation on another harness).
+    // The chain only where it says more than `workstreams`: an archived workstream or a continuation.
     if let Some(chain) = chains.get(text(task, "id")).filter(|chain| chain.len() > 1 || chain.iter().any(|ws| ws.archived)) {
         out.insert("history".into(), TicketChain::new(chain).view(false, &HashMap::new()));
     }
     Value::Object(out)
 }
 
-/// `PlanningService.context`: the complete live read of one project, as the
-/// PM's turns and its context tool read it. A domain refusal keeps its
-/// message; a fault is reported as a retry (`contextReadError`).
+/// A domain refusal keeps its message; a fault is reported as a retry.
 pub async fn context(db: &PgPool, project_id: &str, selected_memory: Option<&Value>) -> Result<std::result::Result<Value, ContextError>> {
     match read_context(db, project_id, selected_memory).await {
         Ok(Some(context)) => Ok(Ok(context)),
@@ -631,8 +609,6 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
     Ok(Some(Value::Object(out)))
 }
 
-/* The turn brief */
-
 /// Drop empty fields so a compact index stays compact.
 fn compact(row: &Value) -> Value {
     let Some(map) = row.as_object() else { return row.clone() };
@@ -649,7 +625,6 @@ fn compact(row: &Value) -> Value {
     )
 }
 
-/// `compact` over an object built from optional fields: a missing one is `undefined`, never kept.
 fn compact_of(fields: Vec<(&str, Option<Value>)>) -> Value {
     let mut out = Map::new();
     for (key, value) in fields {
@@ -726,8 +701,7 @@ fn harness_account(account: &Value) -> Value {
     ])
 }
 
-/// `turnBrief`: what needs a decision, what is open or moving, the note inbox
-/// and the usable harnesses; settled history only counted.
+/// Settled history is only counted.
 pub fn turn_brief(context: &Value) -> Value {
     let tasks = list(context.get("tasks"));
     let workstreams = list(context.get("workstreams"));
@@ -836,13 +810,11 @@ pub fn turn_brief(context: &Value) -> Value {
     ])
 }
 
-/// The brief a PM or breakout reads, after the hint naming the context tool (`briefLines`).
+/// Follows the hint naming the context tool.
 pub fn brief_lines(context: &Value) -> [String; 2] {
     [TURN_BRIEF_HINT.to_string(), js::stringify_pretty(&turn_brief(context))]
 }
-/// One ticket's whole chain for the ticket read: every workstream on it,
-/// archived ones too, with every run, the harness it ran on, its error, the
-/// worker's latest reply and the change request, and what the chain came to.
+/// Archived workstreams too, with every run, its harness and error, the latest reply and the change request.
 pub async fn ticket_history_view(db: &PgPool, task_id: &str) -> Result<Value> {
     let chains = ticket_history::load_chains(db, &[task_id.to_string()]).await?;
     let chain = chains.get(task_id).map(Vec::as_slice).unwrap_or_default();
@@ -855,8 +827,7 @@ const WORKSTREAM_CONVERSATION_TYPES: [&str; 3] = ["user.message", "agent.message
 const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
 pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
 
-/// One workstream as the PM reads it: its state, the worker's latest reply
-/// and the conversation; archived ones too (`workstreamConversation`).
+/// Archived ones too.
 pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) -> Result<std::result::Result<Value, String>> {
     let row: Option<(String, bool)> = sqlx::query_as("select id,archived from workstreams where id=$1 and project_id=$2").bind(id).bind(project_id).fetch_optional(db).await?;
     let Some((workstream_id, archived)) = row else { return Ok(Err(WORKSTREAM_NOT_IN_PROJECT.into())) };

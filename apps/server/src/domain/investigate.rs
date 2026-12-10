@@ -1,17 +1,4 @@
-//! The agent's investigation tool: `autopilot investigate
-//! targets|request|propose|run|read|watch|output|stop|note`, and the watches
-//! a run holds open. Port of the `Investigations` class in
-//! `apps/api/src/domain/investigate.ts` and of `investigateTool` in
-//! `commands.ts`.
-//!
-//! A target is a computer, an app on one, a live system reached through an
-//! environment grant, one of the user's logins, or the control plane. Every
-//! call is decided by the contracts' `check_investigation`, and a command
-//! runs through this server's hub on that computer (`investigate.exec`),
-//! outside any checkout. A watch is this process's memory: the request it
-//! sent and the lines that arrived, kept on the hub
-//! (`WorkerHub::investigations`). Settings › Access, the run brief's section
-//! and deciding an approval are in `investigations.rs`.
+//! The agent's investigation tool; a watch lives only in this process's memory (`WorkerHub::investigations`).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -45,7 +32,7 @@ use crate::domain::worker_hub::{InvestigateRequest, WorkerHub};
 use crate::domain::{discovery, repeat_report};
 use crate::stream;
 
-/// `defaultComputer`'s answer when the user's computer is known but runs no worker.
+/// `default_computer`'s answer when the user's computer is known but runs no worker.
 const USER_COMPUTER_HAS_NO_WORKER: &str = "\u{0}user-computer-has-no-worker";
 const NO_WORKER_ON_USER_COMPUTER: &str = "The user's computer runs no Autopilot worker, so nothing can run there. Ask the user to start one on it (in the checkout: `AUTOPILOT_REMOTE_URL=<control plane> AUTOPILOT_REMOTE_WORKER=1 pnpm dev`) and approve it, or to name another computer with --computer.";
 
@@ -63,7 +50,6 @@ const READ_ONLY_POSTGRES: &str = "-c default_transaction_read_only=on";
 const TOOL_ERRORS_LIMIT: i64 = 50;
 const WAITING: &str = "Waiting for the user's decision in Autopilot.";
 
-/// The watches open on this server, and the runs already told that their project runs in bypass mode.
 #[derive(Default)]
 pub struct Watches {
     /// In the order they started, as the watching bar lists them.
@@ -90,7 +76,6 @@ impl Watches {
     }
 }
 
-/// The run a call came from, kept by a watch after the request that started it.
 #[derive(Clone)]
 struct RunIds {
     workstream_id: String,
@@ -136,7 +121,7 @@ struct Details {
 }
 
 impl Details {
-    /// `parseDetails`: a stored or proposed target's details, read leniently.
+    /// A stored or proposed target's details, read leniently.
     fn parse(raw: &Value) -> Details {
         let raw = match stored_json(raw) {
             Value::Object(map) => map,
@@ -195,12 +180,10 @@ impl Target {
     }
 }
 
-/// `String(row.x ?? "")`.
 fn field(map: &Map<String, Value>, key: &str) -> String {
     js::to_string(map.get(key).filter(|value| !value.is_null())).unwrap_or_default()
 }
 
-/// `text(body.a ?? body.b, max)`.
 fn text_of(body: &Map<String, Value>, first: &str, second: &str, max: usize) -> String {
     text(body.get(first).filter(|value| !value.is_null()).or_else(|| body.get(second)), max)
 }
@@ -213,7 +196,6 @@ fn refuse(error: impl Into<String>) -> Result<ToolAnswer> {
     Ok(Err(Refusal::new(error)))
 }
 
-/// `{ decision: "pending", approvalId, message }`.
 fn pending(approval_id: &str, message: &str) -> Value {
     json!({ "decision": "pending", "approvalId": approval_id, "message": message })
 }
@@ -222,12 +204,10 @@ fn reaches() -> Vec<&'static str> {
     INVESTIGATION_REACHES.iter().map(|reach| reach.as_str()).collect()
 }
 
-/// What a run, watch or command on the control plane is told: it answers reads only.
 fn control_plane_reads_only() -> String {
     format!("The control plane answers reads: `autopilot investigate read --target \"{CONTROL_PLANE_TARGET_NAME}\" <{}>`.", CONTROL_PLANE_VIEWS.join("|"))
 }
 
-/// A line of a control-plane view: the facts that are known, joined.
 fn line(parts: &[Option<String>]) -> String {
     parts.iter().flatten().filter(|part| !js::trim(part).is_empty()).cloned().collect::<Vec<_>>().join(" · ")
 }
@@ -265,7 +245,6 @@ fn is_url(subject: &str) -> bool {
     URL.is_match(js::trim(subject))
 }
 
-/// The command a read runs: a folder is listed, a file's tail shown, a URL fetched.
 fn read_command(subject: &str, lines: i64) -> String {
     if is_url(subject) {
         return format!("curl -sS -i --max-time 20 -- {}", shell_path(js::trim(subject)));
@@ -286,7 +265,6 @@ fn capped(text: &str) -> String {
     cap_investigation_output(&redact(text), INVESTIGATION_OUTPUT_LIMIT)
 }
 
-/// `Math.min(Math.max(Math.floor(Number(value)) || fallback, low), high)`.
 fn clamp_number(value: Option<&Value>, fallback: f64, low: f64, high: f64) -> f64 {
     let floored = js::to_number(value).floor();
     let picked = if floored.is_nan() || floored == 0.0 { fallback } else { floored };
@@ -335,14 +313,12 @@ async fn applicable_rules(db: &PgPool, project_id: &str, runtime_id: &str) -> sq
         .collect())
 }
 
-/// The calls the agent's tool answers, over this server's hub.
 pub struct Investigate<'a> {
     pub db: &'a PgPool,
     pub hub: &'a Arc<WorkerHub>,
 }
 
 impl Investigate<'_> {
-    /// `investigateTool`: one operation for the run behind the token, refused per operation as the TypeScript tool did.
     pub async fn tool(&self, run: &AgentRun, op: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
         let task_id = run.ws.get("project_task_id").filter(|id| js::truthy(Some(id))).map(|_| field(&run.ws, "project_task_id"));
         let answer = match op {
@@ -374,7 +350,6 @@ impl Investigate<'_> {
         Ok(answer)
     }
 
-    /// `investigate targets`: the project's targets and the computers it can use.
     async fn targets(&self, run: &AgentRun) -> Result<ToolAnswer> {
         let (_, configuration) = project(self.db, &run.project_id).await?;
         let online = self.hub.online_runtime_ids();
@@ -409,8 +384,7 @@ impl Investigate<'_> {
         }))
     }
 
-    /// The computer a request means when it names none: the one the user is
-    /// working from, else the one this run is on.
+    /// The computer the user is working from, else the one this run is on.
     async fn default_computer(&self, run: &AgentRun) -> Result<String> {
         if let Some((id, _)) = user_runtime(self.db).await? {
             return Ok(id);
@@ -422,14 +396,12 @@ impl Investigate<'_> {
         Ok(run.runtime_id.clone().unwrap_or_default())
     }
 
-    /// The computer a body names, else the default one.
     async fn wanted_computer(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<std::result::Result<(String, String), String>> {
         let named = text(body.get("computer"), 200);
         let value = if named.is_empty() { self.default_computer(run).await? } else { named };
         self.resolve_computer(&value, run).await
     }
 
-    /// An approved computer, by id or name.
     async fn resolve_computer(&self, value: &str, run: &AgentRun) -> Result<std::result::Result<(String, String), String>> {
         let rows: Vec<(String, Option<String>)> =
             sqlx::query_as("select id, name from runtimes where approval_state = 'approved' and removed_at is null order by name asc").fetch_all(self.db).await?;
@@ -552,8 +524,7 @@ impl Investigate<'_> {
         ok(json!({ "state": "pending", "targetId": target_id, "approvalId": approval_id, "message": "Waiting for the user to approve this target in Autopilot." }))
     }
 
-    /// `investigate request --kind system`: a database, an API or a deployment,
-    /// reached through a ready grant, whose identity approval is the read approval.
+    /// A database, an API or a deployment reached through a ready grant, whose identity approval is the read approval.
     async fn request_system(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<ToolAnswer> {
         let name = text_of(body, "name", "target", 200);
         if name.is_empty() {
@@ -634,7 +605,6 @@ impl Investigate<'_> {
         }))
     }
 
-    /// `investigate propose`: an agent identity for an environment no grant covers yet.
     /// Nothing waits here, since setup can take a person's time.
     async fn propose(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<ToolAnswer> {
         let input: Map<String, Value> =
@@ -716,8 +686,7 @@ impl Investigate<'_> {
         ok(json!({ "state": "pending", "targetId": target_id, "approvalId": approval_id, "message": "Waiting for the user to approve the control plane as a target in Autopilot." }))
     }
 
-    /// The first use of one of the user's logins on a computer asks: a `login`
-    /// target, approved with a reach. Later reads through it don't ask.
+    /// The first use of one of the user's logins on a computer asks; later reads through it don't.
     async fn request_login(&self, run: &AgentRun, login: &str, (computer_id, computer_name): &(String, String), why: &str) -> Result<ToolAnswer> {
         let name = investigation_login_target_name(login);
         let key = investigation_name_key(&name);
@@ -771,7 +740,6 @@ impl Investigate<'_> {
         }))
     }
 
-    /// The approved target a call names, on the computer it runs on.
     async fn resolve_target(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<std::result::Result<Target, String>> {
         let wanted = text(body.get("target"), 200);
         if wanted.is_empty() {
@@ -929,7 +897,6 @@ impl Investigate<'_> {
         ok(json!({ "decision": "pending", "approvalId": approval_id, "parts": check.parts, "prefix": check.prefix, "message": "This needs the user's decision in Autopilot." }))
     }
 
-    /// A pending approval of this run bound to exactly this call.
     async fn pending_approval(&self, run: &AgentRun, action: &str, target_id: &str, op: &str, subject: &str) -> sqlx::Result<Option<String>> {
         let rows: Vec<(String, Option<Value>)> = sqlx::query_as("select id, scope from approvals where run_id = $1 and action = $2 and status = 'pending'")
             .bind(&run.run_id)
@@ -939,7 +906,6 @@ impl Investigate<'_> {
         Ok(rows.into_iter().find(|(_, scope)| binds(&stored_object(scope.clone()), target_id, op, subject)).map(|(id, _)| id))
     }
 
-    /// The gate every call goes through: allowed, asked, or refused.
     async fn gate(&self, run: &AgentRun, target: &Target, op: InvestigationOp, subject: &str, approval_id: &str, command: bool) -> Result<Gate> {
         let op_name = if op == InvestigationOp::Read { "read" } else { "run" };
         let (check, mode) = self.decide(run, target, op, subject, command).await?;
@@ -985,8 +951,7 @@ impl Investigate<'_> {
         Ok(Gate::Go { mode, decision: InvestigationBehavior::Allow, write: false })
     }
 
-    /// A write through a live-system target's grant: an `access_write` approval
-    /// bound to this target and exact command, used once.
+    /// An `access_write` approval bound to this target and exact command, used once.
     #[allow(clippy::too_many_arguments)]
     async fn live_write_gate(&self, run: &AgentRun, target: &Target, op: &str, subject: &str, approval_id: &str, check: &InvestigationCheck, mode: InvestigationMode) -> Result<Gate> {
         let target_id = target.id();
@@ -1040,8 +1005,7 @@ impl Investigate<'_> {
         }))))
     }
 
-    /// What a command on this target runs with: for a live system, its grant's
-    /// credential (checked on every call) and, for a read, a read-only Postgres session.
+    /// A live system runs with its grant's credential (checked on every call) and, for a read, a read-only Postgres session.
     async fn exec_options(&self, target: &Target, write: bool) -> Result<std::result::Result<ExecOptions, Refusal>> {
         if target.kind() != "system" {
             return Ok(Ok(ExecOptions::default()));
@@ -1073,7 +1037,6 @@ impl Investigate<'_> {
         }))
     }
 
-    /// `investigate run`: a command on the target's computer.
     async fn run(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<ToolAnswer> {
         let target = match self.resolve_target(run, body).await? {
             Ok(target) => target,
@@ -1092,7 +1055,6 @@ impl Investigate<'_> {
         }
     }
 
-    /// `investigate read`: a file's tail, a folder's listing or a local URL.
     async fn read(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<ToolAnswer> {
         let target = match self.resolve_target(run, body).await? {
             Ok(target) => target,
@@ -1209,7 +1171,7 @@ impl Investigate<'_> {
         let (progress, mut lines) = tokio::sync::mpsc::unbounded_channel::<String>();
         let collector = {
             let shared = shared.clone();
-            tokio::spawn(async move {
+            crate::profile_scope::spawn(async move {
                 while let Some(line) = lines.recv().await {
                     let mut watch = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     watch.lines.push(redact(&line));
@@ -1224,7 +1186,7 @@ impl Investigate<'_> {
         let (db, hub) = (self.db.clone(), self.hub.clone());
         let command = if path.is_empty() { given } else { watch_log_command(&path) };
         let finished = Finished { target: target.clone(), subject, mode, decision, op: format!("watch {op_name}") };
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             let cwd = target.details.cwd();
             let answer = hub
                 .investigate_exec(InvestigateRequest {
@@ -1252,8 +1214,7 @@ impl Investigate<'_> {
         }))
     }
 
-    /// `investigate read --target "Autopilot control plane" <view>`: answered
-    /// from the control plane's own records, scoped to the run's project. Read only.
+    /// Answered from the control plane's own records, scoped to the run's project. Read only.
     async fn control_plane_read(&self, run: &AgentRun, target: &Target, subject: &str) -> Result<ToolAnswer> {
         let view = subject.to_lowercase();
         if !CONTROL_PLANE_VIEWS.contains(&view.as_str()) {
@@ -1274,7 +1235,6 @@ impl Investigate<'_> {
         ok(fields)
     }
 
-    /// Every registered computer: online or not, what it can run and the worker it runs.
     async fn control_plane_runtimes(&self) -> Result<(Vec<Value>, Vec<String>)> {
         let online = self.hub.online_runtime_ids();
         let rows = rows(
@@ -1368,7 +1328,6 @@ impl Investigate<'_> {
         Ok((items, lines))
     }
 
-    /// `investigate output`: the lines a watch has seen since `since`.
     fn output(&self, run: &AgentRun, body: &Map<String, Value>) -> ToolAnswer {
         let Some(shared) = self.hub.investigations.get(&text(body.get("watchId"), 80)) else { return Err(Refusal::new("Unknown watch")) };
         let watch = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1445,8 +1404,7 @@ impl Investigate<'_> {
         Ok(out)
     }
 
-    /// `autopilot investigate note`: a repeat report's investigation run writes
-    /// why the earlier fixes didn't hold on the ticket.
+    /// A repeat report's investigation run writes why the earlier fixes didn't hold on the ticket.
     async fn note(&self, run: &AgentRun, body: &Map<String, Value>) -> Result<ToolAnswer> {
         let task_id = run.ws.get("project_task_id").and_then(Value::as_str);
         let recorded = match repeat_report::record_investigation_note(self.db, task_id, &run.workstream_id, &run.run_id, body).await? {
@@ -1478,7 +1436,6 @@ struct Outcome {
     exit_code: Option<Value>,
 }
 
-/// What a finished watch records.
 struct Finished {
     target: Target,
     subject: String,
@@ -1487,7 +1444,6 @@ struct Finished {
     op: String,
 }
 
-/// Whether an approval's scope names exactly this call.
 fn binds(scope: &Map<String, Value>, target_id: &str, op: &str, subject: &str) -> bool {
     let scope_op = scope.get("op").filter(|op| !op.is_null()).map_or("run".to_string(), |op| js::to_string(Some(op)).unwrap_or_default());
     scope.get("targetId").and_then(Value::as_str) == Some(target_id) && scope.get("command").and_then(Value::as_str) == Some(subject) && scope_op == op
@@ -1563,7 +1519,6 @@ async fn finish_watch(db: &PgPool, hub: &WorkerHub, shared: &Mutex<Watch>, finis
     record(db, hub, &run, &finished.target, &finished.op, &finished.subject, finished.mode, finished.decision, Outcome { ok, output, exit_code: None }).await
 }
 
-/// Where each of the project's repositories is checked out, and which have no recorded checkout.
 async fn control_plane_checkouts(db: &PgPool, project_id: &str) -> Result<(Vec<Value>, Vec<String>)> {
     let repos = rows(db, "select id, name, remote_url, source_path, default_branch from repos where project_id = $1 order by sort_order asc, name asc", &[project_id]).await?;
     let repo_ids: Vec<String> = repos.iter().map(|repo| field(repo, "id")).collect();

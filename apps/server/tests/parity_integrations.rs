@@ -1,16 +1,3 @@
-//! Project integrations, the built-in plugins' routes and the OAuth sign-ins,
-//! held to the answers the TypeScript API gave (see `docs/server.md`, "The
-//! plugin host").
-//!
-//! `integrations` covers saving, syncing and deleting tracker connections
-//! (the real GitHub Issues tracker, pointed at a local stub by its
-//! `apiBaseUrl`), the rows and published views they leave, the sync route, a
-//! built-in plugin's routes on and off, and a worker renewing its forge
-//! credential. `mcp-oauth` is a project MCP server's browser sign-in against
-//! a stub authorization server: discovery, registration, the authorization
-//! URL, the callback and what it stores. Every request the stub receives is
-//! part of the recording.
-
 mod support;
 
 use std::sync::{Arc, Mutex};
@@ -21,7 +8,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use support::parity::{command, id_of, rows_json, Check};
 use support::{failing_clis, start_with, Database, Server};
 
-/// Every request a stub received, in order.
 type Seen = Arc<Mutex<Vec<Value>>>;
 
 struct Stub {
@@ -99,7 +85,6 @@ fn issue(number: u64, title: &str, state: &str) -> Value {
     })
 }
 
-/// GitHub's issues endpoint, and an MCP server with its authorization server.
 fn answer(base: &str, request: &Request) -> (u16, Vec<(&'static str, String)>, String) {
     let path = request.path.split('?').next().unwrap_or_default();
     let json = |status: u16, body: Value| (status, vec![("content-type", "application/json".to_string())], body.to_string());
@@ -182,8 +167,6 @@ async fn stub() -> Stub {
     Stub { port, seen }
 }
 
-/// What differs between runs but is not under test: the stub's port and the
-/// random state and PKCE challenge in an authorization URL.
 fn masked_text(text: &str, stub: &Stub) -> String {
     let random = regex::Regex::new(r"(state|code_challenge)=[A-Za-z0-9_-]{20,}").unwrap();
     let text = text.replace(&format!("127.0.0.1:{}", stub.port), "<stub>").replace(&format!("127.0.0.1%3A{}", stub.port), "<stub>");
@@ -372,7 +355,6 @@ async fn integrations(server: &Server, db: &sqlx::PgPool, stub: &Stub) -> Vec<St
     let revoked = id_of(&revoked, "/result/integration/id");
     step(&mut check, stub, "POST", "/api/commands", Some(command("project.integration.sync", json!({ "projectId": "proj_int", "integrationId": revoked })))).await;
     rows(&mut check, db, stub, "connections after a refused credential", INTEGRATION_ROWS).await;
-    // What the writes published.
     step(&mut check, stub, "GET", "/api/projects/proj_int/integrations", None).await;
 
     step(&mut check, stub, "POST", "/api/commands", Some(command("project.integration.delete", json!({ "projectId": "proj_int", "integrationId": "int_missing" })))).await;
@@ -385,7 +367,6 @@ async fn integrations(server: &Server, db: &sqlx::PgPool, stub: &Stub) -> Vec<St
     check.finish()
 }
 
-/// A native plugin's routes, and the 404 they answer while it is off.
 async fn plugin_routes(check: &mut Check<'_>, stub: &Stub) {
     step(check, stub, "GET", "/api/integrations/github/oauth/status", None).await;
     step(check, stub, "GET", "/api/canvas/proj_gone", None).await;
@@ -400,7 +381,6 @@ async fn plugin_routes(check: &mut Check<'_>, stub: &Stub) {
     assert_eq!(refused.status().as_u16(), 401, "a plugin route is checked like the server's own");
 }
 
-/// A worker renewing its lease's forge credential.
 async fn forge_access(check: &mut Check<'_>, stub: &Stub) {
     let path = "/api/agent/tools/forge-access";
     for (token, body) in [

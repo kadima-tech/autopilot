@@ -1,8 +1,3 @@
-//! The planning chat's backend: the PM or breakout conversation's chat ref,
-//! composer, sends, stop and decisions over `/api/planning/conversations`.
-//! Planning's conversations use it, and so does any view that hosts a
-//! breakout of its own (the design canvas's agent).
-
 use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
@@ -18,9 +13,7 @@ use autopilot_shared::stream::StreamMessage;
 
 pub struct PlanningBackend {
     conversation: PlanningConversation,
-    /// What the composer says while the agent works, when the host names it.
     working: Option<&'static str>,
-    /// What the idle composer asks for, when the host names it.
     placeholder: Option<&'static str>,
 }
 
@@ -33,13 +26,11 @@ impl PlanningBackend {
         }
     }
 
-    /// Say what the idle composer asks for ("Feedback for the next round…").
     pub fn placeholder(mut self, text: &'static str) -> Self {
         self.placeholder = Some(text);
         self
     }
 
-    /// Say what the agent is called while it works ("Design agent is working…").
     pub fn working(mut self, label: &'static str) -> Self {
         self.working = Some(label);
         self
@@ -77,8 +68,6 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn extras(&self, _: &ApiClient, view: &ChatPage) -> ApiResult<Extras> {
-        // A fetch or command the agent asked to run waits on an approval card
-        // pinned above the composer, as in a design or engineering chat.
         let approvals = open_approvals(&view.entries, view.turn.as_ref());
         Ok(Extras {
             locked: self.conversation.is_external(),
@@ -127,7 +116,7 @@ impl ChatBackend for PlanningBackend {
         decision: &str,
         _: &RequestFields,
     ) -> Outcome {
-        // A PM's fetch or a canvas agent's command waits on an approval card, decided like a workstream's.
+        // `apv_` targets are approvals.
         if target.starts_with("apv_") {
             if let Some(command) = approval_command(target, decision) {
                 return command.run(client).map(|_| None);

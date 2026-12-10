@@ -1,11 +1,7 @@
 //! Initiatives: the PM's living account of one outcome above its tickets.
-//!
-//! An initiative composes tickets, follow-ups, checks, watched metrics, flags
-//! and cleanup items and walks four phases. A phase or an item is only checked
-//! off with evidence the control plane verifies; ticket status stays the
-//! delivery truth for a ticket.
+//! A phase or an item is only checked off with evidence the control plane verifies.
 
-use crate::contract;
+use crate::{contract, view};
 
 #[contract]
 pub enum InitiativePhase {
@@ -121,17 +117,164 @@ impl InitiativeStatus {
         }
     }
 
-    /// `attention` waits on someone, `good` is settled.
-    pub fn tone(self) -> &'static str {
+    pub fn tone(self) -> InitiativeTone {
         match self {
-            InitiativeStatus::NeedsCheck | InitiativeStatus::NeedsCleanup => "attention",
-            InitiativeStatus::Ready | InitiativeStatus::SignedOff => "good",
-            InitiativeStatus::InProgress | InitiativeStatus::Watching => "info",
+            InitiativeStatus::NeedsCheck | InitiativeStatus::NeedsCleanup => InitiativeTone::Attention,
+            InitiativeStatus::Ready | InitiativeStatus::SignedOff => InitiativeTone::Good,
+            InitiativeStatus::InProgress | InitiativeStatus::Watching => InitiativeTone::Info,
         }
     }
 }
 
 pub const INITIATIVE_STATUSES: &[InitiativeStatus] = InitiativeStatus::ALL;
+
+/// Colour family a client draws a state in: `attention` waits on someone, `good` is settled.
+#[contract]
+pub enum InitiativeTone {
+    Info,
+    Attention,
+    Good,
+}
+
+/// `done` and `cancelled` are read from a linked ticket's status, never set: a cancelled ticket is closed without delivery.
+#[contract]
+pub enum InitiativeItemState {
+    Open,
+    Watching,
+    Active,
+    Done,
+    Cancelled,
+}
+
+impl From<InitiativeSettableState> for InitiativeItemState {
+    fn from(state: InitiativeSettableState) -> Self {
+        match state {
+            InitiativeSettableState::Open => InitiativeItemState::Open,
+            InitiativeSettableState::Watching => InitiativeItemState::Watching,
+            InitiativeSettableState::Active => InitiativeItemState::Active,
+        }
+    }
+}
+
+impl InitiativeItemState {
+    pub fn label(self) -> &'static str {
+        match self {
+            InitiativeItemState::Open => "Open",
+            InitiativeItemState::Watching => "Watching",
+            InitiativeItemState::Active => "Active",
+            InitiativeItemState::Done => "Done",
+            InitiativeItemState::Cancelled => "Cancelled",
+        }
+    }
+
+    pub fn tone(self) -> InitiativeTone {
+        match self {
+            InitiativeItemState::Open => InitiativeTone::Attention,
+            InitiativeItemState::Done => InitiativeTone::Good,
+            _ => InitiativeTone::Info,
+        }
+    }
+
+    /// Done, or a linked ticket that was cancelled. Only done items prove anything.
+    pub fn closed(self) -> bool {
+        matches!(self, InitiativeItemState::Done | InitiativeItemState::Cancelled)
+    }
+}
+
+/// Who made a change to an initiative: the PM agent or a person.
+#[contract]
+pub enum InitiativeActorKind {
+    Pm,
+    User,
+}
+
+/// Evidence as it was verified and stored.
+#[view]
+pub struct InitiativeEvidence {
+    pub kind: InitiativeEvidenceKind,
+    #[contract(rename = "ref")]
+    pub reference: String,
+    /// What a reader sees: the source and, after a dot, what it shows.
+    pub label: String,
+    pub note: String,
+    pub url: Option<String>,
+    pub verified_at: String,
+    pub verified_by: String,
+}
+
+#[view]
+pub struct InitiativeItemView {
+    pub id: String,
+    pub kind: InitiativeItemKind,
+    pub kind_label: String,
+    pub phase: InitiativePhase,
+    pub title: String,
+    pub owner: String,
+    pub task_id: Option<String>,
+    pub state: InitiativeItemState,
+    /// For a linked ticket, its board status ("In review"); else the state.
+    pub state_label: String,
+    pub tone: InitiativeTone,
+    pub evidence: Vec<InitiativeEvidence>,
+}
+
+#[view]
+pub struct InitiativePhaseView {
+    pub phase: InitiativePhase,
+    pub label: String,
+    pub required: bool,
+    /// Completed with evidence, and none of its items has opened since.
+    pub done: bool,
+    pub evidence: Vec<InitiativeEvidence>,
+    pub completed_at: Option<String>,
+    pub completed_by: Option<String>,
+    /// The items still keeping this phase open.
+    pub open_items: Vec<String>,
+}
+
+#[view]
+pub struct InitiativeEventView {
+    pub id: String,
+    pub actor_kind: InitiativeActorKind,
+    pub actor_name: String,
+    pub operation: String,
+    pub summary: String,
+    pub evidence: Vec<InitiativeEvidence>,
+    pub at: String,
+}
+
+/// Who signed an initiative off, when, and with what note.
+#[view]
+pub struct InitiativeSignOffView {
+    pub at: String,
+    pub by: String,
+    pub note: String,
+}
+
+/// An initiative as `GET /api/projects/:id/planning` returns it.
+#[view]
+pub struct InitiativeView {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub owner: String,
+    pub status: InitiativeStatus,
+    pub status_label: String,
+    pub tone: InitiativeTone,
+    /// One line on what is still open, for the row under the title.
+    pub headline: String,
+    pub open_items: usize,
+    pub phases: Vec<InitiativePhaseView>,
+    pub items: Vec<InitiativeItemView>,
+    pub signed_off: Option<InitiativeSignOffView>,
+    /// Every piece of evidence the completed phases and items rest on.
+    pub proof: Vec<InitiativeEvidence>,
+    /// The newest change, preferring one that linked evidence.
+    pub latest: Option<InitiativeEventView>,
+    pub events: Vec<InitiativeEventView>,
+    pub revision: i64,
+    pub updated_at: String,
+}
 
 pub const INITIATIVE_TITLE_MAX: usize = 160;
 pub const INITIATIVE_SUMMARY_MAX: usize = 300;
@@ -154,8 +297,7 @@ pub fn initiative_limits() -> serde_json::Value {
     })
 }
 
-/// Whether a phase still has to be completed: implementation always, the
-/// others once something in them is tracked or they were completed.
+/// Implementation is always required; other phases once something in them is tracked or they were completed.
 pub fn initiative_phase_required(phase: InitiativePhase, item_count: usize, completed: bool) -> bool {
     phase == InitiativePhase::Implementation || item_count > 0 || completed
 }

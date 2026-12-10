@@ -1,6 +1,3 @@
-//! Claude Code settings for a run: its own sandbox off, Autopilot's command
-//! allowed, the system scratch directory readable, and every other
-//! permission-gated call routed through Autopilot.
 
 use autopilot_worker_kit::process::APPROVAL_WAIT_MS;
 use autopilot_worker_kit::AdapterContext;
@@ -9,21 +6,15 @@ use serde_json::{json, Value};
 /// Claude tools that need a permission in `acceptEdits` mode; edits and reads never do.
 const CLAUDE_APPROVAL_MATCHER: &str = "Bash|WebFetch|WebSearch|mcp__.*";
 
-/// Autopilot's own command; every verb checks the run's grants on the
-/// control plane, so Claude need not ask before running it.
+/// Every verb checks the run's grants on the control plane, so Claude need not ask before running it.
 const AUTOPILOT_COMMAND_RULE: &str = "Bash(autopilot:*)";
 
-/// Claude Code's bash sandbox blocks the network except for listed domains,
-/// but a run installs dependencies and runs tests. The worktree (or
-/// OpenShell) is the isolation boundary, so every run turns it off.
+/// Claude Code's bash sandbox blocks the network, but runs install dependencies; the worktree or OpenShell is the boundary.
 pub fn base_settings() -> Value {
     json!({ "sandbox": { "enabled": false } })
 }
 
-/// The system scratch directories. A run writes screenshots and other
-/// throwaway files there and must be able to open them again; in
-/// `acceptEdits` mode Claude refuses any path outside the worktree unless it
-/// is listed, and a headless run has nobody to grant it.
+/// In `acceptEdits` mode Claude refuses any path outside the worktree unless listed, and a headless run has nobody to grant it.
 pub fn scratch_directories() -> Vec<String> {
     let mut dirs: Vec<String> = Vec::new();
     let temp = std::env::temp_dir();
@@ -38,10 +29,6 @@ pub fn scratch_directories() -> Vec<String> {
     dirs
 }
 
-/// Claude Code settings for a run: the scratch directories are reachable;
-/// with Autopilot's tools the run's own `autopilot` command is always
-/// allowed, and with an approval endpoint every other gated call goes
-/// through `autopilot approval hook`.
 pub fn claude_run_settings(ctx: &AdapterContext) -> Value {
     let mut settings = base_settings();
     settings["permissions"] = json!({ "additionalDirectories": scratch_directories() });

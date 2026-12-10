@@ -1,6 +1,3 @@
-//! The Engineering view's data: its workstream list, the selection and what
-//! the stream says about the workstream on show.
-
 use super::{Detail, EngineeringScreen, Tab};
 use crate::backend::WorkstreamBackend;
 use autopilot_chat::{chat_view, ApiChatSource};
@@ -21,7 +18,6 @@ impl EngineeringScreen {
         autopilot_kit::screen::fetch(&self.client, cx, request, apply);
     }
 
-    /// The app's data changed: a new project list, scope, providers or layout.
     pub(super) fn sync(&mut self, app: Workspace, cx: &mut Context<Self>) {
         let providers_changed = app.providers.len() != self.app.providers.len();
         if app.scope != self.app.scope {
@@ -55,8 +51,6 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// A fresh list from a snapshot. The selection survives it; with none,
-    /// the saved or first workstream is selected.
     fn set_workstreams(&mut self, list: Vec<Workstream>, cx: &mut Context<Self>) {
         let before = self.selected_status();
         self.workstreams = workstreams::merge_snapshot(&self.workstreams, list);
@@ -100,7 +94,6 @@ impl EngineeringScreen {
             workstreams::upsert(&mut self.workstreams, workstream, self.selected.as_deref());
         if selected {
             self.refresh_steps(before, cx);
-            // A run or a review moved the work on: the Stages tab reads again.
             if self.current_tab() == Tab::Stages {
                 self.stages.update(cx, |stages, cx| stages.refresh(cx));
             }
@@ -110,14 +103,12 @@ impl EngineeringScreen {
         }
     }
 
-    /// The chat takes its lock, pinned items and open decisions from the workstream.
     fn forward_workstream(&self, workstream: Workstream) {
         if let Some(detail) = self.detail.as_ref() {
             detail.backend.set_workstream(workstream);
         }
     }
 
-    /// Provider connections live on the project's page: show it.
     pub(super) fn open_connections(&self, host: &autopilot_plugin::Host) {
         let Some(ws) = self.selected_workstream() else { return };
         host.intent(
@@ -135,7 +126,6 @@ impl EngineeringScreen {
         self.workstreams.iter().find(|ws| ws.id == id)
     }
 
-    /// Select a workstream, or remember it until the first snapshot arrives.
     pub(super) fn open_workstream(&mut self, id: String, cx: &mut Context<Self>) {
         if self.app.loaded {
             self.select(id, cx);
@@ -177,7 +167,6 @@ impl EngineeringScreen {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
             Tab::Task => self.load_task(cx),
-            // The Stages tab reads when it is drawn for the new work.
             Tab::Activity | Tab::Stages | Tab::Verify | Tab::Ci | Tab::Terminal | Tab::Desktop => {}
         }
         self.load_change(cx);
@@ -227,7 +216,6 @@ impl EngineeringScreen {
         if event.kind.starts_with("run.") {
             self.load_usage(cx);
         }
-        // A watch starts or stops, or the run behind it ends.
         if autopilot_shared::investigate::touches_watches(&event.kind) || matches!(event.kind.as_str(), "run.completed" | "run.failed" | "run.cancelled") {
             self.load_watches(cx);
         }

@@ -1,20 +1,4 @@
-//! An investigation command the control plane decided may run on this
-//! computer (`investigate.exec`), outside any checkout.
-//!
-//! It runs through the platform shell in the target's folder (a leading `~`
-//! is this computer's home), with the worker's environment plus what the
-//! request adds. With `stream`, every output line goes back as
-//! `workspace.exec.progress` while it runs, so the agent can watch a log
-//! while the user reproduces the issue. It ends when it exits, when its time
-//! limit passes, or when `investigate.stop` names it; the answer carries what
-//! it printed so far. Output is redacted (the worker's own secret-named
-//! environment values, the grant credentials it opened and common token
-//! formats) and capped before it leaves.
-//!
-//! A live-system command carries its #398 grant's credential as vault
-//! ciphertext. It is opened here with this runtime's vault key into the
-//! variable the target names, for this command only; when it does not open,
-//! the command does not run.
+//! Runs an approved `investigate.exec` outside any checkout; output is redacted and capped, and a grant credential that does not open stops the command.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -28,22 +12,19 @@ use autopilot_worker_kit::paths::{expand_home, home_dir};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::oneshot;
 
-/// Told each output line of a streaming command.
 pub type OnLine = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// The running commands `investigate.stop` can end, by request id.
 fn running() -> &'static Mutex<HashMap<String, oneshot::Sender<()>>> {
     static RUNNING: OnceLock<Mutex<HashMap<String, oneshot::Sender<()>>>> = OnceLock::new();
     RUNNING.get_or_init(Default::default)
 }
 
-/// End a running command; false when none has that id.
+/// False when none has that id.
 pub fn stop(request_id: &str) -> bool {
     let sender = running().lock().unwrap_or_else(|p| p.into_inner()).remove(request_id);
     sender.is_some_and(|sender| sender.send(()).is_ok())
 }
 
-/// Values of this worker's environment that are secrets by name.
 fn known_secrets() -> Vec<String> {
     const NAMES: [&str; 5] = ["TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL"];
     std::env::vars()
@@ -80,7 +61,6 @@ fn shell(command: &str) -> tokio::process::Command {
     }
 }
 
-/// Read lines from one pipe into the shared buffer, telling each to `on_line`.
 async fn pump(pipe: impl AsyncRead + Unpin, buffer: Arc<Mutex<String>>, on_line: Option<OnLine>) {
     let mut lines = BufReader::new(pipe).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -117,8 +97,7 @@ fn kill_group(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
 }
 
-/// Open the request's grant credentials with the vault key, as variable
-/// and value; why not, when one does not open.
+/// `Err` says why a credential did not open.
 fn open_credentials(request: &InvestigateExec, vault_key: Option<&str>) -> Result<Vec<(String, String)>, String> {
     let credentials = request.credentials.as_deref().unwrap_or_default();
     if credentials.is_empty() {
@@ -141,8 +120,6 @@ fn open_credentials(request: &InvestigateExec, vault_key: Option<&str>) -> Resul
         .collect()
 }
 
-/// Run one investigation command. `progress` gets each redacted output line
-/// when the request streams; `vault_key` opens its grant credentials.
 pub async fn handle(request: &InvestigateExec, vault_key: Option<&str>, progress: OnLine) -> WorkspaceExecResult {
     let id = request.request_id.as_str();
     let cwd = request.cwd.as_deref().filter(|cwd| !cwd.trim().is_empty()).map(expand_home).unwrap_or_else(home_dir);

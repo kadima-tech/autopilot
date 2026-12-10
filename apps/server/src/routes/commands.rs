@@ -1,9 +1,3 @@
-//! `POST /api/commands`: every write a client sends. Port of the route in
-//! `apps/api/src/routes.ts`.
-//!
-//! Every command is parsed, run and recorded for idempotency here; one this
-//! server does not know is refused as `parseCommand` refused it.
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -18,9 +12,6 @@ use crate::state::AppState;
 
 const IDEMPOTENCY_HEADER: &str = "x-idempotency-key";
 
-/// Parse, run and answer one ported command, as the TypeScript route does:
-/// a stored answer for a key seen before, a 400 for invalid input or a
-/// refusal, and the answer recorded under its key when the command succeeded.
 async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<&Value>) -> ApiResult {
     if let Some(key) = &key {
         let stored: Option<Value> = sqlx::query_scalar("select response from command_log where idempotency_key = $1")
@@ -51,8 +42,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     Ok(if succeeded { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
 }
 
-/// Every request names its type, as `parseCommand` reads `input.type`: a
-/// body without one is the unknown command `undefined`.
+/// A body without a type is the unknown command `undefined`.
 async fn command(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let kind = match body.get("type") {
         Some(Value::String(kind)) => kind.clone(),
@@ -67,23 +57,19 @@ async fn command(State(state): State<AppState>, headers: HeaderMap, JsonBody(bod
     run(&state, key, &kind, body.get("payload")).await.unwrap_or_else(axum::response::IntoResponse::into_response)
 }
 
-/// A route that runs one command with a payload of its own, without idempotency.
 pub async fn run_unkeyed(state: &AppState, kind: &str, payload: &Value) -> ApiResult {
     run(state, None, kind, if payload.is_null() { None } else { Some(payload) }).await
 }
 
-/// `PUT`/`POST /api/settings`: the `app.settings.update` command with the body as its payload.
 pub async fn save_settings(state: &AppState, body: &Value) -> ApiResult {
     run_unkeyed(state, "app.settings.update", body).await
 }
 
-/// `POST /api/workstreams/:id/unarchive`: the `workstream.unarchive` command, without idempotency.
 async fn unarchive(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let result = commands::unarchive_workstream(&state.db, &id, SETTINGS_ACTOR).await?;
     Ok(if result["ok"] == Value::Bool(true) { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
 }
 
-/// `POST /api/workstreams/:id/archive`: the `workstream.archive` command, without idempotency.
 async fn archive(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     run_unkeyed(&state, "workstream.archive", &serde_json::json!({ "workstreamId": id })).await.unwrap_or_else(axum::response::IntoResponse::into_response)
 }

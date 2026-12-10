@@ -1,9 +1,3 @@
-//! Images stored on the control plane (`/api/attachments/:id`), read with the
-//! client's token off the UI thread and kept per attachment id, so a
-//! transcript re-render never fetches again. [`init`] installs the store
-//! once the API client is known; [`attachment`] returns what to draw now and
-//! starts the read the first time an id is asked for.
-
 use crate::theme::{color, text, theme};
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::images::{fit_within, image_dimensions, image_kind};
@@ -14,8 +8,6 @@ use gpui::{
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-/// Finished images kept before the oldest is dropped (and read again if it
-/// comes back into view).
 const KEEP: usize = 120;
 
 #[derive(Clone)]
@@ -23,7 +15,6 @@ pub enum Picture {
     Loading,
     Ready {
         image: Arc<Image>,
-        /// Pixel size from the header, when the format has one we read.
         size: Option<(u32, u32)>,
     },
     Failed(SharedString),
@@ -39,7 +30,6 @@ struct Store(Entity<ImageStore>);
 
 impl Global for Store {}
 
-/// Install the store for `client`'s control plane.
 pub fn init(client: ApiClient, cx: &mut App) {
     let store = cx.new(|_| ImageStore {
         client,
@@ -49,13 +39,10 @@ pub fn init(client: ApiClient, cx: &mut App) {
     cx.set_global(Store(store));
 }
 
-/// The store, for a view that repaints when an image arrives.
 pub fn store(cx: &App) -> Option<Entity<ImageStore>> {
     cx.try_global::<Store>().map(|store| store.0.clone())
 }
 
-/// Attachment `id` as it stands: loading (and now being read), ready, or why
-/// it cannot be shown.
 pub fn attachment(id: &str, cx: &mut App) -> Picture {
     match store(cx) {
         Some(store) => store.update(cx, |store, cx| store.picture(id, cx)),
@@ -63,7 +50,6 @@ pub fn attachment(id: &str, cx: &mut App) -> Picture {
     }
 }
 
-/// `bytes` as a picture, or why it cannot be shown.
 pub fn decode(bytes: Vec<u8>) -> Picture {
     let format = match image_kind(&bytes) {
         Some("png") => ImageFormat::Png,
@@ -114,8 +100,6 @@ impl ImageStore {
     }
 }
 
-/// `picture` scaled down to fit `max_w` × `max_h`, or a placeholder of the
-/// same bounds while it loads or when it failed.
 pub fn picture_element(picture: &Picture, max_w: f32, max_h: f32) -> gpui::Div {
     let base = theme().base;
     match picture {
@@ -148,8 +132,6 @@ pub fn picture_element(picture: &Picture, max_w: f32, max_h: f32) -> gpui::Div {
     }
 }
 
-/// A clickable thumbnail (`.event-attachments button`, `.image-gallery-item
-/// button`): hairline border, accent on hover.
 pub fn thumbnail(
     id: impl Into<ElementId>,
     picture: &Picture,

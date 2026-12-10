@@ -1,5 +1,3 @@
-//! The Engineering view as the host sees it.
-
 use super::{EngineeringScreen, Tab, PLUGIN};
 use autopilot_plugin::{intents, HostRequest, Intent, Plugin, Registrar, View};
 use autopilot_shared::bug_report::Shown;

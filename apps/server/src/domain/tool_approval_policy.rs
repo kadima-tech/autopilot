@@ -1,11 +1,4 @@
-//! What a project's runs may do without asking. Port of `toolApprovalPolicy`
-//! and `playbookApprovalRules` in `apps/api/src/domain/tool-approval-policy.ts`,
-//! for deciding a tool call and for the run context snapshot.
-//!
-//! A run's declared capability is the default rules, the commands the operator
-//! wrote in the project's playbook and what the user chose to "always allow".
-//! A playbook entry an agent recorded grants nothing until an operator changes
-//! it, so a run can never grant itself a command.
+//! A playbook entry an agent recorded grants nothing until an operator changes it, so a run can never grant itself a command.
 
 use autopilot_contracts::js;
 use autopilot_contracts::tool_approval::{command_approval_rules, default_tool_approval_rules, project_auto_approves_tools};
@@ -14,7 +7,6 @@ use sqlx::PgPool;
 
 /// Playbook entries that are commands a run executes; `toolchains` is prose.
 const DECLARED_COMMAND_FIELDS: &[&str] = &["run", "runFake", "runReal", "build", "test", "capture", "captureFallback"];
-/// The fields an agent's mark can be on (`PLAYBOOK_COMMAND_FIELDS`).
 const RECORDABLE_FIELDS: &[&str] = &["toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture"];
 const MAX_FIELD: usize = 20_000;
 
@@ -26,7 +18,7 @@ pub struct ToolApprovalPolicy {
 }
 
 impl ToolApprovalPolicy {
-    /// The TypeScript `ToolApprovalPolicy`, as the run context snapshot stores it.
+    /// As the run context snapshot stores it.
     pub fn to_value(&self) -> Value {
         json!({
             "autoApprove": self.auto_approve,
@@ -46,7 +38,7 @@ fn as_object(value: Option<&Value>) -> Map<String, Value> {
     }
 }
 
-/// Whether an agent's mark on `field` is one `playbookRecords` keeps.
+/// Whether an agent's mark on `field` is one `playbook_records` keeps.
 fn recorded_by_agent(recorded: &Map<String, Value>, field: &str) -> bool {
     let record = as_object(recorded.get(field));
     RECORDABLE_FIELDS.contains(&field)
@@ -55,7 +47,6 @@ fn recorded_by_agent(recorded: &Map<String, Value>, field: &str) -> bool {
         && record.get("at").is_some_and(Value::is_string)
 }
 
-/// The rules the operator declared through the playbook's commands.
 fn playbook_approval_rules(configuration: &Value) -> Vec<String> {
     let playbook = match configuration.get("playbook") {
         Some(Value::Object(playbook)) => playbook.clone(),
@@ -73,7 +64,7 @@ fn playbook_approval_rules(configuration: &Value) -> Vec<String> {
     rules
 }
 
-/// Every rule in effect for a project, defaults first, each once.
+/// Defaults first, each once.
 pub async fn tool_approval_policy(db: &PgPool, project_id: &str, configuration: &Value) -> sqlx::Result<ToolApprovalPolicy> {
     let remembered: Vec<String> =
         sqlx::query_scalar("select rule from tool_approval_rules where project_id = $1 order by created_at asc, rule asc").bind(project_id).fetch_all(db).await?;

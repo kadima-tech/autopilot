@@ -1,10 +1,4 @@
-//! Reading a window's frame from its own Metal layer, so a capture needs
-//! nothing composited: it works with the session locked, the display asleep
-//! or the window never shown, where the window server has no image to give.
-//!
-//! This leans on GPUI 0.2.2 internals (see MAINTENANCE.md): the view's layer
-//! is the `CAMetalLayer` GPUI renders into, and `displayLayer:` makes GPUI
-//! draw a frame synchronously. Newer GPUI has `Window::render_to_image`.
+//! Leans on GPUI 0.2.2 internals: the view's layer is the `CAMetalLayer` GPUI renders into, and `displayLayer:` draws a frame synchronously.
 
 use autopilot_shared::window_capture::bgra_to_rgba;
 use objc::declare::ClassDecl;
@@ -17,8 +11,6 @@ extern "C" {
     fn object_setClass(object: *mut Object, class: *const Class) -> *const Class;
 }
 
-/// For each armed layer, the texture of the last drawable it handed GPUI
-/// (retained), as addresses.
 static LAST_TEXTURE: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
 
 const RECORDING_CLASS: &str = "AutopilotRecordingMetalLayer";
@@ -71,16 +63,14 @@ fn layer_of(view: usize) -> Result<*mut Object, String> {
     Ok(layer)
 }
 
-/// Make the layer's drawables readable and record each one GPUI draws into.
-/// Only frames drawn afterwards can be read. Safe to repeat.
+/// Only frames drawn afterwards can be read; safe to repeat.
 pub fn arm(view: usize) -> Result<(), String> {
     let layer = layer_of(view)?;
     let class = recording_class()?;
     unsafe {
         // A framebuffer-only drawable cannot be the source of a blit.
         let _: () = msg_send![layer, setFramebufferOnly: NO];
-        // GPUI turns the timeout off; with it on, a layer that is handed no
-        // drawable fails the frame after a second instead of hanging.
+        // With the timeout on, a layer handed no drawable fails the frame after a second instead of hanging.
         let _: () = msg_send![layer, setAllowsNextDrawableTimeout: YES];
         let recording: BOOL = msg_send![layer, isKindOfClass: class];
         if recording == NO {
@@ -90,10 +80,7 @@ pub fn arm(view: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Have GPUI draw and present one frame now, with no display link (which
-/// does not run for a window macOS is not showing). Must run on the main
-/// thread outside any GPUI update, since GPUI's frame callback re-enters the
-/// window, and after `Window::refresh`, since a clean window is not redrawn.
+/// Must run on the main thread outside any GPUI update, and after `Window::refresh` since a clean window is not redrawn.
 pub fn draw_frame(view: usize) -> Result<(), String> {
     let layer = layer_of(view)?;
     unsafe {
@@ -102,7 +89,6 @@ pub fn draw_frame(view: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The last frame GPUI drew into the armed layer, as RGBA.
 pub fn read(view: usize) -> Result<image::RgbaImage, String> {
     use metal::foreign_types::ForeignTypeRef;
     use metal::{MTLOrigin, MTLRegion, MTLSize, MTLStorageMode};

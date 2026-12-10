@@ -1,6 +1,3 @@
-//! Text entries: the user's prompt, the agent's answer, system lines and
-//! reasoning.
-
 use super::images::{attachment_row, mention_chip};
 use super::tone_line;
 use crate::registry::{kinds, ChatWidget, WidgetCx};
@@ -12,8 +9,6 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{markdown, role_label};
 use gpui::{div, prelude::*, px, AnyElement, App, Window};
 
-/// The user's message (or the opening objective) in a panel, as Markdown,
-/// with its images: mentioned ones inline as chips, the rest as thumbnails.
 pub struct Prompt;
 
 impl ChatWidget for Prompt {
@@ -30,7 +25,6 @@ impl ChatWidget for Prompt {
     ) -> AnyElement {
         let base = theme().base;
         let images = attachment_refs(&entry.attachments);
-        // An A2UI reply reads as what the user did, not as protocol JSON.
         let shown = a2ui::transport::visible_user_text(entry.text());
         let layout = prompt_layout(shown.as_deref().unwrap_or(entry.text()), &images);
         let id = entry.markdown_id();
@@ -75,8 +69,6 @@ impl ChatWidget for Prompt {
             }
         }
         let row = attachment_row(&entry.key, &images, &layout.rest, ctx, cx);
-        // A message that waited behind a running turn says so, steer and
-        // queue in different words, with when it was sent and delivered.
         let delivery = entry.delivery.as_ref().map(|delivery| {
             div()
                 .text_size(text::small())
@@ -103,7 +95,6 @@ impl ChatWidget for Prompt {
     }
 }
 
-/// The column a message sits in, under its speaker label when it has one.
 fn labelled(entry: &ChatEntry, ctx: &WidgetCx) -> gpui::Div {
     let label = ctx.labels.label(entry).filter(|_| !ctx.nested);
     div()
@@ -111,15 +102,11 @@ fn labelled(entry: &ChatEntry, ctx: &WidgetCx) -> gpui::Div {
         .min_w_0()
         .flex()
         .flex_col()
-        // Start-aligned, with the panel's `w_full` keeping it the full width.
-        // This is the horizontal axis only; the transcript row clips what
-        // the panel paints to the row (see `timeline::row`).
         .items_start()
         .gap(px(6.))
         .children(label.map(role_label))
 }
 
-/// The agent's prose, as Markdown.
 pub struct Answer;
 
 impl ChatWidget for Answer {
@@ -128,9 +115,6 @@ impl ChatWidget for Answer {
     }
 
     fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, cx: &mut App) -> AnyElement {
-        // An answer without an A2UI block is one Markdown piece, rendered
-        // exactly as before; a surface its message created is drawn where the
-        // block was, between the prose.
         let pieces = a2ui::layout(entry.text());
         let id = entry.markdown_id();
         let mut parts: Vec<AnyElement> = Vec::new();
@@ -144,7 +128,6 @@ impl ChatWidget for Answer {
                     ctx.links,
                     ctx.selection,
                 )),
-                // A block this renderer could not read stays visible as code.
                 Piece::Unrendered(body) => parts.extend(markdown::render_message(
                     &format!("```json\n{body}```\n"),
                     &markdown_id,
@@ -172,7 +155,6 @@ impl ChatWidget for Answer {
     }
 }
 
-/// A system line: lifecycle events, routing, merges.
 pub struct Line;
 
 impl Line {
@@ -194,14 +176,11 @@ impl ChatWidget for Line {
 
     fn render(&self, entry: &ChatEntry, _: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
         tone_line(Self::tone(entry.event_type.as_deref()))
-            // One row of text is one shrinking column, like every other body:
-            // a long system sentence wraps instead of painting past the edge.
             .child(div().flex_1().min_w_0().child(entry.text().to_owned()))
             .into_any_element()
     }
 }
 
-/// Reasoning: its latest line, or the whole chain clamped when expanded.
 pub struct Thinking;
 
 impl ChatWidget for Thinking {
@@ -273,8 +252,6 @@ mod tests {
                 labels: &labels,
                 selection: None,
             };
-            // A fenced block with one long, space-separated line. The line must
-            // wrap inside the prose column instead of running off the transcript.
             let body = format!("# Discovery\n\n```\n{}\n```\n\nTail.", "word ".repeat(300));
             let entry = ChatEntry {
                 role: ChatRole::Agent,
@@ -418,10 +395,6 @@ mod tests {
         );
     }
 
-    /// The bug this guards: ids an agent writes (in code spans, bold and
-    /// lists, of every kind) must resolve like ids the user sends. Laying out
-    /// the answer queues the ids it cannot name and wakes the host once; the
-    /// answer to that lookup names them.
     #[gpui::test]
     fn an_agent_answer_looks_up_the_ids_it_mentions(cx: &mut TestAppContext) {
         use autopilot_shared::refs::{RefDirectory, Reference};
@@ -492,8 +465,6 @@ mod tests {
         );
     }
 
-    /// One render context for the message tests: the built-in registry, no
-    /// links, no writes and the default role labels.
     struct Fixture {
         registry: WidgetRegistry,
         links: autopilot_ui::markdown::LinkHandler,
@@ -545,9 +516,6 @@ mod tests {
         }
     }
 
-    /// The message column start-aligns the panel. That keeps the panel's
-    /// width its own; keeping its gray inside its row is the transcript row's
-    /// job (`timeline::tests`).
     #[test]
     fn a_message_column_start_aligns_its_panel() {
         let fixture = Fixture::new();
@@ -566,8 +534,6 @@ mod tests {
         );
     }
 
-    /// A user message followed by agent Markdown and fenced code: the prompt
-    /// panel stays inside its message and the answer starts below it.
     #[gpui::test]
     fn a_prompt_panel_stays_on_its_own_message(cx: &mut TestAppContext) {
         struct PanelProbe {
@@ -653,9 +619,6 @@ mod tests {
         );
     }
 
-    /// A code block in an agent message is part of the transcript column: a
-    /// long line wraps inside it, so the block grows in height instead of
-    /// painting past the right edge.
     #[gpui::test]
     fn a_long_code_line_wraps_inside_the_message(cx: &mut TestAppContext) {
         cx.update(autopilot_ui::init);

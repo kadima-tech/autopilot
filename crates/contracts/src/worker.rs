@@ -16,8 +16,7 @@ use crate::views::ReportedRunUsage;
 use crate::worker_protocol::{LeaseChat, LeaseGit, LeaseGitForge, LeasePurpose, WorkspaceDiffStat, WorkspaceTransport};
 use crate::{contract, view};
 
-/// A run-scoped capability the worker hands to the harness; the token
-/// authorises exactly one lease.
+/// A run-scoped capability the worker hands to the harness; the token authorises exactly one lease.
 #[view]
 pub struct AgentToolAccess {
     /// Project-scoped PM tools; never available to code runs.
@@ -65,26 +64,22 @@ pub struct WorkerCapabilities {
     /// Runs forge workspace leases; older workers must not receive one.
     #[contract(optional)]
     pub forge_workspace: Option<bool>,
-    /// Prepares a workstream's checkout on demand for `workspace.exec`
-    /// (`WorkspaceExec::checkout`); an older worker must not be sent one.
+    /// Prepares a workstream's checkout on demand for `workspace.exec`; an older worker must not be sent one.
     #[contract(optional)]
     pub checkout_on_demand: Option<bool>,
     /// Runs `investigate.exec` and `investigate.stop`; an older worker must not be sent one.
     #[contract(optional)]
     pub investigate: Option<bool>,
-    /// Opens an `investigate.exec` request's grant credentials into the
-    /// command's environment; an older worker must not be sent one.
+    /// Opens an `investigate.exec` request's grant credentials into the command's environment; an older worker must not be sent one.
     #[contract(optional)]
     pub investigate_live: Option<bool>,
-    /// Writes an approved credential into a run's checkout (`credential.file.write`);
-    /// an older worker must not be sent one.
+    /// Writes an approved credential into a run's checkout (`credential.file.write`); an older worker must not be sent one.
     #[contract(optional)]
     pub credential_files: Option<bool>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,
-    /// The kinds of virtual desktop it can start (`container`, `microvm`, `macos`);
-    /// absent with `desktop` means only `macos`, the one kind older workers have.
+    /// The kinds of virtual desktop it can start; absent with `desktop` means only `macos`.
     #[contract(optional)]
     pub desktop_kinds: Option<Vec<String>>,
     /// The commit the worker was built from, when its supervisor knows it.
@@ -110,17 +105,13 @@ pub struct WorkerHello {
     pub public_key: Option<String>,
     #[contract(optional)]
     pub fingerprint: Option<String>,
-    /// A new id for every worker process, so a restarted process is not
-    /// mistaken for the one that still owns its runs.
+    /// A new id for every worker process, so a restarted process is not mistaken for the one that still owns its runs.
     #[contract(optional)]
     pub incarnation: Option<String>,
-    /// Run ids this process is actually executing (for a control plane
-    /// that does not read `active_leases`).
+    /// Run ids this process is actually executing, for a control plane that does not read `active_leases`.
     #[contract(optional)]
     pub active_runs: Option<Vec<String>>,
-    /// Lease ids this process is actually executing. Exact where
-    /// `active_runs` is not: an old turn of a run can still be running beside
-    /// a newer lease of the same run.
+    /// Lease ids this process is actually executing; exact where `active_runs` is not, since an old turn can run beside a newer lease.
     #[contract(optional)]
     pub active_leases: Option<Vec<String>>,
     pub capabilities: WorkerCapabilities,
@@ -331,10 +322,12 @@ pub enum WorkerToControl {
     WorkspaceExecResult(WorkspaceExecResult),
     #[serde(rename = "workspace.exec.progress")]
     WorkspaceExecProgress(WorkspaceExecProgress),
+    /// A project's services on this computer and their state, never a credential.
+    #[serde(rename = "services.report")]
+    ServicesReport(crate::project_services::ProjectServicesView),
 }
 
-/// The encrypted material an approved runtime receives on connect and when the
-/// vault changes: one sealed copy of the vault key and credential ciphertexts.
+/// The encrypted material an approved runtime receives on connect and when the vault changes.
 #[view]
 #[derive(Default)]
 pub struct VaultDelivery {
@@ -399,10 +392,7 @@ pub struct LeaseTask {
     pub title: String,
     pub objective: String,
     pub risk: String,
-    /// What is new for the agent this turn (the user's latest messages). When
-    /// the objective goes to a context file it is still given inline, so the
-    /// agent sees it without reading the file: a resumed session that already
-    /// read the file once, or a read cut short, would otherwise miss it.
+    /// What is new for the agent this turn, inline even when the objective goes to a context file so a resumed session sees it.
     #[contract(optional)]
     pub message: Option<String>,
     /// Images travel with the work, so a worker does not need to call back.
@@ -456,6 +446,9 @@ pub struct Lease {
     pub epoch: i64,
     pub run_id: String,
     pub workstream_id: String,
+    /// The project the workstream belongs to: its services (`project_services`) are run once per project on a computer.
+    #[contract(optional)]
+    pub project_id: Option<String>,
     pub adapter: String,
     pub model: String,
     pub task: LeaseTask,
@@ -465,9 +458,7 @@ pub struct Lease {
     /// This run resolves a merge conflict.
     #[contract(optional)]
     pub conflict_fix: Option<bool>,
-    /// The approval (`commit_limit`) that lets this one run commit more
-    /// files than the per-run limit. Generated directories new to the branch
-    /// are still left out. Absent: the limit applies as usual.
+    /// The approval (`commit_limit`) that lets this one run commit more files than the per-run limit; generated directories stay out.
     #[contract(optional)]
     pub commit_limit_override: Option<String>,
     #[contract(optional)]
@@ -490,8 +481,7 @@ pub struct Lease {
     /// The checkout is for reading only: the worker never commits or pushes it.
     #[contract(optional)]
     pub read_only: Option<bool>,
-    /// The playbook's command that installs dependencies in a fresh checkout;
-    /// without it the worker works one out from the lockfile.
+    /// The playbook's command that installs dependencies in a fresh checkout; without it the worker works one out from the lockfile.
     #[contract(optional)]
     pub setup: Option<String>,
     pub workspace: LeaseWorkspace,
@@ -511,6 +501,14 @@ pub struct WorkspacesRelease {
     pub workstream_ids: Vec<String>,
 }
 
+/// Workstreams that finished (merged, archived or discarded): every runtime
+/// that takes leases removes their assignments in the project's services and
+/// the containers that were theirs alone.
+#[view]
+pub struct ServicesRelease {
+    pub workstream_ids: Vec<String>,
+}
+
 /// Run one playbook command in a workstream's checkout; answered by `workspace.exec.result`.
 #[view]
 pub struct WorkspaceExec {
@@ -523,26 +521,19 @@ pub struct WorkspaceExec {
     #[contract(optional)]
     pub route: Option<String>,
     pub detached: bool,
-    /// Prepare the checkout first: this runtime never ran the workstream (or
-    /// its checkout is not the one that ran last). Sent only to a runtime that
-    /// advertised `checkoutOnDemand`.
+    /// Prepare the checkout first; sent only to a runtime that advertised `checkoutOnDemand`.
     #[contract(optional)]
     pub checkout: Option<WorkspaceCheckout>,
 }
 
-/// What a runtime needs to prepare a workstream's checkout for one
-/// `workspace.exec`, under a checkout lease: it is valid for `ttl_ms` from
-/// when it arrives and only for this request. `git` is a lease's own git
-/// block: a mirror block carries a read-only token for the control plane's
-/// git endpoint, a forge block the forge credential sealed to this runtime,
-/// with no way to renew it.
+/// What a runtime needs to prepare a workstream's checkout for one `workspace.exec`; valid for `ttl_ms` from arrival and
+/// only for this request, with no way to renew its credential.
 #[view]
 pub struct WorkspaceCheckout {
     pub lease_id: String,
     pub ttl_ms: i64,
     pub base_branch: String,
-    /// The branch tip the control plane recorded. The prepared checkout must
-    /// hold exactly this commit, or nothing runs.
+    /// The branch tip the control plane recorded; the prepared checkout must hold exactly this commit, or nothing runs.
     pub expected_head: Option<String>,
     pub git: LeaseGit,
 }
@@ -598,9 +589,8 @@ pub struct WorkspaceExecResult {
     pub exit_code: Option<i64>,
 }
 
-/// Run one investigation command through the shell on this computer, outside
-/// any checkout; answered by `workspace.exec.result` (with `exit_code`). With
-/// `stream`, each output line is a `workspace.exec.progress` while it runs.
+/// Run one investigation command through the shell on this computer, outside any checkout; with `stream`, each output
+/// line is a `workspace.exec.progress` while it runs.
 #[view]
 pub struct InvestigateExec {
     pub request_id: String,
@@ -613,9 +603,7 @@ pub struct InvestigateExec {
     /// Extra environment for the command.
     #[contract(optional)]
     pub env: Option<std::collections::BTreeMap<String, String>>,
-    /// Credentials from #398 grants, as vault ciphertext: the worker opens
-    /// each into its variable and redacts its value from the output. One
-    /// that does not open stops the command before it runs.
+    /// Grant credentials as vault ciphertext, opened into their variables and redacted from output; one that fails to open stops the command.
     #[contract(optional)]
     pub credentials: Option<Vec<InvestigateCredential>>,
 }
@@ -627,12 +615,8 @@ pub struct InvestigateCredential {
     pub ciphertext: crate::harness_credentials::CredentialCiphertext,
 }
 
-/// Write one approved credential into a file of a run's checkout, answered by
-/// `workspace.exec.result`. The value is sealed to this runtime's key; the
-/// worker opens it, writes it at `path` inside the run's worktree (refusing a
-/// path that leaves it or that git tracks), keeps the file out of commits and
-/// pushes, and redacts the value from what the run reports. The answer names
-/// the path and size, never the value.
+/// Write one approved credential into a file of a run's checkout, sealed to this runtime's key. The worker refuses a path
+/// that leaves the worktree or that git tracks, keeps the file out of commits, and reports the path and size, never the value.
 #[view]
 pub struct CredentialFileWrite {
     pub request_id: String,
@@ -645,20 +629,17 @@ pub struct CredentialFileWrite {
     pub sealed: crate::harness_credentials::SealedBoxEnvelope,
 }
 
-/// One operation on a run's virtual desktop (`autopilot desktop <op>`),
-/// answered by `workspace.exec.result`; a screenshot travels as `screenshot`.
+/// One operation on a run's virtual desktop (`autopilot desktop <op>`); a screenshot travels as `screenshot`.
 #[view]
 pub struct DesktopExec {
     pub request_id: String,
     /// The run whose desktop it is; empty for a viewer operation, which names the workstream.
     pub run_id: String,
-    /// The workstream whose kept desktop a viewer operation (`state`, `resume`,
-    /// `frame`, `input`, `suspend`, `release`) is about; empty from the agent's tool.
+    /// The workstream whose kept desktop a viewer operation is about; empty from the agent's tool.
     #[contract(default)]
     pub workstream_id: String,
     pub op: String,
-    /// Which kind of desktop `start` boots (`container`, `microvm`, `macos`);
-    /// empty from a control plane that predates kinds, which meant `macos`.
+    /// Which kind of desktop `start` boots; empty means `macos`.
     #[contract(default)]
     pub kind: String,
     /// The image `start` boots.
@@ -668,8 +649,7 @@ pub struct DesktopExec {
     pub timeout_ms: i64,
 }
 
-/// Delete the kept virtual desktops of workstreams that were merged, archived
-/// or discarded. Ids the runtime holds no desktop for cost nothing.
+/// Delete the kept virtual desktops of workstreams that were merged, archived or discarded.
 #[view]
 pub struct DesktopsRelease {
     pub workstream_ids: Vec<String>,
@@ -686,8 +666,7 @@ pub struct ErrorMessage {
     pub message: String,
 }
 
-/// The installed plugins whose worker half this runtime may load, whole: one
-/// no longer listed is dropped.
+/// The installed plugins whose worker half this runtime may load, whole: one no longer listed is dropped.
 #[view]
 pub struct PluginsUpdate {
     pub plugins: Vec<crate::workspace::WorkerPluginPackage>,

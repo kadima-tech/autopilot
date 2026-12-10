@@ -1,8 +1,3 @@
-//! The harness a workflow step's agent turn is queued on
-//! (`domain::task_worker::node_turn_harness`): the step's own choice over
-//! the project worker default, a choice that cannot run reported rather than
-//! swapped, and no choice at all named as what to set.
-
 mod support;
 
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;

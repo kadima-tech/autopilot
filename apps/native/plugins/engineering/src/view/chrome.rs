@@ -1,6 +1,3 @@
-//! The Engineering view's sidebar: the status groups, j/k through their rows
-//! and the archive. Rendering lives in `crate::shell`.
-
 use super::EngineeringScreen;
 use autopilot_kit::nav::{self, RowRef};
 use autopilot_kit::sidebar::Sidebar;
@@ -58,7 +55,6 @@ impl EngineeringScreen {
         self.open_listed(row.workstream_id.clone(), cx);
     }
 
-    /// Open a listed workstream, archived ones included.
     pub(super) fn open_listed(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.workstreams.iter().any(|ws| ws.id == id) {
             if let Some(ws) = self.archived.iter().flatten().find(|ws| ws.id == id) {
@@ -69,7 +65,6 @@ impl EngineeringScreen {
         cx.notify();
     }
 
-    /// A listed workstream by id, archived ones included.
     pub(super) fn listed(&self, id: &str) -> Option<&Workstream> {
         self.workstreams.iter().chain(self.archived.iter().flatten()).find(|ws| ws.id == id)
     }

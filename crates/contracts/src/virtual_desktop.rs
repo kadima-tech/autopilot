@@ -1,11 +1,5 @@
-//! A run's virtual desktop: a throwaway sandbox on the
-//! run's computer where the agent drives the app under test instead of the
-//! user's own screen. Opt-in per project, off by default.
-//!
-//! Three kinds, lightest first: a Linux container (shared kernel), a Linux
-//! microVM (its own kernel, one per run) and a full macOS virtual machine
-//! (for macOS apps; Apple allows two per Mac). Both Linux kinds boot the same
-//! desktop image; only the runtime differs.
+//! A run's virtual desktop: a throwaway sandbox on the run's computer where the agent drives the app
+//! under test instead of the user's own screen. Opt-in per project.
 
 use serde_json::Value;
 
@@ -15,8 +9,7 @@ pub const VIRTUAL_DESKTOP_CONFIG_KEY: &str = "virtualDesktop";
 /// The macOS guest a `macos` desktop starts from when the project names none.
 pub const VIRTUAL_DESKTOP_MACOS_IMAGE: &str = "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest";
 
-/// The Linux desktop image both Linux kinds boot when the project names none:
-/// the worker builds it on the computer from its own recipe.
+/// The Linux desktop image both Linux kinds boot when the project names none; the worker builds it from its own recipe.
 pub const VIRTUAL_DESKTOP_LINUX_IMAGE: &str = "autopilot-desktop-linux";
 
 /// How many macOS guests one Mac may run at once (Apple's licence; Virtualization.framework refuses a third).
@@ -31,9 +24,7 @@ pub const VIRTUAL_DESKTOP_DEFAULT_KIND: &str = "container";
 /// What `autopilot desktop` can do, as the `op` of a `desktop.exec` request.
 pub const VIRTUAL_DESKTOP_OPS: &[&str] = &["start", "status", "screenshot", "click", "type", "key", "exec", "open", "stop"];
 
-/// What the user's viewer can do with a workstream's kept desktop, as the `op`
-/// of a `desktop.exec` request: read its state, resume it, show its screen,
-/// send input, suspend it, and delete it. The agent's tool never takes these.
+/// What the user's viewer can do with a workstream's kept desktop, as the `op` of a `desktop.exec` request; never the agent's tool.
 pub const VIRTUAL_DESKTOP_VIEWER_OPS: &[&str] = &["state", "resume", "frame", "input", "suspend", "release"];
 
 /// How many suspended desktops one computer keeps at once; the oldest is deleted for a new one.

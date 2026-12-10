@@ -1,19 +1,4 @@
-//! A named credential from the project credential store written into one file
-//! of a run's checkout, after the user approves that exact transfer
-//! (`autopilot credential write`, `/api/agent/tools/credential-file`).
-//!
-//! It follows the single-use write approval of environment access
-//! (`access_grants::request_write_approval`): every request is a new
-//! `credential_file` approval on the run, showing the credential's name, the
-//! destination and the run; it is never remembered or auto-approved
-//! (`approval_resolution` only remembers tool approvals). A declined or
-//! unanswered request writes nothing. An approved one is performed once: the
-//! approval is spent before the value leaves the database, sealed to the
-//! run's computer (`seal_bytes_for_recipient`), and its worker writes it.
-//!
-//! The value is never in a tool answer, an event, an approval, an audit entry
-//! or a log line. Each write, failed write and decline is in the settings
-//! audit (subject `credential`), with who approved it.
+//! The value is never in a tool answer, an event, an approval, an audit entry or a log line.
 
 use anyhow::Result;
 use autopilot_contracts::credential_files::{
@@ -39,8 +24,7 @@ fn input_text(input: &Map<String, Value>, key: &str) -> String {
     js::trim(&js_string(input.get(key))).to_string()
 }
 
-/// `autopilot credential write`: ask for one write. A pending request for the
-/// same credential and file is answered again rather than asked twice.
+/// A pending request for the same credential and file is answered again rather than asked twice.
 pub async fn request(db: &PgPool, run: &AgentRun, input: &Map<String, Value>) -> Result<ToolAnswer> {
     let name = input_text(input, "name");
     let path = input_text(input, "path");
@@ -111,7 +95,7 @@ struct Approval {
     scope: Map<String, Value>,
 }
 
-/// The run's own credential file approval, locked for the rest of `tx` when `lock`.
+/// Locked for the rest of `tx` when `lock`.
 async fn approval(tx: &mut PgConnection, run: &AgentRun, approval_id: &str, lock: bool) -> sqlx::Result<Option<Approval>> {
     let sql = format!(
         "select status, note, resolved_by, scope from approvals where id = $1 and run_id = $2 and action = $3{}",
@@ -131,7 +115,6 @@ async fn approval(tx: &mut PgConnection, run: &AgentRun, approval_id: &str, lock
     }))
 }
 
-/// Where a request stands: pending, approved, declined or written.
 fn decision(approval: &Approval) -> &'static str {
     if js::truthy(approval.scope.get("performedAt")) {
         return "written";
@@ -158,7 +141,6 @@ fn status_answer(approval_id: &str, approval: &Approval) -> Value {
     answer
 }
 
-/// `autopilot credential wait`: the request's state, for polling.
 pub async fn status(db: &PgPool, run: &AgentRun, approval_id: &str) -> Result<ToolAnswer> {
     let mut conn = db.acquire().await?;
     let Some(approval) = approval(&mut conn, run, approval_id, false).await? else {
@@ -195,9 +177,7 @@ async fn audit(db: &PgPool, action: &str, approval_id: &str, actor: &str, scope:
     .await
 }
 
-/// `autopilot credential write --approval <id>`: perform an approved write,
-/// once. The approval is spent before the value is read for sending, so a
-/// failure never leaves it usable for a second attempt.
+/// The approval is spent before the value is read for sending, so a failure never leaves it usable for a second attempt.
 pub async fn write(db: &PgPool, hub: &WorkerHub, run: &AgentRun, approval_id: &str) -> Result<ToolAnswer> {
     let mut tx = db.begin().await?;
     let Some(mut approval) = approval(&mut tx, run, approval_id, true).await? else {
@@ -256,8 +236,7 @@ pub async fn write(db: &PgPool, hub: &WorkerHub, run: &AgentRun, approval_id: &s
     })))
 }
 
-/// The user's decision, once recorded: a decline is audited. Writing waits
-/// for the run to ask, so an approval for a run that already ended writes nothing.
+/// Writing waits for the run to ask, so an approval for a run that already ended writes nothing.
 pub async fn resolve(db: &PgPool, approval: &Map<String, Value>, approved: bool, actor_id: &str) -> Result<()> {
     if approved {
         return Ok(());
@@ -279,8 +258,7 @@ pub async fn resolve(db: &PgPool, approval: &Map<String, Value>, approved: bool,
     Ok(())
 }
 
-/// The brief section that tells an engineering run how to get a credential
-/// into a file, offered only when the run holds the tool.
+/// Offered only when the run holds the tool.
 pub fn credential_file_prompt() -> String {
     r#"
 

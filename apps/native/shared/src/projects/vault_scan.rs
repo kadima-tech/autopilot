@@ -1,7 +1,3 @@
-//! Which files in a checkout look like local configuration worth keeping in
-//! the project vault: the rules, and the scan that applies them to the files
-//! git does not track. This is the one place those rules live.
-
 use super::checkout::{run_git, CheckoutError};
 use autopilot_contracts::project_vault::{
     project_vault_path_error, PROJECT_VAULT_MAX_FILES, PROJECT_VAULT_MAX_FILE_BYTES,
@@ -13,7 +9,6 @@ use std::time::Duration;
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Why a file looks like local configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Dotenv,
@@ -26,7 +21,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The reason shown beside the file.
     pub fn reason(self) -> &'static str {
         match self {
             Kind::Dotenv => "environment file",
@@ -50,7 +44,6 @@ impl Kind {
     }
 }
 
-/// Directories whose contents are dependencies, build output or caches.
 const SKIPPED_DIRECTORIES: &[&str] = &[
     "node_modules",
     "target",
@@ -81,14 +74,12 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
 /// Committed stand-ins for an environment file, never the real values.
 const TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"];
 
-/// Whether a path is under a dependency, build-output or cache directory.
 pub fn skipped(path: &str) -> bool {
     let mut segments: Vec<&str> = path.split('/').collect();
     segments.pop();
     segments.iter().any(|segment| SKIPPED_DIRECTORIES.contains(segment))
 }
 
-/// The rule a relative path matches, by its file name.
 pub fn classify(path: &str) -> Option<Kind> {
     if skipped(path) {
         return None;
@@ -122,7 +113,6 @@ pub fn classify(path: &str) -> Option<Kind> {
     None
 }
 
-/// One file offered for the vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     /// Relative to the checkout, `/`-separated.
@@ -131,7 +121,6 @@ pub struct Candidate {
     pub kind: Kind,
 }
 
-/// What a scan found, and what it left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scan {
     pub candidates: Vec<Candidate>,
@@ -142,7 +131,6 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// What the list leaves out, for the line under it; `None` when nothing.
     pub fn omitted_note(&self) -> Option<String> {
         let mut parts = Vec::new();
         if self.truncated {
@@ -166,7 +154,6 @@ fn looks_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(8192)].contains(&0)
 }
 
-/// `1.2 KB`, for the list.
 pub fn size_label(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
@@ -175,8 +162,7 @@ pub fn size_label(bytes: u64) -> String {
     }
 }
 
-/// The files in `root` that git does not track (untracked or ignored) and
-/// that match a rule, sorted by path. Blocks on git and the disk.
+/// Untracked or ignored files only, sorted by path; blocks on git and the disk.
 pub fn scan(root: &Path) -> Result<Scan, CheckoutError> {
     let mut paths = BTreeSet::new();
     for ignored in [false, true] {

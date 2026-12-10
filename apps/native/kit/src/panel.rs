@@ -1,11 +1,7 @@
-//! The titled panels a project page and the settings built on it are laid
-//! out with.
-
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Count;
 use gpui::{div, prelude::*, px, AnyElement, FontWeight, SharedString};
 
-/// `.project-detail-panel`: a titled section of the project page.
 pub fn panel(
     title: impl Into<SharedString>,
     count: Option<usize>,
@@ -39,7 +35,6 @@ pub fn panel(
         )
 }
 
-/// `.project-detail-empty`: a dashed note inside a panel.
 pub fn empty(text_: impl Into<SharedString>) -> gpui::Div {
     let base = theme().base;
     div()
@@ -54,7 +49,6 @@ pub fn empty(text_: impl Into<SharedString>) -> gpui::Div {
         .child(text_.into())
 }
 
-/// Body copy in a note panel.
 pub fn prose(text_: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_size(text::control())
@@ -63,11 +57,8 @@ pub fn prose(text_: impl Into<SharedString>) -> gpui::Div {
         .child(text_.into())
 }
 
-/// The narrowest a column of [`columns`] gets before the pair stacks.
 const COLUMN_MIN: f32 = 280.;
 
-/// `.project-detail-columns`: a wide panel row, then two columns, which
-/// stack when the pane is too narrow for both.
 pub fn columns(wide: Vec<AnyElement>, pair: Vec<AnyElement>) -> gpui::Div {
     div()
         .flex()

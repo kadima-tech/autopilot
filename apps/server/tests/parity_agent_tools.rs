@@ -1,9 +1,3 @@
-//! The run-scoped agent tools (`/api/agent/tools/*`) answer as recorded,
-//! with the rows and events each leaves, including every refusal: a missing,
-//! expired or finished run's token, a tool the lease was not granted, and bad
-//! payloads (`tests/support/parity.rs`; `docs/server.md` says how a group is
-//! recorded).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -12,11 +6,9 @@ use support::parity::{masked_path, rows_json, Check};
 use support::{start, Database};
 
 const LIVE: &str = "tok-live-run";
-/// An 8×8 gradient and an 8×8 flat frame.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAXElEQVR4nBXKMQEDQQgAsFPySlCCEpSgBCUYasOQLe+9/H0ESdEMy3ufQJAUzbDfhRAIkqIZNi6kQJAUzbB5oQSCpGiGrQstECRFM2xfGIEgKZph58IKBEnRDMsfqJeKwfY2fP4AAAAASUVORK5CYII=";
 const BLANK_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg==";
 
-/// Generated ids inside text (an approval's detail names its grant) and attachment URLs, masked.
 fn scrub(value: &Value) -> Value {
     match value {
         Value::String(text) if text.starts_with("/api/attachments/") => json!(masked_path(text)),
@@ -45,7 +37,6 @@ fn scrub(value: &Value) -> Value {
     }
 }
 
-/// One tool call with the run token as a bearer header (or none), recorded under its path.
 async fn tool(check: &mut Check<'_>, path: &str, token: Option<&str>, body: Value) -> Value {
     let mut request = check.server.http.post(format!("{}{path}", check.server.base)).json(&body);
     if let Some(token) = token {
@@ -102,7 +93,6 @@ async fn seed(db: &sqlx::PgPool) {
     }
 }
 
-/// Who may call: the token checks every tool shares, and a lease's pinned tools.
 async fn refusals(check: &mut Check<'_>) {
     for token in [None, Some("tok-unknown"), Some("tok-expired"), Some("tok-done"), Some("tok-pinned")] {
         tool(check, "/api/agent/tools/status", token, json!({})).await;

@@ -1,8 +1,5 @@
-//! The workspace configuration: which plugins are installed
-//! and how their contributions are laid out.
-//!
-//! `crates/contracts/data/workspace.defaults.json` is the default setup; the
-//! native client and this module both read that one file.
+//! The workspace configuration: which plugins are installed and how their contributions are laid out.
+//! `crates/contracts/data/workspace.defaults.json` is the default setup.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
@@ -37,17 +34,19 @@ fn kind_schema() -> Schema {
 /// The manifest format this build writes and fully understands.
 pub const MANIFEST_VERSION: i64 = 1;
 
-/// The contribution kinds this build knows what to do with; others are kept
-/// and served untouched.
+/// The contribution kinds this build knows what to do with; others are kept and served untouched.
 pub const CONTRIBUTION_KINDS: &[&str] = &["view", "node", "tab", "panel", "widgets", "command", "status", "settings"];
 
 /// One thing a plugin adds: a view, a tab in a slot, a command, …
 #[contract]
 pub struct PluginContribution {
+    /// Unique within the plugin; the contribution is referred to as `<plugin id>/<id>`.
     #[contract(schema = local_id())]
     pub id: String,
+    /// What it is: one of the kinds below, or a later one this build keeps and ignores.
     #[contract(schema = kind_schema())]
     pub kind: String,
+    /// Its name in navigation, tabs and the palette.
     #[contract(trim, min = 1, max = 80)]
     pub title: String,
     /// The slot a tab, panel or widget set fills, as `<plugin>/<slot>`.
@@ -69,7 +68,7 @@ pub struct PluginContribution {
 
 /// Where a plugin's code comes from: `builtin`, a `git` repository at a
 /// revision, a `path` on the control plane's disk, or a later kind kept as written.
-#[view]
+#[view(schema)]
 pub struct PluginSource {
     pub kind: String,
     #[contract(optional)]
@@ -124,8 +123,7 @@ pub enum PluginServerRuntime {
     Node,
     /// Code compiled into the server. Only a built-in plugin can be native.
     Native,
-    /// A WebAssembly component (`entry`, built with `autopilot-plugin-sdk`)
-    /// the plugin runner runs in its sandbox.
+    /// A WebAssembly component (`entry`, built with `autopilot-plugin-sdk`) the plugin runner runs in its sandbox.
     Wasm,
 }
 
@@ -146,10 +144,10 @@ pub struct PluginServer {
     #[contract(trim, min = 1, max = 400)]
     pub entry: Option<String>,
     pub runtime: Option<PluginServerRuntime>,
+    /// The server plugin API version it was written against.
     #[contract(min = 1)]
     pub api: i64,
-    /// The hosts a WebAssembly server half may send HTTP requests to; it
-    /// reaches no other. Needs the `network:fetch` permission.
+    /// The only hosts a WebAssembly server half may send HTTP requests to; needs the `network:fetch` permission.
     #[contract(max = 32, items(trim, regex("^[A-Za-z0-9.:-]+$", "", "A host is a name or an address, without a scheme or a path"), min = 1, max = 253), default)]
     pub network: Vec<String>,
     #[contract(rest)]
@@ -159,8 +157,10 @@ pub struct PluginServer {
 /// The worker's half of a plugin, such as a harness's adapter.
 #[contract]
 pub struct PluginWorker {
+    /// The module inside the source the worker loads.
     #[contract(trim, min = 1, max = 400)]
     pub entry: String,
+    /// The worker plugin API version it was written against.
     #[contract(min = 1)]
     pub api: i64,
     #[contract(rest)]
@@ -179,8 +179,7 @@ pub const PERMISSION_NETWORK_FETCH: &str = "network:fetch";
 pub const APPROVED_PERMISSIONS: &[&str] = &[PERMISSION_WORKER_EXECUTE, PERMISSION_NETWORK_FETCH];
 /// The worker plugin API this build runs.
 pub const WORKER_PLUGIN_API_VERSION: i64 = 1;
-/// The server plugin API this build runs: 2 is the WebAssembly interface
-/// (`crates/plugin-sdk/wit/plugin.wit`), 1 the Node plugin host's.
+/// The server plugin API this build runs: the WebAssembly interface in `crates/plugin-sdk/wit/plugin.wit`.
 pub const SERVER_PLUGIN_API_VERSION: i64 = 2;
 /// The file at the root of a plugin's source that holds its manifest.
 pub const PLUGIN_MANIFEST_FILE: &str = "autopilot-plugin.json";
@@ -231,14 +230,20 @@ pub struct PluginManifest {
     /// The manifest format; absent means 1.
     #[contract(min = 1, default = 1)]
     pub manifest_version: i64,
+    /// The plugin's id, such as `acme.kanban`. It namespaces everything the plugin contributes.
     #[contract(schema = plugin_id())]
     pub id: String,
+    /// The name people see in Settings → Plugins.
     #[contract(trim, min = 1, max = 80)]
     pub name: String,
+    /// The plugin's own version, free-form.
     #[contract(trim, min = 1, max = 40)]
     pub version: String,
+    /// One or two sentences on what the plugin does.
     #[contract(trim, max = 400, default)]
     pub description: String,
+    /// Where the code comes from: `builtin`, `git` (a url and revision) or `path` (a folder on the
+    /// control plane).
     pub source: PluginSource,
     /// What the plugin asks to be allowed to do, as `<area>:<action>` names.
     #[contract(max = 64, items(trim, min = 1, max = 80), default)]
@@ -246,9 +251,13 @@ pub struct PluginManifest {
     /// Other plugins this one needs enabled.
     #[contract(max = 64, items(trim, regex("^[a-z0-9]+(?:[.-][a-z0-9]+)*$", "", "A plugin id is lowercase words joined by dots or dashes"), max = 80), default)]
     pub requires: Vec<String>,
+    /// The native half: a Rust crate built into the app on each computer that approves it.
     pub client: Option<PluginClient>,
+    /// The control-plane half: the module whose default export has `setup(host)`.
     pub server: Option<PluginServer>,
+    /// The worker half: code loaded into the worker process. Needs the `worker:execute` permission.
     pub worker: Option<PluginWorker>,
+    /// What the plugin provides; each entry is named `<plugin id>/<contribution id>`.
     #[contract(max = 200, default)]
     pub contributes: Vec<PluginContribution>,
     #[contract(rest)]
@@ -317,6 +326,7 @@ pub enum PluginServerState {
 #[view]
 pub struct PluginServerStatus {
     pub state: PluginServerState,
+    /// Why it failed, in a sentence.
     #[contract(optional)]
     pub error: Option<String>,
 }
@@ -331,6 +341,8 @@ pub struct PluginTracker {
 /// What a plugin's server half registered that a client lists by name.
 #[view]
 pub struct PluginProvides {
+    /// The trackers a project can connect: the provider id a connection is saved under, and its
+    /// name.
     #[contract(optional)]
     pub trackers: Option<Vec<PluginTracker>>,
 }
@@ -341,8 +353,10 @@ pub struct InstalledPlugin {
     pub enabled: bool,
     /// Shipped with the app: it can be disabled but not uninstalled.
     pub builtin: bool,
+    /// How the plugin's server half is doing, when it has one.
     #[contract(optional)]
     pub server: Option<PluginServerStatus>,
+    /// What its server half registered that a client lists by name. Absent when nothing.
     #[contract(optional)]
     pub provides: Option<PluginProvides>,
 }
@@ -474,10 +488,7 @@ pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &P
 /// Every default slot entry a saved layout has been offered, so one the user removed stays removed.
 pub const OFFERED_DEFAULTS_KEY: &str = "offeredDefaults";
 
-/// A saved layout with the default slot entries it has not been offered yet,
-/// each placed after its nearest predecessor in the default order. A slot the
-/// saved layout does not list is left alone; a layout saved before the record
-/// existed is offered every default it lacks, once. Port of `withNewDefaults`.
+/// A saved layout with the default slot entries it has not been offered yet, each after its nearest predecessor in the default order.
 pub fn with_new_defaults(layout: &Layout) -> Layout {
     let offered: BTreeSet<String> = layout
         .rest
@@ -507,9 +518,7 @@ pub fn with_new_defaults(layout: &Layout) -> Layout {
     Layout { slots, rest, ..layout.clone() }
 }
 
-/// The layout a client renders: views, slot entries and intent targets whose
-/// plugin is disabled or gone are dropped; a layout left with no main view
-/// falls back to the default layout's views that are still available.
+/// The layout a client renders: entries of a disabled or gone plugin are dropped; with no main view left it falls back to the default views still available.
 pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
     let available = enabled_contributions(plugins);
     let provides = |view: &LayoutView| available.get(&view.contribution).is_some_and(|contribution| contribution.kind == "view");
@@ -533,8 +542,7 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
         .map(|(slot, entries)| (slot.clone(), entries.iter().filter(|entry| available.contains_key(*entry)).cloned().collect()))
         .collect();
 
-    // A target that no longer declares the intent (a layout saved before the
-    // intent moved to another view) is dropped like a missing one.
+    // A target that no longer declares the intent is dropped like a missing one.
     let declares = |intent: &str, view_id: &str| {
         views
             .iter()

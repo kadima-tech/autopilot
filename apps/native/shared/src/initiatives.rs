@@ -1,15 +1,10 @@
-//! The PM's initiatives as the Planning "In flight" panel reads them: the
-//! `initiatives` of `GET /api/projects/:id/planning` (`InitiativeView` in
-//! `apps/server/src/domain/initiatives.rs`). The server computes every status,
-//! label and piece of verified evidence; this module only groups and words
-//! them for the panel.
+//! The server computes every status, label and piece of evidence; this only groups and words them.
 
 use crate::de;
 use crate::present::{clock_at_offset, day_clock_at_offset, local_offset_seconds, parse_iso_seconds};
 use serde::Deserialize;
 use serde_json::json;
 
-/// One piece of evidence the server verified.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct InitiativeEvidence {
@@ -25,7 +20,6 @@ pub struct InitiativeEvidence {
     pub verified_by: String,
 }
 
-/// A ticket, follow-up, check, watch, flag or cleanup item.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct InitiativeItem {
@@ -52,12 +46,10 @@ pub struct InitiativeItem {
 }
 
 impl InitiativeItem {
-    /// Finished work: done, or a cancelled ticket. It stops needing attention.
     pub fn is_closed(&self) -> bool {
         self.state == "done" || self.state == "cancelled"
     }
 
-    /// "Check · QA": what the item is and who owns it.
     pub fn caption(&self) -> String {
         if self.owner.is_empty() {
             self.kind_label.clone()
@@ -84,7 +76,6 @@ pub struct InitiativePhase {
     pub open_items: Vec<String>,
 }
 
-/// One recorded change: who made it, what it did and what it linked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct InitiativeEvent {
@@ -142,7 +133,6 @@ pub struct Initiative {
     pub events: Vec<InitiativeEvent>,
 }
 
-/// Who owns an initiative when nobody was named.
 pub const NO_OWNER: &str = "Unassigned";
 pub const IN_FLIGHT_HEADING: &str = "In flight";
 pub const IN_FLIGHT_HINT: &str = "What’s moving, what needs a check, and what’s still open.";
@@ -150,7 +140,6 @@ pub const IN_FLIGHT_EMPTY: &str = "Nothing in flight";
 pub const IN_FLIGHT_EMPTY_HINT: &str = "Open outcomes will appear here as the PM tracks them.";
 pub const IN_FLIGHT_LOADING: &str = "Loading in-flight work…";
 pub const IN_FLIGHT_ERROR: &str = "Couldn’t load in-flight work";
-/// "Done (3)": the collapsed archive under an initiative's open items.
 pub fn done_items_label(count: usize) -> String {
     format!("Done ({count})")
 }
@@ -164,7 +153,7 @@ impl Initiative {
         self.status == "signed_off"
     }
 
-    /// Every phase is complete with evidence; only a person may sign it off.
+    /// Only a person may sign it off.
     pub fn ready_for_sign_off(&self) -> bool {
         self.status == "ready"
     }
@@ -177,36 +166,31 @@ impl Initiative {
         }
     }
 
-    /// The composer text "Ask PM" starts with: this outcome, in context.
     pub fn ask_pm_draft(&self) -> String {
         format!("About “{}” ({}): ", self.title, self.status_label.to_lowercase())
     }
 
-    /// "Today, 15:20 · You signed off".
     pub fn sign_off_line(&self, now: i64) -> Option<String> {
         let signed = self.signed_off.as_ref()?;
         Some(format!("{} · {} signed off", day_label(&signed.at, now), signed.by))
     }
 
-    /// The change before the sign-off, as a quieter caption.
     pub fn previous_change(&self) -> Option<&InitiativeEvent> {
         self.events.iter().find(|event| !event.summary.contains("signed off"))
     }
 }
 
 impl InitiativeEvent {
-    /// "Today, 09:42 · Project manager".
     pub fn caption(&self, now: i64) -> String {
         format!("{} · {}", day_label(&self.at, now), self.actor_name)
     }
 
-    /// What the change linked, or what it did when it linked nothing.
     pub fn headline(&self) -> String {
         self.evidence.first().map_or_else(|| self.summary.clone(), |evidence| evidence.label.clone())
     }
 }
 
-/// "Today, 09:42" for today, "Nov 20 · 02:19" before, in local time.
+/// In local time.
 pub fn day_label(iso: &str, now: i64) -> String {
     let Some(at) = parse_iso_seconds(iso) else {
         return String::new();
@@ -222,17 +206,14 @@ fn day_label_at_offset(at: i64, now: i64, offset: i64) -> String {
     }
 }
 
-/// The panel's two groups: what is still open, then what was signed off.
 pub fn split(initiatives: &[Initiative]) -> (Vec<&Initiative>, Vec<&Initiative>) {
     initiatives.iter().partition(|initiative| !initiative.is_signed_off())
 }
 
-/// "5 open", beside the heading.
 pub fn open_label(initiatives: &[Initiative]) -> String {
     format!("{} open", split(initiatives).0.len())
 }
 
-/// The `initiative.edit` payload that signs one off.
 pub fn sign_off_payload(project_id: &str, initiative_id: &str) -> serde_json::Value {
     json!({ "projectId": project_id, "change": { "operation": "sign_off", "initiativeId": initiative_id } })
 }

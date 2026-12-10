@@ -1,11 +1,4 @@
-//! A run's virtual desktop: the agent's `autopilot desktop <op>` and the
-//! user's viewer of a workstream's kept desktop. Port of `desktopTool` and
-//! `workstreamDesktop` in `apps/api/src/domain/virtual-desktop.ts`.
-//!
-//! The control plane only relays: it checks the project's setting, then this
-//! server's hub sends `desktop.exec` to the worker the run is on, which owns
-//! the virtual machine. The run brief (`desktopPrompt`) is `desktop_prompt`
-//! here.
+//! The control plane only relays: the worker the run is on owns the virtual machine.
 
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, project_virtual_desktop, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_OPS};
@@ -50,14 +43,12 @@ async fn project_setting(db: &PgPool, configuration: Option<Value>) -> sqlx::Res
     Ok(project_virtual_desktop(&Value::Object(effective)))
 }
 
-/// Who is asking: the run and the computer it is on.
 pub struct DesktopCaller<'a> {
     pub project_id: &'a str,
     pub run_id: &'a str,
     pub runtime_id: Option<&'a str>,
 }
 
-/// `desktopTool`: one operation of the agent's `autopilot desktop`.
 pub async fn desktop_tool(db: &PgPool, hub: &WorkerHub, caller: DesktopCaller<'_>, op: &str, body: &Map<String, Value>) -> sqlx::Result<ToolAnswer> {
     if is_viewer_op(op) || !is_virtual_desktop_op(op) {
         return Ok(Err(Refusal::new(format!("Unknown desktop operation: {op}. Use {}.", VIRTUAL_DESKTOP_OPS.join(", ")))));
@@ -98,7 +89,6 @@ pub async fn desktop_tool(db: &PgPool, hub: &WorkerHub, caller: DesktopCaller<'_
     Ok(Ok(result))
 }
 
-/// What the user's viewer sends over HTTP.
 #[derive(Clone, Copy, PartialEq)]
 pub enum ViewerRequest {
     State,
@@ -130,14 +120,13 @@ impl ViewerRequest {
     }
 }
 
-/// What the viewer gets back.
 pub enum ViewerAnswer {
     State { state: String, detail: String },
     Frame(Vec<u8>),
     Refused { status: u16, error: String },
 }
 
-/// The pointer and key events one `input` request may carry, as the viewer sends them.
+/// As the viewer sends them.
 fn viewer_events(body: &Map<String, Value>) -> Option<Vec<Value>> {
     let events = body.get("events")?.as_array()?;
     if events.is_empty() || events.len() > 200 {
@@ -149,9 +138,7 @@ fn viewer_events(body: &Map<String, Value>) -> Option<Vec<Value>> {
     events.iter().all(known).then(|| events.clone())
 }
 
-/// `workstreamDesktop`: the user's view of a workstream's kept virtual desktop.
-/// The worker that kept it holds the screen's address and password; the
-/// client only ever talks to this authenticated API.
+/// The worker holds the screen's address and password; the client only talks to this authenticated API.
 pub async fn workstream_desktop(db: &PgPool, hub: &WorkerHub, workstream_id: &str, request: ViewerRequest, body: &Map<String, Value>) -> sqlx::Result<ViewerAnswer> {
     let row = sqlx::query(
         "select p.configuration,
@@ -215,7 +202,7 @@ pub async fn workstream_desktop(db: &PgPool, hub: &WorkerHub, workstream_id: &st
     }
 }
 
-/// `Buffer.from(text, "base64")`: lenient, as Node is, about padding, whitespace and the URL-safe alphabet.
+/// Lenient about padding, whitespace and the URL-safe alphabet.
 fn decode_base64(text: &str) -> Vec<u8> {
     let cleaned: String = text
         .chars()
@@ -234,7 +221,7 @@ fn decode_base64(text: &str) -> Vec<u8> {
     base64::engine::GeneralPurpose::new(&base64::alphabet::STANDARD, config).decode(usable).unwrap_or_default()
 }
 
-/// What each kind of desktop is, as the run brief names it: `(what, use, share, open, keys, limit)`.
+/// `(what, use, share, open, keys, limit)` as the run brief names them.
 fn kind_brief(kind: DesktopKind) -> (&'static str, &'static str, &'static str, &'static str, &'static str, String) {
     const LINUX_USE: &str = "Use it to launch, see and click through GUI apps (Linux builds, browsers, Electron or cross-platform apps)";
     match kind {
@@ -265,7 +252,6 @@ fn kind_brief(kind: DesktopKind) -> (&'static str, &'static str, &'static str, &
     }
 }
 
-/// `desktopPrompt`: what an engineering run with the desktop tool is told.
 pub fn desktop_prompt(kind: DesktopKind) -> String {
     let (what, use_it, share, open, keys, limit) = kind_brief(kind);
     let linux = kind.is_linux();

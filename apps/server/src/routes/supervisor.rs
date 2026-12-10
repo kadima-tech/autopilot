@@ -1,12 +1,3 @@
-//! The Head of Product and the voice agent: `GET /api/supervisor`, the
-//! operator's portfolio (port of the read in
-//! `apps/api/src/supervisor-routes.ts`); sending to and stopping either chat
-//! (`POST /api/supervisor/messages`, `…/stop`, `POST /api/voice/messages`,
-//! `…/stop`), the voice tool route (`POST /api/voice/tools/:key`), and `GET
-//! /api/voice/turns` always. Port of `supervisor-routes.ts` and
-//! `voice-routes.ts`.
-
-
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::supervisor::{SupervisorMessage, SUPERVISOR_ID};
 use autopilot_contracts::voice::{VoiceMessage, VOICE_CHAT_ID};
@@ -29,9 +20,7 @@ async fn overview(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&supervisor::overview(&state.db).await?))
 }
 
-/// `sendDeliveryFailure`: a refusal keeps its status. An unexpected failure
-/// may come after a PM accepted the instruction, so it is a 500 that asks
-/// for a retry with the same key, never a 4xx that would release it.
+/// An unexpected failure may follow a PM accepting the instruction, so it is a 500 asking for a retry with the same key, never a 4xx that releases it.
 fn delivery_failure(err: &anyhow::Error) -> Response {
     match err.downcast_ref::<ChatError>() {
         Some(refusal) => json_response(refusal.status, &json!({ "error": refusal.message })),
@@ -45,7 +34,6 @@ fn delivery_failure(err: &anyhow::Error) -> Response {
     }
 }
 
-/// The body as `req.body` read it: `null` when there is none.
 async fn body_of(request: Request) -> Result<Value, Box<Response>> {
     let bytes = to_bytes(request.into_body(), BODY_LIMIT).await.map_err(|err| Box::new(crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &err.to_string())))?;
     if bytes.iter().all(u8::is_ascii_whitespace) {
@@ -58,7 +46,6 @@ fn invalid(message: &str) -> anyhow::Error {
     anyhow::Error::new(ChatError::new(StatusCode::BAD_REQUEST, message))
 }
 
-/// The answer to a send: the result, or the delivery failure.
 fn answered(sent: anyhow::Result<Value>) -> Response {
     match sent {
         Ok(result) => ok(&result),
@@ -90,8 +77,6 @@ async fn send_to_voice(hub: &WorkerHub, body: &Value) -> anyhow::Result<Value> {
     chat_engine::send_message(hub, ChatSurface::Supervisor, VOICE_CHAT_ID, outgoing).await
 }
 
-/// `POST /api/supervisor/messages`: a message for the Head of Product, or a
-/// reply routed to one project's PM.
 async fn supervise(State(state): State<AppState>, request: Request) -> Response {
     let hub = state.hub.clone();
     match body_of(request).await {
@@ -100,7 +85,6 @@ async fn supervise(State(state): State<AppState>, request: Request) -> Response 
     }
 }
 
-/// `POST /api/voice/messages`: a spoken command, or a notice the app raises about an item.
 async fn speak(State(state): State<AppState>, request: Request) -> Response {
     let hub = state.hub.clone();
     match body_of(request).await {
@@ -125,9 +109,7 @@ async fn stop_voice(State(state): State<AppState>) -> Response {
     stop(state, VOICE_CHAT_ID).await
 }
 
-/// `POST /api/voice/tools/:key`, authorised by a running voice or Head of
-/// Product turn's token alone: a chat refusal keeps its status, a failure
-/// naming a token is a 401, anything else a 400.
+/// Authorised by a running voice or Head of Product turn's token alone.
 async fn voice_tool(State(state): State<AppState>, Path(key): Path<String>, request: Request) -> Response {
     let hub = state.hub.clone();
     let auth = request.headers().get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
@@ -150,7 +132,6 @@ async fn voice_tool(State(state): State<AppState>, Path(key): Path<String>, requ
     }
 }
 
-/// `GET /api/voice/turns`: how the newest voice messages were routed.
 async fn voice_turns(State(state): State<AppState>, Query(query): Query<std::collections::HashMap<String, String>>) -> ApiResult {
     Ok(ok(&voice_tools::turns(&state.db, query.get("limit").map(String::as_str)).await?))
 }

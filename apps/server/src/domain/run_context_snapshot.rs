@@ -1,9 +1,4 @@
-//! The material a run was given, recorded once when the control plane
-//! leases it: project instructions, prompt, pinned design, attachments,
-//! harness and model, advertised tool grants, the commands it could run
-//! without asking, credential presence (never a value) and repository reach.
-//! Port of `captureRunContextSnapshot` in
-//! `apps/api/src/domain/run-context-snapshot.ts`.
+//! Recorded once when the control plane leases a run; credentials by presence, never a value.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -29,7 +24,6 @@ const EXPECTED_WORKSTREAM_TOOLS: &[(&str, &str)] = &[
     ("investigate", "Investigate a computer or an app on it"),
 ];
 
-/// `RunContextRepositoryInput`.
 pub struct RunContextRepository<'a> {
     /// The `repos` row, as JSON; `Value::Null` without a repository.
     pub repo: &'a Value,
@@ -44,7 +38,6 @@ pub struct RunContextRepository<'a> {
     pub forge_credential: bool,
 }
 
-/// `CaptureRunContextInput`; each JSON piece is the TypeScript object as the lease carries it.
 pub struct RunContextInput<'a> {
     pub run_id: &'a str,
     pub project_id: &'a str,
@@ -53,7 +46,6 @@ pub struct RunContextInput<'a> {
     pub task: &'a Value,
     pub prompt_parts: &'a Value,
     pub tools: &'a ResolvedLeaseTools,
-    /// `RunContextAttachmentInput[]`.
     pub attachments: &'a Value,
     /// A `DesignHandoffReference`, or null.
     pub design: &'a Value,
@@ -76,7 +68,7 @@ fn text(value: &Value, key: &str) -> Value {
     value.get(key).cloned().unwrap_or(Value::Null)
 }
 
-/// `designBody`: the inline body, else the file at an absolute path; null when unreadable.
+/// The inline body, else the file at an absolute path; null when unreadable.
 async fn design_body(file: &str, inline: Option<&Value>) -> Value {
     if let Some(Value::String(body)) = inline {
         return json!(body);
@@ -114,7 +106,6 @@ async fn design_snapshot(design: &Value) -> Value {
     })
 }
 
-/// `playbookEntries` over `playbookRecords`, and `playbookMissingLabels`.
 fn instructions(configuration: &Value) -> (Vec<Value>, Vec<String>) {
     let playbook = project_playbook(configuration);
     let records = playbook_records(configuration);
@@ -141,12 +132,12 @@ fn instructions(configuration: &Value) -> (Vec<Value>, Vec<String>) {
     (entries, missing)
 }
 
-/// `String(date).slice(0, 10)`: the weekday, month and day of a timestamp in local time, as `Date#toString` starts.
+/// The weekday, month and day of a timestamp in local time, as `Date#toString` starts.
 fn date_string_prefix(at: DateTime<Utc>) -> String {
     at.with_timezone(&Local).format("%a %b %d").to_string()
 }
 
-/// `withheldTools`: what the library held but this run did not get, each with a reason.
+/// What the library held but this run did not get, each with a reason.
 async fn withheld_tools(db: &PgPool, input: &RunContextInput<'_>) -> Result<Vec<Value>> {
     let advertised: HashSet<&str> = input.tools.grants.iter().map(|grant| grant.id.as_str()).collect();
     let mut out: HashMap<String, Value> = HashMap::new();
@@ -202,7 +193,6 @@ async fn withheld_tools(db: &PgPool, input: &RunContextInput<'_>) -> Result<Vec<
     Ok(withheld.into_iter().map(|(_, value)| value).collect())
 }
 
-/// `grantedTools`: each advertised grant with its definition.
 fn granted_tools(tools: &ResolvedLeaseTools) -> Vec<Value> {
     tools
         .grants
@@ -247,8 +237,7 @@ async fn name_of(db: &PgPool, sql: &str, id: Option<&str>) -> Result<Option<Opti
     Ok(name.map(|name| name.filter(|name| !name.is_empty())))
 }
 
-/// `captureRunContextSnapshot`: persist the run's starting context once; a
-/// re-lease of the same run keeps the first capture.
+/// A re-lease of the same run keeps the first capture.
 pub async fn capture_run_context_snapshot(db: &PgPool, input: &RunContextInput<'_>) -> Result<()> {
     let profile = name_of(db, "select name from harness_profiles where id = $1", input.profile_id).await?;
     let runtime = name_of(db, "select name from runtimes where id = $1", input.runtime_id).await?;

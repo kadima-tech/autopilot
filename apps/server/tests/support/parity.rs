@@ -1,16 +1,10 @@
-//! The parity harness: one group's requests answered by one side, recorded
-//! or compared with `tests/fixtures/parity/<group>.json`. Each area keeps its
-//! groups in a test file of its own (`tests/parity_<area>.rs`).
-
 #![allow(dead_code)]
 
 use serde_json::{json, Value};
 
 use super::Server;
 
-/// Generated ids and timestamps differ between two writes by design.
 pub fn is_generated(text: &str) -> bool {
-    // An MCP token (and its display prefix) is random by design.
     if text.starts_with("apmcp_") {
         return true;
     }
@@ -21,8 +15,7 @@ pub fn is_generated(text: &str) -> bool {
     id || timestamp
 }
 
-/// Numbers compare by value (JavaScript has one number type), and with
-/// `mask` generated ids and timestamps compare as equal.
+/// Numbers compare by value, and with `mask` generated ids and timestamps compare as equal.
 pub fn normalize(value: &Value, mask: bool) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),
@@ -41,8 +34,7 @@ pub fn normalize(value: &Value, mask: bool) -> Value {
                         let mut parts: Vec<_> = citation.split(" · ").collect();
                         let date = *parts.get(3)?;
                         chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-                        // Keep checking the date's relationship to the row;
-                        // only its generated value varies between runs.
+                        // Keep checking the date against the row; only its generated value varies.
                         if let Some(assessed) = map.get("assessedAt").and_then(Value::as_str).filter(|at| is_generated(at)) {
                             assert_eq!(date, &assessed[..10], "a memory citation must use its assessment date");
                         }
@@ -59,14 +51,7 @@ pub fn normalize(value: &Value, mask: bool) -> Value {
     }
 }
 
-/// Whether a run checks the recordings or writes them.
-///
-/// By default each answer must equal the recording, which was first made
-/// from the TypeScript handler the route replaced. `PARITY_RECORD=rust`
-/// writes the server's answers as the new recordings instead (after a
-/// deliberate change; review the fixture diff).
-/// `PARITY_RECORD_GROUPS=notes,usage` records only those groups and
-/// verifies the rest.
+/// `PARITY_RECORD=rust` rewrites the recordings; `PARITY_RECORD_GROUPS=a,b` limits that to those groups.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
     Verify,
@@ -89,20 +74,15 @@ pub fn fixture(group: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/parity/{group}.json"))
 }
 
-/// Whether `key` of this object is the platform of the machine the server
-/// runs on (`os` or `arch` of its own runtime, `rt_local`), masked as
-/// `<host>` so a recording made on one machine holds on another.
+/// `os` and `arch` of `rt_local`, masked as `<host>` so a recording made on one machine holds on another.
 pub fn is_host_platform(object: &serde_json::Map<String, Value>, key: &str) -> bool {
     (key == "os" || key == "arch") && object.get("id").and_then(Value::as_str) == Some("rt_local")
 }
 
-/// A path with its generated ids masked, so it names the same step in every run.
 pub fn masked_path(path: &str) -> String {
     path.split('/').map(|segment| if is_generated(segment) { "<generated>" } else { segment }).collect::<Vec<_>>().join("/")
 }
 
-/// One group's requests, in order: either recorded or compared with the
-/// recording, step by step.
 pub struct Check<'a> {
     pub server: &'a Server,
     pub group: &'static str,
@@ -121,8 +101,7 @@ impl<'a> Check<'a> {
                 let path = fixture(group);
                 let text = std::fs::read_to_string(&path)
                     .unwrap_or_else(|err| panic!("{}: {err}; record it with PARITY_RECORD=rust", path.display()));
-                // Generated dates also appear inside memory citations. Apply
-                // the same masking to old recordings and today's answers.
+                // Generated dates also appear inside memory citations.
                 let mut entries: Vec<Value> = serde_json::from_str(&text).unwrap();
                 for entry in &mut entries {
                     entry["request"] = normalize(&entry["request"], true);
@@ -134,7 +113,6 @@ impl<'a> Check<'a> {
         Check { server, group, mode, steps: Vec::new(), recorded, failures: Vec::new() }
     }
 
-    /// A request whose answer is recorded or checked.
     pub async fn same(&mut self, method: &str, path: &str, body: Option<Value>) -> Value {
         self.call(method, path, body).await.1
     }
@@ -149,8 +127,6 @@ impl<'a> Check<'a> {
         answer
     }
 
-    /// Something other than an HTTP answer that must stay the same, such as
-    /// the chat events a write stored.
     pub fn observe(&mut self, step: &str, request: Option<Value>, (status, body): (u16, Value)) {
         let entry = json!({
             "step": step,
@@ -174,7 +150,6 @@ impl<'a> Check<'a> {
         self.steps.push(entry);
     }
 
-    /// Writes the recording, or reports the differences.
     pub fn finish(self) -> Vec<String> {
         match self.mode {
             Mode::Record => {
@@ -200,17 +175,12 @@ pub fn command(kind: &str, payload: Value) -> Value {
     json!({ "type": kind, "payload": payload })
 }
 
-/// Rows a step left behind, as JSON, for `observe`.
 pub async fn rows_json(db: &sqlx::PgPool, sql: &str) -> Value {
     let wrapped = format!("select coalesce(json_agg(r), '[]'::json) from ({sql}) r");
     sqlx::query_scalar::<_, Value>(&wrapped).fetch_one(db).await.unwrap_or_else(|err| panic!("{err}: {sql}"))
 }
 
 
-/// A scenario's transcript against `tests/fixtures/parity/live/<name>.json`,
-/// first recorded from the TypeScript API the server replaced, step by step.
-/// `PARITY_RECORD=rust` writes this transcript as the new recording instead
-/// (after a deliberate change; review the fixture diff).
 pub fn compare_transcript(name: &str, steps: &[Value]) {
     let group = format!("live/{name}");
     let path = fixture(&group);
@@ -233,7 +203,6 @@ pub fn compare_transcript(name: &str, steps: &[Value]) {
     assert_eq!(recorded.len(), steps.len(), "the number of steps differs from the recording");
 }
 
-/// A live transcript's recording, for a test that checks more than its steps.
 pub fn recorded_transcript(name: &str) -> Vec<Value> {
     let path = fixture(&format!("live/{name}"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}; record it with PARITY_RECORD=rust", path.display()));

@@ -1,6 +1,3 @@
-//! MCP client and grant settings, and the endpoint's self-description. `POST
-//! /api/mcp`, the protocol itself, is `domain/mcp.rs`.
-
 use std::collections::HashMap;
 
 use axum::body::to_bytes;
@@ -86,8 +83,7 @@ async fn revoke_grant(State(state): State<AppState>, Path((id, project_id)): Pat
     Ok(ok(&json!({ "ok": true })))
 }
 
-/// `?clientId=&projectId=&limit=`: blank filters are ignored, and `limit` is
-/// read as JavaScript's `Number` would.
+/// Blank filters are ignored.
 async fn list_calls(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
     let filter = |name: &str| {
         query.get(name).map(|value| autopilot_contracts::js::trim(value).to_string()).filter(|value| !value.is_empty())
@@ -108,7 +104,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/mcp/calls", get(list_calls))
 }
 
-/// `POST /api/mcp`, the protocol (`domain/mcp.rs`).
 async fn protocol(State(state): State<AppState>, request: Request) -> Response {
     let hub = state.hub.clone();
     let (parts, body) = request.into_parts();

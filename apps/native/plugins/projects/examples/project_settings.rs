@@ -1,8 +1,4 @@
-//! The Settings tab of the Planning view, rendered from a fixture project
-//! (the app's own capture cannot click the tab).
-//!
-//!   cargo run -p autopilot-plugin-projects --example project_settings -- \
-//!     --capture out.png --capture-delay-ms 1500 --exit-after-capture --capture-hidden
+//! cargo run -p autopilot-plugin-projects --example project_settings -- --capture out.png
 
 use autopilot_plugin_projects::ProjectsScreen;
 use autopilot_shared::api::{ApiClient, Project};

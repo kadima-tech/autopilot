@@ -1,7 +1,3 @@
-//! The Jev routing key, a project's routing settings, choosing a task's
-//! model with Jev and choosing a voice command's action. Port of
-//! `apps/plugin-host/src/domain/jev-routing.ts`.
-
 use autopilot_contracts::commands::ProjectRoutingSave;
 use autopilot_contracts::harness::HarnessModel;
 use autopilot_contracts::js;
@@ -25,8 +21,7 @@ const DEFAULT_JEV_TIMEOUT_MS: i64 = 2_500;
 const MIN_TIMEOUT_MS: f64 = 250.0;
 const MAX_TIMEOUT_MS: f64 = 10_000.0;
 
-/// The endpoint, model and timeout in force (`JEV_API_URL`, `JEV_MODEL`,
-/// `JEV_TIMEOUT_MS`), without any credential.
+/// From `JEV_API_URL`, `JEV_MODEL` and `JEV_TIMEOUT_MS`; never a credential.
 fn resolve_jev_config() -> (String, String, i64) {
     let env = |name: &str| std::env::var(name).ok();
     let endpoint = env("JEV_API_URL").map_or_else(|| DEFAULT_JEV_ENDPOINT.to_string(), |value| js::trim(&value).to_string());
@@ -39,7 +34,7 @@ fn resolve_jev_config() -> (String, String, i64) {
     (endpoint, model, timeout_ms)
 }
 
-/// How a project's model routing is configured; never the key itself.
+/// Never the key itself.
 pub async fn project_routing_view(db: &PgPool, project_id: &str, configuration: &Value) -> ProjectRoutingView {
     let (endpoint, model, timeout_ms) = resolve_jev_config();
     let credential = load_jev_credential(db, project_id).await;
@@ -49,7 +44,7 @@ pub async fn project_routing_view(db: &PgPool, project_id: &str, configuration: 
     }
 }
 
-/// Store or revoke a project's Jev key; an empty or missing key revokes it.
+/// An empty or missing key revokes it.
 async fn save_jev_api_key(db: &PgPool, project_id: &str, api_key: Option<&str>) -> Result<(), &'static str> {
     let key = clean(api_key.map(|key| Value::String(key.to_string())).as_ref());
     let saved = if key.is_empty() {
@@ -70,7 +65,7 @@ async fn save_jev_api_key(db: &PgPool, project_id: &str, api_key: Option<&str>) 
     saved.map(|_| ()).map_err(|_| SAVE_FAILED)
 }
 
-/// `project.routing.save`: the model-routing switch and/or the project's Jev key.
+/// The model-routing switch and/or the project's Jev key.
 pub async fn save_project_routing(db: &PgPool, input: &ProjectRoutingSave) -> anyhow::Result<Result<Value, String>> {
     let project_id = input.project_id.as_str();
     let Some(mut configuration) = stored_configuration(db, project_id).await? else { return Ok(Err("Unknown project".into())) };
@@ -92,7 +87,7 @@ pub async fn save_project_routing(db: &PgPool, input: &ProjectRoutingSave) -> an
     Ok(Ok(json!({ "routing": project_routing_view(db, project_id, &effective).await })))
 }
 
-/// A key and where it came from. The key never leaves the server.
+/// The key never leaves the server.
 pub struct JevCredential {
     pub api_key: String,
     pub source: JevKeySource,
@@ -103,22 +98,21 @@ fn clean(value: Option<&Value>) -> String {
     value.and_then(Value::as_str).map(|text| js::truncate(js::trim(text), MAX_KEY_CHARS)).unwrap_or_default()
 }
 
-/// `config.apiKey ?? config.api_key`, from a config object or its JSON text.
+/// `apiKey` or `api_key`, from a config object or its JSON text.
 fn key_from_config(value: Option<Value>) -> String {
     let config = value.as_ref().map_or(Value::Null, crate::db::stored_json);
     let Some(config) = config.as_object() else { return String::new() };
     clean(config.get("apiKey").filter(|value| !value.is_null()).or_else(|| config.get("api_key")))
 }
 
-/// The key saved for the whole install, if any. A failed read is "none".
+/// A failed read is "none".
 async fn install_key(db: &PgPool) -> String {
     let row: Result<Option<Value>, _> =
         sqlx::query_scalar("select value from app_settings where key = $1").bind(INSTALL_KEY).fetch_optional(db).await;
     key_from_config(row.ok().flatten())
 }
 
-/// The project's key wins, then the one saved for the whole install, then
-/// `JEV_API_KEY`. An empty `project_id` is a caller that spans projects.
+/// The project's key wins, then the install's, then `JEV_API_KEY`; an empty `project_id` is a caller that spans projects.
 pub async fn load_jev_credential(db: &PgPool, project_id: &str) -> Option<JevCredential> {
     if !project_id.is_empty() {
         // A credential read must not be why a task cannot start: a failure is "no key".
@@ -150,7 +144,7 @@ pub async fn load_jev_credential(db: &PgPool, project_id: &str) -> Option<JevCre
 /// What a failed save says; the key itself is never echoed.
 const SAVE_FAILED: &str = "Could not save the Jev API key.";
 
-/// Store or revoke the install-wide key. An empty or missing key revokes it.
+/// An empty or missing key revokes it.
 pub async fn save_install_jev_api_key(db: &PgPool, api_key: Option<&str>) -> Result<(), &'static str> {
     let key = clean(api_key.map(|key| Value::String(key.to_string())).as_ref());
     let saved = if key.is_empty() {
@@ -168,7 +162,7 @@ pub async fn save_install_jev_api_key(db: &PgPool, api_key: Option<&str>) -> Res
     saved.map(|_| ()).map_err(|_| SAVE_FAILED)
 }
 
-/// `AppSettings.jev`: whether a key is available to callers that span projects. Never the key.
+/// Never the key.
 pub async fn install_jev_view(db: &PgPool) -> InstallJevView {
     let credential = load_jev_credential(db, "").await;
     InstallJevView {
@@ -184,7 +178,6 @@ const HARNESS_DEFAULT: &str = "; using the harness default.";
 const INVALID_DECISION: &str = "Jev returned an invalid decision";
 const TASK_KINDS: [&str; 7] = ["implementation", "debugging", "review", "refactor", "documentation", "investigation", "other"];
 
-/// What a task's model is chosen for.
 pub struct JevChoiceInput<'a> {
     pub credential: Option<&'a JevCredential>,
     pub adapter: &'a str,
@@ -197,7 +190,6 @@ pub struct JevChoiceInput<'a> {
     pub stale: bool,
 }
 
-/// Jev's pick: the native model id, how sure it is and why, or why it gave none.
 pub enum JevChoice {
     Chosen { model: String, confidence: Option<f64>, reason: String },
     Failed { reason: String },
@@ -207,7 +199,7 @@ fn clip(text: &str, max: usize) -> String {
     js::truncate(js::trim(text), max)
 }
 
-/// A request that produced no usable answers (`JevFailure`): the code, and a sentence that never contains the key.
+/// The sentence never contains the key.
 pub struct JevFailure {
     pub code: &'static str,
     pub reason: String,
@@ -217,7 +209,6 @@ fn jev_failed(code: &'static str, reason: impl Into<String>) -> JevFailure {
     JevFailure { code, reason: reason.into() }
 }
 
-/// `askJev`: one decision request, the answers by question id, or why there are none.
 async fn ask_jev(api_key: &str, state: &Value, questions: &Value) -> Result<Map<String, Value>, JevFailure> {
     static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(reqwest::Client::new);
     let (endpoint, model, timeout_ms) = resolve_jev_config();
@@ -264,7 +255,7 @@ async fn ask_jev(api_key: &str, state: &Value, questions: &Value) -> Result<Map<
         .ok_or_else(invalid)
 }
 
-/// One answer's choice and confidence; `None` when it is not a usable choice.
+/// `None` when it is not a usable choice.
 fn choice_of(answers: &Map<String, Value>, question: &str, max: usize) -> Option<(String, Option<f64>)> {
     let answer = answers.get(question)?.as_object()?;
     let choice = clip(answer.get("choice").and_then(Value::as_str).unwrap_or_default(), max);
@@ -275,8 +266,7 @@ fn choice_of(answers: &Map<String, Value>, question: &str, max: usize) -> Option
     Some((choice, confidence))
 }
 
-/// `chooseModelWithJev`: Jev picks one model from the harness's live
-/// catalog. Every failure is a readable reason, so the run records its fallback.
+/// Every failure is a readable reason, so the run records its fallback.
 pub async fn choose_model_with_jev(input: &JevChoiceInput<'_>) -> JevChoice {
     let failed = |reason: String| JevChoice::Failed { reason };
     let Some(credential) = input.credential.filter(|credential| !credential.api_key.is_empty()) else {
@@ -372,19 +362,18 @@ pub const JEV_VOICE_ESCALATE: &str = "escalate";
 const JEV_MAX_REQUEST_BYTES: usize = 32 * 1024;
 const VOICE_INSTRUCTIONS: &str = "The user spoke a command to an app that runs software projects. Choose the one option that does exactly what they asked. Choose \"escalate\" when the command needs reasoning, a longer answer, several steps, or when no option clearly fits. Never guess between similar options.";
 
-/// One action Jev may choose for a voice command (`JevVoiceOption`): its key carries the ids the action needs.
+/// Its key carries the ids the action needs.
 pub struct JevVoiceOption {
     pub key: String,
     pub description: String,
 }
 
-/// `JevVoiceIntent`: the key Jev chose, or why it chose none, with how many options went and whether some were cut.
 pub enum JevVoiceIntent {
     Chosen { choice: String, confidence: Option<f64>, offered: usize, trimmed: bool },
     Failed { failure: JevFailure, offered: Option<usize>, trimmed: Option<bool> },
 }
 
-/// `resolveJevVoiceMinConfidence`: `JEV_VOICE_MIN_CONFIDENCE` when it is a number from 0 to 1.
+/// `JEV_VOICE_MIN_CONFIDENCE` when it is a number from 0 to 1.
 pub fn resolve_jev_voice_min_confidence() -> f64 {
     let raw = std::env::var("JEV_VOICE_MIN_CONFIDENCE").unwrap_or_default();
     let value = js_string_to_number(&raw);
@@ -395,7 +384,7 @@ pub fn resolve_jev_voice_min_confidence() -> f64 {
     }
 }
 
-/// `jevVoiceRequest`: the state and question, cut to Jev's limits (60 options, 32 KiB) from the tail.
+/// Cut from the tail to Jev's limits (60 options, 32 KiB).
 fn jev_voice_request(query: &str, state: &Map<String, Value>, options: &[JevVoiceOption]) -> (Value, Value, Vec<String>, bool) {
     let mut seen = std::collections::HashSet::from([JEV_VOICE_ESCALATE.to_string()]);
     let unique: Vec<&JevVoiceOption> = options.iter().filter(|option| !option.key.is_empty() && seen.insert(option.key.clone())).collect();
@@ -420,8 +409,7 @@ fn jev_voice_request(query: &str, state: &Map<String, Value>, options: &[JevVoic
     (state, questions, offered, trimmed)
 }
 
-/// `chooseVoiceIntentWithJev`: which one of the offered actions a spoken
-/// command means. Whether its confidence is enough is the caller's decision.
+/// Whether its confidence is enough is the caller's decision.
 pub async fn choose_voice_intent_with_jev(credential: Option<&JevCredential>, query: &str, state: &Map<String, Value>, options: &[JevVoiceOption]) -> JevVoiceIntent {
     let Some(credential) = credential.filter(|credential| !credential.api_key.is_empty()) else {
         return JevVoiceIntent::Failed { failure: jev_failed("unconfigured", "Jev is not configured for this install"), offered: None, trimmed: None };

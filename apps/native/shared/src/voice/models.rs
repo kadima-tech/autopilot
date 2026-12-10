@@ -1,13 +1,4 @@
-//! The models voice mode needs: which they are (`models.json`), whether they
-//! are on this Mac, and fetching them. They are never bundled: the first time
-//! voice mode is turned on they are downloaded from their publisher's release
-//! page into the app's support directory, checked against a pinned size and
-//! SHA-256, and kept.
-//!
-//! The set is data. A model that is not `required` can be deleted from
-//! `models.json`, or fail to download, and voice mode still runs on the rest.
-//! A speech-to-text model is only needed, and only fetched, while the
-//! offline engine that runs it is the one chosen.
+//! Models are never bundled: they are downloaded on first use and checked against a pinned size and SHA-256.
 
 use super::settings::SttEngine;
 use serde::Deserialize;
@@ -18,18 +9,14 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 const MANIFEST_JSON: &str = include_str!("models.json");
-/// Sent with every model download. Nothing about the user or the app's
-/// control plane goes to the publisher.
+/// Nothing about the user or the control plane goes to the publisher.
 pub const USER_AGENT: &str = "autopilot-voice-models";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
-    /// Hears the wake phrase.
     Wake,
-    /// Tells speech from silence.
     Vad,
-    /// Turns a spoken command into text, for one of the offline engines.
     Stt,
 }
 
@@ -39,7 +26,6 @@ pub struct ModelFile {
     pub bytes: u64,
 }
 
-/// A wake model's files and the wake phrase in its own tokens.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct WakeFiles {
     pub encoder: String,
@@ -49,7 +35,6 @@ pub struct WakeFiles {
     pub keywords: String,
 }
 
-/// A transducer speech-to-text model's files.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttFiles {
@@ -57,8 +42,7 @@ pub struct SttFiles {
     pub decoder: String,
     pub joiner: String,
     pub tokens: String,
-    /// sherpa-onnx's name for the kind of transducer, when the files do not
-    /// say: `nemo_transducer` for an NVIDIA NeMo export.
+    /// sherpa-onnx's transducer kind when the files do not say, e.g. `nemo_transducer`.
     #[serde(default)]
     pub model_type: Option<String>,
 }
@@ -69,17 +53,13 @@ pub struct Model {
     pub id: String,
     pub name: String,
     pub role: Role,
-    /// Voice mode cannot run without it.
     pub required: bool,
     pub url: String,
-    /// The download's pinned size and digest.
     pub bytes: u64,
     pub sha256: String,
-    /// The folder inside a `.tar.bz2` download; `None` when the download is
-    /// the one file itself.
+    /// `None` when the download is the one file itself.
     #[serde(default)]
     pub archive_root: Option<String>,
-    /// What is kept from the download.
     pub files: Vec<ModelFile>,
     pub licence: String,
     pub licence_verified: bool,
@@ -87,13 +67,11 @@ pub struct Model {
     pub wake: Option<WakeFiles>,
     #[serde(default)]
     pub stt: Option<SttFiles>,
-    /// The speech-to-text engine that runs it; `None` when every engine
-    /// needs it.
+    /// `None` when every engine needs it.
     #[serde(default)]
     pub engine: Option<SttEngine>,
 }
 
-/// How the wake detectors are tuned.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WakeTuning {
@@ -108,7 +86,6 @@ pub struct Manifest {
     pub models: Vec<Model>,
 }
 
-/// One model as Settings lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     pub id: String,
@@ -117,14 +94,12 @@ pub struct Installed {
     /// Bytes kept on disk once installed.
     pub bytes: u64,
     pub required: bool,
-    /// The chosen speech-to-text engine uses it.
     pub needed: bool,
     pub licence: String,
     pub licence_verified: bool,
 }
 
 impl Installed {
-    /// Its state in words, with its size on disk.
     pub fn state(&self) -> String {
         let size = crate::bug_report::format_bytes(self.bytes as usize);
         match (self.installed, self.needed, self.required) {
@@ -136,13 +111,11 @@ impl Installed {
     }
 }
 
-/// The model set this build ships with.
 pub fn manifest() -> &'static Manifest {
     static MANIFEST: OnceLock<Manifest> = OnceLock::new();
     MANIFEST.get_or_init(|| serde_json::from_str(MANIFEST_JSON).expect("models.json parses"))
 }
 
-/// Where the models are kept: `<app support>/voice`.
 pub fn voice_dir() -> Option<PathBuf> {
     Some(crate::local_plugins::support_dir()?.join("voice"))
 }
@@ -156,8 +129,7 @@ impl Model {
         self.dir(root).join(path)
     }
 
-    /// Every kept file is there at its pinned size. The digest was checked
-    /// when the download was installed.
+    /// The digest was checked when the download was installed.
     pub fn installed(&self, root: &Path) -> bool {
         self.files.iter().all(|file| {
             std::fs::metadata(self.file(root, &file.path))
@@ -165,7 +137,6 @@ impl Model {
         })
     }
 
-    /// Voice mode with `engine` uses this model.
     pub fn needed_by(&self, engine: SttEngine) -> bool {
         self.engine.is_none_or(|runs_it| runs_it == engine)
     }
@@ -174,7 +145,6 @@ impl Model {
         self.files.iter().map(|file| file.bytes).sum()
     }
 
-    /// Whether a finished download is the pinned one.
     pub fn verify(&self, bytes: u64, sha256: &str) -> Result<(), String> {
         if bytes != self.bytes {
             return Err(format!(
@@ -206,8 +176,6 @@ impl Manifest {
             .collect()
     }
 
-    /// Voice mode can run with `engine`: every required model it uses is
-    /// installed.
     pub fn ready(&self, root: &Path, engine: SttEngine) -> bool {
         self.models
             .iter()
@@ -215,7 +183,6 @@ impl Manifest {
             .all(|model| model.installed(root))
     }
 
-    /// What `engine` uses and is not installed.
     pub fn missing(&self, root: &Path, engine: SttEngine) -> Vec<&Model> {
         self.models
             .iter()
@@ -223,7 +190,6 @@ impl Manifest {
             .collect()
     }
 
-    /// The installed speech-to-text model `engine` runs, and its files.
     pub fn stt(&self, root: &Path, engine: SttEngine) -> Option<(&Model, &SttFiles)> {
         self.models
             .iter()
@@ -231,7 +197,6 @@ impl Manifest {
             .find_map(|model| Some((model, model.stt.as_ref()?)))
     }
 
-    /// The installed wake models, in the manifest's order.
     pub fn wake_models(&self, root: &Path) -> Vec<&Model> {
         self.models
             .iter()
@@ -247,9 +212,7 @@ impl Manifest {
         Some(model.file(root, &model.files.first()?.path))
     }
 
-    /// Fetch every model `engine` uses that is not installed, reporting whole
-    /// percents of the bytes to download. A model that is not required may
-    /// fail; its reason comes back with the success.
+    /// Reports whole percents; a non-required model's failure comes back with the success.
     pub fn fetch_missing(
         &self,
         root: &Path,
@@ -278,7 +241,6 @@ impl Manifest {
         Ok(skipped)
     }
 
-    /// Delete every downloaded model.
     pub fn remove(&self, root: &Path) -> std::io::Result<()> {
         for dir in self
             .models
@@ -295,7 +257,6 @@ impl Manifest {
     }
 }
 
-/// Bytes on disk of the installed models: "27.6 MB".
 pub fn installed_size(models: &[Installed]) -> String {
     let bytes: u64 = models
         .iter()
@@ -305,12 +266,10 @@ pub fn installed_size(models: &[Installed]) -> String {
     crate::bug_report::format_bytes(bytes as usize)
 }
 
-/// Where a download comes from; a test serves bytes from memory.
 pub trait Source {
     fn open(&self, url: &str) -> Result<Box<dyn Read>, String>;
 }
 
-/// The publisher's release page, over HTTPS.
 pub struct Http;
 
 impl Source for Http {
@@ -332,7 +291,6 @@ fn staging(root: &Path) -> PathBuf {
     root.join(".download")
 }
 
-/// Download one model, check it against its pins, and keep its files.
 /// Nothing is put in the model's folder unless the download verified.
 pub fn install(
     model: &Model,
@@ -376,8 +334,7 @@ pub fn install(
     result
 }
 
-/// Stream `from` to `path`, hashing as it goes. Stops just past `limit` so a
-/// wrong or endless download cannot fill the disk.
+/// Stops just past `limit` so a wrong or endless download cannot fill the disk.
 fn save(
     mut from: Box<dyn Read>,
     path: &Path,
@@ -401,7 +358,6 @@ fn save(
     Ok((total, digest))
 }
 
-/// Take only the kept files out of a verified `.tar.bz2`.
 fn unpack(archive: &Path, into: &Path, archive_root: &str, files: &[ModelFile]) -> Result<(), String> {
     let output = Command::new("/usr/bin/tar")
         .arg("-xjf")
@@ -451,7 +407,6 @@ mod tests {
         dir
     }
 
-    /// A model whose download is one file holding `body`.
     fn plain(id: &str, body: &[u8], required: bool) -> Model {
         Model {
             id: id.into(),
@@ -679,9 +634,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The real downloads, into the directory named by
-    /// `AUTOPILOT_VOICE_TEST_DOWNLOAD`: about 534 MB from GitHub, every
-    /// engine's models.
+    /// Downloads about 534 MB from GitHub into `AUTOPILOT_VOICE_TEST_DOWNLOAD`.
     #[test]
     #[ignore = "downloads the real models"]
     fn the_published_downloads_match_their_pins() {

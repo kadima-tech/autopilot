@@ -1,10 +1,6 @@
-//! `.empty-note`: what an empty or loading region says instead of content.
-
 use crate::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, App, SharedString, Window};
 
-/// One line per `\n`, in `--faint`. The default fills a pane (20px padding,
-/// 12px text); [`EmptyNote::compact`] sits inside a sidebar group.
 #[derive(IntoElement)]
 pub struct EmptyNote {
     text: SharedString,

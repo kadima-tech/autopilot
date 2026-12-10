@@ -1,8 +1,3 @@
-//! Import from Conductor (`ImportProjectsDialog.tsx`): the catalog from
-//! `GET /api/import/conductor`, its default selection, search and grouping,
-//! and the `project.importConductor` / `project.syncConductor` payloads and
-//! result sentences.
-
 use crate::de;
 use crate::present::plural;
 use serde::Deserialize;
@@ -45,7 +40,6 @@ impl Candidate {
         self.available && !self.already_imported
     }
 
-    /// `candidateLabel`: `acme · 2 open · 5 workspaces · hidden in Conductor`.
     pub fn label(&self) -> String {
         let mut bits = vec![self.organization_label().to_owned()];
         if self.open_workspace_count > 0 {
@@ -87,7 +81,6 @@ pub struct Counts {
     pub already_imported: i64,
 }
 
-/// `ConductorImportStatus`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ImportStatus {
@@ -103,17 +96,14 @@ pub struct ImportStatus {
 }
 
 impl ImportStatus {
-    /// The dialog opens with every new, available, visible repository ticked.
     pub fn default_selection(&self) -> BTreeSet<String> {
         self.ids(|c| c.selectable() && !c.hidden)
     }
 
-    /// Select all.
     pub fn all_selectable(&self) -> BTreeSet<String> {
         self.ids(Candidate::selectable)
     }
 
-    /// Active only: importable repositories with open workspaces.
     pub fn active_selectable(&self) -> BTreeSet<String> {
         self.ids(|c| c.selectable() && c.open_workspace_count > 0)
     }
@@ -130,8 +120,6 @@ impl ImportStatus {
             .collect()
     }
 
-    /// The search's matches grouped by organisation, organisations sorted
-    /// case-insensitively like `localeCompare`, each keeping the catalog's order.
     pub fn grouped(&self, query: &str) -> Vec<(String, Vec<&Candidate>)> {
         let mut groups: Vec<(String, Vec<&Candidate>)> = Vec::new();
         for candidate in self.candidates.iter().filter(|c| c.matches(query)) {
@@ -146,14 +134,12 @@ impl ImportStatus {
     }
 }
 
-/// Flip one repository in or out of the selection.
 pub fn toggle(selected: &mut BTreeSet<String>, id: &str) {
     if !selected.remove(id) {
         selected.insert(id.to_owned());
     }
 }
 
-/// `project.importConductor`, or the web's refusal for an empty selection.
 pub fn import_payload(selected: &BTreeSet<String>) -> Result<Value, String> {
     if selected.is_empty() {
         return Err("Select at least one project to import.".to_owned());
@@ -161,7 +147,6 @@ pub fn import_payload(selected: &BTreeSet<String>) -> Result<Value, String> {
     Ok(json!({ "externalIds": selected.iter().collect::<Vec<_>>(), "includeHidden": false }))
 }
 
-/// The footer's primary label.
 pub fn import_label(selected: usize) -> String {
     match selected {
         0 => "Import projects".to_owned(),
@@ -169,7 +154,6 @@ pub fn import_label(selected: usize) -> String {
     }
 }
 
-/// The first imported project, which becomes the selected project tab.
 pub fn first_imported(result: Option<&Value>) -> Option<String> {
     result?
         .pointer("/imported/0/projectId")
@@ -177,7 +161,6 @@ pub fn first_imported(result: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `project.syncConductor`'s result as the web's note.
 pub fn resync_note(result: Option<&Value>) -> String {
     let count = |key: &str| {
         result

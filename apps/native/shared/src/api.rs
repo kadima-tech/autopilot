@@ -1,9 +1,4 @@
-//! Typed client for the control-plane endpoints the native views read.
-//!
-//! The types mirror `packages/contracts` (`WorkstreamView`, `Snapshot`,
-//! `StoredEvent`, the diff payload) but only carry the fields a native screen
-//! renders. Unknown fields are ignored and malformed values fall back to
-//! defaults, so a contract addition never breaks the desktop app.
+//! Typed control-plane client; unknown fields are ignored and malformed values fall back to defaults.
 
 use crate::broker::{BrokerAccountView, BrokerSettingsView};
 use crate::chat::{ChatSurface, ChatView};
@@ -13,6 +8,7 @@ use crate::harness_credentials::{
     VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
 use crate::routing;
+use autopilot_contracts::workstream_permissions::WorkstreamPermissions;
 pub use autopilot_contracts::project_vault::{
     ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
     RepositoryOwnersView,
@@ -69,11 +65,9 @@ pub struct Project {
     /// Free-form project settings; the harness policy lives here.
     #[serde(deserialize_with = "de::object")]
     pub configuration: Map<String, Value>,
-    /// `configuration` with harness settings resolved against the global
-    /// defaults; `None` from an API that predates them.
+    /// Harness settings resolved against the global defaults; `None` from an older API.
     #[serde(default, deserialize_with = "de::opt")]
     pub effective_configuration: Option<Map<String, Value>>,
-    /// Automatic model routing and whether a Jev credential is available.
     #[serde(deserialize_with = "de::opt")]
     pub routing: Option<ProjectRouting>,
     #[serde(deserialize_with = "de::vec")]
@@ -90,20 +84,17 @@ pub struct Project {
     pub updated_at: Option<String>,
 }
 
-/// One of a project's applications: project-wide, so the canvas, planning
-/// and tickets all refer to it by `id`.
+/// Project-wide: the canvas, planning and tickets refer to it by `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectApplication {
     pub id: String,
     pub name: String,
-    /// The project repository its code lives in; `None` means the project's
-    /// only (or first) one.
+    /// `None` means the project's only (or first) repository.
     pub repo_id: Option<String>,
 }
 
 impl Project {
-    /// The applications the project contains, from its configuration; none
-    /// means one implicit application.
+    /// Empty means one implicit application.
     pub fn applications(&self) -> Vec<ProjectApplication> {
         let Some(Value::Array(rows)) = self.configuration.get("applications") else {
             return Vec::new();
@@ -127,8 +118,6 @@ impl Project {
             .collect()
     }
 
-    /// The name of the repository `application` lives in, when it names one
-    /// the project still has.
     pub fn application_repository(&self, application: &ProjectApplication) -> Option<&str> {
         let repo_id = application.repo_id.as_deref()?;
         self.repositories
@@ -137,7 +126,6 @@ impl Project {
             .map(|repo| repo.name.as_str())
     }
 
-    /// The organisation as the web shows and filters it.
     pub fn organization_label(&self) -> &str {
         self.organization.as_deref().unwrap_or("Local")
     }
@@ -154,23 +142,19 @@ impl Project {
             .find(|integration| integration.provider == provider)
     }
 
-    /// The configuration whose harness settings are in effect: resolved
-    /// against the global defaults when the API sent them. Every reader of a
-    /// project's harness policy uses this, never the stored overrides alone,
-    /// or a harness disabled in the defaults would still be offered.
+    /// Resolved against the global defaults; read the harness policy only through this, never the stored overrides.
     pub fn harness_configuration(&self) -> &Map<String, Value> {
         self.effective_configuration
             .as_ref()
             .unwrap_or(&self.configuration)
     }
 
-    /// The harness policy in effect for this project.
     pub fn harness_policy(&self) -> crate::harness::HarnessPolicy {
         crate::harness::HarnessPolicy::read(self.harness_configuration())
     }
 }
 
-/// `ProjectView.routing`: the switch and the credential state, never the key.
+/// The routing switch and credential state, never the key.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectRouting {
@@ -215,7 +199,6 @@ pub struct Repository {
     pub workstream_count: i64,
     #[serde(deserialize_with = "de::number")]
     pub active_workstreams: i64,
-    /// The computers this repository is checked out on.
     pub local_sources: Vec<RepositoryLocalSource>,
 }
 
@@ -223,8 +206,7 @@ pub struct Repository {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreatedRepository {
     pub repository: CreatedRepositoryRef,
-    /// The forge's git credential, sealed to this device's key; `None` when
-    /// the device is not approved or the forge has no credential to hand out.
+    /// Sealed to this device's key; `None` when the device is not approved or the forge has none.
     #[serde(default)]
     pub access: Option<crate::harness_credentials::SealedBoxEnvelope>,
 }
@@ -239,7 +221,6 @@ pub struct CreatedRepositoryRef {
     pub default_branch: Option<String>,
 }
 
-/// A tracker connection on a project (`ProjectIntegrationView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectIntegration {
@@ -263,7 +244,7 @@ pub struct ProjectIntegration {
 }
 
 impl ProjectIntegration {
-    /// A config toggle the web treats as on unless it is explicitly `false`.
+    /// On unless explicitly `false`.
     pub fn config_on(&self, key: &str) -> bool {
         self.config.get(key) != Some(&Value::Bool(false))
     }
@@ -319,17 +300,14 @@ pub struct Run {
     pub started_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub finished_at: Option<String>,
-    /// `None` for a run recorded before usage tracking; a recorded run says
-    /// which numbers are missing rather than inventing them.
+    /// `None` for a run recorded before usage tracking.
     #[serde(deserialize_with = "de::opt")]
     pub usage: Option<RunUsage>,
-    /// How the run paid, recorded before the harness started. `None` means the
-    /// run predates explicit billing; the UI says so instead of guessing.
+    /// `None` when the run predates explicit billing.
     #[serde(deserialize_with = "de::opt")]
     pub billing: Option<RunBilling>,
 }
 
-/// The billing decision carried by a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunBilling {
@@ -339,7 +317,6 @@ pub struct RunBilling {
     pub source: String,
 }
 
-/// What one run consumed, as the harness or the platform measured it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunUsage {
@@ -361,8 +338,6 @@ pub struct RunUsage {
 }
 
 impl Run {
-    /// The base commit as the review header shows it; the full sha stays in the
-    /// Changes tab so the exact commit is always available.
     pub fn base_label(&self) -> Option<String> {
         self.base_sha
             .as_deref()
@@ -370,7 +345,6 @@ impl Run {
             .map(|sha| format!("base {}", sha.chars().take(12).collect::<String>()))
     }
 
-    /// The label a run card shows; a legacy run says billing was not recorded.
     pub fn billing_label(&self) -> String {
         match self.billing.as_ref() {
             Some(billing) if !billing.label.is_empty() => billing.label.clone(),
@@ -417,7 +391,6 @@ pub struct Attention {
     pub created_at: String,
 }
 
-/// The forge's view of a linked PR/MR (`ChangeRequestStatus` in contracts).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChangeRequest {
@@ -435,7 +408,6 @@ pub struct ChangeRequest {
     pub mergeable: Option<bool>,
     #[serde(deserialize_with = "de::string")]
     pub mergeable_state: String,
-    /// The commit the change request points at, as last synced from the forge.
     #[serde(deserialize_with = "de::opt_string")]
     pub head_sha: Option<String>,
 }
@@ -495,7 +467,6 @@ pub struct ImportedSession {
     pub model: Option<String>,
 }
 
-/// One end of a hand-off between workstreams (`WorkstreamLink`), read leniently.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkstreamLink {
@@ -523,12 +494,12 @@ pub struct Workstream {
     pub branch: String,
     #[serde(deserialize_with = "de::string")]
     pub base_branch: String,
-    /// The workflow step it is (`WorkstreamKind`'s wire name); absent means `work`. Read it with [`Workstream::kind`].
+    /// Absent means `work`; read it with [`Workstream::kind`].
     #[serde(deserialize_with = "de::opt_string")]
     pub kind: Option<String>,
-    /// The workstreams that handed control to this one, oldest first.
+    /// Oldest first.
     pub previous: Vec<WorkstreamLink>,
-    /// The workstreams this one handed control to, oldest first.
+    /// Oldest first.
     pub next: Vec<WorkstreamLink>,
     #[serde(deserialize_with = "de::opt_string")]
     pub repo_name: Option<String>,
@@ -554,19 +525,16 @@ pub struct Workstream {
     pub attentions: Vec<Attention>,
     #[serde(deserialize_with = "de::opt")]
     pub change_request: Option<ChangeRequest>,
-    /// The seq of the last event folded into this view; 0 from an older control plane.
+    /// 0 from an older control plane.
     #[serde(deserialize_with = "de::number")]
     pub version: i64,
-    /// The branch's CI as the control plane last observed it.
     #[serde(deserialize_with = "de::opt")]
     pub ci: Option<autopilot_contracts::workstream_presentation::CiObservation>,
-    /// How to show it, as the control plane decided; see [`crate::branch::presentation`].
     #[serde(deserialize_with = "de::opt")]
     pub presentation: Option<autopilot_contracts::workstream_presentation::WorkstreamPresentation>,
     #[serde(deserialize_with = "de::opt_string")]
     pub pr_provider: Option<String>,
-    /// `None` when the server did not send the field (older control planes),
-    /// which the web reads as "fall back to the project".
+    /// `None` when the server did not send the field: fall back to the project.
     #[serde(deserialize_with = "de::present_opt_string")]
     pub repo_url: Option<Option<String>>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -575,7 +543,6 @@ pub struct Workstream {
 }
 
 impl Workstream {
-    /// Harness/model to show for the workstream, matching the web list.
     pub fn model_label(&self) -> Option<String> {
         let model = self
             .latest_run
@@ -589,7 +556,7 @@ impl Workstream {
         Some(model.split('/').next().unwrap_or(&model).to_owned())
     }
 
-    /// The workflow step it is; anything unknown reads as engineering.
+    /// Anything unknown reads as engineering.
     pub fn kind(&self) -> autopilot_contracts::views::WorkstreamKind {
         autopilot_contracts::views::WorkstreamKind::from_stored(self.kind.as_deref())
     }
@@ -639,7 +606,6 @@ pub struct UsageTotals {
     pub unavailable_runs: i64,
 }
 
-/// One recorded run in the usage report.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageRunRow {
@@ -675,7 +641,6 @@ pub struct UsageRunRow {
     pub finished_at: Option<String>,
 }
 
-/// Usage summed for one task.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageTaskRow {
@@ -705,7 +670,6 @@ pub struct UsageTaskRow {
     pub last_run_at: Option<String>,
 }
 
-/// Usage summed for one harness/model pair.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageHarnessRow {
@@ -727,7 +691,6 @@ pub struct UsageHarnessRow {
     pub unavailable_runs: i64,
 }
 
-/// Recorded consumption for one project (or all projects) over a period.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageReport {
@@ -748,16 +711,13 @@ pub struct UsageReport {
     pub updated_at: Option<String>,
 }
 
-/// The header naming the computer a request comes from (its machine id).
 pub const MACHINE_HEADER: &str = "x-autopilot-machine";
 
-/// This computer's machine id, read once.
 fn this_machine() -> Option<&'static str> {
     static MACHINE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     MACHINE.get_or_init(crate::machine::machine_id).as_deref()
 }
 
-/// A worker machine (`RuntimeView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Runtime {
@@ -771,8 +731,7 @@ pub struct Runtime {
     pub os: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub arch: Option<String>,
-    /// The machine id the worker reports (`autopilot_platform::machine`), so
-    /// the app can tell which runtime is on its own computer.
+    /// Lets the app tell which runtime is on its own computer.
     #[serde(deserialize_with = "de::opt_string")]
     pub machine_id: Option<String>,
     /// `online` or `offline`.
@@ -782,17 +741,15 @@ pub struct Runtime {
     pub last_seen: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub active_runs: i64,
-    /// How many agents it runs at once; 0 from a control plane that does not say.
+    /// 0 from a control plane that does not say.
     #[serde(deserialize_with = "de::number")]
     pub max_concurrent: i64,
     /// The limit set for it in the app; `None` follows its worker or the default.
     #[serde(deserialize_with = "de::opt_number")]
     pub max_concurrent_setting: Option<i64>,
-    /// Free-form in the contract (adapters, models, harnesses, sandbox).
     #[serde(deserialize_with = "de::object")]
     pub capabilities: Map<String, Value>,
-    /// Canonical `x25519:` key the vault wraps are sealed to; `None` until the
-    /// runtime presents one.
+    /// Canonical `x25519:` key; `None` until the runtime presents one.
     #[serde(deserialize_with = "de::opt_string")]
     pub public_key: Option<String>,
     /// Derived from the presented public key; `None` until one is presented.
@@ -819,7 +776,6 @@ impl Runtime {
         self.status == "online"
     }
 
-    /// The display name, falling back to the id when a worker sent none.
     pub fn name_or_id(&self) -> &str {
         if self.name.is_empty() {
             &self.id
@@ -828,7 +784,6 @@ impl Runtime {
         }
     }
 
-    /// The approval state, defaulting to pending for an older control plane.
     pub fn approval(&self) -> RuntimeApprovalState {
         RuntimeApprovalState::parse(&self.approval_state).unwrap_or_default()
     }
@@ -841,7 +796,6 @@ impl Runtime {
         self.key_changed_at.is_some()
     }
 
-    /// `capabilities.adapters`: the harness adapters this machine can run.
     pub fn adapters(&self) -> Vec<String> {
         self.capabilities
             .get("adapters")
@@ -856,7 +810,6 @@ impl Runtime {
     }
 }
 
-/// One account (`AccountView` in the contracts): a profile and the credential it runs with.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AccountView {
@@ -878,7 +831,6 @@ pub struct AccountView {
     pub source_path: Option<String>,
 }
 
-/// A detected harness as the control plane presents it (`HarnessView`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Harness {
@@ -903,25 +855,21 @@ pub struct Harness {
     pub runtime_id: Option<String>,
     #[serde(deserialize_with = "de::vec")]
     pub others: Vec<String>,
-    /// The configured accounts a run can use, with usage where a machine reported it.
     #[serde(deserialize_with = "de::vec")]
     pub instances: Vec<HarnessInstance>,
-    /// Sign-ins and config folders found on machines that are not configured
-    /// accounts: candidates to set up, never offered for a run.
+    /// Unconfigured sign-ins found on machines: candidates to set up, never offered for a run.
     #[serde(deserialize_with = "de::vec")]
     pub found: Vec<HarnessInstance>,
     #[serde(deserialize_with = "de::vec")]
     pub profiles: Vec<HarnessProfile>,
-    /// `None` when the runtime predates model discovery; the web treats that
-    /// as unavailable, never as an empty list.
+    /// `None` when the runtime predates model discovery: unavailable, not empty.
     #[serde(deserialize_with = "de::opt")]
     pub models: Option<ModelCatalog>,
-    /// The harness's declaration, served by the API; `None` from an older API.
+    /// `None` from an older API.
     #[serde(default, deserialize_with = "de::opt")]
     pub definition: Option<crate::harness::definition::HarnessDefinition>,
 }
 
-/// An imported harness configuration (`HarnessProfile`).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessProfile {
@@ -931,7 +879,7 @@ pub struct HarnessProfile {
     pub name: String,
     #[serde(deserialize_with = "de::number")]
     pub file_count: i64,
-    /// Attached headless credentials; metadata only.
+    /// Metadata only.
     #[serde(deserialize_with = "de::vec")]
     pub credentials: Vec<HarnessCredentialSummary>,
     /// `none`, `ready`, `unreadable` or `unavailable`; None on older servers.
@@ -939,12 +887,10 @@ pub struct HarnessProfile {
     pub credential_status: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub credential_detail: Option<String>,
-    /// What kind of account this is and whether it is usable. Absent on a
-    /// server from before accounts had to be configured, which then offers none.
+    /// Absent on a server from before accounts had to be configured.
     pub account: Option<AccountState>,
 }
 
-/// `AccountState`: an account's kind (`vault`, `broker` or `local`) and status.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AccountState {
@@ -955,10 +901,7 @@ pub struct AccountState {
 }
 
 impl HarnessProfile {
-    /// `isConfiguredAccount`: it has a working credential stored through its
-    /// harness, so every approved computer can run on it. Only such an account
-    /// is offered for a run; a config found on, or imported from, one computer
-    /// is a candidate to set up.
+    /// Only a configured account is offered for a run; anything else is a candidate to set up.
     pub fn is_configured(&self) -> bool {
         self.account
             .as_ref()
@@ -966,7 +909,6 @@ impl HarnessProfile {
     }
 }
 
-/// One account/config of a harness on one machine.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessInstance {
@@ -984,7 +926,6 @@ pub struct HarnessInstance {
     pub config_path: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub profile_id: Option<String>,
-    /// Where this instance's profile credential stands on its runtime.
     #[serde(deserialize_with = "de::opt_string")]
     pub credential_status: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -1015,7 +956,6 @@ pub struct HarnessUsage {
     pub windows: Vec<UsageWindow>,
 }
 
-/// One meter of a harness's usage (`HarnessUsageWindow`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageWindow {
@@ -1040,7 +980,6 @@ pub struct UsageWindow {
 }
 
 impl HarnessUsage {
-    /// Port of the former workbench `needsSignIn`.
     pub fn needs_sign_in(&self) -> bool {
         if self.status == "ok" {
             return false;
@@ -1061,7 +1000,6 @@ impl HarnessUsage {
         .any(|needle| detail.contains(needle))
     }
 
-    /// The plan badge: the display name, else the raw subscription id.
     pub fn plan_label(&self) -> Option<&str> {
         self.plan.as_deref().or(self.subscription.as_deref())
     }
@@ -1177,13 +1115,11 @@ pub struct Diff {
     pub head: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub note: Option<String>,
-    /// `changed`, `empty` or `unavailable` from the control plane. Older
-    /// control planes send none, which the screen reads from the patch itself.
+    /// `changed`, `empty` or `unavailable`; absent from older control planes.
     #[serde(deserialize_with = "de::opt_string")]
     pub state: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
-    /// The forge returned only part of the change; `note` says so and where the rest is.
     #[serde(deserialize_with = "de::flag")]
     pub truncated: bool,
     #[serde(deserialize_with = "de::opt_string")]
@@ -1191,13 +1127,11 @@ pub struct Diff {
 }
 
 impl Diff {
-    /// What to say above a patch that is not the whole change.
     pub fn partial_note(&self) -> Option<&str> {
         self.note.as_deref().filter(|_| self.truncated)
     }
 
-    /// The control plane could not read the change, so an empty patch is not
-    /// evidence that there are no changes.
+    /// An empty patch is then not evidence that there are no changes.
     pub fn unavailable(&self) -> bool {
         self.state.as_deref() == Some("unavailable")
     }
@@ -1218,7 +1152,6 @@ pub enum ApiError {
     Decode(String),
     /// A local operation before/after the request failed (vault store, crypto).
     Local(String),
-    /// A [`ApiClient::cache_only`] read of something the cache does not hold.
     NotCached,
 }
 
@@ -1240,11 +1173,9 @@ impl std::fmt::Display for ApiError {
     }
 }
 
-/// The shell hands the operator token to a native surface in this environment
-/// variable, never on the command line.
+/// Never passed on the command line.
 pub const API_TOKEN_ENV: &str = "AUTOPILOT_API_TOKEN";
 
-/// The reply of `POST /api/commands`. `result` is command-specific.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct CommandResponse {
@@ -1253,8 +1184,6 @@ pub struct CommandResponse {
     pub error: Option<String>,
 }
 
-/// A command's outcome as a screen shows it: the result when the server
-/// accepted it, else the server's refusal, else `fallback`.
 pub fn command_outcome(
     reply: ApiResult<CommandResponse>,
     fallback: &str,
@@ -1266,8 +1195,7 @@ pub fn command_outcome(
     }
 }
 
-/// `POST /api/commands` read through [`command_outcome`].
-/// `AppSettings.jev`; a control plane from before it reports no key.
+/// A control plane from before `AppSettings.jev` reports no key.
 fn read_install_jev(settings: &Value) -> crate::voice::InstallJevView {
     settings
         .get("jev")
@@ -1285,8 +1213,6 @@ pub fn run_command(
 }
 
 impl ApiError {
-    /// A settings panel's sentence for a failed `what` request: the
-    /// control plane is down, a bare HTTP failure, or the server's wording.
     pub fn panel_message(&self, what: &str) -> String {
         match self {
             ApiError::Unreachable(_) => "Autopilot's control plane is not responding.".to_owned(),
@@ -1298,7 +1224,6 @@ impl ApiError {
         }
     }
 
-    /// The server's own wording for a refusal; the full description otherwise.
     pub fn message(&self) -> String {
         match self {
             Self::Status { message, .. } => message.clone(),
@@ -1309,8 +1234,7 @@ impl ApiError {
 
 impl std::error::Error for ApiError {}
 
-/// The cache's scope: a digest of origin and token, so the token itself is
-/// never written anywhere.
+/// A digest, so the token itself is never written anywhere.
 fn scope_digest(base: &str, token: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
@@ -1334,22 +1258,19 @@ fn chat_view_path(surface: ChatSurface, id: &str, before: Option<i64>, limit: u3
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
-/// Blocking client. Call it from a background thread, never a UI thread.
+/// Blocking: call it from a background thread, never a UI thread.
 #[derive(Clone)]
 pub struct ApiClient {
     base: String,
     agent: ureq::Agent,
     token: Option<Arc<str>>,
     cache: Arc<ReadCache>,
-    /// Reads answer from the cache only and writes are refused: the first
-    /// half of [`ApiClient::query`].
     cache_only: bool,
     flights: Arc<Mutex<HashMap<String, Flight>>>,
 }
 
 impl ApiClient {
-    /// `base` is the API origin (`http://127.0.0.1:3001`) or the product
-    /// origin, which proxies `/api`.
+    /// `base` is the API origin or the product origin, which proxies `/api`.
     pub fn new(base: impl Into<String>) -> Self {
         Self::with_timeout(base, Duration::from_secs(15))
     }
@@ -1366,29 +1287,23 @@ impl ApiClient {
         }
     }
 
-    /// Send `Authorization: Bearer <token>` on every request, the stream included.
     pub fn with_token(mut self, token: Option<String>) -> Self {
         self.token = token
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty())
             .map(Arc::from);
-        // The cache belongs to one origin and one token: a new token is a
-        // new account, so nothing cached for the old one is shown.
+        // A new token is a new account: nothing cached for the old one is shown.
         self.cache = Arc::new(ReadCache::new(scope_digest(&self.base, self.token.as_deref())));
         self
     }
 
-    /// The last-known answer for `path`, however old, or `None`. For a first
-    /// paint before the request returns; it never touches the network.
+    /// However old; never touches the network.
     pub fn cached<T: DeserializeOwned>(&self, path: &str) -> Option<(T, Duration)> {
         let Cached { value, age } = self.cache.peek(path)?;
         serde_json::from_value(value).ok().map(|value| (value, age))
     }
 
-    /// This client answering from the cache alone: a read of something not
-    /// held is `Err(`[`ApiError::NotCached`]`)`, and a write is refused, so a
-    /// request closure can be replayed for its last-known result without
-    /// touching the network.
+    /// Reads only the cache and refuses writes, so a request closure can be replayed without the network.
     pub fn cache_only(&self) -> Self {
         Self {
             cache_only: true,
@@ -1400,18 +1315,15 @@ impl ApiClient {
         self.cache_only
     }
 
-    /// Drop everything cached (sign-out, account switch).
     pub fn clear_cache(&self) {
         self.cache.clear();
     }
 
-    /// Write the cache file now, e.g. as the app quits.
     pub fn flush_cache(&self) {
         self.cache.persist(true);
     }
 
-    /// `get_json`, but an answer younger than `max_age` is reused without a
-    /// request. Concurrent callers share one request either way.
+    /// An answer younger than `max_age` is reused; concurrent callers share one request.
     pub fn get_json_within<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -1441,9 +1353,6 @@ impl ApiClient {
         self.token.as_ref().map(|token| format!("Bearer {token}"))
     }
 
-    /// A request with the auth header on `agent`, for callers (the stream)
-    /// that need their own timeouts. It names this computer, so the control
-    /// plane knows which computer the user is working from.
     pub fn request_on(&self, agent: &ureq::Agent, method: &str, path: &str) -> ureq::Request {
         let mut request = agent.request(method, &self.url(path));
         if let Some(machine) = this_machine() {
@@ -1455,8 +1364,7 @@ impl ApiClient {
         }
     }
 
-    /// A live read. Requests for the same path in flight at once are one
-    /// request; the answer is kept in the read cache.
+    /// Concurrent requests for the same path share one request.
     pub fn get_json<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
         let value = self.get_shared(path)?;
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
@@ -1492,7 +1400,6 @@ impl ApiClient {
         let result: ApiResult<Value> = self.read(self.request_on(&self.agent, "GET", path).call());
         match &result {
             Ok(value) => self.cache.put(path, value),
-            // The access is gone: what was kept must not keep showing.
             Err(ApiError::Unauthorized { .. }) => self.cache.clear(),
             Err(ApiError::Status { status: 403 | 404, .. }) => self.cache.forget(path),
             Err(_) => {}
@@ -1506,14 +1413,11 @@ impl ApiClient {
         result
     }
 
-    /// `POST /api/commands`, the endpoint every web write goes through. A
-    /// command the server refuses with a JSON `error` comes back as `Ok` with
-    /// `ok: false`, so callers show the server's wording.
+    /// A JSON `error` refusal comes back as `Ok` with `ok: false`.
     pub fn command(&self, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
         self.command_on(&self.agent, kind, payload)
     }
 
-    /// `command` on another agent, for a command that may run for minutes.
     pub fn command_on(
         &self,
         agent: &ureq::Agent,
@@ -1543,8 +1447,7 @@ impl ApiClient {
         }
     }
 
-    /// `method` a JSON body to `path` (the planning routes). A refusal comes
-    /// back as `ApiError::Status` carrying the server's `error`.
+    /// A refusal comes back as `ApiError::Status` carrying the server's `error`.
     pub fn send_json(&self, method: &str, path: &str, body: Value) -> ApiResult<Value> {
         if self.cache_only {
             return Err(ApiError::NotCached);
@@ -1554,8 +1457,6 @@ impl ApiClient {
         self.read(outcome)
     }
 
-    /// `GET /api/chat/:surface/:id`: one page of a chat, entries already
-    /// projected by the server. `before` pages back from a seq.
     pub fn chat_view(
         &self,
         surface: ChatSurface,
@@ -1566,8 +1467,6 @@ impl ApiClient {
         self.get_json(&chat_view_path(surface, id, before, limit))
     }
 
-    /// `POST /api/voice/messages`: a spoken command for the voice agent, or
-    /// (`Origin::System`) something the app wants it to raise.
     pub fn voice_send(
         &self,
         text: &str,
@@ -1580,14 +1479,12 @@ impl ApiClient {
         self.send_json("POST", "/api/voice/messages", body)
     }
 
-    /// Whether an install-wide Jev key is available (`GET /api/settings`); never the key.
     pub fn install_jev(&self) -> ApiResult<crate::voice::InstallJevView> {
         let settings: Value = self.get_json("/api/settings")?;
         Ok(read_install_jev(&settings))
     }
 
-    /// Save the install-wide Jev key, or revoke it with `None`. Write-only:
-    /// the answer says whether a key now exists.
+    /// Write-only: the answer says whether a key now exists.
     pub fn save_install_jev_key(&self, key: Option<&str>) -> Result<crate::voice::InstallJevView, String> {
         let saved = run_command(
             self,
@@ -1598,12 +1495,10 @@ impl ApiClient {
         Ok(read_install_jev(saved.as_ref().and_then(|result| result.get("settings")).unwrap_or(&Value::Null)))
     }
 
-    /// `POST /api/voice/stop`: stop the voice agent's running turn.
     pub fn voice_stop(&self) -> ApiResult<Value> {
         self.send_json("POST", "/api/voice/stop", serde_json::json!({}))
     }
 
-    /// The newest page of a chat as last read, for a first paint.
     pub fn cached_chat_view(
         &self,
         surface: ChatSurface,
@@ -1650,9 +1545,6 @@ impl ApiClient {
         }
     }
 
-    /// Stream `GET path` into `sink` (an app build), with `timeout` for the
-    /// whole transfer instead of the client's short one. Returns the bytes
-    /// written; a refusal is classified as every other request's is.
     pub fn download(
         &self,
         path: &str,
@@ -1679,12 +1571,10 @@ impl ApiClient {
         self.get_json("/api/snapshot")
     }
 
-    /// The snapshot as last read and how old it is, for painting before the network answers.
     pub fn cached_snapshot(&self) -> Option<(Snapshot, Duration)> {
         self.cached("/api/snapshot")
     }
 
-    /// The installed plugins and the layout every client opens with.
     pub fn workspace(&self) -> ApiResult<crate::layout::WorkspaceConfig> {
         self.get_json("/api/workspace")
     }
@@ -1708,7 +1598,6 @@ impl ApiClient {
         self.get_json(&format!("/api/workstreams/{}", encode(id)))
     }
 
-    /// Newest page of a workstream's events, or the page older than `before`.
     pub fn workstream_events(
         &self,
         id: &str,
@@ -1722,8 +1611,6 @@ impl ApiClient {
         self.get_json(&path)
     }
 
-    /// A GET that skips the read cache and the shared flights: the answer is
-    /// only ever what the server said just now.
     fn read_fresh<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
         if self.cache_only {
             return Err(ApiError::NotCached);
@@ -1731,15 +1618,13 @@ impl ApiClient {
         self.read(self.request_on(&self.agent, "GET", path).call())
     }
 
-    /// The runs of a workstream's own branch and change request, as the
-    /// repository's CI provider reports them now. Never served from the read
-    /// cache: a stale answer must not pass for a live one.
+    /// Never cached: a stale answer must not pass for a live one.
     pub fn branch_ci(&self, workstream_id: &str) -> ApiResult<crate::ci::BranchCiView> {
         let path = format!("/api/workstreams/{}/ci", encode(workstream_id));
         self.read_fresh(&path)
     }
 
-    /// Save where the repository's CI lives (`None` goes back to the code host's own).
+    /// `None` goes back to the code host's own CI.
     pub fn assign_ci_source(
         &self,
         workstream_id: &str,
@@ -1757,7 +1642,6 @@ impl ApiClient {
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// One run's jobs, steps and logs.
     pub fn ci_run(&self, workstream_id: &str, run_id: &str) -> ApiResult<crate::ci::CiRunDetail> {
         self.read_fresh(&format!(
             "/api/workstreams/{}/ci/runs/{}",
@@ -1766,7 +1650,6 @@ impl ApiClient {
         ))
     }
 
-    /// The default branch's CI of each repository a project owns.
     pub fn project_ci(&self, project_id: &str) -> ApiResult<crate::ci::ProjectCi> {
         self.read_fresh(&format!("/api/projects/{}/ci", encode(project_id)))
     }
@@ -1775,7 +1658,6 @@ impl ApiClient {
         self.get_json(&format!("/api/workstreams/{}/diff", encode(id)))
     }
 
-    /// The live forge reading for a workstream's linked PR/MR.
     pub fn change_request(&self, id: &str) -> ApiResult<Option<ChangeRequest>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -1798,24 +1680,19 @@ impl ApiClient {
             .map(|body| body.runtimes)
     }
 
-    /// Approve this runtime's key and, when it is still connected, admit it to
-    /// lease dispatch. The server records who and when.
     pub fn approve_runtime(&self, id: &str) -> ApiResult<()> {
         self.runtime_action(id, "approve")
     }
 
-    /// Refuse this runtime's key; the server disconnects it.
     pub fn reject_runtime(&self, id: &str) -> ApiResult<()> {
         self.runtime_action(id, "reject")
     }
 
-    /// Remove an approved runtime; it must be approved again to return.
     pub fn remove_runtime(&self, id: &str) -> ApiResult<()> {
         self.runtime_action(id, "remove")
     }
 
-    /// Set how many agents a computer runs at once; `None` returns it to
-    /// its worker's own setting or the default.
+    /// `None` returns it to its worker's own setting or the default.
     pub fn set_runtime_limit(&self, id: &str, limit: Option<i64>) -> ApiResult<()> {
         self.send_json(
             "POST",
@@ -1845,7 +1722,6 @@ impl ApiClient {
             .map(|body| body.harnesses)
     }
 
-    /// The install's credential vault as ciphertext plus recipient metadata.
     pub fn vault(&self) -> ApiResult<Option<VaultView>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -1856,7 +1732,6 @@ impl ApiClient {
         self.get_json::<Body>("/api/vault").map(|body| body.vault)
     }
 
-    /// Create or replace the vault and its per-runtime wrapped copies.
     pub fn save_vault(
         &self,
         recovery_wrap: &RecoveryWrap,
@@ -1873,7 +1748,6 @@ impl ApiClient {
         .map(|body| body.vault)
     }
 
-    /// Replace the wrapped copies after a fresh-device recovery.
     pub fn rewrap_vault(&self, recipients: &[VaultRecipient]) -> ApiResult<VaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1886,17 +1760,14 @@ impl ApiClient {
         .map(|body| body.vault)
     }
 
-    /// The Settings read: credential metadata, devices, vault and audit.
     pub fn vault_settings(&self) -> ApiResult<VaultSettingsView> {
         self.get_json("/api/vault/settings")
     }
 
-    /// Ciphertext for the one client action that rotates the vault key.
     pub fn vault_rotation(&self) -> ApiResult<VaultRotationView> {
         self.get_json("/api/vault/rotation")
     }
 
-    /// A project's vault page: stored files (never ciphertext) and known checkouts.
     pub fn project_vault(&self, project_id: &str) -> ApiResult<ProjectVaultView> {
         #[derive(Deserialize)]
         struct Body {
@@ -1906,13 +1777,10 @@ impl ApiClient {
             .map(|body| body.vault)
     }
 
-    /// The forges that can create a repository, and under which owners.
     pub fn repository_owners(&self) -> ApiResult<RepositoryOwnersView> {
         self.get_json("/api/forges/repository-owners")
     }
 
-    /// Create an empty private repository; the answer carries the forge's git
-    /// credential sealed to `device_id`'s key when that device is approved.
     pub fn create_forge_repository(
         &self,
         forge: &str,
@@ -1932,12 +1800,10 @@ impl ApiClient {
             .map_err(|_| "The control plane created the repository but answered in a shape this app does not read.".to_owned())
     }
 
-    /// The broker's Settings read: accounts, readiness and public key.
     pub fn broker_settings(&self) -> ApiResult<BrokerSettingsView> {
         self.get_json("/api/broker/settings")
     }
 
-    /// Seal the install vault key to the broker's X25519 public key.
     pub fn seal_broker_vault_key(
         &self,
         envelope: &crate::harness_credentials::SealedBoxEnvelope,
@@ -1950,8 +1816,7 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Connect one subscription account. The ciphertext is encrypted locally
-    /// under the vault key; the refresh token never leaves this process.
+    /// The refresh token never leaves this process.
     pub fn save_broker_account(
         &self,
         harness_id: &str,
@@ -1984,7 +1849,6 @@ impl ApiClient {
         })
     }
 
-    /// Every account across harnesses (`GET /api/accounts`).
     pub fn accounts(&self) -> ApiResult<Vec<AccountView>> {
         #[derive(Deserialize)]
         struct Body {
@@ -1995,7 +1859,6 @@ impl ApiClient {
             .map(|body| body.accounts)
     }
 
-    /// Create the profile an account is added as; returns its id.
     pub fn create_harness_profile(&self, harness_id: &str, name: &str) -> ApiResult<String> {
         let value: Value = self.command_json(
             "harness.profile.create",
@@ -2016,7 +1879,6 @@ impl ApiClient {
         Ok(())
     }
 
-    /// Reconnect an existing account after a fresh vendor sign-in.
     pub fn reconnect_broker_account(
         &self,
         id: &str,
@@ -2048,8 +1910,7 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Record that a live billing test passed. Until this is called, the
-    /// harness stays labelled credit-backed.
+    /// Until this is called the harness stays labelled credit-backed.
     pub fn record_broker_billing_evidence(&self, id: &str) -> ApiResult<()> {
         self.send_json(
             "POST",
@@ -2059,7 +1920,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Rotate the vault key in one atomic command. Only envelopes travel.
     pub fn rotate_vault(
         &self,
         recovery_wrap: &RecoveryWrap,
@@ -2087,7 +1947,6 @@ impl ApiClient {
         .map(|body| body.vault)
     }
 
-    /// The harness setup every project inherits (`GET /api/settings`).
     pub fn harness_defaults(&self) -> ApiResult<Map<String, Value>> {
         let settings: Value = self.get_json("/api/settings")?;
         Ok(settings
@@ -2097,8 +1956,25 @@ impl ApiClient {
             .unwrap_or_default())
     }
 
-    /// Install a harness CLI on one computer's worker. npm may take minutes, so
-    /// this waits as long as the control plane does (10 minutes).
+    pub fn workstream_permissions(&self) -> ApiResult<WorkstreamPermissions> {
+        let settings: Value = self.get_json("/api/settings")?;
+        Ok(settings
+            .get("workstreamPermissions")
+            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_workstream_permissions(&self, permissions: &WorkstreamPermissions) -> Result<(), String> {
+        run_command(
+            self,
+            "app.settings.update",
+            serde_json::json!({ "workstreamPermissions": permissions }),
+            "Could not save the workstream permissions.",
+        )
+        .map(drop)
+    }
+
+    /// Waits as long as the control plane does (10 minutes): npm may take that long.
     pub fn install_harness(
         &self,
         runtime_id: &str,
@@ -2114,9 +1990,7 @@ impl ApiClient {
         )
     }
 
-    /// Run a playbook operation in a workstream's checkout (`workstream.verify`).
-    /// The tests may run for minutes, so this waits as long as the control
-    /// plane does (15 minutes).
+    /// Waits as long as the control plane does (15 minutes).
     pub fn verify_workstream(
         &self,
         workstream_id: &str,
@@ -2133,13 +2007,11 @@ impl ApiClient {
         )
     }
 
-    /// `GET /api/workstreams/:id/desktop`: where the kept virtual desktop stands.
     pub fn kept_desktop(&self, workstream_id: &str) -> ApiResult<crate::kept_desktop::KeptView> {
         self.get_fresh(&crate::kept_desktop::state_path(&encode(workstream_id)))
     }
 
-    /// `POST /api/workstreams/:id/desktop/resume` (open it) or `/suspend`. Opening
-    /// returns once the screen is up, which a micro VM takes seconds to do.
+    /// Opening returns once the screen is up, which takes a micro VM seconds.
     pub fn kept_desktop_switch(&self, workstream_id: &str, open: bool) -> ApiResult<crate::kept_desktop::KeptView> {
         if self.cache_only {
             return Err(ApiError::NotCached);
@@ -2151,26 +2023,21 @@ impl ApiClient {
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// `GET /api/workstreams/:id/desktop/frame`: the open desktop's screen, a PNG.
     pub fn kept_desktop_frame(&self, workstream_id: &str) -> ApiResult<Vec<u8>> {
         let mut png = Vec::new();
         self.download(&crate::kept_desktop::frame_path(&encode(workstream_id)), Duration::from_secs(30), &mut png)?;
         Ok(png)
     }
 
-    /// `POST /api/workstreams/:id/desktop/input`: mouse and keyboard events for the open desktop.
     pub fn kept_desktop_input(&self, workstream_id: &str, events: Vec<Value>) -> ApiResult<()> {
         let path = crate::kept_desktop::input_path(&encode(workstream_id));
         self.send_json("POST", &path, serde_json::json!({ "events": events })).map(|_| ())
     }
 
-    /// `GET /api/workstreams/:id/verify-status`: what a running `workstream.verify` is doing.
     pub fn verify_status(&self, workstream_id: &str) -> ApiResult<crate::verify::VerifyProgress> {
         self.get_fresh(&crate::verify::status_path(&encode(workstream_id)))
     }
 
-    /// `GET /api/workstreams/:id/verify-steps`: the run, build and test steps
-    /// of a finished task, read fresh each time.
     pub fn verify_steps(&self, workstream_id: &str) -> ApiResult<crate::verify::StepsReply> {
         self.get_fresh(&format!(
             "/api/workstreams/{}/verify-steps",
@@ -2178,7 +2045,6 @@ impl ApiClient {
         ))
     }
 
-    /// Run a step on this machine, in the task's checkout.
     pub fn start_step(
         &self,
         workstream_id: &str,
@@ -2203,12 +2069,10 @@ impl ApiClient {
             .map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// The output of a local step since `after`.
     pub fn step_output(&self, run_id: &str, after: usize) -> ApiResult<crate::verify::StepOutput> {
         self.get_fresh(&crate::verify::output_path(&encode(run_id), after))
     }
 
-    /// Ask a local step to stop.
     pub fn stop_step(&self, run_id: &str) -> ApiResult<()> {
         self.send_json(
             "DELETE",
@@ -2218,8 +2082,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// A read that is never cached: what a running command printed is only
-    /// true now.
     fn get_fresh<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
         if self.cache_only {
             return Err(ApiError::NotCached);
@@ -2228,7 +2090,7 @@ impl ApiClient {
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// Register this native install as a client device. Idempotent by key.
+    /// Idempotent by key.
     pub fn register_client_device(
         &self,
         name: &str,
@@ -2242,8 +2104,7 @@ impl ApiClient {
         struct Body {
             device: VaultDeviceView,
         }
-        // Omit an absent host rather than sending null: the command schema
-        // accepts a missing optional string, not a null one.
+        // The command schema accepts a missing optional string, not a null one.
         let mut payload = serde_json::json!({
             "name": name,
             "os": os,
@@ -2268,7 +2129,6 @@ impl ApiClient {
         self.client_device_action(id, "reject")
     }
 
-    /// Revoke a trusted client device and delete its wrapped vault key.
     pub fn remove_client_device(&self, id: &str) -> ApiResult<()> {
         self.client_device_action(id, "remove")
     }
@@ -2282,7 +2142,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Attach an encrypted credential to a harness profile.
     pub fn save_harness_credential(
         &self,
         profile_id: &str,
@@ -2304,7 +2163,6 @@ impl ApiClient {
         .map(|body| body.credential)
     }
 
-    /// A command whose `result` is a typed JSON object.
     fn command_json<T: DeserializeOwned>(&self, kind: &str, payload: Value) -> ApiResult<T> {
         let response = self.command(kind, payload)?;
         if !response.ok {
@@ -2319,11 +2177,7 @@ impl ApiClient {
             .map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// Recorded run consumption, scoped to a project and/or a time boundary.
-    ///
-    /// `since_ms` is the app session's start; `period` is the detail view's
-    /// rolling window (`week`, `month`, `all`). The server treats `since` as
-    /// authoritative and never invents a zero for a run without usage.
+    /// `period` is `week`, `month` or `all`.
     pub fn usage(
         &self,
         project_id: Option<&str>,
@@ -2358,12 +2212,6 @@ impl ApiClient {
             .map(|body| body.providers)
     }
 
-    /* -------------------------------------------------------------- */
-    /* Routing authoring                                              */
-    /* -------------------------------------------------------------- */
-
-    /// The registered node kinds; the canvas and the form render these, so a
-    /// kind registered on the server needs no native change.
     pub fn routing_node_kinds(&self) -> ApiResult<Vec<routing::NodeKind>> {
         #[derive(Deserialize, Default)]
         #[serde(default, rename_all = "camelCase")]
@@ -2375,7 +2223,6 @@ impl ApiClient {
             .map(|body| body.node_kinds)
     }
 
-    /// The live model catalog, flattened for the model pickers.
     pub fn routing_catalog_for(&self, project_id: &str) -> ApiResult<Vec<routing::CatalogEntry>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -2491,7 +2338,7 @@ impl ApiClient {
     }
 }
 
-/// Unique per call; the server dedupes a retried command by it.
+/// The server dedupes a retried command by it.
 pub fn idempotency_key() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -2506,7 +2353,6 @@ pub fn idempotency_key() -> String {
     )
 }
 
-/// Percent-encode a path segment. Ids are opaque strings from the API.
 pub fn encode(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
@@ -2764,7 +2610,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Serves one canned response per connection and hands back each raw request.
     pub(crate) fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -2849,8 +2694,6 @@ pub(crate) mod tests {
         assert!(client.cached::<Value>("/api/workstreams").is_none());
         client.get_json::<Value>("/api/workstreams").expect("read");
         requests.recv().expect("one request");
-        // Within the window no second request is made (the server has no
-        // second answer to give).
         let again: Value = client
             .get_json_within("/api/workstreams", Duration::from_secs(60))
             .expect("cached");

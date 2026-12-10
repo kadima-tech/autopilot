@@ -1,8 +1,5 @@
-//! The harness a workflow plugin step (Review, Discovery, …) runs its agent
-//! turns on. The workflow screen saves the user's choice
-//! on the node (`node.harness`); a node without one uses the project worker
-//! default (`planning.workerAdapter` / `planning.workerModel`), else the
-//! project's default harness. With none of the three the step has no harness.
+//! The harness a workflow plugin step runs its agent turns on: the node's own choice
+//! (`node.harness`), else the project worker default, else the project's default harness.
 
 use serde_json::Value;
 
@@ -34,9 +31,7 @@ fn text(value: Option<&str>) -> Option<String> {
     value.map(crate::js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-/// What a step without its own choice runs on: the project worker default,
-/// else the project's default harness. `configuration` is the project's
-/// configuration (its `planning` settings); `policy` is the harness policy in effect.
+/// The project worker default, else the project's default harness.
 pub fn node_harness_default(configuration: &Value, policy: &ProjectHarnessPolicy) -> Option<NodeHarnessChoice> {
     let planning = configuration.get("planning");
     let field = |key: &str| text(planning.and_then(|planning| planning.get(key)).and_then(Value::as_str));

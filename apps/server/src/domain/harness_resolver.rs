@@ -1,11 +1,3 @@
-//! Which harnesses the online fleet can run, and which one a turn gets. Port
-//! of `harnessAvailability`, `resolveHarness` for a fresh workstream turn and
-//! for the planning and design surfaces, `resolveHarnessAccount`,
-//! `checkHarnessAccess` and `openShellAvailable`, with each surface's
-//! messages, from `apps/plugin-host/src/domain/chat/harness-resolver.ts` and
-//! `chat/specs.ts`. Inherited follow-ups stay there with the workstream
-//! turns that use them.
-
 use std::collections::{BTreeMap, HashSet};
 
 use autopilot_contracts::harness::{HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL};
@@ -18,7 +10,6 @@ use sqlx::PgPool;
 use crate::domain::model_selection::{catalog_for_adapter, catalogs_from_runtimes, validate_model_choice};
 use crate::domain::runtime_capabilities::offered_capabilities;
 
-/// The configured accounts of each harness (`accounts::configured`).
 pub type HarnessAccounts = BTreeMap<String, Vec<String>>;
 
 pub struct HarnessReport {
@@ -37,7 +28,7 @@ pub struct HarnessAvailability {
     pub catalogs: IndexMap<String, HarnessModelCatalog>,
 }
 
-/// `runtimes` are `(name, capabilities)` of the online runtimes.
+/// `runtimes` are `(name, capabilities)` pairs.
 pub fn harness_availability(runtimes: &[(String, Value)], accounts: &HarnessAccounts) -> HarnessAvailability {
     let mut availability = HarnessAvailability {
         ready: IndexMap::new(),
@@ -73,12 +64,10 @@ pub fn harness_availability(runtimes: &[(String, Value)], accounts: &HarnessAcco
     availability
 }
 
-/// Why nothing can run on a harness that has no configured account.
 pub fn account_required(adapter: &str) -> String {
     format!("\"{adapter}\" has no account set up. Add one in Settings → Accounts, then try again.")
 }
 
-/// Why a chosen account cannot be used: it has no working stored credential.
 pub fn account_not_configured(adapter: &str) -> String {
     format!(
         "The account chosen for \"{adapter}\" has no working stored credential, so it cannot be relied on. Finish setting it up in Settings → Accounts, or choose another account."
@@ -109,9 +98,7 @@ fn model_invalid(requested: bool, error: &str) -> String {
     format!("{source} cannot be used: {error}. Choose a supported model in the harness settings.")
 }
 
-/// A workstream turn that names its harness: it runs there or, with the
-/// project's harness fallback on, on another allowed harness. `Ok` is the
-/// adapter it runs on.
+/// With the project's harness fallback on, it may run on another allowed harness; `Ok` is the adapter.
 pub fn resolve_workstream_override(
     policy: &ProjectHarnessPolicy,
     adapter: &str,
@@ -145,24 +132,20 @@ pub struct HarnessResolution {
     pub reason: String,
     pub model_source: ModelSource,
     pub catalog: Option<HarnessModelCatalog>,
-    /// Set when the chosen harness could not run and the project's harness
-    /// fallback picked this one: which harness was skipped and why, in words
-    /// the run and the user see.
+    /// Which harness the fallback skipped and why, in words the run and the user see.
     pub fell_back: Option<String>,
 }
 
-/// What a fallback says: the harness it ran on, and why the chosen one was
-/// skipped. Never silent: every surface records and shows this sentence.
+/// Every surface records and shows this sentence.
 pub fn harness_fallback_note(ran_on: &str, why: &str) -> String {
     format!("Fell back to \"{ran_on}\": {}.", why.trim().trim_end_matches('.'))
 }
 
-/// A chosen harness was unavailable and nothing else could take the work.
 fn no_fallback_available(why: &str) -> String {
     format!("{}. No other allowed harness is available to fall back to.", why.trim().trim_end_matches('.'))
 }
 
-/// `defaultModelFor`: the harness's reported default, else its first live model, else the explicit default.
+/// The harness's reported default, else its first live model, else the explicit default.
 pub fn default_model_for(adapter: &str, catalog: &HarnessModelCatalog) -> String {
     if adapter == "scripted" {
         return "scripted/deterministic".into();
@@ -194,8 +177,6 @@ fn none_available(policy: &ProjectHarnessPolicy) -> String {
     }
 }
 
-/// Why a named harness cannot run now: not allowed, not online or without an
-/// account. `None` when it can.
 fn unavailable_reason(adapter: &str, policy: &ProjectHarnessPolicy, availability: &HarnessAvailability) -> Option<String> {
     if availability.ready.contains_key(adapter) && project_allows_harness(policy, adapter) {
         return None;
@@ -206,9 +187,7 @@ fn unavailable_reason(adapter: &str, policy: &ProjectHarnessPolicy, availability
     Some(override_unavailable(adapter, policy, availability))
 }
 
-/// The harness that takes the work without a usable choice: the project
-/// default when it is online and allowed, else the first of `fallback_order`
-/// that is, else any allowed one. `candidates` are the allowed, ready ones.
+/// `candidates` are the allowed, ready ones; the bool says the project default was taken.
 fn automatic_choice<'a, T>(policy: &ProjectHarnessPolicy, fallback_order: &[String], candidates: &'a [T], adapter_of: impl Fn(&T) -> &str) -> Option<(&'a T, bool)> {
     let find = |adapter: &str| candidates.iter().find(|candidate| adapter_of(candidate) == adapter);
     let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
@@ -218,12 +197,7 @@ fn automatic_choice<'a, T>(policy: &ProjectHarnessPolicy, fallback_order: &[Stri
     fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first()).map(|candidate| (candidate, false))
 }
 
-/// `resolveHarness` for a fresh workstream turn: the requested harness (it
-/// runs there; when it cannot, the project's harness fallback routes it as
-/// below with the reason kept, or it is refused with fallback off), else the
-/// project default when it is online, else the first of `fallback_order`
-/// that is, else any; the scripted double only for a project that restricts
-/// nothing and asked for no harness.
+/// The scripted double runs only for a project that restricts nothing and asked for no harness.
 pub fn resolve_workstream_harness(
     policy: &ProjectHarnessPolicy,
     adapter: Option<&str>,
@@ -272,8 +246,7 @@ pub fn resolve_workstream_harness(
         if !policy.harness_fallback {
             return Err(why);
         }
-        // The requested model and account belong to the skipped harness; the
-        // one that runs uses its own saved model, else its default.
+        // The requested model and account belong to the skipped harness, so the fallback uses its own.
         let Some((candidate, _)) = automatic() else { return Err(no_fallback_available(&why)) };
         let mut resolved = pick(*candidate, HarnessSource::Fallback, None)?;
         let note = harness_fallback_note(&resolved.adapter, &why);
@@ -298,7 +271,6 @@ pub fn resolve_workstream_harness(
     Err(none_available(policy))
 }
 
-/// A harness profile as the account checks read it (`profilePayload`'s harness and settings).
 struct ProfileLike {
     harness_id: String,
     settings: Map<String, Value>,
@@ -318,7 +290,6 @@ pub struct HarnessAccount {
     pub sandbox_requested: bool,
 }
 
-/// What a surface says when its account check refuses (the account half of `HarnessMessages`).
 pub struct AccessMessages {
     pub not_allowed: fn(&str) -> String,
     pub account_missing: fn(&str, bool) -> String,
@@ -357,8 +328,7 @@ pub const DESIGN_ACCESS: AccessMessages = AccessMessages {
     open_shell_refused: Some("Design stages require a native harness account. Choose a native account in project Harnesses settings."),
 };
 
-/// `resolveHarnessAccount` for the workstream surface: an explicit profile,
-/// then the project's account for the harness, then its first configured one.
+/// An explicit profile, then the project's account for the harness, then its first configured one.
 pub async fn resolve_harness_account(
     db: &PgPool,
     adapter: &str,
@@ -369,7 +339,6 @@ pub async fn resolve_harness_account(
     resolve_harness_account_for(&WORKSTREAM_ACCESS, db, adapter, explicit_profile_id, project_profile_id, accounts).await
 }
 
-/// `resolveHarnessAccount` with a surface's messages.
 pub async fn resolve_harness_account_for(
     messages: &AccessMessages,
     db: &PgPool,
@@ -406,8 +375,6 @@ pub async fn resolve_harness_account_for(
     Ok(Ok(HarnessAccount { profile_id: Some(profile_id), sandbox_requested }))
 }
 
-/// `checkHarnessAccess` for the workstream surface: the project still allows
-/// the harness and the account still exists, belongs to it and is configured.
 pub async fn check_harness_access(
     db: &PgPool,
     policy: &ProjectHarnessPolicy,
@@ -418,7 +385,6 @@ pub async fn check_harness_access(
     check_harness_access_for(&WORKSTREAM_ACCESS, db, policy, adapter, profile_id, accounts).await
 }
 
-/// `checkHarnessAccess` with a surface's messages.
 pub async fn check_harness_access_for(
     messages: &AccessMessages,
     db: &PgPool,
@@ -438,8 +404,6 @@ pub async fn check_harness_access_for(
     }
 }
 
-/* The planning surface (`HARNESS_SPECS.planning`): PM, breakout and canvas turns. */
-
 const PLANNING_ACCOUNT_ERROR: &str = "The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.";
 
 pub const PLANNING_ACCESS: AccessMessages = AccessMessages {
@@ -451,7 +415,6 @@ pub const PLANNING_ACCESS: AccessMessages = AccessMessages {
     ),
 };
 
-/// What a planning turn asks for: a per-turn harness and model, and the PM settings' own pin.
 pub struct PlanningHarnessRequest<'a> {
     pub adapter: Option<&'a str>,
     pub model: Option<&'a str>,
@@ -459,21 +422,14 @@ pub struct PlanningHarnessRequest<'a> {
     pub surface_model: Option<&'a str>,
 }
 
-/// The harness and model a planning turn runs on.
 #[derive(Debug, PartialEq)]
 pub struct PlanningResolution {
     pub adapter: String,
     pub model: String,
-    /// Set when the chosen or pinned PM harness could not run and the
-    /// project's harness fallback picked this one ([`harness_fallback_note`]).
     pub fell_back: Option<String>,
 }
 
-/// `resolveHarness` with the planning spec: the per-turn harness, else the
-/// PM settings' pin, else the project default, else the fallback order;
-/// never the scripted double. A chosen or pinned harness that cannot run is
-/// refused, or with the project's harness fallback on, routed like an
-/// unpinned turn with the reason kept.
+/// Never the scripted double; a chosen or pinned harness that cannot run is refused unless harness fallback is on.
 pub fn resolve_planning_harness(
     policy: &ProjectHarnessPolicy,
     request: &PlanningHarnessRequest<'_>,
@@ -500,8 +456,7 @@ pub fn resolve_planning_harness(
         Ok(PlanningResolution { adapter, model, fell_back: None })
     };
     let automatic = || automatic_choice(policy, fallback_order, &candidates, |adapter| adapter.as_str()).map(|(adapter, _)| adapter.to_string());
-    // A chosen harness that cannot run: refused, or routed elsewhere with the
-    // reason kept. Its model belongs to it, so the fallback uses its own.
+    // The chosen harness's model belongs to it, so the fallback uses its own.
     let unavailable = |why: String| -> Result<PlanningResolution, String> {
         if !policy.harness_fallback {
             return Err(why);
@@ -531,8 +486,7 @@ pub fn resolve_planning_harness(
     }
 }
 
-/// `checkHarnessAccess` with the planning spec: the account a planning turn
-/// runs on (`None` only for the scripted double) and its `profilePayload`.
+/// `None` only for the scripted double.
 pub async fn check_planning_access(
     db: &PgPool,
     policy: &ProjectHarnessPolicy,
@@ -551,9 +505,6 @@ pub async fn check_planning_access(
     Ok(Ok((account.profile_id, profile)))
 }
 
-/* The design surface (`HARNESS_SPECS.design`): its candidates are the harnesses qualified for the review's mode and pack. */
-
-/// A harness qualified for a design stage, with an account configured.
 pub struct DesignCandidate {
     pub adapter: String,
     pub name: String,
@@ -562,12 +513,10 @@ pub struct DesignCandidate {
 
 pub struct DesignResolution {
     pub adapter: String,
-    /// `None` leaves the model to the harness.
     pub model: Option<String>,
     pub reason: String,
 }
 
-/// What a design stage asks for and the labels its reasons use.
 pub struct DesignHarnessRequest<'a> {
     pub adapter: Option<&'a str>,
     pub model: Option<&'a str>,
@@ -575,8 +524,6 @@ pub struct DesignHarnessRequest<'a> {
     pub mode_label: &'a str,
 }
 
-/// `resolveHarness` with the design spec: the per-turn harness, else the
-/// project default, else the fallback order over the qualified candidates.
 pub fn resolve_design_harness(
     policy: &ProjectHarnessPolicy,
     request: &DesignHarnessRequest<'_>,
@@ -619,14 +566,12 @@ pub fn resolve_design_harness(
     }
 }
 
-/// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.
 pub fn queued_without_account(adapter: &str) -> String {
     format!("This run was queued without an account for \"{adapter}\". Send it again to run on a configured account.")
 }
 
 pub const OPENSHELL_UNAVAILABLE: &str = "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm `openshell status` succeeds), or turn the setting off.";
 
-/// `openShellAvailable`: some online runtime reports a ready gateway.
 pub fn open_shell_available(capabilities: &[Value]) -> bool {
     capabilities.iter().any(|caps| crate::db::stored_json(caps).pointer("/sandbox/status").and_then(Value::as_str) == Some("ready"))
 }
@@ -707,7 +652,6 @@ mod tests {
     fn an_unavailable_worker_harness_falls_back_with_the_reason_when_the_project_allows_it() {
         let fleet = fleet();
         let order = vec!["codex".to_string(), "claude".to_string()];
-        // Not assigned to the project.
         let unassigned = resolve_workstream_harness(
             &policy(Some(vec!["claude", "codex"]), Some("claude")),
             Some("dsh"),
@@ -721,7 +665,6 @@ mod tests {
         assert!(note.starts_with("Fell back to \"claude\": "), "{note}");
         assert!(note.contains("dsh"), "{note}");
         assert!(unassigned.reason.contains(note));
-        // No account on the chosen harness; the requested model is not carried over.
         let accountless = resolve_workstream_harness(
             &policy(None, None),
             Some("opencode"),

@@ -2,7 +2,7 @@ use super::*;
 use autopilot_contracts::canvas::ticket_canvas_key;
 use std::sync::Mutex as StdMutex;
 
-/// Storage that refuses what the host refuses: a value over 256 KB.
+/// Refuses a value over 256 KB, as the host does.
 #[derive(Default)]
 pub struct MemoryBackend {
     pub values: StdMutex<HashMap<String, Value>>,

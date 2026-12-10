@@ -1,11 +1,4 @@
-//! The integrated terminal, rendered from a fixture: the Planning view's
-//! Terminal tab with a shell in each of a project's repositories. Nothing is
-//! fetched and no shell runs.
-//!
-//!   cargo run -p autopilot-kit --example terminal_tab [-- --capture out.png]
-//!
-//! `--width` sets the window width (default 1180). `--capture-hidden`
-//! captures without ever showing the window.
+//! cargo run -p autopilot-kit --example terminal_tab [-- --capture out.png] [--width 1180] [--capture-hidden]
 
 use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_shared::api::ApiClient;

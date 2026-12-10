@@ -1,12 +1,4 @@
-//! This native app's client-device identity.
-//!
-//! A client device is not a runtime: it never takes a lease. It owns an X25519
-//! key pair so the operator can approve *this* installation, list its
-//! fingerprint beside the runtimes, and hold one sealed copy of the vault key.
-//!
-//! The private half lives only in the OS secure store (the same store as the
-//! vault key). The public key and the contract fingerprint are the only values
-//! that ever reach the control plane.
+//! The private key lives only in the OS secure store; only the public key and fingerprint reach the control plane.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -17,7 +9,7 @@ use crate::runtime_identity::{
 };
 use crate::vault_store::SecretStore;
 
-/// The secure-store account that holds the raw 32-byte secret key.
+/// Holds the raw 32-byte secret key.
 pub const CLIENT_DEVICE_KEY_ACCOUNT: &str = "client-device-key";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +46,6 @@ fn identity_from_secret(raw: [u8; 32]) -> Result<ClientIdentity, String> {
     })
 }
 
-/// Load the stored identity, or create and persist one on first use.
 pub fn ensure_client_identity(store: &dyn SecretStore) -> Result<ClientIdentity, String> {
     if let Some(value) = store.read(CLIENT_DEVICE_KEY_ACCOUNT)? {
         let raw = decode_secret(&value).ok_or_else(|| {
@@ -72,8 +63,7 @@ pub fn ensure_client_identity(store: &dyn SecretStore) -> Result<ClientIdentity,
     Ok(identity)
 }
 
-/// This device's raw secret key (base64url), for opening what the control
-/// plane sealed to it. `None` before the device has an identity.
+/// Base64url; `None` before the device has an identity.
 pub fn client_secret_key(store: &dyn SecretStore) -> Result<Option<String>, String> {
     Ok(store
         .read(CLIENT_DEVICE_KEY_ACCOUNT)?
@@ -81,8 +71,7 @@ pub fn client_secret_key(store: &dyn SecretStore) -> Result<Option<String>, Stri
         .map(|value| value.trim().to_owned()))
 }
 
-/// Present this app's key to the control plane (idempotent by key) and
-/// return its device row, whose id names it in later commands.
+/// Idempotent by key.
 pub fn register_this_device(
     client: &crate::api::ApiClient,
     store: &dyn SecretStore,
@@ -100,7 +89,6 @@ pub fn register_this_device(
         .map_err(|error| error.message())
 }
 
-/// Load an existing identity without creating one.
 pub fn load_client_identity(store: &dyn SecretStore) -> Result<Option<ClientIdentity>, String> {
     let Some(value) = store.read(CLIENT_DEVICE_KEY_ACCOUNT)? else {
         return Ok(None);
@@ -110,8 +98,7 @@ pub fn load_client_identity(store: &dyn SecretStore) -> Result<Option<ClientIden
     identity_from_secret(raw).map(Some)
 }
 
-/// A human name for the device row. Prefers an explicit override so a machine
-/// with a hostname that is not meaningful ("localhost") can be named.
+/// Prefers an explicit override, for a machine whose hostname is not meaningful ("localhost").
 pub fn device_name() -> String {
     if let Some(name) = std::env::var("AUTOPILOT_DEVICE_NAME")
         .ok()
@@ -120,8 +107,6 @@ pub fn device_name() -> String {
     {
         return name.chars().take(120).collect();
     }
-    // The name a person gave this computer, so Settings shows "Sam's MacBook
-    // Pro" rather than "This device".
     if let Some(name) = crate::machine::computer_name() {
         return name;
     }

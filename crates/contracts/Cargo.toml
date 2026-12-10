@@ -15,9 +15,18 @@ crypto_box = "0.9"
 getrandom = "0.2"
 hkdf = "0.12"
 indexmap = { version = "2", features = ["serde"] }
+inventory = { version = "0.3", optional = true }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 # JavaScript objects keep insertion order; so do contract values.
 serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
 sha2 = "0.10"
 zeroize = "1"
+
+[features]
+docs = ["dep:inventory"]
+
+[[bin]]
+name = "contracts-docs"
+required-features = ["docs"]

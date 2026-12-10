@@ -1,14 +1,8 @@
 /**
- * JSON Schema (from zod's `z.toJSONSchema`, or an MCP tool's `inputSchema`)
- * turned into the rows of a field table.
+ * JSON Schema (a contract's, or an MCP tool's `inputSchema`) turned into the
+ * rows of a field table.
  */
-import { z } from "zod";
-
 export type JsonSchema = Record<string, any>;
-
-export function toJsonSchema(schema: z.ZodType): JsonSchema {
-  return z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as JsonSchema;
-}
 
 function range(min: unknown, max: unknown, unit: string): string {
   const hasMin = typeof min === "number" && min > 0;
@@ -78,10 +72,7 @@ function objectMembers(schema: JsonSchema): JsonSchema | null {
   return null;
 }
 
-/**
- * One row per field, nested objects (and arrays of objects) flattened as
- * `parent.child` / `parent[].child` down to `depth` levels.
- */
+/** Nested objects (and arrays of objects) flatten as `parent.child` / `parent[].child` down to `depth` levels. */
 export function fieldRows(
   schema: JsonSchema,
   docs: Map<string, string> = new Map(),

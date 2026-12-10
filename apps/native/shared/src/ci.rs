@@ -1,11 +1,3 @@
-//! CI where it belongs: a workstream's branch runs and their logs
-//! (`GET /api/workstreams/:id/ci`, `…/ci/runs/:id`), each workstream's CI as
-//! the control plane last observed it (the view's `ci`), and the default
-//! branch's CI on the project that owns it (`GET /api/projects/:id/ci`).
-//! These are the read models and the wording and rules that decide what each
-//! surface shows. The server reads each provider through its registry, so
-//! nothing here names a provider. Everything is read-only.
-
 use crate::de;
 pub use autopilot_contracts::workstream_presentation::CiObservation;
 use crate::present::{self, glyph, StateMark, Tone};
@@ -29,7 +21,6 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
-    /// A status that will not change: the run finished.
     pub fn is_final(self) -> bool {
         !matches!(self, Self::Running | Self::Pending)
     }
@@ -75,8 +66,7 @@ impl CheckStatus {
         }
     }
 
-    /// The status as a mark, its label replaced by the provider's own
-    /// conclusion when that says more ("Timed out" rather than "Failed").
+    /// The provider's conclusion replaces the label when it says more ("Timed out" rather than "Failed").
     pub fn mark(self, conclusion: Option<&str>) -> StateMark {
         let label = conclusion
             .filter(|word| {
@@ -152,7 +142,6 @@ pub struct CiCheck {
     pub url: Option<String>,
 }
 
-/// The checks of the head of a repository's default branch.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CiScope {
@@ -197,7 +186,6 @@ impl CiScope {
     }
 }
 
-/// One run (a workflow run, a pipeline) of a branch or its change request.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CiRun {
@@ -230,7 +218,6 @@ impl CiRun {
         self.status().mark(self.conclusion.as_deref())
     }
 
-    /// "Checks #581".
     pub fn title(&self) -> String {
         match self.number {
             Some(number) => format!("{} #{number}", self.name),
@@ -314,7 +301,6 @@ impl CiJob {
         self.status().mark(self.conclusion.as_deref())
     }
 
-    /// The step that failed the job: its first failing step.
     pub fn failing_step(&self) -> Option<usize> {
         self.steps
             .iter()
@@ -343,7 +329,6 @@ impl CiJob {
         }
     }
 
-    /// Why the log is not shown, or `None` when it is.
     pub fn log_note(&self) -> Option<&'static str> {
         match (self.log_state.as_str(), &self.log) {
             ("ok", Some(_)) => None,
@@ -362,7 +347,6 @@ pub struct CiRunDetail {
 }
 
 impl CiRunDetail {
-    /// The job to open first: the first that failed, else the first.
     pub fn first_open(&self) -> usize {
         self.jobs
             .iter()
@@ -371,8 +355,6 @@ impl CiRunDetail {
     }
 }
 
-/// One line of a log: its time, when the provider stamped it, its text, and
-/// whether it is where the run failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
     pub time: Option<String>,
@@ -380,11 +362,10 @@ pub struct LogLine {
     pub failing: bool,
 }
 
-/// Lines of a log the inspector draws; a longer log shows its end and says so.
+/// A longer log shows its end and says so.
 pub const LOG_LINES: usize = 600;
 
-/// Split a log into lines, reading a leading ISO timestamp (GitHub stamps
-/// each line) as local time and marking the lines that report the failure.
+/// A leading ISO timestamp (GitHub stamps each line) reads as local time.
 pub fn log_lines(text: &str) -> Vec<LogLine> {
     text.lines()
         .map(|raw| {
@@ -444,7 +425,6 @@ pub struct CiProviderChoice {
     pub default_target: String,
 }
 
-/// A workstream's CI: the runs of its own branch and its change request.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BranchCiView {
@@ -461,8 +441,7 @@ pub struct BranchCiView {
     #[serde(deserialize_with = "de::string")]
     pub branch: String,
     pub change: Option<i64>,
-    /// The commits whose runs the server looked up by commit (the pushed head,
-    /// the change request's head): every run of these is in `runs`.
+    /// Every run of these commits is in `runs`.
     pub commits: Vec<String>,
     pub runs: Vec<CiRun>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -470,24 +449,19 @@ pub struct BranchCiView {
 }
 
 impl BranchCiView {
-    /// Whether this read holds every run of `sha`. One that does not must be
-    /// read from the server, which reads the provider when it lacks it too.
+    /// A read that does not must go to the server, which reads the provider when it lacks it too.
     pub fn covers(&self, sha: &str) -> bool {
         self.commits.iter().any(|commit| commit == sha)
     }
 }
 
-/// Whether a read made at `verified_at` is too old to call current.
 pub fn is_stale(verified_at: Option<&str>, now: i64) -> bool {
     verified_at
         .and_then(present::parse_iso_seconds)
         .is_some_and(|at| now - at > STALE_AFTER_SECONDS)
 }
 
-/// The CI state as a mark: one vocabulary (labels without "CI", which the
-/// surface names beside them) for the header, the selector and
-/// the project. `state` is the server's (`ok`, `unconfigured`, …); `stale`
-/// adds the read's age, so an old result is never presented as live.
+/// `stale` adds the read's age, so an old result is never presented as live.
 pub fn mark(
     state: &str,
     status: Option<CheckStatus>,
@@ -512,7 +486,6 @@ pub fn mark(
     mark
 }
 
-/// A workstream's CI as the control plane last observed it, with the read's age when it is old.
 pub fn observed_mark(ci: Option<&CiObservation>, now: i64) -> StateMark {
     let Some(ci) = ci else {
         return StateMark::new(glyph::NONE, "Not read yet", Tone::Faint);
@@ -521,7 +494,6 @@ pub fn observed_mark(ci: Option<&CiObservation>, now: i64) -> StateMark {
     mark(&ci.state, ci.status.as_deref().map(CheckStatus::parse), ci.conclusion.as_deref(), stale)
 }
 
-/// One repository's default-branch CI, on the project that owns it.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DefaultBranchCi {
@@ -558,13 +530,10 @@ pub struct ProjectCi {
     pub repositories: Vec<DefaultBranchCi>,
 }
 
-/// What the branch CI inspector shows. Results appear only in
-/// [`Display::Results`], marked stale when the last refresh failed or the
-/// read is old, so a result is never presented as live when it is not.
+/// Results are marked stale when the last refresh failed or the read is old.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Display {
     Loading,
-    /// The workstream has no branch yet, so there is nothing to read.
     Unresolved,
     Unconfigured(String),
     ConnectionRequired(String),
@@ -593,8 +562,6 @@ pub const NO_JOBS: &str = "The provider reported no jobs for this run.";
 pub const PROJECT_EMPTY: &str = "This project has no repositories yet.";
 pub const PROJECT_NO_CHECKS: &str = "No checks have run on the default branch's head commit.";
 
-/// Decide the display from the last read, whether one is in flight, the
-/// error of the last refresh, and the workstream's branch.
 pub fn display(
     view: Option<&BranchCiView>,
     loading: bool,
@@ -650,9 +617,7 @@ pub fn freshness(verified_at: Option<&str>) -> String {
     }
 }
 
-/// The run details this client already holds, so opening a run asks the
-/// server only for what is missing. A finished run does not change, so it is
-/// kept; a running one is always read again.
+/// A finished run does not change, so it is kept; a running one is always read again.
 #[derive(Debug, Default)]
 pub struct HeldRuns {
     held: std::collections::HashMap<String, CiRunDetail>,
@@ -663,15 +628,13 @@ impl HeldRuns {
         self.held.get(run_id)
     }
 
-    /// Keep a detail the server answered, when its run finished.
     pub fn keep(&mut self, detail: &CiRunDetail) {
         if detail.run.status().is_final() {
             self.held.insert(detail.run.id.clone(), detail.clone());
         }
     }
 
-    /// Runs the server just listed. One running again (a re-run keeps its id)
-    /// drops what was held of it.
+    /// A re-run keeps its id, so one running again drops what was held of it.
     pub fn observe(&mut self, runs: &[CiRun]) {
         for run in runs.iter().filter(|run| !run.status().is_final()) {
             self.held.remove(&run.id);

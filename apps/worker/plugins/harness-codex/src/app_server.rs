@@ -1,15 +1,4 @@
-//! Codex app-server bridge for subscription runs.
-//!
-//! `codex exec` refreshes ChatGPT auth itself, so it must never be pointed at
-//! the broker. The app-server has a host-supplied-token mode
-//! (`chatgptAuthTokens`) where the host owns the token lifecycle and answers
-//! `account/chatgptAuthTokens/refresh`. This module is that host: it injects
-//! the broker's short-lived token, answers the callback by minting again, and
-//! never stores or logs a refresh token.
-//!
-//! The wire is newline-delimited JSON-RPC over stdio. The app-server may ask
-//! for a refresh immediately after login, before any user turn, so requests
-//! are handled from the start.
+//! `codex exec` refreshes ChatGPT auth itself, so only the app-server's host-owned `chatgptAuthTokens` mode may use the broker; refresh tokens are never stored or logged.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,21 +22,20 @@ use crate::adapter::sandbox_config;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Ask the broker for a token. `true` for the refresh callback: the
-/// app-server just rejected the token it holds, so the cached one would fail again.
+/// `true` for the refresh callback: the app-server just rejected its token, so a cached one would fail again.
 pub type Mint = Arc<dyn Fn(bool) -> BoxFuture<'static, MintResult> + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppServerEvent {
     Message(String),
     Thinking(String),
-    /// A tool item; `started` when it was announced, its result following under the same `call_id`.
+    /// Its result follows under the same `call_id`.
     Tool { tool: CodexToolItem, started: bool },
     Progress(String),
     Error(String),
 }
 
-/// A tool item, in one shape for `codex exec --json` (snake case) and the app-server (camel case).
+/// `codex exec --json` is snake case, the app-server camel case.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodexToolItem {
     pub call_id: Option<String>,
@@ -59,7 +47,6 @@ pub struct CodexToolItem {
     pub duration_ms: Option<f64>,
 }
 
-/// The tool item an item event carries, or `None` for any other item.
 pub fn codex_tool_item(item: &Value) -> Option<CodexToolItem> {
     let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
     let normalized = kind.to_lowercase().replace('_', "");
@@ -90,18 +77,14 @@ pub struct AppServerOptions {
     pub env: Env,
     pub model: Option<String>,
     pub sandbox: String,
-    /// Directories outside the worktree the sandboxed run may write to.
     pub writable_roots: Vec<String>,
-    /// Further `-c` overrides, such as the run's MCP servers.
     pub config: Vec<String>,
     pub prompt: String,
     pub images: Vec<String>,
     pub resume_session_id: Option<String>,
     pub cancel: CancellationToken,
     pub mint: Mint,
-    /// Overrides the configured idle limit.
     pub idle: Option<Duration>,
-    /// Overrides the configured total limit.
     pub max: Option<Duration>,
 }
 
@@ -112,7 +95,7 @@ pub struct AppServerResult {
     pub session_id: Option<String>,
 }
 
-/// How the app-server is started: its sandbox and other configuration apply to every thread.
+/// Its sandbox and other configuration apply to every thread.
 pub fn app_server_args(sandbox: &str, writable_roots: &[String], config: &[String]) -> Vec<String> {
     let mut args = vec!["app-server".to_owned()];
     args.extend(sandbox_config(sandbox, writable_roots));
@@ -128,7 +111,6 @@ enum Incoming {
     Request(String, Value, Value),
 }
 
-/// One JSON-RPC connection to a running app-server.
 struct Connection {
     writer: mpsc::UnboundedSender<String>,
     pending: Pending,
@@ -282,7 +264,6 @@ impl Connection {
     }
 }
 
-/// The conversation's state as notifications arrive.
 struct Turn<'a> {
     connection: Connection,
     mint: Mint,
@@ -322,8 +303,7 @@ impl Turn<'_> {
             self.connection.respond_error(&id, &format!("unsupported app-server request {method}"));
             return;
         }
-        // The callback is not optional and may arrive before the turn. Answer
-        // inside Codex's budget; a broker that cannot mint fails the turn.
+        // The callback may arrive before the turn; a broker that cannot mint fails the turn.
         let mint = self.mint.clone();
         let writer = self.connection.writer.clone();
         let failure = self.refresh_failure.clone();
@@ -392,7 +372,6 @@ impl Turn<'_> {
         }
     }
 
-    /// Send a request and handle traffic until it is answered.
     async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let mut answer = self.connection.start_request(method, params);
         let deadline = sleep(REQUEST_TIMEOUT);
@@ -409,7 +388,6 @@ impl Turn<'_> {
     }
 }
 
-/// Extract human-readable text from the item shapes both Codex surfaces use.
 pub fn codex_item_text(item: &Value) -> String {
     let value = ["text", "content", "message"].iter().find_map(|key| item.get(*key).filter(|v| !v.is_null()));
     match value {
@@ -424,7 +402,6 @@ pub fn codex_item_text(item: &Value) -> String {
     }
 }
 
-/// The events one item notification produces.
 pub fn item_events(item: &Value, event_type: &str) -> Vec<AppServerEvent> {
     let mut events = Vec::new();
     if !item.is_object() {
@@ -474,8 +451,6 @@ fn thread_id_from(result: &Value) -> String {
     result.pointer("/thread/id").or(result.get("threadId")).or(result.get("id")).filter(|v| !v.is_null()).map(|v| str_of(Some(v))).unwrap_or_default()
 }
 
-/// Run one subscription turn through `codex app-server`. The caller still
-/// owns the commit; this only drives the conversation.
 pub async fn run_codex_app_server(
     options: AppServerOptions,
     on_event: &(dyn Fn(AppServerEvent) + Sync),
@@ -514,8 +489,7 @@ async fn drive(turn: &mut Turn<'_>, options: &AppServerOptions) -> Result<(), St
         login["chatgptPlanType"] = json!(plan);
     }
     turn.request("account/login/start", login).await?;
-    // The refresh request can race the login result. Wait for completion,
-    // but let a broker refusal win.
+    // The refresh request can race the login result; a broker refusal wins.
     let deadline = sleep(LOGIN_TIMEOUT);
     tokio::pin!(deadline);
     while turn.login.is_none() {
@@ -534,8 +508,7 @@ async fn drive(turn: &mut Turn<'_>, options: &AppServerOptions) -> Result<(), St
 
     let mut thread_id = String::new();
     if let Some(resume) = options.resume_session_id.as_ref() {
-        // A thread from another machine or an older app-server cannot be
-        // resumed; a fresh thread is safe, unlike guessing its state.
+        // A thread from another machine or an older app-server cannot be resumed; a fresh thread is safe.
         if let Ok(resumed) = turn.request("thread/resume", json!({ "threadId": resume })).await {
             let id = thread_id_from(&resumed);
             thread_id = if id.is_empty() { resume.clone() } else { id };
@@ -557,8 +530,6 @@ async fn drive(turn: &mut Turn<'_>, options: &AppServerOptions) -> Result<(), St
     input.extend(options.images.iter().map(|image| json!({ "type": "localImage", "path": image })));
     turn.request("turn/start", json!({ "threadId": thread_id, "input": input })).await?;
 
-    // The turn may run for hours; it stops only when the app-server falls
-    // silent or exceeds the total, like every other harness.
     let limits = harness_limits(options.idle, options.max);
     let idle = sleep(limits.idle);
     let total = sleep(limits.max);

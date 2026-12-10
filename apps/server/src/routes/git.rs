@@ -1,10 +1,4 @@
-//! `/api/git/<repoId>.git/...`, git's smart HTTP for `git` transport workers
-//! (`domain/git_http.rs`). Outside the operator-token check
-//! (`auth::is_public_route`): each request is authorised by its lease token,
-//! a workstream lease's or a checkout lease's; any other is refused with 401,
-//! as `GitHttpBackend.handle` did. Without an `http-backend` the TypeScript
-//! API registered no such route, so it is answered as a route that does not
-//! exist.
+//! Outside the operator-token check: each request is authorised by its lease token.
 
 use axum::extract::{Path, Request, State};
 use axum::http::{header, StatusCode};

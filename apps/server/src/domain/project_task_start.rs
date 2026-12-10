@@ -1,18 +1,15 @@
-//! What the board's start checks before a worker starts (`project-task-start.ts`).
-
 use autopilot_contracts::js;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, Row};
 
-/// A recorded design skip on a ticket row (`designSkipFromRow`), or null.
+/// Null when there is none.
 pub fn design_skip_from_row(row: &Map<String, Value>) -> Value {
     let Some(at) = row.get("design_skipped_at").filter(|at| !at.is_null()) else { return Value::Null };
     let text = |key: &str| js::to_string(row.get(key)).unwrap_or_default();
     json!({ "reason": text("design_skip_reason"), "skippedBy": text("design_skipped_by"), "skippedAt": at })
 }
 
-/// The design ticket a feature still waits on (`ProjectTaskDesignBlock`).
 pub struct DesignBlock {
     pub design_task_id: String,
     pub design_task_title: String,
@@ -20,7 +17,6 @@ pub struct DesignBlock {
 }
 
 impl DesignBlock {
-    /// `projectTaskDesignBlockMessage`.
     pub fn message(&self) -> String {
         let place = self.stage.as_deref().map_or_else(|| "not started".to_string(), |stage| format!("stage {stage}"));
         format!(
@@ -84,9 +80,7 @@ pub async fn blocked_by_design(db: &mut PgConnection, task: &sqlx::postgres::PgR
     Ok(design_block(db, task).await?.is_some())
 }
 
-/// The workstream that owns a ticket (`activeProjectTaskWork`): an active
-/// one, or one whose execution approval is pending, so two quick drops cannot
-/// both start a worker.
+/// An active one, or one whose execution approval is pending, so two quick drops cannot both start a worker.
 pub struct ActiveWork {
     pub workstream_id: String,
     pub awaiting_approval: bool,
@@ -111,15 +105,13 @@ pub async fn active_project_task_work(db: impl sqlx::PgExecutor<'_>, project_tas
         .transpose()
 }
 
-/// One connected computer's agent slots (`AgentSlots`, with its name).
 pub struct Computer {
     pub name: String,
     pub max: i64,
     pub active: i64,
 }
 
-/// Why a new worker cannot start now (`agentCapacityRefusal`). With no
-/// computer connected nothing is refused: the work queues until one connects.
+/// With no computer connected nothing is refused: the work queues until one connects.
 pub fn agent_capacity_refusal(computers: &[Computer], queued: i64) -> Option<String> {
     if computers.is_empty() {
         return None;
@@ -140,7 +132,7 @@ pub fn agent_capacity_refusal(computers: &[Computer], queued: i64) -> Option<Str
     ))
 }
 
-/// Delegate may start a worker directly; Review and Board park it as an approval (`boardStartRequiresApproval`).
+/// Delegate may start a worker directly; Review and Board park it as an approval.
 pub fn board_start_requires_approval(autonomy: &str) -> bool {
     autonomy != "delegate"
 }

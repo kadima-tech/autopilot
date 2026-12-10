@@ -1,23 +1,14 @@
-//! Where every element of a design goes: auto-layout as Figma has it.
-//!
-//! A box lays its children out in a column, a row, or freely by their x and
-//! y, inside its padding and with its gap; `justify` places them along that
-//! axis and `align` across it. A size is fixed, hugs the content, or fills
-//! the parent's space on that axis (shared between the children that fill
-//! along a row or column). In a column whose children are aligned to the
-//! start, a child with no width fills it, as a block does on a page. Text
-//! wraps at the width it is given, measured by the caller's [`Measure`], so
-//! the same layout is drawn at any zoom without laying out again.
+//! Figma-style auto-layout; text wraps at the width given, so the same layout draws at any zoom.
 
 use super::{Align, Face, Justify, Kind, Layout, Node, Size, Tokens};
 use autopilot_shared::viewport::Rect;
 
-/// How wide a run of text is, set in `face`, in design points.
+/// In design points.
 pub trait Measure {
     fn width(&mut self, text: &str, face: Face) -> f64;
 }
 
-/// The screen size of a design whose root gives none: the app's window.
+/// The app's window.
 pub const SCREEN: (f64, f64) = (autopilot_shared::canvas_design::DESIGN_WIDTH, autopilot_shared::canvas_design::DESIGN_HEIGHT);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,15 +17,13 @@ pub struct Line {
     pub width: f64,
 }
 
-/// An element's place, relative to its parent's top-left corner, with its
-/// children in the same order as the element's (a hidden one is empty).
+/// Relative to its parent's top-left corner; children in the element's order (a hidden one is empty).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Boxed {
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    /// A text element's lines, as wrapped.
     pub lines: Vec<Line>,
     pub face: Option<Face>,
     pub children: Vec<Boxed>,
@@ -47,7 +36,6 @@ fn fixed(size: Size) -> Option<f64> {
     }
 }
 
-/// Lay a design out from its root, at the root's size (the screen).
 pub fn layout(root: &Node, tokens: &Tokens, measure: &mut dyn Measure) -> Boxed {
     let width = fixed(root.width).unwrap_or(SCREEN.0);
     let height = match root.height {
@@ -66,9 +54,7 @@ struct Arrange<'a> {
 }
 
 impl Arrange<'_> {
-    /// `given` is the size the parent decided on each axis (a fill or a
-    /// stretch); `cap` is the most width there is, where text wraps when
-    /// nothing gives it a width.
+    /// `given` is the parent's size on each axis (a fill or a stretch); `cap` is the width text wraps at when nothing gives one.
     fn node(&mut self, node: &Node, given: (Option<f64>, Option<f64>), cap: Option<f64>) -> Boxed {
         if node.hidden {
             return Boxed {
@@ -303,8 +289,7 @@ impl Arrange<'_> {
     }
 }
 
-/// Break text into lines no wider than `width` (a word longer than that
-/// keeps its own line); without a width, each paragraph is one line.
+/// A word longer than `width` keeps its own line; without a width, each paragraph is one line.
 pub fn wrap(text: &str, face: Face, width: Option<f64>, measure: &mut dyn Measure) -> Vec<Line> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
@@ -344,17 +329,13 @@ pub fn wrap(text: &str, face: Face, width: Option<f64>, measure: &mut dyn Measur
     lines
 }
 
-/// An element with where it is on the screen and the elements around it,
-/// for checks and lookups that walk the laid-out tree.
 pub struct Visit<'a> {
     pub node: &'a Node,
     pub boxed: &'a Boxed,
     pub rect: Rect,
-    /// From the root down to the parent, each with its rectangle.
     pub ancestors: &'a [(&'a Node, Rect)],
 }
 
-/// Every visible element, parents first.
 pub fn visit<'a>(root: &'a Node, laid: &'a Boxed, f: &mut dyn FnMut(&Visit<'_>)) {
     fn go<'a>(
         node: &'a Node,
@@ -383,14 +364,11 @@ pub fn visit<'a>(root: &'a Node, laid: &'a Boxed, f: &mut dyn FnMut(&Visit<'_>))
     go(root, laid, (0., 0.), &mut Vec::new(), f);
 }
 
-/// Whether an element cuts its content off at its edge.
 pub fn clips(node: &Node) -> bool {
     node.clip || node.kind == Kind::Image
 }
 
-/// The element a click at `point` (design points) lands on: the deepest
-/// visible element under it, the later of two overlapping ones (it is drawn
-/// on top), and never a part a clipping ancestor cuts off.
+/// `point` in design points; the later of two overlapping elements wins, never a part a clipping ancestor cuts off.
 pub fn hit(root: &Node, laid: &Boxed, point: (f64, f64)) -> Option<String> {
     let inside =
         |r: &Rect| point.0 >= r.min_x && point.0 < r.max_x && point.1 >= r.min_y && point.1 < r.max_y;
@@ -407,7 +385,6 @@ pub fn hit(root: &Node, laid: &Boxed, point: (f64, f64)) -> Option<String> {
     found
 }
 
-/// Where an element is on the screen.
 pub fn rect_of(root: &Node, laid: &Boxed, id: &str) -> Option<Rect> {
     let mut found = None;
     visit(root, laid, &mut |v| {
@@ -418,18 +395,14 @@ pub fn rect_of(root: &Node, laid: &Boxed, id: &str) -> Option<Rect> {
     found
 }
 
-/// Where dragging an element by `delta` (design points) puts it.
+/// `delta` in design points.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Moved {
-    /// In a free box: its new offset in the parent.
     Offset { x: f64, y: f64 },
-    /// In a column or a row: its new place among its siblings.
     Reorder { parent: String, index: usize },
 }
 
-/// What a drag of `id` by `delta` does: a free box's child is offset, a
-/// column's or row's child is dropped where its centre has been carried
-/// among its siblings. Nothing for the root, or a drag that changes nothing.
+/// A column's or row's child drops where its centre lands; nothing for the root or a drag that changes nothing.
 pub fn plan_move(root: &Node, laid: &Boxed, id: &str, delta: (f64, f64)) -> Option<Moved> {
     let mut plan = None;
     visit(root, laid, &mut |v| {
@@ -514,9 +487,7 @@ pub(crate) mod tests {
         }));
         assert_eq!(hit(&node, &laid, (20., 20.)).as_deref(), Some("card"));
         assert_eq!(hit(&node, &laid, (70., 65.)).as_deref(), Some("inner"));
-        // Drawn later, on top of the card and its child.
         assert_eq!(hit(&node, &laid, (100., 100.)).as_deref(), Some("over"));
-        // The card's clip cuts its child off past its edge.
         assert_eq!(hit(&node, &laid, (140., 65.)).as_deref(), Some("screen"));
         assert_eq!(hit(&node, &laid, (310., 20.)).as_deref(), Some("screen"));
         assert_eq!(hit(&node, &laid, (500., 20.)), None);
@@ -583,7 +554,6 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(lines, ["one", "two", "three"]);
         assert_eq!(laid.children[0].h, 36.);
-        // In a centred column, text with no width hugs and is centred.
         assert_eq!(at(&laid.children[1]).2, 10.);
         assert_eq!(laid.children[1].x, 45.);
     }

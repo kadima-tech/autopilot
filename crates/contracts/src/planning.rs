@@ -35,8 +35,7 @@ pub struct PlanningSettings {
     pub model: Option<String>,
     #[contract(max = 6000)]
     pub instructions: Option<String>,
-    /// No longer enforced: a project may use every agent slot its computers
-    /// offer ("Agents at once"). Kept so saved settings still parse.
+    /// Unused; kept so saved settings still parse.
     #[contract(min = 1, max = 8, default = 2)]
     pub max_workers: i64,
     #[contract(default = true)]
@@ -108,8 +107,7 @@ pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &
     }
 }
 
-/// A decision is only meaningful with a reason. Runs when the parsed action
-/// carries `designDecision`.
+/// A decision is only meaningful with a reason.
 fn validate_design_decision(value: &Value) -> Vec<Issue> {
     let Some(object) = value.as_object() else { return Vec::new() };
     if !object.contains_key("designDecision") {
@@ -173,8 +171,8 @@ pub struct DelegateAction {
     pub repo_id: Option<String>,
     #[contract(default = Risk::Low)]
     pub risk: Risk,
-    /// An explicit worker harness/account/model for this delegation. Omitted
-    /// means the ticket's saved choice, then the project's worker default.
+    /// Explicit worker harness/account/model; omitted means the ticket's saved choice, then the
+    /// project's worker default. `model` and `profile_id` need `adapter`.
     #[contract(trim, min = 1, max = 80)]
     pub adapter: Option<String>,
     #[contract(trim, min = 1, max = 160)]
@@ -239,9 +237,7 @@ pub struct AddRepositoryAction {
     pub visibility: Option<RepositoryVisibility>,
 }
 
-/// Add, rename, relink or remove one of the project's applications. Linking a
-/// repository or removing an application always waits for approval;
-/// `application_name` and `repo_name` are filled when it is proposed.
+/// Add, rename, relink or remove an application; linking a repository or removing one always waits for approval.
 #[contract]
 pub struct SaveApplicationAction {
     #[contract(trim, min = 1, max = 64)]
@@ -271,10 +267,7 @@ pub struct CreateRepositoryAction {
     pub description: Option<String>,
 }
 
-/// The workstream a PM workstream control names: archive, unarchive, stop,
-/// retry or fix conflicts, each the same command as the workstream header's
-/// control. `workstream_title` is filled by the control plane when it is
-/// proposed, so the approval card names it.
+/// Archive, unarchive, stop, retry or fix conflicts on a workstream, as its header control does.
 #[contract]
 pub struct WorkstreamTargetAction {
     #[contract(id)]
@@ -311,9 +304,8 @@ pub struct MessageWorkstreamAction {
     pub text: String,
 }
 
-/// Start a read-only investigation engineer for evidence the PM cannot get
-/// itself. It runs as a workstream with no branch, checkout or change request;
-/// its findings return to the PM's conversation as a message that starts a turn.
+/// Start a read-only investigation engineer for evidence the PM cannot get itself; its findings
+/// return to the PM's conversation as a message that starts a turn.
 #[contract]
 pub struct StartInvestigationAction {
     #[contract(trim, min = 1, max = 20000)]
@@ -331,11 +323,17 @@ pub struct StartInvestigationAction {
     /// Filled by the control plane from `computer`.
     #[contract(min = 1, max = 120)]
     pub runtime_id: Option<String>,
+    /// Explicit harness, model and account; omitted means the project's worker default, then normal
+    /// routing. `model` and `profile_id` need `adapter`.
+    #[contract(trim, min = 1, max = 80)]
+    pub adapter: Option<String>,
+    #[contract(trim, min = 1, max = 160)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 120)]
+    pub profile_id: Option<String>,
 }
 
-/// Resolve an open discovery: split the ticket (as suggested or adjusted) or
-/// accept the risk and continue. `task_title` is filled by the control plane
-/// when it is proposed, so the approval card names the ticket.
+/// Resolve an open discovery: split the ticket or accept the risk and continue.
 #[contract]
 pub struct DecideDiscoveryAction {
     #[contract(id)]
@@ -479,8 +477,7 @@ pub struct PlanningConversation {
     pub kind: Option<PlanningConversationKind>,
 }
 
-/// `Closed`: every refinement session the breakout works is complete; a
-/// reply reopens them.
+/// `Closed`: every refinement session the breakout works is complete; a reply reopens them.
 #[contract]
 pub enum PlanningBreakoutStatus {
     Open,
@@ -512,13 +509,16 @@ pub struct PlanningBreakout {
     pub id: String,
     pub project_id: String,
     pub parent_conversation_id: String,
+    /// The PM thread title, so a breakout list never relies on the caller's cache.
     pub parent_conversation_title: String,
     pub conversation_id: String,
     pub title: String,
     pub problem: String,
     pub status: PlanningBreakoutStatus,
     pub summary: Option<String>,
+    /// Notes selected in the return dialog; always in the project's note store.
     pub note_ids: Vec<String>,
+    /// Pending ticket proposals selected in the return dialog; never auto-applied.
     pub action_ids: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -559,6 +559,7 @@ pub enum PlanningActionStatus {
     Superseded,
 }
 
+/// A superseded proposal is retained for audit, but is never live or approvable.
 #[view]
 pub struct PlanningAction {
     pub id: String,
@@ -608,7 +609,9 @@ pub struct PlanningDetail {
     pub refinements: Vec<NoteRefinementSession>,
     pub turn: Option<PlanningTurn>,
     pub settings: PlanningSettings,
+    /// Set only when this conversation is a breakout.
     pub breakout: Option<PlanningBreakout>,
+    /// Breakouts opened from this PM thread, so its links survive a reload.
     pub breakouts: Vec<PlanningBreakout>,
 }
 
@@ -626,7 +629,9 @@ pub struct NoteRefinementItem {
     pub title: String,
     pub note_status: ProjectNoteStatus,
     pub state: NoteRefinementState,
+    /// Why the note was dismissed from this refinement session.
     pub reason: String,
+    /// Tickets this note already produced, if it was promoted earlier.
     pub produced_tickets: Vec<ProjectNoteTicketLink>,
     pub proposals: Vec<NoteRefinementProposal>,
 }
@@ -636,7 +641,9 @@ pub struct NoteRefinementItem {
 pub struct RefinementDraftRevision {
     pub kind: RefinementRevisionKind,
     pub reason: String,
+    /// Draft fields that changed (revised), or an empty list for lineage entries.
     pub fields: Vec<String>,
+    /// The other drafts this one was split from/into or merged with.
     pub related_action_ids: Vec<String>,
     pub created_at: String,
 }
@@ -657,6 +664,7 @@ pub struct NoteRefinementProposal {
     pub title: String,
     pub status: PlanningActionStatus,
     pub task_id: Option<String>,
+    /// What the discussion changed in this draft and why, oldest first.
     pub revisions: Vec<RefinementDraftRevision>,
 }
 
@@ -666,6 +674,7 @@ pub enum NoteRefinementSessionStatus {
     Completed,
 }
 
+/// A refinement session as the conversation renders it after a reload.
 #[view]
 pub struct NoteRefinementSession {
     pub id: String,
@@ -680,8 +689,7 @@ pub struct NoteRefinementSession {
 /// Harness file readers cut a single line at 2,000 characters.
 pub const PLANNING_CONTEXT_MAX_LINE_LENGTH: usize = 2_000;
 
-/// Break lines longer than `max` (UTF-16 units) near whitespace, preserving
-/// every character and never splitting a surrogate pair.
+/// Break lines longer than `max` UTF-16 units near whitespace, never splitting a surrogate pair.
 pub fn wrap_planning_context(text: &str, max: usize) -> String {
     let width = max.max(2);
     let mut out: Vec<String> = Vec::new();

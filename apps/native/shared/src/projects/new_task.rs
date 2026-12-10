@@ -1,8 +1,3 @@
-//! The New task dialog's project, repository and risk, its validation and
-//! the `task.create` payload (a port of the former workbench
-//! `NewTaskDialog`). The harness instance and model are a
-//! [`HarnessSelection`] with [`PickerSpec::new_task`].
-
 use crate::api::{Harness, Project, Repository};
 use crate::attachments::{self, Attachment};
 use crate::harness::{HarnessPolicy, HarnessSelection, PickerContext, PickerSpec};
@@ -45,7 +40,6 @@ impl Risk {
     }
 }
 
-/// The hint under the harness choice when the project narrows the fleet.
 pub fn allowed_hint(harnesses: &[Harness], policy: &HarnessPolicy) -> Option<String> {
     let allowed = policy.allowed.as_ref()?;
     if allowed.is_empty() {
@@ -66,7 +60,7 @@ pub fn allowed_hint(harnesses: &[Harness], policy: &HarnessPolicy) -> Option<Str
     Some(format!("Allowed by this project: {}.", names.join(", ")))
 }
 
-/// The dialog's own state: everything else is derived per render.
+/// Everything else is derived per render.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskDraft {
     pub project_id: String,
@@ -77,7 +71,6 @@ pub struct TaskDraft {
 }
 
 impl TaskDraft {
-    /// The open project when it exists, else the first one.
     pub fn new(projects: &[Project], focused: Option<&str>) -> Self {
         let project = focused
             .and_then(|id| projects.iter().find(|p| p.id == id))
@@ -88,7 +81,6 @@ impl TaskDraft {
         }
     }
 
-    /// A new project starts again from its own default harness.
     pub fn set_project(&mut self, project_id: String) {
         if project_id != self.project_id {
             self.project_id = project_id;
@@ -132,7 +124,6 @@ impl TaskDraft {
     }
 }
 
-/// The dialog as it renders: the draft applied to the current snapshot.
 #[derive(Debug, Clone)]
 pub struct Resolved<'a> {
     pub project: Option<&'a Project>,
@@ -144,12 +135,10 @@ pub struct Resolved<'a> {
 }
 
 impl Resolved<'_> {
-    /// A known project without a repository cannot take a task.
     pub fn needs_repository(&self) -> bool {
         self.project.is_some() && self.repositories.is_empty()
     }
 
-    /// `task.create`, or the sentence the web shows instead.
     pub fn payload(
         &self,
         title: &str,
@@ -178,15 +167,11 @@ impl Resolved<'_> {
     }
 }
 
-/// Mark a `task.create` as a board ticket: the server opens a ticket for the
-/// work and starts it through the board's start, so the project's workflow
-/// (discovery, the design gate, the tracker claim) decides it like any
-/// other ticket start.
+/// The server then starts it through the board, so the project's workflow decides it like any other ticket start.
 pub fn as_board_ticket(payload: &mut Map<String, Value>) {
     payload.insert("ticket".into(), json!(true));
 }
 
-/// The new workstream in `task.create`'s result.
 pub fn created_workstream(result: Option<&Value>) -> Option<String> {
     result?
         .get("workstreamId")?

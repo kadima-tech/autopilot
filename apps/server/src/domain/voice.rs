@@ -1,10 +1,3 @@
-//! The voice chat's reads: what waits on the user, checking and naming the
-//! item a message is about, the views voice can open, a voice turn's tool
-//! grants and objective, and why a turn reached the agent. Port of
-//! `voice-pending.ts`, `voiceRoute` and `spokenTurnFailure` (`voice-fast.ts`)
-//! and `VoiceService.grants` and `objective` (`voice.ts`). The tools and the
-//! fast tiers are `voice_tools.rs` and `voice_fast.rs`.
-
 use anyhow::Result;
 use autopilot_contracts::harnesses::harness_short_name;
 use autopilot_contracts::js;
@@ -25,7 +18,7 @@ fn refused(status: StatusCode, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ChatError::new(status, message))
 }
 
-/// `clip`: text on one line, cut to what is comfortable to hear.
+/// Text on one line, cut to what is comfortable to hear.
 pub fn clip(text: Option<&Value>, max: usize) -> String {
     let raw = js::to_string(text).unwrap_or_default();
     let flat = raw.split(js::is_whitespace).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
@@ -36,7 +29,7 @@ pub fn clip(text: Option<&Value>, max: usize) -> String {
     }
 }
 
-/// `spokenTicket`: its tracker identifier when it has one, then its title.
+/// Its tracker identifier when it has one, then its title.
 pub fn spoken_ticket(identifier: Option<&Value>, title: Option<&Value>) -> String {
     let identifier = js::trim(&js::to_string(identifier).unwrap_or_default()).to_string();
     let prefix = if identifier.is_empty() { String::new() } else { format!("{identifier}, ") };
@@ -48,7 +41,6 @@ fn row_json(row: &sqlx::postgres::PgRow) -> Result<Map<String, Value>> {
     Ok(value.as_object().cloned().unwrap_or_default())
 }
 
-/// The rows as JSON, each with its time beside it.
 fn approval_rows(filter: &str) -> String {
     format!(
         "select to_jsonb(x), x.requested_at from (select a.id,a.action,a.scope,a.requested_at,w.id as workstream_id,w.title as workstream_title,w.project_id,p.name as project_name
@@ -99,7 +91,7 @@ fn action_description(row: &Map<String, Value>) -> String {
     format!("The project manager of {project} proposes to {what}{}", if reason.is_empty() { ".".to_string() } else { format!(": {reason}") })
 }
 
-/// `loadVoiceScreens`: the views of the layout `GET /api/workspace` serves.
+/// The views of the layout `GET /api/workspace` serves.
 pub async fn load_voice_screens(db: &PgPool) -> Result<Vec<VoiceScreen>> {
     let workspace = load_workspace(db).await?;
     Ok(voice_screens(&workspace.plugins, &workspace.resolved))
@@ -114,9 +106,7 @@ async fn exists(db: &PgPool, sql: &str, binds: &[&str]) -> Result<Option<Map<Str
     query.fetch_optional(db).await?.as_ref().map(row_json).transpose()
 }
 
-/// `resolveVoiceTarget`: the target's ids exist and belong together, with
-/// the parent project a client may leave out filled in. A `ChatError` (400
-/// or 404) otherwise.
+/// Fills in the parent project a client may leave out; a `ChatError` (400 or 404) when the ids do not belong together.
 pub async fn resolve_voice_target(db: &PgPool, input: &Value) -> Result<Value> {
     let target: VoiceTarget = autopilot_contracts::parse(input).map_err(|err| refused(StatusCode::BAD_REQUEST, err.message()))?;
     let missing = |what: &str| refused(StatusCode::NOT_FOUND, format!("{what} not found"));
@@ -201,7 +191,6 @@ pub async fn resolve_voice_target(db: &PgPool, input: &Value) -> Result<Value> {
     })
 }
 
-/// `describeVoiceTarget`: one sentence naming a resolved target.
 pub async fn describe_voice_target(db: &PgPool, target: &Value) -> Result<String> {
     let field = |key: &str| target.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let project_name = || async {
@@ -245,7 +234,7 @@ pub async fn describe_voice_target(db: &PgPool, target: &Value) -> Result<String
     })
 }
 
-/// `voiceRoute`: why a tier 2 turn reached the agent, from what the fast tiers recorded on it.
+/// Why a tier 2 turn reached the agent, from what the fast tiers recorded on it.
 pub fn voice_route(data: &Value) -> Value {
     match data.get("escalated").and_then(Value::as_str) {
         Some(reason @ ("system_notice" | "no_key")) => json!({ "reason": reason }),
@@ -265,13 +254,13 @@ pub fn voice_route(data: &Value) -> Value {
     }
 }
 
-/// `spokenTurnFailure`: what a failed agent turn says when the user can act on the cause.
+/// `None` unless the user can act on the cause.
 pub fn spoken_turn_failure(adapter: &str, error: Option<&str>) -> Option<String> {
     is_credential_rejection(error)
         .then(|| format!("I could not reach the agent: the {} sign-in was refused. Rotate it in Settings.", harness_short_name(adapter)))
 }
 
-/// `VoiceService.grants`: the tools one chat on the supervisor surface holds, served by the voice tool route.
+/// Served by the voice tool route.
 pub fn grants(public_url: &str, chat_id: &str) -> Vec<Value> {
     let Some((prefix, tools)) = supervisor_chat_tools(chat_id) else { return Vec::new() };
     tools
@@ -280,16 +269,12 @@ pub fn grants(public_url: &str, chat_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// One message of the conversation a voice turn reads.
 pub struct Said {
     pub kind: String,
     pub text: Option<String>,
     pub origin: Option<String>,
 }
 
-/// `VoiceService.objective`: the instruction, then the message, what it is
-/// about, what the app shows, the views, the likely items, the conversation
-/// and the portfolio.
 pub async fn objective(db: &PgPool, data: &Value, transcript: &[Said], overview: &Value) -> Result<String> {
     let voice = data.get("voice").cloned().unwrap_or_else(|| json!({}));
     let latest = transcript.last();
@@ -334,7 +319,6 @@ pub async fn objective(db: &PgPool, data: &Value, transcript: &[Said], overview:
     Ok(format!("{}\n\n{}", voice_objective(), js::stringify(&Value::Object(context))))
 }
 
-/// One thing waiting on the user (`VoicePendingItem`), with where it lives and a sentence that names it.
 #[derive(Clone)]
 pub struct PendingItem {
     pub kind: &'static str,
@@ -364,9 +348,7 @@ async fn stamped(db: &PgPool, sql: &str, project_id: Option<&str>) -> Result<Vec
     Ok(query.fetch_all(db).await?.into_iter().map(|(row, at)| (row.as_object().cloned().unwrap_or_default(), crate::db::iso(at))).collect())
 }
 
-/// `listVoicePending`: everything waiting on the user, newest first:
-/// approvals, PM proposals, requested configuration and unresolved
-/// workstream attention. A configuration request is named and never carries a value.
+/// Newest first; a configuration request is named and never carries a value.
 pub async fn list_voice_pending(db: &PgPool, project_id: Option<&str>) -> Result<Vec<PendingItem>> {
     let only = |column: &str| if project_id.is_some() { format!(" and {column}=$1") } else { String::new() };
     let text = |row: &Map<String, Value>, key: &str| js::to_string(row.get(key)).unwrap_or_default();
@@ -413,7 +395,6 @@ pub async fn list_voice_pending(db: &PgPool, project_id: Option<&str>) -> Result
             created_at: at,
         });
     }
-    // An approval's attention item is the approval above; the rest are blocked, failed or undecided work.
     let attention = format!(
         "select to_jsonb(x), x.created_at from (select a.kind,a.title,a.detail,a.created_at,w.id as workstream_id,w.title as workstream_title,w.project_id,p.name as project_name,
             (select e.payload from pm_reports r join events e on e.chat_surface='planning' and e.chat_id=r.conversation_id

@@ -1,11 +1,3 @@
-//! A sidebar or panel the user resizes by dragging its edge. Double-clicking
-//! the edge puts it back to its default width.
-//!
-//! The widths live in an app-wide [`PanelLayout`], scoped to the project the
-//! window shows ([`set_project`]); the host seeds it from the state file
-//! ([`init`]) and saves it when it changes. Bounds, defaults and the per-project
-//! map are [`autopilot_shared::panel_sizes`]; this only draws and drags.
-
 use crate::theme::{color, theme};
 use crate::tooltip;
 use autopilot_shared::panel_sizes::{Edge, PanelSizes, PanelSpec, HANDLE_HINT};
@@ -14,7 +6,6 @@ use gpui::{
     SharedString, Window,
 };
 
-/// The widths the user chose, and the project they apply to now.
 #[derive(Debug, Clone, Default)]
 pub struct PanelLayout {
     pub sizes: PanelSizes,
@@ -23,12 +14,11 @@ pub struct PanelLayout {
 
 impl Global for PanelLayout {}
 
-/// Install the widths the state file kept.
 pub fn init(sizes: PanelSizes, project: Option<String>, cx: &mut App) {
     cx.set_global(PanelLayout { sizes, project });
 }
 
-/// Show the widths kept for this project (`None` is All Work).
+/// `None` is All Work.
 pub fn set_project(project: Option<&str>, cx: &mut App) {
     let changed = cx
         .try_global::<PanelLayout>()
@@ -39,26 +29,21 @@ pub fn set_project(project: Option<&str>, cx: &mut App) {
     }
 }
 
-/// Every width the user chose, for the state file.
 pub fn sizes(cx: &App) -> PanelSizes {
     cx.try_global::<PanelLayout>()
         .map(|layout| layout.sizes.clone())
         .unwrap_or_default()
 }
 
-/// The width the user chose for this panel in the current project.
 fn saved(spec: &PanelSpec, cx: &App) -> Option<f32> {
     let layout = cx.try_global::<PanelLayout>()?;
     layout.sizes.saved(layout.project.as_deref(), spec)
 }
 
-/// The panel's width in the current project, for a layout that depends on
-/// it.
 pub fn width(spec: &PanelSpec, cx: &App) -> f32 {
     saved(spec, cx).unwrap_or(spec.default)
 }
 
-/// Change the current project's widths; redraws when something changed.
 fn update(cx: &mut App, change: impl FnOnce(&mut PanelSizes, Option<&str>) -> bool) {
     if !cx.has_global::<PanelLayout>() {
         return;
@@ -72,12 +57,10 @@ fn update(cx: &mut App, change: impl FnOnce(&mut PanelSizes, Option<&str>) -> bo
     }
 }
 
-/// Every panel back to its default width in the current project.
 pub fn reset_all(cx: &mut App) {
     update(cx, |sizes, project| sizes.reset_all(project));
 }
 
-/// What is dragged: the panel by id. It draws nothing under the pointer.
 #[derive(Clone)]
 struct ResizeDrag(&'static str);
 
@@ -87,11 +70,9 @@ impl Render for ResizeDrag {
     }
 }
 
-/// How wide the grab area on the edge is.
 const HANDLE_WIDTH: f32 = 5.;
 
-/// A panel with a draggable edge. The child fills it, so it sets no width of
-/// its own.
+/// The child fills the panel, so it sets no width of its own.
 #[derive(IntoElement)]
 pub struct Resizable {
     spec: PanelSpec,
@@ -110,8 +91,6 @@ impl Resizable {
         }
     }
 
-    /// Until the user resizes it, take this share of the parent's width
-    /// (within the panel's bounds) rather than a fixed default.
     pub fn default_fraction(mut self, fraction: f32) -> Self {
         self.fraction = Some(fraction);
         self

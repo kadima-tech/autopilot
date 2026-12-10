@@ -1,12 +1,3 @@
-//! The workstream event store's write path: appending with the projection.
-//!
-//! Two recorded groups hold the writes that moved with it to their
-//! TypeScript answers (`workstream-unarchive`, `access-grant-setup`). The
-//! projection is a recorded transcript (`live/workstream-projection`): what
-//! every step of each scenario folded to, first recorded when the TypeScript
-//! `EventStore` and `store::append_workstream` folded the same events to the
-//! same rows. A Rust append must also reach `/api/stream` as TypeScript's own did.
-
 mod support;
 
 use std::time::{Duration, Instant};
@@ -44,7 +35,6 @@ async fn seed(db: &sqlx::PgPool, statements: &[impl AsRef<str>]) {
     }
 }
 
-/// What a write left on a workstream: its projected columns, events and attention items.
 async fn workstream_rows(db: &sqlx::PgPool, id: &str) -> Value {
     json!({
         "workstream": rows_json(db, &format!(
@@ -61,7 +51,6 @@ async fn workstream_rows(db: &sqlx::PgPool, id: &str) -> Value {
     })
 }
 
-/// Restoring an archived workstream, through its route and the command.
 async fn unarchive(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "workstream-unarchive");
     seed(db, &["insert into workstreams (id, project_id, title, branch) values ('ws_unarchive', 'proj_events', 'Restore me', 'restore-me')"]).await;
@@ -78,8 +67,6 @@ async fn unarchive(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.finish()
 }
 
-/// Storing a grant's credential and completing its setup steps; the last
-/// step makes the grant ready and closes its "Verify setup" approvals.
 async fn access_grant_setup(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "access-grant-setup");
     seed(db, &[
@@ -143,7 +130,6 @@ async fn rust_append(db: &sqlx::PgPool, workstream_id: &str, events: &[Value]) {
     tx.commit().await.unwrap();
 }
 
-/// Everything the projection writes for one workstream, with its ids made comparable.
 async fn projected(db: &sqlx::PgPool, id: &str, prefix: &str) -> Value {
     let rows = json!({
         "workstream": rows_json(db, &format!(
@@ -160,7 +146,7 @@ async fn projected(db: &sqlx::PgPool, id: &str, prefix: &str) -> Value {
             "select type, payload, actor_id, run_id, chat_surface, chat_id, turn_id from events where workstream_id = '{id}' order by seq"
         )).await,
     });
-    // Both languages derive an item's id from its dedupe key, which carries the prefix.
+    // An item's id derives from its dedupe key, which carries the prefix.
     let mut rows = rows;
     for item in rows["attention"].as_array_mut().unwrap() {
         assert_eq!(item["id"].as_str().unwrap(), attention_id(item["dedupe_key"].as_str().unwrap()), "{item}");
@@ -169,7 +155,7 @@ async fn projected(db: &sqlx::PgPool, id: &str, prefix: &str) -> Value {
     serde_json::from_str(&rows.to_string().replace(prefix, "P")).unwrap()
 }
 
-/// Each scenario's steps, written for one prefix (`P`): ids carry it so the two workstreams never share a key.
+/// Ids carry the prefix `P`, so the two workstreams never share a key.
 fn scenarios(p: &str) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let e = |kind: &str, payload: Value| json!({ "type": kind, "payload": payload });
     let r = |n: u8| format!("{p}_r{n}");
@@ -269,9 +255,6 @@ fn scenarios(p: &str) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     vec![("lifecycle", lifecycle), ("imported", imported), ("unready", unready)]
 }
 
-/// The same events appended through each language fold to the same rows, step by step.
-/// Each scenario's steps appended with `store::append_workstream`, and what
-/// every step folded to against the recording.
 async fn projection(db: &sqlx::PgPool) {
     let mut steps = Vec::new();
     for (name, scenario) in scenarios("alpha") {
@@ -295,8 +278,6 @@ async fn projection(db: &sqlx::PgPool) {
     compare_transcript("workstream-projection", &steps);
 }
 
-/// A Rust append reaches a client holding `/api/stream` as TypeScript's own:
-/// each row as `kind: "event"`, then the refreshed workstream.
 async fn stream(server: &Server, db: &sqlx::PgPool) {
     let mut response = server.http.get(format!("{}/api/stream", server.base)).bearer_auth(TOKEN).send().await.expect("opening the stream");
     assert_eq!(response.status(), 200);

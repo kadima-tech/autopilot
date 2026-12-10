@@ -1,18 +1,10 @@
-//! Discovery's choice of approach: the approval a run opens when discovery
-//! found materially different ways to solve its ticket
-//! (`DISCOVERY_CHOICE_ACTION`). The workstream shows every option inline and
-//! the user chooses one by number, or writes their own approach.
-//!
-//! The server sends each option already in words (`discoveryOptionCard` in
-//! `packages/contracts/src/discovery.ts`), so this only reads them; the card
-//! never rewords an option.
+//! The server sends each option already in words; the card never rewords one.
 
 use super::ChatWidgetData;
 use autopilot_contracts::discovery::DISCOVERY_CHOICE_ACTION;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// One approach as the card shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChoiceOption {
@@ -20,17 +12,14 @@ pub struct ChoiceOption {
     pub title: String,
     pub size: String,
     pub changes: String,
-    /// What is left by hand, or that nothing is.
     pub manual: String,
     pub has_manual_steps: bool,
     pub repositories: String,
     pub risk: Option<String>,
-    /// The user's constraints it breaks, in words; `None` when it breaks none.
     pub breaks: Option<String>,
 }
 
 impl ChoiceOption {
-    /// The facts under the title, in the order the card shows them.
     pub fn facts(&self) -> Vec<&str> {
         [Some(self.changes.as_str()), Some(self.manual.as_str()), Some(self.repositories.as_str()), self.risk.as_deref()]
             .into_iter()
@@ -39,7 +28,6 @@ impl ChoiceOption {
             .collect()
     }
 
-    /// The tags beside the title: its size, and whether it leaves work by hand.
     pub fn tags(&self) -> Vec<(&'static str, &'static str)> {
         let mut tags = Vec::new();
         if self.has_manual_steps {
@@ -52,7 +40,6 @@ impl ChoiceOption {
     }
 }
 
-/// A choice card: what discovery found, the user's constraints, the options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiscoveryChoice {
     pub title: String,
@@ -64,7 +51,6 @@ pub struct DiscoveryChoice {
 }
 
 impl DiscoveryChoice {
-    /// The choice an approval asks for, or `None` when it is another approval.
     pub fn from_data(data: &ChatWidgetData) -> Option<Self> {
         if data.text("action") != DISCOVERY_CHOICE_ACTION {
             return None;
@@ -89,14 +75,11 @@ impl DiscoveryChoice {
         })
     }
 
-    /// The user's constraints in one line, or `None` when they stated none.
     pub fn constraints_line(&self) -> Option<String> {
         constraints_line(&self.constraints)
     }
 }
 
-/// The user's constraints in one line, or `None` when they stated none; the
-/// choice card and the ticket page say it the same way.
 pub fn constraints_line(constraints: &[String]) -> Option<String> {
     (!constraints.is_empty()).then(|| {
         let quoted: Vec<String> = constraints.iter().map(|c| format!("\"{c}\"")).collect();
@@ -106,17 +89,14 @@ pub fn constraints_line(constraints: &[String]) -> Option<String> {
 
 const CHOOSE_DECISION: &str = "choose:";
 
-/// The decision that chooses option `number` on a choice card.
 pub fn choose_decision(number: u32) -> String {
     format!("{CHOOSE_DECISION}{number}")
 }
 
-/// The option a decision chooses, when it chooses one.
 pub fn chosen_option(decision: &str) -> Option<u32> {
     decision.strip_prefix(CHOOSE_DECISION)?.parse().ok().filter(|number| *number > 0)
 }
 
-/// The label of an option's button.
 pub fn choose_label(option: &ChoiceOption) -> String {
     format!("Choose {}", option.number)
 }

@@ -1,18 +1,11 @@
-//! Initiatives: the PM's living account of one outcome above its tickets, and
-//! a person's edits to it (`initiative.edit`). Port of the read model and
-//! `applyInitiativeOperation` in `apps/api/src/domain/initiatives.ts`, which
-//! keeps its copy for the PM's tool and the planning context.
-//!
-//! A phase or an item is checked off only with evidence verified against the
-//! control plane's own records (a completed run, a merged pull request,
-//! passing CI, a completed worker report, a Done ticket, or a person's own
-//! confirmation). A linked ticket's state is always read from the ticket.
+//! A phase or an item is checked off only with evidence verified against the control plane's own records; a linked ticket's state is always read from the ticket.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use autopilot_contracts::initiatives::{
-    initiative_phase_required, initiative_status, InitiativeEvidenceInput, InitiativeEvidenceKind, InitiativeItemInput, InitiativeItemKind,
-    InitiativeOperation, InitiativePhase, InitiativeStatus, PhaseProgress, INITIATIVE_ITEMS_MAX, INITIATIVE_PHASES, INITIATIVE_TITLE_MAX,
+    initiative_phase_required, initiative_status, InitiativeActorKind, InitiativeEventView, InitiativeEvidence, InitiativeEvidenceInput,
+    InitiativeEvidenceKind, InitiativeItemInput, InitiativeItemKind, InitiativeItemState, InitiativeItemView, InitiativeOperation, InitiativePhase,
+    InitiativePhaseView, InitiativeStatus, InitiativeView, PhaseProgress, INITIATIVE_ITEMS_MAX, INITIATIVE_PHASES, INITIATIVE_TITLE_MAX,
 };
 use autopilot_contracts::js;
 use chrono::{DateTime, Utc};
@@ -44,19 +37,6 @@ impl InitiativeActor {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Evidence {
-    pub kind: String,
-    #[serde(rename = "ref")]
-    pub reference: String,
-    pub label: String,
-    pub note: String,
-    pub url: Option<String>,
-    pub verified_at: String,
-    pub verified_by: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct StoredItem {
     id: String,
     kind: InitiativeItemKind,
@@ -64,83 +44,27 @@ struct StoredItem {
     #[serde(default)]
     owner: String,
     task_id: Option<String>,
-    state: String,
+    #[serde(deserialize_with = "stored_state")]
+    state: InitiativeItemState,
     #[serde(default)]
-    evidence: Vec<Evidence>,
+    evidence: Vec<InitiativeEvidence>,
+}
+
+/// A state this build does not know reads as cancelled, so one odd item never empties the list.
+fn stored_state<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<InitiativeItemState, D::Error> {
+    let state = String::deserialize(deserializer)?;
+    Ok(InitiativeItemState::from_wire(&state).unwrap_or(InitiativeItemState::Cancelled))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredPhase {
     #[serde(default)]
-    evidence: Vec<Evidence>,
+    evidence: Vec<InitiativeEvidence>,
     at: String,
     by: String,
 }
 
 type Phases = BTreeMap<String, StoredPhase>;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ItemView {
-    id: String,
-    kind: InitiativeItemKind,
-    kind_label: &'static str,
-    phase: InitiativePhase,
-    title: String,
-    owner: String,
-    task_id: Option<String>,
-    state: String,
-    state_label: String,
-    tone: &'static str,
-    evidence: Vec<Evidence>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PhaseView {
-    phase: InitiativePhase,
-    label: &'static str,
-    required: bool,
-    done: bool,
-    evidence: Vec<Evidence>,
-    completed_at: Option<String>,
-    completed_by: Option<String>,
-    open_items: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EventView {
-    id: String,
-    actor_kind: &'static str,
-    actor_name: String,
-    operation: String,
-    summary: String,
-    evidence: Vec<Evidence>,
-    at: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InitiativeView {
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) summary: String,
-    pub(crate) owner: String,
-    pub(crate) status: InitiativeStatus,
-    pub(crate) status_label: &'static str,
-    pub(crate) tone: &'static str,
-    pub(crate) headline: String,
-    open_items: usize,
-    phases: Vec<PhaseView>,
-    items: Vec<ItemView>,
-    signed_off: Value,
-    proof: Vec<Evidence>,
-    latest: Option<EventView>,
-    events: Vec<EventView>,
-    revision: i64,
-    pub(crate) updated_at: String,
-}
 
 fn ticket_status_label(status: &str) -> Option<&'static str> {
     Some(match status {
@@ -154,36 +78,13 @@ fn ticket_status_label(status: &str) -> Option<&'static str> {
     })
 }
 
-fn item_state_label(state: &str) -> &'static str {
-    match state {
-        "open" => "Open",
-        "watching" => "Watching",
-        "active" => "Active",
-        "done" => "Done",
-        _ => "Cancelled",
-    }
-}
-
-fn item_state_tone(state: &str) -> &'static str {
-    match state {
-        "open" => "attention",
-        "done" => "good",
-        _ => "info",
-    }
-}
-
 /// The state an item starts in, and returns to when reopened.
-fn initial_state(kind: InitiativeItemKind) -> &'static str {
+fn initial_state(kind: InitiativeItemKind) -> InitiativeItemState {
     match kind {
-        InitiativeItemKind::Flag => "active",
-        InitiativeItemKind::Watch => "watching",
-        _ => "open",
+        InitiativeItemKind::Flag => InitiativeItemState::Active,
+        InitiativeItemKind::Watch => InitiativeItemState::Watching,
+        _ => InitiativeItemState::Open,
     }
-}
-
-/// Done, or a linked ticket that was cancelled. Only done items prove anything.
-fn closed(state: &str) -> bool {
-    state == "done" || state == "cancelled"
 }
 
 fn links_ticket(item: &StoredItem) -> bool {
@@ -201,9 +102,6 @@ fn from_stored<T: for<'de> Deserialize<'de> + Default>(value: Option<Value>) -> 
 /// A change the rules refuse; the message says what is missing.
 type Refusal = String;
 
-/* ------------------------------------------------------------------ */
-/* Evidence                                                             */
-/* ------------------------------------------------------------------ */
 
 async fn workstream_in_project(tx: &mut PgConnection, project_id: &str, id: &str) -> anyhow::Result<Result<PgRow, Refusal>> {
     let row = sqlx::query("select id, title, pr_status, ci_status from workstreams where id = $1 and project_id = $2")
@@ -215,10 +113,10 @@ async fn workstream_in_project(tx: &mut PgConnection, project_id: &str, id: &str
 }
 
 /// Check one piece of claimed evidence against the control plane's records.
-async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &InitiativeEvidenceInput, actor: &InitiativeActor) -> anyhow::Result<Result<Evidence, Refusal>> {
+async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &InitiativeEvidenceInput, actor: &InitiativeActor) -> anyhow::Result<Result<InitiativeEvidence, Refusal>> {
     let reference = &input.r#ref;
-    let stored = |label: String, url: Option<String>| Evidence {
-        kind: input.kind.as_str().to_string(),
+    let stored = |label: String, url: Option<String>| InitiativeEvidence {
+        kind: input.kind,
         reference: reference.clone(),
         label: if input.note.is_empty() { label } else { format!("{label} · {}", input.note) },
         note: input.note.clone(),
@@ -317,17 +215,13 @@ async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &Initia
             } else {
                 // The confirmation is the claim itself, so the label is not suffixed again.
                 let confirmed = if input.note.is_empty() { reference } else { &input.note };
-                Ok(Evidence { label: format!("{} confirmed · {confirmed}", actor.name), ..stored(String::new(), None) })
+                Ok(InitiativeEvidence { label: format!("{} confirmed · {confirmed}", actor.name), ..stored(String::new(), None) })
             }
         }
     })
 }
 
-/* ------------------------------------------------------------------ */
-/* Read model                                                           */
-/* ------------------------------------------------------------------ */
 
-/// The linked tickets' title and status, by id.
 async fn tickets_for(tx: &mut PgConnection, project_id: &str, items: &[StoredItem]) -> sqlx::Result<HashMap<String, (String, String)>> {
     let mut ids: Vec<String> = Vec::new();
     for id in items.iter().filter_map(|item| item.task_id.clone()) {
@@ -346,42 +240,42 @@ async fn tickets_for(tx: &mut PgConnection, project_id: &str, items: &[StoredIte
     Ok(rows.into_iter().map(|(id, title, status)| (id, (title, status))).collect())
 }
 
-fn item_view(item: &StoredItem, tickets: &HashMap<String, (String, String)>) -> ItemView {
+fn item_view(item: &StoredItem, tickets: &HashMap<String, (String, String)>) -> InitiativeItemView {
     let linked = links_ticket(item);
     let ticket = if linked { item.task_id.as_ref().and_then(|id| tickets.get(id)) } else { None };
     let state = if linked {
         match ticket.map(|(_, status)| status.as_str()) {
-            Some("done") => "done".to_string(),
-            Some("cancelled") => "cancelled".to_string(),
-            _ => "open".to_string(),
+            Some("done") => InitiativeItemState::Done,
+            Some("cancelled") => InitiativeItemState::Cancelled,
+            _ => InitiativeItemState::Open,
         }
     } else {
-        item.state.clone()
+        item.state
     };
     let state_label = match (linked, ticket) {
         (true, Some((_, status))) => ticket_status_label(status).map_or(status.clone(), str::to_string),
         (true, None) => "Ticket missing".to_string(),
-        (false, _) => item_state_label(&state).to_string(),
+        (false, _) => state.label().to_string(),
     };
-    ItemView {
+    InitiativeItemView {
         id: item.id.clone(),
         kind: item.kind,
-        kind_label: item.kind.label(),
+        kind_label: item.kind.label().to_string(),
         phase: item.kind.phase(),
         title: ticket.map(|(title, _)| title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| item.title.clone()),
         owner: item.owner.clone(),
         task_id: item.task_id.clone(),
-        tone: item_state_tone(&state),
+        tone: state.tone(),
         state,
         state_label,
         evidence: item.evidence.clone(),
     }
 }
 
-fn event_view(row: &PgRow) -> sqlx::Result<EventView> {
-    Ok(EventView {
+fn event_view(row: &PgRow) -> sqlx::Result<InitiativeEventView> {
+    Ok(InitiativeEventView {
         id: row.try_get("id")?,
-        actor_kind: if row.try_get::<String, _>("actor_kind")? == "user" { "user" } else { "pm" },
+        actor_kind: if row.try_get::<String, _>("actor_kind")? == "user" { InitiativeActorKind::User } else { InitiativeActorKind::Pm },
         actor_name: row.try_get("actor_name")?,
         operation: row.try_get("operation")?,
         summary: row.try_get("summary")?,
@@ -390,7 +284,6 @@ fn event_view(row: &PgRow) -> sqlx::Result<EventView> {
     })
 }
 
-/// What `initiativeView` reads from a row, with the items and phases as they stand.
 #[derive(Clone)]
 struct Record {
     id: String,
@@ -420,17 +313,17 @@ impl Record {
     }
 }
 
-fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>, events: Vec<EventView>) -> InitiativeView {
-    let items: Vec<ItemView> = record.items.iter().map(|item| item_view(item, tickets)).collect();
-    let phases: Vec<PhaseView> = INITIATIVE_PHASES
+fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>, events: Vec<InitiativeEventView>) -> InitiativeView {
+    let items: Vec<InitiativeItemView> = record.items.iter().map(|item| item_view(item, tickets)).collect();
+    let phases: Vec<InitiativePhaseView> = INITIATIVE_PHASES
         .iter()
         .map(|&phase| {
-            let own: Vec<&ItemView> = items.iter().filter(|item| item.phase == phase).collect();
-            let open: Vec<String> = own.iter().filter(|item| !closed(&item.state)).map(|item| item.title.clone()).collect();
+            let own: Vec<&InitiativeItemView> = items.iter().filter(|item| item.phase == phase).collect();
+            let open: Vec<String> = own.iter().filter(|item| !item.state.closed()).map(|item| item.title.clone()).collect();
             let completed = record.phases.get(phase.as_str());
-            PhaseView {
+            InitiativePhaseView {
                 phase,
-                label: phase.label(),
+                label: phase.label().to_string(),
                 required: initiative_phase_required(phase, own.len(), completed.is_some()),
                 done: completed.is_some() && open.is_empty(),
                 evidence: completed.map(|done| done.evidence.clone()).unwrap_or_default(),
@@ -443,7 +336,7 @@ fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>,
     let signed_off = js::truthy(Some(&record.signed_off));
     let progress: Vec<PhaseProgress> = phases.iter().map(|phase| PhaseProgress { phase: phase.phase, done: phase.done, required: phase.required }).collect();
     let status = initiative_status(&progress, signed_off);
-    let open_items: Vec<&ItemView> = items.iter().filter(|item| !closed(&item.state)).collect();
+    let open_items: Vec<&InitiativeItemView> = items.iter().filter(|item| !item.state.closed()).collect();
     let first_open = INITIATIVE_PHASES.iter().find_map(|phase| open_items.iter().find(|item| item.phase == *phase));
     let first_phase = phases.iter().find(|phase| phase.required && !phase.done);
     let headline = if !record.summary.is_empty() {
@@ -456,12 +349,12 @@ fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>,
         status.label().to_string()
     };
     let mut seen = HashSet::new();
-    let proof: Vec<Evidence> = phases
+    let proof: Vec<InitiativeEvidence> = phases
         .iter()
         .filter(|phase| phase.done)
         .flat_map(|phase| phase.evidence.iter())
-        .chain(items.iter().filter(|item| item.state == "done").flat_map(|item| item.evidence.iter()))
-        .filter(|evidence| seen.insert(format!("{}:{}:{}", evidence.kind, evidence.reference, evidence.note)))
+        .chain(items.iter().filter(|item| item.state == InitiativeItemState::Done).flat_map(|item| item.evidence.iter()))
+        .filter(|evidence| seen.insert(format!("{}:{}:{}", evidence.kind.as_str(), evidence.reference, evidence.note)))
         .cloned()
         .collect();
     let latest = events.iter().find(|event| !event.evidence.is_empty()).or(events.first()).cloned();
@@ -471,13 +364,13 @@ fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>,
         summary: record.summary.clone(),
         owner: record.owner.clone(),
         status,
-        status_label: status.label(),
+        status_label: status.label().to_string(),
         tone: status.tone(),
         headline,
         open_items: open_items.len(),
         phases,
         items,
-        signed_off: if signed_off { record.signed_off.clone() } else { Value::Null },
+        signed_off: if signed_off { serde_json::from_value(record.signed_off.clone()).ok() } else { None },
         proof,
         latest,
         events,
@@ -488,7 +381,7 @@ fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>,
 
 const EVENTS_SHOWN: i64 = 30;
 
-/// Every initiative of a project: open ones first, then the recently signed off.
+/// Open ones first, then the recently signed off.
 pub async fn list_initiatives(db: &mut PgConnection, project_id: &str) -> anyhow::Result<Vec<InitiativeView>> {
     let rows = sqlx::query("select * from project_initiatives where project_id = $1 order by (signed_off is not null), updated_at desc limit 200")
         .bind(project_id)
@@ -521,9 +414,6 @@ pub async fn list_initiatives(db: &mut PgConnection, project_id: &str) -> anyhow
         .collect()
 }
 
-/* ------------------------------------------------------------------ */
-/* Changes                                                              */
-/* ------------------------------------------------------------------ */
 
 async fn resolve_item(tx: &mut PgConnection, project_id: &str, input: &InitiativeItemInput) -> anyhow::Result<Result<StoredItem, Refusal>> {
     let mut title = input.title.clone().unwrap_or_default();
@@ -555,7 +445,7 @@ async fn resolve_item(tx: &mut PgConnection, project_id: &str, input: &Initiativ
         title: js::truncate(&title, INITIATIVE_TITLE_MAX),
         owner: input.owner.clone().unwrap_or_default(),
         task_id: input.task_id.clone(),
-        state: input.state.map_or(initial_state(input.kind), |state| state.as_str()).to_string(),
+        state: input.state.map_or(initial_state(input.kind), InitiativeItemState::from),
         evidence: Vec::new(),
     }))
 }
@@ -584,15 +474,13 @@ fn operation_name(change: &InitiativeOperation) -> &'static str {
     }
 }
 
-/// What a change did: the initiative it touched, its summary and the evidence it linked.
 struct Applied {
     id: String,
     summary: String,
-    evidence: Vec<Evidence>,
+    evidence: Vec<InitiativeEvidence>,
     duplicate: bool,
 }
 
-/// How `save` treats the sign-off.
 enum SignOff {
     Keep,
     Clear,
@@ -607,7 +495,7 @@ struct Change<'a> {
 }
 
 impl Change<'_> {
-    async fn record(&mut self, initiative_id: &str, summary: String, evidence: Vec<Evidence>) -> anyhow::Result<Result<Applied, Refusal>> {
+    async fn record(&mut self, initiative_id: &str, summary: String, evidence: Vec<InitiativeEvidence>) -> anyhow::Result<Result<Applied, Refusal>> {
         sqlx::query(
             "insert into project_initiative_events(id, initiative_id, project_id, actor_kind, actor_id, actor_name, conversation_id, operation, summary, evidence)
              values ($1,$2,$3,$4,$5,$6,$10,$7,$8,$9)",
@@ -649,7 +537,7 @@ impl Change<'_> {
         Ok(())
     }
 
-    async fn verify_all(&mut self, inputs: &[InitiativeEvidenceInput]) -> anyhow::Result<Result<Vec<Evidence>, Refusal>> {
+    async fn verify_all(&mut self, inputs: &[InitiativeEvidenceInput]) -> anyhow::Result<Result<Vec<InitiativeEvidence>, Refusal>> {
         let mut verified = Vec::new();
         for input in inputs {
             match verify_evidence(self.tx, self.project_id, input, self.actor).await? {
@@ -751,7 +639,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
                 if links_ticket(item) {
                     return Ok(Err("A linked ticket's state is its ticket status; change the ticket, not the initiative.".into()));
                 }
-                item.state = state.as_str().to_string();
+                item.state = state.into();
                 item.evidence = Vec::new();
             }
             if let Some(title) = &op.title {
@@ -760,7 +648,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
             if let Some(owner) = &op.owner {
                 item.owner = owner.clone();
             }
-            let to = op.state.map(|state| format!(" to {}", item_state_label(state.as_str()))).unwrap_or_default();
+            let to = op.state.map(|state| format!(" to {}", InitiativeItemState::from(state).label())).unwrap_or_default();
             let summary = format!("Updated \"{}\"{to}", item.title);
             change.save(&record, None, None, None, SignOff::Keep).await?;
             change.record(&record.id, summary, Vec::new()).await
@@ -783,7 +671,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
                 }
                 let verified = refuse!(change.verify_all(&op.evidence).await?);
                 let item = refuse!(find_item(&mut record.items, item_id));
-                item.state = "done".into();
+                item.state = InitiativeItemState::Done;
                 item.evidence = verified.clone();
                 let summary = format!("Checked off \"{}\"", item.title);
                 change.save(&record, None, None, None, SignOff::Keep).await?;
@@ -795,7 +683,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
                 .items
                 .iter()
                 .map(|item| item_view(item, &tickets))
-                .filter(|item| item.phase == phase && !closed(&item.state))
+                .filter(|item| item.phase == phase && !item.state.closed())
                 .map(|item| format!("\"{}\" is {}", item.title, item.state_label))
                 .collect();
             if !open.is_empty() {
@@ -813,7 +701,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
                 if links_ticket(item) {
                     return Ok(Err("A linked ticket reopens on the board, not here.".into()));
                 }
-                item.state = initial_state(item.kind).to_string();
+                item.state = initial_state(item.kind);
                 item.evidence = Vec::new();
                 format!("Reopened \"{}\": {}", item.title, op.reason)
             } else {
@@ -844,8 +732,7 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
     }
 }
 
-/// Apply one change under the rules, in one transaction, and record it.
-/// Answers the initiative and a sentence on what changed, or the refusal.
+/// One transaction; answers the initiative and a sentence on what changed, or the refusal.
 pub async fn apply_initiative_operation(
     db: &PgPool,
     project_id: &str,

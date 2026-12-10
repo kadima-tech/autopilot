@@ -1,29 +1,8 @@
-//! A run's virtual desktop (`desktop.exec`): a throwaway sandbox where the
-//! agent starts, sees and drives the app under test, instead of the user's
-//! own screen, input and apps.
-//!
-//! Three kinds, lightest first (the project picks one):
-//! - `container`: a Linux desktop in a Docker container ([`linux`]);
-//! - `microvm`: the same Linux desktop in its own lightweight virtual machine
-//!   under Apple's `container` ([`linux`]);
-//! - `macos`: a copy-on-write clone of a macOS guest under Tart ([`tart`]),
-//!   reached over SSH ([`guest`]). Apple allows two per Mac.
-//!
-//! Every kind shows its screen and takes input through a VNC server only the
-//! worker reaches ([`rfb`]); none opens a window or sends input on the host.
-//! The worker owns every desktop. One run has at most one; the run's checkout
-//! is shared into it read-only. When the lease ends, however it ends,
-//! [`release_run`] suspends a Linux desktop and keeps it for the workstream so
-//! the user can try the work in it ([`kept`]), and deletes any other. A worker
-//! that starts deletes any left by one that crashed ([`sweep`]).
-//!
-//! When a desktop cannot start (its runtime missing or stopped, the image
-//! still being prepared, or the Mac already running its two macOS guests)
-//! the call fails and says why. Nothing ever falls back to the user's screen.
+//! A run's virtual desktop (`desktop.exec`); a desktop that cannot start fails and says why, never falling back to the user's screen.
 
 mod guest;
 mod kept;
-mod linux;
+pub(crate) mod linux;
 mod prepare;
 mod rfb;
 mod tart;
@@ -57,16 +36,13 @@ const LINUX_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 /// Every desktop a worker starts, of any kind, is named `autopilot-desktop-<run>`.
 pub const NAME_PREFIX: &str = "autopilot-desktop-";
 
-/// The desktop name for a run.
 pub fn desktop_name(run_id: &str) -> String {
     let safe: String = run_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
     format!("{NAME_PREFIX}{safe}")
 }
 
-/// The kinds this worker can start; each says why when its runtime is missing.
 pub const SUPPORTED_KINDS: [DesktopKind; 3] = DesktopKind::ALL;
 
-/// One run's desktop while it runs.
 struct Desktop {
     name: String,
     kind: DesktopKind,
@@ -77,11 +53,10 @@ struct Desktop {
     guest: Guest,
 }
 
-/// How the worker reaches inside a desktop, by kind.
 enum Guest {
-    /// A macOS guest: `tart run` (killed with the desktop) and its address for SSH.
+    /// `process` is `tart run`, killed with the desktop.
     Mac { ip: String, process: Box<Child> },
-    /// A Linux container or micro VM, and this computer's address as seen from inside it.
+    /// `host` is this computer's address as seen from inside the desktop.
     Linux { runtime: Runtime, host: String },
 }
 
@@ -93,7 +68,7 @@ impl Desktop {
         }
     }
 
-    /// Why the desktop is gone, when it stopped on its own.
+    /// `Some(reason)` when the desktop stopped on its own.
     async fn gone(&mut self) -> Option<String> {
         match &mut self.guest {
             Guest::Mac { process, .. } => process.try_wait().ok().flatten().map(|status| status.to_string()),
@@ -101,7 +76,7 @@ impl Desktop {
         }
     }
 
-    /// Run `script` inside the desktop as its user.
+    /// Runs as the desktop's user.
     async fn run_script(&self, script: &str, timeout: Duration) -> Result<CommandOutput> {
         match &self.guest {
             Guest::Mac { ip, .. } => {
@@ -120,12 +95,11 @@ impl Desktop {
     }
 }
 
-/// What a run's desktop is, or is becoming.
 #[derive(Default)]
 struct RunEntry {
-    /// The run's checkout, shared into the desktop read-only.
+    /// Shared into the desktop read-only.
     worktree: Option<PathBuf>,
-    /// The workstream the run works in; its desktop is kept for it when the run ends.
+    /// Its desktop is kept for it when the run ends.
     workstream: Option<String>,
     desktop: Option<Desktop>,
 }
@@ -141,7 +115,6 @@ fn entry(run_id: &str) -> Entry {
     runs().lock().unwrap_or_else(|p| p.into_inner()).entry(run_id.to_owned()).or_default().clone()
 }
 
-/// Remember the run's checkout, so a desktop it starts can see it.
 pub async fn register_run(run_id: &str, workstream_id: &str, worktree: &Path) {
     let entry = entry(run_id);
     let mut run = entry.lock().await;
@@ -150,9 +123,7 @@ pub async fn register_run(run_id: &str, workstream_id: &str, worktree: &Path) {
     kept::reopen(workstream_id);
 }
 
-/// The run ended. A Linux desktop is suspended and kept for the user to try
-/// the work in ([`kept`]); any other is stopped and deleted. Returns what
-/// happened, for the run's log.
+/// A Linux desktop is suspended and kept for the user to try the work in; any other is stopped and deleted.
 pub async fn release_run(run_id: &str) -> Option<String> {
     let entry = runs().lock().unwrap_or_else(|p| p.into_inner()).remove(run_id)?;
     let mut run = entry.lock().await;
@@ -160,7 +131,6 @@ pub async fn release_run(run_id: &str) -> Option<String> {
     Some(kept::keep(run.workstream.as_deref(), desktop).await)
 }
 
-/// Delete the kept desktops of workstreams that were merged, archived or discarded.
 pub async fn release_workstreams(workstream_ids: &[String]) -> Vec<String> {
     kept::release(workstream_ids).await
 }
@@ -177,7 +147,6 @@ async fn destroy(desktop: Desktop) {
     }
 }
 
-/// Delete desktops a previous worker left behind, of every kind: no run owns them any more.
 pub async fn sweep() -> Vec<String> {
     let owned: Vec<String> = {
         let runs = runs().lock().unwrap_or_else(|p| p.into_inner());
@@ -202,7 +171,6 @@ pub async fn sweep() -> Vec<String> {
     removed
 }
 
-/// Answer one `desktop.exec`.
 pub async fn handle(request: &DesktopExec) -> WorkspaceExecResult {
     let timeout = Duration::from_millis(request.timeout_ms.clamp(1_000, 30 * 60_000) as u64);
     let outcome = match tokio::time::timeout(timeout, run_op(request)).await {
@@ -244,7 +212,7 @@ fn done(detail: impl Into<String>) -> Done {
     Done { output: detail.clone(), detail, ..Default::default() }
 }
 
-/// The kind a request asks for; a control plane from before kinds sends none and meant macOS.
+/// A control plane from before kinds sends none and meant macOS.
 fn request_kind(request: &DesktopExec) -> Result<DesktopKind> {
     if request.kind.is_empty() {
         return Ok(DesktopKind::MacOs);
@@ -252,7 +220,6 @@ fn request_kind(request: &DesktopExec) -> Result<DesktopKind> {
     DesktopKind::parse(&request.kind).ok_or_else(|| anyhow!("unknown kind of desktop {:?}", request.kind))
 }
 
-/// The refusal every failed start ends with.
 fn not_started(reason: &str) -> anyhow::Error {
     anyhow!("No virtual desktop could start: {reason}. Nothing was started on the user's own screen.")
 }
@@ -390,7 +357,6 @@ async fn start(run: &mut RunEntry, run_id: &str, kind: DesktopKind, image: &str)
     Ok(done(message))
 }
 
-/// How the agent and the user read a kind.
 fn kind_label(kind: DesktopKind) -> &'static str {
     match kind {
         DesktopKind::Container => "Linux container",
@@ -399,7 +365,6 @@ fn kind_label(kind: DesktopKind) -> &'static str {
     }
 }
 
-/// Where the checkout appears inside a desktop of `kind`.
 fn share_root(kind: DesktopKind) -> String {
     if kind.is_linux() {
         linux::GUEST_SHARE.to_owned()
@@ -408,8 +373,7 @@ fn share_root(kind: DesktopKind) -> String {
     }
 }
 
-/// Where preparing an image stands, starting it when nothing runs. A failure
-/// is reported once and then forgotten, so the next start tries again.
+/// A failure is reported once and then forgotten, so the next start tries again.
 fn preparing(status: Option<Result<String, String>>, start: impl FnOnce(), forget: impl FnOnce()) -> Result<String, String> {
     match status {
         None => {
@@ -424,7 +388,6 @@ fn preparing(status: Option<Result<String, String>>, start: impl FnOnce(), forge
     }
 }
 
-/// The refusal while an image is still being prepared, or why preparing it failed.
 fn still_preparing(image: &str, size: &str, progress: Result<String, String>) -> Result<Done> {
     let progress = progress.map_err(|error| not_started(&error))?;
     bail!(
@@ -542,7 +505,6 @@ async fn boot_mac(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>)
     })
 }
 
-/// What the agent needs to know about a running desktop.
 fn describe(desktop: &Desktop) -> String {
     let (address, host) = match &desktop.guest {
         Guest::Mac { ip, .. } => (format!("Its address is {ip}; "), ip.rsplit_once('.').map(|(net, _)| format!("{net}.1")).unwrap_or_default()),
@@ -595,7 +557,6 @@ async fn status(run: &RunEntry, kind: DesktopKind, image: &str) -> Result<Done> 
     Ok(done(lines.join(" ")))
 }
 
-/// Whether the image is ready, being prepared, or failed.
 fn image_line(image: &str, preparing: Option<Result<String, String>>, present: bool) -> String {
     match preparing {
         Some(Ok(progress)) => format!("The image {image} is being prepared: {progress}."),
@@ -633,7 +594,6 @@ fn coordinate(args: &Map<String, Value>, key: &str) -> Result<u16> {
     Ok(number.round() as u16)
 }
 
-/// Where a file of the run's checkout appears inside the desktop, under `share`.
 fn guest_path(worktree: Option<&Path>, share: String, path: &str) -> Result<String> {
     let worktree = worktree.ok_or_else(|| anyhow!("this run has no checkout to open a file from"))?;
     let raw = Path::new(path);
@@ -730,10 +690,7 @@ mod tests {
         assert_eq!(desktop_name("run/../x"), "autopilot-desktop-run----x");
     }
 
-    /// Boots a real desktop of `AUTOPILOT_DESKTOP_KIND` (default macos: Tart and the
-    /// guest image on an Apple Silicon Mac; container: a running Docker; microvm:
-    /// Apple's container, started):
-    /// `AUTOPILOT_DESKTOP_LIVE=<dir with an executable named app> cargo test -p autopilot-worker live_desktop -- --ignored --nocapture`.
+    /// `AUTOPILOT_DESKTOP_LIVE=<dir with an executable named app>`, `AUTOPILOT_DESKTOP_KIND` (macos default, container, microvm); run with `--ignored`.
     #[tokio::test]
     #[ignore]
     async fn live_desktop() {
@@ -816,8 +773,7 @@ mod tests {
         assert!(!left.contains(&name), "the desktop is deleted");
     }
 
-    /// With both macOS guest slots taken, `start` refuses and says why:
-    /// `cargo test -p autopilot-worker live_guest_limit -- --ignored --nocapture`.
+    /// Needs both macOS guest slots taken; run with `--ignored`.
     #[tokio::test]
     #[ignore]
     async fn live_guest_limit() {

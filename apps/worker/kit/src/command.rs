@@ -1,6 +1,3 @@
-//! Short commands whose whole output is wanted: version probes, `git`,
-//! keychain helpers. Long-running harness processes go through
-//! [`crate::process::stream_process`] instead.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -11,29 +8,22 @@ use tokio::process::Command;
 
 use crate::env::Env;
 
-/// How to run one short command.
 #[derive(Default)]
 pub struct CommandOptions<'a> {
     pub cwd: Option<&'a Path>,
-    /// Added to the worker's environment.
     pub env: Vec<(String, String)>,
-    /// Replaces the worker's environment entirely.
     pub full_env: Option<&'a Env>,
-    /// Killed (SIGKILL) after this long.
     pub timeout: Option<Duration>,
-    /// Written to stdin, which is then closed.
     pub stdin: Option<&'a [u8]>,
 }
 
-/// What a finished command produced. A command that could not be started,
-/// or was killed, reports code 1 and says why in `stderr`.
+/// A command that could not be started, or was killed, reports code 1 and says why in `stderr`.
 #[derive(Debug, Clone, Default)]
 pub struct CommandOutput {
     pub code: i32,
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
-    /// The binary could not be started at all (not found, not executable).
     pub spawn_failed: bool,
 }
 
@@ -43,8 +33,7 @@ impl CommandOutput {
     }
 }
 
-/// A command that failed, worded like Node's `execFile` error so messages
-/// reaching the control plane read the same: `Command failed: git …\n<stderr>`.
+/// Displays as `Command failed: git …\n<stderr>`.
 #[derive(Debug, Clone)]
 pub struct CommandError {
     pub command: String,
@@ -67,7 +56,6 @@ impl std::fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
-/// Run a command to completion and collect its output; never fails.
 pub async fn output<S: AsRef<str>>(binary: &str, args: &[S], options: CommandOptions<'_>) -> CommandOutput {
     let mut command = Command::new(binary);
     command.args(args.iter().map(AsRef::as_ref));
@@ -126,7 +114,6 @@ fn spawn_reason(err: &std::io::Error) -> &'static str {
     }
 }
 
-/// Run a command and return its trimmed stdout, or a [`CommandError`].
 pub async fn run<S: AsRef<str>>(binary: &str, args: &[S], options: CommandOptions<'_>) -> Result<String, CommandError> {
     let out = output(binary, args, options).await;
     if out.ok() {

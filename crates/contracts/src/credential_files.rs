@@ -1,20 +1,11 @@
-//! A named credential from the project credential store written into one file
-//! of a run's checkout, after the user approves that exact transfer.
-//!
-//! The agent asks (`autopilot credential write --name … --path …`); the
-//! control plane shows an approval naming the credential, the destination and
-//! the run; only an approved request is performed, once. The value travels
-//! sealed to the run's computer and is opened by its worker, which writes it
-//! into the checkout and keeps it out of commits and of everything the run
-//! reports. No answer, event, log or audit entry carries the value.
+//! A credential from the project store written into one file of a run's checkout once the user approves; no answer, event, log or audit entry carries the value.
 
 use crate::project_vault::project_vault_path_error;
 
 /// The run-scoped tool that requests and performs a credential file write.
 pub const CREDENTIAL_FILE_TOOL: &str = "credential.file";
 
-/// The approval a credential file write waits on. It is never remembered,
-/// never auto-approved and covers one write.
+/// Never remembered, never auto-approved; covers one write.
 pub const CREDENTIAL_FILE_ACTION: &str = "credential_file";
 
 /// The longest credential name a request may carry.
@@ -23,16 +14,12 @@ pub const MAX_CREDENTIAL_NAME: usize = 200;
 /// The longest reason a request may carry.
 pub const MAX_CREDENTIAL_REASON: usize = 500;
 
-/// The approval card's title.
 pub const CREDENTIAL_FILE_TITLE: &str = "Write a credential into a file";
 
-/// The approval card's buttons.
 pub const CREDENTIAL_FILE_APPROVE: &str = "Write it once";
 pub const CREDENTIAL_FILE_DECLINE: &str = "Don't write";
 
-/// Why a credential name cannot be requested, or `None`. A name is the key
-/// the credential store files the value under (the configuration request's
-/// key), such as `CM_IDIN_MERCHANT_TOKEN`.
+/// A name is the credential store key, such as `CM_IDIN_MERCHANT_TOKEN`.
 pub fn credential_name_error(name: &str) -> Option<&'static str> {
     if name.is_empty() {
         return Some("A credential write needs the credential's name");
@@ -46,14 +33,12 @@ pub fn credential_name_error(name: &str) -> Option<&'static str> {
     None
 }
 
-/// Why `path` cannot receive a credential, or `None`: it must be a plain
-/// relative path inside the checkout, outside `.git` and `.autopilot`.
+/// `path` must be a plain relative path inside the checkout, outside `.git` and `.autopilot`.
 pub fn credential_file_path_error(path: &str) -> Option<String> {
     project_vault_path_error(path).map(|error| format!("{path:?} cannot receive a credential: {error}"))
 }
 
-/// What the approval names. Everything here is shown to the user; none of it
-/// is the value.
+/// What the approval shows the user; none of it is the value.
 pub struct CredentialFileRequest<'a> {
     pub credential: &'a str,
     pub path: &'a str,
@@ -66,8 +51,6 @@ pub struct CredentialFileRequest<'a> {
     pub reason: &'a str,
 }
 
-/// The approval card's body: what goes where, for which run, and what
-/// approving does and does not do.
 pub fn credential_file_approval_detail(request: &CredentialFileRequest<'_>) -> String {
     let mut lines = vec![
         format!("Credential: {}", request.credential),

@@ -1,17 +1,10 @@
-//! Bounded buffers for harness process output.
-//!
-//! Harnesses are external programs. A watch mode, a progress bar or a verbose
-//! logger can produce output far faster than a person can read, and a harness
-//! that never prints a newline could otherwise grow one string until the
-//! worker runs out of memory. The turn only needs the tail of stderr for an
-//! error message and newline-delimited stdout for events, so both are capped.
+//! A harness that never prints a newline could otherwise grow one string until the worker runs out of memory.
 
 pub const MAX_STDERR_CHARS: usize = 64 * 1024;
 pub const MAX_STDOUT_LINE_CHARS: usize = 4 * 1024 * 1024;
 
 const TRUNCATED_PREFIX: &str = "… [earlier output truncated] …\n";
 
-/// Keep the newest part of a stderr stream, with a marker when it was cut.
 pub fn append_tail(current: &mut String, chunk: &str, max: usize) {
     current.push_str(chunk);
     if current.len() <= max {
@@ -25,10 +18,7 @@ pub fn append_tail(current: &mut String, chunk: &str, max: usize) {
     *current = format!("{TRUNCATED_PREFIX}{}", &current[start..]);
 }
 
-/// Splits a byte stream into lines, holding the unterminated remainder.
-///
-/// A pathologically long line is emitted once, truncated, instead of being
-/// held forever; the adapter's JSON parser simply rejects it.
+/// A pathologically long line is emitted once, truncated, instead of being held forever.
 #[derive(Default)]
 pub struct LineBuffer {
     pending: Vec<u8>,
@@ -44,7 +34,6 @@ impl LineBuffer {
         Self { pending: Vec::new(), max }
     }
 
-    /// Add a chunk and call `on_line` for every complete, non-blank line.
     pub fn push(&mut self, chunk: &[u8], on_line: &mut dyn FnMut(&str)) {
         self.pending.extend_from_slice(chunk);
         let mut start = 0;
@@ -63,7 +52,6 @@ impl LineBuffer {
         }
     }
 
-    /// The unterminated last line, when it holds anything.
     pub fn finish(&mut self, on_line: &mut dyn FnMut(&str)) {
         let rest = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();

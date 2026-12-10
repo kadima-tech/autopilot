@@ -1,6 +1,3 @@
-//! Who is speaking: the small label above a prompt and above the first
-//! answer of each stretch of agent work.
-
 use super::{ChatEntry, ChatEntryKind, ChatRole};
 use std::collections::HashSet;
 
@@ -8,8 +5,6 @@ pub const YOU: &str = "YOU";
 pub const CURRENT_REQUEST: &str = "YOU · CURRENT REQUEST";
 pub const ASSISTANT: &str = "ASSISTANT";
 
-/// Another agent's message, by its name: `HEAD OF PRODUCT · AGENT`. It is
-/// never labelled as the user's.
 pub fn agent_label(name: &str) -> String {
     format!("{} · AGENT", name.to_uppercase())
 }
@@ -21,9 +16,7 @@ pub struct RoleLabels {
 }
 
 impl RoleLabels {
-    /// The newest prompt is the current request. An answer is labelled once
-    /// per stretch of agent entries, so a turn that alternates prose and
-    /// activity names the assistant only where it starts speaking.
+    /// An answer is labelled once per stretch of agent entries.
     pub fn of(entries: &[ChatEntry]) -> Self {
         let mut labels = Self::default();
         let mut labelled = false;

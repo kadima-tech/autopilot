@@ -1,9 +1,4 @@
-//! The contract's constants, as frozen data.
-//!
-//! `crates/contracts/data/fixtures/constants.json` holds every constant the
-//! wire contract names. Long texts and tables (prompts, skill packs, rules) are
-//! read from it here so they exist once; small values are declared in their
-//! modules and checked against it by `tests/constants.rs`.
+//! Long constants read from `data/fixtures/constants.json`; small ones live in their modules, checked by `tests/constants.rs`.
 
 use std::sync::OnceLock;
 
@@ -18,18 +13,15 @@ pub fn all() -> &'static Map<String, Value> {
     ALL.get_or_init(|| serde_json::from_str(CONSTANTS_JSON).expect("constants.json parses"))
 }
 
-/// One constant's value. Panics on an unknown name: the name is a compile-time
-/// reference into the generated file, so a miss is a stale port.
+/// Panics on an unknown name.
 pub fn value(name: &str) -> &'static Value {
     all().get(name).unwrap_or_else(|| panic!("constants.json has no {name}; regenerate the fixtures"))
 }
 
-/// A text constant (a prompt or rule block).
 pub fn text(name: &str) -> &'static str {
     value(name).as_str().unwrap_or_else(|| panic!("{name} is not a string"))
 }
 
-/// A table constant read into its Rust type once.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! constant_table {

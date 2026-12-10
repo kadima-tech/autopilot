@@ -1,16 +1,3 @@
-//! Creating projects and repositories and starting work answer as recorded
-//! ("The plugin host" in `docs/server.md`): `project.create`,
-//! `project.addRepository` and `forge.repository.create` (which forge owns a
-//! remote, its repository catalog), and `task.create` and `task.retry`
-//! (routing over an online fleet, accounts, a routing policy, Jev,
-//! attachments, a GitHub issue's work link through its tracker), with the
-//! rows and events each leaves, held to the answers the TypeScript commands
-//! gave.
-//!
-//! The built-in plugins run for real with no forge credential: GitHub has no
-//! token and `gh`/`glab` on the `PATH` fail, so nothing reaches a forge. Jev
-//! is a local stub (`JEV_API_URL`).
-
 mod support;
 
 use std::path::Path;
@@ -26,7 +13,6 @@ use support::{start_with, Database, Server};
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-/// Answers every request as Jev does when it picks `opus` for a debugging task.
 async fn jev_stub() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -87,9 +73,6 @@ async fn start_answers_as_recorded() {
     assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// What names this machine or run but is not under test: the data and source
-/// directories, the Jev stub's port, a repository id inside its mirror's path, and the workstream
-/// id a branch ends with.
 struct Masks {
     data_dir: String,
     sources: String,
@@ -121,9 +104,6 @@ async fn run(db: &PgPool, statements: &[&str]) {
     }
 }
 
-/// An online computer driving Claude Code and Codex with accounts, and
-/// OpenCode without one; projects with and without repositories; tickets of
-/// every kind, one from a GitHub issue.
 async fn seed(db: &PgPool) {
     run(db, &[
         "insert into runtimes (id, name, host, machine_id, status, token, last_seen, capabilities) values
@@ -177,7 +157,6 @@ async fn observe(check: &mut Check<'_>, db: &PgPool, masks: &Masks, what: &str, 
     check.observe(what, None, (200, masks.apply(&rows)));
 }
 
-/// Everything a started workstream left: its row, task, runs, approvals, attachments and events.
 async fn workstream_rows(check: &mut Check<'_>, db: &PgPool, masks: &Masks, workstream_id: &str) {
     let id = workstream_id.replace('\'', "");
     observe(
@@ -364,13 +343,11 @@ async fn tasks(server: &Server, db: &PgPool, masks: &Masks) -> Vec<String> {
     let limited_ws = id_of(&limited, "/result/workstreamId");
     workstream_rows(&mut check, db, masks, &limited_ws).await;
 
-    // Jev picks the model once a key is saved for the install.
     run(db, &["insert into app_settings (key, value) values ('jev:apiKey', '{\"apiKey\": \"jev-test-key\"}'::jsonb)"]).await;
     let routed = step(&mut check, masks, "task.create", json!({ "projectId": "proj_start", "title": "Debug the crash", "objective": "Find why it crashes." })).await;
     workstream_rows(&mut check, db, masks, &id_of(&routed, "/result/workstreamId")).await;
     run(db, &["delete from app_settings where key = 'jev:apiKey'"]).await;
 
-    // A routing policy selected for the project routes new work.
     let (_, created) = server
         .call("POST", "/api/routing/policies", Some(&json!({ "projectId": "proj_policy", "policy": policy_graph() })))
         .await;
@@ -385,7 +362,6 @@ async fn tasks(server: &Server, db: &PgPool, masks: &Masks) -> Vec<String> {
     run(db, &["delete from routing_policies where project_id = 'proj_policy'"]).await;
     step(&mut check, masks, "task.create", json!({ "projectId": "proj_policy", "title": "Policy gone" })).await;
 
-    // Retries.
     step(&mut check, masks, "task.retry", json!({ "runId": "run_nope" })).await;
     let run_of = |answer: &Value| id_of(answer, "/result/runId");
     run(db, &[&format!("update runs set status = 'failed', finished_at = now() where id = '{}'", run_of(&basic))]).await;
@@ -429,7 +405,6 @@ async fn tasks(server: &Server, db: &PgPool, masks: &Masks) -> Vec<String> {
     check.finish()
 }
 
-/// Low-risk work goes to Codex, high and critical risk to Claude Code.
 fn policy_graph() -> Value {
     json!({
         "name": "By risk",

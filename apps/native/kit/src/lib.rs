@@ -1,9 +1,3 @@
-//! What the built-in views share, so no view depends on another: the screen
-//! helpers and the events a screen sends the host, the cards and panels they
-//! are laid out with, the workstream sidebar, the agent-stream chat widgets,
-//! the tabs other plugins contribute into a view's slot, and the dialogs more
-//! than one view opens.
-
 pub mod cards;
 pub mod ci_panel;
 pub mod graph_paint;
@@ -15,6 +9,7 @@ pub mod nav;
 pub mod new_task;
 pub mod other_tabs;
 pub mod panel;
+pub mod permissions;
 pub mod planning_chat;
 pub mod pm_report;
 pub mod project_ci;

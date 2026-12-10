@@ -1,9 +1,6 @@
-//! Environment access grants as stored rows and their views. Port of
-//! `apps/plugin-host/src/domain/access-grant-store.ts`; no view carries ciphertext.
-//! `mapGrant` and `loadGrantRow` stay in TypeScript too, for the agent's
-//! access tools and the setup writes that still run there.
+//! No view carries ciphertext.
 
-use autopilot_contracts::access_grants::{access_grant_state_labels, AccessGrantView, AccessSetupStep};
+use autopilot_contracts::access_grants::{access_grant_state_labels, AccessGrantView, AccessSetupStep, AccessSetupStepKind};
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgExecutor, PgPool, Row};
@@ -20,7 +17,7 @@ fn parse_steps(value: Option<Value>) -> Vec<AccessSetupStep> {
                 id: step.get("id")?.as_str()?.to_string(),
                 owner: step.get("owner").and_then(Value::as_str).unwrap_or("You").to_string(),
                 text: step.get("text")?.as_str()?.to_string(),
-                kind: if step.get("kind").and_then(Value::as_str) == Some("credential") { "credential" } else { "manual" },
+                kind: if step.get("kind").and_then(Value::as_str) == Some("credential") { AccessSetupStepKind::Credential } else { AccessSetupStepKind::Manual },
                 done: step.get("done") == Some(&Value::Bool(true)),
             })
         })

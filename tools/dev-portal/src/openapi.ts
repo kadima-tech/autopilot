@@ -10,8 +10,7 @@
  *   documented, and nothing else;
  * - who may call each (`isPublicRoute`) and which process serves it;
  * - the schemas of named types: a `$ref` to `#/components/schemas/Foo` that
- *   no area defines is generated from the contracts' zod schema or TypeScript
- *   type of that name (`typeschema.ts`).
+ *   no area defines is the contracts crate's type of that name (`typeschema.ts`).
  *
  * The bundle is written to `docs/portal/reference/openapi.json`, which the
  * portal renders and publishes, and which the contract tests
@@ -198,7 +197,7 @@ export function bundleOpenApi(): Bundle {
   }
   for (const [name, schema] of types.schemas) spec.components.schemas[name] ??= schema;
   for (const name of missing) {
-    problems.push({ file: API_DIR, message: `#/components/schemas/${name} is neither defined in ${API_DIR} nor a zod schema or type exported by the contracts.`, check: "openapi" });
+    problems.push({ file: API_DIR, message: `#/components/schemas/${name} is neither defined in ${API_DIR} nor a contract or view in crates/contracts.`, check: "openapi" });
   }
   for (const ref of refsIn(spec)) {
     if (ref.startsWith("#/components/schemas/") && missing.has(ref.slice(21))) continue;
@@ -280,11 +279,7 @@ export function renderOpenApi(bundle: Bundle): string {
   return `${JSON.stringify(bundle.spec, null, 2)}\n`;
 }
 
-/**
- * `<!-- generated:routes /api/mcp -->`: the routes under a prefix with their
- * summaries, for a hand-written page. The link goes to the area file, which
- * the portal turns into a link to that area's reference page.
- */
+/** `<!-- generated:routes /api/mcp -->`: links go to the area file, which the portal turns into its reference page. */
 export function renderRoutesRegion(bundle: Bundle, prefix: string, page: string): string {
   const members = bundle.operations.filter((ref) => ref.path === prefix || ref.path.startsWith(`${prefix}/`));
   if (members.length === 0) throw new Error(`No documented routes under ${prefix}`);

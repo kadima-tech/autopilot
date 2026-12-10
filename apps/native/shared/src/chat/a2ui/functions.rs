@@ -1,10 +1,4 @@
-//! Evaluating dynamic values: literals, data bindings (`{"@path"}`) and calls
-//! of the basic catalog's functions (`{"@call"}`), including `formatString`'s
-//! `${…}` interpolation.
-//!
-//! Evaluation is pure and takes the data model, the collection scope and the
-//! activation state as input. The one side effect, `openUrl`, is returned as
-//! an [`Effect`] for the host to carry out.
+//! Evaluation is pure; the one side effect, `openUrl`, is returned as an [`Effect`] for the host.
 
 use super::catalog::function_spec;
 use super::data::{self, text};
@@ -15,7 +9,6 @@ use std::cell::RefCell;
 
 const MAX_DEPTH: usize = 32;
 
-/// What a failed evaluation is reported as.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvalError {
     /// `EXPRESSION_ERROR` or `EXECUTION_ERROR`.
@@ -39,13 +32,11 @@ pub fn execution(message: impl Into<String>) -> EvalError {
 
 pub type Eval = Result<Value, EvalError>;
 
-/// Something the host must do once an action's evaluation succeeds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     OpenUrl(String),
 }
 
-/// Where a value is evaluated.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub data: &'a Value,
@@ -94,8 +85,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Evaluate a `DynamicValue`: a literal, a `{"@path"}` binding or a
-/// `{"@call"}` function call. Literal objects have `@@` keys unescaped.
+/// Literal objects have `@@` keys unescaped.
 pub fn eval(value: &Value, cx: &Ctx) -> Eval {
     match value {
         Value::Object(map) => {
@@ -116,8 +106,6 @@ pub fn eval(value: &Value, cx: &Ctx) -> Eval {
         other => Ok(other.clone()),
     }
 }
-
-// ---- coercions -----------------------------------------------------------------
 
 /// `DynamicBoolean` coercion (A2UI "Any value → boolean").
 pub fn to_bool(value: &Value) -> bool {
@@ -146,16 +134,11 @@ fn number(n: f64) -> Value {
     }
 }
 
-// ---- argument sources ----------------------------------------------------------
-
-/// The arguments of a call, however they were written.
 trait Args {
     fn arg(&self, name: &str) -> Option<Eval>;
-    /// The elements of a list argument, each evaluated.
     fn list(&self, name: &str) -> Option<Result<Vec<Value>, EvalError>>;
 }
 
-/// Arguments as written in a payload: evaluated on demand.
 struct Raw<'a> {
     args: Option<&'a Map<String, Value>>,
     cx: Ctx<'a>,
@@ -175,8 +158,7 @@ impl Args for Raw<'_> {
     }
 }
 
-/// Arguments already evaluated (inside `${…}`), so a data value that looks
-/// like a binding is never read as one.
+/// So a data value that looks like a binding is never read as one.
 struct Evaluated(Vec<(String, Value)>);
 
 impl Args for Evaluated {
@@ -213,9 +195,6 @@ fn valid(valid: bool) -> Value {
     json!({ "valid": valid })
 }
 
-// ---- function dispatch ---------------------------------------------------------
-
-/// Run the basic catalog function `name`.
 fn call(name: &str, args: &dyn Args, cx: &Ctx) -> Eval {
     if name == "@index" {
         let index = *cx
@@ -325,15 +304,12 @@ pub fn is_web_url(url: &str) -> bool {
         .is_some_and(|rest| rest.chars().next().is_some_and(|c| !matches!(c, '/' | '\\' | '?' | '#')))
 }
 
-/// A tab or line break among the first characters: URL parsers drop them, so
-/// `ht\ttps://host` would load as `https://host` after passing a check that
-/// did not. Such a URL is refused outright.
+/// URL parsers drop tabs and line breaks, so `ht\ttps://host` would pass a check and still load.
 fn hides_in_prefix(url: &str) -> bool {
     url.chars().take(16).any(|c| matches!(c, '\t' | '\n' | '\r'))
 }
 
-/// Whether `url` may be loaded as media: `http(s)://`, `data:` or a relative
-/// path that stays on the same host (A2UI "Media URLs").
+/// `http(s)://`, `data:` or a same-host relative path (A2UI "Media URLs").
 pub fn is_media_url(url: &str) -> bool {
     let url = url.trim_matches(|c: char| c.is_whitespace() || c.is_control());
     if url.is_empty() || hides_in_prefix(url) {
@@ -357,8 +333,6 @@ pub fn is_media_url(url: &str) -> bool {
     slashes != "//"
 }
 
-// ---- formatString ----------------------------------------------------------------
-
 fn format_string(template: &str, cx: &Ctx) -> Result<String, EvalError> {
     let chars: Vec<char> = template.chars().collect();
     let mut out = String::new();
@@ -380,7 +354,6 @@ fn format_string(template: &str, cx: &Ctx) -> Result<String, EvalError> {
     Ok(out)
 }
 
-/// The index of the `}` that closes a `${` whose body starts at `from`.
 fn matching_brace(chars: &[char], from: usize) -> Option<usize> {
     let (mut depth, mut quote) = (1, None);
     let mut at = from;
@@ -409,7 +382,6 @@ fn matching_brace(chars: &[char], from: usize) -> Option<usize> {
     None
 }
 
-/// The body of one `${…}`: a literal, a data path or a named-argument call.
 struct Expr<'a> {
     chars: Vec<char>,
     at: usize,
@@ -521,12 +493,7 @@ impl<'a> Expr<'a> {
     }
 }
 
-// ---- dates -----------------------------------------------------------------------
-
-/// A calendar moment: the wall-clock fields as written, and the UTC offset
-/// they were written in when they name an instant (`Z`, `±HH:MM`, or a
-/// timestamp). Without an offset the fields are a local date and time that
-/// belongs to no particular zone.
+/// Without an offset the fields are a local date and time in no zone.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Moment {
     pub year: i64,
@@ -572,7 +539,6 @@ pub fn days_in_month(y: i64, m: u32) -> u32 {
 }
 
 impl Moment {
-    /// Midnight at the start of a calendar date, in no zone.
     pub fn date(year: i64, month: u32, day: u32) -> Self {
         Self { year, month, day, hour: 0, minute: 0, second: 0, offset: None }
     }
@@ -585,13 +551,11 @@ impl Moment {
         }
     }
 
-    /// The instant `ms` milliseconds after 1970, in UTC.
     pub fn from_millis(ms: i64) -> Self {
         Self::at(ms.div_euclid(1000), 0)
     }
 
-    /// The instant at Unix time `secs`, as the wall clock `offset` seconds
-    /// east of UTC shows it.
+    /// `offset` is in seconds east of UTC.
     fn at(secs: i64, offset: i32) -> Self {
         let local = secs + i64::from(offset);
         let (year, month, day) = civil_from_days(local.div_euclid(86400));
@@ -607,7 +571,6 @@ impl Moment {
         }
     }
 
-    /// The Unix time of an instant; `None` for a moment without an offset.
     pub fn unix(&self) -> Option<i64> {
         let wall = days_from_civil(self.year, self.month, self.day) * 86400
             + i64::from(self.hour) * 3600
@@ -616,8 +579,7 @@ impl Moment {
         self.offset.map(|offset| wall - i64::from(offset))
     }
 
-    /// The same instant on `locale`'s clock. A moment without an offset is
-    /// a local date and time already, and stays as written.
+    /// A moment without an offset stays as written.
     pub fn local(&self, locale: &Locale) -> Self {
         match self.unix() {
             Some(secs) => Self::at(secs, (locale.offset_at)(secs)),
@@ -676,9 +638,7 @@ impl Moment {
         (days_from_civil(self.year, self.month, self.day) + 4).rem_euclid(7) as usize
     }
 
-    /// Format with a Unicode TR35 pattern (`yyyy-MM-dd`, `h:mm a`, `EEEE, d
-    /// MMMM`, …) in `locale`'s names, on the fields as they are (see
-    /// [`Moment::local`]).
+    /// A Unicode TR35 pattern, applied to the fields as they are (see [`Moment::local`]).
     pub fn format_in(&self, pattern: &str, locale: &Locale) -> String {
         let chars: Vec<char> = pattern.chars().collect();
         let mut out = String::new();
@@ -743,8 +703,6 @@ impl Moment {
     }
 }
 
-/// `formatDate`: an instant is shown on the user's clock, in their locale's
-/// names; a date or time written without an offset is shown as written.
 /// The pattern `ISO` gives the instant in UTC as ISO 8601.
 fn format_date(moment: &Moment, pattern: &str, locale: &Locale) -> String {
     if pattern == "ISO" {
@@ -904,13 +862,10 @@ mod tests {
         dutch.short_weekdays[5] = "vr".into();
         let instant = Moment::parse("2026-01-16T14:30:00Z").unwrap();
         assert_eq!(format_date(&instant, "EEE d MMMM HH:mm xxx", &dutch), "vr 16 januari 15:30 +01:00");
-        // Written with its own offset: still the same instant.
         let written = Moment::parse("2026-01-16T16:30:00+02:00").unwrap();
         assert_eq!(format_date(&written, "HH:mm", &dutch), "15:30");
-        // No offset: a wall-clock time that is shown as written.
         let floating = Moment::parse("2026-01-16T14:30").unwrap();
         assert_eq!(format_date(&floating, "HH:mm", &dutch), "14:30");
-        // A day boundary moves with the zone.
         let late = Moment::parse("2026-12-31T23:30:00Z").unwrap();
         assert_eq!(format_date(&late, "yyyy-MM-dd HH:mm", &dutch), "2027-01-01 00:30");
         assert_eq!(format_date(&written, "ISO", &dutch), "2026-01-16T14:30:00.000Z");

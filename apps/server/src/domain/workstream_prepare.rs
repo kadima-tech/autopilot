@@ -1,13 +1,4 @@
-//! Preparing a `mirror` workstream's repository before its first run is
-//! leased, with the Rust run lifecycle. Port of `CommandService.prepareWorkstream`,
-//! `preparePending`, `prepareWorkstreamRepository` and `cloneAdvice`
-//! (`apps/api/src/domain/commands.ts`): the mirror, a fresh base and the
-//! branch ref; the checkout itself is added when a run is leased.
-//!
-//! A clone can take minutes, so it runs in the background, once per
-//! workstream at a time. Success records the branch's fork point and wakes
-//! dispatch; a failure fails the queued runs, which is where the user sees it,
-//! and lets the next claim choose the workspace mode again.
+//! A clone can take minutes, so it runs in the background, once per workstream at a time.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,12 +12,12 @@ use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_grant::fail_unleased_run;
 use crate::domain::workstream_lifecycle::{append, detect};
 
-/// Start preparing `workstream_id`'s repository, unless it is already being prepared.
+/// Unless it is already being prepared.
 pub fn prepare(hub: Arc<WorkerHub>, workstream_id: String) {
     if !hub.start_preparing(&workstream_id) {
         return;
     }
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         if let Err(err) = prepared(&hub, &workstream_id).await {
             eprintln!("[server] repository preparation of {workstream_id} did not settle: {err:#}");
         }
@@ -34,9 +25,7 @@ pub fn prepare(hub: Arc<WorkerHub>, workstream_id: String) {
     });
 }
 
-/// `preparePending`: after a restart, the `mirror` workstreams a queued run is
-/// waiting on. One no runtime has claimed yet is left alone, so nothing is
-/// cloned for a workstream that turns out to live on its forge.
+/// After a restart; a workstream no runtime has claimed yet is left alone, so nothing is cloned for one that lives on its forge.
 pub async fn prepare_pending(hub: &Arc<WorkerHub>, db: &PgPool) -> sqlx::Result<()> {
     let waiting: Vec<String> = sqlx::query_scalar(
         "select w.id from workstreams w
@@ -81,7 +70,6 @@ fn text(row: &sqlx::postgres::PgRow, column: &str) -> Option<String> {
     row.try_get::<Option<String>, _>(column).ok().flatten()
 }
 
-/// `prepareWorkstreamRepository`: the mirror and the branch; a new branch's fork point.
 async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id: &str) -> Result<Option<String>, String> {
     let db = hub.pool();
     let failed = |err: sqlx::Error| err.to_string();
@@ -97,8 +85,7 @@ async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id
     let mirrors = Mirrors { db, data_dir: &context.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
     let name = text(&repo, "name").unwrap_or_default();
     let remote_url = text(&repo, "remote_url");
-    // Imported Conductor projects point at the checkout that already has the
-    // objects, so the first task does not re-download the repository.
+    // Imported Conductor projects point at a checkout that already has the objects, so the first task does not re-download.
     let source_path = text(&repo, "source_path").filter(|path| !path.is_empty() && Path::new(path).exists());
     let mirror = match mirrors.prepare_mirror(&repo_id, source_path.as_deref(), remote_url.as_deref()).await {
         Ok(mirror) => mirror,
@@ -109,8 +96,7 @@ async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id
             return Err(format!("Could not prepare repository \"{name}\": {detail}.{advice}"));
         }
     };
-    // "Start from the latest main" has to be enforced here, not only promised
-    // in the prompt: the mirror's own branch can be arbitrarily old.
+    // Enforced here, not only promised in the prompt: the mirror's own branch can be arbitrarily old.
     let base_branch = text(&ws, "base_branch").unwrap_or_else(|| "main".into());
     let branch = text(&ws, "branch").unwrap_or_default();
     let remote = remote_url.as_deref().map(autopilot_contracts::schema::js_trim).filter(|url| !url.is_empty());
@@ -135,13 +121,12 @@ async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id
     Ok(if existed { None } else { rev_parse(&mirror, &base_ref).await.ok() })
 }
 
-/// `cloneAdvice`: what to change when the control plane could not clone a
-/// repository; empty when the failure is local and git's own words are all there is.
+/// Empty when the failure is local and git's own words are all there is.
 async fn clone_advice(context: &RunContext, error: &str, remote_url: Option<&str>) -> String {
     let Some(remote_url) = remote_url.filter(|url| !url.is_empty()) else {
         return "Give the repository a remote URL the control plane can reach and retry.".into();
     };
-    // `GitTimeoutError`, as `git_with` words a stopped clone or fetch.
+    // As `git_with` words a stopped clone or fetch.
     if error.contains(" did not finish within ") && error.contains(" and was stopped;") {
         return "Retry the run once the remote is reachable.".into();
     }

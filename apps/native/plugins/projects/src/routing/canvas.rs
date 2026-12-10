@@ -1,10 +1,3 @@
-//! The routing node canvas. It is edited the way the workflow canvas is:
-//! drag from a step's output to connect it, drop the line on empty canvas to
-//! add a step there, right-click to add one, click a step or a line to select
-//! it, drag a step to move it, drag the ground to pan, scroll to zoom and
-//! press Delete to remove the selection. The inspector beside it keeps the
-//! same edits reachable with selects and buttons.
-
 use super::RoutingPanel;
 use autopilot_kit::graph_paint::{paint_arrow, paint_dashed};
 use autopilot_shared::present::plural;
@@ -25,7 +18,6 @@ const VIEW_H: f32 = 520.;
 const ZOOM: ZoomRange = ZoomRange { min: 0.4, max: 1.6 };
 const DRAG_SLOP: f64 = 4.;
 
-/// A pointer gesture that began on the canvas.
 #[derive(Clone)]
 pub(super) enum Drag {
     Pan {
@@ -52,8 +44,6 @@ impl Drag {
     }
 }
 
-/// The list of steps to add, opened by a right-click or by dropping a line on
-/// empty canvas (then `from` is the output the new step connects to).
 #[derive(Clone)]
 pub(super) struct AddMenu {
     local: (f64, f64),
@@ -120,7 +110,6 @@ fn summary(node: &Node, kind: Option<&NodeKind>) -> String {
     }
 }
 
-/// One line as painted.
 struct Line {
     points: Vec<(f64, f64)>,
     label: String,
@@ -289,7 +278,6 @@ impl RoutingPanel {
                 if moved {
                     self.reset_reports();
                 } else if let Some(policy) = self.draft.as_mut() {
-                    // A click, not a drag: the step stays where it was.
                     policy.set_position(&id, origin.0, origin.1);
                 }
             }
@@ -308,7 +296,6 @@ impl RoutingPanel {
                         self.connect_ports(&node, &port, &to);
                     }
                     Some(_) => {}
-                    // Released on empty canvas: choose a step to create there.
                     None => {
                         self.menu = Some(AddMenu {
                             local,
@@ -323,7 +310,6 @@ impl RoutingPanel {
         cx.notify();
     }
 
-    /// Connect an output to the input of `to` that takes its type, saying why when it cannot.
     fn connect_ports(&mut self, from: &str, port: &str, to: &str) {
         let kinds = self.kinds.clone();
         let Some(policy) = self.draft.as_mut() else {
@@ -347,7 +333,6 @@ impl RoutingPanel {
         }
     }
 
-    /// Add a step of `kind_id` where the menu opened, joined to the line dropped there.
     fn add_at_menu(&mut self, kind_id: &str, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.take() else {
             return;
@@ -422,7 +407,6 @@ impl RoutingPanel {
             .collect();
         let pending = match (&self.drag, &self.menu) {
             (Some(Drag::Connect { node, port, end }), _) => Some((node, port, *end)),
-            // A line dropped on empty canvas stays drawn while its step is chosen.
             (
                 _,
                 Some(AddMenu {
@@ -457,7 +441,6 @@ impl RoutingPanel {
         let selected = self.selected_node.clone();
         let lines = self.lines(&policy);
 
-        /* Toolbar ------------------------------------------------------ */
         let kind_labels: Vec<String> = kinds.iter().map(|kind| kind.label.clone()).collect();
         let kind_ids: Vec<String> = kinds.iter().map(|kind| kind.id.clone()).collect();
         let kind_select = Select::new("routing-add-kind")
@@ -498,7 +481,6 @@ impl RoutingPanel {
                     "Drag from an output to connect · right-click to add · Delete removes the selection.",
                 ));
 
-        /* Lines -------------------------------------------------------- */
         let paint_lines: Vec<(Vec<(f64, f64)>, bool, bool)> = lines
             .iter()
             .map(|line| (line.points.clone(), line.selected, line.provisional))
@@ -602,7 +584,6 @@ impl RoutingPanel {
             );
         }
 
-        /* Steps and line labels ---------------------------------------- */
         for node in &policy.nodes {
             let kind = kind_of(&kinds, &node.kind);
             let is_selected = selected.as_deref() == Some(node.id.as_str());
@@ -655,7 +636,6 @@ impl RoutingPanel {
             .into_any_element()
     }
 
-    /// The list of steps to add at the pointer, over a backdrop that closes it.
     fn add_menu(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(menu) = self.menu.clone() else {
             return Vec::new();
@@ -726,7 +706,6 @@ impl RoutingPanel {
     }
 }
 
-/// A step's card with a dot for each port on its sides, as the workflow canvas draws its nodes.
 fn node_card(
     node: &Node,
     kind: Option<&NodeKind>,

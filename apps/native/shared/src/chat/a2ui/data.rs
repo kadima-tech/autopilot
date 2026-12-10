@@ -1,27 +1,22 @@
-//! A surface's data model: a JSON document addressed by JSON Pointers
-//! (RFC 6901), with the relative paths a template's collection scope adds.
+//! JSON Pointers (RFC 6901), plus paths relative to a template's collection scope.
 
 use serde_json::{Map, Value};
 
-/// A parsed pointer: its unescaped reference tokens.
 pub type Tokens = Vec<String>;
 
 fn unescape(token: &str) -> String {
     token.replace("~1", "/").replace("~0", "~")
 }
 
-/// Escape one token for use in a pointer.
 pub fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-/// Render tokens back to a pointer string.
 pub fn pointer(tokens: &[String]) -> String {
     tokens.iter().map(|t| format!("/{}", escape(t))).collect()
 }
 
-/// The tokens of an absolute pointer. `""` and `"/"` are the whole document.
-/// `None` when it does not start with `/`.
+/// `""` and `"/"` are the whole document.
 pub fn parse_absolute(path: &str) -> Option<Tokens> {
     if path.is_empty() || path == "/" {
         return Some(Vec::new());
@@ -30,8 +25,7 @@ pub fn parse_absolute(path: &str) -> Option<Tokens> {
     Some(rest.split('/').map(unescape).collect())
 }
 
-/// Resolve a binding path in `scope`: an absolute path (starting `/`) from
-/// the root, anything else relative to the collection scope's item.
+/// A path not starting with `/` is relative to the collection scope's item.
 pub fn resolve(path: &str, scope: &[String]) -> Tokens {
     if let Some(tokens) = parse_absolute(path).filter(|_| path.starts_with('/')) {
         return tokens;
@@ -43,7 +37,6 @@ pub fn resolve(path: &str, scope: &[String]) -> Tokens {
     tokens
 }
 
-/// The value at `tokens`, if any.
 pub fn get<'a>(root: &'a Value, tokens: &[String]) -> Option<&'a Value> {
     let mut at = root;
     for token in tokens {
@@ -56,9 +49,7 @@ pub fn get<'a>(root: &'a Value, tokens: &[String]) -> Option<&'a Value> {
     Some(at)
 }
 
-/// Upsert `value` at `tokens`, creating what is missing. Setting the empty
-/// path replaces the document. Returns `false` when the path runs into a
-/// scalar or an array index that does not exist.
+/// `false` when the path runs into a scalar or a missing array index.
 pub fn set(root: &mut Value, tokens: &[String], value: Value) -> bool {
     let Some((last, parents)) = tokens.split_last() else {
         *root = value;
@@ -95,7 +86,6 @@ pub fn set(root: &mut Value, tokens: &[String], value: Value) -> bool {
     }
 }
 
-/// Descend one token, creating an object when there is nothing there.
 fn step<'a>(at: &'a mut Value, token: &str) -> Option<&'a mut Value> {
     if at.is_null() {
         *at = Value::Object(Map::new());
@@ -107,8 +97,7 @@ fn step<'a>(at: &'a mut Value, token: &str) -> Option<&'a mut Value> {
     }
 }
 
-/// Remove the key (or array element) at `tokens`. Removing the empty path
-/// empties the document.
+/// Removing the empty path empties the document.
 pub fn remove(root: &mut Value, tokens: &[String]) {
     let Some((last, parents)) = tokens.split_last() else {
         *root = Value::Object(Map::new());
@@ -143,8 +132,6 @@ pub fn remove(root: &mut Value, tokens: &[String]) {
     }
 }
 
-/// How an interpolated or displayed value reads as text: numbers and
-/// booleans as written, `null` as nothing, objects and arrays as JSON.
 pub fn text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),

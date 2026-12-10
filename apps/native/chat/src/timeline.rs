@@ -1,6 +1,3 @@
-//! The transcript: entries oldest first, each with its local time, a "Load
-//! older" control while history remains, and stick-to-bottom scrolling.
-
 use crate::arrivals::Arrivals;
 use crate::clock::{Clock, Face};
 use crate::registry::WidgetCx;
@@ -18,17 +15,13 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// How close to the end still counts as "at the bottom".
 const FOLLOW_SLACK: f32 = 24.;
 
-/// Whether a transcript scrolled to `offset` (GPUI's negative y) within
-/// `max` is showing its end, so new entries should keep it there.
+/// `offset` is GPUI's negative y.
 pub fn at_bottom(offset: Point<Pixels>, max: Size<Pixels>) -> bool {
     -offset.y >= max.height - px(FOLLOW_SLACK)
 }
 
-/// A read the transcript asks its source for: an older page, or the newest
-/// page again.
 pub type Reader = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct Reads {
@@ -36,8 +29,6 @@ pub struct Reads {
     pub newest: Reader,
 }
 
-/// The status line as a clock: its wording follows the time while a turn
-/// runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusFace(pub StatusFacts);
 
@@ -53,7 +44,6 @@ impl Face for StatusFace {
 
 pub type StatusClock = Clock<StatusFace>;
 
-/// The ring and label, the mono clock beside them, and the detail under.
 fn status_line(line: &StatusLine) -> gpui::Div {
     let base = theme().base;
     let small = |el: gpui::Div| el.text_size(text::control()).text_color(color(base.dim));
@@ -88,8 +78,6 @@ fn status_line(line: &StatusLine) -> gpui::Div {
         })
 }
 
-/// A transcript with nothing in it: the status line says whether it is
-/// empty, still loading, or could not be read, and offers the read again.
 fn empty_state(model: &ChatViewModel, reload: Reader) -> AnyElement {
     let kind = if model.loading {
         StatusKind::Loading
@@ -185,7 +173,6 @@ pub fn render(
         )
         .children(status.map(|status| row("", status.clone().into_any_element())))
         .children(
-            // The status line already says a cached transcript is being restored.
             refresh_row(
                 model.refreshing && status.is_none(),
                 model.error.as_deref(),
@@ -202,12 +189,7 @@ pub fn render(
                     .into_any_element(),
             )
         }));
-    // The list fills a slot it is positioned in, so it is laid out only at
-    // the slot's final size. A host that sizes the chat from its content (a
-    // `flex_1` column in a row, as the Activity tab and Planning do) would
-    // otherwise measure every entry at a near-zero width first, and GPUI
-    // 0.2.2 reuses that text measure: each row kept the height of its text
-    // wrapped word by word, a blank screen tall below it (issue #548).
+    // Positioned in its slot so GPUI 0.2.2 measures text only at the final width; a content-sized host otherwise caches word-by-word wrapping.
     div()
         .flex_1()
         .w_full()
@@ -218,9 +200,6 @@ pub fn render(
         .into_any_element()
 }
 
-/// Under cached content: that fresh content is being fetched, or that it
-/// could not be. Nothing once fresh content has arrived. Every screen that
-/// paints cached reads shows this one note.
 pub fn refresh_row(refreshing: bool, error: Option<&str>) -> Option<AnyElement> {
     let (tone, text, red) = if refreshing {
         (DotTone::Idle, "Refreshing…".to_owned(), false)
@@ -241,8 +220,6 @@ pub fn refresh_row(refreshing: bool, error: Option<&str>) -> Option<AnyElement> 
     )
 }
 
-/// A folded run of PM reports that ask for a decision: one row with the
-/// count, opening into the full cards.
 fn decision_stack(
     entries: &[&ChatEntry],
     ctx: &WidgetCx,
@@ -276,7 +253,6 @@ fn decision_stack(
     div().flex_1().min_w_0().child(stack).into_any_element()
 }
 
-/// `row` fading in when its entry arrived after the conversation was shown.
 fn arriving(arrivals: &Arrivals, key: &str, row: AnyElement) -> AnyElement {
     if !arrivals.is_fresh(key) {
         return row;
@@ -289,8 +265,6 @@ fn arriving(arrivals: &Arrivals, key: &str, row: AnyElement) -> AnyElement {
 
 fn row(clock: &str, body: AnyElement) -> AnyElement {
     div()
-        // A row is as tall as its entry: the scrolling column never shrinks
-        // it below its content.
         .flex_none()
         .w_full()
         .min_w_0()
@@ -306,11 +280,7 @@ fn row(clock: &str, body: AnyElement) -> AnyElement {
                 .text_color(color(theme().base.faint))
                 .child(clock.to_owned()),
         )
-        // Every widget's body is a shrinking column beside the clock: one
-        // long line (Markdown, a diff, a command) can never widen the row.
-        // It paints inside its own row only: a panel laid out taller than
-        // its row (a user message's gray panel) must not show behind every
-        // later entry. Popovers and tooltips are deferred and not clipped.
+        // Clipped so a panel laid out taller than its row never paints behind later entries; popovers are deferred and not clipped.
         .child(div().flex_1().min_w_0().overflow_hidden().child(body))
         .into_any_element()
 }
@@ -329,9 +299,6 @@ mod tests {
         assert!(at_bottom(point(px(0.), px(0.)), size(px(0.), px(0.))));
     }
 
-    /// A widget whose panel is laid out taller than its row (the gray panel
-    /// of a user message in issue #530) paints inside that row only, so the
-    /// gray never shows behind the entries after it.
     #[gpui::test]
     fn an_entry_paints_inside_its_own_row(cx: &mut gpui::TestAppContext) {
         use gpui::{canvas, Bounds, Context, Render};
@@ -347,7 +314,6 @@ mod tests {
         impl Render for Transcript {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let painted = self.painted.clone();
-                // 40px of row holding a 400px panel.
                 let panel = div().h(px(40.)).child(
                     canvas(
                         |_, _, _| {},

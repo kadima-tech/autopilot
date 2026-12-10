@@ -1,16 +1,4 @@
-//! The Autopilot native app (GPUI): a host window around the views its
-//! plugins contribute, laid out as the control plane says, against any
-//! Autopilot API. It is its own app and
-//! shares nothing with the Tauri shell; `pnpm native` starts the local stack
-//! and this binary together.
-//!
-//! A library so a build can add plugins without editing this crate: the
-//! binary here calls [`run`] with none, and the build `scripts/plugins.mjs`
-//! generates for a computer calls it with the installed plugins it approved.
-//!
-//!   autopilot-engineering --api http://127.0.0.1:3001 [--workstream <id>]
-//!
-//! A control plane that requires a token reads it from `AUTOPILOT_API_TOKEN`.
+//! A library so a build can add plugins: `scripts/plugins.mjs` generates a binary that calls [`run`] with the installed plugins.
 
 mod bug_report;
 mod capture;
@@ -81,23 +69,14 @@ fn parse_args() -> Result<Options, String> {
             "--api" => api = value("--api")?,
             "--workstream" => workstream = Some(value("--workstream")?),
             "--control" => control = true,
-            // Development harness: open the allowance popover for a screenshot
-            // without requiring a synthetic click on the status bar.
             "--open-usage" => open_usage = true,
-            // Development harness: the voice popover, or Settings on a section
-            // (which `--capture` then captures instead of the main window).
             "--open-voice" => open_voice = true,
-            // Development harness: the New task dialog, once the projects loaded.
             "--open-new-task" => open_new_task = true,
-            // Development harness: a ticket's page, once the projects loaded.
             "--open-task" => open_task = Some(value("--open-task")?),
             "--open-settings" => open_settings = Some(value("--open-settings")?),
-            // Development harness: the update dialog, checking for real
-            // (`check`) or showing a fixed state for a screenshot.
+            // `check` checks for real; any other state shows a fixed one.
             "--open-updates" => open_updates = Some(value("--open-updates")?),
-            // Development harness: the bug reporter once the machines loaded,
-            // from the status bar (`none`) or from a failed call given as
-            // its JSON (`bugReportFailingCallSchema`).
+            // `none`, or a failed call as JSON.
             "--open-bug-report" => {
                 let call = value("--open-bug-report")?;
                 open_bug_report = Some(match call.as_str() {
@@ -108,7 +87,6 @@ fn parse_args() -> Result<Options, String> {
                     ),
                 });
             }
-            // Development harness: the minimum supported width and height.
             "--window-size" => {
                 let size = value("--window-size")?;
                 let (width, height) = size
@@ -125,14 +103,13 @@ fn parse_args() -> Result<Options, String> {
             }
             "--tab" => show_changes = Some(value("--tab")? == "changes"),
             "--state" => state = Some(PathBuf::from(value("--state")?)),
-            // A view id from the layout; one it does not have opens the default.
+            // A layout view id; an unknown one opens the default.
             "--screen" => screen = Some(ViewId::new(value("--screen")?)),
             "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // Dropped from the environment so a spawned helper (the browser opener)
-    // does not inherit the operator token.
+    // Dropped from the environment so a spawned helper does not inherit the operator token.
     let token = std::env::var(API_TOKEN_ENV).ok();
     std::env::remove_var(API_TOKEN_ENV);
     Ok(Options {
@@ -159,8 +136,6 @@ fn default_state() -> Option<PathBuf> {
     Some(autopilot_shared::local_plugins::support_dir()?.join("state.json"))
 }
 
-/// The icons the native app draws from SVG: its own, and the ones the UI
-/// components ship (`autopilot_ui::icons`).
 struct Assets;
 
 impl gpui::AssetSource for Assets {
@@ -182,8 +157,6 @@ impl gpui::AssetSource for Assets {
     }
 }
 
-/// Run the app with the built-in plugins and `extra`: the installed plugins
-/// a build for this computer adds. The plain binary passes none.
 pub fn run(extra: Vec<Box<dyn Plugin>>) {
     let options = match parse_args() {
         Ok(options) => options,
@@ -206,8 +179,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
         .with_http_client(autopilot_ui::web_client::WebClient::new())
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
-            // Deferred for the same reason as Preferences below: the window
-            // the action came from is mid-update while it is dispatched.
+            // Deferred: the window the action came from is mid-update while it is dispatched.
             cx.on_action(|_: &CloseWindow, cx| {
                 cx.defer(|cx| {
                     if let Some(window) = cx.active_window() {
@@ -222,7 +194,6 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             })
             .detach();
 
-            // This computer's runtime, when the app ships one (a published build).
             let harness_run = options.capture.path.is_some() || options.control;
             if let Some(runtime) =
                 local_runtime::start(&options.api, options.token.as_deref(), harness_run)
@@ -234,7 +205,6 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 .detach();
             }
 
-            // The window binds the keys and builds the menus from the layout.
             let (registry, plugin_bindings) = host::plugins(&extra);
             let registry = std::rc::Rc::new(registry);
 
@@ -271,16 +241,12 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             if !hidden {
                 cx.activate(true);
             }
-            // From any window, including Preferences itself (which brings it
-            // forward). Deferred: the action is dispatched inside the active
-            // window's own update, and when that is the main window it cannot
-            // be updated again until that one ends.
+            // Deferred: the action is dispatched inside the active window's update, which cannot be re-entered.
             cx.on_action(move |_: &OpenPreferences, cx| {
                 cx.defer(move |cx| {
                     let _ = window.update(cx, |view, window, cx| view.open_preferences(window, cx));
                 });
             });
-            // From the Autopilot menu, whichever window is in front.
             cx.on_action(move |_: &updates::CheckForUpdates, cx| {
                 cx.defer(move |cx| {
                     let _ = window.update(cx, |view, window, cx| view.check_for_updates(window, cx));
@@ -296,8 +262,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 let _ = window.update(cx, |view, _, cx| view.toggle_voice(cx));
             }
             if open_new_task {
-                // The dialog lists the projects the window has read, so it
-                // opens after the first load rather than at once.
+                // Opens after the first load: the dialog lists the projects the window has read.
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                     let _ = window.update(cx, |view, window, cx| view.open_new_task(window, cx));
@@ -312,8 +277,7 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 .detach();
             }
             if let Some(call) = open_bug_report {
-                // The report names the runtime on this computer, so it opens
-                // after the machines are read.
+                // Opens after the machines are read: the report names this computer's runtime.
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                     let _ = window.update(cx, |view, window, cx| view.report_bug(call, window, cx));

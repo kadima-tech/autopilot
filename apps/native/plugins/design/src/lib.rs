@@ -1,13 +1,3 @@
-//! The Design screen: design tickets grouped as the web's design studio
-//! groups them (the design picker), and the selected review in one tab
-//! strip: the shared chat over `/api/chat/design/:id` (Conversation), the
-//! version and gate History, and the web canvas rail's Options, Brief,
-//! Current state and Spec. Replies are `design.message.send`, choosing an
-//! option `design.design.pick`; the review's next step (start discovery,
-//! approve the brief or the spec) is pinned above the composer. HTML
-//! options and specs render live (`preview`), with the gallery and the
-//! full-screen viewer over the screen.
-
 mod canvas;
 mod new_design;
 mod plugin;
@@ -59,9 +49,7 @@ use std::sync::{Arc, Mutex};
 
 pub struct DesignBackend {
     review_id: String,
-    /// The review record each refresh read, for the screen's tabs.
     latest: Mutex<Option<DesignReview>>,
-    /// The design run's tool approvals still waiting, as the last refresh saw them.
     approvals: Mutex<HashSet<String>>,
 }
 
@@ -110,7 +98,6 @@ impl ChatBackend for DesignBackend {
             format!("Design agent · {stage} · {doing}")
         });
         let questions = review.open_questions().map(|job| answer_entry(&job.id));
-        // A design run's tool call waits on the same approval card as an engineering run's.
         let approvals = open_approvals(&page.entries, page.turn.as_ref());
         let approval_ids = approval_ids(&approvals);
         let extras = Extras {
@@ -196,11 +183,8 @@ pub struct DesignScreen {
     open: Option<OpenReview>,
     groups: BTreeMap<&'static str, bool>,
     tab: DesignTab,
-    /// The tab strip, as the layout orders it.
     tabs: Vec<DesignTab>,
-    /// The tabs other plugins contribute to the strip.
     others: OtherTabs,
-    /// The option a Choose is in flight for.
     picking: Option<String>,
     pick_error: Option<String>,
     projects: Vec<Project>,
@@ -208,19 +192,14 @@ pub struct DesignScreen {
     query_text: String,
     new_design: Option<(Entity<NewDesignDialog>, Subscription)>,
     request: Option<(Entity<NextRequestDialog>, Subscription)>,
-    /// The direction id a keep/discard write is in flight for.
     selection_pending: Option<String>,
     _query: Subscription,
     viewer: Option<preview::Viewer>,
     gallery: bool,
     overlay_focus: FocusHandle,
     focus_overlay: bool,
-    /// What had focus before an overlay took it.
     return_focus: Option<FocusHandle>,
-    /// Image artifacts by URL, read once.
     images: HashMap<String, autopilot_ui::images::Picture>,
-    /// The answer form for the open review's unanswered questions, shared
-    /// with the pinned widget that renders it.
     questions: Slot,
     _answers: Option<Subscription>,
 }
@@ -228,7 +207,6 @@ pub struct DesignScreen {
 impl EventEmitter<ScreenEvent> for DesignScreen {}
 
 impl DesignScreen {
-    /// The open review's last turn, for the status bar.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
         use autopilot_chat::ChatSource;
         let open = self.open.as_ref()?;
@@ -304,8 +282,6 @@ impl DesignScreen {
         self.tab
     }
 
-    /// The tab strip the layout asks for. A selected tab that left it gives
-    /// way to the first.
     pub fn set_tabs(&mut self, tabs: Vec<DesignTab>, cx: &mut Context<Self>) {
         if tabs == self.tabs || tabs.is_empty() {
             return;
@@ -322,7 +298,6 @@ impl DesignScreen {
         self
     }
 
-    /// The tabs other plugins contribute, as the layout lists them.
     pub fn sync_other_tabs(&mut self, config: &WorkspaceConfig, cx: &mut Context<Self>) {
         if self.others.sync(config) {
             cx.notify();
@@ -333,7 +308,6 @@ impl DesignScreen {
         self.projects = projects;
     }
 
-    /// New design, starting on the project tab's project (⌘N here).
     pub fn show_new_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_design.is_some() {
             return;
@@ -427,8 +401,6 @@ impl DesignScreen {
         design_tasks(&self.tasks, self.project.as_deref(), &self.query_text)
     }
 
-    /// Keep the selection on a visible ticket (the first, as the web does)
-    /// and the chat on its review.
     fn sync_selection(&mut self, cx: &mut Context<Self>) {
         if !self.loaded {
             return;
@@ -506,8 +478,7 @@ impl DesignScreen {
         self.sync_transcript(cx);
     }
 
-    /// Keep one answer form per unanswered question turn. A new turn gets a
-    /// fresh form; the same turn keeps the reviewer's half-written answers.
+    /// A new question turn gets a fresh form; the same turn keeps half-written answers.
     fn sync_questions(&mut self, cx: &mut Context<Self>) {
         let asked = self
             .open
@@ -542,8 +513,6 @@ impl DesignScreen {
         }
     }
 
-    /// Select `task` for a task reference click, clearing a search that
-    /// would hide it.
     pub fn focus_task(&mut self, task: String, cx: &mut Context<Self>) {
         if !self.query_text.is_empty() {
             self.query_text.clear();
@@ -582,8 +551,6 @@ impl DesignScreen {
             .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
     }
 
-    /// Choose an option (`design.design.pick`). The chosen state arrives
-    /// with the review's next read; a refusal shows the server's words.
     fn pick(&mut self, option: DesignOption, cx: &mut Context<Self>) {
         let Some(open) = &self.open else {
             return;
@@ -611,8 +578,7 @@ impl DesignScreen {
             move |client| Ok(command(&client, kind, payload)),
             move |this, result: ApiResult<Outcome>, cx| {
                 this.picking = None;
-                // A refusal can still follow a recorded pick (the spec stage
-                // could not start), so reread the review either way.
+                // A refusal can still follow a recorded pick, so reread the review either way.
                 source.update(cx, |source, cx| source.refresh(cx));
                 this.load(cx);
                 match result {
@@ -624,7 +590,6 @@ impl DesignScreen {
         );
     }
 
-    /// Start a reply about `option` in the composer, as the web's Reference.
     fn reference(&mut self, option: &DesignOption, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.open else {
             return;
@@ -705,7 +670,6 @@ impl DesignScreen {
         )
     }
 
-    /// The web's empty studio: what Design is for, and Create a design.
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         div()
@@ -763,7 +727,6 @@ impl DesignScreen {
             }
             None => (task.status.as_str(), task.status.replace('_', " ")),
         };
-        // Where the review stands, beside the tabs; the list says which one.
         let facts = || -> Vec<AnyElement> {
             std::iter::once(Pill::new(status.to_owned(), label.clone()).into_any_element())
                 .chain(task.design.as_ref().map(|design| Tag::new(stage_label(&design.stage)).into_any_element()))

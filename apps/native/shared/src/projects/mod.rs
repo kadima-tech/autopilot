@@ -1,10 +1,3 @@
-//! The Projects screen's rules, ported from the web so both read the same:
-//! the portfolio (`ProjectsOverview.tsx`), the project page
-//! (`ProjectDetail.tsx`), the harness policy it saves ([`harness`]), and the
-//! create/edit dialog and tab order ([`form`]), the Integrations tab's
-//! tracker connections ([`integrations`], [`github`]), and the New task
-//! dialog ([`new_task`]).
-
 pub mod checkout;
 pub mod conductor;
 pub mod fork;
@@ -18,6 +11,7 @@ pub mod new_task;
 pub mod node_harness;
 pub mod playbook;
 pub mod sections;
+pub mod services;
 pub mod tools;
 pub mod vault;
 pub mod virtual_desktop;
@@ -30,7 +24,6 @@ use crate::design::ProjectTask;
 use crate::present::plural;
 use crate::present::{relative_time, Tone};
 
-/// `PROJECT_STAGES`, in portfolio order: early ideas first, dormant last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stage {
     Concept,
@@ -55,8 +48,7 @@ impl Stage {
         Stage::ALL.into_iter().find(|stage| stage.key() == value)
     }
 
-    /// A project's stage. The server always sends a known one; anything else
-    /// reads as active, the stage `project.create` defaults to.
+    /// Anything unknown reads as active, the stage `project.create` defaults to.
     pub fn of(project: &Project) -> Stage {
         Stage::parse(&project.stage).unwrap_or(Stage::Active)
     }
@@ -72,7 +64,6 @@ impl Stage {
         }
     }
 
-    /// `PROJECT_STAGE_LABELS`.
     pub fn label(self) -> &'static str {
         match self {
             Stage::Concept => "Concept",
@@ -84,7 +75,6 @@ impl Stage {
         }
     }
 
-    /// The group head's hint (`stageHint`).
     pub fn hint(self) -> &'static str {
         match self {
             Stage::Concept => "Ideas worth keeping",
@@ -97,11 +87,6 @@ impl Stage {
     }
 }
 
-/* -------------------------------------------------------------------- */
-/* Portfolio                                                             */
-/* -------------------------------------------------------------------- */
-
-/// The line under the title and the summary chips.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Portfolio {
     pub projects: usize,
@@ -130,7 +115,6 @@ impl Portfolio {
         }
     }
 
-    /// `3 projects · 1 active · 2 early stage`.
     pub fn subtitle(&self) -> String {
         format!(
             "{} project{} · {} active · {} early stage",
@@ -142,7 +126,6 @@ impl Portfolio {
     }
 }
 
-/// How many projects sit in each stage, in portfolio order.
 pub fn stage_counts(projects: &[Project]) -> Vec<(Stage, usize)> {
     Stage::ALL
         .into_iter()
@@ -153,8 +136,6 @@ pub fn stage_counts(projects: &[Project]) -> Vec<(Stage, usize)> {
         .collect()
 }
 
-/// What the portfolio search matches: name, slug, description, organisation
-/// and repository names (`projectHaystack`).
 pub fn haystack(project: &Project) -> String {
     let mut parts = vec![
         project.name.as_str(),
@@ -166,7 +147,7 @@ pub fn haystack(project: &Project) -> String {
     parts.join(" ").to_lowercase()
 }
 
-/// The portfolio filter: a stage (`None` is All) and the search box.
+/// A `None` stage is All.
 pub fn filter_portfolio<'a>(
     projects: &'a [Project],
     query: &str,
@@ -180,7 +161,6 @@ pub fn filter_portfolio<'a>(
         .collect()
 }
 
-/// The filtered projects grouped by stage; empty stages are left out.
 pub fn stage_groups<'a>(filtered: &[&'a Project]) -> Vec<(Stage, Vec<&'a Project>)> {
     Stage::ALL
         .into_iter()
@@ -196,7 +176,6 @@ pub fn stage_groups<'a>(filtered: &[&'a Project]) -> Vec<(Stage, Vec<&'a Project
         .collect()
 }
 
-/// The card footer: last activity, else an update, else creation.
 pub fn card_activity(project: &Project, now: i64) -> String {
     if let Some(at) = &project.last_active_at {
         return format!("Active {}", relative_time(at, now));
@@ -218,7 +197,6 @@ pub fn description(project: &Project) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// Cards show the first three repositories and a `+N` chip.
 pub const CARD_REPOSITORIES: usize = 3;
 
 pub fn card_repositories(project: &Project) -> (&[Repository], usize) {
@@ -229,12 +207,6 @@ pub fn card_repositories(project: &Project) -> (&[Repository], usize) {
     )
 }
 
-/* -------------------------------------------------------------------- */
-/* Project page                                                          */
-/* -------------------------------------------------------------------- */
-
-/// The project page's tabs, by the keys layouts and state files use.
-/// Where each one is shown is [`sections`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DetailTab {
     #[default]
@@ -303,7 +275,6 @@ impl DetailTab {
     }
 }
 
-/// The metric tile's "last activity" source.
 pub fn last_activity(project: &Project) -> Option<&str> {
     project
         .last_active_at
@@ -320,7 +291,6 @@ pub fn source_label(project: &Project) -> &'static str {
     }
 }
 
-/// The project's workstreams, most recently updated first.
 pub fn project_workstreams<'a>(
     workstreams: &'a [Workstream],
     project_id: &str,
@@ -333,7 +303,6 @@ pub fn project_workstreams<'a>(
     rows
 }
 
-/// The project's planning tasks in board order.
 pub fn project_tasks<'a>(tasks: &'a [ProjectTask], project_id: &str) -> Vec<&'a ProjectTask> {
     let mut rows: Vec<&ProjectTask> = tasks
         .iter()
@@ -348,7 +317,6 @@ pub fn project_tasks<'a>(tasks: &'a [ProjectTask], project_id: &str) -> Vec<&'a 
     rows
 }
 
-/// The dot before a planning task row.
 pub fn task_tone(task: &ProjectTask) -> Tone {
     if task.progress.needs_action > 0 {
         Tone::Red
@@ -359,12 +327,10 @@ pub fn task_tone(task: &ProjectTask) -> Tone {
     }
 }
 
-/// `status_label` on the web's project rows: the raw status, spaced.
 pub fn spaced(status: &str) -> String {
     status.replace('_', " ")
 }
 
-/// `git@github.com:acme/x.git · base main`.
 pub fn repository_sub(repo: &Repository) -> String {
     format!(
         "{} · base {}",
@@ -375,7 +341,6 @@ pub fn repository_sub(repo: &Repository) -> String {
     )
 }
 
-/// `github · 2 workstreams · 1 active · Checkout on Sam's MacBook Pro`.
 pub fn repository_meta(repo: &Repository, with_provider: bool) -> String {
     let mut text = String::new();
     if with_provider {
@@ -393,7 +358,6 @@ pub fn repository_meta(repo: &Repository, with_provider: bool) -> String {
     text
 }
 
-/// The distinct default branches, for the Rules tab.
 pub fn default_branches(project: &Project) -> Vec<&str> {
     let mut branches: Vec<&str> = Vec::new();
     for repo in &project.repositories {
@@ -404,7 +368,7 @@ pub fn default_branches(project: &Project) -> Vec<&str> {
     branches
 }
 
-/// The Linear panel's status pill: (pill status, label).
+/// (pill status, label).
 pub fn linear_status(project: &Project) -> (&'static str, &'static str) {
     match project.integration("linear") {
         None => ("backlog", "Not connected"),
@@ -414,7 +378,7 @@ pub fn linear_status(project: &Project) -> (&'static str, &'static str) {
     }
 }
 
-/// The GitHub Issues panel's status pill: (pill status, label).
+/// (pill status, label).
 pub fn github_status(project: &Project) -> (&'static str, &'static str) {
     let Some(github) = project.integration("github") else {
         return ("backlog", "Not connected");

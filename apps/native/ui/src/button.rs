@@ -1,5 +1,3 @@
-//! `.btn`, `.btn.primary` and `.btn.danger`.
-
 use crate::events::ClickHandler;
 use crate::theme::{color, text, theme, ButtonColors};
 use crate::tooltip;
@@ -15,9 +13,7 @@ pub enum ButtonVariant {
     Plain,
     Primary,
     Danger,
-    /// Safe to take now (merge a ready change).
     Success,
-    /// Needs care first (fix conflicts, wait for checks).
     Warning,
 }
 
@@ -34,7 +30,6 @@ impl ButtonVariant {
     }
 }
 
-/// The label of a button whose command may be pending: `Approve…`.
 pub fn pending_label(label: &str, pending: bool) -> String {
     if pending {
         format!("{label}…")
@@ -43,11 +38,6 @@ pub fn pending_label(label: &str, pending: bool) -> String {
     }
 }
 
-/// A text button.
-///
-/// Disabled and pending buttons keep their shape and dim to 55%, so the layout
-/// does not jump while a command is in flight. A pending button shows its
-/// label with a trailing ellipsis (or [`Button::pending_label`]).
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -106,57 +96,47 @@ impl Button {
         self
     }
 
-    /// The command this button sent has not answered yet. Implies disabled.
+    /// Implies disabled.
     pub fn pending(mut self, pending: bool) -> Self {
         self.pending = pending;
         self
     }
 
-    /// The label while pending, when `label…` reads wrong (`Send` → `Sending…`).
     pub fn pending_label(mut self, label: impl Into<SharedString>) -> Self {
         self.pending_label = Some(label.into());
         self
     }
 
-    /// Keep delivering clicks while disabled, so the handler can say why the
-    /// action is unavailable (the web's explanatory banner).
     pub fn explains_when_disabled(mut self) -> Self {
         self.explains_when_disabled = true;
         self
     }
 
-    /// Fill the row with the label centred (`.sidebar-new-task`).
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
         self
     }
 
-    /// An element after the label, such as a `Count`.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing = Some(element.into_any_element());
         self
     }
 
-    /// An element before the label, such as an icon; `make` gets the
-    /// colour of the button's text.
     pub fn leading(mut self, make: impl FnOnce(u32) -> AnyElement + 'static) -> Self {
         self.leading = Some(Box::new(make));
         self
     }
 
-    /// The button's accessible name when its visible content is an icon.
     pub fn tooltip_text(mut self, text: impl Into<SharedString>) -> Self {
         self.tip = Some(text.into());
         self
     }
 
-    /// Accent-coloured label on the plain button: a jump, not a command.
     pub fn accent(mut self) -> Self {
         self.accent = true;
         self
     }
 
-    /// Make the button a keyboard tab stop with a visible focus ring.
     pub fn focus_handle(mut self, handle: FocusHandle, tab_index: isize) -> Self {
         self.focus = Some(handle);
         self.tab_index = Some(tab_index);

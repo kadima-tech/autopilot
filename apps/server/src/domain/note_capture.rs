@@ -1,9 +1,4 @@
-//! The global capture tray: capturing a note (`note.capture`), routing it in
-//! the background to a project's notes, resolving (`note.capture.resolve`),
-//! retrying (`note.capture.retry`) and acknowledging (`note.capture.ack`)
-//! one, and the reads. Port of `NoteCaptureService` in
-//! `apps/plugin-host/src/domain/note-capture.ts`. A capture's state is its row, so
-//! the routing a stopped control plane left pending resumes at boot.
+//! A capture's state is its row, so routing a stopped control plane left pending resumes at boot.
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
@@ -32,7 +27,7 @@ const CAPTURE_SELECT: &str = "select c.id, c.title, c.body, c.status, c.project_
   from note_captures c
   left join projects p on p.id = c.project_id";
 
-/// How a destination was chosen, from the stored columns a capture and a note share.
+/// From the stored columns a capture and a note share.
 pub fn routing_info(basis: Option<&str>, confidence: Option<&str>, shorthand: Option<String>) -> Option<NoteRoutingInfo> {
     known::<NoteRoutingBasis>(basis).map(|basis| NoteRoutingInfo {
         basis,
@@ -90,8 +85,7 @@ fn view(row: &PgRow) -> sqlx::Result<NoteCaptureView> {
     })
 }
 
-/// The most recent captures, newest first.
-/// `owner`'s captures, newest first.
+/// Newest first.
 pub async fn list(db: &PgPool, owner: &str) -> sqlx::Result<Vec<NoteCaptureView>> {
     sqlx::query(&format!("{CAPTURE_SELECT} where c.owner_profile_id = $2 order by c.created_at desc, c.id asc limit $1"))
         .bind(MAX_NOTE_CAPTURES)
@@ -107,13 +101,12 @@ pub async fn get(db: &PgPool, id: &str) -> sqlx::Result<Option<NoteCaptureView>>
     sqlx::query(&format!("{CAPTURE_SELECT} where c.id = $1")).bind(id).fetch_optional(db).await?.as_ref().map(view).transpose()
 }
 
-/// `note.capture.ack`: the tray stops calling attention to a capture.
+/// The tray stops calling attention to a capture.
 pub async fn acknowledge(db: &PgPool, id: &str) -> sqlx::Result<Option<NoteCaptureView>> {
     sqlx::query("update note_captures set acknowledged_at = now(), updated_at = now() where id = $1").bind(id).execute(db).await?;
     get(db, id).await
 }
 
-/// Where a capture goes, and why (`NoteRouteDecision` with its status and basis).
 struct Decision {
     basis: &'static str,
     confidence: f64,
@@ -131,17 +124,16 @@ fn candidates_json(candidates: &[NoteRouteCandidate]) -> Value {
     )
 }
 
-/// Announce a capture's view to open clients, in the transaction that changed it.
+/// In the transaction that changed it.
 async fn announce(tx: &mut PgConnection, id: &str) -> sqlx::Result<()> {
     stream::publish(tx, &note_capture_pointer(id)).await
 }
 
-/// `{ ok: true, capture }`, what the capture commands answer with.
 fn captured(capture: NoteCaptureView) -> anyhow::Result<Value> {
     Ok(json!({ "ok": true, "capture": serde_json::to_value(capture)? }))
 }
 
-/// `note.capture`: accept a note now and route it in the background.
+/// Accepts now and routes in the background.
 pub async fn capture(db: &PgPool, title: &str, body: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let title = js::trim(title);
     if title.is_empty() && js::trim(body).is_empty() {
@@ -170,15 +162,14 @@ pub async fn capture(db: &PgPool, title: &str, body: &str, actor_id: &str) -> an
     Ok(Ok(captured(capture)?))
 }
 
-/// The captures being routed in this process; a second request for one is dropped.
+/// A second request for one is dropped.
 static ROUTING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 fn schedule(db: &PgPool, id: &str) {
     let (db, id) = (db.clone(), id.to_string());
-    tokio::spawn(async move { process(&db, &id).await });
+    crate::profile_scope::spawn(async move { process(&db, &id).await });
 }
 
-/// Route every capture a stopped control plane left pending.
 pub async fn recover(db: &PgPool) -> sqlx::Result<usize> {
     let pending: Vec<String> = sqlx::query_scalar("select id from note_captures where status = 'pending' order by created_at asc").fetch_all(db).await?;
     for id in &pending {
@@ -187,7 +178,7 @@ pub async fn recover(db: &PgPool) -> sqlx::Result<usize> {
     Ok(pending.len())
 }
 
-/// Route one pending capture. Safe to run twice, here or in another process: filing wins.
+/// Safe to run twice, here or in another process: filing wins.
 async fn process(db: &PgPool, id: &str) {
     if !ROUTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id.to_string()) {
         return;
@@ -245,7 +236,7 @@ async fn route(db: &PgPool, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Write the capture into the project's notes and record the decision on both rows.
+/// Records the decision on both the capture and the note.
 async fn file(db: &PgPool, id: &str, project_id: &str, decision: &Decision, actor_id: Option<&str>) -> anyhow::Result<Option<NoteCaptureView>> {
     let mut tx = db.begin().await?;
     let capture: Option<Value> = sqlx::query_scalar("select to_jsonb(c) from note_captures c where id = $1 for update").bind(id).fetch_optional(&mut *tx).await?;
@@ -303,7 +294,6 @@ async fn file(db: &PgPool, id: &str, project_id: &str, decision: &Decision, acto
     Ok(get(db, id).await?)
 }
 
-/// `note.capture.resolve`: the user chose where an unresolved capture goes.
 pub async fn resolve(db: &PgPool, id: &str, project_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let Some(existing) = get(db, id).await? else { return Ok(Err("Unknown note capture".into())) };
     let project: Option<String> = sqlx::query_scalar("select id from projects where id = $1").bind(project_id).fetch_optional(db).await?;
@@ -324,7 +314,7 @@ pub async fn resolve(db: &PgPool, id: &str, project_id: &str, actor_id: &str) ->
     })
 }
 
-/// `note.capture.retry`: route a failed or unresolved capture again; its content was kept.
+/// Its content was kept.
 pub async fn retry(db: &PgPool, id: &str) -> anyhow::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let updated = sqlx::query("update note_captures set status = 'pending', error = null, reason = null, updated_at = now() where id = $1 and status in ('failed','needs_project')")

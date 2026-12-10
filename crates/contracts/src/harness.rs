@@ -1,5 +1,4 @@
-//! Harnesses as observed on a machine:
-//! detection, live model catalogs, subscription usage, instances, profiles.
+//! Harnesses as observed on a machine: detection, live model catalogs, subscription usage, instances, profiles.
 
 use serde_json::{Map, Value};
 
@@ -36,8 +35,7 @@ pub enum HarnessModelStatus {
     Error,
 }
 
-/// A harness's live model catalog. `stale` keeps the last good list after a
-/// failed refresh, and says so.
+/// `stale` keeps the last good list after a failed refresh.
 #[view]
 pub struct HarnessModelCatalog {
     pub status: HarnessModelStatus,
@@ -60,9 +58,7 @@ pub fn is_harness_default_model(value: Option<&str>) -> bool {
     tail == HARNESS_DEFAULT_MODEL || tail == "harness-default"
 }
 
-/// Normalise a stored model for one adapter: `<adapter>/<model>` and the native
-/// id resolve to the same thing, explicit defaults collapse to
-/// [`HARNESS_DEFAULT_MODEL`], and an empty string is "not chosen".
+/// `<adapter>/<model>` equals the native id, defaults collapse to [`HARNESS_DEFAULT_MODEL`], empty is "not chosen".
 pub fn normalize_harness_model(value: Option<&str>, adapter: Option<&str>) -> Option<String> {
     let raw = crate::js::trim(value.unwrap_or_default());
     if raw.is_empty() {
@@ -116,8 +112,7 @@ pub struct DetectedHarness {
     /// Optional so an older runtime still parses; missing is `unavailable`.
     #[contract(optional)]
     pub models: Option<HarnessModelCatalog>,
-    /// Whether the CLI has its own sign-in on this machine; absent when the
-    /// harness cannot tell, which reads as signed in.
+    /// Whether the CLI has its own sign-in here; absent when it cannot tell, which reads as signed in.
     #[contract(optional)]
     pub signed_in: Option<bool>,
 }
@@ -127,8 +122,7 @@ pub enum SandboxId {
     Openshell,
 }
 
-/// A sandbox runtime the worker can put a harness inside, reported separately
-/// from harness detection.
+/// A sandbox runtime the worker can put a harness inside, reported separately from harness detection.
 #[view]
 pub struct DetectedSandbox {
     pub id: SandboxId,
@@ -158,12 +152,18 @@ pub enum HarnessAllowanceKind {
 pub struct HarnessUsageWindow {
     pub key: String,
     pub label: String,
+    /// Percentage of the window consumed, 0–100.
     pub used_percent: Option<f64>,
+    /// When this window resets, RFC3339. Null for balances that do not reset.
     pub resets_at: Option<String>,
+    /// Length of the rolling window, when the provider reports it.
     pub window_seconds: Option<f64>,
+    /// Remaining credits/balance for total allowances.
     pub remaining: Option<f64>,
     pub limit: Option<f64>,
+    /// Currency, credits, tokens, requests…
     pub unit: Option<String>,
+    /// A plan with no capped balance (e.g. Codex unlimited credits).
     #[contract(optional)]
     pub unlimited: Option<bool>,
 }
@@ -180,7 +180,9 @@ pub enum HarnessUsageStatus {
 pub struct HarnessUsage {
     pub status: HarnessUsageStatus,
     pub allowance: HarnessAllowanceKind,
+    /// Raw plan id from the provider, e.g. "max", "pro", "plus".
     pub subscription: Option<String>,
+    /// Display label for the plan, e.g. "Claude Max".
     pub plan: Option<String>,
     pub windows: Vec<HarnessUsageWindow>,
     pub stale: bool,
@@ -195,10 +197,16 @@ pub struct HarnessInstance {
     pub harness_id: String,
     pub runtime_id: Option<String>,
     pub name: String,
+    /// Signed-in account, when the harness exposes one (email, organization…).
     pub account: Option<String>,
     /// Config directory this instance reads, or null for the ambient config.
     pub config_path: Option<String>,
+    /// Imported profile pointed at this config, filled by the control plane.
     pub profile_id: Option<String>,
+    /// How this instance's profile credential stands on this runtime. `none` when the profile
+    /// carries no vault credential; `ready` when the runtime decrypted it; `unreadable` when it
+    /// could not; `unavailable` while no approved runtime has reported yet. Older control planes
+    /// omit it.
     #[contract(optional)]
     pub credential_status: Option<HarnessCredentialStatus>,
     #[contract(optional)]
@@ -235,9 +243,13 @@ pub struct HarnessProfile {
     pub source_path: Option<String>,
     pub config_dir_env: Option<String>,
     pub file_count: i64,
+    /// Values for this harness's settings fields.
     pub settings: Map<String, Value>,
     /// Metadata only, never ciphertext or a value.
     pub credentials: Vec<HarnessCredentialSummary>,
+    /// Where this profile's credential stands across the fleet. `none` when no credential is
+    /// attached; `ready` when at least one runtime decrypted it; `unreadable` when a runtime
+    /// reported a failure; `unavailable` until an approved runtime has checked.
     #[contract(optional)]
     pub credential_status: Option<HarnessCredentialStatus>,
     #[contract(optional)]
@@ -255,16 +267,18 @@ pub struct HarnessView {
     pub detected: DetectedHarness,
     /// Runtime that reported it; null when it is catalogue-only.
     pub runtime_id: Option<String>,
+    /// Existing config locations on the reporting machines.
     pub config_candidates: Vec<HarnessConfigCandidate>,
+    /// Configurations already imported for this harness.
     pub profiles: Vec<HarnessProfile>,
     /// The configured accounts a run can use, with usage where a machine reported it.
     pub instances: Vec<HarnessInstance>,
-    /// Sign-ins and config folders found that are not configured accounts:
-    /// candidates to set up, never offered for a run.
+    /// Sign-ins and config folders that are not configured accounts; never offered for a run.
     #[contract(optional)]
     pub found: Option<Vec<HarnessInstance>>,
     /// Fields this harness accepts, common + specific.
     pub settings_fields: Vec<HarnessSettingField>,
+    /// Sandbox runtime available on the machine that reported this harness.
     #[contract(optional)]
     pub sandbox: Option<Option<DetectedSandbox>>,
     /// The harness's declaration, so clients keep no copies of their own.

@@ -1,10 +1,5 @@
-//! The workflow canvas: pan, zoom, select, move, connect, delete, the
-//! right-click menu and the inspector. The graph is the project's stored
-//! workflow. A project that has not saved one is drawn as the default
-//! workflow, and each edit saves it. The rules live in
-//! `autopilot_shared::projects::workflow_editor`; this file only draws them.
-
 use autopilot_kit::graph_paint::{paint_arrow, paint_dashed};
+use autopilot_kit::permissions::compact;
 use autopilot_kit::screen;
 use autopilot_plugin::Workspace;
 use autopilot_shared::api::{ApiClient, Project};
@@ -19,6 +14,7 @@ use autopilot_shared::projects::workflow_editor::{
     LinkDetails, MenuAction, MenuTarget, NodeDetails, NodeOption, NodeOptionKind, NodeRole, Selection, WorkflowCanvas,
     NODE_H, NODE_W,
 };
+use autopilot_shared::workstream_permissions::WorkstreamPermissions;
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::harness_picker;
@@ -51,32 +47,25 @@ struct OpenMenu {
     world_x: f64,
     world_y: f64,
     target: MenuTarget,
-    /// The Add node list is open.
     catalog: bool,
-    /// The node a line was dragged from, when the menu opened where it was dropped.
     from: Option<String>,
 }
 
-/// The data a capture draws instead of a project's: installed plugins (the
-/// nodes it can offer), a stored workflow, and the project whose harness
-/// settings the inspector reads. Empty is the default workflow on no project.
 #[derive(Clone, Debug, Default)]
 pub struct PreviewFixture {
     pub plugins: Vec<InstalledPlugin>,
     pub workflow: Option<autopilot_shared::projects::workflow::ProjectWorkflow>,
     pub project: Option<Project>,
+    pub permissions: WorkstreamPermissions,
 }
 
-/// What a capture shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PreviewState {
     #[default]
     Plain,
     Menu,
-    /// A line dropped on empty canvas from this node.
     Dropped(String),
     Node(String),
-    /// The first link out of `from`.
     Link(String),
 }
 
@@ -84,13 +73,12 @@ pub struct WorkflowScreen {
     client: Option<ApiClient>,
     project_id: Option<String>,
     project_name: String,
-    /// The project in scope, for its harness policy and worker default.
     project: Option<Project>,
     offers: Vec<ContainerOffer>,
     canvas: WorkflowCanvas,
+    permissions: WorkstreamPermissions,
     loading: bool,
     saving: bool,
-    /// Bumped when the project changes or an edit is saved, so a late answer is dropped.
     generation: u64,
     viewport: Viewport,
     fitted: bool,
@@ -106,7 +94,6 @@ impl WorkflowScreen {
         Self::from_canvas(Some(client), WorkflowCanvas::showing(default_project_workflow().clone(), Vec::new()), cx)
     }
 
-    /// The fixture's workflow (else the default), for a capture. Nothing is saved.
     pub fn preview(state: PreviewState, fixture: PreviewFixture, cx: &mut Context<Self>) -> Self {
         let mut plugins = WorkspaceConfig::default().plugins;
         plugins.extend(fixture.plugins);
@@ -116,6 +103,7 @@ impl WorkflowScreen {
         screen.offers = offers;
         screen.project_name = fixture.project.as_ref().map(|project| project.name.clone()).unwrap_or_default();
         screen.project = fixture.project;
+        screen.permissions = fixture.permissions;
         let menu = |target, catalog, from| OpenMenu { local_x: 36., local_y: 36., world_x: 0., world_y: 0., target, catalog, from };
         match state {
             PreviewState::Plain => {}
@@ -143,6 +131,7 @@ impl WorkflowScreen {
             project: None,
             offers: Vec::new(),
             canvas,
+            permissions: WorkstreamPermissions::new(),
             loading: false,
             saving: false,
             generation: 0,
@@ -181,7 +170,6 @@ impl WorkflowScreen {
         }
     }
 
-    /// A `projects` hint. Skipped while a read or a save is in flight, or while a card is being dragged.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.saving || self.drag.is_some() || self.project_id.is_none() {
             return;
@@ -195,6 +183,12 @@ impl WorkflowScreen {
         let Some(id) = self.project_id.clone() else { return };
         let generation = self.generation;
         self.loading = true;
+        screen::fetch(
+            &client,
+            cx,
+            |client| client.workstream_permissions(),
+            |this, result, _| this.permissions = result.unwrap_or_default(),
+        );
         screen::fetch(
             &client,
             cx,
@@ -263,7 +257,6 @@ impl WorkflowScreen {
         );
     }
 
-    /// Save after an edit, or show why it was refused.
     fn settle<T>(&mut self, result: Result<T, autopilot_shared::projects::workflow_editor::EditError>, cx: &mut Context<Self>) {
         match result {
             Ok(_) => self.commit(cx),
@@ -409,13 +402,11 @@ impl WorkflowScreen {
                 let Some(local) = local else { return };
                 let world = self.viewport.to_world(local.0, local.1);
                 match self.canvas.id_at(self.canvas.hit(world.0, world.1)).map(str::to_owned) {
-                    // Back on the node it left: a loop when the node can make one, otherwise nothing.
                     Some(to) if to == from && !self.canvas.can_loop(&from) => {}
                     Some(to) => {
                         let result = self.canvas.connect(&from, &to);
                         self.settle(result, cx);
                     }
-                    // Released on empty canvas: choose a node to create there, connected to this line.
                     None => self.open_menu(local, world, MenuTarget::Canvas, Some(from)),
                 }
                 cx.notify();
@@ -534,8 +525,6 @@ impl WorkflowScreen {
         self.settle(result, cx);
     }
 
-    /// A picker context from the app-wide harness catalog and this project's
-    /// policy in effect, as every other harness choice builds it.
     fn with_picker<T>(&self, cx: &gpui::App, f: impl FnOnce(&PickerContext) -> T) -> Option<T> {
         let catalog = harness_picker::catalog(cx)?;
         let catalog = catalog.read(cx);
@@ -545,7 +534,6 @@ impl WorkflowScreen {
         Some(f(&ctx))
     }
 
-    /// Change a plugin step's harness from its saved choice, and save it.
     fn pick_harness(&mut self, node: String, change: impl FnOnce(&mut HarnessSelection, &PickerContext), cx: &mut Context<Self>) {
         let saved = self.canvas.node_details(&node).and_then(|details| details.harness);
         let picked = self.with_picker(cx, |ctx| {
@@ -674,7 +662,6 @@ impl WorkflowScreen {
             .collect();
         let pending = match (&self.drag, &self.menu) {
             (Some(Drag::Connect { from, x, y }), _) => Some((from.clone(), (*x, *y))),
-            // A line dropped on empty canvas stays drawn while its node is chosen.
             (_, Some(OpenMenu { from: Some(from), world_x, world_y, .. })) => Some((from.clone(), (*world_x, *world_y))),
             _ => None,
         };
@@ -870,7 +857,6 @@ impl WorkflowScreen {
         column.into_any_element()
     }
 
-    /// The panel beside the canvas for the selected node or line.
     fn inspector(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let body = match self.canvas.selection().cloned()? {
             Selection::Node(id) => self.node_inspector(self.canvas.node_details(&id)?, cx),
@@ -913,6 +899,9 @@ impl WorkflowScreen {
             .child(event_chips(&node.accepts, "Nothing"))
             .child(section_title("Sends"))
             .child(event_chips(&node.sends, "Nothing"));
+        if let Some(kind) = node.workstream_kind {
+            column = column.child(section_title("Permissions")).child(compact(kind, &self.permissions)).child(hint_text("Change them in Settings → Access."));
+        }
         if let Some(lead) = &node.reports_to {
             column = column.child(section_title(format!("Reports to {lead}")));
             let none = ActionChoice { event: "No report".into(), accepted: true };
@@ -955,8 +944,6 @@ impl WorkflowScreen {
         column.into_any_element()
     }
 
-    /// The harness this plugin step runs on: the shared picker, the project
-    /// default it uses without a choice, and why a saved choice cannot run.
     fn harness_control(&mut self, node: &NodeDetails, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let Some(catalog) = harness_picker::catalog(cx) else {
@@ -1114,7 +1101,6 @@ impl WorkflowScreen {
     }
 }
 
-/// The inspector's delete action for whatever is selected.
 fn delete_button(label: &'static str, disabled: bool, cx: &mut Context<WorkflowScreen>) -> AnyElement {
     div()
         .pt(px(6.))
@@ -1127,7 +1113,6 @@ fn delete_button(label: &'static str, disabled: bool, cx: &mut Context<WorkflowS
         .into_any_element()
 }
 
-/// One action in the inspector: chosen, choosable, or refused because the receiving node does not accept it.
 fn choice_row(
     id: String,
     choice: &ActionChoice,
@@ -1180,7 +1165,6 @@ fn number_label(value: f64) -> String {
     }
 }
 
-/// One line as painted.
 #[derive(Clone)]
 struct Line {
     points: Vec<(f64, f64)>,

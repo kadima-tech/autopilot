@@ -1,6 +1,3 @@
-//! `GET /api/agent/tools`: the run-scoped tools a harness can call, with the
-//! input each takes (`agent_tool_catalog.json`, as `routes.ts` listed them).
-
 use autopilot_contracts::discovery::ReproductionHow;
 use serde_json::{json, Value};
 

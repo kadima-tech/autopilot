@@ -1,5 +1,3 @@
-//! Settings → Layout: the main window's views and what fills each slot.
-
 use crate::{has_code, Section, Shared};
 use autopilot_kit::panel::{panel, prose};
 use autopilot_shared::layout::{Layout, KIND_VIEW};
@@ -34,9 +32,6 @@ impl LayoutSettings {
         Self { shared }
     }
 
-    /// Apply one change to the saved layout and send it. The revision makes
-    /// the control plane refuse an edit made against a layout that has since
-    /// changed on another computer.
     fn edit(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
         let mut layout = self.shared.app.config.layout.clone();
         change(&mut layout);

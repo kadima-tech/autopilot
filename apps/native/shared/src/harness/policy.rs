@@ -1,11 +1,8 @@
-//! `projectHarnessPolicy` and its readers from `packages/contracts`.
-
 use super::{normalize_model, SCRIPTED};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// The policy stored in `project.configuration`. `allowed` is `None` until
-/// the project narrows the fleet; an explicit list, even empty, is enforced.
+/// `allowed` is `None` until the project narrows the fleet; an explicit list, even empty, is enforced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessPolicy {
     pub allowed: Option<Vec<String>>,
@@ -14,22 +11,17 @@ pub struct HarnessPolicy {
     pub models: BTreeMap<String, String>,
     /// Routing is on unless the project explicitly turned it off.
     pub auto_route_models: bool,
-    /// Run on another allowed harness when the chosen one is unavailable;
-    /// on unless the project turned it off.
+    /// On unless the project turned it off.
     pub harness_fallback: bool,
-    /// Every tool call is allowed without asking. Off unless explicitly on;
-    /// port of `projectAutoApprovesTools` in `packages/contracts`.
+    /// Off unless explicitly on.
     pub auto_approve_tools: bool,
-    /// How a run on this project pays: `Some("subscription")`,
-    /// `Some("credits")` or `None` when the project has not chosen. The run
-    /// records the resolved choice before it spends.
+    /// `subscription`, `credits` or `None` when the project has not chosen.
     pub billing_mode: Option<String>,
 }
 
-/// `AUTO_APPROVE_TOOLS_KEY` from the contracts.
 pub use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
 
-/// The tool-approval choice a composer offers, off then on.
+/// Off then on.
 pub const TOOL_APPROVAL_LABELS: [&str; 2] = ["Ask before tools", "Auto-approve tools"];
 pub const TOOL_APPROVAL_HINT: &str =
     "Whether agents in this project run tool calls without asking you first";
@@ -41,9 +33,7 @@ impl Default for HarnessPolicy {
 }
 
 impl HarnessPolicy {
-    /// The contracts' `projectHarnessPolicy`, `projectAutoApprovesTools` and
-    /// `projectBillingMode`, read once. Older and alternate keys are read too,
-    /// so a save migrates them.
+    /// Older and alternate keys are read too, so a save migrates them.
     pub fn read(configuration: &Map<String, Value>) -> Self {
         let configuration = Value::Object(configuration.clone());
         let policy = autopilot_contracts::views::project_harness_policy(&configuration);
@@ -64,7 +54,7 @@ impl HarnessPolicy {
         }
     }
 
-    /// `projectAllowsHarness`: the scripted adapter is always allowed.
+    /// The scripted adapter is always allowed.
     pub fn allows_harness(&self, adapter: &str) -> bool {
         adapter == SCRIPTED
             || self
@@ -73,12 +63,10 @@ impl HarnessPolicy {
                 .is_none_or(|allowed| allowed.iter().any(|a| a == adapter))
     }
 
-    /// `projectHarnessAccount`: the profile id this project pins for an adapter.
     pub fn account(&self, adapter: &str) -> Option<&str> {
         self.accounts.get(adapter).map(String::as_str)
     }
 
-    /// `projectHarnessModel`: the saved model, normalised; `None` when unset.
     pub fn model(&self, adapter: &str) -> Option<String> {
         normalize_model(self.models.get(adapter)?, adapter)
     }

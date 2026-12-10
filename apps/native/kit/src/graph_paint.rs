@@ -1,17 +1,10 @@
-//! How the node canvases draw a line: dashes carried round bends and an
-//! arrowhead at the end. The workflow canvas and the routing canvas both draw
-//! their lines with these.
-
 use gpui::{point, px, Hsla, PathBuilder, Pixels, Point, Window};
 
 const ARROW: f32 = 7.;
 const DASH: f32 = 6.;
 
-/// Dashes along a line's points, carried round its bends.
 pub fn paint_dashed(window: &mut Window, points: &[Point<Pixels>], width: Pixels, ink: Hsla) {
     let mut path = PathBuilder::stroke(width);
-    // How far along the line the pen has come, where the next dash starts or
-    // stops, and whether the pen is down.
     let (mut walked, mut next, mut drawing) = (0., 0., false);
     for pair in points.windows(2) {
         let (x0, y0) = (f32::from(pair[0].x), f32::from(pair[0].y));
@@ -50,7 +43,6 @@ pub fn paint_dashed(window: &mut Window, points: &[Point<Pixels>], width: Pixels
     }
 }
 
-/// A filled arrowhead at the line's end, pointing the way the line arrives.
 pub fn paint_arrow(window: &mut Window, points: &[Point<Pixels>], ink: Hsla) {
     let Some(end) = points.last() else {
         return;

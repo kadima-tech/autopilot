@@ -1,7 +1,3 @@
-//! Which transcript rows arrived while the conversation was open, so only
-//! those fade in: opening a conversation, switching to another and loading
-//! older history must not animate hundreds of rows at once.
-
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -11,10 +7,6 @@ pub struct Arrivals {
 }
 
 impl Arrivals {
-    /// Take the transcript's row keys, oldest first. Keys that follow the
-    /// last row seen before are new arrivals; keys before it are older
-    /// history; a transcript sharing no row with the last one is another
-    /// conversation and starts over without animating.
     pub fn update<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
         let keys: Vec<&str> = keys.into_iter().collect();
         let last_known = keys.iter().rposition(|key| self.known.contains(*key));
@@ -30,7 +22,6 @@ impl Arrivals {
         }
     }
 
-    /// Whether the row `key` arrived after the conversation was shown.
     pub fn is_fresh(&self, key: &str) -> bool {
         self.fresh.contains(key)
     }

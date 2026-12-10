@@ -1,9 +1,4 @@
-//! The unified chat model (docs/architecture/04-chat-module.md).
-//!
-//! Every chat surface is described by a [`ChatSpec`] and rendered from
-//! [`ChatEntry`] rows. The projectors turn stored rows into entries; they are
-//! pure and deterministic so the API and the native client agree on the
-//! transcript.
+//! The unified chat model (docs/architecture/04-chat-module.md); projectors are pure so the API and native client agree on the transcript.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -139,8 +134,10 @@ pub enum HarnessQualify {
 pub struct HarnessPolicySpec {
     pub allow_open_shell: bool,
     pub allow_per_turn_override: bool,
+    /// Design filters candidates by mode/skill-pack support before the global order applies.
     #[contract(optional)]
     pub qualify: Option<HarnessQualify>,
+    /// A follow-up keeps the previous turn's harness only while the project policy still allows it.
     pub inherit_from_previous_turn: bool,
 }
 
@@ -151,6 +148,8 @@ pub struct ComposerPlaceholders {
     pub locked: String,
 }
 
+/// Enter sends, Shift+Enter inserts a newline and Cmd/Ctrl+Enter sends now (interrupting) on every
+/// surface.
 #[view]
 pub struct ComposerSpec {
     pub attachments: bool,
@@ -225,6 +224,7 @@ pub struct ChatTurnState {
     pub status: ChatTurnStatus,
     pub adapter: String,
     pub model: String,
+    /// The imported account the turn runs under; null for the ambient config.
     #[contract(optional)]
     pub profile_id: Option<Option<String>>,
     pub error: Option<String>,
@@ -242,7 +242,11 @@ pub struct ChatActivity {
     pub latest: String,
     pub summary: String,
     pub live: bool,
+    /// The burst's duration. While `live`, clients tick it from the entry's `createdAt` (its first
+    /// action); once finished it is the stored span from that action to the event that ended the
+    /// burst (a message, run status or the last action).
     pub duration: String,
+    /// One entry per folded event, for the expanded view.
     pub entries: Vec<ChatEntry>,
 }
 
@@ -291,8 +295,7 @@ pub struct ChatEntry {
     /// A user message that waited behind a running turn.
     #[contract(optional)]
     pub delivery: Option<ChatDelivery>,
-    /// The agent that wrote a user-role message (the Head of Product or a PM
-    /// instructing another agent), by name. Absent on the user's own messages.
+    /// The agent that wrote a user-role message, by name; absent on the user's own messages.
     #[contract(optional)]
     pub author: Option<String>,
 }
@@ -316,10 +319,6 @@ impl ChatEntry {
         }
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* Pending messages: queue and steer                                   */
-/* ------------------------------------------------------------------ */
 
 /// Recorded on a delivered `user.message` that waited as a pending message.
 #[view]
@@ -366,13 +365,13 @@ pub fn delivery_note(delivery: Option<&ChatDelivery>) -> Option<&'static str> {
     })
 }
 
-/// The harness a user explicitly chose for a chat (`chat.harness.select`):
-/// kept until changed, on every client, and used by turns sent without one.
+/// The harness a user chose for a chat (`chat.harness.select`), used by turns sent without one.
 #[view]
 pub struct ChatHarnessChoice {
     pub adapter: String,
     /// `None` is the project's account for the harness.
     pub profile_id: Option<String>,
+    /// `null` leaves the model to the project's saved one or the harness default.
     pub model: Option<String>,
 }
 
@@ -383,6 +382,7 @@ pub struct ChatView {
     pub turn: Option<ChatTurnState>,
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
+    /// Messages accepted but not yet delivered, in delivery order.
     pub pending: Vec<ChatPendingMessage>,
     /// The explicit harness choice; `None` is the surface's default routing.
     pub harness: Option<ChatHarnessChoice>,
@@ -390,10 +390,6 @@ pub struct ChatView {
     #[contract(optional)]
     pub version: Option<i64>,
 }
-
-/* ------------------------------------------------------------------ */
-/* Projection core                                                     */
-/* ------------------------------------------------------------------ */
 
 /// A stored chat event row, as every surface records it.
 #[view]
@@ -419,8 +415,7 @@ pub struct ChatStoredEvent {
     pub actor_id: String,
 }
 
-/// The surface-specific part of a projection; ordering, folding activity
-/// bursts and interleaving are shared.
+/// The surface-specific part of a projection; ordering, burst folding and interleaving are shared.
 pub trait ChatProjection {
     type State;
     /// Rows the transcript shows.
@@ -447,7 +442,7 @@ fn ms(text: &str) -> f64 {
     crate::js::parse_date_ms(text).unwrap_or(f64::NAN)
 }
 
-/// `Date.parse(a) - Date.parse(b) || a.localeCompare(b)` for sorting.
+/// By time, then by key when the times are equal or unparseable.
 fn by_time_then(a_time: &str, b_time: &str, a_key: &str, b_key: &str) -> std::cmp::Ordering {
     let diff = ms(a_time) - ms(b_time);
     if diff.is_nan() || diff == 0.0 {
@@ -512,8 +507,7 @@ pub fn chat_entries_from_events<P: ChatProjection>(strategy: &P, events: &[ChatE
     entries
 }
 
-/// One row per tool call: a later `tool.call` with the same turn and `callId`
-/// folds into the first, which keeps its place in the transcript.
+/// A later `tool.call` with the same turn and `callId` folds into the first, which keeps its place.
 fn fold_tool_calls(rows: Vec<ChatEventRow>) -> Vec<ChatEventRow> {
     let mut calls: HashMap<String, usize> = HashMap::new();
     let mut folded: Vec<ChatEventRow> = Vec::with_capacity(rows.len());
@@ -551,11 +545,7 @@ fn fold_tool_calls(rows: Vec<ChatEventRow>) -> Vec<ChatEventRow> {
     folded
 }
 
-/// Whether an `agent.message` whose text is `next_text` continues `previous`,
-/// the turn's newest `agent.message` payload: it is still streaming
-/// (`partial: true`, which only a streaming harness such as Grok sets) and
-/// the new text extends what it said so far. The control plane then
-/// rewrites that row instead of storing another, and a transcript shows one.
+/// `previous` is still `partial: true` (only streaming harnesses such as Grok set it) and `next_text` extends it.
 pub fn continues_streamed_message(previous: &Map<String, Value>, next_text: &str) -> bool {
     if previous.get("partial") != Some(&Value::Bool(true)) {
         return false;
@@ -563,10 +553,7 @@ pub fn continues_streamed_message(previous: &Map<String, Value>, next_text: &str
     previous.get("text").and_then(Value::as_str).is_some_and(|said| !said.is_empty() && next_text.starts_with(said))
 }
 
-/// One row per streamed message: an `agent.message` that continues the
-/// turn's open (partial) one replaces its payload and keeps its place, seq
-/// and key, so rows stored apart (before the control plane rewrote them in
-/// place) still read as the one message that grew.
+/// An `agent.message` continuing the turn's open partial one replaces its payload and keeps its place, seq and key.
 fn fold_streamed_messages(rows: Vec<ChatEventRow>) -> Vec<ChatEventRow> {
     let mut open: HashMap<String, usize> = HashMap::new();
     let mut folded: Vec<ChatEventRow> = Vec::with_capacity(rows.len());
@@ -640,8 +627,7 @@ pub enum ToolCallShow {
     Intent,
 }
 
-/// The one place a `tool.call` payload becomes what a chat shows. `Intent` surfaces (PM, breakout, Head of
-/// Product) never get its arguments, command, output, read range or diff.
+/// `Intent` surfaces (PM, breakout, Head of Product) never get a tool call's arguments, command, output, read range or diff.
 pub fn tool_call_view(payload: &Map<String, Value>, show: ToolCallShow) -> Value {
     let finite = |key: &str| payload.get(key).filter(|value| value.as_f64().is_some_and(f64::is_finite)).cloned();
     let phase = payload.get("phase").and_then(Value::as_str);
@@ -730,7 +716,6 @@ fn activity_entry(rows: &[ChatEventRow], live: bool, ended_by: Option<&ChatEvent
     entry
 }
 
-/// `value == null ? fallback : String(value)`.
 fn str_or(value: Option<&Value>, fallback: &str) -> String {
     crate::js::to_string(value).unwrap_or_else(|| fallback.to_string())
 }
@@ -739,7 +724,6 @@ fn s(value: Option<&Value>) -> String {
     str_or(value, "")
 }
 
-/// `payload.key ?? fallback`, then `String()`.
 fn str_default(payload: &Map<String, Value>, key: &str, fallback: &str) -> String {
     match payload.get(key).filter(|value| !value.is_null()) {
         Some(value) => s(Some(value)),
@@ -914,9 +898,7 @@ fn message_entry(row: &ChatEventRow) -> ChatEntry {
     entry
 }
 
-/// One agent-to-agent exchange's line in a main conversation. The row names
-/// only the thread and exchange; the API fills in the two agents, where the
-/// exchange stands and the thread behind it (`AgentThreadView`).
+/// The row names only the thread and exchange; the API fills in the rest of the `AgentThreadView`.
 fn agent_thread_entry(row: &ChatEventRow) -> ChatEntry {
     let p = &row.payload;
     widget_entry(row, ChatRole::System, WidgetKind::AgentThread, json!({ "threadId": s(p.get("threadId")), "exchangeId": s(p.get("exchangeId")) }), None)
@@ -932,16 +914,10 @@ fn payload_value(row: &ChatEventRow) -> Value {
     Value::Object(row.payload.clone())
 }
 
-/* ------------------------------------------------------------------ */
-/* Workstream                                                          */
-/* ------------------------------------------------------------------ */
-
 /// Events the model emits while it works; they fold into one burst.
 pub const WORKSTREAM_ACTIVITY_TYPES: &[&str] = &["run.progress", "agent.thinking", "tool.call", "file.changed", "git.commit", "test.result"];
 
-/// What an agent's turn reports that a workstream transcript shows: its
-/// activity, messages and images. A workflow node's turn keeps exactly these
-/// on its step workstream, so they render as an engineering run's do.
+/// The turn events a workstream transcript shows; a workflow node's turn keeps exactly these on its step workstream.
 pub const AGENT_TURN_TYPES: &[&str] = &[
     "run.progress",
     "agent.thinking",
@@ -961,10 +937,7 @@ pub const STEP_RAN_QUIETLY: &str = "The agent ran but reported no turns.";
 /// A finished workflow step from before node turns were kept on its workstream.
 pub const STEP_TURNS_NOT_RECORDED: &str = "No agent turns were recorded: this step ran before node runs kept them.";
 
-/// What a finished workflow step's transcript says when it shows no agent
-/// turns, and the `step.status` row it follows: that the step never ran, ran
-/// without a word, or ran before its turns were kept. None while it is still
-/// queued or running, when it shows turns, or on a workstream that is not a step.
+/// The note a finished step without agent turns shows, and the `step.status` row it follows.
 pub fn step_turns_note(rows: &[ChatEventRow]) -> Option<(&ChatEventRow, &'static str)> {
     let status = |row: &ChatEventRow| s(row.payload.get("status"));
     let statuses: Vec<&ChatEventRow> = rows.iter().filter(|row| row.kind == "step.status").collect();
@@ -1177,7 +1150,6 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
     }]
 }
 
-/// The workstream transcript.
 pub struct WorkstreamProjection;
 
 impl ChatProjection for WorkstreamProjection {
@@ -1221,10 +1193,6 @@ pub fn chat_entries_from_workstream_events(events: &[crate::events::StoredEvent]
     chat_entries_from_events(&WorkstreamProjection, &rows, live)
 }
 
-/* ------------------------------------------------------------------ */
-/* Planning and breakout                                               */
-/* ------------------------------------------------------------------ */
-
 pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "user.message",
     "agent.message",
@@ -1244,8 +1212,7 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     AGENT_THREAD_EVENT,
 ];
 
-/// What an intent-only surface folds into its activity burst: the control
-/// plane's `agent.progress` lines and tool calls with their content withheld.
+/// `agent.progress` lines and tool calls with their content withheld.
 pub const INTENT_ACTIVITY_TYPES: &[&str] = &["agent.progress", "tool.call"];
 
 pub fn intent_activity_entries(row: &ChatEventRow) -> Vec<ChatEntry> {
@@ -1337,7 +1304,6 @@ fn refinement_data(session: &NoteRefinementSession, actions: &[PlanningAction], 
     json!({ "session": session, "actions": actions, "workingSession": working_session })
 }
 
-/// The PM and breakout transcript.
 pub struct PlanningProjection {
     pub context: PlanningProjectionContext,
 }
@@ -1410,8 +1376,7 @@ impl ChatProjection for PlanningProjection {
                 let breakout_id = p.get("breakoutId");
                 let matches = |item: &PlanningBreakout| breakout_id == Some(&Value::String(item.id.clone()));
                 let linked = context.breakouts.iter().find(|item| matches(item)).or(context.breakout.as_ref().filter(|item| matches(item)));
-                // A returned breakout is one card at its return point; inside the
-                // breakout itself the banner already shows the return.
+                // Inside the breakout itself the banner already shows the return.
                 if row.kind == "breakout.opened" && linked.is_some_and(|item| item.status == PlanningBreakoutStatus::Returned) {
                     return vec![];
                 }
@@ -1528,10 +1493,6 @@ pub fn chat_entries_from_planning(
     let rows: Vec<ChatEventRow> = events.iter().map(chat_row_from_planning_event).collect();
     chat_entries_from_events(&PlanningProjection { context }, &rows, live)
 }
-
-/* ------------------------------------------------------------------ */
-/* Design (legacy derived conversations)                               */
-/* ------------------------------------------------------------------ */
 
 fn design_stage_summary(version: &DesignVersionView) -> String {
     let artifact = &version.artifact;
@@ -1719,8 +1680,7 @@ impl ChatProjection for DesignStreamProjection {
     }
 }
 
-/// A design review whose turns recorded their agent stream; the review record
-/// still owns the brief, stage outputs and gates, placed among the rows by time.
+/// The review record still owns the brief, stage outputs and gates, placed among the rows by time.
 pub fn chat_entries_from_design_events(
     review: &DesignReviewView,
     rows: &[ChatEventRow],
@@ -2082,7 +2042,6 @@ mod tests {
         );
     }
 
-    /* Workstream: DetailPane parity, classification and timing ---------- */
 
     fn workstream_fixture() -> Value {
         serde_json::from_str(include_str!("../data/fixtures/workstream-events.json")).expect("workstream-events.json parses")
@@ -2092,7 +2051,7 @@ mod tests {
         serde_json::from_value(events.clone()).unwrap()
     }
 
-    /// The shape the former workbench's DetailPane grouped events into.
+    /// Activity grouped as a detail pane shows it.
     fn detail_pane_shape(entries: &[ChatEntry]) -> Value {
         Value::Array(
             entries
@@ -2181,7 +2140,6 @@ mod tests {
         assert_eq!(format_elapsed(start, now + 3_600_000.0), "1h 0m");
     }
 
-    /* Planning ----------------------------------------------------------- */
 
     fn at_minute(minute: u32) -> String {
         format!("2026-11-11T10:{minute:02}:00.000Z")
@@ -2358,7 +2316,6 @@ mod tests {
         assert_eq!(entries.iter().find(|entry| entry.key == "event-50").unwrap().attachments, Some(vec![image]));
     }
 
-    /* Design ------------------------------------------------------------- */
 
     fn design_version(id: &str, stage: &str, minute: u32, artifact: Value) -> Value {
         let mut body = json!({ "kind": stage, "format": "markdown", "title": format!("{stage} output"), "body": "## Heading\n\nThe first paragraph." });

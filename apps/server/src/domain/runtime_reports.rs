@@ -1,11 +1,3 @@
-//! What a worker reports about its own machine, written into its
-//! `runtimes.capabilities` without touching the rest of the report: an
-//! OpenShell install's sandbox, a model refresh's catalogs, which account
-//! credentials it could open, and the allowance it read for each account.
-//! Port of `recordSandbox`, `recordModelCatalogs`,
-//! `recordCredentialReadiness` and `recordProfileUsage` in
-//! `apps/api/src/domain/worker-hub.ts`.
-
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{Map, Value};
@@ -27,20 +19,18 @@ async fn save(db: &PgPool, runtime_id: &str, capabilities: Map<String, Value>) -
     Ok(())
 }
 
-/// Tell open clients the runtimes changed (the `runtime` hint).
 pub async fn announce(db: &PgPool) -> sqlx::Result<()> {
     let mut conn = db.acquire().await?;
     crate::stream::publish_hint(&mut conn, StreamHintKind::Runtime).await
 }
 
-/// Replace just the reported sandbox capability.
 pub async fn record_sandbox(db: &PgPool, runtime_id: &str, sandbox: &Value) -> sqlx::Result<()> {
     let mut caps = capabilities(db, runtime_id).await?;
     caps.insert("sandbox".into(), sandbox.clone());
     save(db, runtime_id, caps).await
 }
 
-/// Replace just the refreshed model catalogs, keeping a last usable list.
+/// Keeps a last usable list.
 pub async fn record_model_catalogs(db: &PgPool, runtime_id: &str, catalogs: &Map<String, Value>) -> sqlx::Result<()> {
     let mut caps = capabilities(db, runtime_id).await?;
     let harnesses: Vec<Value> = caps
@@ -61,7 +51,7 @@ pub async fn record_model_catalogs(db: &PgPool, runtime_id: &str, catalogs: &Map
     save(db, runtime_id, caps).await
 }
 
-/// Which profile credentials this runtime could decrypt, never their values.
+/// Never their values.
 pub async fn record_credential_readiness(db: &PgPool, runtime_id: &str, reports: &[Value]) -> sqlx::Result<()> {
     if reports.is_empty() {
         return Ok(());
@@ -81,7 +71,7 @@ pub async fn record_credential_readiness(db: &PgPool, runtime_id: &str, reports:
     save(db, runtime_id, caps).await
 }
 
-/// The allowance this runtime read for each configured account, never a credential.
+/// Never a credential.
 pub async fn record_profile_usage(db: &PgPool, runtime_id: &str, reports: &[Value]) -> anyhow::Result<()> {
     if reports.is_empty() {
         return Ok(());

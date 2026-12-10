@@ -1,10 +1,4 @@
-//! Virtual machines through Tart (<https://tart.run>), the command-line
-//! front end to Apple's Virtualization.framework on Apple Silicon.
-//!
-//! Tart is the user's install (Homebrew `cirruslabs/cli/tart`), never
-//! bundled. Every machine the worker makes is named with
-//! [`super::NAME_PREFIX`], so one left by a worker that crashed is found and deleted
-//! when the next one starts.
+//! macOS guests through Tart (the user's Homebrew install, never bundled).
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,13 +12,12 @@ use tokio::process::{Child, Command};
 
 use super::prepare;
 
-/// The folder the run's checkout is shared as, read-only.
+/// Read-only.
 pub const SHARE_TAG: &str = "worktree";
 
 /// Where a macOS guest mounts the shared folders.
 pub const GUEST_SHARE_ROOT: &str = "/Volumes/My Shared Files";
 
-/// Why this computer cannot run a virtual desktop, or `None` when it can.
 pub fn host_unsupported() -> Option<String> {
     if !(cfg!(target_os = "macos") && cfg!(target_arch = "aarch64")) {
         return Some(format!(
@@ -41,7 +34,6 @@ pub struct Tart {
     bin: PathBuf,
 }
 
-/// One machine as `tart list` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub name: String,
@@ -50,7 +42,7 @@ pub struct Listed {
 }
 
 impl Tart {
-    /// The installed `tart`, or what to do without one.
+    /// `Err` says what to do without one.
     pub fn find() -> Result<Self, String> {
         if let Some(reason) = host_unsupported() {
             return Err(reason);
@@ -70,7 +62,6 @@ impl Tart {
         command::output(&self.program(), args, CommandOptions { timeout: Some(timeout), ..Default::default() }).await
     }
 
-    /// Every machine Tart knows on this computer.
     pub async fn list(&self) -> Result<Vec<Listed>> {
         let out = self.tart(&["list", "--format", "json"], Duration::from_secs(30)).await;
         if !out.ok() {
@@ -79,17 +70,14 @@ impl Tart {
         Ok(parse_list(&out.stdout))
     }
 
-    /// Whether `image` is already on this computer.
     pub async fn has_image(&self, image: &str) -> Result<bool> {
         Ok(self.list().await?.iter().any(|vm| vm.name == image))
     }
 
-    /// Machines running now, by name.
     pub async fn running(&self) -> Result<Vec<String>> {
         Ok(self.list().await?.into_iter().filter(|vm| vm.running).map(|vm| vm.name).collect())
     }
 
-    /// A copy-on-write clone of `image` named `name`.
     pub async fn clone_image(&self, image: &str, name: &str) -> Result<()> {
         let out = self.tart(&["clone", image, name], Duration::from_secs(600)).await;
         if !out.ok() {
@@ -98,7 +86,7 @@ impl Tart {
         Ok(())
     }
 
-    /// Boot `name` with no window on the host: its screen is served over VNC on loopback.
+    /// No window on the host: the screen is served over VNC on loopback.
     pub fn spawn_run(&self, name: &str, share: Option<&Path>) -> Result<Child> {
         let mut command = Command::new(&self.bin);
         command.args(["run", name, "--no-graphics", "--vnc-experimental", "--no-audio", "--no-clipboard"]);
@@ -109,7 +97,7 @@ impl Tart {
         command.spawn().map_err(|err| anyhow!("could not start tart: {err}"))
     }
 
-    /// The machine's address on the host-only network.
+    /// On the host-only network.
     pub async fn ip(&self, name: &str) -> Result<String> {
         let out = self.tart(&["ip", name, "--wait", "180"], Duration::from_secs(200)).await;
         let ip = out.stdout.trim();
@@ -119,13 +107,13 @@ impl Tart {
         Ok(ip.to_owned())
     }
 
-    /// Stop and delete `name`; whatever is already gone is fine.
+    /// Whatever is already gone is fine.
     pub async fn destroy(&self, name: &str) {
         let _ = self.tart(&["stop", name, "--timeout", "5"], Duration::from_secs(60)).await;
         let _ = self.tart(&["delete", name], Duration::from_secs(120)).await;
     }
 
-    /// Pull `image` in the background, once; [`pull_status`] reports how far it got.
+    /// Once, in the background; [`pull_status`] reports how far it got.
     pub fn start_pull(&self, image: &str) {
         let (bin, image) = (self.bin.clone(), image.to_owned());
         prepare::start(&pull_key(&image), move |progress| async move {
@@ -138,12 +126,12 @@ fn pull_key(image: &str) -> String {
     format!("tart:{image}")
 }
 
-/// How a pull of `image` is going: `None` when none runs or ran.
+/// `None` when none runs or ran.
 pub fn pull_status(image: &str) -> Option<Result<String, String>> {
     prepare::status(&pull_key(image))
 }
 
-/// Forget a failed pull so the next start tries again.
+/// So the next start tries again.
 pub fn forget_failed_pull(image: &str) {
     prepare::forget_failed(&pull_key(image))
 }
@@ -153,7 +141,7 @@ fn last_line(out: &CommandOutput) -> String {
     text.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("no output").trim().to_owned()
 }
 
-/// `tart list --format json`, read leniently.
+/// Read leniently.
 pub fn parse_list(text: &str) -> Vec<Listed> {
     let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(text) else { return Vec::new() };
     entries
@@ -168,14 +156,12 @@ pub fn parse_list(text: &str) -> Vec<Listed> {
         .collect()
 }
 
-/// Turn Virtualization.framework's refusal of another guest into what the agent should do.
 pub fn limit_message(output: &str, limit: usize) -> Option<String> {
     let line = output.lines().find(|line| line.contains("exceeds the system limit"))?;
     let others = line.split_once("other running VMs:").map(|(_, rest)| rest.trim().trim_end_matches(')').trim().to_owned()).unwrap_or_default();
     Some(limit_refusal(limit, &others))
 }
 
-/// The refusal when this Mac already runs as many macOS guests as Apple allows.
 pub fn limit_refusal(limit: usize, running: &str) -> String {
     let named = if running.is_empty() { String::new() } else { format!(" ({running})") };
     format!(

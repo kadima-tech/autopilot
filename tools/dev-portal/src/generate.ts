@@ -1,8 +1,3 @@
-/**
- * Everything `pnpm docs:generate` writes and `pnpm docs:check` verifies, in
- * one pass: the generated reference pages, the generated regions inside
- * hand-written pages, and the problems every check found.
- */
 import { readdirSync } from "node:fs";
 import { PAGE_CHECKS } from "./checks";
 import { COMMANDS_PAGE, readCommands, renderCommandsPage } from "./commands";
@@ -19,7 +14,6 @@ import { abs, exists, existsOnDisk, read, setPendingFiles } from "./repo";
 export const REFERENCE_DIR = "docs/portal/reference";
 
 export interface Generation {
-  /** Every file the generator owns, with the content it should have. */
   files: Map<string, string>;
   problems: Problem[];
 }
@@ -43,7 +37,6 @@ export function generate(): Generation {
   const contents = (file: string) => files.get(file) ?? read(file);
   problems.push(...tagged("portal", checkPortal(portal, contents)));
 
-  // Generated regions in the hand-written pages.
   for (const page of pages) {
     if (!page.file || files.has(page.file) || !exists(page.file)) continue;
     const file = page.file;

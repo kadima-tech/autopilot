@@ -1,12 +1,4 @@
-//! The allowance of each configured account.
-//!
-//! A configured account carries its own credential (a vault secret, or a
-//! subscription the credential broker holds), so no machine has a sign-in
-//! folder for it and the folder probes in `instances.rs` never see it. This
-//! reads each account's allowance with that credential instead: a vault
-//! secret is decrypted in memory, a broker account gets a short-lived token
-//! from the control plane, and the harness's `credential_usage` hook asks the
-//! provider. Nothing secret is kept, logged or reported; only the allowance is.
+//! Allowances of configured accounts, read with their own credential (vault secret or broker token); only the allowance is reported.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,19 +20,16 @@ use crate::state::Shared;
 
 const BROKER_TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A minted broker token for one account, or why there is none.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrokerTokenAnswer {
     Ok { access_token: String, account_id: Option<String>, plan: Option<String> },
     Failed(String),
 }
 
-/// What this runtime may read the allowance of, and what it last reported.
 #[derive(Default)]
 pub struct ProfileUsage {
-    /// Vault credentials that decrypt here, as ciphertext.
+    /// As ciphertext.
     credentials: Mutex<Vec<HarnessCredentialProbe>>,
-    /// Broker-held accounts this runtime may ask a token for.
     broker_profiles: Mutex<Vec<BrokerUsageProfile>>,
     last_signature: Mutex<String>,
     reading: AtomicBool,
@@ -48,14 +37,13 @@ pub struct ProfileUsage {
 }
 
 impl ProfileUsage {
-    /// A new vault delivery: these are the accounts to read from now on.
     pub fn replace(&self, credentials: Vec<HarnessCredentialProbe>, broker_profiles: Vec<BrokerUsageProfile>) {
         *self.credentials.lock().unwrap_or_else(|p| p.into_inner()) = credentials;
         *self.broker_profiles.lock().unwrap_or_else(|p| p.into_inner()) = broker_profiles;
         self.last_signature.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
-    /// Forget what was read for every known account: a credential may have changed.
+    /// A credential may have changed.
     pub fn forget(&self) {
         let ids: Vec<String> = self
             .credentials
@@ -70,7 +58,6 @@ impl ProfileUsage {
         }
     }
 
-    /// Settle a broker token request from its `broker.token.result`.
     pub fn answer(&self, result: BrokerTokenResult) {
         let Some(sender) = self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&result.request_id) else { return };
         let answer = match result.access_token.filter(|token| result.ok && !token.is_empty()) {
@@ -89,7 +76,6 @@ fn cache_key(profile_id: &str) -> String {
     format!("profile:{profile_id}")
 }
 
-/// What to say when a harness cannot read the allowance of this kind of credential.
 pub fn no_usage_source(kind: &str) -> HarnessUsage {
     let method = harness_credential_methods().into_iter().map(|(_, method)| method).find(|method| method.kind.as_deref() == Some(kind));
     match method {
@@ -147,8 +133,7 @@ async fn broker_usage(shared: &Arc<Shared>, profile: &BrokerUsageProfile) -> Har
     .await
 }
 
-/// Ask the control plane for a broker token over this runtime's socket; an
-/// unanswered request fails after a timeout rather than holding the read.
+/// An unanswered request fails after a timeout rather than holding the read.
 async fn request_broker_token(shared: &Arc<Shared>, profile_id: &str) -> BrokerTokenAnswer {
     let mut id = [0u8; 16];
     let _ = getrandom::getrandom(&mut id);
@@ -172,16 +157,14 @@ async fn request_broker_token(shared: &Arc<Shared>, profile_id: &str) -> BrokerT
     }
 }
 
-/// Change signature of a set of reports, so an unchanged allowance is not sent again.
+/// An unchanged allowance is not sent again.
 pub fn profile_usage_signature(reports: &[ProfileUsageReport]) -> String {
     let mut rows: Vec<String> = reports.iter().map(|report| format!("{}:{}", report.profile_id, usage_signature(&report.usage))).collect();
     rows.sort();
     rows.join("|")
 }
 
-/// Read every configured account's allowance and report it when it changed.
-/// Runs after the vault arrives and on every rescan; the usage cache keeps
-/// provider calls to one per account per cooldown, and one read runs at a time.
+/// One read runs at a time; the usage cache limits provider calls to one per account per cooldown.
 pub async fn report(shared: Arc<Shared>) {
     let credentials = shared.usage.credentials.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let brokers = shared.usage.broker_profiles.lock().unwrap_or_else(|p| p.into_inner()).clone();

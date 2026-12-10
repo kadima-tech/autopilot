@@ -1,38 +1,16 @@
-//! The window's navigation: an All Projects view at the top, and a Project
-//! view whose sub-views come from that project's stored workflow
-//! ([`crate::projects::workflow`]).
-//!
-//! - The rail's home tile is All Projects: the portfolio, the view the
-//!   layout routes `project.close` to. It has no sub-views, so the navbar
-//!   shows no tabs for it.
-//! - A project's navbar tabs list the project's workflow nodes in order, each
-//!   shown by the view its node names, then the Workflow editor. A project
-//!   that has not saved a workflow, or whose workflow is not read yet, uses
-//!   the default (Planning leading Engineering, Design and Canvas). A saved
-//!   workflow lists only its own nodes.
-//!
-//! A sub-view is the layout's view for the node's contribution when the
-//! layout has one (so it keeps its id, title override and shortcut), else an
-//! entry made here whose id is the contribution itself, so one view of each
-//! kind serves every project and a view the layout leaves out (Canvas, by
-//! default) still opens.
-
 use crate::layout::{LayoutView, WorkspaceConfig, KIND_NODE, KIND_VIEW};
 use crate::projects::workflow::{default_project_workflow, ProjectWorkflow};
 use crate::projects::workflow_editor;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use std::collections::{BTreeMap, HashMap};
 
-/// The rail's home tile: the portfolio.
 pub const ALL_PROJECTS: &str = "All Projects";
 
-/// One entry of the views toggle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NavView {
-    /// The layout entry that shows it; `entry.id` is its route id.
+    /// `entry.id` is its route id.
     pub entry: LayoutView,
     pub title: String,
-    /// The workflow node it comes from, for a project's sub-view.
     pub node: Option<String>,
     /// The Project Lead's sub-view (Planning).
     pub lead: bool,
@@ -44,8 +22,6 @@ impl NavView {
     }
 }
 
-/// The view that shows `contribution`: the layout's main view for it, else an
-/// entry keyed by the contribution.
 fn entry_for(config: &WorkspaceConfig, contribution: &str) -> LayoutView {
     config
         .resolved
@@ -55,8 +31,7 @@ fn entry_for(config: &WorkspaceConfig, contribution: &str) -> LayoutView {
         .unwrap_or_else(|| LayoutView::main(contribution, contribution))
 }
 
-/// Whether the plugin is installed and switched off. A plugin the
-/// configuration does not list is not known to be off.
+/// A plugin the configuration does not list is not known to be off.
 fn disabled(config: &WorkspaceConfig, plugin: &str) -> bool {
     config
         .plugins
@@ -91,9 +66,7 @@ fn opened_view<'a>(config: &WorkspaceConfig, node: &'a ProjectWorkflowNode) -> O
     Some(view)
 }
 
-/// A project's sub-views, in the workflow's order. Only nodes the project
-/// listed are shown. A node whose plugin is switched off is left out, and
-/// nothing is added in its place.
+/// A node whose plugin is switched off is left out, and nothing is added in its place.
 pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Vec<NavView> {
     let mut views: Vec<NavView> = Vec::new();
     let lead_id = workflow.entry.as_deref().or_else(|| workflow.lead().map(|node| node.id.as_str()));
@@ -127,8 +100,6 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
     views
 }
 
-/// All Projects' one view: the portfolio, the view the layout routes
-/// `portfolio` (an intent) to.
 pub fn top_level_views(config: &WorkspaceConfig, portfolio: &str) -> Vec<NavView> {
     config
         .resolved
@@ -143,8 +114,6 @@ pub fn top_level_views(config: &WorkspaceConfig, portfolio: &str) -> Vec<NavView
         .collect()
 }
 
-/// Where a scope opens: `remembered` when it is still one of `views`, else
-/// the lead, else the first.
 pub fn start_view<'a>(views: &'a [NavView], remembered: Option<&str>) -> Option<&'a NavView> {
     remembered
         .and_then(|id| views.iter().find(|view| view.id() == id))
@@ -152,8 +121,7 @@ pub fn start_view<'a>(views: &'a [NavView], remembered: Option<&str>) -> Option<
         .or_else(|| views.first())
 }
 
-/// The sub-view `id` names: by route id, or by workflow node id (so
-/// `--screen canvas` finds the Canvas sub-view the layout does not list).
+/// By route id or workflow node id, so `--screen canvas` finds the Canvas sub-view the layout does not list.
 pub fn find<'a>(views: &'a [NavView], id: &str) -> Option<&'a NavView> {
     views
         .iter()
@@ -161,8 +129,7 @@ pub fn find<'a>(views: &'a [NavView], id: &str) -> Option<&'a NavView> {
         .or_else(|| views.iter().find(|view| view.node.as_deref() == Some(id)))
 }
 
-/// The toggle's entries and the selected one. A view the workflow did not
-/// list is not added: the toggle shows the project's nodes and nothing else.
+/// A view the workflow did not list is not added.
 pub fn toggle(views: Vec<NavView>, active: Option<NavView>) -> (Vec<NavView>, Option<usize>) {
     let selected = active.as_ref().and_then(|active| views.iter().position(|view| view.id() == active.id()));
     (views, selected)
@@ -185,7 +152,6 @@ fn node_handles(config: &WorkspaceConfig, node: &ProjectWorkflowNode) -> Vec<Str
     handles
 }
 
-/// The sub-view a project's workflow gives `intent`, when one of its nodes handles it.
 pub fn intent_target(workflow: &ProjectWorkflow, config: &WorkspaceConfig, intent: &str) -> Option<String> {
     project_views(workflow, config).into_iter().find(|view| {
         let Some(node_id) = view.node.as_deref() else { return false };
@@ -194,15 +160,13 @@ pub fn intent_target(workflow: &ProjectWorkflow, config: &WorkspaceConfig, inten
     }).map(|view| view.id().to_owned())
 }
 
-/// Whether any installed node container receives `intent`. Layout intents that
-/// are not a node's are unaffected.
 pub fn is_node_intent(config: &WorkspaceConfig, intent: &str) -> bool {
     config.plugins.iter().any(|plugin| {
         plugin.manifest.contributes.iter().any(|contribution| contribution.kind == KIND_NODE && contribution.handles.iter().any(|handle| handle == intent))
     })
 }
 
-/// Each project's workflow as last read. A project not read yet has the default.
+/// A project not read yet has the default.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectWorkflows {
     read: HashMap<String, ProjectWorkflow>,
@@ -217,21 +181,18 @@ impl ProjectWorkflows {
         self.read.contains_key(project)
     }
 
-    /// Record a read. `true` when the project's sub-views may have changed.
+    /// `true` when the project's sub-views may have changed.
     pub fn set(&mut self, project: &str, workflow: ProjectWorkflow) -> bool {
         let changed = self.get(project) != &workflow;
         self.read.insert(project.to_owned(), workflow);
         changed
     }
 
-    /// Every workflow known, the default included: what a view id may be
-    /// resolved against.
     pub fn all(&self) -> impl Iterator<Item = &ProjectWorkflow> {
         std::iter::once(default_project_workflow()).chain(self.read.values())
     }
 }
 
-/// The sub-view each project showed last, by project id: what its tab opens on.
 pub type RememberedViews = BTreeMap<String, String>;
 
 #[cfg(test)]
@@ -274,8 +235,7 @@ mod tests {
     fn the_default_workflow_reaches_planning_engineering_design_and_canvas() {
         let config = WorkspaceConfig::default();
         let views = project_views(default_project_workflow(), &config);
-        // Planning, Engineering and Design keep their layout ids; Canvas is
-        // off the default layout and opens by its contribution.
+        // Canvas is off the default layout and opens by its contribution.
         assert_eq!(ids(&views), ["planning", "engineering", "design", "autopilot.canvas/view", "workflow"]);
         let titles: Vec<&str> = views.iter().map(|view| view.title.as_str()).collect();
         assert_eq!(titles, ["Planning", "Engineering", "Design", "Canvas", "Workflow"]);

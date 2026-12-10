@@ -1,10 +1,3 @@
-//! The GitHub plugin against a real database: the OAuth device flow and the
-//! shared account it stores, repository discovery through that account, a
-//! refused git credential's reconnect state, the tracker's views, sync and
-//! claim, and the plugin's routes. Ports of the database-backed parts of
-//! `github-oauth.test.ts`, `github.test.ts` and `forge.test.ts`;
-//! the rest are in `src/plugins/github/tests.rs`.
-
 mod support;
 
 use std::collections::VecDeque;
@@ -25,7 +18,6 @@ use support::{start_with, Database};
 
 const API: &str = "https://api.github.com";
 
-/// What the transport saw: the URL, the form body and the bearer token.
 #[derive(Debug, Clone)]
 struct Captured {
     url: String,
@@ -39,8 +31,6 @@ impl Captured {
     }
 }
 
-/// A tiny GitHub OAuth transport (`oauthFetch`): it answers the device-code,
-/// token, viewer and repository endpoints and records every request.
 struct OAuthGitHub {
     tokens: Mutex<VecDeque<Value>>,
     repositories: Value,
@@ -364,16 +354,11 @@ async fn a_refused_git_credential_writes_the_projects_reconnect_state_and_names_
     close(database, db).await;
 }
 
-/* ------------------------------------------------------------------ */
-/* the tracker: views, sync and claim (github.test.ts)                 */
-/* ------------------------------------------------------------------ */
-
 const STUB: &str = "http://github.test";
 
 /// A request the stub received: method, path, authorization and body.
 type Sent = (String, String, Option<String>, Value);
 
-/// A tiny GitHub REST server over one repository, `acme/web` (`startGithubStub`).
 struct IssuesGitHub {
     issues: Mutex<Vec<Value>>,
     tick: Mutex<u32>,
@@ -510,7 +495,6 @@ async fn task(db: &PgPool, sql: &str) -> Value {
     sqlx::query_scalar(&format!("select to_jsonb(project_tasks) from project_tasks {sql}")).fetch_one(db).await.unwrap()
 }
 
-/// The connection's view as the server serves it, after a publish.
 async fn view(db: &PgPool, id: &str) -> Value {
     publish_native_views(db, &json!({}), &["github".to_string()]).await.unwrap();
     serde_json::to_value(load_project_integration_view(db, id, &[]).await.unwrap().unwrap()).unwrap()
@@ -660,7 +644,6 @@ async fn the_published_views_mark_oauth_and_shared_connections_and_never_carry_t
     assert_eq!((complete["integration"]["config"]["hasToken"].as_bool(), complete["integration"]["config"]["tokenSource"].as_str(), complete["integration"]["config"]["oauthLogin"].as_str()), (Some(true), Some("oauth"), Some("octocat")), "{complete}");
     assert!(!complete.to_string().contains("gho_shared"));
 
-    // Linking a repository creates a credential-free row that reads as connected.
     integration(&db, "int_2", "proj_2", json!({ "repository": "acme/api" })).await;
     let shared = view(&db, "int_2").await;
     assert_eq!((shared["configured"].as_bool(), shared["auth"]["state"].as_str()), (Some(true), Some("connected")));
@@ -715,10 +698,6 @@ async fn a_published_view_says_when_an_expiring_token_stops_working_and_never_ca
     assert_eq!(published["authFrom"]["auth"]["state"], "needs_reauth");
     close(database, db).await;
 }
-
-/* ------------------------------------------------------------------ */
-/* routes                                                              */
-/* ------------------------------------------------------------------ */
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_routes_answer_while_the_plugin_is_enabled_and_refuse_once_it_is_turned_off() {

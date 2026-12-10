@@ -1,10 +1,4 @@
-//! The project page's environments: the inventory a project declares, the
-//! state a provider last reported, the production candidate beneath it, and
-//! the guarded release.
-//!
-//! The types mirror `packages/contracts/src/environments.ts`. Unknown and
-//! stale readings are named rather than replaced by a healthy default, and a
-//! release payload always carries the environment and version the user saw.
+//! Unknown and stale readings are named, never replaced by a healthy default.
 
 use crate::api::ApiClient;
 use crate::de;
@@ -31,8 +25,6 @@ pub struct EnvironmentLedger {
 }
 
 impl EnvironmentLedger {
-    /// The production environment, falling back to a row the server sent in
-    /// `environments` when the convenience field is absent.
     pub fn production_environment(&self) -> Option<&EnvironmentView> {
         self.production.as_ref().or_else(|| {
             self.environments
@@ -48,8 +40,7 @@ impl EnvironmentLedger {
             .unwrap_or_else(|| "No merged change is ready".to_owned())
     }
 
-    /// A release is offered only when every blocker has cleared and a
-    /// candidate exists. The server re-checks both; this is the UI's cue.
+    /// The server re-checks both; this is only the UI's cue.
     pub fn release_ready(&self) -> bool {
         self.candidate
             .as_ref()
@@ -80,15 +71,12 @@ pub struct EnvironmentView {
     pub protected: bool,
     #[serde(deserialize_with = "de::flag")]
     pub derived: bool,
-    /// The application (repository) this environment belongs to.
     #[serde(deserialize_with = "de::opt_string")]
     pub repository_id: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub repository_name: Option<String>,
-    /// How its deployed version is read, when detected or configured.
     #[serde(deserialize_with = "de::opt")]
     pub release_flow: Option<ReleaseFlow>,
-    /// What automatic detection found, when the environment was not declared by hand.
     #[serde(deserialize_with = "de::opt")]
     pub detection: Option<Detection>,
     #[serde(deserialize_with = "de::number")]
@@ -106,7 +94,6 @@ pub struct EnvironmentView {
     pub updated_at: String,
 }
 
-/// Where a deployed version is read from, plus what marks a release.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseFlow {
@@ -261,13 +248,11 @@ pub struct ReleaseRecord {
     pub message: String,
     #[serde(deserialize_with = "de::vec")]
     pub blockers: Vec<EnvironmentBlocker>,
-    /// The release agent's workstream, when an agent carried the release out.
     #[serde(deserialize_with = "de::opt_string")]
     pub workstream_id: Option<String>,
     /// The status before, each check, each runbook step and the status after.
     #[serde(deserialize_with = "de::vec")]
     pub steps: Vec<ReleaseStep>,
-    /// The runbook step a failed release stopped at.
     #[serde(deserialize_with = "de::opt_string")]
     pub failed_step: Option<String>,
     #[serde(deserialize_with = "de::string")]
@@ -276,7 +261,6 @@ pub struct ReleaseRecord {
     pub finished_at: Option<String>,
 }
 
-/// One entry of a release's record.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseStep {
@@ -295,7 +279,6 @@ pub struct ReleaseStep {
 }
 
 impl ApiClient {
-    /// `GET /api/projects/:id/environments`.
     pub fn environment_ledger(&self, project_id: &str) -> crate::api::ApiResult<EnvironmentLedger> {
         #[derive(Deserialize)]
         struct Body {
@@ -334,7 +317,6 @@ pub fn check_state_label(state: &str) -> &'static str {
     }
 }
 
-/// The source names a release flow can read from, in the order the form offers them.
 pub const READ_FROM: [&str; 4] = ["deployment", "workflow", "tag", "branch"];
 
 pub fn read_from_label(read_from: &str) -> &'static str {
@@ -363,7 +345,6 @@ pub fn confidence_tone(confidence: &str) -> Tone {
     }
 }
 
-/// `Release tag · v* · on main`: how the deployed version is read.
 pub fn release_flow_line(flow: &ReleaseFlow) -> String {
     let subject = match flow.read_from.as_str() {
         "deployment" => flow.deployment.as_deref(),
@@ -379,7 +360,6 @@ pub fn release_flow_line(flow: &ReleaseFlow) -> String {
     parts.join(" · ")
 }
 
-/// Where an environment's configuration came from, for the line under its name.
 pub fn provenance_line(environment: &EnvironmentView) -> String {
     match (&environment.detection, &environment.release_flow) {
         (Some(detection), _) => format!(
@@ -434,7 +414,6 @@ pub fn blocker_kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// The deployed identity and health, or an explicit unknown. Never a guess.
 pub fn state_line(state: &EnvironmentState) -> String {
     let identity = state
         .commit
@@ -451,7 +430,6 @@ pub fn state_line(state: &EnvironmentState) -> String {
     )
 }
 
-/// The line under an environment's name in the inventory.
 pub fn environment_summary(environment: &EnvironmentView) -> String {
     let mut line = format!(
         "{} · {}",
@@ -464,7 +442,6 @@ pub fn environment_summary(environment: &EnvironmentView) -> String {
     line
 }
 
-/// `checked 5m ago`, or why no time can be shown.
 pub fn checked_label(state: &EnvironmentState, now: i64) -> String {
     match &state.checked_at {
         None => "Never checked".to_owned(),
@@ -488,7 +465,6 @@ pub fn release_blocker_line(blocker: &EnvironmentBlocker) -> String {
     )
 }
 
-/// The candidate's short version, or the honest "nothing ready" sentence.
 pub fn candidate_label(candidate: &ReleaseCandidate) -> String {
     candidate
         .version
@@ -497,8 +473,6 @@ pub fn candidate_label(candidate: &ReleaseCandidate) -> String {
         .unwrap_or_else(|| "No merged change is ready".to_owned())
 }
 
-/// The release record's one-line outcome. A release the agent has not
-/// named a version for yet says only where it goes.
 pub fn release_line(release: &ReleaseRecord, now: i64) -> String {
     let when = relative_time(&release.created_at, now);
     let target = if release.version.is_empty() {
@@ -517,7 +491,6 @@ pub fn release_line(release: &ReleaseRecord, now: i64) -> String {
     parts.join(" · ")
 }
 
-/// One line for an entry of a release's record, worded by the contract.
 pub fn release_step_line(step: &ReleaseStep) -> String {
     use autopilot_contracts::environments as contract;
     let step = contract::ReleaseStep {
@@ -538,13 +511,10 @@ pub fn release_step_tone(step: &ReleaseStep) -> Tone {
     }
 }
 
-/// One environment's tracked deployment status, as the Planning header shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusChip {
-    /// `Production · a1b2c3d · healthy`, or `Production · status unknown`.
     pub label: String,
     pub tone: Tone,
-    /// Why the status reads as it does: the provider's detail, staleness or why it is unknown.
     pub detail: String,
 }
 
@@ -572,14 +542,10 @@ pub fn status_chip(environment: &EnvironmentView, now: i64) -> StatusChip {
     StatusChip { label, tone, detail: detail.join(". ") }
 }
 
-/// What the Release button can do for this project now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseAction {
-    /// Start the release agent for this environment.
     Start { environment_id: String, environment_name: String },
-    /// A release is running; the button waits for it.
     Running,
-    /// Nothing can start; the sentence says why.
     Unavailable(String),
 }
 
@@ -602,7 +568,6 @@ pub fn release_action(ledger: &EnvironmentLedger) -> ReleaseAction {
     }
 }
 
-/// The `release.start` command: the release agent for one environment.
 pub fn start_release_command(project_id: &str, environment_id: &str) -> (&'static str, Value) {
     (
         "release.start",
@@ -610,10 +575,7 @@ pub fn start_release_command(project_id: &str, environment_id: &str) -> (&'stati
     )
 }
 
-/// The `/api/commands` body for one production release.
-///
-/// The two confirmation strings are the environment name and version exactly
-/// as the dialog showed them; the server refuses anything else.
+/// The confirmation strings must match what the dialog showed; the server refuses anything else.
 pub fn release_payload(
     project_id: &str,
     environment: &EnvironmentView,
@@ -634,7 +596,6 @@ pub fn release_payload(
     }))
 }
 
-/// The command wrapper `ApiClient::command` expects (kind, payload).
 pub fn release_command(
     project_id: &str,
     environment: &EnvironmentView,
@@ -644,10 +605,7 @@ pub fn release_command(
     Some(("environment.release", body["payload"].clone()))
 }
 
-/// One comma-separated requirement list as the declare payload expects it.
-///
-/// A bare key gets the key as its label; `"smoke=Smoke tests"` names it. Empty
-/// entries and duplicates are dropped so a trailing comma is harmless.
+/// `"smoke=Smoke tests"` names a key; a bare key is its own label.
 pub fn requirement_list(text: &str) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     text.split(',')
@@ -669,7 +627,6 @@ pub fn requirement_list(text: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The inverse of [`requirement_list`], for prefilling an edit form.
 pub fn requirement_keys(requirements: &[EnvironmentRequirement]) -> String {
     requirements
         .iter()
@@ -684,7 +641,6 @@ pub fn requirement_keys(requirements: &[EnvironmentRequirement]) -> String {
         .join(", ")
 }
 
-/// What the environment form holds: every field as the user typed or chose it.
 #[derive(Debug, Clone, Default)]
 pub struct EnvironmentDraft<'a> {
     pub environment_id: Option<&'a str>,
@@ -713,7 +669,6 @@ fn text_or_null(value: &str) -> Value {
     }
 }
 
-/// The release flow of a draft; null when no source is chosen.
 fn release_flow_value(draft: &EnvironmentDraft) -> Value {
     if draft.read_from.is_empty() {
         return Value::Null;
@@ -727,7 +682,6 @@ fn release_flow_value(draft: &EnvironmentDraft) -> Value {
     })
 }
 
-/// The `/api/commands` payload for a new or edited environment.
 pub fn declare_payload(project_id: &str, draft: &EnvironmentDraft) -> Value {
     json!({
         "type": "environment.declare",
@@ -751,7 +705,6 @@ pub fn declare_command(project_id: &str, draft: &EnvironmentDraft) -> (&'static 
     ("environment.declare", body["payload"].clone())
 }
 
-/// The command that asks the control plane to look at the repositories again.
 pub fn detect_command(project_id: &str) -> (&'static str, Value) {
     ("environment.detect", json!({ "projectId": project_id }))
 }

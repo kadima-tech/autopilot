@@ -23,8 +23,7 @@ pub enum McpScope {
 
 pub const MCP_SCOPES: &[&str] = McpScope::WIRE;
 
-/// The tools an external MCP client is offered (`MCP_TOOLS`): each one's
-/// name, description, input schema, annotations and required scopes.
+/// The tools an external MCP client is offered, with their input schemas, annotations and required scopes.
 pub fn mcp_tools() -> &'static serde_json::Value {
     crate::constants::value("MCP_TOOLS")
 }
@@ -42,8 +41,7 @@ impl McpScope {
     }
 }
 
-/// Every scope but `project:create`, which a person turns on for one client
-/// on purpose.
+/// Every scope but `project:create`, which a person turns on for one client on purpose.
 pub const MCP_DEFAULT_SCOPES: &[McpScope] =
     &[McpScope::ProjectRead, McpScope::TicketRead, McpScope::NoteCreate, McpScope::NoteRead, McpScope::WorkPropose];
 

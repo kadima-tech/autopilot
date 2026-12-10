@@ -1,11 +1,3 @@
-//! A conversation's A2UI state: every surface its agent messages created,
-//! kept up to date as messages arrive, and what the renderer owes the agent.
-//!
-//! The session is rebuilt from the transcript, so surfaces survive a reload.
-//! [`Session::sync`] is incremental: it applies only the messages it has not
-//! seen, which keeps a user's edits in a surface's data model while the agent
-//! streams more.
-
 use super::catalog::{function_spec, Callers, BASIC_CATALOG_ID};
 use super::data::pointer;
 use super::functions::{eval, Ctx, EvalError};
@@ -16,14 +8,12 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-/// A transcript entry's text, by its key.
 #[derive(Debug, Clone, Copy)]
 pub struct Entry<'a> {
     pub key: &'a str,
     pub text: &'a str,
 }
 
-/// Something the renderer must tell the agent, and the entry that caused it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outbound {
     pub entry: String,
@@ -35,9 +25,8 @@ pub struct Session {
     surfaces: HashMap<String, Surface>,
     /// IDs ever created; they cannot be reused, even after a delete.
     used: HashSet<String>,
-    /// Entries applied, in order, and how many of their messages.
+    /// Entry key and how many of its messages were applied.
     seen: Vec<(String, usize)>,
-    /// The entry whose message last touched each surface.
     touched_by: HashMap<String, String>,
     outbound: Vec<Outbound>,
     reported: HashSet<String>,
@@ -52,8 +41,7 @@ impl Session {
         self.surfaces.get_mut(id)
     }
 
-    /// Apply the messages of the entries not yet applied. Returns the IDs of
-    /// the surfaces that changed (including deleted ones).
+    /// Applies only unseen entries, so a user's edits survive while the agent streams more; returns changed surface ids, deleted ones included.
     pub fn sync<'a>(&mut self, entries: impl IntoIterator<Item = Entry<'a>>) -> Vec<String> {
         let entries: Vec<Entry> = entries
             .into_iter()
@@ -63,8 +51,7 @@ impl Session {
             && self.seen.iter().zip(&entries).all(|((key, _), entry)| key == entry.key);
         let mut changed = Vec::new();
         if !known_in_order {
-            // An earlier entry appeared (older history loaded) or one went
-            // away: start over from the transcript.
+            // Older history loaded or an entry went away: start over.
             changed.extend(self.surfaces.keys().cloned());
             self.surfaces.clear();
             self.used.clear();
@@ -125,8 +112,7 @@ impl Session {
     fn apply(&mut self, entry: &str, item: &transport::Item, changed: &mut Vec<String>) {
         let value = match item {
             Ok(value) => value,
-            // Not JSON: there is no surface to name in an error, so the block
-            // simply shows as code in the transcript.
+            // Not JSON: the block simply shows as code.
             Err(_) => return,
         };
         let message = match Message::parse(value) {
@@ -203,15 +189,13 @@ impl Session {
                 self.tell(entry, message::function_response(&call_id, result.map_err(|e| (e.code, e.message))));
             }
             Message::AgentFunctionResponse { call_id } => {
-                // This renderer never sends `callAgentFunction`: every function
-                // of the catalog it declares runs here.
+                // This renderer never sends `callAgentFunction`.
                 let message = message::call_error("INVALID_FUNCTION_CALL", &call_id, "no function call is waiting for this response");
                 self.tell_once(entry, format!("agentFunctionResponse\0{call_id}"), message);
             }
         }
     }
 
-    /// `callRendererFunction`: the agent may only call what the catalog allows.
     fn run_function(&self, surface: Option<&str>, call: &Map<String, Value>) -> Result<Value, FunctionError> {
         let reject = |message: String| FunctionError { code: "INVALID_FUNCTION_CALL", message };
         let data;
@@ -243,8 +227,7 @@ impl Session {
         eval(&Value::Object(payload), &cx).map_err(|e| FunctionError { code: e.code, message: e.message })
     }
 
-    /// Report problems found while drawing a surface (an expression that
-    /// failed). Each distinct problem is reported once.
+    /// Each distinct problem is reported once.
     pub fn report_eval(&mut self, surface: &str, errors: &[EvalError]) {
         let entry = self.touched_by.get(surface).cloned().unwrap_or_default();
         for error in errors {
@@ -254,8 +237,6 @@ impl Session {
         }
     }
 
-    /// Take the messages owed to the agent whose entry `keep` accepts; the
-    /// rest are dropped as stale.
     pub fn drain_outbound(&mut self, keep: impl Fn(&str) -> bool) -> Vec<Value> {
         std::mem::take(&mut self.outbound)
             .into_iter()
@@ -268,7 +249,6 @@ impl Session {
         !self.outbound.is_empty()
     }
 
-    /// The `a2uiRendererDataModel` metadata for the surfaces that ask for it.
     pub fn data_model_metadata(&self) -> Option<Value> {
         let surfaces: Map<String, Value> = self
             .surfaces
@@ -279,7 +259,6 @@ impl Session {
         (!surfaces.is_empty()).then(|| transport::data_model_metadata(surfaces))
     }
 
-    /// The pointer of a data path, for messages.
     pub fn describe(tokens: &[String]) -> String {
         pointer(tokens)
     }
@@ -296,7 +275,6 @@ impl From<FunctionError> for (&'static str, String) {
     }
 }
 
-/// The `surfaceId` inside a malformed message, if it has one.
 fn guess_surface(value: &Value) -> Option<String> {
     value
         .as_object()?
@@ -326,7 +304,6 @@ mod tests {
     }
 
     fn entries(texts: &[(&str, String)]) -> Vec<Entry<'static>> {
-        // Leak the test strings: simplest way to build `Entry`s of 'static text.
         texts
             .iter()
             .map(|(key, text)| Entry {
@@ -347,12 +324,10 @@ mod tests {
         let both = entries(&[("a", create("s1", json!([]))), ("b", update)]);
         assert_eq!(session.sync(both.clone()), ["s1"]);
         assert_eq!(session.surface("s1").unwrap().data(), &json!({"msg": "later"}));
-        // Syncing again applies nothing.
         assert!(session.sync(both).is_empty());
 
         let delete = block(json!([{"version": "1.0", "deleteSurface": {"surfaceId": "s1"}}]));
         let all = entries(&[("a", create("s1", json!([]))), ("b", block(json!([]))), ("c", delete)]);
-        // `b` changed from an update to nothing: not a prefix, so it refolds.
         session.sync(all);
         assert!(session.surface("s1").is_none());
     }
@@ -406,7 +381,6 @@ mod tests {
             json!({"code": "VALIDATION_FAILED", "surfaceId": "s1", "path": "/updateComponents/components/0/text",
                 "message": "must be a string, a data binding or a function call"})
         );
-        // Stale entries are dropped, not sent.
         session.sync(entries(&[("a", create("s1", json!([]))), ("b", block(json!([bad]))), ("c", block(json!([])))]));
         assert!(session.drain_outbound(|entry| entry == "nope").is_empty());
     }
@@ -457,9 +431,6 @@ mod tests {
     }
 }
 
-/// A reply a real agent wrote from the `ui.a2ui` instructions (OpenCode, PM
-/// prompt, asked for a choice card), and the way back: the user picks, presses
-/// the button, and the chat sends the agent an `action`.
 #[cfg(test)]
 mod agent_reply {
     use super::*;
@@ -480,7 +451,6 @@ mod agent_reply {
         let resolved = surface.resolve();
         assert!(resolved.root.is_some() && resolved.errors.is_empty(), "{:?}", resolved.errors);
 
-        // Pressing before choosing is held back by the button's check.
         let button = "go";
         assert!(surface.activate(button, &[], &[], 0).message.is_none());
         surface.write(&["priority".to_string()], json!(["search"]));

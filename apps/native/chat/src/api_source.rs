@@ -1,12 +1,3 @@
-//! [`ApiChatSource`]: a chat read from `/api/chat/:surface/:id`, kept live by
-//! the stream's hints, with its writes delegated to a [`ChatBackend`].
-//!
-//! The server projects the entries, so this source shows them as they come:
-//! the newest page is refetched when the stream says the chat changed, and
-//! older pages are kept in front of it. Every surface (workstream, planning,
-//! design, supervisor) plugs in its own backend: endpoints, pinned items,
-//! what counts as a change.
-
 use crate::keymap::SendMode;
 use crate::source::{ChatSource, ChatViewModel, HarnessChoice};
 use crate::write::Outcome;
@@ -26,28 +17,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const PAGE: u32 = 200;
-/// The web polls a running planning turn this often; hints can be missed
-/// across a reconnect.
+/// Stream hints can be missed across a reconnect, so a running turn is also polled.
 const RUNNING_POLL: Duration = Duration::from_secs(4);
 
-/// One message on its way to the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendRequest {
     pub text: String,
-    /// Images attached to this draft, sent with the message so the model
-    /// receives them rather than only the transcript recording them.
     pub attachments: Vec<Attachment>,
     pub mode: SendMode,
     /// Stable across retries of the same draft, so the server can dedupe.
     pub request_key: String,
-    /// The harness instance and model for this turn; empty fields leave
-    /// them to the surface's default.
     pub harness: RequestFields,
 }
 
-/// What a surface adds to the server's page: whether the chat takes
-/// messages, the items pinned above the composer and the decisions still
-/// open.
 #[derive(Debug, Clone, Default)]
 pub struct Extras {
     /// A feature's authorized scope. Changing it drops cached older pages.
@@ -55,38 +37,26 @@ pub struct Extras {
     pub locked: bool,
     pub pinned: Vec<ChatEntry>,
     pub open_decisions: HashSet<String>,
-    /// Replaces the generic "working" line while a turn runs.
     pub status: Option<String>,
-    /// Why the chat is stuck, shown where a failed turn's error goes when
-    /// the turn itself has none (a blocked design review).
     pub error: Option<String>,
 }
 
-/// A surface's side of an [`ApiChatSource`]. Every method but [`local`]
-/// runs on a background thread.
-///
-/// [`local`]: ChatBackend::local
+/// Every method but `local` runs on a background thread.
 pub trait ChatBackend: Send + Sync + 'static {
     fn chat(&self) -> ChatRef;
 
-    /// The project whose harness policy the picker applies.
     fn project_id(&self) -> Option<String> {
         None
     }
 
     fn composer(&self) -> ComposerSpec;
 
-    /// Why the chat keeps the harness of its last turn, where it does. The
-    /// composer then shows that harness disabled, with this as the reason.
     fn fixed_harness(&self) -> Option<&'static str> {
         None
     }
 
-    /// The running line, as the surface words it ("Project manager is
-    /// working…").
     fn working(&self) -> &'static str;
 
-    /// Read whatever else the surface shows beside the page.
     fn extras(&self, client: &ApiClient, view: &ChatView) -> ApiResult<Extras>;
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome;
@@ -95,9 +65,6 @@ pub trait ChatBackend: Send + Sync + 'static {
         Err("This chat cannot be stopped.".to_owned())
     }
 
-    /// Decide `target`. `harness` is what the composer has selected, for a
-    /// decision that starts a run (a next-step button); one that does not
-    /// ignores it.
     fn decide(
         &self,
         client: &ApiClient,
@@ -106,8 +73,6 @@ pub trait ChatBackend: Send + Sync + 'static {
         harness: &RequestFields,
     ) -> Outcome;
 
-    /// Write a value from the protected reply. A surface that has no
-    /// credential store leaves the default refusal.
     fn save_config(
         &self,
         _client: &ApiClient,
@@ -122,26 +87,20 @@ pub trait ChatBackend: Send + Sync + 'static {
         Err("This chat cannot revoke configuration.".to_owned())
     }
 
-    /// Whether `message` means this chat changed.
     fn changed(&self, message: &StreamMessage) -> bool;
 
-    /// A decision the screen handles itself (open a breakout, hand off to
-    /// the web). It is emitted as a [`ChatIntent`] instead of sent.
     fn local(&self, _target: &str, _decision: &str) -> bool {
         false
     }
 }
 
-/// A decision the screen hosting the chat acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatIntent {
     pub target: String,
     pub decision: String,
 }
 
-/// The text and the attached bytes, so a retry is recognised but a replaced
-/// image is not mistaken for the same message. The hash is only compared
-/// within one app process; the server keeps the idempotency key it produced.
+/// Only compared within one app process; the server keeps its own idempotency key.
 fn draft_fingerprint(text: &str, attachments: &[Attachment]) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -155,17 +114,12 @@ fn draft_fingerprint(text: &str, attachments: &[Attachment]) -> String {
     format!("{text}\u{0}{:x}", hasher.finish())
 }
 
-/// One request key per draft: a retry of the same text reuses it, a changed
-/// draft or harness gets a new one, an accepted send clears it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RequestKeys {
     current: Option<(String, String)>,
 }
 
 impl RequestKeys {
-    /// One key for the draft as it stands: the text plus the images attached.
-    /// Changing or replacing an image is a different message, so it gets a new
-    /// key; retrying an unchanged draft reuses the old one.
     pub fn for_draft(
         &mut self,
         text: &str,
@@ -188,25 +142,17 @@ impl RequestKeys {
     }
 }
 
-/// The newest page plus the older pages loaded in front of it.
 #[derive(Debug, Clone, Default)]
 pub struct Pages {
     older: Vec<ChatEntry>,
     latest: Vec<ChatEntry>,
-    /// The seq the next older page ends before. It is not the oldest retained
-    /// entry: a refresh can leave a newer hole between what was loaded before
-    /// and the new page, and that hole is filled first.
+    /// Not the oldest retained entry: a refresh can leave a newer hole, which is filled first.
     paging_before: Option<i64>,
-    /// The last older page still had rows before it; `None` until one is read.
     older_has_more: Option<bool>,
     latest_has_more: bool,
 }
 
 impl Pages {
-    /// Replace the newest page. Every entry that slid out of it is kept in
-    /// front of the newest page: a refresh must not hide history the client
-    /// already shows. Pagination only goes further back, so a page leaves the
-    /// transcript once the user has seen it only when its key is refreshed.
     pub fn set_latest(&mut self, entries: Vec<ChatEntry>, has_older: bool) {
         let new_oldest = entries.iter().filter_map(|entry| entry.seq).min();
         let previous_newest = self.latest.iter().filter_map(|entry| entry.seq).max();
@@ -219,9 +165,6 @@ impl Pages {
             .collect();
         self.older.extend(slid);
         self.latest = entries;
-        // A page that starts after everything seen before leaves a hole; fill
-        // it before reading further back. A page that starts at or before the
-        // current cursor already connects to the loaded pages.
         let disjoint = matches!(
             (new_oldest, previous_newest),
             (Some(new), Some(previous)) if new > previous
@@ -240,8 +183,7 @@ impl Pages {
     pub fn push_older(&mut self, mut entries: Vec<ChatEntry>, has_older: bool) {
         let page_oldest = entries.iter().filter_map(|entry| entry.seq).min();
         entries.append(&mut self.older);
-        // A gap page can land between two already-loaded pages, so the older
-        // side is kept in seq order rather than simply prepended.
+        // A gap page can land between two loaded pages, so the older side is sorted, not prepended.
         entries.sort_by_key(|entry| entry.seq.unwrap_or(i64::MAX));
         let mut seen = HashSet::new();
         entries.retain(|entry| seen.insert(entry.key.clone()));
@@ -256,13 +198,10 @@ impl Pages {
         self.older_has_more.unwrap_or(self.latest_has_more)
     }
 
-    /// The seq the next older page ends before.
     pub fn oldest_seq(&self) -> Option<i64> {
         self.paging_before
     }
 
-    /// Oldest first, each key once (a refreshed newest page can overlap the
-    /// older ones).
     pub fn entries(&self) -> Vec<ChatEntry> {
         let latest: HashSet<&str> = self.latest.iter().map(|e| e.key.as_str()).collect();
         let mut seen = HashSet::new();
@@ -282,35 +221,22 @@ pub struct ApiChatSource {
     composer: ComposerSpec,
     pages: Pages,
     extras: Extras,
-    /// The server's pending messages for this chat, from the newest page.
     pending: Vec<PendingMessage>,
     view: ChatViewModel,
     keys: RequestKeys,
     spec: PickerSpec,
     selection: HarnessSelection,
-    /// Whether an explicit choice is in effect: the user's pick, or the one
-    /// the control plane keeps for this chat (`ChatView.harness`). It is then
-    /// shown and sent with every turn until they change it. Until then the
-    /// picker shows the project default, which is what is routed.
+    /// An explicit choice (the user's or the control plane's) is in effect; otherwise the picker shows the project default.
     touched: bool,
-    /// The choice the control plane keeps for this chat, shared by every
-    /// client and painted from the read cache before the first fetch.
     chosen: Option<ChatHarnessChoice>,
-    /// Picks on their way to the control plane; until they land, a fetched
-    /// view does not replace the picker.
+    /// Picks in flight; until they land, a fetched view does not replace the picker.
     saving: usize,
-    /// The last pick could not be sent to the control plane as it is; it
-    /// stays on screen (the send says why) until the user picks again.
     unsaved: bool,
-    /// Moves on every pick and every saved pick, so a view fetched before
-    /// either never reverts the picker to an older choice.
+    /// Bumped on every pick and save, so a view fetched before either never reverts the picker.
     choice_epoch: u64,
-    /// Why the last pick could not be kept.
     choice_error: Option<String>,
     fetching: bool,
     stale: bool,
-    /// The newest workstream version the stream announced for this chat; a
-    /// page built from an older one is fetched again.
     seen_version: i64,
     polling: bool,
     _catalog: Option<Subscription>,
@@ -357,8 +283,6 @@ impl ApiChatSource {
         source
     }
 
-    /// Show the newest page this client last read, before the request
-    /// returns. The refresh replaces it in place.
     fn paint_cached(&mut self) {
         let chat = self.backend.chat();
         if let Some(view) = self.client.cached_chat_view(chat.surface, &chat.id, PAGE) {
@@ -376,7 +300,6 @@ impl ApiChatSource {
         self.backend.chat()
     }
 
-    /// A stream message; refetches when it concerns this chat.
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         if let StreamMessage::Workstream(workstream) = message {
             if workstream.id == self.backend.chat().id {
@@ -388,8 +311,7 @@ impl ApiChatSource {
         }
     }
 
-    /// Refetch the newest page and the surface's extras. Calls while a fetch
-    /// runs collapse into one more fetch after it.
+    /// Calls while a fetch runs collapse into one more fetch after it.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.fetching {
             self.stale = true;
@@ -420,7 +342,7 @@ impl ApiChatSource {
         .detach();
     }
 
-    /// A fetched page; `epoch` is the choice epoch when the fetch started.
+    /// `epoch` is the choice epoch when the fetch started.
     fn apply_latest(
         &mut self,
         result: ApiResult<(ChatView, Extras)>,
@@ -431,7 +353,6 @@ impl ApiChatSource {
         self.view.refreshing = false;
         match result {
             Ok((view, extras)) => {
-                // Built before the workstream's newest state: the header is ahead, so read again.
                 if view.version.is_some_and(|version| version < self.seen_version) {
                     self.stale = true;
                 }
@@ -470,10 +391,7 @@ impl ApiChatSource {
         cx.notify();
     }
 
-    /// Show what the next turn runs on. A chat that keeps its last turn's
-    /// harness shows that turn's; any other shows the choice the control
-    /// plane keeps for it, or the project default without one. Neither
-    /// follows the last turn, which may have run before the choice changed.
+    /// Never follows the last turn, which may have run before the choice changed.
     fn sync_choice(&mut self, cx: &App) {
         if self.backend.fixed_harness().is_some() {
             let Some(turn) = self.view.turn.clone() else {
@@ -499,8 +417,7 @@ impl ApiChatSource {
             self.selection = HarnessSelection::default();
             return;
         };
-        // Without the harness list the picker waits for it; a send meanwhile
-        // names no harness and the control plane applies this same choice.
+        // A send before the harness list arrives names no harness; the control plane applies this same choice.
         self.touched = true;
         if let Some(selection) = self.with_context(cx, |ctx| {
             HarnessSelection::from_run(
@@ -529,10 +446,6 @@ impl ApiChatSource {
         Some(f(&catalog.context(&policy, &self.spec)))
     }
 
-    /// The user changed the harness or model. The control plane keeps it for
-    /// this chat, so it holds from the next turn on, on every client, until
-    /// they change it. A pick that cannot be sent as it is (a model the live
-    /// list no longer reports) stays on screen and the send says why.
     fn chose(&mut self, cx: &mut Context<Self>) {
         self.touched = true;
         self.keys.reset();
@@ -565,7 +478,6 @@ impl ApiChatSource {
                             model: saved.model,
                         });
                     }
-                    // Not kept: show what the control plane still holds, and why.
                     Err(message) => {
                         this.choice_error = Some(message);
                         this.sync_choice(cx);
@@ -608,7 +520,6 @@ impl ApiChatSource {
         self.view.status = turn.filter(|turn| turn.is_active()).map(|turn| {
             match (&self.extras.status, turn.status.as_str()) {
                 (Some(status), _) => status.clone(),
-                // The control plane says why when it knows; otherwise every computer is at its limit.
                 (None, "queued") => turn
                     .waiting
                     .clone()
@@ -659,9 +570,6 @@ impl ApiChatSource {
     }
 }
 
-/// The failed turn's error, with the web's hint when it names a model and
-/// the composer can change it. An error the transcript already ends on is
-/// not repeated; its hint still shows.
 fn turn_error(
     turn: &ChatTurnState,
     entries: &[ChatEntry],
@@ -755,10 +663,6 @@ impl ChatSource for ApiChatSource {
         mode: SendMode,
         cx: &mut Context<Self>,
     ) -> Task<Outcome> {
-        // An explicit choice is sent as chosen or the send is refused; it is
-        // never quietly left to the default routing. Before the harness list
-        // is in, nothing is named and the control plane applies the choice it
-        // keeps for this chat.
         let harness = match self.selected_harness(cx) {
             Ok(fields) => fields,
             Err(message) => return Task::ready(Err(message)),
@@ -815,8 +719,6 @@ impl ChatSource for ApiChatSource {
             });
             return Task::ready(Ok(None));
         }
-        // A button that starts a run uses the harness the composer shows, as
-        // a send does, or is refused.
         let harness = match self.selected_harness(cx) {
             Ok(fields) => fields,
             Err(message) => return Task::ready(Err(message)),
@@ -898,7 +800,6 @@ mod tests {
         entries.iter().map(|e| e.key.as_str()).collect()
     }
 
-    /// A PM chat that records what it was asked to send.
     struct Pm {
         chat: ChatRef,
         sent: std::sync::Mutex<Vec<RequestFields>>,
@@ -950,8 +851,6 @@ mod tests {
         (backend, source)
     }
 
-    /// A refresh that brings a finished turn on `adapter` and the choice the
-    /// control plane keeps.
     fn refresh_with(
         adapter: &str,
         harness: Option<ChatHarnessChoice>,
@@ -982,7 +881,6 @@ mod tests {
         }
     }
 
-    /// The harness list, empty: nothing is offered on this machine.
     fn empty_catalog(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             harness_picker::init(ApiClient::new("http://127.0.0.1:9"), cx);
@@ -993,8 +891,6 @@ mod tests {
     fn the_kept_choice_is_shown_across_turns_and_never_rerouted(cx: &mut gpui::TestAppContext) {
         empty_catalog(cx);
         let (backend, source) = pm_source("pc_kept", cx);
-        // Another client chose Claude / opus; the last turn ran on codex
-        // before that.
         refresh_with("codex", Some(claude_opus()), &source, cx);
         let shown = |source: &ApiChatSource| {
             (
@@ -1007,12 +903,9 @@ mod tests {
             assert!(source.touched);
             assert_eq!(shown(source), claude);
         });
-        // Finishing another turn does not replace it.
         refresh_with("codex", Some(claude_opus()), &source, cx);
         source.read_with(cx, |source, _| assert_eq!(shown(source), claude));
 
-        // Nothing offers Claude here, so the send is refused rather than
-        // routed to another harness.
         let outcome = source.update(cx, |source, cx| {
             source.send("next".into(), Vec::new(), SendMode::Queue, cx)
         });
@@ -1031,14 +924,12 @@ mod tests {
             assert!(!source.touched);
             assert_eq!(source.selection, HarnessSelection::default());
         });
-        // Chosen elsewhere, then returned to the default elsewhere.
         refresh_with("codex", Some(claude_opus()), &source, cx);
         refresh_with("claude", None, &source, cx);
         source.read_with(cx, |source, _| {
             assert!(!source.touched);
             assert_eq!(source.selection, HarnessSelection::default());
         });
-        // The default names no harness: the control plane routes it.
         let outcome = source.update(cx, |source, cx| {
             source.send("next".into(), Vec::new(), SendMode::Queue, cx)
         });
@@ -1096,7 +987,6 @@ mod tests {
     fn a_jump_in_the_newest_page_fills_the_hole_before_older_history() {
         let mut pages = Pages::default();
         pages.set_latest(vec![entry("e1", Some(1)), entry("e2", Some(2))], true);
-        // Many new events arrived; the newest page no longer touches e1/e2.
         pages.set_latest(
             vec![entry("e100", Some(100)), entry("e101", Some(101))],
             true,
@@ -1134,7 +1024,6 @@ mod tests {
         assert!(!pages.has_older());
         assert_eq!(pages.oldest_seq(), Some(1));
         assert_eq!(keys(&pages.entries()), ["e1", "e3", "e4", "e5", "e6", "a"]);
-        // A refreshed newest page that slid back over an older page.
         pages.set_latest(vec![entry("e6", Some(6)), entry("e7", Some(7))], true);
         assert_eq!(keys(&pages.entries()), ["e1", "e3", "e4", "e5", "e6", "e7"]);
         assert!(!pages.has_older(), "the oldest loaded page decides");

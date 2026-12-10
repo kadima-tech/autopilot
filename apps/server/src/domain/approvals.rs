@@ -1,7 +1,4 @@
-//! The operator's decisions about a key that may hold the vault: a runtime
-//! (a worker computer) or a client device (the native app). Approving trusts
-//! the key; rejecting or removing it deletes its wrapped copy of the vault
-//! key at once. Every decision is audited.
+//! Rejecting or removing a key deletes its wrapped copy of the vault key at once.
 
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
@@ -72,7 +69,7 @@ impl Subject {
     }
 }
 
-/// Record one decision. `false` when there is no such runtime or device.
+/// `false` when there is no such runtime or device.
 pub async fn decide(db: &PgPool, subject: Subject, id: &str, decision: Decision, actor: &str) -> sqlx::Result<bool> {
     let Some(row) = sqlx::query(subject.lookup()).bind(id).fetch_optional(db).await? else {
         return Ok(false);

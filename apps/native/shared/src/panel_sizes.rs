@@ -1,12 +1,7 @@
-//! The app's resizable sidebars and panels: each one's default, minimum and
-//! maximum width, and the widths the user dragged them to, kept per project
-//! in the window's state file. A panel with no saved width shows its default,
-//! so a new project starts on the defaults and a reset forgets the width.
-
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// One resizable sidebar or panel. `id` is what its width is saved under.
+/// `id` is what its width is saved under.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelSpec {
     pub id: &'static str,
@@ -16,7 +11,7 @@ pub struct PanelSpec {
 }
 
 impl PanelSpec {
-    /// `width` kept between the panel's minimum and maximum, in whole points.
+    /// In whole points.
     pub fn clamp(&self, width: f32) -> f32 {
         if width.is_finite() {
             width.round().clamp(self.min, self.max)
@@ -35,34 +30,20 @@ const fn panel(id: &'static str, default: f32, min: f32, max: f32) -> PanelSpec 
     }
 }
 
-/// Every resizable panel in the app, at the width it had before it could be
-/// resized.
 pub mod panels {
     use super::{panel, PanelSpec};
 
-    /// Engineering's workstream sidebar.
     pub const ENGINEERING_SIDEBAR: PanelSpec = panel("engineering.sidebar", 320., 220., 560.);
-    /// The changed files beside a workstream's diff.
     pub const ENGINEERING_FILES: PanelSpec = panel("engineering.files", 260., 160., 520.);
-    /// Design's list of design tasks.
     pub const DESIGN_LIST: PanelSpec = panel("design.list", 320., 220., 560.);
-    /// The annotations beside a design option in the viewer.
     pub const DESIGN_ANNOTATIONS: PanelSpec = panel("design.annotations", 300., 220., 560.);
-    /// The Projects screen's list of projects.
     pub const PROJECTS_LIST: PanelSpec = panel("projects.list", 320., 220., 560.);
-    /// The section list on a project's settings.
     pub const PROJECTS_SETTINGS_NAV: PanelSpec = panel("projects.settingsNav", 196., 150., 360.);
-    /// Planning's In flight panel of initiatives beside the PM conversation.
     pub const PLANNING_IN_FLIGHT: PanelSpec = panel("planning.inFlight", 520., 300., 720.);
-    /// Planning's list of notes.
     pub const PLANNING_NOTES: PanelSpec = panel("planning.notes", 340., 220., 600.);
-    /// The source note and drafts beside a refinement chat.
     pub const PLANNING_REFINEMENT: PanelSpec = panel("planning.refinement", 380., 300., 720.);
-    /// The canvas inspector.
     pub const CANVAS_INSPECTOR: PanelSpec = panel("canvas.inspector", 258., 220., 520.);
-    /// The canvas agent's pending changes beside the board.
     pub const CANVAS_AGENT: PanelSpec = panel("canvas.agent", 258., 220., 520.);
-    /// The section list in Settings.
     pub const SETTINGS_NAV: PanelSpec = panel("settings.nav", 190., 150., 360.);
 
     pub const ALL: [PanelSpec; 12] = [
@@ -81,7 +62,6 @@ pub mod panels {
     ];
 }
 
-/// Which edge of a panel the user drags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
     /// A panel on the left of what it sits beside: its right edge moves.
@@ -91,8 +71,7 @@ pub enum Edge {
 }
 
 impl Edge {
-    /// The width a panel spanning `left..right` gets when its edge is dragged
-    /// to `pointer`; the opposite edge stays put.
+    /// The opposite edge stays put.
     pub fn dragged_width(self, left: f32, right: f32, pointer: f32) -> f32 {
         match self {
             Self::Right => pointer - left,
@@ -101,25 +80,22 @@ impl Edge {
     }
 }
 
-/// The key the All Work scope's widths are saved under.
 pub const ALL_WORK: &str = "*";
 
 fn scope_key(project: Option<&str>) -> &str {
     project.unwrap_or(ALL_WORK)
 }
 
-/// The widths the user chose, per project (`*` for All Work) and panel id.
+/// Keyed by project (`*` for All Work), then panel id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PanelSizes(BTreeMap<String, BTreeMap<String, f32>>);
 
 impl PanelSizes {
-    /// The panel's width in this project: what the user chose, or its default.
     pub fn width(&self, project: Option<&str>, spec: &PanelSpec) -> f32 {
         self.saved(project, spec).unwrap_or(spec.default)
     }
 
-    /// The width the user chose for the panel in this project, if any.
     pub fn saved(&self, project: Option<&str>, spec: &PanelSpec) -> Option<f32> {
         self.0
             .get(scope_key(project))
@@ -127,8 +103,7 @@ impl PanelSizes {
             .map(|width| spec.clamp(*width))
     }
 
-    /// Keep `width` (clamped) for the panel in this project. Whether it
-    /// changed what is shown.
+    /// Clamped; returns whether it changed what is shown.
     pub fn set(&mut self, project: Option<&str>, spec: &PanelSpec, width: f32) -> bool {
         let width = spec.clamp(width);
         if self.saved(project, spec) == Some(width) {
@@ -144,7 +119,7 @@ impl PanelSizes {
         true
     }
 
-    /// Back to the panel's default in this project. Whether anything changed.
+    /// Returns whether anything changed.
     pub fn reset(&mut self, project: Option<&str>, spec: &PanelSpec) -> bool {
         let key = scope_key(project);
         let Some(sizes) = self.0.get_mut(key) else {
@@ -157,12 +132,10 @@ impl PanelSizes {
         removed
     }
 
-    /// Every panel back to its default in this project.
     pub fn reset_all(&mut self, project: Option<&str>) -> bool {
         self.0.remove(scope_key(project)).is_some()
     }
 
-    /// Whether any panel in this project has a width the user chose.
     pub fn is_customised(&self, project: Option<&str>) -> bool {
         self.0.contains_key(scope_key(project))
     }
@@ -172,9 +145,7 @@ impl PanelSizes {
     }
 }
 
-/// The palette action that puts every panel back to its default size.
 pub const RESET_PANELS: &str = "Reset panel sizes";
-/// What a resize handle says on hover.
 pub const HANDLE_HINT: &str = "Drag to resize · double-click to reset";
 
 #[cfg(test)]

@@ -1,6 +1,3 @@
-//! The grant dialog: grant a tool at a pinned version to this project or to a
-//! worker role.
-
 use autopilot_kit::WriteStatus;
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;

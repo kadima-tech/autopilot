@@ -1,7 +1,4 @@
-//! Installing on this machine at the control plane's request: a harness CLI
-//! from npm or its vendor's installer script, or NVIDIA OpenShell through its
-//! official installer. Never a side effect of a run or a probe; someone
-//! pressed a button.
+//! Installs only at the control plane's request (someone pressed a button), never as a side effect of a run or probe.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -16,7 +13,7 @@ use autopilot_worker_kit::openshell::detect_openshell;
 use autopilot_worker_kit::paths::{join_path_list, split_path_list};
 use tokio::io::AsyncReadExt;
 
-/// npm can take a while on a cold cache; the control plane waits 10 minutes.
+/// The control plane waits 10 minutes.
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(9 * 60);
 pub const OPENSHELL_INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh";
 const OPENSHELL_INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -32,9 +29,7 @@ fn outcome(ok: bool, detail: impl Into<String>) -> Outcome {
     Outcome { ok, detail: detail.into() }
 }
 
-/// Install one harness CLI: with the npm on this machine's PATH when it has
-/// an npm package, else with its vendor's installer script; a harness with
-/// neither is refused with its install page.
+/// npm when the harness has a package, else its vendor's installer script; neither is refused with its install page.
 pub async fn install_harness(harness_id: &str) -> Outcome {
     let Some(spec) = harness_catalog().into_iter().find(|spec| spec.id == harness_id) else {
         return outcome(false, format!("Unknown harness \"{harness_id}\"."));
@@ -67,8 +62,7 @@ pub async fn install_harness(harness_id: &str) -> Outcome {
     outcome(false, format!("Installing {} failed: {}{hint}", spec.name, autopilot_contracts::js::truncate(&reason, 400)))
 }
 
-/// OpenShell publishes Linux (amd64/arm64) and Apple Silicon macOS builds;
-/// anything else is refused up front with an exact reason.
+/// OpenShell publishes Linux (amd64/arm64) and Apple Silicon macOS builds only.
 pub fn openshell_platform_support(os: &str, arch: &str) -> Outcome {
     match os {
         "macos" if arch == "aarch64" => outcome(true, "macOS on Apple Silicon"),
@@ -87,8 +81,7 @@ pub fn openshell_platform_support(os: &str, arch: &str) -> Outcome {
     }
 }
 
-/// The installer gets the user's environment and toolchain only: passing the
-/// runtime's whole environment would hand API keys to a downloaded script.
+/// Passing the runtime's whole environment would hand API keys to a downloaded script.
 pub fn sanitize_install_env(env: impl IntoIterator<Item = (String, String)>) -> BTreeMap<String, String> {
     const EXACT: [&str; 35] = [
         "HOME", "PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
@@ -123,8 +116,7 @@ fn tail(text: &str) -> String {
     joined[start..].to_owned()
 }
 
-/// Run the installer in its own process group, so a timeout does not leave
-/// `brew` or `apt` running behind it.
+/// Its own process group, so a timeout does not leave `brew` or `apt` running.
 async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>, limit: Duration) -> std::io::Result<(i32, String, bool)> {
     // A `#!/bin/bash` installer uses bash features; anything else runs in sh.
     let first_line = std::fs::read_to_string(script).ok().and_then(|text| text.lines().next().map(str::to_owned)).unwrap_or_default();
@@ -161,10 +153,7 @@ async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>, limit: 
     }
 }
 
-/// Download a vendor's installer script with curl (which honours the proxy
-/// environment), write it to a private file so a truncated download is
-/// rejected before a shell sees it, and run it with the user's environment
-/// only. `Err` carries the failure as the result to report.
+/// Written to a private file so a truncated download is rejected before a shell sees it; `Err` is the result to report.
 async fn run_install_script(name: &str, url: &str, limit: Duration) -> Result<(), Outcome> {
     let env = sanitize_install_env(std::env::vars());
     // -q: ignore ~/.curlrc so a local config cannot change what is fetched.
@@ -211,8 +200,7 @@ async fn run_install_script(name: &str, url: &str, limit: Duration) -> Result<()
     Ok(())
 }
 
-/// Install a harness CLI with its vendor's installer script, then check that
-/// detection finds it where the harness declares it (`extraPaths` or PATH).
+/// Then checks that detection finds it (`extraPaths` or PATH).
 async fn install_harness_script(spec: &autopilot_contracts::harnesses::HarnessSpec, url: &str) -> Outcome {
     if let Err(failed) = run_install_script(&spec.name, url, HARNESS_INSTALL_TIMEOUT).await {
         return failed;
@@ -227,9 +215,7 @@ async fn install_harness_script(spec: &autopilot_contracts::harnesses::HarnessSp
     }
 }
 
-/// Install OpenShell with its official installer: downloaded with curl
-/// (which honours the proxy environment), written to a file and run
-/// separately so a truncated download is rejected before `sh` sees it.
+/// Written to a file first so a truncated download is rejected before `sh` sees it.
 pub async fn install_openshell() -> Outcome {
     let support = openshell_platform_support(std::env::consts::OS, std::env::consts::ARCH);
     if !support.ok {

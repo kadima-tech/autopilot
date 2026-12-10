@@ -1,8 +1,3 @@
-//! A project's applications (web app, mobile app, admin…): project-wide, so
-//! the design canvas, planning and tickets all refer to one by its id. This
-//! is the General page's panel to list, add and remove them; the list is the
-//! project's `configuration.applications`, written by `project.application.save`.
-
 use super::{empty, panel, prose, ProjectsScreen};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, Project};
@@ -11,7 +6,6 @@ use autopilot_ui::{Button, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, SharedString, Subscription};
 use serde_json::json;
 
-/// The name field the panel adds applications from.
 pub(super) struct ApplicationsField {
     pub name: Entity<TextInput>,
     _submit: Subscription,

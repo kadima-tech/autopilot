@@ -1,7 +1,3 @@
-//! What every tracker connection panel shares: sending a write and showing
-//! its outcome, syncing, removing with a confirmation, the sync toggles, and
-//! the generic panel for a tracker whose plugin draws none of its own.
-
 use crate::panel::{panel, prose};
 use crate::screen;
 use crate::WriteStatus;
@@ -18,24 +14,18 @@ use gpui::{
 };
 use serde_json::{json, Map, Value};
 
-/// The parts of a connection panel the shared code works on.
 pub trait TrackerPanel: Sized + 'static {
-    /// The provider id the connection is saved under.
     fn provider(&self) -> &str;
     fn client(&self) -> &ApiClient;
     fn host(&self) -> &Host;
     fn project(&self) -> &Project;
     fn status(&mut self) -> &mut WriteStatus;
-    /// Whether the "remove this connection?" question is showing.
     fn confirming(&mut self) -> &mut bool;
-    /// The snapshot is re-read after a failed sync too, for a tracker whose
-    /// sync records why it failed on the connection.
     fn refresh_after_failed_sync(&self) -> bool {
         false
     }
 }
 
-/// The sentences a panel shows about its tracker.
 #[derive(Clone)]
 pub struct Wording {
     pub sync_failed: SharedString,
@@ -45,12 +35,10 @@ pub struct Wording {
     pub remove_question: SharedString,
 }
 
-/// The project's connection to the panel's tracker, when it has one.
 pub fn row<T: TrackerPanel>(this: &T) -> Option<&ProjectIntegration> {
     this.project().integration(this.provider())
 }
 
-/// The project a panel is about, read from the workspace.
 pub fn project(context: &ViewContext, subject: &PanelSubject, cx: &App) -> Option<Project> {
     let id = subject.project_id.as_ref()?;
     context
@@ -62,7 +50,6 @@ pub fn project(context: &ViewContext, subject: &PanelSubject, cx: &App) -> Optio
         .cloned()
 }
 
-/// Hand the panel each new snapshot of its project.
 pub fn follow_project<T: TrackerPanel>(
     context: &ViewContext,
     cx: &mut Context<T>,
@@ -83,8 +70,6 @@ pub fn follow_project<T: TrackerPanel>(
     })
 }
 
-/// Run one `/api/commands` write for a panel and apply its outcome. `done`
-/// returns the note to show.
 pub fn write<T: TrackerPanel>(
     this: &mut T,
     kind: &'static str,
@@ -157,7 +142,6 @@ pub fn hint_row(text: impl Into<SharedString>) -> AnyElement {
     hint_text(text).into_any_element()
 }
 
-/// A checkbox with its hint under the label.
 pub fn toggle(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -199,7 +183,6 @@ pub fn footer(left: Vec<AnyElement>, right: Vec<AnyElement>) -> gpui::Div {
         .children(right)
 }
 
-/// What the three sync toggles say for one tracker.
 pub struct ToggleText {
     pub import: &'static str,
     pub import_hint: &'static str,
@@ -207,8 +190,6 @@ pub struct ToggleText {
     pub start_hint: &'static str,
 }
 
-/// The import, export and auto-start toggles. `edit` reaches the panel's own
-/// copy of them.
 pub fn sync_toggles<T: TrackerPanel>(
     this: &T,
     text: ToggleText,
@@ -255,7 +236,6 @@ pub fn sync_toggles<T: TrackerPanel>(
         .into_any_element()
 }
 
-/// The question asked before removing, inline, when it is showing.
 pub fn confirm_remove<T: TrackerPanel>(
     this: &T,
     showing: bool,
@@ -326,19 +306,11 @@ pub fn sync_button<T: TrackerPanel>(
     .into_any_element()
 }
 
-/* -------------------------------------------------------------------- */
-/* The generic panel                                                     */
-/* -------------------------------------------------------------------- */
-
-/// The connection panel for a tracker whose plugin contributes none: the
-/// connection's settings as JSON, which is all the control plane knows about
-/// them, with save, sync and remove.
 pub struct GenericTrackerPanel {
     client: ApiClient,
     host: Host,
     project: Project,
     tracker: ProvidedTracker,
-    /// The connection the settings were read from.
     read_from: Option<String>,
     settings: Entity<TextInput>,
     status: WriteStatus,
@@ -367,7 +339,6 @@ impl TrackerPanel for GenericTrackerPanel {
     }
 }
 
-/// A connection's settings as the text the generic panel edits.
 pub fn settings_text(existing: Option<&ProjectIntegration>) -> String {
     existing
         .filter(|row| !row.config.is_empty())
@@ -375,8 +346,6 @@ pub fn settings_text(existing: Option<&ProjectIntegration>) -> String {
         .unwrap_or_default()
 }
 
-/// The typed settings as a connection's config: empty text is no settings,
-/// anything else must be a JSON object.
 pub fn parse_settings(text: &str) -> Result<Map<String, Value>, String> {
     if text.trim().is_empty() {
         return Ok(Map::new());
@@ -417,8 +386,7 @@ impl GenericTrackerPanel {
         }
     }
 
-    /// The settings are re-read only when the connection appears, goes or is
-    /// replaced, so a background sync never wipes what is being typed.
+    /// Re-read only when the connection appears, goes or is replaced, so a background sync never wipes typing.
     fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         self.project = project;
         let current = row(self).map(|row| row.id.clone());
@@ -537,8 +505,6 @@ impl View for Generic {
     }
 }
 
-/// The generic panel for `tracker` in the project `subject` names; `None`
-/// when that project is not in the workspace.
 pub fn generic(
     context: &ViewContext,
     subject: &PanelSubject,
@@ -552,20 +518,11 @@ pub fn generic(
     }))))
 }
 
-/* -------------------------------------------------------------------- */
-/* The panels of one slot                                                */
-/* -------------------------------------------------------------------- */
-
-/// The connection panels a view shows for one project: each tracker's own
-/// where its plugin contributes one and this build has it, the generic panel
-/// otherwise.
 #[derive(Default)]
 pub struct TrackerPanels {
-    /// Absent for a screen built without a host, which shows no panels.
     context: Option<ViewContext>,
     slot: String,
     entries: Vec<TrackerEntry>,
-    /// The project the panels on hand were made for.
     project: Option<String>,
     views: Vec<Box<dyn View>>,
 }
@@ -579,8 +536,6 @@ impl TrackerPanels {
         }
     }
 
-    /// Follow the plugins in effect. Returns whether the trackers changed;
-    /// the panels are then made afresh.
     pub fn sync(&mut self, config: &WorkspaceConfig) -> bool {
         let entries = config.trackers(&self.slot);
         if entries == self.entries {
@@ -591,7 +546,6 @@ impl TrackerPanels {
         true
     }
 
-    /// Drop the panels, and with them anything they were waiting on.
     pub fn clear(&mut self) {
         self.project = None;
         self.views.clear();
@@ -601,7 +555,6 @@ impl TrackerPanels {
         self.entries.is_empty()
     }
 
-    /// The panels for `project_id`, made on first show.
     pub fn elements(&mut self, project_id: &str, window: &mut Window, cx: &mut App) -> Vec<AnyView> {
         let Some(context) = &self.context else {
             return Vec::new();

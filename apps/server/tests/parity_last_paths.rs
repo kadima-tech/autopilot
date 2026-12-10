@@ -1,8 +1,3 @@
-//! The last paths the server used to ask of the TypeScript API: a message to
-//! a workstream and its chat's sends, steers, stops and deliveries. Each is
-//! held to what the TypeScript side did, either as a scripted worker's
-//! recorded transcript or as a recorded group.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -57,9 +52,6 @@ async fn chat_rows(db: &PgPool) -> Value {
     })
 }
 
-/// A steer waits for the run it stops to end, so it starts on top of the
-/// work that run kept, and starts one run: the stopped run's end does not
-/// queue it again.
 fn steered_once(steps: &[Value]) {
     let at = |name: &str| steps.iter().find(|step| step["step"] == name).unwrap_or_else(|| panic!("no step {name}"));
     let objectives = |step: &Value| -> Vec<String> {
@@ -76,12 +68,10 @@ fn steered_once(steps: &[Value]) {
     assert_eq!(distinct.len(), last.len(), "a message started more than one run: {last:?}");
 }
 
-/// The leases the worker received, by run, so a step can end whichever run holds the workstream.
 #[derive(Default)]
 struct Leases(std::collections::HashMap<String, Value>);
 
 impl Leases {
-    /// Wait until no run of the workstream is still queued, then for the frames that follow.
     async fn settle(&mut self, worker: &mut Worker, db: &PgPool) {
         wait_for(db, "select not exists (select 1 from runs where workstream_id = 'ws_chat' and status = 'queued')").await;
         worker.listen(SETTLE * 2).await;
@@ -122,10 +112,6 @@ fn chat(text: &str, key: &str, extra: Value) -> Value {
 
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-/// A workstream's chat against one control plane: a follow-up started, a
-/// message queued behind it and a steer that stops the run keeping its work,
-/// the steer and then the queued message delivered as the runs end, a stop,
-/// the `workstream.message` command, and the refusals.
 async fn workstream_chat() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -240,10 +226,6 @@ async fn discovery_rows(db: &PgPool) -> Value {
     })
 }
 
-/// A discovery turn that finds the ticket blocked on a value and a
-/// repository the project lacks: the planning flows ask the user for both
-/// (`discovery.request`), then saving the value starts nothing while the
-/// repository is still missing.
 async fn discovery_requests() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -322,10 +304,6 @@ async fn project_rows(db: &PgPool) -> Value {
     })
 }
 
-/// `project.update` with both switches at `rust`: its refusals, a rename, a
-/// configuration that keeps the stored workflow and the agent's playbook
-/// marks, and turning on tool auto-approval, which releases the waiting tool
-/// calls but the always-ask one and the one whose run ended.
 #[tokio::test(flavor = "multi_thread")]
 async fn project_update_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };

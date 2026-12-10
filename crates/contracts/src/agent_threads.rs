@@ -1,11 +1,4 @@
-//! Agent threads: one agent asks another a question and
-//! gets its reply in a sub-thread of their own. The Head of Product asks a
-//! project's PM; a PM asks another project's PM or one of its workstreams' workers.
-//!
-//! Each main conversation holds one `agent.thread` line per exchange, naming
-//! the two agents and where it stands, never a message; the app opens the
-//! thread behind it. A message one agent sends another carries its author, so
-//! the receiving agent and the app tell it apart from the user's own words.
+//! Agent threads: one agent asks another a question and gets its reply in a sub-thread; the main conversation keeps only an `agent.thread` line per exchange.
 
 use serde_json::{Map, Value};
 
@@ -31,9 +24,7 @@ pub struct AgentParty {
     pub name: String,
 }
 
-/// `waiting`: queued until the answering agent is free. `asked`: it is
-/// answering. `answered`: the reply is in. `failed`: there will be no reply,
-/// and the thread says why.
+/// `waiting`: queued until the answering agent is free; `asked`: being answered; `failed`: no reply, and the thread says why.
 #[contract]
 pub enum AgentExchangeStatus {
     Waiting,
@@ -60,8 +51,7 @@ pub struct AgentThreadMessage {
     pub failed: bool,
 }
 
-/// The `agent.thread` widget's data: one exchange's line in a main
-/// conversation, with the whole thread between the two agents behind it.
+/// The `agent.thread` widget's data: one exchange's line, with the whole thread behind it.
 #[view]
 pub struct AgentThreadView {
     pub thread_id: String,

@@ -1,6 +1,4 @@
-//! Control-plane logic ported from `apps/plugin-host/src/domain`, one module per
-//! TypeScript module and with the same names. Contract types and rules come
-//! from `autopilot-contracts`, never a copy.
+//! Contract types and rules come from `autopilot-contracts`, never a copy.
 
 pub mod access_grant_store;
 pub mod access_grants;
@@ -85,8 +83,10 @@ pub mod planning_turns;
 pub mod pm_notes;
 pub mod plugin_tools;
 pub mod png_evidence;
+pub mod profile_settings;
 pub mod project_integrations;
 pub mod project_mcps;
+pub mod project_services;
 pub mod project_notes;
 pub mod project_playbook;
 pub mod project_repositories;
@@ -154,6 +154,7 @@ pub mod workstream_steps;
 pub mod workstream_prepare;
 pub mod seed;
 pub mod workstream_lifecycle;
+pub mod workstream_permissions;
 pub mod workstream_transcript;
 pub mod workstream_messages;
 pub mod workstream_turns;

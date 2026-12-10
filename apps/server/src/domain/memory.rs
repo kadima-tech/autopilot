@@ -1,14 +1,3 @@
-//! Durable project memory: search, detail, the index state, the candidate
-//! inbox, the context a run was given, sharing, corrections and index
-//! rebuilds, a run's candidate proposals, and the selection a run starts
-//! with and its immutable injection (`selectForTask`,
-//! `getOrCreateInjection`). Port of `MemoryService` in
-//! `apps/api/src/domain/memory.ts`.
-//!
-//! Still in the TypeScript API: assessing (the PM's write), which uses the
-//! same content filter and search-vector SQL from
-//! `autopilot_contracts::memory_content`.
-
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
 use autopilot_contracts::memory::{
@@ -34,8 +23,7 @@ use crate::domain::ids::new_id;
 use crate::domain::store::append_chat;
 use crate::stream;
 
-/// A project sees its own memories and those shared with it, never another
-/// profile's, even through a share.
+/// Never another profile's memories, even through a share.
 const VISIBILITY: &str = "(m.project_id = $1 or exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
 )) and m.owner_profile_id = (select p.owner_profile_id from projects p where p.id = $1)";
@@ -44,7 +32,7 @@ const SHARED_COLUMNS: &str = "exists (
 ) as is_shared";
 const EMBEDDING_REASON: &str = "No embedding model is configured in this install; search uses the local keyword index.";
 
-/// A JSON value, or one a row stored as its text.
+/// Rows may store the value as its text.
 fn parsed(value: Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::Object(Default::default())),
@@ -67,7 +55,6 @@ fn text(row: &PgRow, column: &str) -> Option<String> {
     row.get::<Option<String>, _>(column)
 }
 
-/// The one mapping from a joined row to the API shape, as `targetProjectId` sees it.
 fn memory_item(row: &PgRow, target_project_id: &str) -> MemoryItem {
     let owner: String = row.get("project_id");
     let shared = owner != target_project_id;
@@ -148,8 +135,6 @@ fn candidate_from_row(row: &PgRow) -> MemoryCandidate {
     }
 }
 
-/// The distinguishing words of a query: lower case, longer than two
-/// characters, no stop words, at most `MEMORY_MAX_QUERY_TERMS`, in order.
 fn query_terms(query: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     for term in query.to_lowercase().split(|c: char| !c.is_ascii_lowercase() && !c.is_ascii_digit()) {
@@ -161,16 +146,12 @@ fn query_terms(query: &str) -> Vec<String> {
     terms
 }
 
-/// The full-text query. Any distinguishing word may match (OR): a whole user
-/// message or a ticket objective is the query for recall, and ANDing every
-/// word of it would only recall a claim that repeats the message. Ranking
-/// puts the memories that match the most words first.
+/// Any distinguishing word may match (OR): a whole message is the recall query, so ANDing would only recall claims repeating it.
 fn full_text_query(text: &str) -> String {
     let terms = query_terms(text);
     if terms.is_empty() { text.to_string() } else { terms.join(" or ") }
 }
 
-/// Whether the project can see any memory at all, in any status.
 async fn has_any_memory(db: &PgPool, project_id: &str) -> sqlx::Result<bool> {
     let found: Option<i32> = sqlx::query_scalar(&format!("select 1 from memories m where {VISIBILITY} limit 1"))
         .bind(project_id)
@@ -255,8 +236,7 @@ pub async fn search(db: &PgPool, project_id: &str, query: &MemoryQuery) -> Resul
     } else {
         "lexical_rank desc, m.importance desc, m.updated_at desc"
     };
-    // The rank is read as Postgres writes it in text: Node parses that text,
-    // and reading the float4 itself would widen 0.1 to 0.10000000149….
+    // Read the rank as Postgres's text: decoding float4 would widen 0.1 to 0.10000000149….
     let sql = format!(
         "with q as (select websearch_to_tsquery('english', $2) as tsq)
          select m.*, {SHARED_COLUMNS},
@@ -384,8 +364,7 @@ pub async fn get(db: &PgPool, project_id: &str, memory_id: &str) -> Result<Memor
     })
 }
 
-/// A run's memory context as it was injected. `selection` is the stored
-/// snapshot's, passed through as written (absent when the snapshot has none).
+/// `selection` is passed through as stored (absent when the snapshot has none).
 fn worker_context(row: &PgRow) -> Value {
     let mut context = json!({
         "runId": row.get::<String, _>("run_id"),
@@ -435,11 +414,9 @@ pub async fn list_candidates(db: &PgPool, project_id: &str, status: &str, limit:
     Ok(rows.iter().map(candidate_from_row).collect())
 }
 
-/// A worker's candidate learning, proposed with its run token. Not a durable
-/// memory write. `MemoryCandidate` and whether the same claim was already
-/// proposed by this run.
+/// Not a durable memory write; the bool says the same claim was already proposed by this run.
 pub async fn propose_candidate(db: &PgPool, token: &str, input: &MemoryCandidateInput) -> Result<(MemoryCandidate, bool)> {
-    // `r.*` shadows the lease's columns: `id` is the run's, as in the TypeScript query.
+    // `r.*` shadows the lease's columns, so `id` is the run's.
     let lease = sqlx::query(
         "select l.run_id, l.status as lease_status, r.*, w.project_id, w.project_task_id
            from leases l
@@ -495,7 +472,7 @@ pub async fn propose_candidate(db: &PgPool, token: &str, input: &MemoryCandidate
     Ok((candidate, duplicate))
 }
 
-/// Make a memory visible to another project. Only its owner can share it.
+/// Only its owner can share it.
 pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_project_id: &str) -> Result<MemoryDetail> {
     assert_project(db, project_id).await?;
     assert_project(db, target_project_id).await?;
@@ -534,9 +511,7 @@ pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_projec
     get(db, project_id, memory_id).await
 }
 
-/// Note a change to a memory in the conversation whose turn created it, and
-/// tell open clients that conversation changed. Nothing when the memory has no
-/// source turn, or the turn is not a planning conversation's.
+/// Nothing when the memory has no source turn, or the turn is not a planning conversation's.
 async fn append_memory_event(db: &PgPool, memory: &MemoryDetail, kind: &str, extra: Map<String, Value>) -> Result<()> {
     let Some(session_id) = memory.item.source.as_ref().map(|source| source.id.clone()) else { return Ok(()) };
     let conversation: Option<Option<String>> =
@@ -557,10 +532,7 @@ async fn append_memory_event(db: &PgPool, memory: &MemoryDetail, kind: &str, ext
     Ok(())
 }
 
-/// Correct a memory the project owns: a new revision with its reason kept in
-/// the version history, the content filter applied again, and an optional
-/// retirement. `expected_revision` refuses a correction made against a
-/// version someone else has since changed.
+/// `expected_revision` refuses a correction made against a version someone else has since changed.
 pub async fn correct(db: &PgPool, project_id: &str, memory_id: &str, input: &MemoryCorrection) -> Result<MemoryDetail> {
     const ACTOR: &str = "local-user";
     assert_project(db, project_id).await?;
@@ -640,7 +612,6 @@ pub async fn correct(db: &PgPool, project_id: &str, memory_id: &str, input: &Mem
     Ok(detail)
 }
 
-/// Rewrite every search vector of a project's memories and mark the index ready.
 pub async fn rebuild_now(db: &PgPool, project_id: &str) -> Result<MemoryIndexState> {
     assert_project(db, project_id).await?;
     sqlx::query(&format!("update memories set search_vector={MEMORY_SEARCH_VECTOR_SQL} where project_id=$1"))
@@ -657,9 +628,7 @@ pub async fn rebuild_now(db: &PgPool, project_id: &str) -> Result<MemoryIndexSta
     Ok(ensure_index_state(db, project_id).await?)
 }
 
-/// Start rebuilding a project's index in the background. The answer is the
-/// state as it starts (`building`); a failure is recorded as `unavailable`
-/// with its error. One rebuild per project runs at a time.
+/// A failure is recorded as `unavailable`; one rebuild per project runs at a time.
 pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>, project_id: &str) -> Result<MemoryIndexState> {
     assert_project(db, project_id).await?;
     ensure_index_state(db, project_id).await?;
@@ -667,12 +636,11 @@ pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>
         .bind(project_id)
         .execute(db)
         .await?;
-    // Read before the rebuild starts, so the answer is always `building`.
     let state = ensure_index_state(db, project_id).await?;
     let started = rebuilding.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(project_id.to_string());
     if started {
         let (db, rebuilding, project_id) = (db.clone(), rebuilding.clone(), project_id.to_string());
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             if let Err(err) = rebuild_now(&db, &project_id).await {
                 let _ = sqlx::query(
                     "update memory_index_state set status='unavailable', error=$2, updated_at=now() where project_id=$1",
@@ -688,8 +656,7 @@ pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>
     Ok(state)
 }
 
-/// `selectForTask`: the bounded memory note a PM turn or worker run starts
-/// with. A query with nothing distinguishing selects nothing.
+/// A query with nothing distinguishing selects nothing.
 pub async fn select_for_task(db: &PgPool, project_id: &str, query: &str, audience: MemoryAudience) -> Result<MemorySelection> {
     let limits = memory_selection_limits(audience).clone();
     let query = js::truncate(query, 400);
@@ -728,7 +695,6 @@ pub async fn select_for_task(db: &PgPool, project_id: &str, query: &str, audienc
     }
     if items.is_empty() {
         if let Some(first) = found.first() {
-            // A single oversized memory must not silently empty the selection.
             let mut clipped = first.clone();
             clipped.statement = clip(&first.statement, limits.max_item_chars.min(limits.max_chars.saturating_sub(160)));
             let next = render_memory_selection(std::slice::from_ref(&clipped), audience, None, None);
@@ -749,7 +715,6 @@ pub async fn select_for_task(db: &PgPool, project_id: &str, query: &str, audienc
     })
 }
 
-/// The subject one injection belongs to and the selection it records.
 pub struct InjectionInput<'a> {
     pub project_id: &'a str,
     pub subject_kind: &'a str,
@@ -759,7 +724,6 @@ pub struct InjectionInput<'a> {
     pub selection: &'a MemorySelection,
 }
 
-/// `injection`: the selection a PM turn or worker run started with, as stored.
 pub async fn injection(db: &PgPool, subject_kind: &str, subject_id: &str) -> sqlx::Result<Option<Value>> {
     let snapshot: Option<Value> = sqlx::query_scalar("select snapshot from memory_injections where subject_kind=$1 and subject_id=$2")
         .bind(subject_kind)
@@ -769,8 +733,7 @@ pub async fn injection(db: &PgPool, subject_kind: &str, subject_id: &str) -> sql
     Ok(snapshot.map(parsed).and_then(|snapshot| snapshot.get("selection").filter(|selection| js::truthy(Some(selection))).cloned()))
 }
 
-/// `getOrCreateInjection`: the one immutable injection for a subject, so a
-/// re-leased run keeps the note it started with. Answers the stored selection as JSON.
+/// Immutable per subject, so a re-leased run keeps the note it started with.
 pub async fn get_or_create_injection(db: &PgPool, input: &InjectionInput<'_>) -> Result<Value> {
     if let Some(existing) = injection(db, input.subject_kind, input.subject_id).await? {
         return Ok(existing);
@@ -794,7 +757,6 @@ pub async fn get_or_create_injection(db: &PgPool, input: &InjectionInput<'_>) ->
     .await?;
     Ok(injection(db, input.subject_kind, input.subject_id).await?.unwrap_or(selection))
 }
-/// One PM session's assessment, as `MemoryService.assess` answers it.
 pub struct Assessed {
     pub assessment_id: String,
     pub memories: Vec<MemoryItem>,
@@ -810,8 +772,7 @@ async fn session_memories(db: &PgPool, project_id: &str, session_id: &str) -> sq
     Ok(rows.iter().map(|row| memory_item(row, project_id)).collect())
 }
 
-/// The only durable memory write: a PM session's learnings, once per session
-/// (the unique assessment row makes a retry idempotent). Port of `MemoryService.assess`.
+/// The only durable memory write; the unique assessment row makes a retry idempotent.
 pub async fn assess(db: &PgPool, project_id: &str, session_id: &str, session_surface: &str, assessed_by: &str, input: &autopilot_contracts::memory::MemoryAssess) -> Result<Assessed> {
     assert_project(db, project_id).await?;
     let mut sanitized = Vec::new();
@@ -966,7 +927,6 @@ pub async fn assess(db: &PgPool, project_id: &str, session_id: &str, session_sur
     Ok(Assessed { assessment_id, memories, duplicate: false })
 }
 
-/// `appendMemoryEvent(…, "memory.created")` for a memory a PM turn wrote.
 async fn announce_created(db: &PgPool, memory: &MemoryItem, session_id: &str) -> Result<()> {
     let conversation: Option<Option<String>> = sqlx::query_scalar("select conversation_id from chat_turns where id=$1").bind(session_id).fetch_optional(db).await?;
     let Some(conversation_id) = conversation.flatten().filter(|id| !id.is_empty()) else { return Ok(()) };

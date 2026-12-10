@@ -1,5 +1,3 @@
-//! Grok Build on the worker: `grok -p … --output-format streaming-json`, its
-//! CLI's model list, and the broker helper Grok calls for a subscription token.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -47,25 +45,20 @@ impl WorkerHarness for Grok {
         Some(broker_helper().await)
     }
 
-    /// `~/.grok/auth.json` (or `$GROK_HOME/auth.json`), or an xAI key in the
-    /// worker's environment; Grok keeps its login nowhere else.
+    /// Grok keeps its login nowhere else.
     fn signed_in(&self) -> Option<bool> {
         Some(declared_sign_in("grok"))
     }
 }
 
-/// Why a Grok run on the machine's own sign-in cannot start here, worded for
-/// Settings rather than Grok's own `grok login --device-code` advice, which
-/// would mean opening a terminal on this computer.
+/// Worded for Settings, not Grok's own `grok login --device-code` advice, which would need a terminal here.
 pub const NOT_SIGNED_IN: &str = "Grok Build is not signed in on this computer. Sign it in from Settings → Computers (an xAI API key or a SuperGrok sign-in, added once for every computer), then retry.";
 
-/// The plugin `autopilot.harness-grok`.
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-grok", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Grok)] }
 }
 
-/// `grok models` prints a "Default model:" line and a bulleted list; the list
-/// is the catalog and the default marker stays presentation metadata.
+/// The default marker stays presentation metadata.
 pub fn parse_grok_models(text: &str) -> Vec<HarnessModel> {
     let lines = clean_lines(text);
     let default_id = lines.iter().find_map(|line| default_model_line(line).filter(|id| !id.is_empty()));
@@ -91,7 +84,6 @@ pub fn parse_grok_models(text: &str) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-/// What the stream gathered for the run.
 pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
@@ -107,9 +99,7 @@ impl Stream {
     }
 }
 
-/// Grok Build. Unlike the others it takes the working directory as `--cwd`.
-/// Headless runs cannot answer prompts and Autopilot's gate has already
-/// decided, so `--always-approve` is always passed.
+/// Headless runs cannot answer prompts and Autopilot's gate has already decided.
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("grok", "grok");
     let model = harness_model(ctx, "grok");
@@ -131,8 +121,6 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     args.extend(extra_args(ctx));
 
     let using_vault = vault_credential(ctx);
-    // A subscription run never reads a local login: Grok runs our helper,
-    // which asks the broker for a token.
     let using_broker = subscription_billing(ctx)?;
     let ambient = autopilot_worker_kit::env::raw_var("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".grok"));
     let credential_source = match ctx.profile_source().map(PathBuf::from) {
@@ -154,8 +142,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let tool_env = agent_tool_env(ctx).await?;
     let grok_home = profile_env.get("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let linked = if using_vault || using_broker { Vec::new() } else { link_into(&grok_home, &credentials).await? };
-    // Without an account credential the run relies on this machine's login;
-    // with none, Grok would only fail later with advice to log in by hand.
+    // With no login, Grok would only fail later with advice to log in by hand.
     let ambient_key = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].iter().any(|name| autopilot_worker_kit::env::var(name).is_some());
     if !using_vault && !using_broker && !ambient_key && !grok_home.join("auth.json").is_file() {
         anyhow::bail!(NOT_SIGNED_IN);
@@ -207,7 +194,6 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     finalize_run(ctx, &stream.last_text, stream.tools.count, "Grok finished without file changes.").await
 }
 
-/// Where Grok's stream keeps each piece.
 const SHAPE: LooseShape = LooseShape {
     reasoning: &["/data", "/text", "/content", "/delta/text"],
     text: &["/data", "/text", "/content", "/delta/text", "/message/text"],
@@ -329,7 +315,6 @@ pub(crate) fn finish_stream(ctx: &AdapterContext, stream: &mut Stream) {
     close_answer(ctx, stream);
 }
 
-/// The text of ACP content blocks (`{"type":"content","content":{"type":"text","text":…}}`).
 fn acp_content_text(content: Option<&Value>) -> String {
     let Some(Value::Array(blocks)) = content else { return String::new() };
     blocks
@@ -340,9 +325,6 @@ fn acp_content_text(content: Option<&Value>) -> String {
         .join("\n")
 }
 
-/// `streaming-json` tool events: `tool_call` announces a call (`toolName`,
-/// `rawInput`), `tool_call_update` reports progress and finally its result
-/// (`rawOutput`, `content`) under the same `toolCallId`.
 fn acp_tool_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
     let text = |key: &str| event.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
     let call_id = text("toolCallId");
@@ -364,10 +346,7 @@ fn acp_tool_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
     stream.tools.started(ctx, call, None);
 }
 
-/// Grok's `auth_provider_command`: Grok runs it on a background refresh
-/// (`GROK_AUTH_EXPIRED=1`) and kills it after a few seconds, so it prints one
-/// JSON object and never waits for input. stderr only carries messages that
-/// never contain the capability or a token.
+/// Grok runs it on a background refresh and kills it after a few seconds, so it prints one JSON object and never waits.
 pub async fn broker_helper() -> i32 {
     let fail = |message: &str| {
         eprintln!("autopilot broker helper: {message}");
@@ -407,8 +386,7 @@ pub async fn broker_helper() -> i32 {
         Some(at) => (((at - autopilot_contracts::js::now_ms()) / 1000.0).floor() as i64).max(30),
         None => 30 * 60,
     };
-    // Grok accepts a bare token or this JSON; expires_in stops a stale token
-    // being reused after the broker's own expiry.
+    // `expires_in` stops a stale token being reused after the broker's own expiry.
     println!("{}", json!({ "access_token": access, "expires_in": seconds, "issuer": "autopilot-broker" }));
     0
 }
@@ -479,7 +457,6 @@ mod tests {
         assert_eq!(models[1].default, None);
     }
 
-    /// What a run said, and each event it sent with its fields.
     type Played = (String, Vec<(String, serde_json::Map<String, Value>)>);
 
     fn play(lines: &[Value]) -> Played {

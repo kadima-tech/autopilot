@@ -1,12 +1,7 @@
-/**
- * The developer portal stays true to the code: these tests fail when a
- * generated page is stale or a page names something the code no longer has.
- * `pnpm docs:check` prints the same problems; `pnpm docs:generate` fixes the
- * stale ones.
- */
+/** `pnpm docs:check` prints the same problems; `pnpm docs:generate` fixes the stale ones. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkIdentifiers, checkManifestExamples, checkPaths, checkScripts, pathExists, repoPath } from "./checks";
+import { checkIdentifiers, checkPaths, checkScripts, pathExists, repoPath } from "./checks";
 import { generate, staleFiles } from "./generate";
 import { fillRegions, regions } from "./markdown";
 import { formatProblem } from "./problem";
@@ -25,7 +20,7 @@ test("generated reference pages and regions match the code (run `pnpm docs:gener
   assert.deepEqual(staleFiles(generation), []);
 });
 
-for (const check of ["openapi", "components", "portal", "regions", "paths", "identifiers", "scripts", "manifests"]) {
+for (const check of ["openapi", "components", "portal", "regions", "paths", "identifiers", "scripts"]) {
   test(`docs check: ${check}`, () => {
     assert.deepEqual(problemsOf(check), []);
   });
@@ -94,28 +89,17 @@ test("identifiers: a renamed constant or environment variable is caught", () => 
 
 test("scripts: a removed root or package script is caught", () => {
   const markdown = [
-    "Run `pnpm dev`, `pnpm docs:check` and `pnpm --filter @autopilot/contracts typecheck`.",
+    "Run `pnpm dev`, `pnpm docs:check` and `pnpm --filter @autopilot/dev-portal typecheck`.",
     "```sh",
     "pnpm install",
     "pnpm no-such-script",
-    "pnpm --filter @autopilot/contracts no-such-script",
+    "pnpm --filter @autopilot/dev-portal no-such-script",
     "```",
   ].join("\n");
   assert.deepEqual(
     checkScripts("docs/portal/example.md", markdown).map((problem) => problem.line),
     [4, 5],
   );
-});
-
-test("manifests: an example manifest the control plane would refuse is caught", () => {
-  const good = { manifestVersion: 1, id: "acme.ok", name: "Ok", version: "1", source: { kind: "path", path: "." } };
-  const newer = { ...good, manifestVersion: 99 };
-  const worker = { ...good, worker: { entry: "w.mjs", api: 1 } };
-  const markdown = [good, newer, worker].map((manifest) => "```json\n" + JSON.stringify(manifest) + "\n```").join("\n");
-  const problems = checkManifestExamples("docs/portal/example.md", markdown);
-  assert.equal(problems.length, 2);
-  assert.match(problems[0]!.message, /manifest version 99/);
-  assert.match(problems[1]!.message, /worker:execute/);
 });
 
 test("generated regions are replaced in place and keep their markers", () => {

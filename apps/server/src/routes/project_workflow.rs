@@ -1,6 +1,3 @@
-//! `GET`/`PUT /api/projects/:id/workflow`: a project's stored workflow, or
-//! the default when it never saved one. New in the Rust server.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -22,8 +19,7 @@ async fn read(State(state): State<AppState>, Path(id): Path<String>) -> ApiResul
     Ok(ok(&view))
 }
 
-/// The body is `{ workflow }`, the document `GET` answers with. A refused
-/// workflow is a 400 whose `error` says why and whose `issues` say where.
+/// A refused workflow is a 400 whose `error` says why and whose `issues` say where.
 async fn save(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> ApiResult {
     if load_project_workflow(&state.db, &id).await?.is_none() {
         return Err(unknown_project());

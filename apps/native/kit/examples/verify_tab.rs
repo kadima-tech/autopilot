@@ -1,15 +1,4 @@
-//! A workstream's Verify tab, rendered from fixtures: a step preparing a
-//! checkout on a computer that never ran the work, a step that ran there, and
-//! each reason a step does not run. Nothing is fetched.
-//!
-//!   cargo run -p autopilot-kit --example verify_tab [-- --state prepared] [--capture out.png]
-//!
-//! `--state` is one of before, preparing, prepared, existing, failed,
-//! no_checkout, credential, stale, unpushed, skipped, unsupported, error.
-//! `before` is what the panel showed for a computer without the checkout
-//! before checkouts could be prepared on demand. `--width` sets the window
-//! width (default 1180). `--capture-hidden` captures without ever showing the
-//! window.
+//! cargo run -p autopilot-kit --example verify_tab [-- --state before|preparing|prepared|existing|failed|no_checkout|credential|stale|unpushed|skipped|unsupported|error] [--width 1180] [--capture out.png] [--capture-hidden]
 
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_shared::api::ApiClient;
@@ -122,7 +111,6 @@ fn state(name: &str) -> Shown {
 
 struct Root {
     panel: Entity<VerifyPanel>,
-    /// The old panel's error banner, for `before`.
     before: Option<&'static str>,
 }
 

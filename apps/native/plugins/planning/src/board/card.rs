@@ -1,6 +1,3 @@
-//! A board card: its move buttons, owner chip and ignore toggle, and the
-//! inline owner editor.
-
 use super::drag::CardDrag;
 use super::{field, icon_button, read, set_text};
 use crate::PlanningScreen;
@@ -19,7 +16,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, DragMoveEvent, FontWeight, SharedString,
 };
 
-/// The card's screenshot box: the column's inner width, a readable height.
 const CARD_SHOT_W: f32 = 216.;
 const CARD_SHOT_H: f32 = 140.;
 
@@ -555,9 +551,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// The latest run's visual result on the card: its first screenshot at a
-    /// readable size, opening the planning chat's viewer on all of them, or
-    /// the warning that a visual change came without one.
     fn render_visuals(&self, task: &ProjectTask, cx: &mut Context<Self>) -> Option<AnyElement> {
         let visuals = task.result_visuals();
         if visuals.is_quiet() {
@@ -601,7 +594,6 @@ impl PlanningScreen {
         )
     }
 
-    /// The task page's owner editor (`TaskAssigneeEditor`), inline on the card.
     pub(super) fn render_owner(
         &self,
         task: &ProjectTask,

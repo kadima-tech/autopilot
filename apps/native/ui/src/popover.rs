@@ -1,16 +1,10 @@
-//! A floating panel by its trigger (a select's menu, an overflow menu,
-//! the project switcher): a click-away backdrop over the window and the
-//! panel above it, both deferred so they paint over the screen.
-
 use crate::theme::{color, theme};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, AnyElement, App, Corner, ElementId,
     MouseButton, Stateful, Window,
 };
 
-/// The backdrop and `panel` below the trigger, to add after the trigger. A
-/// press on the backdrop, the trigger included, calls `on_dismiss` and
-/// nothing else.
+/// Add after the trigger.
 pub fn popover(
     id: impl Into<ElementId>,
     window: &Window,
@@ -20,8 +14,7 @@ pub fn popover(
     layers(id, window, false, on_dismiss, panel)
 }
 
-/// [`popover`] opening upward: add it before the trigger, and give the
-/// surface [`surface_above`].
+/// Add before the trigger, with a [`surface_above`].
 pub fn popover_above(
     id: impl Into<ElementId>,
     window: &Window,
@@ -71,12 +64,11 @@ fn layers(
     [backdrop.into_any_element(), panel.into_any_element()]
 }
 
-/// The panel's surface, just below the trigger; it covers web previews.
+/// Covers web previews.
 pub fn surface(id: impl Into<ElementId>) -> Stateful<gpui::Div> {
     surface_above(id).mt(px(4.))
 }
 
-/// [`surface`] for [`popover_above`], whose anchor already leaves the gap.
 pub fn surface_above(id: impl Into<ElementId>) -> Stateful<gpui::Div> {
     let base = theme().base;
     div()

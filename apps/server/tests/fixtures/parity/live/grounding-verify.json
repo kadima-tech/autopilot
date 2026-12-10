@@ -9,6 +9,14 @@
     "step": "from another machine it takes leases over git and releases finished work",
     "worker": [
       {
+        "type": "services.release",
+        "workstreamIds": [
+          "ws_merged",
+          "ws_old",
+          "ws_older"
+        ]
+      },
+      {
         "type": "desktops.release",
         "workstreamIds": [
           "ws_merged",
@@ -110,8 +118,17 @@
   },
   {
     "answer": null,
-    "step": "from this machine it shares the data directory and releases nothing",
-    "worker": []
+    "step": "from this machine it shares the data directory and releases only service assignments",
+    "worker": [
+      {
+        "type": "services.release",
+        "workstreamIds": [
+          "ws_merged",
+          "ws_old",
+          "ws_older"
+        ]
+      }
+    ]
   },
   {
     "answer": {

@@ -1,15 +1,4 @@
-//! The Canvas view: the project's design canvas, which the user and the
-//! design agent edit with the same operations. Rooms hold the app as it is
-//! and the directions proposed for new features; frames are screens whose
-//! actions link into flows. The view lays them out on an infinite canvas
-//! (`board`), edits the selection in the inspector (`inspector`), talks to
-//! the design agent through a composer that stays at the bottom of both tabs
-//! (`agent`), and plays
-//! a room's flow, shows a room full screen and compares versions in
-//! overlays (`overlays`). Design tickets are picked up from the canvas and
-//! open on an isolated canvas of their own, paired with their design
-//! sub-agent (`ticket`, rules in `tickets`). The rules and payloads are in
-//! `model`; the document lives in the plugin's server half (`apps/server/src/plugins/canvas.rs`).
+//! The Canvas view; its document lives in the plugin's server half (`apps/server/src/plugins/canvas.rs`).
 
 mod agent;
 mod artboard;
@@ -29,9 +18,7 @@ mod tickets;
 
 pub use plugin::CanvasPlugin;
 
-/// A design frame's screen from a canvas page (`GET /api/canvas/:projectId`),
-/// drawn at `scale` the way the canvas draws it, with its size in points: what
-/// the `design` example captures to compare a rebuilt screen with the real one.
+/// `page` is a canvas page (`GET /api/canvas/:projectId`); returns the element and its size in points.
 pub fn render_design_frame(
     page: &Value,
     frame: &str,
@@ -91,10 +78,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The intent that opens the Canvas view on a project.
 pub const CANVAS_OPEN: &str = "canvas.open";
 
-/// One undoable edit: the versions on either side of it.
 #[derive(Debug, Clone)]
 struct Step {
     before: u64,
@@ -102,7 +87,6 @@ struct Step {
     title: String,
 }
 
-/// A pointer drag on the canvas.
 #[derive(Debug, Clone)]
 enum Drag {
     Pan {
@@ -116,7 +100,6 @@ enum Drag {
         origin: (f64, f64),
         moved: bool,
     },
-    /// An element of the selected design frame, carried to a new place.
     Node {
         frame: String,
         node: String,
@@ -125,34 +108,24 @@ enum Drag {
     },
 }
 
-/// What is open over the canvas.
 #[derive(Debug, Clone)]
 enum Overlay {
-    /// A room's frames at a readable size.
     Focus(String),
-    /// Playing a room's flow from one frame; `dead_end` after an unlinked action.
     Play {
         room: String,
         frame: String,
         dead_end: bool,
     },
-    /// Two versions side by side.
     History { before: u64, after: u64 },
-    /// The agent's pending change against the canvas.
     Compare,
 }
 
-/// The design agent's conversation: the whole of it in the Agent tab, and
-/// just its composer under the canvas, so one composer (and its draft) stays
-/// at the bottom whichever tab is open.
 struct AgentChat {
     conversation_id: String,
     chat: Entity<ChatView<ApiChatSource>>,
-    /// Repaints the canvas as the conversation moves, for its progress.
     _observe: Subscription,
 }
 
-/// The inspector's fields; each applies on Enter.
 struct Fields {
     label: Entity<TextInput>,
     x: Entity<TextInput>,
@@ -168,7 +141,6 @@ pub struct CanvasScreen {
     focus: FocusHandle,
     project: Option<String>,
     project_name: String,
-    /// The project's applications, project-wide, and the one the canvas shows.
     applications: Vec<autopilot_shared::api::ProjectApplication>,
     application: Option<String>,
     page: Option<CanvasPage>,
@@ -176,9 +148,7 @@ pub struct CanvasScreen {
     error: Option<String>,
     busy: bool,
     selected: Option<String>,
-    /// The element selected in the selected design frame.
     node: Option<String>,
-    /// Frames shift-clicked for combining, in the order picked.
     picked: Vec<String>,
     layer: Layer,
     repr: Representation,
@@ -187,9 +157,7 @@ pub struct CanvasScreen {
     hand: bool,
     space: bool,
     viewport: Viewport,
-    /// The canvas's bounds as last painted, for zooming at the pointer and Fit.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Fit once the first document and the first layout are both in.
     fitted: bool,
     drag: Option<Drag>,
     undo: Vec<Step>,
@@ -198,25 +166,16 @@ pub struct CanvasScreen {
     /// Versions read for the comparison; `None` while one is loading.
     versions: HashMap<u64, Option<Canvas>>,
     images: HashMap<String, Picture>,
-    /// The design tokens from the last page read.
     tokens: Rc<Tokens>,
-    /// Each design's layout, by frame and fingerprint: laid out once per
-    /// change, so zooming only scales it.
     layouts: RefCell<HashMap<(String, u64), Rc<artboard::Laid>>>,
-    /// Frame times and the scripted run, when asked for (see `bench`).
     probe: Option<Rc<bench::Probe>>,
-    /// `AUTOPILOT_CANVAS_ZOOM`: the first Fit, zoomed by this.
     initial_zoom: Option<f64>,
-    /// The inspector's field for each element property, made when first shown.
     prop_fields: HashMap<&'static str, Entity<TextInput>>,
     fields: Fields,
     agent: Option<AgentChat>,
     starting_agent: bool,
-    /// A request to send once the agent's conversation is open.
     agent_request: Option<String>,
-    /// The design ticket open on its isolated canvas, over the application canvas.
     ticket: Option<ticket::OpenTicket>,
-    /// The ticket the window had open, reopened once the canvas lists it.
     reopen: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -251,7 +210,6 @@ impl CanvasScreen {
             Self::on_submit(&fields.y, cx, Self::apply_position),
             Self::on_submit(&fields.note, cx, Self::apply_note),
             Self::on_submit(&fields.combine, cx, Self::combine_picked),
-            // An HTML screen's still landing repaints its frame.
             cx.observe(&stills, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -315,12 +273,10 @@ impl CanvasScreen {
         self.repr
     }
 
-    /// The tab the window remembers.
     pub fn tab(&self) -> CanvasTab {
         self.tab
     }
 
-    /// The inspector tab the window remembers.
     pub fn inspector(&self) -> InspectorTab {
         self.inspector
     }
@@ -329,8 +285,6 @@ impl CanvasScreen {
         self.page.as_ref().map(|page| &page.canvas)
     }
 
-    /// The document on the board: the open ticket's isolated canvas (once
-    /// read) in place of the application canvas.
     fn board_canvas(&self) -> Option<&Canvas> {
         match &self.ticket {
             Some(open) => open.page.as_ref().map(|page| &page.canvas),
@@ -338,7 +292,6 @@ impl CanvasScreen {
         }
     }
 
-    /// The document on the board, to move a frame on while it is dragged.
     fn board_canvas_mut(&mut self) -> Option<&mut Canvas> {
         match &mut self.ticket {
             Some(open) => open.page.as_mut().map(|page| &mut page.canvas),
@@ -346,8 +299,6 @@ impl CanvasScreen {
         }
     }
 
-    /// Mid-drag, where the pointer has the dragged frame on the board, so a
-    /// read of the document that lands meanwhile keeps it there.
     fn dragged_at(&self) -> Option<(String, f64, f64)> {
         let Some(Drag::Frame { id, .. }) = &self.drag else {
             return None;
@@ -356,7 +307,6 @@ impl CanvasScreen {
         Some((frame.id.clone(), frame.x, frame.y))
     }
 
-    /// Put the dragged frame back where the pointer has it after a read.
     fn keep_dragged(&mut self, dragged: Option<(String, f64, f64)>) {
         let Some((id, x, y)) = dragged else {
             return;
@@ -373,14 +323,12 @@ impl CanvasScreen {
         self.canvas()?.frame(self.selected.as_deref()?)
     }
 
-    /// The selected element, in the selected design frame.
     fn selected_node(&self) -> Option<(&model::Frame, &design::Node)> {
         let frame = self.selected_frame()?;
         let node = frame.design.as_ref()?.root.find(self.node.as_deref()?)?;
         Some((frame, node))
     }
 
-    /// A design frame's layout, computed once per change of its design.
     fn laid_out(&self, frame: &model::Frame, window: &Window) -> Option<Rc<artboard::Laid>> {
         if frame.kind != "design" {
             return None;
@@ -396,7 +344,6 @@ impl CanvasScreen {
             &mut artboard::TextMeasure::new(window),
         )));
         let mut layouts = self.layouts.borrow_mut();
-        // Old versions' layouts go once the cache grows past any one canvas.
         if layouts.len() > 400 {
             layouts.clear();
         }
@@ -404,10 +351,6 @@ impl CanvasScreen {
         Some(laid)
     }
 
-    /* Loading -------------------------------------------------------------- */
-
-    /// The project's applications; the canvas keeps the chosen one while it
-    /// still exists, else shows the first.
     pub fn set_applications(
         &mut self,
         applications: Vec<autopilot_shared::api::ProjectApplication>,
@@ -436,9 +379,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Whether the board draws this room: every room on a ticket's isolated
-    /// canvas or in a project without applications, else those of the
-    /// application chosen in the dropdown.
     pub(crate) fn shows_room(&self, canvas: &model::Canvas, room: &str) -> bool {
         if self.ticket.is_some() {
             return true;
@@ -552,7 +492,6 @@ impl CanvasScreen {
         self.reopen_listed(cx);
     }
 
-    /// Image frames' and design images' pictures, read once per source.
     pub(crate) fn load_images(&mut self, cx: &mut Context<Self>) {
         let ticket = self
             .ticket
@@ -607,7 +546,6 @@ impl CanvasScreen {
         }
     }
 
-    /// The inspector's fields show the selection.
     fn sync_fields(&mut self, cx: &mut Context<Self>) {
         let (label, x, y, note) = match self.selected_frame() {
             Some(frame) => (
@@ -648,16 +586,12 @@ impl CanvasScreen {
         }
     }
 
-    /* Writes ----------------------------------------------------------------- */
-
-    /// Send one batch of operations as the user's edit; it becomes undoable.
     fn edit(&mut self, ops: Vec<Value>, title: Option<String>, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
         };
         let before = self.canvas().map_or(0, |canvas| canvas.revision);
-        // Element edits join the user's draft, and so does everything after
-        // them until it is committed or discarded.
+        // Once elements are edited, every edit joins the draft until it is committed or discarded.
         let draft = self.draft().is_some() || model::edits_elements(&ops);
         let body = model::ops_body(ops, title.as_deref(), draft);
         self.write(
@@ -679,8 +613,7 @@ impl CanvasScreen {
         );
     }
 
-    /// One write at a time. The answer's canvas replaces the shown one at
-    /// once; the stream hint that follows re-reads the rest of the page.
+    /// One write at a time; the stream hint that follows re-reads the rest of the page.
     fn write(
         &mut self,
         request: impl FnOnce(ApiClient) -> ApiResult<Value> + Send + 'static,
@@ -773,7 +706,6 @@ impl CanvasScreen {
         self.restore(step.after, title, cx, move |this, _| this.undo.push(step));
     }
 
-    /// Apply, refresh or dismiss the agent's pending change.
     fn decide(&mut self, decision: &'static str, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -796,8 +728,6 @@ impl CanvasScreen {
             cx,
         );
     }
-
-    /* Edits from the inspector and the toolbar ----------------------------------- */
 
     fn apply_label(&mut self, cx: &mut Context<Self>) {
         let text = self.fields.label.read(cx).text().trim().to_owned();
@@ -867,8 +797,6 @@ impl CanvasScreen {
         self.edit(ops, Some(title), cx);
     }
 
-    /// ＋ Frame: after the selection's room's last frame, else into the first
-    /// room, else into a new room.
     fn add_frame(&mut self, cx: &mut Context<Self>) {
         let room = self
             .selected_frame()
@@ -953,8 +881,6 @@ impl CanvasScreen {
             .unwrap_or_default()
     }
 
-    /* Selection --------------------------------------------------------------- */
-
     fn select(&mut self, id: String, pick: Option<Pick>, extend: bool, cx: &mut Context<Self>) {
         if extend {
             if let Some(ix) = self.picked.iter().position(|picked| *picked == id) {
@@ -979,7 +905,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Select a frame and bring it to the middle of the canvas.
     fn locate(&mut self, id: String, cx: &mut Context<Self>) {
         self.overlay = None;
         if let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) {
@@ -1005,7 +930,6 @@ impl CanvasScreen {
         self.tab = tab;
         self.show_transcript(cx);
         if tab == CanvasTab::Agent {
-            // An open design ticket's tab is its sub-agent's conversation.
             match (&self.ticket, &self.agent) {
                 (Some(ticket), _) => {
                     if let Some(agent) = &ticket.agent {
@@ -1020,9 +944,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// The Agent tab shows the whole conversation; the Canvas tab just its
-    /// composer, under the canvas. The same holds for an open design
-    /// ticket's sub-agent.
     fn show_transcript(&self, cx: &mut Context<Self>) {
         let ticket = self.ticket.as_ref().and_then(|ticket| ticket.agent.as_ref());
         for agent in self.agent.iter().chain(ticket) {
@@ -1048,8 +969,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /* Viewport ---------------------------------------------------------------- */
-
     fn view_size(&self) -> (f64, f64) {
         self.bounds
             .get()
@@ -1071,7 +990,6 @@ impl CanvasScreen {
         self.fit_to(content, cx);
     }
 
-    /// Show `content` (world points) whole on the board.
     fn fit_to(&mut self, content: Rect, cx: &mut Context<Self>) {
         let (w, h) = self.view_size();
         self.viewport = Viewport::fit(content, w, h - 30., 18., ZoomRange { max: 1.28, ..ZOOM });
@@ -1087,9 +1005,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /* The design agent ------------------------------------------------------ */
-
-    /// Open the canvas's agent conversation, starting it the first time.
     fn ensure_agent(&mut self, cx: &mut Context<Self>) {
         if self.agent.is_some() {
             return;
@@ -1147,8 +1062,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// A design agent's chat over its canvas-kind conversation: the
-    /// project's canvas agent, or a design ticket's sub-agent.
     fn agent_chat(
         &self,
         conversation_id: String,
@@ -1180,14 +1093,12 @@ impl CanvasScreen {
         })
     }
 
-    /// The first pass: ask the design agent to map the app as it is into the app room.
     fn discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_tab(CanvasTab::Agent, window, cx);
         self.ask_agent(model::DISCOVER_REQUEST.to_owned(), cx);
     }
 
-    /// The temporary "Redo discovery": remove the app room as the user's own
-    /// edit (proposal rooms stay), then ask the agent to map the app again.
+    /// Temporary: removes only the app room (proposal rooms stay) and maps the app again.
     fn redo_discovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -1222,7 +1133,6 @@ impl CanvasScreen {
         );
     }
 
-    /// Send a request to the design agent, opening its conversation first when needed.
     fn ask_agent(&mut self, text: String, cx: &mut Context<Self>) {
         match &self.agent {
             Some(agent) => agent.chat.update(cx, |chat, cx| chat.send_text(text, cx)),
@@ -1233,7 +1143,6 @@ impl CanvasScreen {
         }
     }
 
-    /// Fetch a version for the history comparison, once.
     fn load_version(&mut self, revision: u64, cx: &mut Context<Self>) {
         if self.versions.contains_key(&revision) {
             return;
@@ -1264,7 +1173,6 @@ impl CanvasScreen {
     }
 }
 
-/// A short id for a room made on this computer.
 fn unique() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -1,10 +1,3 @@
-//! The Planning screen's Board tab, a port of the web's `ProjectTaskBoard`
-//! for the selected project: search, the design-blocked and ignored reveals,
-//! the scoped views with "who you are", cards that drag between and within
-//! columns (or move with their ← ↑ ↓ → buttons), and each card's owner.
-//! Moves post `projectTask.reorder` with the full destination order and show
-//! at once; a refusal restores the board and says why.
-
 mod card;
 mod column;
 mod detail;
@@ -39,16 +32,13 @@ use std::collections::HashMap;
 
 const COLUMN_WIDTH: f32 = 250.;
 
-/// A move the board shows ahead of the server. `settled` is the count of
-/// reads started when the server accepted it; the next read to start after
-/// that already includes it, so it stops being replayed.
+/// `settled` counts reads started when the server accepted the move; any later read includes it.
 struct PendingMove {
     id: u64,
     mv: TaskMove,
     settled: Option<u64>,
 }
 
-/// The board's own state inside the Planning screen.
 pub struct BoardState {
     filters: BoardFilters,
     search: Entity<TextInput>,
@@ -57,66 +47,47 @@ pub struct BoardState {
     viewer_name: Entity<TextInput>,
     viewer_email: Entity<TextInput>,
     viewer_id: Entity<TextInput>,
-    /// The card whose owner editor is open, and whether its form shows.
     owner: Option<(String, bool)>,
     owner_busy: bool,
     owner_error: Option<String>,
     owner_name: Entity<TextInput>,
     owner_email: Entity<TextInput>,
     owner_id: Entity<TextInput>,
-    /// Moves shown but not yet in a read that started after they settled.
     moves: Vec<PendingMove>,
     reads_started: u64,
     next_move: u64,
-    /// The last read, before pending moves were replayed over it.
     server: Vec<ProjectTask>,
     dragging: Option<String>,
     drop_status: Option<&'static str>,
     drop_target: Option<(String, &'static str, DropPosition)>,
     error: Option<String>,
     notice: Option<String>,
-    /// The tickets selected as references for the composer, in the order
-    /// they were picked, and whether plain clicks select.
     selected: Vec<String>,
     selecting: bool,
-    /// The card a task reference opened.
     focused: Option<String>,
-    /// The task whose details page is open.
     open: Option<String>,
     runs_expanded: bool,
-    /// The first screenshot the open ticket's gallery shows, and the
-    /// full-size viewer over it with the focus it takes and gives back.
     gallery_first: usize,
     viewer: Option<(Vec<autopilot_shared::images::AttachmentRef>, usize)>,
     viewer_focus: gpui::FocusHandle,
     focus_viewer: bool,
     return_focus: Option<gpui::FocusHandle>,
-    /// The window's width, read at render, to size the gallery.
     pub(crate) viewport_width: f32,
-    /// The Skip design form on the open task: shown, its reason, and its write.
     skip_open: bool,
     skip_busy: bool,
     skip_error: Option<String>,
     skip_reason: Entity<TextInput>,
-    /// The open ticket's discovery decision: step, busy, error and the adjust inputs.
     discovery: DiscoveryForm,
-    /// The open ticket's draft worker choice, and its write state.
     worker: Option<(String, HarnessSelection)>,
     worker_busy: bool,
     worker_error: Option<String>,
-    /// The open ticket's brief, read with the ticket (the board's summary
-    /// leaves it out), and whether a long one is unfolded.
     brief: crate::Loaded<Option<String>>,
     brief_expanded: bool,
-    /// The follow-up review sheet: the item and what it is for, its editable
-    /// note, its error, and the follow-ups already sent to the project manager.
     follow_up: Option<(String, FollowUpKind)>,
     follow_up_note: Entity<TextInput>,
     follow_up_error: Option<String>,
     follow_ups_sent: Vec<(String, String, FollowUpKind)>,
-    /// The New task dialog, while it is open.
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
-    /// Each column's virtualized card list, by status.
     lists: RefCell<HashMap<&'static str, KeyedList>>,
 }
 
@@ -211,15 +182,11 @@ impl BoardState {
         self.focused = Some(task);
     }
 
-    /// A read began; returns its sequence number.
     pub(super) fn read_started(&mut self) -> u64 {
         self.reads_started += 1;
         self.reads_started
     }
 
-    /// The tasks to show for a server read `seq`: moves the server has taken
-    /// into a read that started after they settled are dropped, the rest are
-    /// replayed over it, so parallel changes arrive without reverting ours.
     pub(super) fn reconcile(&mut self, server: &[ProjectTask], seq: u64) -> Vec<ProjectTask> {
         self.moves.retain(|m| m.settled.is_none_or(|at| at >= seq));
         self.server = server.to_vec();
@@ -236,7 +203,6 @@ impl BoardState {
         self.next_move
     }
 
-    /// Forget a refused move and show the last read with the others replayed.
     pub(super) fn refuse(&mut self, id: u64) -> Vec<ProjectTask> {
         self.moves.retain(|m| m.id != id);
         self.shown()
@@ -270,7 +236,6 @@ fn field(label: &'static str, input: &Entity<TextInput>) -> AnyElement {
         .into_any_element()
 }
 
-/// A `.icon-btn.tiny` with a glyph and a tooltip.
 fn icon_button(
     id: SharedString,
     glyph: &'static str,
@@ -318,7 +283,6 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Open New task with `column` chosen (the board's ⌘N and its buttons).
     pub fn show_new_task(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;
@@ -349,7 +313,6 @@ impl PlanningScreen {
         self.tasks.value.as_ref()?.iter().find(|t| t.id == id)
     }
 
-    /// Send a board command, show its refusal on the board, and re-read.
     fn board_command(
         &mut self,
         kind: &'static str,

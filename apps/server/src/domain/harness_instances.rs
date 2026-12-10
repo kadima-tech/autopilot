@@ -1,8 +1,3 @@
-//! The accounts a harness view lists: what the user set up, merged with the
-//! sign-ins and config folders runtimes reported. Port of
-//! `apps/plugin-host/src/domain/harness-instances.ts`, which the TypeScript API keeps
-//! for choosing an account for a run.
-
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::accounts::is_configured_account;
@@ -119,7 +114,6 @@ fn path_key(value: Option<&str>) -> Option<String> {
     Some(if cfg!(target_os = "linux") { slashed.to_string() } else { slashed.to_lowercase() })
 }
 
-/// What one runtime reported about decrypting one profile's credential.
 pub struct CredentialReadinessReport {
     pub ready: bool,
     pub detail: Option<String>,
@@ -134,7 +128,6 @@ fn normalize_key_part(value: &str) -> String {
     js::trim(value).to_lowercase().split(char::is_whitespace).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// The account/credential a reported allowance belongs to.
 pub fn usage_key_for_instance(instance: &HarnessInstance, profile: Option<&HarnessProfile>) -> String {
     if let Some(profile) = profile.filter(|profile| !profile.credentials.is_empty()) {
         return credential_key_for_profile(&profile.id).unwrap_or_else(|| format!("credential:{}", profile.id));
@@ -150,8 +143,6 @@ pub fn usage_key_for_instance(instance: &HarnessInstance, profile: Option<&Harne
     format!("runtime:{}", instance.runtime_id.as_deref().unwrap_or("unknown"))
 }
 
-/// Each instance with where its profile's credential stands on its runtime,
-/// and the key its allowance belongs to.
 pub fn annotate_credential_readiness(
     instances: Vec<HarnessInstance>,
     profiles: &[HarnessProfile],
@@ -184,7 +175,6 @@ pub fn annotate_credential_readiness(
         .collect()
 }
 
-/// Per-runtime instance readiness, rolled up to the profile the user selects.
 pub fn annotate_profile_credential_status(profiles: Vec<HarnessProfile>, instances: &[HarnessInstance]) -> Vec<HarnessProfile> {
     profiles
         .into_iter()
@@ -230,14 +220,12 @@ fn safe_instance(value: &Value, harness: &HarnessRef) -> Option<HarnessInstance>
     })
 }
 
-/// A harness's accounts: what a run can use, and what was only found.
 pub struct BuiltInstances {
     pub instances: Vec<HarnessInstance>,
     pub found: Vec<HarnessInstance>,
 }
 
-/// Only a configured account is offered for a run; what a machine merely has
-/// (its default sign-in, a config folder) is a candidate, listed apart.
+/// Only a configured account is offered for a run; a machine's default sign-in or config folder is a candidate, listed apart.
 pub fn build_harness_instances(
     harness: &HarnessRef,
     reported: &[Value],

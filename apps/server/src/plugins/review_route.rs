@@ -1,8 +1,3 @@
-//! The review decision, kept apart from workflow plumbing: a project's
-//! policy, the risk rules, the classification of a change by its paths, and
-//! the router that turns a signal plus the previous decision into the next
-//! auditable step. Callers pass a change and a policy and get the next state.
-
 use autopilot_contracts::js;
 use serde::{Deserialize, Serialize};
 
@@ -58,7 +53,7 @@ pub enum SignalKind {
     Human,
 }
 
-/// The existing board column a review state sits on. Not a new column.
+/// An existing board column, not a new one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardStatus {
@@ -123,7 +118,7 @@ pub struct WorkPackage {
     pub ci: Option<PackageCi>,
 }
 
-/// What the review agent concluded. `verified`: it ran the product and checked the change.
+/// `verified`: it ran the product and checked the change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewVerdict {
     pub outcome: VerdictOutcome,
@@ -132,7 +127,6 @@ pub struct ReviewVerdict {
 }
 
 impl ReviewVerdict {
-    /// `ReviewVerdictSchema`: a verdict on a workflow payload, when it is one.
     pub fn parse(value: Option<&serde_json::Value>) -> Option<ReviewVerdict> {
         let mut verdict: ReviewVerdict = serde_json::from_value(value?.clone()).ok()?;
         verdict.summary = js::trim(&verdict.summary).to_string();
@@ -141,7 +135,7 @@ impl ReviewVerdict {
     }
 }
 
-/// What a neighbour can hand the router. Red CI parks the package; green lets the risk rules continue.
+/// Red CI parks the package; green lets the risk rules continue.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewSignal {
@@ -187,7 +181,6 @@ pub struct ReviewDecisionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<VerdictOutcome>,
     pub verified: bool,
-    /// The workflow event that produced this step, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
 }
@@ -211,10 +204,7 @@ fn yes() -> bool {
     true
 }
 
-/// How one project classifies and routes. Missing fields take the defaults:
-/// review is on, the agent may merge low and medium risk, and a change with
-/// no file list fails closed to high risk. Extra rules can only raise a file
-/// when they outrank the defaults; `overrides` are the explicit way to lower.
+/// Missing fields default to: review on, the agent merges low and medium risk, and no file list fails closed to high risk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewPolicy {
@@ -236,7 +226,7 @@ impl Default for ReviewPolicy {
     }
 }
 
-/// `parseReviewPolicy`: a stored policy. A missing one is the default; a corrupt one is refused.
+/// A missing policy is the default; a corrupt one is refused.
 pub fn parse_review_policy(value: &serde_json::Value) -> Result<ReviewPolicy, String> {
     if value.is_null() {
         return Ok(ReviewPolicy::default());
@@ -260,7 +250,7 @@ pub fn parse_review_policy(value: &serde_json::Value) -> Result<ReviewPolicy, St
 
 pub use crate::domain::path_glob::path_matches;
 
-/// A built-in file rule. The package takes the highest matching risk.
+/// The package takes the highest matching risk.
 pub struct RiskRule {
     pub id: &'static str,
     pub risk: Risk,
@@ -268,8 +258,7 @@ pub struct RiskRule {
     pub reason: &'static str,
 }
 
-/// Built-in rules, most specific high-risk groups first so a tie keeps the
-/// earlier reason. A file that matches nothing is application logic (medium).
+/// Most specific high-risk groups first, so a tie keeps the earlier reason; an unmatched file is medium.
 pub const DEFAULT_RISK_RULES: &[RiskRule] = &[
     RiskRule {
         id: "auth",
@@ -376,9 +365,7 @@ struct FileHit<'a> {
     reason: String,
 }
 
-/// The risk of a change is the highest risk of its files. At the same risk a
-/// project rule's wording wins, then the earlier rule. The last matching
-/// override replaces that result, which is how a project lowers a default.
+/// At equal risk a project rule's wording wins, then the earlier rule; the last matching override replaces the result.
 pub fn classify_change(paths: &[String], policy: &ReviewPolicy) -> Classification {
     if paths.is_empty() {
         let risk = if policy.fail_closed { Risk::High } else { Risk::Medium };
@@ -420,7 +407,7 @@ fn group(hits: Vec<FileHit>) -> Vec<ReviewReason> {
     groups
 }
 
-/// A summary on one line, at most 2000 characters.
+/// One line, at most 2000 characters.
 pub fn clip_summary(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.encode_utf16().count() <= 2000 {
@@ -443,12 +430,7 @@ fn step(state: ReviewState, action: ReviewAction, summary: String, verdict: Opti
     Step { state, action, summary, merge: false, verdict, verified }
 }
 
-/// Decide the next review state. Red CI parks the package. High risk and a
-/// switched-off project go to a person and never merge. Low and medium risk
-/// go to the review agent, which merges only on an approval that ran the app,
-/// with CI green and auto-merge allowed. A person's decision is recorded and
-/// does not merge. A new `package_ready` starts again, so an earlier approval
-/// does not cover a new push.
+/// A new `package_ready` starts again, so an earlier approval does not cover a new push.
 pub fn route_review(project_id: &str, policy: &ReviewPolicy, signal: &ReviewSignal, prior: Option<&ReviewDecisionRecord>, now: &str, id: &str) -> ReviewDecisionRecord {
     let package = signal.package();
     let classification = classify_change(&package.paths, policy);

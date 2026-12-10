@@ -1,12 +1,3 @@
-//! The workspace configuration the control plane serves (`GET /api/workspace`):
-//! the installed plugins and the layout of their contributions, mirrored from
-//! `packages/contracts/src/workspace.ts`. The server resolves the layout
-//! against the enabled plugins; a client only decides whether it has the code
-//! for each contribution.
-//!
-//! The defaults are read from the contract's own `workspace.defaults.json`,
-//! so the built-in setup is declared once.
-
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -19,7 +10,6 @@ pub const KIND_COMMAND: &str = "command";
 pub const KIND_WIDGETS: &str = "widgets";
 pub const KIND_PANEL: &str = "panel";
 
-/// The host's own slot: the commands the palette lists, in order.
 pub const PALETTE_SLOT: &str = "autopilot/palette";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,23 +21,17 @@ pub struct PluginContribution {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
     pub handles: Vec<String>,
-    /// The view a node container opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
-    /// What a node container provides. A built-in id takes this from the catalog.
+    /// A built-in id takes this from the catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capability: Option<String>,
-    /// Event types a node container emits.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub emits: Vec<String>,
-    /// Event types a node container subscribes to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subscribes: Vec<String>,
-    /// Settings a node container declares (`NodeOption`), as written.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub options: serde_json::Value,
-    /// A node container that runs agent turns on a harness chosen per node
-    /// on the workflow screen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub harness_choice: bool,
     /// A command's type column in the palette.
@@ -55,8 +39,7 @@ pub struct PluginContribution {
     pub group: Option<String>,
 }
 
-/// Where a plugin's code comes from. A kind this build does not know reads
-/// as `Other`, so a newer control plane's plugin list still loads.
+/// A kind this build does not know reads as `Other`, so a newer control plane's plugin list still loads.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum PluginSource {
@@ -66,7 +49,6 @@ pub enum PluginSource {
         url: String,
         rev: String,
     },
-    /// A folder on the control plane's own disk, for developing a plugin.
     Path {
         path: String,
     },
@@ -74,7 +56,6 @@ pub enum PluginSource {
     Other,
 }
 
-/// The native client's half of a plugin: a Rust crate built into the app.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PluginClient {
@@ -82,7 +63,6 @@ pub struct PluginClient {
     pub crate_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// The plugin SDK version it was written against.
     pub sdk: u32,
 }
 
@@ -96,7 +76,6 @@ pub struct PluginManifest {
     pub description: String,
     pub source: PluginSource,
     pub permissions: Vec<String>,
-    /// Other plugins this one needs enabled.
     pub requires: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client: Option<PluginClient>,
@@ -126,10 +105,8 @@ pub struct InstalledPlugin {
     pub manifest: PluginManifest,
     pub enabled: bool,
     pub builtin: bool,
-    /// How the plugin's server half is doing, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<PluginServerStatus>,
-    /// What its server half registered that a client lists by name.
     #[serde(skip_serializing_if = "PluginProvides::is_empty")]
     pub provides: PluginProvides,
 }
@@ -137,7 +114,6 @@ pub struct InstalledPlugin {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PluginProvides {
-    /// The trackers a project can connect.
     pub trackers: Vec<ProvidedTracker>,
 }
 
@@ -147,7 +123,7 @@ impl PluginProvides {
     }
 }
 
-/// A tracker by the provider id its connections are saved under.
+/// `id` is the provider id its connections are saved under.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProvidedTracker {
@@ -155,8 +131,6 @@ pub struct ProvidedTracker {
     pub label: String,
 }
 
-/// A tracker a project can connect, and the panel its plugin draws for the
-/// connection, when it contributes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackerEntry {
     pub tracker: ProvidedTracker,
@@ -173,7 +147,6 @@ pub struct PluginServerStatus {
 }
 
 impl InstalledPlugin {
-    /// Why the plugin's server half is not working, for a plugin that is on.
     pub fn server_problem(&self) -> Option<String> {
         let server = self
             .server
@@ -186,8 +159,7 @@ impl InstalledPlugin {
     }
 }
 
-/// Where a view is shown. A placement a later build added is kept as
-/// written; such a view is in neither window here.
+/// A placement a later build added is kept as written and shown in neither window.
 pub const PLACEMENT_MAIN: &str = "main";
 pub const PLACEMENT_PREFERENCES: &str = "preferences";
 
@@ -210,8 +182,7 @@ pub struct LayoutView {
     pub placement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
-    /// Fields a later build added, kept so saving a layout from this build
-    /// does not strip them.
+    /// Fields a later build added, kept so saving from this build does not strip them.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -237,8 +208,7 @@ pub struct Layout {
     pub default_view: String,
     pub slots: BTreeMap<String, Vec<String>>,
     pub intents: BTreeMap<String, String>,
-    /// Fields a later build added, kept so saving a layout from this build
-    /// does not strip them.
+    /// Fields a later build added, kept so saving from this build does not strip them.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -283,7 +253,6 @@ impl Default for WorkspaceConfig {
     }
 }
 
-/// A tab one plugin contributes into another's slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContributedTab {
     pub reference: String,
@@ -296,8 +265,7 @@ pub fn contribution_ref(plugin: &str, contribution: &str) -> String {
 }
 
 impl WorkspaceConfig {
-    /// A layout the server sent with no usable main view is not renderable;
-    /// the built-in setup stands in so the window is never empty.
+    /// The built-in setup stands in for a layout with no usable main view.
     pub fn usable(self) -> Self {
         if self.resolved.main_views().next().is_some() {
             self
@@ -317,9 +285,7 @@ impl WorkspaceConfig {
         Some((manifest, contribution))
     }
 
-    /// The panels enabled plugins contribute into `slot`. A panel follows
-    /// its plugin: it needs no layout entry to show. The layout's order is
-    /// used for the ones it lists; the rest follow in plugin order.
+    /// A panel needs no layout entry to show; the ones the layout lists come first, in its order.
     pub fn panels(&self, slot: &str) -> Vec<String> {
         let mut found: Vec<String> = self
             .plugins
@@ -345,9 +311,7 @@ impl WorkspaceConfig {
         found
     }
 
-    /// The trackers the enabled plugins provide, each with the panel its
-    /// plugin contributes into `slot`. A plugin with several trackers and
-    /// one panel draws them all in it, so the panel is listed once.
+    /// A plugin with several trackers and one panel draws them all in it.
     pub fn trackers(&self, slot: &str) -> Vec<TrackerEntry> {
         let panels = self.panels(slot);
         let mut drawn: Vec<&String> = Vec::new();
@@ -390,8 +354,6 @@ impl WorkspaceConfig {
             .collect()
     }
 
-    /// A view's name in navigation: the layout's override, else the
-    /// contribution's title, else its id.
     pub fn view_title(&self, view: &LayoutView) -> String {
         view.title
             .clone()
@@ -403,8 +365,6 @@ impl WorkspaceConfig {
             .unwrap_or_else(|| view.id.clone())
     }
 
-    /// The plugin a contribution comes from, by name, for the notice shown
-    /// when this machine does not have its code.
     pub fn plugin_name(&self, reference: &str) -> String {
         self.contribution(reference)
             .map(|(manifest, _)| manifest.name.clone())
@@ -417,7 +377,6 @@ impl Layout {
         self.views.iter().find(|view| view.id == id)
     }
 
-    /// The views of the main window, in navigation order.
     pub fn main_views(&self) -> impl Iterator<Item = &LayoutView> {
         self.views
             .iter()
@@ -430,8 +389,6 @@ impl Layout {
             .find(|view| view.placement == PLACEMENT_PREFERENCES)
     }
 
-    /// The view a window opens on: `wanted` when the layout still has it as a
-    /// main view, else the layout's default, else the first main view.
     pub fn start_view(&self, wanted: Option<&str>) -> Option<&LayoutView> {
         let main = |id: &str| self.main_views().find(|view| view.id == id);
         wanted
@@ -440,7 +397,6 @@ impl Layout {
             .or_else(|| self.main_views().next())
     }
 
-    /// The view that receives `intent`.
     pub fn intent_view(&self, intent: &str) -> Option<&LayoutView> {
         self.view(self.intents.get(intent)?)
     }
@@ -449,9 +405,7 @@ impl Layout {
         self.slots.get(slot).map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// A view's own tabs as the layout orders them: the members of `all`
-    /// listed in the plugin's `slot`. A layout that lists none of them shows
-    /// them all, so a view is never left without tabs.
+    /// A layout that lists none of them shows them all, so a view is never left without tabs.
     pub fn slot_tabs<T: Copy>(
         &self,
         plugin: &str,
@@ -471,9 +425,6 @@ impl Layout {
         }
     }
 
-    /// The entries of `slot` that `plugin` itself provides, by their local
-    /// id and in the layout's order: what a view asks to know which of its
-    /// own tabs to show.
     pub fn slot_ids<'a>(&'a self, slot: &str, plugin: &str) -> Vec<&'a str> {
         self.slot(slot)
             .iter()

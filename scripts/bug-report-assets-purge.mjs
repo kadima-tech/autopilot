@@ -1,39 +1,5 @@
 #!/usr/bin/env node
-// Inventory, migrate and purge the screenshots the bug reporter used to commit
-// to the public `bug-report-assets` branch (docs/bug-report-store.md).
-//
-//   node scripts/bug-report-assets-purge.mjs [--repo owner/name] [--branch name] [--out dir]
-//   node scripts/bug-report-assets-purge.mjs --execute --confirm "<owner/name>:<branch>" [--out dir]
-//
-// Without --execute it is a dry run: it changes nothing on GitHub or in the
-// store. It mirrors every ref of the repository (heads, tags, pull request
-// refs) into <out>/mirror.git without blobs, finds every ref and object that
-// holds a screenshot, every issue, pull request and comment that links one,
-// and writes into <out>:
-//   inventory.json   everything found, machine-readable
-//   inventory.md     the same, for people
-//   plan.md          each step --execute would take, with the issue edits
-//   support-request.md   the text for GitHub Support's purge of cached data
-//   images/          a local copy of every screenshot, by blob SHA
-//
-// With --execute (and --confirm naming the repository and branch exactly):
-//   1. each linked screenshot is submitted to the private store
-//      (AUTOPILOT_BUG_REPORT_STORE_URL); without a store the link is replaced
-//      by a note that the screenshot was withdrawn, and the local copy stays
-//      in <out>/images;
-//   2. every issue, pull request and comment that links one is rewritten and
-//      read back; any that still links one stops the script here;
-//   3. the branch is deleted (refusing when another ref still reaches it);
-//   4. the refs are listed again to prove the branch is gone.
-// With --issues-only (together with --execute) only step 2 runs, with the
-// links withdrawn rather than migrated: the issues stop linking the screenshots,
-// the local copies stay in <out>/images, and the branch is left in place until
-// the user confirms its deletion with a second run without --issues-only.
-// Rewriting history of any other ref is never needed: the inventory fails
-// loudly if a screenshot is reachable from anything but the branch.
-//
-// Needs git and an authenticated gh (repo scope; deleting the branch needs
-// push access).
+// Usage and the --execute steps: docs/bug-report-store.md. Without --execute it changes nothing on GitHub or in the store.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -90,8 +56,7 @@ function mirrorRefs(args) {
     run("git", ["init", "--quiet", "--bare", mirror]);
     git(mirror, "remote", "add", "origin", `https://github.com/${args.repo}.git`);
   }
-  // Only the refs named below: a default refspec would add a remote-tracking
-  // copy of the branch, which the inventory would count as another ref.
+  // Only the refs named below: a default refspec would add a remote-tracking copy the inventory counts as another ref.
   try {
     git(mirror, "config", "--unset-all", "remote.origin.fetch");
   } catch {
@@ -100,8 +65,7 @@ function mirrorRefs(args) {
   for (const ref of git(mirror, "for-each-ref", "--format=%(refname)", "refs/remotes").split("\n").filter(Boolean)) {
     git(mirror, "update-ref", "-d", ref);
   }
-  // The branch in full first, so its screenshots can be copied; then every
-  // other ref without blobs, which is enough to see what reaches what.
+  // The branch in full first, so its screenshots can be copied; other refs without blobs.
   const branch = git(mirror, "ls-remote", "origin", `refs/heads/${args.branch}`).trim();
   if (branch) git(mirror, "fetch", "--quiet", "origin", `+refs/heads/${args.branch}:refs/assets`);
   git(mirror, "fetch", "--quiet", "--prune", "--filter=blob:none", "origin", "+refs/heads/*:refs/o/heads/*", "+refs/tags/*:refs/o/tags/*", "+refs/pull/*:refs/o/pull/*");
@@ -138,7 +102,6 @@ function inventory(args, mirror) {
     });
   const blobs = new Set(files.map((f) => f.blob));
 
-  // Every other ref: does it reach an asset commit, or hold a screenshot blob?
   const root = commits.at(-1).sha;
   const reachingRefs = git(mirror, "for-each-ref", "--contains", root, "--format=%(refname)")
     .split("\n")
@@ -154,7 +117,6 @@ function inventory(args, mirror) {
   const sharedBlobs = [...blobs].filter((blob) => otherObjects.has(blob));
   const refsAtAssetCommits = lsRemote.filter((r) => commitSet.has(r.sha));
 
-  // Where the screenshots are linked: issue and pull request bodies, and comments.
   const linkPattern = new RegExp(
     String.raw`https://github\.com/${args.repo.replace(/[.]/g, "\\.")}/(?:blob|raw)/([0-9a-f]{40})/(screenshots/[^\s)"'?]+)(?:\?raw=true)?`,
     "g",

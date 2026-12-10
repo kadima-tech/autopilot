@@ -1,33 +1,17 @@
-//! The one way a native window becomes an image. Every screenshot (the
-//! `--capture` flag of the app and of each fixture example, the control
-//! channel's `capture`, the bug reporter) calls [`capture`].
-//!
-//! The image is the frame the app itself rendered, read back from its Metal
-//! layer (`layer`), never the window server's picture of the window: that
-//! picture is empty whenever macOS is not compositing the window (a locked
-//! session, a sleeping display, a window never shown). So the result is the
-//! same on a developer's screen and on an unattended worker, it needs no
-//! Screen Recording permission, and it shows the window's content without
-//! the title bar. A web preview is a separate native view; its own WebKit
-//! snapshot is drawn over its place, or the capture says it is missing.
+//! Reads the frame back from the Metal layer: the window server's picture is empty whenever macOS is not compositing the window.
 
 use autopilot_shared::window_capture::{CaptureFlags, CaptureRequest};
 use gpui::{App, Task, Window, WindowOptions};
 use std::path::PathBuf;
 
-/// A window's content as RGBA, with what a reader must know about it.
 pub struct Capture {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
-    /// What the image does not show as the window would: it was still
-    /// animating, or a web preview is not in it.
     pub notes: Vec<String>,
-    /// The measurement that showed it is not blank.
     pub summary: String,
 }
 
-/// `options` for a window that `flags` may keep off screen.
 pub fn window_options(flags: &CaptureFlags, options: WindowOptions) -> WindowOptions {
     let shown = !flags.hide_window();
     WindowOptions {
@@ -37,8 +21,7 @@ pub fn window_options(flags: &CaptureFlags, options: WindowOptions) -> WindowOpt
     }
 }
 
-/// Capture the window to the request's path after its delay, then exit if it
-/// asks: status 0 with a PNG, 1 without.
+/// Exits with status 0 after writing a PNG, 1 without, when the request asks.
 pub fn capture_after(request: CaptureRequest, window: &mut Window, cx: &mut App) {
     let CaptureRequest { path, delay, exit } = request;
     window
@@ -60,13 +43,10 @@ pub fn capture_after(request: CaptureRequest, window: &mut Window, cx: &mut App)
         .detach();
 }
 
-/// Capture the window to `path` now, reporting the outcome on stderr.
 pub fn capture_to(path: PathBuf, window: &mut Window, cx: &mut App) {
     write(path, window, cx).detach();
 }
 
-/// Capture to `path`; whether a PNG was written. A failed capture writes
-/// nothing, so a blank image never passes for a screenshot.
 fn write(path: PathBuf, window: &mut Window, cx: &mut App) -> Task<bool> {
     let capture = capture(window, cx);
     cx.spawn(async move |_| {
@@ -92,8 +72,6 @@ fn write(path: PathBuf, window: &mut Window, cx: &mut App) -> Task<bool> {
     })
 }
 
-/// The window as PNG bytes, scaled down until it fits in `max_bytes` (a
-/// Retina window can exceed an upload limit).
 pub fn capture_png(
     max_bytes: usize,
     window: &mut Window,
@@ -135,13 +113,6 @@ mod macos {
     use gpui::{App, AsyncWindowContext, Bounds, Pixels, Task, Window};
     use image::RgbaImage;
 
-    /// The window's content as it is once it stops changing.
-    ///
-    /// Frames are drawn [`SETTLE_INTERVAL`] apart until two in a row are
-    /// pixel-identical, so glyphs, images and loads that land after the first
-    /// paint are in the result. A window that never repeats within
-    /// `MAX_SETTLE_FRAMES` (a spinner, a clock) is captured at its last frame
-    /// with a note. A blank result is an error.
     pub fn capture(window: &mut Window, cx: &mut App) -> Task<Result<Capture, String>> {
         let view = content_view(window).and_then(|view| layer::arm(view).map(|()| view));
         let scale = window.scale_factor();
@@ -200,7 +171,6 @@ mod macos {
         })
     }
 
-    /// WebKit's own image of a preview, once its document has loaded.
     async fn preview_image(
         preview: &ShownPreview,
         cx: &mut AsyncWindowContext,

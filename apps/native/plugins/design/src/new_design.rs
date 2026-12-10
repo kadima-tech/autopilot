@@ -1,7 +1,3 @@
-//! New design (`NewDesignDialog.tsx`): project, title, what to design, the
-//! entry route and screens in scope. It posts `projectTask.create` with Needs
-//! design, re-reads the board and hands back the design ticket it made.
-
 use autopilot_kit::WriteStatus;
 use autopilot_kit::screen;
 use autopilot_shared::api::{run_command, ApiClient, Project};
@@ -55,7 +51,6 @@ impl NewDesignDialog {
         let route = cx.new(|cx| TextInput::new(ROUTE_PLACEHOLDER, cx));
         let screens = cx.new(|cx| TextInput::new(SCREENS_PLACEHOLDER, cx).multiline(3));
         window.focus(&title.focus_handle(cx));
-        // Enter submits from a one-line field and ⌘Enter from any, as a form.
         let submit_on = |now_only: bool| {
             move |this: &mut Self, _, event: &InputEvent, cx: &mut Context<Self>| {
                 if matches!(event, InputEvent::Submit { now } if *now || !now_only) {

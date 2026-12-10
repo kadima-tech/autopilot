@@ -1,9 +1,3 @@
-//! What a workflow node's run leaves where the Engineering view reads it:
-//! a review turn's agent events are kept on its step workstream and read back
-//! in its chat as an engineering run's are, and a step that never started
-//! says so. What a review or discovery run sends is recorded on the timeline
-//! of the workstream it concerns.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -25,8 +19,7 @@ async fn seed(db: &PgPool) {
     }
 }
 
-/// The review and discovery plugins' node containers, as the server registers
-/// them from their manifests, so this process opens a step workstream for their turns too.
+/// As the server registers them from their manifests, so this process opens step workstreams for their turns.
 fn register_review() {
     let manifests = [("autopilot.review", include_str!("../../../plugins/review/plugin.json")), ("autopilot.discovery", include_str!("../../../plugins/discovery/plugin.json"))];
     let nodes = manifests
@@ -40,7 +33,6 @@ fn register_review() {
     autopilot_contracts::workflow_events::set_node_containers(nodes);
 }
 
-/// Queue a review of `ws_work` as the review plugin does; the turn and its step workstream.
 async fn queue_review(db: &PgPool) -> (String, String) {
     let queued = autopilot_server::domain::node_turns::enqueue_node_turn(
         db,
@@ -67,7 +59,6 @@ async fn a_review_turn_shows_its_agent_turns_on_its_step_workstream() {
     seed(&db).await;
     register_review();
 
-    // A step queued and cancelled before any agent took it never ran.
     let (never, never_step) = queue_review(&db).await;
     sqlx::query("update node_turns set status = 'cancelled' where id = $1").bind(&never).execute(&db).await.unwrap();
     sqlx::query("insert into events (workstream_id, type, payload, chat_surface, chat_id) values ($1, 'step.status', $2, 'workstream', $1)")
@@ -92,7 +83,6 @@ async fn a_review_turn_shows_its_agent_turns_on_its_step_workstream() {
     worker.send(event("agent.message", json!({ "text": "Approved: the retry is bounded." }))).await;
     wait_for(&db, &format!("select exists (select 1 from events where workstream_id = '{step}' and type = 'agent.message')")).await;
 
-    // Kept on the step, under the turn's id; the judged workstream's timeline is untouched.
     let kept: Vec<(String, Option<String>)> =
         sqlx::query_as("select type, run_id from events where workstream_id = $1 and type <> 'step.status' order by seq").bind(&step).fetch_all(&db).await.unwrap();
     let turn_id = Some(turn.clone());
@@ -102,12 +92,10 @@ async fn a_review_turn_shows_its_agent_turns_on_its_step_workstream() {
     );
     let judged: i64 = sqlx::query_scalar("select count(*) from events where workstream_id = 'ws_work' and type like 'agent.%'").fetch_one(&db).await.unwrap();
     assert_eq!(judged, 0);
-    // The session is still kept for the next turn on the judged workstream.
     wait_for(&db, &format!("select exists (select 1 from sessions where node_turn_id = '{turn}' and workstream_id = 'ws_work')")).await;
     let queued: Value = sqlx::query_scalar("select payload from events where workstream_id = $1 and type = 'step.status' order by seq limit 1").bind(&step).fetch_one(&db).await.unwrap();
     assert_eq!(queued["recordsTurns"], json!(true));
 
-    // The Engineering view's chat shows the turns as an engineering run's.
     let (status, chat) = server.call("GET", &format!("/api/chat/workstream/{step}"), None).await;
     assert_eq!(status, 200, "{chat}");
     assert!(texts(&chat).iter().any(|text| text == "Approved: the retry is bounded."), "{chat}");
@@ -125,7 +113,6 @@ async fn a_review_turn_shows_its_agent_turns_on_its_step_workstream() {
     database.close().await;
 }
 
-/// The events of `event` kind `workflow.delivered` records on `workstream`.
 async fn delivered_on(db: &PgPool, workstream: &str) -> Vec<String> {
     sqlx::query_scalar("select payload->>'event' from events where workstream_id = $1 and type = 'workflow.delivered' order by seq").bind(workstream).fetch_all(db).await.unwrap()
 }
@@ -145,7 +132,6 @@ async fn a_review_decision_and_a_discovery_outcome_are_recorded_where_they_belon
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 
-    // A review of ws_work waiting on its agent, as review_workflow_event leaves it.
     let (turn, _) = queue_review(&db).await;
     let record = json!({
         "id": "pkg_wa:1", "projectId": "proj_wa", "packageId": "pkg_wa", "at": "2026-12-09T00:00:00.000Z", "signal": "package_ready",
@@ -172,7 +158,6 @@ async fn a_review_decision_and_a_discovery_outcome_are_recorded_where_they_belon
     wait_for(&db, "select exists (select 1 from events where workstream_id = 'ws_work' and type = 'workflow.delivered')").await;
     assert_eq!(delivered_on(&db, "ws_work").await, vec!["work.state_changed".to_string()]);
 
-    // A discovery outcome that opens no workstream is recorded on the discovery step.
     let queued = autopilot_server::domain::node_turns::enqueue_node_turn(
         &db,
         &json!({ "agent": DISCOVERY, "projectId": "proj_wa", "projectTaskId": "ptask_wa", "adapter": "scripted", "title": "Discovery: Search", "objective": "Ticket: ptask_wa\nActor: user\nTrigger: board" }),

@@ -1,13 +1,4 @@
-//! The Environments page of a project's settings, rendered from a fixture
-//! ledger (the app's own capture cannot click the tab).
-//!
-//!   cargo run -p autopilot-plugin-projects --example project_environments -- \
-//!     --scene before|after --capture out.png --capture-delay-ms 1500 \
-//!     --exit-after-capture --capture-hidden
-//!
-//! `before` is a project nothing was detected for: Production is a derived
-//! placeholder whose state is unknown and whose release is blocked. `after` is
-//! the same project once detection read its CI and deployments.
+//! cargo run -p autopilot-plugin-projects --example project_environments -- --scene before|after --capture out.png
 
 use autopilot_plugin_projects::ProjectsScreen;
 use autopilot_shared::api::{ApiClient, Project};

@@ -1,10 +1,3 @@
-//! Planning (project-manager and breakout) conversations: the reads the
-//! native Planning screen needs beside `/api/chat`, the writes the web's
-//! `PlanningWorkspace` makes, and the wording of its cards.
-//!
-//! The transcript itself is `/api/chat/{planning|breakout}/:id`, already
-//! projected by the server; nothing here projects events.
-
 use crate::api::Workstream;
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::chat::{
@@ -43,12 +36,10 @@ impl PlanningConversation {
         self.kind == "breakout"
     }
 
-    /// External MCP proposals: an approval surface, not a chat.
     pub fn is_external(&self) -> bool {
         self.kind == "mcp"
     }
 
-    /// The `/api/chat` surface this conversation is stored under.
     pub fn surface(&self) -> ChatSurface {
         match self.kind.as_str() {
             "breakout" => ChatSurface::Breakout,
@@ -57,7 +48,6 @@ impl PlanningConversation {
         }
     }
 
-    /// The history list's wording.
     pub fn label(&self) -> String {
         if self.is_breakout() {
             format!("Breakout · {}", self.title)
@@ -98,12 +88,9 @@ pub struct PlanningBreakout {
     pub summary: Option<String>,
 }
 
-/// What a closed refinement session says: its refinement is complete, and a
-/// reply reopens it.
 pub const REFINEMENT_CLOSED: &str =
     "Refinement complete, so this session closed. Reply in it to reopen it.";
 
-/// A refinement session's pill: tint and label.
 pub fn refinement_pill(completed: bool) -> (&'static str, &'static str) {
     if completed {
         ("done", "Closed")
@@ -112,11 +99,9 @@ pub fn refinement_pill(completed: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// Where a breakout stands, as its cards and header show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakoutState {
     Open,
-    /// Its refinement is complete; a reply reopens it.
     Closed,
     Returned,
 }
@@ -131,7 +116,6 @@ impl BreakoutState {
         }
     }
 
-    /// The pill's tint and label.
     pub fn pill(self) -> (&'static str, &'static str) {
         match self {
             Self::Open => ("running", "Open"),
@@ -140,8 +124,6 @@ impl BreakoutState {
         }
     }
 
-    /// The line under an open or closed breakout (a returned one shows its
-    /// findings instead).
     pub fn note(self) -> &'static str {
         match self {
             Self::Closed => REFINEMENT_CLOSED,
@@ -152,8 +134,6 @@ impl BreakoutState {
     }
 }
 
-/// Which breakouts the Breakouts tab lists, by where they stand. Open work
-/// shows first, as the Notes tab starts on open notes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakoutFilter {
     All,
@@ -167,7 +147,6 @@ impl Default for BreakoutFilter {
 }
 
 impl BreakoutFilter {
-    /// The switch's choices, in order.
     pub const CHIPS: [BreakoutFilter; 4] = [
         Self::Only(BreakoutState::Open),
         Self::Only(BreakoutState::Closed),
@@ -192,8 +171,6 @@ impl BreakoutFilter {
     }
 }
 
-/// Whether a breakout matches the search: its title, problem, returned
-/// summary or the PM thread it came from.
 pub fn breakout_matches(breakout: &PlanningBreakout, query: &str) -> bool {
     contains_needle(
         &[
@@ -206,7 +183,6 @@ pub fn breakout_matches(breakout: &PlanningBreakout, query: &str) -> bool {
     )
 }
 
-/// The breakouts the tab lists for `query` and `filter`, in server order.
 pub fn filter_breakouts<'a>(
     breakouts: &'a [PlanningBreakout],
     query: &str,
@@ -218,7 +194,6 @@ pub fn filter_breakouts<'a>(
         .collect()
 }
 
-/// How many breakouts matching `query` each chip would list.
 pub fn breakout_filter_count(
     breakouts: &[PlanningBreakout],
     query: &str,
@@ -227,7 +202,7 @@ pub fn breakout_filter_count(
     filter_breakouts(breakouts, query, filter).len()
 }
 
-/// `GET /api/projects/:id/planning`, the fields the screen lists.
+/// `GET /api/projects/:id/planning`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningOverview {
@@ -244,7 +219,6 @@ pub struct PlanningOverview {
     pub initiatives: Vec<crate::initiatives::Initiative>,
 }
 
-/// The project's current plan (`PlanningPlan`), kept up to date by the PM.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningPlan {
@@ -262,7 +236,6 @@ impl PlanningOverview {
     }
 }
 
-/// The autonomy policies in the web's order, with its `policyLabels`.
 pub const AUTONOMY: [(&str, &str); 3] = [
     ("review", "Review changes"),
     ("board", "Manage board"),
@@ -271,8 +244,6 @@ pub const AUTONOMY: [(&str, &str); 3] = [
 
 pub const AUTONOMY_HINT: &str = "What the project manager may do without asking";
 
-/// The settings `PUT` the web's settings dialog sends, with only the autonomy
-/// changed; every other saved field goes back as it was.
 pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {
     let mut next = match settings {
         Value::Object(map) => Value::Object(map.clone()),
@@ -282,13 +253,6 @@ pub fn autonomy_settings(settings: &Value, autonomy: &str) -> Value {
     next
 }
 
-/// The Planning screen's tabs.
-///
-/// [`PlanningTab::PRIMARY`] is the project tab row, left to right. The three
-/// [`PlanningTab::HIDDEN`] tabs left that row but not the app: their records
-/// and views stay, and their keys still round-trip so a state file written
-/// before the change is recognised. A hidden key restores as Conversation
-/// rather than a blank pane.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlanningTab {
     #[default]
@@ -306,7 +270,6 @@ pub enum PlanningTab {
 }
 
 impl PlanningTab {
-    /// The project tab row, in the order the user reads it.
     pub const PRIMARY: [PlanningTab; 7] = [
         PlanningTab::Conversation,
         PlanningTab::Breakouts,
@@ -317,16 +280,12 @@ impl PlanningTab {
         PlanningTab::Terminal,
     ];
 
-    /// Tabs that are no longer in the primary row. Their data and views are
-    /// kept; a saved selection of one redirects to Conversation.
     pub const HIDDEN: [PlanningTab; 3] = [
         PlanningTab::Decisions,
         PlanningTab::History,
         PlanningTab::Plan,
     ];
 
-    /// Every tab, primary row first. This is not the row; use
-    /// [`PlanningTab::PRIMARY`] for that.
     pub const ALL: [PlanningTab; 10] = [
         PlanningTab::Conversation,
         PlanningTab::Breakouts,
@@ -355,7 +314,7 @@ impl PlanningTab {
         }
     }
 
-    /// The value kept in the `--state` file (the web's `planningTab`).
+    /// The value kept in the `--state` file.
     pub fn key(self) -> &'static str {
         match self {
             PlanningTab::Conversation => "conversation",
@@ -371,9 +330,7 @@ impl PlanningTab {
         }
     }
 
-    /// The saved selection from the `--state` file. Only the primary row is
-    /// selectable; an old hidden key redirects to Conversation so restoring a
-    /// removed tab opens a real page instead of a blank one.
+    /// A hidden tab's saved key restores as Conversation, not a blank pane.
     pub fn parse(key: Option<&str>) -> Self {
         Self::PRIMARY
             .into_iter()
@@ -381,13 +338,10 @@ impl PlanningTab {
             .unwrap_or_default()
     }
 
-    /// This tab's position in the primary row, or `None` for a hidden tab.
     pub fn row_index(self) -> Option<usize> {
         Self::PRIMARY.iter().position(|tab| *tab == self)
     }
 
-    /// Whether the conversation's composer stays under this tab. Notes and
-    /// Memory replace the chat, as on the web; the other tabs keep the draft.
     pub fn keeps_composer(self) -> bool {
         !matches!(
             self,
@@ -399,8 +353,6 @@ impl PlanningTab {
     }
 }
 
-/// The workstream statuses the right-hand panel lists: work an agent is on
-/// now, or work waiting for a review or a merge.
 pub const ACTIVE_WORK: [&str; 4] = [
     "running",
     "in_progress",
@@ -408,9 +360,6 @@ pub const ACTIVE_WORK: [&str; 4] = [
     "ready_to_merge",
 ];
 
-/// The project's active work for the right-hand panel: running and
-/// in-progress work first, then work ready for review or merge, each group
-/// in the order given.
 pub fn active_work<'a>(workstreams: &'a [Workstream], project_id: &str) -> Vec<&'a Workstream> {
     let mut list: Vec<&Workstream> = workstreams
         .iter()
@@ -422,7 +371,6 @@ pub fn active_work<'a>(workstreams: &'a [Workstream], project_id: &str) -> Vec<&
     list
 }
 
-/// One `PlanningEvent` of a conversation, for the History tab.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningEvent {
@@ -435,7 +383,7 @@ pub struct PlanningEvent {
     pub created_at: String,
 }
 
-/// A proposed project change (`PlanningAction`); `action` is its input.
+/// `action` is its input.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningAction {
@@ -448,7 +396,7 @@ pub struct PlanningAction {
     pub status: String,
 }
 
-/// `GET /api/planning/conversations/:id`, the fields the History tab reads.
+/// `GET /api/planning/conversations/:id`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningDetail {
@@ -466,8 +414,7 @@ pub struct HistoryEntry {
     pub description: String,
 }
 
-/// A port of the web's `planningHistoryEntry`: the History tab's line for an
-/// event, or `None` for events it leaves out. `tasks` are `(id, title)`.
+/// `None` for events the History tab leaves out; `tasks` are `(id, title)`.
 pub fn history_entry(
     event: &PlanningEvent,
     actions: &[PlanningAction],
@@ -573,7 +520,6 @@ pub fn history_entry(
                 _ => "PM status changed",
             }
             .to_owned(),
-            // Why the failure, else why the configured harness was skipped: never a silent switch.
             Some(text_at(payload, "error"))
                 .filter(|error| !error.is_empty())
                 .unwrap_or_else(|| text_at(payload, "harnessFallback")),
@@ -591,7 +537,6 @@ pub fn history_entry(
     }
 }
 
-/// A project note (`ProjectNoteSummary`), the fields the Notes tab lists.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectNote {
@@ -610,7 +555,6 @@ pub struct ProjectNote {
     pub updated_at: String,
 }
 
-/// One note with its whole body (`ProjectNoteView`), as the note editor opens it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectNoteBody {
@@ -626,8 +570,6 @@ pub struct ProjectNoteBody {
     pub revision: i64,
 }
 
-/// The `projectNote.update` payload: the edited title and body, guarded by the
-/// revision the editor opened.
 pub fn note_update_payload(
     project_id: &str,
     note_id: &str,
@@ -656,7 +598,6 @@ pub struct NoteTicket {
 }
 
 impl ProjectNote {
-    /// The list title: the note's title, else its first excerpt line.
     pub fn heading(&self) -> String {
         match self.title.trim() {
             "" => self
@@ -675,17 +616,14 @@ impl ProjectNote {
         !matches!(self.status.as_str(), "archived" | "dismissed")
     }
 
-    /// Whether the note can still go into a refinement session.
     pub fn is_refinable(&self) -> bool {
         matches!(self.status.as_str(), "raw" | "shaping")
     }
 
-    /// The status tag a list row shows.
     pub fn status_label(&self) -> &str {
         note_status_label(&self.status)
     }
 
-    /// The search: title, excerpt, status and the tickets it produced.
     pub fn matches(&self, needle: &str) -> bool {
         let heading = self.heading();
         let mut fields = vec![heading.as_str(), self.excerpt.as_str(), self.status_label()];
@@ -694,7 +632,6 @@ impl ProjectNote {
     }
 }
 
-/// A note status as the Notes tab words it.
 pub fn note_status_label(status: &str) -> &str {
     match status {
         "raw" => "Raw",
@@ -706,8 +643,6 @@ pub fn note_status_label(status: &str) -> &str {
     }
 }
 
-/// The Notes tab's status filter. Open notes are the default; archived and
-/// dismissed ones are a click away rather than gone.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NoteFilter {
     #[default]
@@ -752,10 +687,6 @@ impl NoteFilter {
     }
 }
 
-/// What the Notes tab's bulk buttons act on. With nothing selected, Refine
-/// takes every note that can still be refined; with a selection, Refine and
-/// Archive take the selected notes that can still be refined or archived
-/// (raw or shaping: an archived, ticketed or dismissed note is past both).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteBulk {
     pub refine: Vec<String>,
@@ -764,7 +695,6 @@ pub struct NoteBulk {
     pub archive: Vec<String>,
     /// `None` when nothing selected can be archived.
     pub archive_label: Option<String>,
-    /// How many listed notes are ticked.
     pub selected: usize,
 }
 
@@ -802,7 +732,6 @@ pub fn note_bulk(notes: &[ProjectNote], selected: &BTreeSet<String>) -> NoteBulk
     }
 }
 
-/// The editor's one field: the title is its first line, the body the rest.
 pub fn note_editor_text(title: &str, body: &str) -> String {
     if body.is_empty() {
         title.to_owned()
@@ -811,8 +740,6 @@ pub fn note_editor_text(title: &str, body: &str) -> String {
     }
 }
 
-/// [`note_editor_text`] read back: the first line is the title (an empty one
-/// is generated from the body when saved), everything after it the body.
 pub fn split_note_text(text: &str) -> (String, String) {
     match text.split_once('\n') {
         Some((title, body)) => (title.to_owned(), body.to_owned()),
@@ -820,13 +747,11 @@ pub fn split_note_text(text: &str) -> (String, String) {
     }
 }
 
-/// What the Notes tab lists for a filter and a search query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteListing<'a> {
     pub notes: Vec<&'a ProjectNote>,
-    /// Per filter, in [`NoteFilter::ALL`] order: how many notes match the search.
+    /// In [`NoteFilter::ALL`] order: how many notes match the search.
     pub counts: [usize; 4],
-    /// Shown instead of rows when `notes` is empty.
     pub empty: &'static str,
 }
 
@@ -860,11 +785,7 @@ pub fn note_listing<'a>(
     }
 }
 
-/// Whether a project tab's list (Notes, MCPs) is read again. Opening the
-/// tab always reads, since a held list may predate a write made elsewhere
-/// (a PM action, a promotion). A change hint for the list reads it while the
-/// tab shows or while a list for this project is held, so returning to the
-/// tab already shows the change.
+/// Opening the tab always reads, since a held list may predate a write made elsewhere.
 pub fn list_should_reload(
     showing: bool,
     has_project: bool,
@@ -880,8 +801,6 @@ pub fn list_should_reload(
     showing
 }
 
-/// `CHAT_SPECS.planning.composer`: Stop and a harness picker; a message sent
-/// while the PM works queues, and ⌘↵ steers the running turn.
 pub fn planning_composer() -> ComposerSpec {
     ComposerSpec {
         attachments: true,
@@ -896,7 +815,6 @@ pub fn planning_composer() -> ComposerSpec {
     }
 }
 
-/// The web's `BREAKOUT_COMPOSER`.
 pub fn breakout_composer() -> ComposerSpec {
     ComposerSpec {
         placeholder: running_placeholder(
@@ -907,7 +825,6 @@ pub fn breakout_composer() -> ComposerSpec {
     }
 }
 
-/// `CHAT_SPECS.canvas.composer`: the planning composer, worded for the design agent.
 pub fn canvas_composer() -> ComposerSpec {
     ComposerSpec {
         placeholder: running_placeholder(
@@ -918,7 +835,6 @@ pub fn canvas_composer() -> ComposerSpec {
     }
 }
 
-/// An MCP conversation takes no messages; the web says so in the composer.
 pub fn external_composer() -> ComposerSpec {
     ComposerSpec {
         stop: false,
@@ -930,7 +846,6 @@ pub fn external_composer() -> ComposerSpec {
     }
 }
 
-/// Idle and locked say `text`; a running turn says how a message is delivered.
 fn running_placeholder(text: &str, running: &str) -> ComposerPlaceholder {
     ComposerPlaceholder {
         running: running.to_owned(),
@@ -950,25 +865,18 @@ pub const APPLY: &str = "apply";
 pub const DISMISS: &str = "dismiss";
 pub const OPEN: &str = "open";
 
-/// What a planning card decides on, as the `target` string the chat module
-/// passes to `ChatSource::decide`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanningTarget {
-    /// A proposed board change, decided on the conversation that owns it.
     Action {
         conversation_id: String,
         action_id: String,
     },
-    /// A refinement session: every pending proposal, or one.
     Refinement {
         session_id: String,
         action_id: Option<String>,
     },
-    /// Switch the screen to a breakout conversation.
     Breakout { conversation_id: String },
-    /// Open an inline refinement session as a working breakout.
     WorkingSession { session_id: String },
-    /// Open a memory's plain page and correction form.
     Memory { memory_id: String },
 }
 
@@ -1020,8 +928,6 @@ impl PlanningTarget {
     }
 }
 
-/// The targets in `entries` still waiting for the user: pending proposals,
-/// and refinement sessions (and their proposals) with something pending.
 pub fn open_decisions(entries: &[ChatEntry]) -> HashSet<String> {
     let mut open = HashSet::new();
     for widget in entries.iter().filter_map(|entry| entry.widget.as_ref()) {
@@ -1067,7 +973,6 @@ pub fn open_decisions(entries: &[ChatEntry]) -> HashSet<String> {
     open
 }
 
-/// The pending proposal ids of a refinement session, in note order.
 pub fn pending_proposals(session: &Value) -> Vec<String> {
     array(session, "notes")
         .iter()
@@ -1078,9 +983,7 @@ pub fn pending_proposals(session: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A refinement draft's parts in reading order, as the session shows them:
-/// (label, text), skipping empty parts. `action` is the proposal's ledger
-/// action (`{ action: { kind: "refine_note", … } }`).
+/// `action` is the proposal's ledger action (`{ action: { kind: "refine_note", … } }`).
 pub fn draft_parts(action: &Value) -> Vec<(&'static str, String)> {
     let input = &action["action"];
     let design = match text_at(input, "designDecision").as_str() {
@@ -1107,7 +1010,6 @@ pub fn draft_parts(action: &Value) -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// One line saying what the discussion did to a draft and why.
 pub fn revision_line(revision: &Value) -> String {
     let reason = text_at(revision, "reason");
     let fields: Vec<String> = array(revision, "fields")
@@ -1138,14 +1040,10 @@ pub fn revision_line(revision: &Value) -> String {
     }
 }
 
-/// A proposal card's title, as the web's `ActionList` picks it.
 pub fn action_title(action: &Value) -> String {
     action_target(&action["action"], &[], "Project change")
 }
 
-/// What an action input names: its own title, the workstream title the
-/// control plane recorded on a workstream action, then its task (by title
-/// when `tasks` knows it), else `fallback`.
 pub fn action_target(input: &Value, tasks: &[(String, String)], fallback: &str) -> String {
     if let Some(subject) = action_subject(input) {
         return subject;
@@ -1160,8 +1058,6 @@ pub fn action_target(input: &Value, tasks: &[(String, String)], fallback: &str) 
     }
 }
 
-/// An action's own name, without falling back to a task id: its title, or
-/// the workstream it acts on.
 pub fn action_subject(input: &Value) -> Option<String> {
     [
         text_at(input, "title"),
@@ -1173,15 +1069,12 @@ pub fn action_subject(input: &Value) -> Option<String> {
     .find(|text| !text.is_empty())
 }
 
-/// One work package a `decide_discovery` proposal would create.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveryActionPackage {
     pub title: String,
     pub risk: String,
 }
 
-/// The packages a `decide_discovery` proposal carries, in order. Empty for an
-/// accepted risk.
 pub fn discovery_action_packages(input: &Value) -> Vec<DiscoveryActionPackage> {
     array(input, "packages")
         .iter()
@@ -1192,7 +1085,6 @@ pub fn discovery_action_packages(input: &Value) -> Vec<DiscoveryActionPackage> {
         .collect()
 }
 
-/// What a `decide_discovery` proposal does, in one line under the card title.
 pub fn discovery_action_line(input: &Value) -> String {
     if text_at(input, "decision") == "split" {
         "Splits this ticket into the work packages below; they stay unstarted.".to_owned()
@@ -1202,12 +1094,10 @@ pub fn discovery_action_line(input: &Value) -> String {
     }
 }
 
-/// The kind tag (`create task`, `delegate`…).
 pub fn action_kind(action: &Value) -> String {
     text_at(&action["action"], "kind").replace('_', " ")
 }
 
-/// The apply button's wording.
 pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
     match text_at(input, "kind").as_str() {
@@ -1228,9 +1118,6 @@ pub fn apply_label(action: &Value) -> &'static str {
     }
 }
 
-/// A transcript line for a recorded action outcome, a port of the web's
-/// What an approval card calls a proposed action. A repository action names
-/// the exact repository (or the creation details) the user is approving.
 fn action_label(input: &Value, target: &str) -> String {
     match text_at(input, "kind").as_str() {
         "create_task" => format!("Create task: {target}"),
@@ -1265,8 +1152,6 @@ fn action_label(input: &Value, target: &str) -> String {
     }
 }
 
-/// A `save_application` proposal as its card names it: what happens to which
-/// application, and the repository it is linked to.
 fn application_label(input: &Value) -> String {
     let name = text_at(input, "applicationName");
     let name = if name.is_empty() { text_at(input, "name") } else { name };
@@ -1289,13 +1174,10 @@ fn application_label(input: &Value) -> String {
     format!("{verb} {name}{repo}")
 }
 
-/// What an action input does, naming its target ("Create task: Ship login").
-/// `tasks` names the task when the input carries only its id.
 pub fn action_operation(input: &Value, tasks: &[(String, String)]) -> String {
     action_label(input, &action_target(input, tasks, "task"))
 }
 
-/// `planningHistoryEntry` for the event types the projection keeps.
 pub fn outcome_title(event_type: &str, payload: &Value) -> String {
     let operation = match payload.get("action") {
         Some(input) if input.is_object() => action_operation(input, &[]),
@@ -1320,7 +1202,6 @@ pub(crate) fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or(&[])
 }
 
-/// The `{ breakout }` body a breakout-opening endpoint answers with.
 fn decode_breakout(value: Value) -> ApiResult<PlanningBreakout> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -1336,8 +1217,7 @@ fn conversation_path(id: &str) -> String {
     format!("/api/planning/conversations/{}", encode(id))
 }
 
-/// `POST /api/planning/conversations/:id/messages`. The request id makes a
-/// retried send idempotent; `adapter`/`model` override this turn only.
+/// The request id makes a retried send idempotent.
 pub fn message_body(
     text: &str,
     request_id: &str,
@@ -1355,8 +1235,6 @@ pub fn message_body(
     )
 }
 
-/// [`message_body`] for a message that steers the running turn; a queued
-/// message (the default) carries no mode.
 pub fn message_body_with_mode(
     text: &str,
     request_id: &str,
@@ -1384,8 +1262,6 @@ pub fn message_body_with_mode(
 }
 
 impl ApiClient {
-    /// One page of a conversation's events and its actions; `before` pages
-    /// back from a seq (the web's "Earlier history").
     pub fn planning_detail(
         &self,
         conversation_id: &str,
@@ -1398,7 +1274,6 @@ impl ApiClient {
         self.get_json(&path)
     }
 
-    /// `PUT /api/projects/:id/planning/settings`, as the settings dialog saves.
     pub fn planning_settings(&self, project_id: &str, settings: Value) -> ApiResult<Value> {
         self.send_json(
             "PUT",
@@ -1407,7 +1282,6 @@ impl ApiClient {
         )
     }
 
-    /// Open a breakout from a PM thread (`POST …/:id/breakouts`).
     pub fn planning_breakout(
         &self,
         conversation_id: &str,
@@ -1422,8 +1296,6 @@ impl ApiClient {
         decode_breakout(value)
     }
 
-    /// Start a refinement working session for `note_ids` (`POST …/:id/refinements`):
-    /// a breakout holding the notes and their drafts. Creates no ticket.
     pub fn planning_start_refinement(
         &self,
         conversation_id: &str,
@@ -1437,9 +1309,7 @@ impl ApiClient {
         decode_breakout(value)
     }
 
-    /// Open an existing refinement session on its working surface
-    /// (`POST …/:id/refinements/:sessionId/open`). An inline session is moved,
-    /// not duplicated.
+    /// An inline session is moved, not duplicated.
     pub fn planning_open_refinement(
         &self,
         conversation_id: &str,
@@ -1457,8 +1327,7 @@ impl ApiClient {
         decode_breakout(value)
     }
 
-    /// Every note in the project, archived and dismissed included, as the
-    /// web's Notes list reads them.
+    /// Archived and dismissed notes included.
     pub fn project_notes(&self, project_id: &str) -> ApiResult<Vec<ProjectNote>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -1473,7 +1342,6 @@ impl ApiClient {
         .map(|body| body.notes)
     }
 
-    /// One note with its whole body.
     pub fn project_note(&self, project_id: &str, note_id: &str) -> ApiResult<ProjectNoteBody> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -1488,8 +1356,6 @@ impl ApiClient {
         .map(|body| body.note)
     }
 
-    /// Save an edited note (`projectNote.update`); a stale revision is a
-    /// refusal with the server's wording, not a silent overwrite.
     pub fn update_project_note(
         &self,
         project_id: &str,
@@ -1506,7 +1372,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Create a note (`projectNote.create`); answers the new note's id.
     pub fn create_project_note(
         &self,
         project_id: &str,
@@ -1524,9 +1389,6 @@ impl ApiClient {
             .unwrap_or_default())
     }
 
-    /// Archive notes (`projectNote.archive`, one per note), stopping at the
-    /// first refusal. An archived note stays listed under Archived and can
-    /// be restored.
     pub fn archive_project_notes(&self, project_id: &str, note_ids: &[String]) -> ApiResult<()> {
         for note_id in note_ids {
             self.note_command(
@@ -1538,7 +1400,6 @@ impl ApiClient {
         Ok(())
     }
 
-    /// A note command whose refusal is shown as the server worded it.
     fn note_command(&self, kind: &str, payload: Value, fallback: &str) -> ApiResult<Option<Value>> {
         crate::api::command_outcome(self.command(kind, payload), fallback).map_err(|message| {
             ApiError::Status {
@@ -1548,8 +1409,6 @@ impl ApiClient {
         })
     }
 
-    /// Sign off an initiative (`initiative.edit`); the server refuses one
-    /// that is not ready, with what is still open.
     pub fn sign_off_initiative(&self, project_id: &str, initiative_id: &str) -> ApiResult<()> {
         self.note_command(
             "initiative.edit",
@@ -1563,8 +1422,6 @@ impl ApiClient {
         self.get_json(&format!("/api/projects/{}/planning", encode(project_id)))
     }
 
-    /// Start a PM conversation, as the web's first send or "+ New
-    /// conversation" does.
     pub fn planning_create(
         &self,
         project_id: &str,
@@ -2012,8 +1869,6 @@ mod tests {
             );
         }
         for tab in PlanningTab::HIDDEN {
-            // The key still round-trips as text, but restoring it opens the
-            // default page instead of a removed tab with no row entry.
             assert!(PlanningTab::ALL.contains(&tab));
             assert_eq!(
                 PlanningTab::parse(Some(tab.key())),
@@ -2230,8 +2085,6 @@ mod tests {
 
     #[test]
     fn a_held_mcp_list_shows_a_server_the_pm_saved() {
-        // The list was read empty, then the PM's save_mcp (or remove_mcp)
-        // announced `projects` while the Conversation tab was open.
         assert!(
             list_should_reload(false, true, true, true),
             "the hint must refresh the held list from another tab"

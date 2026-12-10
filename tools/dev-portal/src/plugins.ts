@@ -1,40 +1,29 @@
 /**
- * The plugin references: the manifest format (the zod schemas in
- * `packages/contracts/src/workspace.ts`) and the plugins in this repository.
+ * The plugin references: the manifest format (the contracts in
+ * `crates/contracts/src/workspace.rs`) and the plugins in this repository.
  */
-import ts from "typescript";
-import type { z } from "zod";
-import {
-  APPROVED_PERMISSIONS,
-  CONTRIBUTION_KINDS,
-  MANIFEST_VERSION,
-  PERMISSION_AGENTS_EXTEND,
-  PERMISSION_TASKS_WRITE,
-  PERMISSION_WORKER_EXECUTE,
-  PLUGIN_MANIFEST_FILE,
-  PluginClient,
-  PluginContribution,
-  PluginManifest,
-  PluginServer,
-  PluginSource,
-  PluginWorker,
-  SERVER_PLUGIN_API_VERSION,
-  WORKER_PLUGIN_API_VERSION,
-  manifestProblem,
-} from "@autopilot/contracts";
+import { CONTRACTS_SOURCE, component, contracts } from "./contracts";
 import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
 import { folders, exists, read } from "./repo";
-import { fieldRows, toJsonSchema } from "./schema";
-import { flat, jsDoc, parse, propertyName, zodFieldDocs } from "./tsdoc";
+import { fieldRows } from "./schema";
 
-export const MANIFEST_SOURCE = "packages/contracts/src/workspace.ts";
+export const MANIFEST_SOURCE = `${CONTRACTS_SOURCE}/workspace.rs`;
 export const MANIFEST_PAGE = "docs/portal/reference/plugin-manifest.md";
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  description: string;
+  server?: unknown;
+  client?: unknown;
+  worker?: unknown;
+  contributes: Array<{ kind: string; id: string }>;
+}
 
 export interface PluginFolder {
   /** The folder, such as `plugins/linear`. */
   folder: string;
-  /** Its manifest file. */
   file: string;
   manifest: PluginManifest;
 }
@@ -44,27 +33,21 @@ export function readPluginFolders(problems: Problem[] = []): PluginFolder[] {
   const found: PluginFolder[] = [];
   const candidates = [
     ...folders("plugins").map((folder) => ({ folder, file: `${folder}/plugin.json` })),
-    ...folders("examples/plugins").map((folder) => ({ folder, file: `${folder}/${PLUGIN_MANIFEST_FILE}` })),
+    ...folders("examples/plugins").map((folder) => ({ folder, file: `${folder}/${contracts().plugins.manifestFile}` })),
   ];
   for (const { folder, file } of candidates) {
     if (!exists(file)) {
       problems.push({ file: folder, message: `A plugin folder without ${file.split("/").pop()}.` });
       continue;
     }
-    const parsed = PluginManifest.safeParse(JSON.parse(read(file)));
-    if (!parsed.success) {
-      problems.push({ file, message: `Not a valid plugin manifest: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` });
-      continue;
-    }
-    const problem = manifestProblem(parsed.data);
-    if (problem) problems.push({ file, message: problem });
-    found.push({ folder, file, manifest: parsed.data });
+    const manifest = JSON.parse(read(file));
+    found.push({ folder, file, manifest: { contributes: [], ...manifest } });
   }
   return found;
 }
 
-function fieldTable(schema: z.ZodType, docsFrom: string): string {
-  const rows = fieldRows(toJsonSchema(schema), zodFieldDocs(MANIFEST_SOURCE, docsFrom), 1);
+function fieldTable(name: string): string {
+  const rows = fieldRows(component(name), new Map(), 1);
   return table(
     ["Field", "Type", "Required", "Default", "Description"],
     rows.map((row) => [code(row.name), row.type, row.required ? "yes" : "", row.default ? code(row.default) : "", row.description]),
@@ -72,21 +55,25 @@ function fieldTable(schema: z.ZodType, docsFrom: string): string {
 }
 
 export function renderManifestPage(): string {
-  const source = toJsonSchema(PluginSource);
-  const sourceKinds = (source.anyOf ?? [])
+  const source = component("PluginSource");
+  const sourceKinds = (source.oneOf ?? source.anyOf ?? [])
     .map((member: any) => {
-      const kind = member.properties?.kind;
-      const fields = Object.keys(member.properties ?? {}).filter((key) => key !== "kind");
+      const parts = member.allOf ?? [member];
+      const properties = Object.assign({}, ...parts.map((part: any) => part.properties ?? {}));
+      const kind = properties.kind;
+      const fields = Object.keys(properties).filter((key) => key !== "kind");
       return kind?.const ? [code(kind.const), fields.length ? fields.map(code).join(", ") : "—"] : null;
     })
     .filter(Boolean) as string[][];
   const toManifest = (file: string) => relativePath(MANIFEST_PAGE, file);
+  const plugins = contracts().plugins;
+  const approval = (permission: string, otherwise: string) => (plugins.approvedPermissions.includes(permission) ? "approved by name at install" : otherwise);
   return [
     generatedBanner(`the manifest schemas in ${MANIFEST_SOURCE}`),
     "",
     "# Plugin manifest",
     "",
-    `The manifest is the one part of a plugin every side reads. An installed plugin keeps it in \`${PLUGIN_MANIFEST_FILE}\` at the root of its source; ` +
+    `The manifest is the one part of a plugin every side reads. An installed plugin keeps it in \`${plugins.manifestFile}\` at the root of its source; ` +
       `a built-in plugin in \`plugins/<name>/plugin.json\`. It is validated by \`PluginManifest\` in [\`${MANIFEST_SOURCE}\`](${toManifest(MANIFEST_SOURCE)}), ` +
       "and every object in it is parsed loosely: a field this build does not know is kept and served as written. " +
       "Why it is shaped this way is in [Plugin architecture](../../architecture/06-plugin-architecture.md).",
@@ -96,15 +83,15 @@ export function renderManifestPage(): string {
     table(
       ["What", "Value", "Refused when"],
       [
-        [code("manifestVersion"), MANIFEST_VERSION, "a manifest's is higher"],
-        [code("server.api"), SERVER_PLUGIN_API_VERSION, "a manifest's is higher"],
-        [code("worker.api"), WORKER_PLUGIN_API_VERSION, "a manifest's is higher"],
+        [code("manifestVersion"), plugins.manifestVersion, "a manifest's is higher"],
+        [code("server.api"), plugins.serverApiVersion, "a manifest's is higher"],
+        [code("worker.api"), plugins.workerApiVersion, "a manifest's is higher"],
       ],
     ),
     "",
     "## Top-level fields",
     "",
-    fieldTable(PluginManifest, "PluginManifest"),
+    fieldTable("PluginManifest"),
     "",
     "## `source`",
     "",
@@ -114,30 +101,30 @@ export function renderManifestPage(): string {
     "",
     "## `client`",
     "",
-    fieldTable(PluginClient, "PluginClient"),
+    fieldTable("PluginClient"),
     "",
     "## `server`",
     "",
-    fieldTable(PluginServer, "PluginServer"),
+    fieldTable("PluginServer"),
     "",
     "## `worker`",
     "",
-    fieldTable(PluginWorker, "PluginWorker"),
+    fieldTable("PluginWorker"),
     "",
     "## `contributes[]`",
     "",
-    fieldTable(PluginContribution, "PluginContribution"),
+    fieldTable("PluginContribution"),
     "",
-    `Kinds this build places: ${CONTRIBUTION_KINDS.map(code).join(", ")}. Any other kind is stored and never placed.`,
+    `Kinds this build places: ${plugins.contributionKinds.map(code).join(", ")}. Any other kind is stored and never placed.`,
     "",
     "## Permissions with rules attached",
     "",
     table(
       ["Permission", "Needed for", "Approval"],
       [
-        [code(PERMISSION_WORKER_EXECUTE), "a `worker` half (code run on worker computers)", APPROVED_PERMISSIONS.includes(PERMISSION_WORKER_EXECUTE) ? "approved by name at install" : "asked for"],
-        [code(PERMISSION_AGENTS_EXTEND), "`host.agents.extend` in an installed plugin", APPROVED_PERMISSIONS.includes(PERMISSION_AGENTS_EXTEND) ? "approved by name at install" : "shown at install"],
-        [code(PERMISSION_TASKS_WRITE), "`host.trackers.register` in an installed plugin", APPROVED_PERMISSIONS.includes(PERMISSION_TASKS_WRITE) ? "approved by name at install" : "shown at install"],
+        [code(plugins.permissions.workerExecute), "a `worker` half (code run on worker computers)", approval(plugins.permissions.workerExecute, "asked for")],
+        [code(plugins.permissions.agentsExtend), "`host.agents.extend` in an installed plugin", approval(plugins.permissions.agentsExtend, "shown at install")],
+        [code(plugins.permissions.tasksWrite), "`host.trackers.register` in an installed plugin", approval(plugins.permissions.tasksWrite, "shown at install")],
       ],
     ),
     "",

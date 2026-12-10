@@ -1,9 +1,3 @@
-//! The pending tray: messages sent while a turn runs, between the transcript
-//! and the composer. Each row says whether it queues or steers and what is
-//! happening to it, and can be edited, switched, removed or retried until
-//! delivery starts. The wording and payloads live in
-//! `autopilot_shared::chat::pending`; this only renders them.
-
 use crate::write::WriteState;
 use autopilot_shared::chat::{PendingAction, PendingMessage};
 use autopilot_shared::present::short;
@@ -16,7 +10,6 @@ type Act = Rc<dyn Fn(PendingAction, &mut Window, &mut App)>;
 type Edit = Rc<dyn Fn(Option<&PendingMessage>, &mut Window, &mut App)>;
 type Save = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
-/// The message being edited and the field it is edited in.
 pub struct Editing {
     pub id: String,
     pub input: Entity<TextInput>,

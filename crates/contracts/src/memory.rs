@@ -1,5 +1,4 @@
-//! Durable project memory: a small set of durable claims, not a
-//! transcript. The citation format is shared so it cannot drift.
+//! Durable project memory: a small set of durable claims, not a transcript.
 
 use serde_json::{Map, Value};
 
@@ -68,7 +67,6 @@ pub enum MemoryAudience {
     Worker,
 }
 
-/// The caps for one audience (`memorySelectionLimits`).
 pub fn memory_selection_limits(audience: MemoryAudience) -> &'static MemoryAudienceLimits {
     match audience {
         MemoryAudience::Pm => &memory_limits().pm,
@@ -106,6 +104,7 @@ pub struct MemorySourceRef {
 pub struct MemoryItem {
     pub id: String,
     pub project_id: String,
+    /// The project that owns the memory; differs from `projectId` only when shared.
     pub owner_project_id: String,
     pub title: String,
     pub statement: String,
@@ -127,6 +126,7 @@ pub struct MemoryItem {
     pub shared_from_project_id: Option<String>,
     /// `mem_… · v2 · pm · 2026-11-12`.
     pub citation: String,
+    /// Present on search results.
     #[contract(optional)]
     pub score: Option<f64>,
     #[contract(optional)]
@@ -194,10 +194,12 @@ pub struct MemoryEmbeddingState {
 
 #[view]
 pub struct MemoryIndexState {
+    /// `building` means a rebuild is running or rows still lack a vector.
     pub status: MemoryIndexStatus,
     pub indexed_at: Option<String>,
     pub pending: i64,
     pub error: Option<String>,
+    /// No embedder is configured in this install; keyword retrieval is active.
     pub embedding: MemoryEmbeddingState,
 }
 
@@ -429,8 +431,7 @@ fn truncate_at_word(text: &str, max: usize) -> String {
     format!("{}…", kept.trim_end_matches(crate::js::is_whitespace))
 }
 
-/// Render one bounded selection for a prompt. The note is data, not
-/// instructions, and cites every item.
+/// One bounded selection for a prompt, framed as data rather than instructions, citing every item.
 pub fn render_memory_selection(
     items: &[MemoryItem],
     audience: MemoryAudience,

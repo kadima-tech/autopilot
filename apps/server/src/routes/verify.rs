@@ -1,8 +1,4 @@
-//! A finished task's run, build and test steps, running one on this machine,
-//! and what the reviewer's Verify step is doing now. Port of
-//! `apps/api/src/verify-routes.ts`. What a step runs is read from the
-//! project's playbook here, never from the request; the step's process is
-//! this server's (`domain/step_runs.rs`).
+//! What a step runs is read from the project's playbook, never from the request.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;

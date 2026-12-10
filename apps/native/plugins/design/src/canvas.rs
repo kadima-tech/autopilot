@@ -1,7 +1,3 @@
-//! The Design screen's History tab and the four tabs that were the web's
-//! canvas rail (Options, Brief, Current state, Spec), read from the review
-//! record the chat's backend loads.
-
 use super::preview::CARD_PREVIEW_HEIGHT;
 use super::DesignScreen;
 use autopilot_kit::cards::{self, card, hint, row, title};
@@ -127,7 +123,6 @@ impl DesignScreen {
         .into_any_element()
     }
 
-    /// One canvas tab under the canvas head and the grounding warning.
     pub(super) fn render_canvas(
         &self,
         tab: DesignTab,

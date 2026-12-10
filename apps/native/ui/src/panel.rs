@@ -1,21 +1,13 @@
-//! Flat surfaces: the sidebar, bars and wells that hold other content.
-//!
-//! Depth comes from fill and hairline borders, never shadows (`DESIGN.md`).
-//! A panel is a flex column; it is `Styled` and a `ParentElement`, so callers
-//! size it and pick which edges carry a border (`.border_r_1()`), and the
-//! panel supplies the colours.
+//! Depth comes from fill and hairline borders, never shadows.
 
 use crate::theme::{color, theme};
 use gpui::{div, prelude::*, AnyElement, App, Refineable, StyleRefinement, Window};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Surface {
-    /// `--panel`: sidebar, top bar, status bar, composer bar.
     #[default]
     Panel,
-    /// `--panel-2`: raised controls and cards.
     Raised,
-    /// `--bg`: code wells and the app background.
     Well,
 }
 

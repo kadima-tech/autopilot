@@ -1,6 +1,3 @@
-//! The board's head and view bar: search, the blocked and ignored reveals,
-//! the scopes, "who you are" and the empty-board note.
-
 use super::{field, icon_button, read, set_text};
 use autopilot_kit::cards::{hint, title};
 use crate::PlanningScreen;
@@ -243,8 +240,6 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// "Recently touched": the toggle, then the window it looks back over.
-    /// Picking a window turns the filter on; the toggle clears it.
     fn render_touched(
         &self,
         view: &BoardView,

@@ -1,11 +1,3 @@
-//! What a harness plugin is written against on the worker.
-//!
-//! A harness's worker half is Rust compiled into the worker: it implements
-//! [`WorkerHarness`] and is listed in the worker's registry. Everything a
-//! harness needs beyond its own CLI's vocabulary lives here once — spawning
-//! and watching the process, the platform-owned commit, per-run homes, the
-//! `autopilot` tool command, model and usage probes, OpenShell — so no
-//! harness re-implements another's plumbing.
 
 pub mod binaries;
 pub mod broker;
@@ -39,8 +31,7 @@ pub use context::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, T
 pub use env::Env;
 pub use harness::{WorkerHarness, WorkerPlugin};
 
-/// The error text a run reports: the message and its causes, the way a
-/// JavaScript `err.message` read.
+/// The message and its causes.
 pub fn error_text(err: &anyhow::Error) -> String {
     format!("{err:#}")
 }

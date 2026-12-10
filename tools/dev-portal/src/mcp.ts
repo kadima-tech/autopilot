@@ -1,17 +1,16 @@
 /**
- * The MCP reference: the tools, their input schemas and the scopes, read from
- * `MCP_TOOLS` and `MCP_SCOPES` in the contracts.
+ * The MCP reference: the tools, their input schemas and the scopes, from the contracts crate.
  */
-import { MCP_DEFAULT_SCOPES, MCP_SCOPE_LABELS, MCP_SCOPES, MCP_TOOLS, type McpToolDefinition } from "@autopilot/contracts";
+import { CONTRACTS_SOURCE, contracts, type McpToolDefinition } from "./contracts";
 import { code, firstSentence, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows } from "./schema";
 
-export const MCP_TOOLS_SOURCE = "packages/contracts/src/mcp.ts";
-export const MCP_SCOPES_SOURCE = "packages/contracts/src/mcp.ts";
+export const MCP_TOOLS_SOURCE = "crates/contracts/data/fixtures/constants.json";
+export const MCP_SCOPES_SOURCE = `${CONTRACTS_SOURCE}/mcp.rs`;
 export const MCP_TOOLS_PAGE = "docs/portal/reference/mcp-tools.md";
 
 export function mcpTools(): McpToolDefinition[] {
-  return MCP_TOOLS;
+  return contracts().mcp.tools;
 }
 
 function writes(tool: McpToolDefinition): string {
@@ -37,11 +36,7 @@ export function renderMcpToolsRegion(page: string): string {
 export function renderMcpScopesRegion(): string {
   return table(
     ["Scope", "Shown as", "In a new grant"],
-    MCP_SCOPES.map((scope) => [
-      code(scope),
-      MCP_SCOPE_LABELS[scope],
-      MCP_DEFAULT_SCOPES.includes(scope) ? "yes" : "no: turned on per client",
-    ]),
+    contracts().mcp.scopes.map((scope) => [code(scope.scope), scope.label, scope.default ? "yes" : "no: turned on per client"]),
   );
 }
 

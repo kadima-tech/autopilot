@@ -25,9 +25,7 @@ pub struct AccountState {
     pub status: AccountStatus,
 }
 
-/// Whether an account is configured: a credential stored through its harness,
-/// in working order. Only a configured account is offered for a run; a config
-/// found on one computer is a candidate to set up, not an account.
+/// Only a credential stored through its harness and in working order is offered for a run; a local config is not.
 pub fn is_configured_account(account: Option<&AccountState>) -> bool {
     account.is_some_and(|account| account.kind != AccountKind::Local && account.status == AccountStatus::Ready)
 }
@@ -35,8 +33,7 @@ pub fn is_configured_account(account: Option<&AccountState>) -> bool {
 /// A harness profile plus the credential it runs with.
 #[view]
 pub struct AccountView {
-    /// The profile id runs and projects pin; null for a subscription connected
-    /// before accounts were profiles.
+    /// The profile id runs and projects pin; null for a subscription connected before accounts were profiles.
     pub profile_id: Option<String>,
     pub harness_id: String,
     pub harness_name: String,
@@ -48,8 +45,12 @@ pub struct AccountView {
     pub billing: Option<BillingMode>,
     pub kind: AccountKind,
     pub status: AccountStatus,
+    /// Why it needs attention, in a sentence.
     pub detail: Option<String>,
+    /// The vendor plan, when known ("plus").
     pub plan: Option<String>,
+    /// The broker account behind a subscription, for reconnect and revoke.
     pub broker_account_id: Option<String>,
+    /// The computer folder a local account was imported from.
     pub source_path: Option<String>,
 }

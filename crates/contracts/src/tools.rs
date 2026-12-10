@@ -1,8 +1,5 @@
-//! Shared tool management.
-//!
-//! A tool is defined once in the install-wide library, then granted to an agent
-//! role or a project; every grant pins the version it was made against.
-//! Credentials are never part of a definition, only a `secretRef`.
+//! Shared tool management: a tool is defined once in the install-wide library and granted to a role or project,
+//! each grant pinning a version. Credentials are never part of a definition, only a `secretRef`.
 
 use crate::schema::Schema;
 use crate::{contract, view};
@@ -33,9 +30,7 @@ impl ToolRole {
     }
 }
 
-/// Runtime handlers the control plane itself provides. A definition whose key
-/// is one of these (or a tool a plugin in effect registers) can be advertised
-/// to a run; any other definition is a management-only library entry.
+/// Runtime handlers the control plane provides; a definition with any other key (and no plugin tool) is a management-only library entry.
 pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "pr.open",
     "image.add",
@@ -108,8 +103,7 @@ pub struct ToolParameter {
     pub secret: Option<bool>,
 }
 
-/// `ToolSecretRefSchema`: a reference into an existing secret store
-/// (`env:NAME` or `integration:provider:field`).
+/// A reference into an existing secret store (`env:NAME` or `integration:provider:field`).
 pub fn tool_secret_ref_schema() -> Schema {
     Schema::string().trim().max(200usize).regex(SECRET_REF_PATTERN, "", Some("Use env:NAME or integration:provider:field"))
 }
@@ -167,8 +161,7 @@ pub struct ToolDefinitionInput {
     pub secret_ref: Option<Option<String>>,
 }
 
-/// Editing a definition appends a version. Not a partial of the input: an
-/// omitted field keeps what is stored instead of taking a default.
+/// Editing a definition appends a version; an omitted field keeps what is stored instead of taking a default.
 #[contract]
 pub struct ToolDefinitionUpdate {
     #[contract(schema = tool_key())]
@@ -277,8 +270,7 @@ pub struct LeaseToolGrant {
     pub url: String,
     #[contract(optional)]
     pub version: Option<i64>,
-    /// What the agent is told about a tool a plugin provides; built-in tools
-    /// have their own prompt parts.
+    /// What the agent is told about a tool a plugin provides; built-in tools have their own prompt parts.
     #[contract(optional)]
     pub usage: Option<String>,
 }

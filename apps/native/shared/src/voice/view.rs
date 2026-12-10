@@ -1,6 +1,3 @@
-//! What the window is showing, as the voice agent is told with each command
-//! (`VoiceView` in the server contract), and how a reply's tier is worded.
-
 use crate::surface::ViewId;
 use crate::view_state::{DesignState, EngineeringState, PlanningState, ProjectsState};
 use autopilot_contracts::voice::{VoiceRoute, VoiceVia, VoiceView};
@@ -13,9 +10,7 @@ fn read<T: DeserializeOwned + Default>(state: Option<&Value>) -> T {
         .unwrap_or_default()
 }
 
-/// The view on show (`screen`), the selected project tab, and what that
-/// view has open, read from the state it saves. A view this does not know
-/// is named and nothing more.
+/// A view this does not know is named and nothing more.
 pub fn current(screen: &str, project_id: Option<&str>, state: Option<&Value>) -> VoiceView {
     let mut view = VoiceView {
         screen: screen.to_owned(),
@@ -49,7 +44,6 @@ pub fn current(screen: &str, project_id: Option<&str>, state: Option<&Value>) ->
     view
 }
 
-/// Why a command went to the agent, as the popover puts it in brackets.
 /// `None` for a reason this build does not know.
 pub fn route_note(route: &VoiceRoute) -> Option<String> {
     let (reason, detail) = route.reason.split_once(':').unwrap_or((&route.reason, ""));
@@ -77,14 +71,10 @@ fn with_note(line: String, route: Option<&VoiceRoute>) -> String {
     }
 }
 
-/// The popover's state sentence while the agent works: "Thinking…", and why
-/// the command went to it once the server has said.
 pub fn thinking_label(route: Option<&VoiceRoute>) -> String {
     with_note("Thinking…".into(), route)
 }
 
-/// The popover's line under a reply: how long it took, what answered and,
-/// for the agent, why the command went to it.
 pub fn answered_label(via: &VoiceVia) -> String {
     let by = match via.tier {
         0 => "instant",

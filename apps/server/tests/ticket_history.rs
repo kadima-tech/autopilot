@@ -1,9 +1,3 @@
-//! A ticket followed across a continuation on another harness: the source's
-//! run was cancelled by a spend limit, the user continued the workstream on
-//! another harness and the continuation finished. The PM's reads must link
-//! the two and report the ticket as finished, and a question or message for
-//! the archived source must reach the continuation.
-
 mod support;
 
 use autopilot_server::domain::{planning_context, ticket_history};
@@ -37,7 +31,6 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     ])
     .await;
 
-    // The user continues the workstream on another harness, as they always have.
     let (status, answer) = server
         .call("POST", "/api/commands", Some(&command("workstream.forkTranscript", json!({ "workstreamId": "ws_src", "adapter": "scripted" }))))
         .await;
@@ -56,11 +49,9 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     assert_eq!(from.as_deref(), Some("ws_src"), "the continuation is linked to its source");
     assert!(archived, "the source is archived");
 
-    // Before the continuation finishes, the ticket is still being worked on.
     let history = planning_context::ticket_history_view(&db, "ptask_chain").await.unwrap();
     assert_ne!(history["outcome"]["state"], "stopped", "{history}");
 
-    // The continuation finishes its work on the other harness.
     sqlx::query("update runs set status = 'completed', summary = 'Fixed the login form' where workstream_id = $1").bind(&continuation).execute(&db).await.unwrap();
     sqlx::query("update workstreams set status = 'ready_for_review' where id = $1").bind(&continuation).execute(&db).await.unwrap();
 
@@ -79,7 +70,6 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     assert_eq!(chain[1]["runs"][0]["adapter"], "scripted");
     assert_eq!(chain[1]["runs"][0]["status"], "completed");
 
-    // The project context carries the chain on the ticket and the links on the workstreams.
     let context = planning_context::context(&db, "proj_chain", None).await.unwrap().unwrap_or_else(|error| panic!("{}", error.0));
     let ticket = context["tasks"].as_array().unwrap().iter().find(|task| task["id"] == "ptask_chain").unwrap();
     assert_eq!(ticket["history"]["outcome"]["state"], "finished", "{ticket}");
@@ -88,12 +78,10 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     let source = context["archivedWorkstreams"].as_array().unwrap().iter().find(|ws| ws["id"] == "ws_src").unwrap();
     assert_eq!(source["continuedBy"], json!([continuation]));
 
-    // Reading the source's conversation points at its live successor and the ticket's outcome.
     let read = planning_context::workstream_conversation(&db, "ws_src", "proj_chain").await.unwrap().unwrap();
     assert_eq!(read["workstream"]["liveSuccessor"], json!(continuation));
     assert_eq!(read["workstream"]["ticketHistory"]["outcome"]["state"], "finished");
 
-    // A question or message for the archived source reaches the continuation.
     assert_eq!(ticket_history::live_successor(&db, "ws_src").await.unwrap(), Some(continuation.clone()));
     assert_eq!(ticket_history::live_successor(&db, &continuation).await.unwrap(), None);
 
@@ -102,8 +90,7 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     database.close().await;
 }
 
-/// A continuation made before the link was recorded is linked by the
-/// migration from the objective the fork wrote.
+/// The migration links a continuation older than the link from the objective the fork wrote.
 #[tokio::test(flavor = "multi_thread")]
 async fn continuations_from_before_the_link_are_backfilled() {
     let Some(database) = Database::open().await else { return };

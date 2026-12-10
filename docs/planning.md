@@ -59,7 +59,7 @@ Native accounts are supported. Accounts requiring OpenShell are explicitly
 rejected for PM turns; their sandbox requirement is never silently disabled.
 Planning instructions express project workflow conventions. Which nodes a project
 runs, and which events move between them, is the project's workflow
-(`packages/contracts/src/workflow-events.ts`), not a state machine inside planning;
+(`crates/contracts/src/workflow_events.rs`), not a state machine inside planning;
 tracker sync stays project-scoped,
 with Linear and GitHub Issues configured on the project's Integrations tab. Native
 source-state metadata remains available.
@@ -158,7 +158,12 @@ cannot carry URLs, scripts, arbitrary routes, or a different project ID.
 A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
 `create_task` (title, objective, backlog/planned status), `update_task` (taskId and
 optional title/objective/status), and `delegate` (taskId, objective, optional repoId
-and risk), and `start_investigation` (question, optional scope and title). An
+and risk), and `start_investigation` (question, optional scope, title, computer,
+and adapter/model/profileId like `delegate`: omitted, it runs on the project's
+worker default, then normal routing; an unavailable harness or account fails the
+action with its reason (with the project's harness fallback on, an unavailable
+harness runs on another allowed one and the run records a "Fell back to" note), and a model or account without an adapter is refused,
+as for `delegate`). An
 investigation is a read-only engineer for evidence the PM cannot get itself: it
 runs as a workstream of kind `investigation` with no repository, branch or change
 request (so it cannot commit, push or open a pull request). It may read: it is
@@ -273,7 +278,8 @@ fix it; once chosen it never silently switches to the project default or the
 PM's harness. A retry keeps the harness it ran on unless the ticket's choice was
 deliberately changed, and the new run records the change. The PM can set the
 same fields on a `delegate` action; omitting them honors the ticket's saved
-choice.
+choice. A `delegate` or `start_investigation` naming a model or account without
+its adapter is refused when proposed instead of dropping the choice.
 
 The PM composer's **Harness** and **Model** fields override the conversation
 settings without leaving the chat. Each turn records the pair it ran with, so

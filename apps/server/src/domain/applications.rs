@@ -1,7 +1,3 @@
-//! Which application a ticket's work belongs to, and its repository. Port of
-//! `ticketApplication` and `resolvedApplication` in
-//! `apps/api/src/domain/applications.ts`, for the run start and the canvas agent.
-
 use autopilot_contracts::applications::{project_application, ProjectApplication};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -36,8 +32,6 @@ pub async fn ticket_application(db: &PgPool, task_id: &str) -> sqlx::Result<Opti
     Ok(Some(ResolvedApplication { application, repo }))
 }
 
-/// The repository of the application a ticket belongs to, when that
-/// application names one of the project's repositories.
 pub async fn ticket_application_repo(db: &PgPool, task_id: &str) -> sqlx::Result<Option<String>> {
     Ok(ticket_application(db, task_id).await?.and_then(|resolved| resolved.repo).map(|(id, _)| id))
 }
@@ -47,12 +41,12 @@ async fn configuration(db: &PgPool, project_id: &str) -> sqlx::Result<Value> {
     Ok(configuration.flatten().map(|configuration| crate::db::stored_json(&configuration)).unwrap_or(Value::Null))
 }
 
-/// A project's applications (`resolvedApplications`, without their repositories).
+/// Without their repositories.
 pub async fn project_applications_of(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ProjectApplication>> {
     Ok(autopilot_contracts::applications::project_applications(&configuration(db, project_id).await?))
 }
 
-/// One of a project's applications (`resolvedApplication`, without its repository).
+/// Without its repository.
 pub async fn project_application_of(db: &PgPool, project_id: &str, application_id: &str) -> sqlx::Result<Option<ProjectApplication>> {
     if application_id.is_empty() {
         return Ok(None);

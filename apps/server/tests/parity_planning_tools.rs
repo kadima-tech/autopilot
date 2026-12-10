@@ -1,9 +1,3 @@
-//! The PM's tools, the planning action, refinement and breakout routes, the
-//! `messages`/`stop` aliases and `chat.decide` answer as the TypeScript
-//! planning service did ("Planning, breakout and canvas turns in Rust" in
-//! `docs/server.md`). Held to the recording made from the TypeScript API,
-//! with the rows and chat events each step leaves.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -25,7 +19,6 @@ static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[a-z]+_[0-9a
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap());
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{4}-\d{2}-\d{2}\b").unwrap());
 
-/// Generated ids, clocks and dates differ between two runs by design.
 fn mask(value: &Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(map.iter().map(|(key, value)| (key.clone(), mask(value))).collect()),
@@ -69,7 +62,7 @@ async fn seed(db: &PgPool) {
     .await;
 }
 
-/// Running turns for the tools' tokens, written once the control plane runs (a boot fails running turns).
+/// Running turns for the tools' tokens, written once the control plane runs: a boot fails running turns.
 async fn turns(db: &PgPool) {
     run(
         db,

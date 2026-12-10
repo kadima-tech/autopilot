@@ -1,10 +1,3 @@
-//! The step inspector and the complete ordered-form equivalent.
-//!
-//! Both render the same `Policy` draft and the same node-kind config fields.
-//! The form is a first-class editor, not a read-only summary: it adds, removes,
-//! reorders, configures and connects nodes, and it is reachable with the
-//! keyboard because every action is a real button or select.
-
 use super::RoutingPanel;
 use autopilot_shared::routing::Node;
 use autopilot_ui::theme::{color, text, theme};

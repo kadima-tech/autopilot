@@ -1,6 +1,3 @@
-//! The engineering chat's own widgets, registered on top of the chat
-//! module's built-ins: pull requests and attention items.
-
 use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard};
 use autopilot_chat::{decide_key, ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
@@ -9,21 +6,15 @@ use autopilot_ui::markdown;
 use autopilot_ui::Button;
 use gpui::{div, prelude::*, AnyElement, App, ClickEvent, SharedString, Window};
 
-/// The decision a failed run's retry button sends.
 pub const RETRY: &str = "retry";
-/// The decision that gives up the commits one computer holds unpushed.
 pub const DISCARD_UNPUSHED: &str = "discard";
-/// The decision that pushes commits the forge refused once more.
 pub const PUSH_UNPUSHED: &str = "push";
-/// The engineering widget for a pinned attention item that is not an approval.
 pub const ATTENTION: &str = "attention";
 
-/// The workstream chat's own widgets.
 pub fn workstream() -> WidgetRegistry {
     builtins().with(Change).with(Attention)
 }
 
-/// `change.*`: the pull/merge request lifecycle.
 struct Change;
 
 impl ChatWidget for Change {
@@ -84,8 +75,6 @@ impl ChatWidget for Change {
     }
 }
 
-/// A pinned attention item that is not an approval: Retry a failed run,
-/// Answer a question, or a pointer to the web for anything else.
 struct Attention;
 
 impl ChatWidget for Attention {
@@ -134,7 +123,6 @@ impl ChatWidget for Attention {
     }
 }
 
-/// A button that sends `decision` for the workstream an attention item belongs to.
 fn workstream_decision(ctx: &WidgetCx, id: &str, workstream: &str, decision: &'static str, label: &'static str) -> Button {
     let key = decide_key(workstream, decision);
     let decide = ctx.actions.decide.clone();

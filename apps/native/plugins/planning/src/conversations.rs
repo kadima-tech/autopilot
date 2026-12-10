@@ -1,6 +1,3 @@
-//! The project's conversations: picking, opening and creating one, opening a
-//! breakout, and the autonomy policy.
-
 use super::{Busy, PlanningScreen};
 use autopilot_chat::{chat_view, ApiChatSource, ChatEvent, ChatIntent};
 use autopilot_kit::planning_chat::PlanningBackend;
@@ -24,21 +21,18 @@ impl PlanningScreen {
         self.conversations().iter().find(|c| c.id == id)
     }
 
-    /// The newest PM thread.
     fn newest_pm(&self) -> Option<&PlanningConversation> {
         self.conversations()
             .iter()
             .find(|c| !c.is_breakout() && !c.is_external())
     }
 
-    /// The newest PM thread, else the newest conversation, as the web picks.
     pub(super) fn default_conversation(&self) -> Option<String> {
         self.newest_pm()
             .or_else(|| self.conversations().first())
             .map(|c| c.id.clone())
     }
 
-    /// The PM thread a breakout hangs from, else the newest one.
     fn breakout_parent(&self, breakout: &str) -> Option<PlanningConversation> {
         self.overview
             .iter()
@@ -49,9 +43,6 @@ impl PlanningScreen {
             .cloned()
     }
 
-    /// Open `id`. A breakout opens as a thread inside its PM thread, which
-    /// stays the conversation of every other tab; a PM or external thread
-    /// replaces the screen's conversation and closes any open breakout.
     pub(super) fn select(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(conversation) = self.conversation(&id).cloned() else {
             return;
@@ -79,14 +70,11 @@ impl PlanningScreen {
         cx.notify();
     }
 
-    /// Close the open breakout thread; true when one was open.
     pub(super) fn close_thread(&mut self) -> bool {
         self._thread_subs.clear();
         self.thread.take().is_some()
     }
 
-    /// Put `conversation` in the breakout slot (`thread`) or the PM one.
-    /// False when that slot already holds it; only its record is refreshed.
     fn fill(&mut self, thread: bool, conversation: PlanningConversation, cx: &mut Context<Self>) -> bool {
         let slot = if thread { &mut self.thread } else { &mut self.chat };
         if let Some((current, _)) = slot {
@@ -106,8 +94,6 @@ impl PlanningScreen {
         true
     }
 
-    /// A chat over `conversation`, with what the screen does on its intents
-    /// and sends.
     fn chat_for(
         &self,
         conversation: &PlanningConversation,
@@ -133,21 +119,17 @@ impl PlanningScreen {
         });
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
         let sent = cx.subscribe(&chat, |this, _, _: &ChatEvent, cx| {
-            // The message carried the references; they are spent.
             this.clear_references(cx);
         });
         (chat, vec![intents, sent])
     }
 
-    /// Switch to a conversation and show it: a breakout on the Breakouts
-    /// tab, as that tab's subview, a PM thread on the Conversation tab.
     pub(super) fn open_conversation(&mut self, id: String, cx: &mut Context<Self>) {
         let breakout = self.conversation(&id).is_some_and(|c| c.is_breakout());
         self.select(id, cx);
         self.set_tab(Self::tab_for(breakout), cx);
     }
 
-    /// The tab a conversation lives on.
     fn tab_for(breakout: bool) -> PlanningTab {
         if breakout {
             PlanningTab::Breakouts
@@ -156,7 +138,6 @@ impl PlanningScreen {
         }
     }
 
-    /// Close the open breakout and go back to the Breakouts list.
     pub(super) fn back_to_breakouts(&mut self, cx: &mut Context<Self>) {
         if self.close_thread() {
             if let Some(project) = &self.project {
@@ -198,8 +179,6 @@ impl PlanningScreen {
         );
     }
 
-    /// `PUT …/planning/settings` with the new policy; the header shows the
-    /// saved value once the overview reloads.
     pub(super) fn set_autonomy(&mut self, autonomy: &'static str, cx: &mut Context<Self>) {
         let (Some(project), Some(overview)) = (self.project.clone(), self.overview.as_ref()) else {
             return;
@@ -225,8 +204,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Open a breakout from the open PM thread (the web's New breakout
-    /// dialog), then switch to it.
     pub(super) fn open_breakout(&mut self, cx: &mut Context<Self>) {
         let Some((conversation, _)) = &self.chat else {
             return;
@@ -263,8 +240,6 @@ impl PlanningScreen {
         );
     }
 
-    /// The PM thread a refinement session hangs from: the open one (the
-    /// parent of an open breakout), else the newest PM thread.
     fn pm_thread_id(&self) -> Option<String> {
         let (conversation, _) = self.chat.as_ref()?;
         if conversation.is_external() {
@@ -274,9 +249,6 @@ impl PlanningScreen {
         }
     }
 
-    /// Start a refinement working session for `note_ids` and open it. The
-    /// session is a breakout, so the list, history and run states are the
-    /// breakout surface's own; starting creates no ticket.
     pub(super) fn start_refinement(&mut self, note_ids: Vec<String>, cx: &mut Context<Self>) {
         let Some(parent) = self.pm_thread_id() else {
             return;
@@ -295,9 +267,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Open an existing refinement session on its working surface. An inline
-    /// session is moved into a breakout with its drafts and revisions; the
-    /// screen then lands on that breakout.
     pub(super) fn open_refinement(&mut self, session_id: String, cx: &mut Context<Self>) {
         let Some((conversation, _)) = &self.chat else {
             return;
@@ -317,7 +286,6 @@ impl PlanningScreen {
         );
     }
 
-    /// Land on a newly opened breakout, or show why it could not open.
     fn finish_breakout(&mut self, result: ApiResult<PlanningBreakout>, cx: &mut Context<Self>) {
         self.busy = None;
         match result {

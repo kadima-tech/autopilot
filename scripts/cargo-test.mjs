@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// `cargo nextest run` when cargo-nextest is installed, else `cargo test`, with
-// the same package arguments: `node scripts/cargo-test.mjs -p autopilot-server`.
-//
-// nextest runs every test binary at once (each test in its own process), so
-// the server's suite of control-plane comparisons takes minutes instead of
-// running one binary after another (`.config/nextest.toml`). Install it with
-// `brew install cargo-nextest` or `cargo install cargo-nextest --locked`.
-// Extra arguments after `--` go to the runner, e.g. a test name filter.
+// `cargo nextest run` when cargo-nextest is installed, else `cargo test`: `node scripts/cargo-test.mjs -p autopilot-server`.
 
 import { spawnSync } from "node:child_process";
 

@@ -1,10 +1,4 @@
-//! GitHub Issues as a project's tracker (`githubIntegrationDriver`).
-//!
-//! A GitHub repository has no workflow states or team: an issue is open or
-//! closed. The board's richer columns are mapped at those two boundaries and
-//! everything in between stays local. The connection owns the repository, the
-//! token and the claim identity, so one project can point at `acme/web` and
-//! another at `acme/api`. The sync and the claim are `sync.rs`.
+//! GitHub has no workflow states: an issue is open or closed, and the board's richer columns stay local.
 
 use autopilot_contracts::js;
 use autopilot_contracts::views::{ProjectIntegrationAuth, ProjectIntegrationAuthState};
@@ -25,7 +19,7 @@ use crate::plugin_host::process::CallError;
 use crate::plugins::native::{no_such_method, NativeTracker, TrackerAnswer};
 
 impl GithubConfig {
-    /// `publicConfig`: what a client may see; the credential only as `hasToken`.
+    /// The credential only as `hasToken`.
     pub fn public(&self) -> Value {
         json!({
             "hasToken": !self.token.is_empty(),
@@ -51,7 +45,6 @@ impl GithubConfig {
         })
     }
 
-    /// The config as `parseConfig` answers it.
     pub fn json(&self) -> Value {
         json!({
             "token": self.token,
@@ -82,14 +75,12 @@ impl GithubConfig {
     }
 }
 
-/// `githubCredentialExpiry`: why the stored token can no longer authenticate.
-/// An expired token a refresh token can renew is not one: it is renewed before the next request.
+/// An expired token a refresh token can renew is not an expiry: it is renewed before the next request.
 fn credential_expiry(config: &GithubConfig, now_ms: f64) -> Option<&'static str> {
     (token_expires_soon(config, now_ms) && !refresh_token_usable(config, now_ms)).then_some(EXPIRED)
 }
 
-/// `githubAuthChangesAt`: when `credential_expiry` starts answering with nothing
-/// written: the token's expiry, once no refresh token can renew it.
+/// The token's expiry, once no refresh token can renew it.
 pub fn auth_changes_at(config: &GithubConfig) -> Option<f64> {
     if config.token.is_empty() {
         return None;
@@ -102,7 +93,6 @@ pub fn auth_changes_at(config: &GithubConfig) -> Option<f64> {
     Some(expiring.max(refresh_expires_at))
 }
 
-/// `mapGithubAuth`: the connection's auth from its config and its stored status.
 pub fn map_auth(config: &GithubConfig, status: &Map<String, Value>, now_ms: f64) -> ProjectIntegrationAuth {
     let reauth = |message: String| ProjectIntegrationAuth { state: ProjectIntegrationAuthState::NeedsReauth, message: Some(message), reconnectable: config.oauth_available };
     if config.token.is_empty() {
@@ -115,15 +105,13 @@ pub fn map_auth(config: &GithubConfig, status: &Map<String, Value>, now_ms: f64)
     if stored("auth") == Some("needs_reauth") {
         return reauth(stored("authMessage").map_or_else(|| reauthorization_message(Some("the saved credential was rejected")), str::to_string));
     }
-    // Rows written before the explicit auth state existed still carry the
-    // generic "Bad credentials" sync error: repairable rather than healthy.
+    // Older rows carry a generic "Bad credentials" sync error instead of an auth state: repairable.
     if let Some(message) = stored("message").filter(|message| stored("state") == Some("error") && AUTH_FAILURE.is_match(message)) {
         return reauth(reauthorization_message(Some(message)));
     }
     ProjectIntegrationAuth { state: ProjectIntegrationAuthState::Connected, message: None, reconnectable: false }
 }
 
-/// An issue a card mirrors (`GithubIssueRef`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct IssueRef {
     pub owner: String,
@@ -131,7 +119,6 @@ pub struct IssueRef {
     pub number: i64,
 }
 
-/// `githubIssueForTask`: the issue a GitHub-backed card carries, from the fields the sync writes.
 pub fn issue_for_task(task: &Value) -> Option<IssueRef> {
     let metadata = config_object(task.get("external_metadata").unwrap_or(&Value::Null));
     let repository = metadata.get("repository").filter(|value| value.is_object()).cloned().unwrap_or_else(|| json!({}));
@@ -144,15 +131,13 @@ pub fn issue_for_task(task: &Value) -> Option<IssueRef> {
     (!owner.is_empty() && !repo.is_empty() && number.is_finite() && number > 0.0).then_some(IssueRef { owner, repo, number: number as i64 })
 }
 
-/// `githubIssueBranch`: the issue number is part of the branch so a branch
-/// pairs back to its issue even after a restart or a rename.
+/// The issue number is in the branch so it pairs back to its issue after a restart or rename.
 pub fn issue_branch(title: &str, workstream_id: &str, issue: &IssueRef) -> String {
     let tail: String = workstream_id.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect();
     format!("agent/gh-{}-{}-{tail}", issue.number, slugify(title))
 }
 
-/// `ticket`: how a change request names a GitHub card's issue. A
-/// same-repository issue stays `#42`; another repository's is fully qualified.
+/// A same-repository issue stays `#42`; another repository's is fully qualified.
 pub fn ticket(task: &Value, repository_slug: &Value) -> Value {
     if js::to_string(task.get("external_source")).as_deref() != Some(PROVIDER) {
         return Value::Null;
@@ -173,8 +158,6 @@ pub fn ticket(task: &Value, repository_slug: &Value) -> Value {
     })
 }
 
-/// `workLink`: the branch and the workstream's external id carry the issue,
-/// so a pull request pairs back to it.
 pub fn work_link(task: &Value, title: &str, workstream_id: &str) -> Value {
     match issue_for_task(task) {
         Some(issue) => json!({ "branch": issue_branch(title, workstream_id, &issue), "externalId": format!("{}/{}#{}", issue.owner, issue.repo, issue.number) }),
@@ -182,12 +165,7 @@ pub fn work_link(task: &Value, title: &str, workstream_id: &str) -> Value {
     }
 }
 
-/// `githubImageRequest`: how to download an image an issue links to, with
-/// the connection's token. A repository file (`…/blob/<ref>/<path>?raw=true`
-/// or `raw.githubusercontent.com`) goes
-/// through the contents API, since the web URLs take no token and the
-/// repository is often private; an issue upload is fetched with the token. The
-/// token never goes to a host outside GitHub; other links are `None`.
+/// Repository files go through the contents API (web URLs take no token); the token never leaves GitHub.
 pub fn image_request(raw: &str, token: &str, api_base_url: &str) -> Option<ImageRequest> {
     let url = url::Url::parse(raw).ok()?;
     let api = api_base_url.trim_end_matches('/');
@@ -229,10 +207,7 @@ pub fn image_request(raw: &str, token: &str, api_base_url: &str) -> Option<Image
     None
 }
 
-/// `githubTicketImages`: the images an issue's body embeds, GitHub-hosted ones
-/// with the project's credential and a bug report's screenshot with the
-/// private store's read key. Without a GitHub credential only the store's
-/// images are downloaded.
+/// Without a GitHub credential only the bug report store's images are downloaded.
 async fn ticket_images(db: &PgPool, task: &Value, markdown: &str) -> Result<Value, CallError> {
     if ticket_image_references(markdown).is_empty() {
         return Ok(json!([]));

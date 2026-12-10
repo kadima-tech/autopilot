@@ -1,8 +1,3 @@
-//! The chat's write state: one write at a time, its outcome inline, and never
-//! an optimistic success. The result of a write arrives over the stream; this
-//! only tracks the request.
-
-/// A write's result: the server's confirmation note, or why it refused.
 pub type Outcome = Result<Option<String>, String>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -13,8 +8,7 @@ pub struct WriteState {
 }
 
 impl WriteState {
-    /// Start the write named `key`. False (and nothing changes) while another
-    /// write is in flight.
+    /// False, changing nothing, while another write is in flight.
     pub fn begin(&mut self, key: impl Into<String>) -> bool {
         if self.pending.is_some() {
             return false;
@@ -33,7 +27,6 @@ impl WriteState {
         }
     }
 
-    /// Show a refusal that never reached the server.
     pub fn refuse(&mut self, error: impl Into<String>) {
         self.error = Some(error.into());
         self.note = None;
@@ -60,7 +53,6 @@ impl WriteState {
     }
 }
 
-/// The write key for a decision on `target` (an approval, a run…).
 pub fn decide_key(target: &str, decision: &str) -> String {
     format!("decide:{target}:{decision}")
 }

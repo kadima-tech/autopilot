@@ -1,8 +1,3 @@
-//! The built-in widgets every chat can render, the agent's stream (tool
-//! calls, progress, files, commits, tests) included. Feature widgets (a pull
-//! request, a planning action…) live with their feature and are registered on
-//! top of [`builtins`].
-
 mod a2ui;
 mod activity;
 mod agent_thread;
@@ -38,7 +33,6 @@ use autopilot_ui::mono;
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use gpui::{div, prelude::*, AnyElement, App, SharedString, Window};
 
-/// The registry with every built-in widget and the fallback.
 pub fn builtins() -> WidgetRegistry {
     WidgetRegistry::new(Fallback)
         .with(Prompt)
@@ -59,7 +53,6 @@ pub fn builtins() -> WidgetRegistry {
         .with(TestResult)
 }
 
-/// An entry with no widget: its source event type, so nothing vanishes.
 pub struct Fallback;
 
 impl ChatWidget for Fallback {
@@ -78,7 +71,6 @@ impl ChatWidget for Fallback {
     }
 }
 
-/// A one-line row of small text in `tone`, the shape most event rows take.
 pub fn tone_line(tone: Tone) -> gpui::Div {
     div()
         .flex_1()
@@ -91,12 +83,10 @@ pub fn tone_line(tone: Tone) -> gpui::Div {
         .text_color(color(theme().tone(tone)))
 }
 
-/// Faint trailing detail on a [`tone_line`], cut to one line.
 pub fn detail(text: impl Into<SharedString>) -> gpui::Div {
     summary_text(text).text_color(color(theme().base.faint))
 }
 
-/// A disclosure row's title, cut to one line.
 pub fn summary_text(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .min_w_0()
@@ -106,7 +96,6 @@ pub fn summary_text(text: impl Into<SharedString>) -> gpui::Div {
         .child(text.into())
 }
 
-/// The mono, dim time and facts after a row's title: `8s · exit 0`.
 pub fn meta(content: impl IntoElement) -> gpui::Div {
     div()
         .flex_none()

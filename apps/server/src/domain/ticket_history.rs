@@ -1,13 +1,4 @@
-//! A ticket's history across workstreams, harnesses and continuations, as the
-//! PM reads it before judging whether work was done.
-//!
-//! A ticket can outlive one workstream: `workstream.forkTranscript` (the
-//! user's "continue" and the PM's `fork_workstream`) carries a workstream on
-//! in a new one, often on another harness or model, and archives the source;
-//! a later delegate on the same ticket is a successor too. The source's last
-//! run may have been cancelled (a spend limit, a stop) while its continuation
-//! finished the work, so a workstream's own latest run says nothing about the
-//! ticket. This module reads the whole chain and says what it came to.
+//! A ticket's work can continue across workstreams, so one workstream's latest run says nothing about the ticket.
 
 use std::collections::HashMap;
 
@@ -25,8 +16,7 @@ use crate::domain::workstream_steps;
 pub const IN_PROGRESS_RUN_STATUSES: [&str; 5] = ["queued", "leased", "running", "recovering", "pending_approval"];
 const ERROR_EXCERPT: usize = 600;
 const REPLY_EXCERPT: usize = 2000;
-/// How far a continuation chain is followed; a cycle is impossible through
-/// `forkTranscript`, this only bounds a hand-edited row.
+/// A cycle is impossible through forking; this only bounds a hand-edited row.
 const MAX_CHAIN_DEPTH: i32 = 20;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +40,6 @@ pub struct ChainWorkstream {
     pub created_at: Option<String>,
     pub pr_number: Option<i64>,
     pub pr_url: Option<String>,
-    /// The change request as the forge last reported it (`pr_status`).
     pub change: Option<Map<String, Value>>,
     /// Oldest first.
     pub runs: Vec<ChainRun>,
@@ -66,7 +55,6 @@ impl ChainWorkstream {
     }
 }
 
-/// `adapter/model` (or just the adapter) a run ran on.
 fn harness_label(run: &ChainRun) -> Option<String> {
     match (run.adapter.as_deref(), run.model.as_deref().filter(|model| !model.is_empty())) {
         (Some(adapter), Some(model)) => Some(format!("{adapter}/{model}")),
@@ -75,7 +63,7 @@ fn harness_label(run: &ChainRun) -> Option<String> {
     }
 }
 
-/// The workstreams of one ticket (oldest first) with their continuation links.
+/// Oldest first.
 pub struct TicketChain<'a> {
     workstreams: &'a [ChainWorkstream],
 }
@@ -89,9 +77,7 @@ impl<'a> TicketChain<'a> {
         self.workstreams.iter().filter(|ws| ws.continued_from.as_deref() == Some(id)).collect()
     }
 
-    /// The workstreams nothing continues: where the ticket's work stands now.
-    /// Live ones win over archived ones, so an archived source superseded by a
-    /// newer workstream on the ticket (linked or not) is not the ticket's state.
+    /// Live ones win over archived ones, so a superseded archived source is not the ticket's state.
     fn heads(&self) -> Vec<&'a ChainWorkstream> {
         let ends: Vec<&ChainWorkstream> = self.workstreams.iter().filter(|ws| self.continued_by(&ws.id).is_empty()).collect();
         let live: Vec<&ChainWorkstream> = ends.iter().copied().filter(|ws| !ws.archived).collect();
@@ -102,16 +88,12 @@ impl<'a> TicketChain<'a> {
         }
     }
 
-    /// The newest workstream on the ticket that is not archived: where a
-    /// question or a message reaches the ticket's worker.
+    /// Where a question or a message reaches the ticket's worker.
     pub fn live_workstream(&self) -> Option<&'a ChainWorkstream> {
         self.workstreams.iter().rev().find(|ws| !ws.archived)
     }
 
-    /// What the chain came to, read from every workstream rather than one
-    /// workstream's latest run: `finished` (merged, or a head's latest run
-    /// completed), `working`, `stopped` (a head's latest run failed or was
-    /// cancelled and nothing after it finished) or `not_started`.
+    /// `finished`, `working`, `stopped` or `not_started`, read from every workstream rather than one's latest run.
     pub fn outcome(&self) -> Value {
         let described = |ws: &ChainWorkstream| {
             let run = ws.latest_run();
@@ -192,9 +174,7 @@ impl<'a> TicketChain<'a> {
         Value::Object(out)
     }
 
-    /// The chain as context shows it: each workstream with its links and the
-    /// harnesses it ran on, and the outcome. `full` adds every run and each
-    /// workstream's latest reply (the ticket read).
+    /// `full` adds every run and each workstream's latest reply.
     pub fn view(&self, full: bool, replies: &HashMap<String, String>) -> Value {
         json!({
             "outcome": self.outcome(),
@@ -231,8 +211,7 @@ fn change_entry(ws: &ChainWorkstream) -> Value {
     }
 }
 
-/// Every workstream on these tickets, archived ones too, with their runs, by
-/// ticket id; oldest workstream and run first.
+/// By ticket id; oldest workstream and run first.
 pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<String, Vec<ChainWorkstream>>> {
     if task_ids.is_empty() {
         return Ok(HashMap::new());
@@ -287,9 +266,7 @@ pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<Str
     Ok(chains)
 }
 
-/// Each workstream's continuation links among `ids` (`continue` in
-/// `workstream_links`, see `workstream_steps`): what it continues and what
-/// continues it.
+/// `continue` links in `workstream_links`: what each continues and what continues it.
 pub async fn links(db: &PgPool, ids: &[String]) -> Result<HashMap<String, (Option<String>, Vec<String>)>> {
     let continued = |ends: Vec<Value>| -> Vec<String> {
         ends.into_iter()
@@ -305,7 +282,6 @@ pub async fn links(db: &PgPool, ids: &[String]) -> Result<HashMap<String, (Optio
         .collect())
 }
 
-/// Put `continuedFrom` and `continuedBy` on a workstream entry when it has either.
 pub fn put_links(entry: &mut Value, links: Option<&(Option<String>, Vec<String>)>) {
     let Some((from, by)) = links else { return };
     if let Some(from) = from {
@@ -316,9 +292,7 @@ pub fn put_links(entry: &mut Value, links: Option<&(Option<String>, Vec<String>)
     }
 }
 
-/// The newest workstream that is not archived among those continuing this
-/// one (directly or through further continuations): where a question or
-/// message for an archived workstream reaches its worker now.
+/// Directly or through further continuations: where a message for an archived workstream reaches its worker now.
 pub async fn live_successor(db: &PgPool, workstream_id: &str) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "with recursive chain(id, depth) as (
@@ -368,8 +342,7 @@ mod tests {
         }
     }
 
-    /// The reported case: the worker's run was cancelled by a spend limit, the
-    /// user continued the workstream on another harness and it finished there.
+    /// A spend-limit cancel continued on another harness that finished there.
     #[test]
     fn a_cancelled_run_continued_on_another_harness_is_finished() {
         let chain = vec![

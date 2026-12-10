@@ -1,8 +1,3 @@
-//! The project's playbook on the Repositories tab: how to run, build, test
-//! and screenshot the project, and its rules, edited in place and saved with
-//! `project.update`. The wording, the payload and the agent marks are
-//! `autopilot_shared::projects::playbook`.
-
 use autopilot_kit::panel::{panel, prose};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_kit::WriteStatus;
@@ -19,9 +14,7 @@ const MAX_PROSE: usize = 20_000;
 pub struct PlaybookEditor {
     client: ApiClient,
     project_id: String,
-    /// The configuration the fields were last filled from.
     configuration: Map<String, Value>,
-    /// One field per [`ENTRIES`] entry.
     fields: Vec<Entity<TextInput>>,
     status: WriteStatus,
     _typing: Vec<Subscription>,
@@ -69,9 +62,6 @@ impl PlaybookEditor {
         self.fields.iter().map(|field| field.read(cx).text().to_owned()).collect()
     }
 
-    /// The project as the screen now has it. A playbook that changed
-    /// elsewhere (an agent recorded an entry) replaces the fields unless the
-    /// user has unsaved edits in them.
     pub fn set_project(&mut self, project: &Project, cx: &mut Context<Self>) {
         if project.configuration.get("playbook") == self.configuration.get("playbook") {
             self.configuration = project.configuration.clone();
@@ -115,7 +105,6 @@ impl Render for PlaybookEditor {
         let dirty = rules::dirty(&self.configuration, &drafts);
         let now = now_seconds();
         let entries = ENTRIES.iter().zip(&self.fields).map(|(entry, field)| {
-            // The mark describes the stored entry, so it goes once the field is edited.
             let unchanged = field.read(cx).text().trim() == rules::text(&self.configuration, entry.field);
             let recorded = rules::recorded(&self.configuration, entry.field).filter(|_| unchanged);
             div()

@@ -1,6 +1,4 @@
-//! What a workstream's derived attention says about commits one computer
-//! holds unpushed. `fixtures/workstream-attention.json` holds the frozen
-//! answers the tests replay.
+//! What a workstream's derived attention says about commits one computer holds unpushed.
 
 use crate::domain::PushRefusalKind;
 use crate::js;

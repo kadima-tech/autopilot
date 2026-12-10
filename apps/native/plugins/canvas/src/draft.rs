@@ -1,8 +1,3 @@
-//! The draft proposal: while the user edits the elements of a designed screen
-//! on the canvas, every edit is collected into one draft that the canvas
-//! shows as if applied. Commit creates a task for a workstream from it and
-//! keeps the edits; Discard removes the draft and leaves the canvas as it was.
-
 use super::inspector::{heading, muted, section};
 use super::model::{self, Pending, STALE};
 use super::CanvasScreen;
@@ -12,18 +7,15 @@ use gpui::{prelude::*, px, ClickEvent, Context, Div};
 use serde_json::json;
 
 impl CanvasScreen {
-    /// The user's draft, while there is one.
     pub(super) fn draft(&self) -> Option<&Pending> {
         self.canvas()?.pending.as_ref().filter(|p| p.is_draft())
     }
 
-    /// Commit: a task for a workstream, then the edits join the canvas.
     pub(super) fn commit_draft(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(draft)) = (self.project.clone(), self.draft()) else {
             return;
         };
-        // The composer's choice, so the task runs on what the user picked
-        // and not on the project default.
+        // The composer's choice, so the task doesn't run on the project default.
         let harness = match self.agent.as_ref() {
             Some(agent) => agent.chat.read(cx).selected_harness(cx),
             None => Ok(Default::default()),
@@ -57,13 +49,11 @@ impl CanvasScreen {
         );
     }
 
-    /// Discard: the draft goes, the canvas stays as it was.
     pub(super) fn discard_draft(&mut self, cx: &mut Context<Self>) {
         self.decide("dismiss", cx);
     }
 
-    /// The draft's summary with Commit and Discard; a draft the canvas has
-    /// moved past offers a refresh before it can be committed.
+    /// A draft the canvas has moved past offers a refresh before it can be committed.
     pub(super) fn render_draft(&mut self, key: &'static str, cx: &mut Context<Self>) -> Div {
         let Some(draft) = self.draft().cloned() else {
             return section();

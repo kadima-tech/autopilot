@@ -1,14 +1,9 @@
-//! Pieces the planning and design widgets share: the transcript card and a
-//! button that decides on a target through the chat.
-
 use autopilot_chat::{decide_key, WidgetCx};
 use autopilot_ui::markdown;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Div, FontWeight, SharedString};
 
-/// A bordered block in the transcript (a proposal, a refinement session, a
-/// breakout).
 pub fn card() -> Div {
     let theme = theme();
     div()
@@ -48,7 +43,7 @@ pub fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(px(6.))
 }
 
-/// Agent prose as Markdown, keyed so its layout state survives a refresh.
+/// Keyed by `id` so its layout state survives a refresh.
 pub fn prose(ctx: &WidgetCx, text: &str, id: &str) -> Div {
     div()
         .flex()
@@ -65,8 +60,6 @@ pub fn prose(ctx: &WidgetCx, text: &str, id: &str) -> Div {
         ))
 }
 
-/// A button that decides `target` with `decision`; pending while that write
-/// runs, disabled while any write runs.
 pub fn decide(ctx: &WidgetCx, target: &str, decision: &'static str, label: &str) -> Button {
     let key = decide_key(target, decision);
     let action = ctx.actions.decide.clone();
@@ -84,7 +77,6 @@ pub fn buttons(items: Vec<AnyElement>) -> Div {
     div().flex().flex_wrap().gap(px(6.)).children(items)
 }
 
-/// A status in its tone: `attention` waits on someone, `good` is settled.
 pub fn tone_badge(label: &str, tone: &str) -> AnyElement {
     let base = theme().base;
     let fg = match tone {

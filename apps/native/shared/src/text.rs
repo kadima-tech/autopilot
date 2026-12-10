@@ -1,13 +1,7 @@
-//! Pointer selection in plain text: which word a double-click selects.
-
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The byte range of the word under `offset`.
-///
-/// `offset` is a caret index at a word boundary, so a click at the end of a
-/// word still selects that word. A click in whitespace or punctuation selects
-/// the nearest word before it; when there is none the range is empty.
+/// `offset` is a caret at a word boundary; in whitespace or punctuation the nearest word before it is selected.
 pub fn word_range_at(text: &str, offset: usize) -> Range<usize> {
     if text.is_empty() {
         return 0..0;

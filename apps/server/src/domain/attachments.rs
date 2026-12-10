@@ -1,12 +1,4 @@
-//! Attached images: validating and storing the ones a task starts with or a
-//! run publishes, reading one back, and the ones a lease hands its worker.
-//! Port of `prepareAttachments`, `insertAttachments`, `readAttachment`,
-//! `attachmentMetadata`, `runInputAttachmentIds` and `attachmentPayloads` in
-//! `apps/plugin-host/src/domain/attachments.ts`, and `withTicketImages` from
-//! `ticket-images.ts`. The bytes live in a content-addressed store under
-//! `DATA_DIR/attachments`. The TypeScript API keeps its copies for the
-//! commands that attach images there (messages, a reviewer's capture, its
-//! in-process run starts) and the backfill of legacy base64 rows.
+//! The bytes live in a content-addressed store under `DATA_DIR/attachments`.
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +11,6 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::ids::{new_id, random_uuid};
 
-/// One validated image: its metadata, its base64 as given and its decoded bytes.
 pub struct PreparedAttachment {
     pub id: String,
     pub name: String,
@@ -29,7 +20,6 @@ pub struct PreparedAttachment {
     pub bytes: Vec<u8>,
 }
 
-/// An image as a client or a tracker hands it over: a name, a type and base64.
 #[derive(Clone)]
 pub struct ImageInput {
     pub name: String,
@@ -38,7 +28,7 @@ pub struct ImageInput {
 }
 
 impl PreparedAttachment {
-    /// `AttachmentRef`: what the event log may carry.
+    /// What the event log may carry.
     pub fn reference(&self) -> Value {
         json!({ "id": self.id, "name": self.name, "mimeType": self.mime_type, "size": self.size })
     }
@@ -48,7 +38,7 @@ impl PreparedAttachment {
     }
 }
 
-/// `prepareAttachments`: every image valid, at most `MAX_ATTACHMENTS` and `MAX_ATTACHMENT_TOTAL_BYTES` in all.
+/// At most `MAX_ATTACHMENTS` and `MAX_ATTACHMENT_TOTAL_BYTES` in all.
 pub fn prepare_attachments(inputs: &[ImageInput]) -> Result<Vec<PreparedAttachment>, String> {
     if inputs.len() > MAX_ATTACHMENTS {
         return Err(format!("At most {MAX_ATTACHMENTS} images can be attached"));
@@ -71,8 +61,7 @@ fn base64_size(data: &str) -> usize {
     (data.len() * 3 / 4).saturating_sub(padding)
 }
 
-/// `withTicketImages`: a ticket's images after the user's own, within the
-/// count and total size, skipping one already attached under its name.
+/// A ticket's images after the user's own, within the count and total size, skipping one already attached under its name.
 pub fn with_ticket_images(attachments: &[PreparedAttachment], images: &[ImageInput]) -> Vec<ImageInput> {
     let mut merged: Vec<ImageInput> = attachments.iter().map(PreparedAttachment::input).collect();
     let key = |image: &ImageInput| format!("{}\n{}", image.name, image.data);
@@ -107,8 +96,7 @@ fn is_base64(data: &str) -> bool {
     data.len() - letters.len() <= 2 && !letters.is_empty() && letters.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
 }
 
-/// Validate one image as `prepareAttachments` does the one at `index`: a
-/// supported type, base64 (a data URL is accepted) and within the size limit.
+/// A data URL is accepted.
 pub fn prepare_attachment(name: &str, mime_type: &str, data: &str, index: usize) -> Result<PreparedAttachment, String> {
     let name = Some(js::truncate(js::trim(name), 200)).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("image-{}", index + 1));
     let mime_type = js::trim(mime_type).to_lowercase();
@@ -134,19 +122,15 @@ pub fn prepare_attachment(name: &str, mime_type: &str, data: &str, index: usize)
     Ok(PreparedAttachment { id: new_id("att"), name, mime_type, size, data, bytes })
 }
 
-/// The content digest a blob is stored under.
 pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Where the app reads an attachment.
 pub fn attachment_url(id: &str) -> String {
     format!("/api/attachments/{}", crate::auth::encode_uri_component(id))
 }
 
-/// Write the bytes to the store (once per content) and the row linking them
-/// to the run. An image a run publishes has no `task_id`: a retry's lease
-/// reads the task's attachments as input, and an output must not come back as one.
+/// An image a run publishes has no `task_id`: a retry's lease reads the task's attachments as input, and an output must not come back as one.
 pub async fn insert_attachment(
     tx: &mut PgConnection,
     data_dir: &Path,
@@ -158,8 +142,7 @@ pub async fn insert_attachment(
     insert_scoped(tx, data_dir, attachment, Some(workstream_id), task_id, run_id).await
 }
 
-/// An image sent with a chat message that has no workstream: the event log's
-/// `user.message` names it, and the turn's lease reads it from there.
+/// The event log's `user.message` names it, and the turn's lease reads it from there.
 pub async fn insert_chat_attachment(tx: &mut PgConnection, data_dir: &Path, attachment: &PreparedAttachment) -> anyhow::Result<()> {
     insert_scoped(tx, data_dir, attachment, None, None, None).await
 }
@@ -205,13 +188,12 @@ pub struct StoredAttachment {
     pub bytes: Vec<u8>,
 }
 
-/// Where a blob lives: a two-character fan-out keeps directories small.
+/// A two-character fan-out keeps directories small.
 pub fn blob_path(data_dir: &Path, sha256: &str) -> PathBuf {
     data_dir.join("attachments").join(sha256.chars().take(2).collect::<String>()).join(sha256)
 }
 
-/// `Buffer.from(text, "base64")`: URL-safe letters are accepted, anything
-/// outside the alphabet is skipped and decoding stops at padding.
+/// URL-safe letters are accepted, anything outside the alphabet is skipped and decoding stops at padding.
 fn decode_base64_leniently(text: &str) -> Vec<u8> {
     let mut letters: String = text
         .chars()
@@ -235,7 +217,6 @@ fn decode_base64_leniently(text: &str) -> Vec<u8> {
     engine.decode(letters).unwrap_or_default()
 }
 
-/// One attachment's bytes, or `None` when the row or its bytes are gone.
 /// Rows from before the store still carry base64 in `data`.
 pub async fn read_attachment(db: &PgPool, data_dir: &Path, id: &str) -> sqlx::Result<Option<StoredAttachment>> {
     let Some(row) = sqlx::query("select name, mime_type, storage, sha256, data from attachments where id = $1").bind(id).fetch_optional(db).await? else {
@@ -251,7 +232,7 @@ pub async fn read_attachment(db: &PgPool, data_dir: &Path, id: &str) -> sqlx::Re
     Ok((!bytes.is_empty()).then_some(StoredAttachment { name, mime_type, bytes }))
 }
 
-/// `attachmentMetadata`: the stored metadata for ids, including bytes that can no longer be read.
+/// Including bytes that can no longer be read.
 pub async fn attachment_metadata(db: &PgPool, ids: &[String]) -> sqlx::Result<Vec<Value>> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -269,9 +250,7 @@ pub async fn attachment_metadata(db: &PgPool, ids: &[String]) -> sqlx::Result<Ve
         .collect()
 }
 
-/// `runInputAttachmentIds`: the images a run works from, the workstream's
-/// earlier tasks' first (oldest first, within `MAX_ATTACHMENT_TOTAL_BYTES`),
-/// then its own task's.
+/// The workstream's earlier tasks' first (oldest first, within `MAX_ATTACHMENT_TOTAL_BYTES`), then its own task's.
 pub async fn run_input_attachment_ids(db: &PgPool, task_id: &str) -> sqlx::Result<Vec<String>> {
     let rows = sqlx::query(
         "select a.id, a.task_id, a.size
@@ -310,7 +289,6 @@ fn attachment_ref(value: &Value) -> Option<Value> {
     autopilot_contracts::attachments::AttachmentRef::schema().parse(value).ok()
 }
 
-/// `attachmentRefsForTurn`: the images a turn's user message recorded.
 pub async fn attachment_refs_for_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
     let attachments: Option<Option<Value>> = sqlx::query_scalar(
         "select payload->'attachments' from events
@@ -328,7 +306,7 @@ pub async fn attachment_refs_for_turn(db: &PgPool, surface: &str, chat_id: &str,
     })
 }
 
-/// `attachmentRefsBeforeTurn`: the images sent in a chat's other turns, oldest first, each once.
+/// Oldest first, each once.
 pub async fn attachment_refs_before_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
     let rows: Vec<Option<Value>> = sqlx::query_scalar(
         "select payload->'attachments' from events
@@ -354,7 +332,6 @@ pub async fn attachment_refs_before_turn(db: &PgPool, surface: &str, chat_id: &s
         .collect())
 }
 
-/// The images a chat turn's user message recorded, as base64 for its lease (`attachmentPayloadsForTurn`).
 pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
     let ids: Vec<String> = attachment_refs_for_turn(db, surface, chat_id, turn_id)
         .await?
@@ -364,7 +341,7 @@ pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface:
     attachment_payloads(db, data_dir, &ids).await
 }
 
-/// `attachmentPayloads`: what a lease hands its worker, as base64; an unreadable one is left out.
+/// An unreadable one is left out.
 pub async fn attachment_payloads(db: &PgPool, data_dir: &Path, ids: &[String]) -> sqlx::Result<Vec<Value>> {
     let mut payloads = Vec::new();
     for id in ids {

@@ -1,6 +1,3 @@
-//! A project's environment ledger, read through the plugin host. Port of `GET
-//! /api/projects/:id/environments` in `apps/api/src/routes.ts`.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;

@@ -1,16 +1,4 @@
-//! Where the browser returns from an OAuth MCP server's sign-in.
-//!
-//! Providers return a sign-in only to an https address or to localhost
-//! (Amplitude: "http is only allowed for hosts with suffix localhost";
-//! Linear, Notion, Cloudflare and Vercel refuse a LAN http address at
-//! registration). The API may be reached on a LAN name over plain http, or
-//! in the cloud on an https address a provider has not approved, but the
-//! browser always runs on this computer. So the app listens on its own
-//! loopback, `http://localhost:<port>` (RFC 8252 §7.3), for the one return,
-//! and relays its query to the API's callback, which exchanges the code with
-//! the PKCE verifier it kept. The browser is shown the API's answer. The
-//! listener lives until that return, a newer sign-in, or the API's sign-in
-//! window ends.
+//! Providers redirect only to https or localhost, so the app relays the sign-in through its own loopback (RFC 8252 §7.3).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -19,12 +7,9 @@ use std::time::{Duration, Instant};
 
 use crate::api::ApiClient;
 
-/// The port the app listens on when it is free, so the redirect address is
-/// stable: a provider without dynamic registration can be given it once.
+/// Stable so a provider without dynamic registration can be given the address once.
 pub const MCP_OAUTH_LOOPBACK_PORT: u16 = 47311;
-/// The path the browser returns to on the loopback.
 pub const MCP_OAUTH_LOOPBACK_PATH: &str = "/mcp-oauth/callback";
-/// The API's callback the return is relayed to (`MCP_OAUTH_CALLBACK_PATH`).
 const API_CALLBACK_PATH: &str = "/api/mcp-oauth/callback";
 /// As long as the API keeps a started sign-in.
 const WAIT: Duration = Duration::from_secs(10 * 60);
@@ -34,14 +19,11 @@ const REQUEST_MAX: usize = 16 * 1024;
 /// Bumped by every sign-in, so an older listener steps aside for the newest.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// The loopback redirect address on `port`.
 pub fn loopback_redirect_uri(port: u16) -> String {
     format!("http://localhost:{port}{MCP_OAUTH_LOOPBACK_PATH}")
 }
 
-/// The query of a browser request for the loopback callback, from its
-/// request line (`GET /mcp-oauth/callback?code=…&state=… HTTP/1.1`). `None`
-/// for any other request, such as the browser asking for a favicon.
+/// `None` for any other request, such as the browser asking for a favicon.
 pub fn callback_query(request_line: &str) -> Option<&str> {
     let mut parts = request_line.split_whitespace();
     if parts.next()? != "GET" {
@@ -52,7 +34,6 @@ pub fn callback_query(request_line: &str) -> Option<&str> {
     (path == MCP_OAUTH_LOOPBACK_PATH).then_some(query)
 }
 
-/// The add form's hint under an OAuth server's client id.
 pub fn client_id_hint() -> String {
     format!(
         "Usually left empty: Autopilot registers itself with the server. If the provider asks for a redirect URL for the client ID, give it {}. After saving, the browser opens to sign in, and the tokens go to the credential store.",
@@ -60,18 +41,15 @@ pub fn client_id_hint() -> String {
     )
 }
 
-/// The drawer's note under an OAuth server's sign-in buttons.
 pub const SIGN_IN_NOTE: &str = "Sign-in opens in your browser and returns to this app on localhost, so keep Autopilot open until the browser says the server is connected. The tokens are kept in the credential store and are never shown here, in chat or to agents beyond the run that uses them.";
 
-/// Why the app could not listen, in words for the MCPs tab.
 pub fn listen_problem(error: &io::Error) -> String {
     format!(
         "Autopilot could not listen on localhost for the sign-in to return ({error}). Close what uses port {MCP_OAUTH_LOOPBACK_PORT} on this computer, then sign in again."
     )
 }
 
-/// A loopback listener for one sign-in, opened before the sign-in starts so
-/// its address can be given to the provider.
+/// Opened before the sign-in starts so its address can be given to the provider.
 pub struct OAuthRelay {
     listeners: Vec<TcpListener>,
     port: u16,
@@ -79,8 +57,6 @@ pub struct OAuthRelay {
 }
 
 impl OAuthRelay {
-    /// Listen on the loopback, at the stable port when it is free (waiting
-    /// briefly for an older sign-in's listener to let it go), else any port.
     /// Both IPv4 and IPv6 loopbacks, since `localhost` may resolve to either.
     pub fn open() -> io::Result<Self> {
         let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
@@ -111,13 +87,10 @@ impl OAuthRelay {
         self.port
     }
 
-    /// The address the provider returns the browser to.
     pub fn redirect_uri(&self) -> String {
         loopback_redirect_uri(self.port)
     }
 
-    /// Wait in the background for the browser, relay its return to `client`'s
-    /// API, and show the browser the API's answer.
     pub fn spawn(self, client: ApiClient) {
         std::thread::Builder::new()
             .name("mcp-oauth-relay".to_owned())
@@ -125,8 +98,7 @@ impl OAuthRelay {
             .ok();
     }
 
-    /// Answer requests until the callback comes, a newer sign-in starts or
-    /// `wait` passes. Whether the callback came.
+    /// Returns whether the callback came.
     pub fn serve(self, client: &ApiClient, wait: Duration) -> bool {
         let deadline = Instant::now() + wait;
         while Instant::now() < deadline && GENERATION.load(Ordering::SeqCst) == self.generation {
@@ -147,7 +119,7 @@ impl OAuthRelay {
     }
 }
 
-/// Answer one browser request; whether it was the callback.
+/// Returns whether it was the callback.
 fn answer(mut stream: TcpStream, client: &ApiClient) -> bool {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -170,7 +142,6 @@ fn answer(mut stream: TcpStream, client: &ApiClient) -> bool {
     true
 }
 
-/// The API's answer to the return: its status line and page.
 fn relay(client: &ApiClient, query: &str) -> (String, String) {
     let path = if query.is_empty() {
         API_CALLBACK_PATH.to_owned()

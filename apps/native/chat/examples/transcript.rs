@@ -1,42 +1,3 @@
-//! One turn of the transcript with its activity tree open: a command and its
-//! output, a read excerpt, an edit's diff, a read that recorded nothing, a
-//! call still running and a withheld one, over the status line.
-//!
-//!   cargo run -p autopilot-chat --example transcript [-- --state working] [--pm] [--capture out.png]
-//!
-//! `--capture-hidden` captures without ever showing the window.
-//!
-//! `--pm` gives the composer a project manager's bottom row: the harness
-//! picker, the autonomy policy and the tool-approval choice.
-//!
-//! `--returned-draft` writes a draft into the composer, drops that chat as a
-//! host does when the user opens another screen, and shows a new chat on the
-//! same conversation: the composer starts with the kept draft.
-//!
-//! `--state` is one of working, started, queued, waiting, access, completed,
-//! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
-//! loading, error. `access` pins an environment write approval; `github` an
-//! approval-gated GitHub operation; `credential-file` a run asking for one
-//! credential to be written into a file of its checkout. `investigate` pins an investigation
-//! command approval and `investigate-target` a proposed target;
-//! `investigate-login` asks for the first use of one of the user's logins
-//! and `investigate-write` for one write to a live system through it.
-//! `discovery-access` pins the access a blocked discovery asks for while its
-//! run waits, and `discovery-answer` shows the composer answering it.
-//! `discovery-choice` pins discovery's choice of approach: the options it
-//! found, each with what it leaves by hand, while the run waits for the user.
-//! `commit-limit` is a failed run refused for committing more files than the
-//! per-run limit, pinning the approval to commit it anyway.
-//! `agent-thread` is the Head of Product's conversation after it asked two
-//! PMs a question: one line per exchange, the answered one opened on its
-//! agent-to-agent thread, and the Head of Product's instruction as a PM's
-//! conversation shows it, labelled with its sender. `streamed` is a Grok
-//! answer streamed word by word, stored as one row per word, projected by
-//! the contracts' chat projection: one message. `review-run` is a review
-//! node's step after its run, its agent turns and the workflow event it sent;
-//! `review-run-older` the same run from before node runs kept their turns,
-//! and `review-run-never` a step no agent took.
-
 use autopilot_chat::ChatView;
 use autopilot_chat::{
     chat_view, widgets, ChatSource, ChatViewModel, HarnessChoice, Outcome, PolicyControl, SendMode,
@@ -98,8 +59,6 @@ Next I'll write the regression test.\n\n\
 struct Fixed {
     view: ChatViewModel,
     composer: ComposerSpec,
-    /// The fleet a project manager's composer picks from; `None` leaves the
-    /// composer without its bottom-row controls.
     fleet: Option<Vec<Harness>>,
 }
 
@@ -194,11 +153,9 @@ impl ChatSource for Fixed {
     fn load_older(&mut self, _: &mut Context<Self>) {}
 }
 
-/// The unsent text `--returned-draft` leaves in the composer.
 const RETURNED_DRAFT: &str = "Before you merge, also check the narrow layout — \
 I was halfway through writing this when I opened the board.";
 
-/// The app's root styling around the chat.
 struct Root(Entity<ChatView<Fixed>>);
 
 impl Render for Root {
@@ -216,7 +173,6 @@ impl Render for Root {
     }
 }
 
-/// `seconds` before now, as the control plane writes times.
 fn ago(seconds: i64) -> String {
     iso_from_millis((now_seconds() - seconds) * 1000)
 }
@@ -325,8 +281,6 @@ fn calls(newest: i64, extra: bool) -> Vec<ChatEntry> {
     calls
 }
 
-/// One write an agent asks to make to an environment: its own two actions, and
-/// the line that says no auto-approve setting decides it.
 fn write_approval() -> ChatEntry {
     ChatEntry {
         key: "apv_write".into(),
@@ -352,9 +306,6 @@ fn write_approval() -> ChatEntry {
     }
 }
 
-/// A run asking for one credential from the project credential store to be
-/// written into a file of its checkout: the credential, the file and the run,
-/// worded as the control plane words it.
 fn credential_file_approval() -> ChatEntry {
     use autopilot_contracts::credential_files::{
         credential_file_approval_detail, CredentialFileRequest, CREDENTIAL_FILE_ACTION, CREDENTIAL_FILE_APPROVE, CREDENTIAL_FILE_DECLINE, CREDENTIAL_FILE_TITLE,
@@ -394,8 +345,6 @@ fn credential_file_approval() -> ChatEntry {
     }
 }
 
-/// An approval-gated GitHub operation: one call, no "Always allow" and no
-/// "Auto-approve all", with the line that says auto-approve does not apply.
 fn github_approval() -> ChatEntry {
     ChatEntry {
         key: "apv_github".into(),
@@ -422,11 +371,6 @@ fn github_approval() -> ChatEntry {
     }
 }
 
-/// An investigation approval beside its command (design G2): `investigate`
-/// pins a command with an allowed and an asking part, `investigate-target`
-/// the target an agent proposes for an app on the user's computer,
-/// `investigate-login` the first use of a login and `investigate-write` a
-/// write through it.
 fn investigation_approval(variant: &str) -> ChatEntry {
     let (id, data) = if variant == "investigate-login" {
         (
@@ -510,8 +454,6 @@ fn investigation_approval(variant: &str) -> ChatEntry {
     }
 }
 
-/// The approval a run refused for committing more files than the per-run
-/// limit opens, worded by the contract the control plane uses (PR #835's merge).
 fn commit_limit_approval() -> ChatEntry {
     use autopilot_contracts::commit_limit::{CommitLimitRefusal, COMMIT_LIMIT_ACTION};
     let refusal = CommitLimitRefusal {
@@ -545,8 +487,6 @@ fn commit_limit_approval() -> ChatEntry {
     }
 }
 
-/// The access request a blocked discovery opens while its run waits: give the
-/// access and continue, answer in the composer, or decline.
 fn discovery_access() -> ChatEntry {
     ChatEntry {
         key: "apv_access".into(),
@@ -573,8 +513,6 @@ fn discovery_access() -> ChatEntry {
     }
 }
 
-/// The choice discovery opens when it found materially different approaches:
-/// every option inline, one breaking the user's constraint, while the run waits.
 fn discovery_choice() -> ChatEntry {
     ChatEntry {
         key: "apv_choice".into(),
@@ -622,7 +560,6 @@ fn discovery_choice() -> ChatEntry {
     }
 }
 
-/// A one-line approval, pinned beside a taller card.
 fn short_approval() -> ChatEntry {
     ChatEntry {
         key: "apv_short".into(),
@@ -638,7 +575,6 @@ fn short_approval() -> ChatEntry {
     }
 }
 
-/// One agent-to-agent exchange's line, as the API fills it in.
 fn agent_line(key: &str, minutes: i64, answerer: &str, status: &str, messages: Value) -> ChatEntry {
     ChatEntry {
         key: key.into(),
@@ -658,7 +594,6 @@ fn agent_line(key: &str, minutes: i64, answerer: &str, status: &str, messages: V
     }
 }
 
-/// The Head of Product's conversation with two questions out to PMs.
 fn agent_thread_model() -> ChatViewModel {
     let hop = json!({ "kind": "head_of_product", "name": "Head of Product" });
     let pm = json!({ "kind": "pm", "name": "Atlas PM" });
@@ -684,13 +619,8 @@ fn agent_thread_model() -> ChatViewModel {
     ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
 }
 
-/// What Grok streamed for one answer, a word at a time.
 const STREAMED: &str = "The shared rule is in place. Next I will apply it to the planning chat and run the tests.";
 
-/// A Grok run's transcript as the control plane projects it: every growing
-/// `partial` message of a word-by-word stream stored as its own row (as
-/// history from before the fix holds them), then the closed message, through
-/// the contracts' own projection. It reads as one row.
 fn streamed_model() -> ChatViewModel {
     use autopilot_contracts::chat::{chat_entries_from_events, ChatEventRow, WorkstreamProjection};
     let row = |seq: i64, kind: &str, payload: Value| ChatEventRow {
@@ -714,11 +644,6 @@ fn streamed_model() -> ChatViewModel {
     ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
 }
 
-/// A review node's step workstream as the control plane stores it, through
-/// the contracts' own workstream projection: `review-run` is a run since node
-/// runs keep their agent turns (the event that reached the node, then its
-/// turns); `review-run-older` the same run from before they were kept (only
-/// its status rows); `review-run-never` a step cancelled before an agent took it.
 fn review_run_model(state: &str) -> ChatViewModel {
     use autopilot_contracts::chat::{chat_entries_from_events, ChatEventRow, WorkstreamProjection, AGENT_TURN_TYPES};
     const REVIEW_TURN: &str = "nturn_5d1c0a9e42";
@@ -815,12 +740,9 @@ fn model(state: &str) -> ChatViewModel {
         text("a1", ChatRole::Agent, ANSWER_TEXT, newest + 60),
         burst,
     ];
-    // Running, with nothing from the agent yet: only the request.
     if state == "started" {
         entries.truncate(1);
     }
-    // The recovery states show the interruption and the resume in the same
-    // transcript, which is the evidence the control plane records.
     if matches!(state, "recovering" | "resumed") {
         entries.push(ChatEntry {
             key: "run-recovery".into(),
@@ -856,8 +778,6 @@ fn model(state: &str) -> ChatViewModel {
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
     } else if state == "discovery-choice" {
-        // Pinned as the workstream pins it (issue #827): an attention item
-        // with no scope, which takes its options from the transcript's request.
         let requested = ChatEntry { event_type: Some("approval.requested".into()), ..discovery_choice() };
         let mut pinned = discovery_choice();
         if let Some(widget) = pinned.widget.as_mut() {
@@ -874,7 +794,6 @@ fn model(state: &str) -> ChatViewModel {
         let id = entry.key.clone();
         let mut pinned = vec![entry];
         let mut open: std::collections::HashSet<String> = [id].into_iter().collect();
-        // Issue #619: a one-line card pinned under the tall approval.
         if state == "investigate-crowded" {
             pinned.push(short_approval());
             open.insert("apv_short".to_owned());
@@ -962,7 +881,6 @@ fn main() {
                     .with_tasks(tasks.clone(), |_, _| {})
                     .with_references(|| {}, |_, _| {})
                     .with_report(|_, _| {});
-                // What `GET /api/references` answers for the ids the agent wrote.
                 let reference = |id: &str, kind: &str, title: &str| Reference {
                     id: id.into(),
                     kind: kind.into(),
@@ -1023,7 +941,6 @@ fn main() {
                 if state == "agent-thread" {
                     chat.update(cx, |chat, cx| chat.expand(["atlas".to_owned()], cx));
                 } else if state.starts_with("review-run") {
-                    // Every activity burst open, with its tool calls.
                     let open: Vec<String> = model(&state)
                         .entries
                         .iter()

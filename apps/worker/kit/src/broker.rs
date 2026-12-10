@@ -1,9 +1,4 @@
-//! Worker-side broker client.
-//!
-//! A worker never refreshes a subscription token. It presents the lease-bound
-//! capability to the control plane's mint endpoint and receives a short-lived
-//! access token; the refresh token is not in this process, the request or the
-//! response.
+//! A worker never refreshes a subscription token; the refresh token is never in this process, the request or the response.
 
 use std::time::Duration;
 
@@ -16,8 +11,7 @@ pub enum MintResult {
     Failed { error: String, code: Option<String> },
 }
 
-/// Resolve the capability's path against the worker's control-plane base.
-/// The path is joined relative to the base so a reverse-proxy prefix survives.
+/// Joined relative to the base so a reverse-proxy prefix survives.
 pub fn broker_mint_url(control_base: Option<&str>, mint_path: &str) -> Option<String> {
     let base = control_base.filter(|base| !base.is_empty())?;
     let base = if base.ends_with('/') { base.to_owned() } else { format!("{base}/") };
@@ -25,8 +19,7 @@ pub fn broker_mint_url(control_base: Option<&str>, mint_path: &str) -> Option<St
     parsed.join(mint_path.trim_start_matches('/')).ok().map(|url| url.to_string())
 }
 
-/// Ask the broker for one access token, within a budget below the vendor's
-/// own callback budget, so a slow broker is a clear error instead of a hang.
+/// The budget is below the vendor's own callback budget, so a slow broker is a clear error instead of a hang.
 pub async fn mint_access_token(
     control_base: Option<&str>,
     capability: &LeaseBrokerCapability,

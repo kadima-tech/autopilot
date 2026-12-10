@@ -1,18 +1,3 @@
-//! A project's environments answer as recorded, held to the answers the
-//! TypeScript service gave (`environments`, see `docs/server.md`, "The plugin
-//! host"): the ledger read with the inventory it seeds, detection from each
-//! repository's forge, the state read through each release flow (deployment
-//! records, a workflow's runs, the newest tag, a branch head), the production
-//! candidate and its blockers, `environment.declare`, `detect` and `release`
-//! with every refusal, and the rows each leaves. The forge reads each step
-//! made are part of the recording, so the per-repository read throttling is
-//! held too.
-//!
-//! The real GitHub plugin runs with its API pointed at a local stub
-//! (`AUTOPILOT_GITHUB_API_URL`) that serves the workflow files of a temporary
-//! repository; GitLab and the CLIs know no account, so nothing reaches a real
-//! forge.
-
 mod support;
 
 use std::path::Path;
@@ -30,7 +15,6 @@ const DEPLOYED: &str = "deadbeef00000000000000000000000000000000";
 const FAILED: &str = "c0ffee1111111111111111111111111111111111";
 const NEXT: &str = "feed000000000000000000000000000000000000";
 
-/// The workflow files of `acme/app`, written to a temporary repository the stub serves them from.
 const WORKFLOWS: &[(&str, &str)] = &[
     (
         "deploy.yml",
@@ -61,7 +45,6 @@ fn workflow_repo(dir: &Path) -> std::path::PathBuf {
     root
 }
 
-/// What the stub answers for one request to GitHub's API.
 fn github_answer(repo: &Path, target: &str) -> (u16, String) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let param = |name: &str| query.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).map(str::to_string);
@@ -156,7 +139,7 @@ fn github_answer(repo: &Path, target: &str) -> (u16, String) {
     }
 }
 
-/// The stub, and every request it was sent since the last look (but the credential probe).
+/// The stub, and every request it was sent since the last look except the credential probe.
 async fn github_stub(repo: std::path::PathBuf) -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -254,7 +237,6 @@ async fn seed(db: &sqlx::PgPool) {
     }
 }
 
-/// Generated ids beside the ones the harness masks already.
 fn masked(value: &Value) -> Value {
     match value {
         Value::String(text) => {
@@ -316,32 +298,26 @@ async fn environments(server: &Server, db: &sqlx::PgPool, seen: &Arc<Mutex<Vec<S
     let ledger = "/api/projects/proj_env/environments";
 
     step(&mut check, "GET", "/api/projects/proj_none/environments", None).await;
-    // The first read seeds the inventory, detects from the forge and reads each detected flow.
     step(&mut check, "GET", ledger, None).await;
     reads(&mut check, seen, "forge reads of the first ledger read");
-    // Within the detection interval the forge is not asked again; readings are reused for a minute.
     step(&mut check, "GET", ledger, None).await;
     reads(&mut check, seen, "forge reads of the second ledger read");
     rows(&mut check, db, "environments", ENVIRONMENTS).await;
     rows(&mut check, db, "observations", OBSERVATIONS).await;
 
-    // Several repositories: each detected environment is named after its own; one forge fails.
     let multi = "/api/projects/proj_multi/environments";
     step(&mut check, "GET", multi, None).await;
     reads(&mut check, seen, "forge reads of several repositories");
-    // A repository whose forge failed is read again at once; the others wait out the interval.
     step(&mut check, "GET", multi, None).await;
     reads(&mut check, seen, "forge reads after a failure");
     step(&mut check, "GET", "/api/projects/proj_empty/environments", None).await;
 
-    // Detection, forced.
     run(&mut check, "environment.detect", json!({ "projectId": "proj_broken" })).await;
     run(&mut check, "environment.detect", json!({ "projectId": "proj_multi" })).await;
     reads(&mut check, seen, "forge reads of a forced detection");
     run(&mut check, "environment.detect", json!({ "projectId": "proj_empty" })).await;
     run(&mut check, "environment.detect", json!({ "projectId": "proj_none" })).await;
 
-    // Declaring: refusals first.
     run(&mut check, "environment.declare", json!({ "projectId": "proj_none", "name": "Nowhere" })).await;
     run(&mut check, "environment.declare", json!({ "projectId": "proj_env", "environmentId": "env_missing", "name": "Gone" })).await;
     run(&mut check, "environment.declare", json!({ "projectId": "proj_env", "name": "Elsewhere", "repositoryId": "repo_m_app" })).await;
@@ -360,7 +336,6 @@ async fn environments(server: &Server, db: &sqlx::PgPool, seen: &Arc<Mutex<Vec<S
     run(&mut check, "environment.declare", json!({ "projectId": "proj_env", "name": "Preview", "kind": "preview" })).await;
     run(&mut check, "environment.declare", json!({ "projectId": "proj_env", "name": "Bad", "kind": "moon" })).await;
 
-    // Each release flow, read through the repository provider.
     run(
         &mut check,
         "environment.declare",
@@ -391,7 +366,6 @@ async fn environments(server: &Server, db: &sqlx::PgPool, seen: &Arc<Mutex<Vec<S
     .await;
     reads(&mut check, seen, "forge reads of the declared flows");
 
-    // Production with required checks and flags its provider does not report.
     let answer = server.call("GET", ledger, None).await.1;
     let production = answer["ledger"]["production"]["id"].as_str().expect("a production environment").to_string();
     let preview = answer["ledger"]["environments"]
@@ -413,7 +387,6 @@ async fn environments(server: &Server, db: &sqlx::PgPool, seen: &Arc<Mutex<Vec<S
     .await;
     rows(&mut check, db, "environments after declaring", ENVIRONMENTS).await;
 
-    // Releasing: refusals, a blocked attempt, then the executor's refusal.
     let release = |environment: &str, version: &str, confirm_environment: &str, confirm_version: &str| {
         json!({ "projectId": "proj_env", "environmentId": environment, "version": version, "confirm": true,
                 "confirmEnvironment": confirm_environment, "confirmVersion": confirm_version })
@@ -427,7 +400,6 @@ async fn environments(server: &Server, db: &sqlx::PgPool, seen: &Arc<Mutex<Vec<S
     run(&mut check, "environment.release", release(&production, "feed000", "production", "feed000")).await;
     run(&mut check, "environment.release", release(&production, "feed000", "Production", "feed00")).await;
     run(&mut check, "environment.release", release(&production, "feed000", " Production ", "feed000")).await;
-    // Only the required check and flag are left in the way once the feature is done.
     sqlx::query("update project_tasks set status = 'done' where id = 'ptask_feature'").execute(db).await.unwrap();
     run(
         &mut check,

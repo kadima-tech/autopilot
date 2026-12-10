@@ -1,9 +1,4 @@
-//! Harness settings: configured once globally, overridden per project
-//!.
-//!
-//! Every surface reads the effective configuration from
-//! [`effective_project_configuration`]: a project value wins, then the global
-//! default, then each reader's built-in default.
+//! Harness settings: a project value wins, then the global default, then each reader's built-in default.
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -49,12 +44,15 @@ impl HarnessSettingKey {
 #[view]
 #[derive(Default)]
 pub struct HarnessSettings {
+    /// Harness adapters projects may use; absent means every ready harness.
     #[contract(optional)]
     pub allowed_harnesses: Option<Vec<String>>,
     #[contract(optional)]
     pub default_harness: Option<String>,
+    /// Account (profile id) per adapter.
     #[contract(optional)]
     pub harness_accounts: Option<IndexMap<String, String>>,
+    /// Model per adapter.
     #[contract(optional)]
     pub harness_models: Option<IndexMap<String, String>>,
     #[contract(optional)]
@@ -170,9 +168,7 @@ pub fn without_harness_settings(configuration: &Value) -> Map<String, Value> {
     out
 }
 
-/// Resolve a project's harness settings against the global defaults. Account
-/// and model maps merge per harness; a project's harness list replaces the
-/// global one.
+/// Account and model maps merge per harness; a project's harness list replaces the global one.
 pub fn effective_project_configuration(global_defaults: Option<&HarnessSettings>, project_configuration: &Value) -> EffectiveHarnessSettings {
     let own = pick_values(project_configuration);
     let global = match global_defaults {

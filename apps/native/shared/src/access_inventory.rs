@@ -1,18 +1,11 @@
-//! Settings › External access: every environment grant an agent holds, as one
-//! sortable table. Mirrors `AccessInventoryEntry` in
-//! `packages/contracts/src/access-grants.ts`; the control plane owns the
-//! behaviour, this reads, orders and words it.
-//!
-//! Read is a retained grant. A write is an event with its approver and time,
-//! never a standing permission, so it is listed apart from the grant's state.
+//! A write is an event with its approver and time, never a standing permission, so it is listed apart from the grant's state.
 
 use crate::api::ApiClient;
 use crate::de;
 use crate::present::relative_time;
 use serde::Deserialize;
 
-/// What the table shows of a grant's state. The control plane has no "expired"
-/// grant, so none is invented: a grant is pending, active, declined or revoked.
+/// The control plane has no "expired" grant, so none is invented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GrantStatus {
     Pending,
@@ -33,7 +26,6 @@ impl GrantStatus {
         }
     }
 
-    /// The `Pill` status that colours it.
     pub fn pill(self) -> &'static str {
         match self {
             GrantStatus::Pending => "ready_for_review",
@@ -43,7 +35,6 @@ impl GrantStatus {
         }
     }
 
-    /// The label of the matching "All states" filter option, by index.
     pub fn filter_options() -> Vec<&'static str> {
         std::iter::once("All states").chain(Self::ALL.iter().map(|status| status.label())).collect()
     }
@@ -106,7 +97,6 @@ impl AccessEntry {
         }
     }
 
-    /// The heading the scope sits under: what the grant is, by state.
     pub fn scope_label(&self) -> &'static str {
         match self.status() {
             GrantStatus::Pending => "Requested read scope",
@@ -132,8 +122,6 @@ impl AccessEntry {
         }
     }
 
-    /// Why the grant is in a state the user did not choose in this session,
-    /// when the control plane says so.
     pub fn note(&self, now: i64) -> Option<String> {
         match self.status() {
             GrantStatus::Revoked => Some(match &self.revoked_at {
@@ -147,23 +135,18 @@ impl AccessEntry {
         }
     }
 
-    /// Whether Approve and Decline are offered: only a request waiting on the user.
     pub fn can_review(&self) -> bool {
         self.pending_approval_id.is_some()
     }
 
-    /// Whether Revoke is offered: a grant that still holds access.
     pub fn can_revoke(&self) -> bool {
         matches!(self.status(), GrantStatus::Active) || self.state == "setup_pending"
     }
 
-    /// Whether the issued credential can be stored (or rotated): the identity
-    /// is approved and the grant is not revoked.
     pub fn can_store_credential(&self) -> bool {
         matches!(self.state.as_str(), "setup_pending" | "ready")
     }
 
-    /// The text the search matches: project, environment and identity.
     fn haystack(&self) -> String {
         format!("{} {} {}", self.project_name, self.environment, self.identity).to_lowercase()
     }
@@ -201,8 +184,7 @@ impl SortKey {
     }
 }
 
-/// The rows matching the search and state filter, ordered by `key`. Ties keep
-/// the control plane's order; a missing date sorts as the oldest.
+/// Ties keep the control plane's order; a missing date sorts as the oldest.
 pub fn arranged(
     entries: &[AccessEntry],
     query: &str,
@@ -231,7 +213,6 @@ pub fn arranged(
     rows
 }
 
-/// "3 of 5 grants", or just the total when nothing is filtered out.
 pub fn count_line(shown: usize, total: usize) -> String {
     let noun = |n: usize| if n == 1 { "grant" } else { "grants" };
     if shown == total {
@@ -249,7 +230,6 @@ pub const WRITES_NOTE: &str = "A write is never retained. Each one is approved w
 pub const STORE_CREDENTIAL_NOTE: &str = "Paste the credential issued to the agent identity, such as a read-only database URL or API token. It is encrypted here with the vault key; the control plane and the agent only ever see ciphertext, and investigation commands get it in their environment on an approved computer.";
 pub const NO_VAULT: &str = "This app has no vault key yet. Create the vault in Settings › Accounts by storing a credential there, then store this one.";
 
-/// Encrypt a grant's issued credential under the vault key, as the native app does every vault entry.
 pub fn encrypt_grant_credential(vault_key: &str, pasted: &str) -> Result<autopilot_contracts::harness_credentials::CredentialCiphertext, String> {
     let value = pasted.trim();
     if value.is_empty() {
@@ -267,7 +247,7 @@ pub fn approve_title(entry: &AccessEntry) -> String {
 }
 
 impl ApiClient {
-    /// Every grant across projects, newest first.
+    /// Newest first.
     pub fn access_inventory(&self) -> crate::api::ApiResult<Vec<AccessEntry>> {
         #[derive(Deserialize)]
         struct Body {
@@ -277,7 +257,6 @@ impl ApiClient {
         self.get_json::<Body>("/api/access-inventory").map(|body| body.grants)
     }
 
-    /// Store (or rotate) a grant's issued credential, as ciphertext.
     pub fn store_access_credential(&self, id: &str, ciphertext: &autopilot_contracts::harness_credentials::CredentialCiphertext) -> crate::api::ApiResult<()> {
         self.send_json(
             "POST",

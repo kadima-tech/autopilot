@@ -1,6 +1,4 @@
-//! The worker computers (runtimes) the operator manages in Settings: the list,
-//! and how many agents each runs at once. The live connections are the worker
-//! hub's (`domain/worker_hub.rs`), which a decision reaches directly.
+//! The worker computers (runtimes) the operator manages in Settings; the live connections are the worker hub's.
 
 use autopilot_contracts::computers::agents_per_computer;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
@@ -45,7 +43,7 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
     })
 }
 
-/// Every runtime, oldest first, with the runs it holds leases for now.
+/// Oldest first, with the runs each holds leases for now.
 pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let rows = sqlx::query(
@@ -57,8 +55,7 @@ pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
     Ok(rows.iter().map(view).collect::<sqlx::Result<_>>()?)
 }
 
-/// Set how many agents a computer runs at once; `None` returns it to its
-/// worker's own setting or the default. `false` when there is no such runtime.
+/// `None` returns it to its worker's own setting or the default; `false` when there is no such runtime.
 pub async fn set_limit(db: &mut sqlx::PgConnection, id: &str, limit: Option<i64>) -> sqlx::Result<bool> {
     let updated = sqlx::query("update runtimes set max_concurrent = $2 where id = $1").bind(id).bind(limit.map(|value| value as i32)).execute(db).await?;
     Ok(updated.rows_affected() > 0)

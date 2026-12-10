@@ -1,5 +1,3 @@
-//! Each tool tries one of the sandbox's walls; the runner's tests say what it may and may not do.
-
 use autopilot_plugin_sdk::{export_plugin, http, json, log, storage, Plugin, Registrar, Tool, Value};
 
 struct Probe;

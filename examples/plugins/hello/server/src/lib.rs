@@ -1,6 +1,4 @@
-//! An example server plugin. It runs as WebAssembly in Autopilot's sandbox:
-//! it reaches nothing but what the SDK offers (its own storage, its log, and
-//! HTTP to the hosts its manifest lists, none here).
+//! Runs as WebAssembly in Autopilot's sandbox: it reaches only its storage, its log, and HTTP to the hosts its manifest lists (none here).
 
 use autopilot_plugin_sdk::{export_plugin, json, storage, Parameter, Plugin, Registrar, Tool, Value};
 

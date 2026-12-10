@@ -799,6 +799,10 @@ create table if not exists node_turns (
   summary          text,
   error            text,
   waiting          text,
+  -- The turn's bearer token for the tool-approval endpoint, and the tool calls
+  -- it was refused: a turn nobody can answer an approval for is told no.
+  tool_token       text,
+  access_denied    jsonb not null default '[]'::jsonb,
   created_at       timestamptz not null default now(),
   started_at       timestamptz,
   finished_at      timestamptz,
@@ -1730,3 +1734,15 @@ create table if not exists chat_pending_messages (
   check (status in ('pending','delivering','delivered','failed','removed'))
 );
 create index if not exists chat_pending_messages_chat_idx on chat_pending_messages (surface, chat_id, status, position);
+
+-- What each computer reported about a project's services (`services.report`):
+-- their state, which workstreams hold an assignment, how many containers run.
+-- Runtime state only, never a credential: the declaration is the compose file
+-- in the repository, and the passwords stay on the computer that made them.
+create table if not exists project_service_reports (
+  project_id  text not null references projects(id) on delete cascade,
+  runtime_id  text not null references runtimes(id) on delete cascade,
+  report      jsonb not null,
+  updated_at  timestamptz not null default now(),
+  primary key (project_id, runtime_id)
+);

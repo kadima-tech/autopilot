@@ -1,12 +1,4 @@
-// The agent endpoints (docs/api/agent.yaml) against the running API.
-//
-// These routes take a run's or chat turn's own token, which the control plane
-// hands only to a connected, approved worker with a lease. So this test is that
-// worker: it connects to `/api/worker` as the seeded runtime, is approved, and
-// takes three leases through the API itself: an engineering run on a ticket, a
-// PM turn and a voice turn. The PM and voice turns run on a Codex subscription
-// account whose token endpoint is a local server here, so the broker's mint can
-// be exercised end to end.
+// These routes take a run's or chat turn's own token, which the control plane hands only to an approved worker with a lease, so this test is that worker.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -22,7 +14,7 @@ import {
   encryptHarnessCredential,
   sealVaultKeyForRecipient,
   wrapVaultKeyForRecovery,
-} from "@autopilot/contracts";
+} from "./crypto";
 import { contract } from "./harness";
 import { connectWorker } from "./worker";
 
@@ -66,8 +58,7 @@ function tempRepository(): string {
 }
 
 test("agent endpoints answer as documented", async (t) => {
-  // A vendor token endpoint for the subscription account: it issues an access
-  // token until told to refuse.
+  // The subscription account's vendor token endpoint: it issues an access token until told to refuse.
   let refuseRefresh = false;
   const vendor = createServer((req, res) => {
     req.resume();
@@ -85,7 +76,6 @@ test("agent endpoints answer as documented", async (t) => {
   t.after(() => rmSync(secondRepo, { recursive: true, force: true }));
 
 
-  // ── What needs no lease ────────────────────────────────────────────────
   assert.equal((await api.call("get", "/api/agent/tools")).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools", { body: { tool: "send_email" } })).status, 400);
   assert.equal((await api.call("post", "/api/agent/tools", { body: { title: "No token" } })).status, 401);
@@ -134,7 +124,6 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, body: {}, token: "not-a-voice-token" })).status, 401);
   assert.equal((await api.call("post", "/api/broker/mint", { body: { token: "not-a-capability" } })).status, 401);
 
-  // ── Become the worker ──────────────────────────────────────────────────
   // A second repository first, so the engineering run may switch to it.
   await api.run("project.addRepository", { projectId: "proj_notes", name: "billing", sourcePath: secondRepo });
 
@@ -142,7 +131,6 @@ test("agent endpoints answer as documented", async (t) => {
     capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true, desktop: true, desktopKinds: ["container", "microvm", "macos"], credentialFiles: true },
   });
 
-  // The vault, and a Codex subscription account in it.
   const vaultKey = await createVaultKey();
   await api.run("harness.vault.save", {
     recoveryWrap: await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey()),
@@ -174,7 +162,6 @@ test("agent endpoints answer as documented", async (t) => {
   const voiceToken = voice.tools!.token;
   const capability = pm.broker!.token;
 
-  // ── The engineering run's tools ────────────────────────────────────────
   assert.equal((await api.call("post", "/api/agent/tools/status", { token })).status, 200);
   const png = gradientPng();
   assert.equal((await api.call("post", "/api/agent/tools/attach-image", { token, body: { name: "after.png", mimeType: "image/png", data: png, caption: "after" } })).status, 200);
@@ -204,7 +191,6 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/discovery/status", { token, body: { approvalId: "apv_unknown" } })).status, 400);
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "targets" }, token, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "teleport" }, token, body: {} })).status, 400);
-  // The desktop operation reaches the run's computer, which answers it.
   const desktopCall = api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "status" }, token, body: {} });
   const desktopRequest = await worker.waitFor(() => worker.messages.find((message) => message.type === "desktop.exec"), "the desktop.exec request");
   assert.equal(desktopRequest.runId, run.runId);
@@ -214,14 +200,12 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "reboot" }, token, body: {} })).status, 400);
   assert.equal((await api.call("post", "/api/agent/tools/forge-access", { token })).status, 409, "the seeded repository is a local path with no forge credential");
 
-  // Tool approvals.
   const asked = await api.call("post", "/api/agent/tools/approval", { token, body: { tool: "WebFetch", input: { url: "https://example.com/spec" } } });
   assert.equal(asked.status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/approval", { token, body: { input: {} } })).status, 400);
   assert.equal((await api.call("get", "/api/agent/tools/approval/{id}", { params: { id: asked.body.result.approvalId }, token })).status, 200);
   assert.equal((await api.call("get", "/api/agent/tools/approval/{id}", { params: { id: "apv_unknown" }, token })).status, 400);
 
-  // Environment access: propose, approve, store the credential, read, then one write.
   assert.equal((await api.call("post", "/api/agent/tools/access/propose", { token, body: { environment: "Notes / Production" } })).status, 400);
   const proposed = await api.call("post", "/api/agent/tools/access/propose", {
     token,
@@ -245,7 +229,6 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/authorize", { params: { id }, token, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/complete", { params: { id }, token, body: { result: "Added the tags column." } })).status, 200);
 
-  // A credential from the project credential store, written into a file of the run's checkout once the user approves.
   const configRequest = await api.call("post", "/api/planning/tools", {
     token: pmToken,
     body: { tool: "config", input: { requestKey: "NOTES_TOKEN", name: "Notes token", purpose: "Encrypt into the secrets file", secret: true } },
@@ -270,7 +253,6 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal(credentialWritten.status, 200);
   assert.ok(!JSON.stringify(credentialWritten.body).includes("tok_contract_9f8e7d6c"));
 
-  // ── A release run reports on the release it carries out ───────────────
   const check = { input: { kind: "check", name: "Tests", state: "passed", detail: "12 passed" } };
   assert.equal((await api.call("post", "/api/agent/tools/release", { token, body: check })).status, 400, "an engineering run holds no release tool");
   await api.run("project.update", { projectId: "proj_notes", configuration: { virtualDesktop: { enabled: true }, playbook: { release: "1. Tag the version.\n2. Push the tag." } } });
@@ -284,13 +266,11 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/call/{key}", { params: { key: searchTool }, token, body: { input: { query: "billing" } } })).status, 403);
   assert.equal((await api.call("post", "/api/agent/tools/call/{key}", { params: { key: searchTool }, token: pmToken, body: { input: { query: "billing" } } })).status, 200);
 
-  // ── The PM turn's tools ────────────────────────────────────────────────
   assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: { tool: "context", input: { query: "tags" } } })).status, 200);
   assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: { tool: "context", input: { owner: "me" } } })).status, 400);
   // A harness hook on a chat turn asks with the turn's token.
   assert.equal((await api.call("post", "/api/agent/tools/approval", { token: pmToken, body: { tool: "Bash", input: { command: "gh pr create --fill" } } })).status, 200);
 
-  // ── The voice turn's tools ─────────────────────────────────────────────
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, token: voiceToken, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, token: voiceToken, body: { input: { projectId: 7 } } })).status, 400);
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, token: voiceToken, body: { input: { projectId: "proj_gone" } } })).status, 404);
@@ -304,7 +284,6 @@ test("agent endpoints answer as documented", async (t) => {
     409,
   );
 
-  // ── The broker's mint, on the PM turn's subscription capability ────────
   assert.equal((await api.call("post", "/api/broker/mint", { token: capability, body: {} })).status, 400, "the vault key is not sealed to the broker yet");
   const settings = await api.setup("get", "/api/broker/settings");
   await api.setup("post", "/api/broker/vault-key", { body: { envelope: await sealVaultKeyForRecipient(vaultKey, settings.publicKey) } });
@@ -313,7 +292,6 @@ test("agent endpoints answer as documented", async (t) => {
   refuseRefresh = true;
   assert.equal((await api.call("post", "/api/broker/mint", { token: capability, body: { forceRefresh: true } })).status, 409);
 
-  // ── A run that has finished keeps its lease until the worker lets go ───
   await api.run("run.cancel", { runId: run.runId });
   assert.equal((await api.call("post", "/api/agent/tools/status", { token })).status, 400);
 

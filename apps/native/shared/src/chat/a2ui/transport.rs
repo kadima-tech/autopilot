@@ -1,25 +1,4 @@
-//! How A2UI messages travel in this app's conversations.
-//!
-//! A2UI is transport-agnostic (the spec lists AG-UI, A2A, MCP, SSE,
-//! WebSockets, REST). A conversation here is a stream of text messages, so
-//! this binding carries A2UI as fenced blocks inside them:
-//!
-//! - **Agent to renderer**: a fenced block with the info string `a2ui` whose
-//!   body is a JSON array of messages (`agent_to_renderer_list.json`), one
-//!   message object, or JSONL (one message per line, which renders
-//!   progressively while the fence is still open). Text around a block stays
-//!   Markdown.
-//! - **Renderer to agent**: the user's message text, then a fenced `a2ui`
-//!   block holding a JSON array of renderer-to-agent messages
-//!   (`renderer_to_agent_list.json`): an `action`, an `error`, a
-//!   `rendererFunctionResponse`. When a surface sets `sendDataModel`, a
-//!   second block with the info string `a2ui-metadata` carries
-//!   `a2uiRendererDataModel` (the transport "metadata" of the spec).
-//! - **Capabilities** are session-level in this binding: the renderer's
-//!   `a2uiRendererCapabilities` is [`capabilities`]. What an agent is told it
-//!   may send is the `ui.a2ui` prompt part
-//!   (`autopilot_contracts::prompt_parts::a2ui_prompt`), granted to the chat
-//!   surfaces whose transcript this renderer draws.
+//! A2UI rides inside chat text as fenced blocks: `a2ui` for messages, `a2ui-metadata` for the renderer's data model.
 
 use super::catalog::BASIC_CATALOG_ID;
 use super::message::{Message, VERSION};
@@ -28,10 +7,8 @@ use serde_json::{json, Value};
 pub const FENCE: &str = "a2ui";
 pub const METADATA_FENCE: &str = "a2ui-metadata";
 
-/// One message of a block: its JSON, or why it is not JSON.
 pub type Item = Result<Value, String>;
 
-/// A fenced `a2ui` block.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub items: Vec<Item>,
@@ -39,14 +16,12 @@ pub struct Block {
     pub closed: bool,
 }
 
-/// A message's text, in order: Markdown, and the blocks between it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Markdown(String),
     Block(Block),
 }
 
-/// A fenced block with one of this binding's info strings.
 #[derive(Debug, Clone, PartialEq)]
 struct Fence {
     info: &'static str,
@@ -91,9 +66,7 @@ fn scan(text: &str) -> Vec<Scanned> {
     out
 }
 
-/// The messages in a block's body. A closed block is one JSON document (an
-/// array or an object) or JSONL; an open one yields the complete lines that
-/// are messages, so a streaming surface renders as it arrives.
+/// An open block yields only its complete lines, so a streaming surface renders as it arrives.
 pub fn items(body: &str, closed: bool) -> Vec<Item> {
     if closed {
         match serde_json::from_str::<Value>(body.trim()) {
@@ -121,7 +94,6 @@ pub fn items(body: &str, closed: bool) -> Vec<Item> {
         .collect()
 }
 
-/// Split an agent message into Markdown and `a2ui` blocks.
 pub fn parts(text: &str) -> Vec<Part> {
     scan(text)
         .into_iter()
@@ -138,13 +110,10 @@ pub fn parts(text: &str) -> Vec<Part> {
         .collect()
 }
 
-/// What to draw for an agent message, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
     Markdown(String),
-    /// The surface a `createSurface` in this message made, drawn here.
     Surface(String),
-    /// A block with something this renderer could not read, shown as code.
     Unrendered(String),
 }
 
@@ -185,13 +154,10 @@ pub fn layout(text: &str) -> Vec<Piece> {
     pieces
 }
 
-/// The `a2uiRendererCapabilities` this renderer declares.
 pub fn capabilities() -> Value {
     json!({"a2uiRendererCapabilities": {VERSION: {"supportedCatalogIds": [BASIC_CATALOG_ID]}}})
 }
 
-/// A user message carrying renderer-to-agent messages (and, when a surface
-/// asks for it, the data model as metadata) after `text`.
 pub fn outbound(text: &str, messages: &[Value], data_model: Option<&Value>) -> String {
     let mut out = String::new();
     if !text.trim().is_empty() {
@@ -207,13 +173,10 @@ pub fn outbound(text: &str, messages: &[Value], data_model: Option<&Value>) -> S
     out
 }
 
-/// `a2uiRendererDataModel` for the transport metadata.
 pub fn data_model_metadata(surfaces: serde_json::Map<String, Value>) -> Value {
     json!({"a2uiRendererDataModel": {"version": VERSION, "surfaces": surfaces}})
 }
 
-/// The surfaces a user message answered, each with what the user did: the
-/// `action`s in its `a2ui` blocks, read as their `userMessage` (or name).
 pub fn answered_surfaces(text: &str) -> Vec<(String, String)> {
     scan(text)
         .into_iter()
@@ -231,7 +194,6 @@ pub fn answered_surfaces(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// What an `action` message reads as: its `userMessage`, or its name.
 pub fn action_label(action: &Value) -> String {
     match action.get("userMessage").and_then(Value::as_str).filter(|m| !m.is_empty()) {
         Some(message) => message.to_owned(),
@@ -239,9 +201,6 @@ pub fn action_label(action: &Value) -> String {
     }
 }
 
-/// What a user message reads as in the transcript: its text without the
-/// protocol blocks, or a line describing them. `None` when the message has no
-/// A2UI block.
 pub fn visible_user_text(text: &str) -> Option<String> {
     let scanned = scan(text);
     if !scanned.iter().any(|s| matches!(s, Scanned::Fence(_))) {

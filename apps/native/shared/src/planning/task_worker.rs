@@ -1,14 +1,9 @@
-//! A planning ticket's worker harness/account/model choice: the selection the
-//! task page shows, and the `projectTask.worker` payload that records it.
-//!
-//! Choosing is not starting. This module never calls a start, approval, retry
-//! or merge path; it only builds the command that stores the choice.
+//! Choosing is not starting: this only builds the command that stores the choice.
 
 use crate::design::ProjectTask;
 use crate::harness::{HarnessSelection, InstanceChoice, PickerContext};
 use serde_json::{json, Value};
 
-/// The picker selection a ticket currently represents.
 pub fn selection_for(task: &ProjectTask, ctx: &PickerContext) -> HarnessSelection {
     let Some(worker) = task.worker.as_ref().filter(|worker| worker.explicit) else {
         return HarnessSelection::new(InstanceChoice::Default, String::new());
@@ -28,7 +23,7 @@ pub fn selection_for(task: &ProjectTask, ctx: &PickerContext) -> HarnessSelectio
     )
 }
 
-/// The `projectTask.worker` payload for a choice; the default row clears it.
+/// The default row clears the choice.
 pub fn worker_payload(
     task_id: &str,
     selection: &HarnessSelection,

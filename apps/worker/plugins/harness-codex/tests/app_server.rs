@@ -1,4 +1,4 @@
-//! The app-server bridge against a fake `codex app-server` (needs `node`).
+//! Needs `node`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

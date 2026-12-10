@@ -1,4 +1,3 @@
-//! JSON over HTTP for the probes and the broker.
 
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ pub struct FetchJsonResult {
     pub error: Option<String>,
 }
 
-/// The worker's HTTP client: rustls with the OS trust store.
+/// Uses the OS trust store.
 pub fn client() -> &'static reqwest::Client {
     static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
         reqwest::Client::builder().user_agent(concat!("autopilot-worker/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default()
@@ -21,9 +20,7 @@ pub fn client() -> &'static reqwest::Client {
     &CLIENT
 }
 
-/// GET a JSON endpoint. Never fails: failures come back in `error`.
-/// `sanitize_network_errors` reports transport failures generically, since
-/// their messages can echo request details.
+/// Never fails; `sanitize_network_errors` hides transport messages, which can echo request details.
 pub async fn fetch_json(url: &str, headers: &[(String, String)], timeout: Duration, sanitize_network_errors: bool) -> FetchJsonResult {
     let mut request = client().get(url).timeout(timeout);
     for (name, value) in headers {

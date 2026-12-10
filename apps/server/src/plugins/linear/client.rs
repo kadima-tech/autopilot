@@ -1,16 +1,10 @@
-//! Linear's GraphQL API (`createLinearClient`): one connection's key, the
-//! queries the sync and the claim need, and the raw query the agent tools
-//! pass through. The request goes through [`Graphql`], so the tests answer
-//! for Linear.
-
 use autopilot_contracts::js;
 use futures_util::future::BoxFuture;
 use serde_json::{json, Map, Value};
 
 pub const LINEAR_API_URL: &str = "https://api.linear.app/graphql";
 
-/// How a GraphQL request reaches Linear: the key and the body, answered with
-/// the HTTP status and the parsed body (`{}` when it is not JSON).
+/// The parsed body is `{}` when it is not JSON.
 pub trait Graphql: Sync {
     fn post<'a>(&'a self, api_key: &'a str, body: Value) -> BoxFuture<'a, Result<(u16, Value), String>>;
 }
@@ -56,7 +50,6 @@ impl User {
     }
 }
 
-/// An issue as the sync reads it (`LinearIssue`).
 #[derive(Debug, Clone)]
 pub struct Issue {
     pub id: String,
@@ -69,7 +62,7 @@ pub struct Issue {
     pub priority: Option<f64>,
     pub state: Option<State>,
     pub assignee: Option<User>,
-    /// `{ id, key, name }`, as the card's metadata keeps it.
+    /// `{ id, key, name }`.
     pub team: Value,
 }
 
@@ -93,7 +86,6 @@ fn user_of(value: &Value) -> User {
     User { id: string(value, "id"), name: string(value, "name"), email: optional_text(value, "email") }
 }
 
-/// `mapLinearIssue`.
 fn issue_of(node: &Value) -> Issue {
     Issue {
         id: string(node, "id"),
@@ -126,20 +118,17 @@ const ISSUE_FIELDS: &str = "
   team { id key name }
 ";
 
-/// GraphQL's errors as one message, or `None` when there are none.
 fn first_error(payload: &Value) -> Option<String> {
     let errors = payload.get("errors").and_then(Value::as_array).filter(|errors| !errors.is_empty())?;
     Some(errors.iter().map(|error| error.get("message").and_then(Value::as_str).map_or_else(|| error.to_string(), str::to_string)).collect::<Vec<_>>().join("; "))
 }
 
-/// One connection's client.
 pub struct LinearClient<'a> {
     pub api_key: String,
     pub graphql: &'a dyn Graphql,
 }
 
 impl LinearClient<'_> {
-    /// A GraphQL document's `data`, or why Linear refused it.
     pub async fn query(&self, document: &str, variables: Value) -> Result<Value, String> {
         let body = json!({ "query": document, "variables": variables });
         let (status, payload) = self.graphql.post(&self.api_key, body).await.map_err(|err| format!("Could not reach Linear: {err}"))?;
@@ -161,7 +150,6 @@ impl LinearClient<'_> {
         Ok(user_of(viewer))
     }
 
-    /// The user the connection names (`resolveUser`), or `None`.
     pub async fn user(&self, id: &str) -> Result<Option<User>, String> {
         let data = self.query("query User($id: String!) { user(id: $id) { id name email } }", json!({ "id": id })).await?;
         Ok(Some(&data["user"]).filter(|user| js::truthy(user.get("id"))).map(user_of))
@@ -174,8 +162,7 @@ impl LinearClient<'_> {
         Ok(data.pointer("/team/states/nodes").and_then(Value::as_array).into_iter().flatten().map(state_of).collect())
     }
 
-    /// Every issue of a team, newest update first, or the first `max`. Linear
-    /// pages with an opaque cursor and caps a page at 250; 100 keeps answers small.
+    /// Linear caps a page at 250; 100 keeps answers small.
     pub async fn issues(&self, team_id: &str, max: Option<usize>) -> Result<Vec<Issue>, String> {
         let max = max.map(|max| max.max(1));
         let page_size = max.unwrap_or(100).min(100);
@@ -202,7 +189,6 @@ impl LinearClient<'_> {
         Ok(issues)
     }
 
-    /// `issueUpdate` with the fields `input` sets.
     pub async fn update_issue(&self, id: &str, input: Map<String, Value>) -> Result<Issue, String> {
         let document = format!(
             "mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {{\n  issueUpdate(id: $id, input: $input) {{ success issue {{ {ISSUE_FIELDS} }} }}\n}}"
@@ -215,7 +201,7 @@ impl LinearClient<'_> {
         Ok(issue_of(&updated["issue"]))
     }
 
-    /// `issueCreate`; a field left `None` is not sent.
+    /// A field left `None` is not sent.
     pub async fn create_issue(&self, team_id: &str, title: &str, description: Option<&str>, state_id: Option<&str>, assignee_id: Option<&str>) -> Result<Issue, String> {
         let mut input = json!({ "teamId": team_id, "title": title });
         for (key, value) in [("description", description), ("stateId", state_id), ("assigneeId", assignee_id)] {
@@ -232,7 +218,6 @@ impl LinearClient<'_> {
         Ok(issue_of(&created["issue"]))
     }
 
-    /// The id of the team with this key (`resolveTeamId`).
     pub async fn team_id(&self, team_key: &str) -> Result<String, String> {
         let data = self.query("query TeamsByKey { teams { nodes { id key } } }", json!({})).await?;
         data.pointer("/teams/nodes")

@@ -1,8 +1,3 @@
-//! The user's viewer of a workstream's kept virtual desktop: its state,
-//! opening (resuming) it, its screen as a PNG, input to it, and suspending it
-//! (`domain/virtual_desktop.rs`). Through the worker hub, which holds the
-//! computer's socket.
-
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};

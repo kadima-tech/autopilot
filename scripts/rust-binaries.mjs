@@ -1,8 +1,4 @@
-/*
- * The Rust binaries the dev scripts start: the worker (apps/worker) and the
- * control plane (apps/server). Each is built with cargo before it is started,
- * so a restart always runs the current source.
- */
+// Each binary is built with cargo before it is started, so a restart always runs the current source.
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -27,6 +23,6 @@ function build(pkg, what) {
 export const workerBinary = binary("autopilot-worker");
 export const buildWorker = () => build("autopilot-worker", "worker");
 
-/** The control plane: owns the port and the database, and runs the TypeScript API behind it. */
+/** Owns the port and the database. */
 export const serverBinary = binary("autopilot-server");
 export const buildServer = () => build("autopilot-server", "server");

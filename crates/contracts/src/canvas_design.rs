@@ -1,16 +1,4 @@
-//! A design frame's element tree: the screen as editable elements, the way a
-//! Figma or Framer frame is built, rather than a page or a picture.
-//!
-//! - Four element types. A `box` is a container with auto-layout (a column,
-//!   a row, or free placement by x/y), padding, gap, alignment, fill, stroke,
-//!   radius and shadow. `text`, `image` and `icon` are the leaves.
-//! - A `role` says what an element is in the interface (a button, an input,
-//!   a card, the navigation…), so the design rules know what they check.
-//! - Sizes are points, "hug" or "fill". Colours are a token name from
-//!   [`design_tokens`] or a hex colour; text takes a style from the type scale.
-//!
-//! This is the strict write side the server applies operations with; the
-//! native app's canvas reads trees leniently for drawing.
+//! A design frame's element tree: the screen as editable elements; sizes are points, "hug" or "fill".
 
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -36,9 +24,7 @@ pub const MAX_DEPTH: usize = 24;
 pub const MAX_NODE_TEXT: usize = 2_000;
 const MAX_CHILDREN: usize = 500;
 
-/// The design system the canvas's design frames use: colour roles, the type
-/// scale, the spacing grid, radii and target sizes. The app draws token names
-/// with these and checks designs against them; the agent is told them.
+/// Colour roles, type scale, spacing grid, radii and target sizes the app draws and checks token names with.
 pub fn design_tokens() -> Value {
     json!({
         "colors": {
@@ -220,7 +206,7 @@ fn node_prop(key: &str, value: &Value, path: &[String]) -> Option<Result<Value, 
     })
 }
 
-/// `DesignNode`: an element and its children, checked; keys that are not properties are dropped.
+/// Keys that are not element properties are dropped.
 pub fn parse_node(value: &Value, path: &[String]) -> Result<Value, Issue> {
     let object = value.as_object().ok_or_else(|| Issue::new(path, "Expected an element object"))?;
     let mut node = Map::new();
@@ -245,7 +231,7 @@ pub fn parse_node(value: &Value, path: &[String]) -> Result<Value, Issue> {
     Ok(Value::Object(node))
 }
 
-/// `NodeChanges`: what `node.update` may change, any property, `null` to clear it; any other key is refused.
+/// What `node.update` may change: any property, `null` to clear it; any other key is refused.
 pub fn parse_changes(value: &Value, path: &[String]) -> Result<Map<String, Value>, Issue> {
     let object = value.as_object().ok_or_else(|| Issue::new(path, "Expected an object"))?;
     let mut changes = Map::new();
@@ -257,7 +243,7 @@ pub fn parse_changes(value: &Value, path: &[String]) -> Result<Map<String, Value
     Ok(changes)
 }
 
-/// Every element of a tree, parents before children, with its depth.
+/// Parents before children.
 fn walk<'a>(node: &'a Value, depth: usize, visit: &mut dyn FnMut(&'a Value, usize)) {
     visit(node, depth);
     for item in node.get("children").and_then(Value::as_array).into_iter().flatten() {
@@ -278,9 +264,7 @@ fn id_of(node: &Value) -> Option<&str> {
     node.get("id").and_then(Value::as_str)
 }
 
-/// Give every element an id unique in its tree, keeping the ones it has, and
-/// check the tree's size and depth. `taken` holds ids already used by a tree
-/// the elements are added to.
+/// Gives every element a unique id and checks size and depth; `taken` holds ids the target tree already uses.
 pub fn normalise(root: &Value, taken: &mut HashSet<String>) -> Result<Value, DesignError> {
     let mut problem = None;
     let mut count = 0;

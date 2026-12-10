@@ -1,9 +1,4 @@
-//! A harness's declaration, as the API serves it with each harness view.
-//!
-//! Mirrors `HarnessDefinition` in `packages/contracts/src/harnesses/types.ts`
-//! (only the parts the app uses). The app reads sign-in methods, login commands
-//! and names from here and keeps no per-harness table of its own, so a new
-//! harness needs no Rust change.
+//! The app keeps no per-harness table of its own, so a new harness needs no Rust change.
 
 use serde::Deserialize;
 
@@ -36,7 +31,6 @@ impl HarnessDefinition {
             .find(|method| method.storage == "broker")
     }
 
-    /// The vault method a profile credential uses: the first one declared.
     pub fn vault_method(&self) -> Option<&CredentialMethod> {
         self.credentials.iter().find(|method| {
             method.storage == "vault" && method.kind.is_some() && method.env_var.is_some()
@@ -44,7 +38,6 @@ impl HarnessDefinition {
     }
 }
 
-/// The CLI's own interactive sign-in on one machine.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalLogin {
@@ -52,7 +45,6 @@ pub struct LocalLogin {
     pub home_env: String,
 }
 
-/// One way to add an account for the harness.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialMethod {

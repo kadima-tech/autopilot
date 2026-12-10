@@ -1,9 +1,4 @@
-//! `autopilot investigate …`: look where the user's problem happens.
-//!
-//! Each operation posts to `<grant url>/<op>`. The control plane decides it
-//! by the user's permission rules; when it needs the user's decision the
-//! command waits for it (polling `status`) and, once approved, posts the same
-//! operation again with the approval, which is good for that one call.
+//! An approved operation is posted again with the approval, which is good for that one call.
 
 use std::time::Duration;
 
@@ -14,10 +9,8 @@ use crate::process::APPROVAL_WAIT_MS;
 
 const OPS: &[&str] = &["targets", "request", "propose", "status", "read", "run", "watch", "output", "stop", "note"];
 
-/// How `propose` sets the identity up, as the control plane names it.
 const SETUP_MODES: &[&str] = &["manual", "pull_request", "both"];
 
-/// The operation and its body, from the words after `investigate`.
 pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
     let Some(op) = args.first().filter(|op| OPS.contains(&op.as_str())) else {
         return Err("investigate supports targets, request, propose, read, run, watch, output, stop and note".into());
@@ -154,7 +147,6 @@ fn op_url(base: &str, op: &str) -> String {
     format!("{}/{op}", base.trim_end_matches('/'))
 }
 
-/// What an answer prints.
 pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
     match op {
         "targets" => {
@@ -204,7 +196,6 @@ pub(super) fn render(op: &str, result: &Value) -> ToolOutcome {
     }
 }
 
-/// Run one operation, waiting for the user's decision when it asks.
 pub(super) async fn run(args: &[String], base: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let (op, mut body) = match parse(args) {
         Ok(parsed) => parsed,

@@ -1,11 +1,3 @@
-//! The workstream's Stages tab: Discovery and Review either side of the
-//! implementation. The latest result gets the most space, the earlier stages
-//! sit below it and stages still to come after them; any stage opens its log
-//! in place, with what it concluded beside any pull request (Discovery's
-//! findings and resulting tickets, the review's summary). It reads
-//! `GET /api/workstreams/:id/stages`; the wording is the server's and the
-//! ordering is `autopilot_shared::stages`. Read-only: it starts nothing.
-
 use crate::screen;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::stages::{
@@ -20,7 +12,6 @@ use gpui::{
 };
 
 pub enum StagesEvent {
-    /// A resulting ticket was chosen: show it on its own page.
     OpenTicket(String),
 }
 
@@ -29,12 +20,9 @@ impl EventEmitter<StagesEvent> for StagesPanel {}
 pub struct StagesPanel {
     client: ApiClient,
     workstream_id: String,
-    /// The last answer, or why there is none. Kept while a refresh runs.
     read: Option<Result<WorkStages, String>>,
     loading: bool,
-    /// Which read the answer in flight belongs to.
     epoch: u64,
-    /// The stage whose log is open.
     open: Option<WorkStageKind>,
 }
 
@@ -50,7 +38,6 @@ impl StagesPanel {
         }
     }
 
-    /// Point the tab at a workstream. Other work starts clean, on the overview.
     pub fn show(&mut self, workstream_id: &str) {
         if self.workstream_id == workstream_id {
             return;
@@ -62,14 +49,12 @@ impl StagesPanel {
         self.open = None;
     }
 
-    /// The tab is on screen: read the stages if nothing has been read yet.
     pub fn visit(&mut self, cx: &mut Context<Self>) {
         if self.read.is_none() && !self.loading {
             self.refresh(cx);
         }
     }
 
-    /// Read again; the last answer stays on screen until the new one arrives.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.workstream_id.is_empty() {
             return;
@@ -93,8 +78,6 @@ impl StagesPanel {
         cx.notify();
     }
 
-    /// Show stages the caller already has, with `open` as the open log. A
-    /// fixture renders every state through this; nothing is fetched.
     pub fn show_read(
         &mut self,
         read: Option<WorkStages>,
@@ -166,7 +149,6 @@ impl StagesPanel {
             .into_any_element()
     }
 
-    /// The latest result, given the most space.
     fn render_latest(&self, stage: &WorkStage, cx: &mut Context<Self>) -> AnyElement {
         let th = theme();
         let base = th.base;
@@ -215,7 +197,6 @@ impl StagesPanel {
             .into_any_element()
     }
 
-    /// One earlier or later stage: what it is, what it concluded, where it stands.
     fn render_row(&self, stage: &WorkStage, cx: &mut Context<Self>) -> AnyElement {
         let th = theme();
         let base = th.base;
@@ -267,7 +248,6 @@ impl StagesPanel {
             .into_any_element()
     }
 
-    /// A stage's log in place of the overview, its report beneath it.
     fn render_log(&self, stage: &WorkStage, cx: &mut Context<Self>) -> AnyElement {
         let base = theme().base;
         let entries: Vec<AnyElement> = stage
@@ -346,7 +326,6 @@ impl StagesPanel {
             .into_any_element()
     }
 
-    /// What a stage concluded, set off from the log like the design's card.
     fn render_report(&self, report: &WorkStageReport, cx: &mut Context<Self>) -> AnyElement {
         let th = theme();
         let base = th.base;
@@ -428,13 +407,11 @@ impl StagesPanel {
     }
 }
 
-/// The stage's mark: its icon in a bordered square, tinted by its state.
 fn stage_mark(stage: &WorkStage, size: f32) -> Div {
     let th = theme();
     let base = th.base;
     let tint = th.tone(stages::tone(stage.state));
-    // Material's search, edit, check and layers, as path data so they draw without
-    // the app's asset source (fixtures render them too).
+    // Material icons as path data, so fixtures draw them without the app's asset source.
     let icon = match stage.kind {
         WorkStageKind::Discovery => "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
         WorkStageKind::Implementation => "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z",

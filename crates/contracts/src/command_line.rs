@@ -1,6 +1,4 @@
-//! A command line from a project's playbook, run without a shell
-//!. The control plane and a runtime read the same text
-//! the same way.
+//! A command line from a project's playbook, run without a shell.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

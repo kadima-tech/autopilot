@@ -1,6 +1,3 @@
-//! Workstream reads, attachments and the debug reads answer as recorded
-//! (`tests/support/parity.rs`; `docs/server.md` says how a group is recorded).
-
 mod support;
 
 use serde_json::json;
@@ -30,7 +27,6 @@ async fn seed(db: &sqlx::PgPool) {
     for statement in [
         "insert into repos (id, project_id, name, mirror_path, remote_url, provider)
          values ('repo_ws', 'proj_notes', 'ws-repo', '/tmp/none', 'https://github.com/o/ws-repo.git', 'github')",
-        // A reviewed workstream: a change request, CI, an imported session and stats written as text.
         r#"insert into workstreams (id, project_id, repo_id, title, objective, status, branch, base_branch, external_source,
                 pr_url, pr_number, pr_provider, pr_status, ci_status, imported_session, stats, version, created_at, updated_at)
          values ('ws_review', 'proj_notes', 'repo_ws', 'Review me', 'Fix the bug', 'ready_for_review', 'fix/bug', 'main', 'conductor',
@@ -40,7 +36,6 @@ async fn seed(db: &sqlx::PgPool) {
                  '{"id":"cs_1","harness":"claude","adapter":"claude","model":7}',
                  '{"filesChanged":"3","additions":12,"deletions":"x","commits":null,"stepsTotal":true}',
                  42, '2026-11-01T10:00:00Z', '2026-11-03T10:00:00Z')"#,
-        // Malformed stored readings degrade to null; a JSON-text change request still parses.
         r#"insert into workstreams (id, project_id, title, status, branch, pr_status, ci_status, imported_session, stats, updated_at)
          values ('ws_odd', 'proj_notes', 'Odd', 'running', 'odd', '"{\"provider\":\"gitlab\",\"number\":2,\"state\":\"merged\",\"merged\":true,\"mergeableState\":\"merged\",\"draft\":\"yes\"}"',
                  '"not json"', '{"id":"cs_2"}', '[1,2]', '2026-11-02T10:00:00Z'),

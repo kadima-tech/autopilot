@@ -1,15 +1,8 @@
-//! A virtualized, variable-height list whose rows are identified by key.
-//!
-//! GPUI's [`list`] only lays out the rows in view, but its [`ListState`] has to
-//! be told when rows come and go. [`KeyedList`] compares the keys it was last
-//! given with the current ones and splices only the range that changed, so a
-//! refresh that leaves the rows alone keeps the scroll position and the
-//! measured heights.
+//! GPUI's [`ListState`] must be told when rows come and go; splicing only the changed range keeps the scroll position and measured heights.
 
 use gpui::{list, px, AnyElement, App, List, ListAlignment, ListState, Window};
 use std::ops::Range;
 
-/// Rows rendered beyond the visible area, so a fast scroll does not show gaps.
 const OVERDRAW: f32 = 300.;
 
 pub struct KeyedList {
@@ -27,7 +20,6 @@ impl Default for KeyedList {
 }
 
 impl KeyedList {
-    /// Match the rows to `keys`, then build the list element.
     pub fn render<'a>(
         &mut self,
         keys: impl IntoIterator<Item = &'a str>,
@@ -42,8 +34,6 @@ impl KeyedList {
     }
 }
 
-/// The range of `old` replaced in `new` and how many rows replace it, or
-/// `None` when nothing changed.
 fn changed_range<T: PartialEq>(old: &[T], new: &[T]) -> Option<(Range<usize>, usize)> {
     if old == new {
         return None;

@@ -1,22 +1,8 @@
-// Start the native app: attach to a running local API (or start the stack with
-// scripts/dev.mjs), build the GPUI binary, and run it against that API.
-// On macOS the binary runs from a development app bundle, because
-// notifications are only delivered to a process with a bundle identifier.
-// The bundle is signed ad hoc, so every rebuild is a new app to macOS: it
-// asks again for the microphone and speech recognition (voice mode).
-// Nothing here touches the Tauri shell.
-//
-// Installed plugins approved on this computer are built into the app
-// (scripts/plugins.mjs). The app asks for a rebuild by exiting with
-// RELAUNCH_EXIT_CODE, after "Install on this computer" in Settings → Plugins.
+// The bundle is signed ad hoc, so every rebuild asks again for the microphone and speech recognition.
 //
 //   pnpm native [-- --screen projects --workstream ws_…]
 //   pnpm native --release
 //   AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
-//
-// Against a remote API with AUTOPILOT_REMOTE_URL and AUTOPILOT_REMOTE_WORKER=1
-// set, this Mac's worker is started too (scripts/dev.mjs in remote mode), so
-// its harnesses are available while the app runs.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { BUNDLE_EXECUTABLE, bundleApp } from "./native-bundle.mjs";

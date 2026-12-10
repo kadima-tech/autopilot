@@ -1,6 +1,4 @@
-//! A project's own MCP servers: what the MCPs tab and the
-//! PM's `save_mcp` proposal save, and what a run is leased. Credential values
-//! are never part of these types; a lease carries them sealed to the runtime.
+//! A project's own MCP servers. Credential values are never part of these types; a lease carries them sealed to the runtime.
 
 use crate::harness_credentials::SealedBoxEnvelope;
 use crate::schema::js_is_whitespace;
@@ -12,8 +10,7 @@ pub enum ProjectMcpTransport {
     Http,
 }
 
-/// How a server proves who is calling: values the user enters, or a browser
-/// sign-in whose tokens the platform keeps and renews.
+/// How a server proves who is calling: values the user enters, or a browser sign-in whose tokens the platform keeps and renews.
 #[contract(derive(Default))]
 pub enum ProjectMcpAuth {
     #[default]
@@ -79,7 +76,7 @@ pub struct ProjectMcpFields {
     pub access: Vec<String>,
 }
 
-/// Why these fields cannot be saved, or `None` (`projectMcpProblem`).
+/// Why these fields cannot be saved, or `None`.
 pub fn project_mcp_problem(fields: &ProjectMcpFields) -> Option<String> {
     let command = fields.command.as_deref().map(str::trim).unwrap_or("");
     if fields.transport == ProjectMcpTransport::Stdio && command.is_empty() {
@@ -110,7 +107,7 @@ fn is_http_url(url: &str) -> bool {
     rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(js_is_whitespace))
 }
 
-/// `projectMcpAgent`: the agent key a turn's servers are granted to: the project manager for planning and breakout turns, else its harness.
+/// The agent key a turn's servers are granted to: the project manager for planning and breakout turns, else its harness.
 pub fn project_mcp_agent(purpose: Option<&str>, adapter: &str) -> String {
     match purpose {
         Some("planning" | "breakout") => PROJECT_MCP_PM_AGENT.to_string(),
@@ -223,11 +220,7 @@ pub struct ProjectMcpCredentialRequest {
     pub env_var: String,
 }
 
-/// `project.mcp.oauth.start`: begin a browser sign-in; `api_url` is the
-/// address the client reaches the API on. `redirect_uri` is the client's own
-/// loopback listener (`http://localhost:<port>/…`) that relays the browser's
-/// return to the API; without it the browser returns to the API's callback,
-/// which providers accept only on https or localhost.
+/// `project.mcp.oauth.start`: begin a browser sign-in; `redirect_uri` is the client's loopback listener that relays the browser's return to the API.
 #[contract]
 pub struct ProjectMcpOAuthStart {
     #[contract(id)]
@@ -270,8 +263,7 @@ pub struct LeaseMcpServer {
     pub env: Vec<LeaseMcpEnv>,
 }
 
-/// The servers granted to this run's agent. Present only when the project
-/// manages MCP servers: the harness then sees these and no others.
+/// The servers granted to this run's agent; present only when the project manages MCP servers, and then the harness sees no others.
 #[view]
 pub struct LeaseMcp {
     pub servers: Vec<LeaseMcpServer>,

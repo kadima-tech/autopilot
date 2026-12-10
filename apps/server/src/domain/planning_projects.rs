@@ -1,12 +1,3 @@
-//! A project's planning as a whole: what Planning opens on (its PM threads,
-//! settings, plan, breakouts and initiatives), a new PM thread, the canvas
-//! agent's conversation and saving the planning settings. Port of
-//! `PlanningService.list`, `create`, `openCanvas`, `ticketCanvasConversation`,
-//! `singleConversation`, `settings` and `saveSettings`
-//! (`apps/api/src/domain/planning.ts`), behind
-//! `GET`/`POST /api/projects/:id/planning`, `POST …/planning/canvas` and
-//! `PUT …/planning/settings`.
-
 use anyhow::Result;
 use autopilot_contracts::planning::PlanningSettings;
 use autopilot_contracts::stream::StreamHintKind;
@@ -28,9 +19,7 @@ async fn require_project(db: &PgPool, project_id: &str) -> Result<()> {
     found.map(|_| ()).ok_or_else(|| thrown(PROJECT_NOT_FOUND))
 }
 
-/// `GET /api/projects/:id/planning`: the PM threads and breakouts (never the
-/// canvas or agent conversations, PM threads first so Planning lands on the
-/// overview), the settings, the plan, every breakout and the initiatives.
+/// Never the canvas or agent conversations; PM threads first so Planning lands on the overview.
 pub async fn overview(db: &PgPool, project_id: &str) -> Result<Value> {
     require_project(db, project_id).await?;
     let conversations: Vec<Value> = sqlx::query(
@@ -65,7 +54,6 @@ pub async fn overview(db: &PgPool, project_id: &str) -> Result<Value> {
     }))
 }
 
-/// `POST /api/projects/:id/planning`: a new PM thread (`create`).
 pub async fn create(db: &PgPool, project_id: &str, body: &Value) -> Result<Value> {
     let mut fields = Fields::new(Some(body));
     let title = fields.text_or("title", true, 1, 160, "Project manager");
@@ -82,10 +70,7 @@ pub async fn create(db: &PgPool, project_id: &str, body: &Value) -> Result<Value
     Ok(json!({ "id": id, "projectId": project_id, "title": row.try_get::<String, _>("title")?, "updatedAt": iso(row.try_get("updated_at")?) }))
 }
 
-/// `POST /api/projects/:id/planning/canvas`: the canvas agent's conversation,
-/// one per project, or one per design ticket with `designTaskId` (`fresh`
-/// replaces a ticket's with a new one, so no harness session resumes and its
-/// run tokens stop working). Opened the first time and returned after.
+/// One per project, or per design ticket; `fresh` replaces a ticket's so no harness session resumes and its run tokens stop working.
 pub async fn open_canvas(db: &PgPool, project_id: &str, body: &Value) -> Result<Value> {
     let mut fields = Fields::new(Some(body));
     let title = fields.text_or("title", true, 1, 160, "Design canvas");
@@ -112,7 +97,6 @@ pub async fn open_canvas(db: &PgPool, project_id: &str, body: &Value) -> Result<
 
 const CONVERSATION_COLUMNS: &str = "id, project_id, title, kind, design_task_id, updated_at";
 
-/// A design ticket's own canvas conversation (`ticketCanvasConversation`).
 async fn ticket_canvas_conversation(db: &PgPool, project_id: &str, task_id: &str, title: &str, fresh: bool) -> Result<PgRow> {
     let ticket: Option<String> =
         sqlx::query_scalar("select id from project_tasks where id=$1 and project_id=$2 and kind='design'").bind(task_id).bind(project_id).fetch_optional(db).await?;
@@ -136,7 +120,6 @@ async fn ticket_canvas_conversation(db: &PgPool, project_id: &str, task_id: &str
     sqlx::query(&find).bind(task_id).fetch_optional(db).await?.ok_or_else(|| thrown("Could not open the design ticket's agent conversation."))
 }
 
-/// The project's one canvas conversation (`singleConversation` with `canvas`).
 async fn canvas_conversation(db: &PgPool, project_id: &str, title: &str) -> Result<PgRow> {
     let find = format!("select {CONVERSATION_COLUMNS} from planning_conversations where project_id=$1 and kind='canvas' and design_task_id is null");
     if let Some(existing) = sqlx::query(&find).bind(project_id).fetch_optional(db).await? {
@@ -151,14 +134,11 @@ async fn canvas_conversation(db: &PgPool, project_id: &str, title: &str) -> Resu
     sqlx::query(&find).bind(project_id).fetch_optional(db).await?.ok_or_else(|| thrown("Could not open the canvas agent's conversation."))
 }
 
-/// `PUT /api/projects/:id/planning/settings` (`saveSettings`): the settings
-/// as the contracts parse them, stored under `configuration.planning`, then
-/// the `projects` hint.
+/// Stored under `configuration.planning`, then the `projects` hint.
 pub async fn save_settings(db: &PgPool, project_id: &str, body: Option<&Value>) -> Result<PlanningSettings> {
     let mut settings: PlanningSettings = tool_input::parse(body)?;
     require_project(db, project_id).await?;
-    // A worker or PM harness the project does not allow is not kept, as the default harness is not:
-    // every investigation and PM turn would otherwise keep asking for it.
+    // A harness the project does not allow is dropped, or every investigation and PM turn would keep asking for it.
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id=$1").bind(project_id).fetch_one(db).await?;
     let policy = autopilot_contracts::views::project_harness_policy(&crate::db::stored_json(&configuration.unwrap_or(Value::Null)));
     let allowed = |adapter: &Option<String>| adapter.as_deref().is_none_or(|adapter| adapter.is_empty() || autopilot_contracts::views::project_allows_harness(&policy, adapter));

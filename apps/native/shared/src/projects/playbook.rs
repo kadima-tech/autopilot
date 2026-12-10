@@ -1,21 +1,13 @@
-//! The project playbook as the Projects screen edits it: how to run, build,
-//! test and screenshot the project, plus its rules. It is
-//! `configuration.playbook`, saved with `project.update`; every engineering
-//! run starts with it and the Check tab runs its commands
-//! ([`crate::verify`]). An entry an agent recorded with
-//! `autopilot playbook set` carries a mark (`playbook.recorded`) until the
-//! user changes it; the server keeps and clears those marks.
+//! The server keeps and clears the `playbook.recorded` marks agents leave.
 
 use serde_json::{json, Map, Value};
 
-/// One editable entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
     /// The key under `configuration.playbook`.
     pub field: &'static str,
     pub label: &'static str,
     pub hint: &'static str,
-    /// Free text over several lines, not one command.
     pub prose: bool,
 }
 
@@ -54,7 +46,6 @@ pub const SAVE: &str = "Save playbook";
 pub const SAVED: &str = "Playbook saved. Runs started from now on begin with it.";
 pub const SAVE_FAILED: &str = "Could not save the playbook.";
 
-/// An entry an agent recorded: which run, when, and the caveats it stated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
     pub run_id: String,
@@ -66,7 +57,6 @@ fn playbook(configuration: &Map<String, Value>) -> Option<&Map<String, Value>> {
     configuration.get("playbook").and_then(Value::as_object)
 }
 
-/// The stored text of an entry, trimmed; empty when it has none.
 pub fn text(configuration: &Map<String, Value>, field: &str) -> String {
     playbook(configuration)
         .and_then(|playbook| playbook.get(field))
@@ -75,7 +65,6 @@ pub fn text(configuration: &Map<String, Value>, field: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The agent's mark on an entry, if an agent recorded it.
 pub fn recorded(configuration: &Map<String, Value>, field: &str) -> Option<Recorded> {
     let mark = playbook(configuration)?
         .get("recorded")?
@@ -96,8 +85,7 @@ pub fn recorded(configuration: &Map<String, Value>, field: &str) -> Option<Recor
     })
 }
 
-/// The line under an entry an agent recorded. `when` is the time as the
-/// screen words it.
+/// `when` is the time as the screen words it.
 pub fn recorded_line(recorded: &Recorded, when: &str) -> String {
     let base = format!("Recorded by an agent ({}) {when}.", recorded.run_id);
     match &recorded.note {
@@ -106,8 +94,7 @@ pub fn recorded_line(recorded: &Recorded, when: &str) -> String {
     }
 }
 
-/// Whether the drafts differ from what is stored. `drafts` pairs with
-/// [`ENTRIES`].
+/// `drafts` pairs with [`ENTRIES`].
 pub fn dirty(configuration: &Map<String, Value>, drafts: &[String]) -> bool {
     ENTRIES
         .iter()
@@ -115,7 +102,6 @@ pub fn dirty(configuration: &Map<String, Value>, drafts: &[String]) -> bool {
         .any(|(entry, draft)| draft.trim() != text(configuration, entry.field))
 }
 
-/// What is wrong with the drafts, if anything.
 pub fn problem(drafts: &[String]) -> Option<&'static str> {
     let capture = ENTRIES
         .iter()
@@ -126,9 +112,7 @@ pub fn problem(drafts: &[String]) -> Option<&'static str> {
         .then_some("The screenshot command must contain {out}, the PNG it writes.")
 }
 
-/// The `project.update` payload that stores the drafts: the project's
-/// configuration with its playbook's entries replaced. The agent marks are
-/// sent back as they are; the server decides which survive.
+/// The agent marks are sent back as they are; the server decides which survive.
 pub fn save_payload(project_id: &str, configuration: &Map<String, Value>, drafts: &[String]) -> Value {
     let mut configuration = configuration.clone();
     let mut playbook = playbook(&configuration).cloned().unwrap_or_default();

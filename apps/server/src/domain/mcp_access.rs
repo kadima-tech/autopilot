@@ -1,9 +1,3 @@
-//! MCP clients, their tokens and their per-project grants. Port of the
-//! settings half of `apps/api/src/domain/mcp-access.ts`.
-//!
-//! Authenticating a token, checking a scope and recording a call serve the
-//! protocol endpoint (`domain/mcp.rs`).
-
 use std::collections::HashMap;
 
 use anyhow::{bail, Result};
@@ -21,8 +15,7 @@ const TOKEN_PREFIX: &str = "apmcp_";
 const TOKEN_BYTES: usize = 32;
 pub const ACTOR: &str = "local-user";
 
-/// A request understood but not performed (a missing project, a revoked
-/// client). Reported as a 400 with its reason, unlike a failure.
+/// Reported as a 400 with its reason, unlike a failure.
 #[derive(Debug)]
 pub struct McpRefusal(pub String);
 
@@ -119,8 +112,7 @@ pub async fn load_mcp_client_view(db: &PgPool, id: &str) -> sqlx::Result<Option<
     Ok(Some(client_view(&row, grants.iter().map(|grant| grant_view(grant, None)).collect())))
 }
 
-/// Create a client and, optionally, grant it to one project in the same
-/// step. The answer is the only time the token is available.
+/// The answer is the only time the token is available.
 pub async fn create_mcp_client(
     db: &PgPool,
     input: &autopilot_contracts::mcp::McpClientCreateInput,
@@ -162,7 +154,6 @@ pub async fn create_mcp_client(
     Ok((client, token))
 }
 
-/// Revoke the token and every live grant together.
 pub async fn revoke_mcp_client(db: &PgPool, id: &str) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
     let revoked: Option<String> = sqlx::query_scalar(
@@ -248,8 +239,7 @@ pub async fn revoke_mcp_grant(db: &PgPool, client_id: &str, project_id: &str) ->
     Ok(row.is_some())
 }
 
-/// The newest calls, as raw `mcp_calls` rows (snake case, as the native app
-/// reads them). `limit` is clamped to 1..=200 and defaults to 50.
+/// Raw `mcp_calls` rows (snake case, as the native app reads them); `limit` is clamped to 1..=200, default 50.
 pub async fn list_mcp_calls(
     db: &PgPool,
     client_id: Option<&str>,
@@ -289,7 +279,7 @@ pub async fn list_mcp_calls(
         })
         .collect())
 }
-/// A live client by its token (`authenticateMcpToken`); its last use is noted.
+/// Its last use is noted on authentication.
 pub struct McpClient {
     pub id: String,
     pub name: String,
@@ -307,7 +297,6 @@ pub async fn authenticate_mcp_token(db: &PgPool, token: &str) -> Result<Option<M
     Ok(Some(McpClient { id, name }))
 }
 
-/// The client's live grant on a project must carry `scope` (`requireMcpScope`).
 pub async fn require_mcp_scope(db: &PgPool, client_id: &str, project_id: &str, scope: &str) -> Result<()> {
     let scopes: Option<Value> = sqlx::query_scalar("select scopes from mcp_grants where client_id = $1 and project_id = $2 and revoked_at is null")
         .bind(client_id)
@@ -322,7 +311,7 @@ pub async fn require_mcp_scope(db: &PgPool, client_id: &str, project_id: &str, s
 }
 
 
-/// One audit row per call, whatever its outcome; a failed write never fails the call (`recordMcpCall`).
+/// A failed write never fails the call.
 pub async fn record_mcp_call(db: &PgPool, client: &McpClient, project_id: Option<&str>, tool: &str, request_key: Option<&str>, outcome: &str, detail: Value) {
     let _ = sqlx::query(
         "insert into mcp_calls (id, client_id, client_name, project_id, tool, request_key, outcome, detail) values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)",
@@ -349,7 +338,6 @@ mod tests {
         assert!(token.starts_with(TOKEN_PREFIX));
         assert_eq!(token.len(), TOKEN_PREFIX.len() + 43, "32 bytes of base64url without padding");
         assert_eq!(token_hint(&token).len(), 12);
-        // createHash("sha256").update("apmcp_x").digest("hex")
         assert_eq!(hash_mcp_token("apmcp_x"), "242981746ad06efaff98e27a96595e21532db8347d12ec23e913713371e48e32");
     }
 

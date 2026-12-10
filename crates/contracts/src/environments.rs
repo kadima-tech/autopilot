@@ -1,5 +1,4 @@
-//! Environment inventory and guarded production releases.
-//! Missing readings stay `unknown`; old readings stay visible but `stale`.
+//! Environment inventory and guarded production releases; missing readings stay `unknown`, old ones `stale`.
 
 use crate::{contract, view};
 
@@ -165,7 +164,9 @@ pub enum EnvironmentConfidence {
 #[view]
 pub struct EnvironmentDetection {
     pub confidence: EnvironmentConfidence,
+    /// The strongest signal, in words: "GitHub deployments", "Release workflow".
     pub source: String,
+    /// Every signal that supports the finding, one sentence each.
     pub evidence: Vec<String>,
     pub detected_at: String,
 }
@@ -200,6 +201,7 @@ pub struct EnvironmentStateView {
     pub version: Option<String>,
     pub commit: Option<String>,
     pub deployed_at: Option<String>,
+    /// When the reading was taken; null when nothing has been read.
     pub checked_at: Option<String>,
     pub source: EnvironmentStateSource,
     pub stale: bool,
@@ -229,19 +231,24 @@ pub struct EnvironmentView {
     pub protected: bool,
     /// True when the inventory was derived on first read instead of declared.
     pub derived: bool,
+    /// The application (repository) this environment belongs to, when it has one.
     pub repository_id: Option<String>,
     pub repository_name: Option<String>,
+    /// How its deployed version is read; null while nothing is detected or configured.
     pub release_flow: Option<EnvironmentReleaseFlow>,
+    /// Set when the environment was found automatically rather than declared.
     pub detection: Option<EnvironmentDetection>,
     pub sort_order: i64,
     pub required_checks: Vec<EnvironmentRequirement>,
     pub required_flags: Vec<EnvironmentRequirement>,
     pub state: EnvironmentStateView,
+    /// Empty for non-production environments; production lists what blocks a release.
     pub blockers: Vec<EnvironmentBlocker>,
     pub created_at: String,
     pub updated_at: String,
 }
 
+/// One change included in the production candidate.
 #[view]
 pub struct EnvironmentCandidateFeature {
     pub id: String,
@@ -257,6 +264,7 @@ pub enum ReleaseCandidateSource {
 
 #[view]
 pub struct ReleaseCandidateView {
+    /// A short commit/version label, e.g. `a1b2c3d`; null when nothing is ready.
     pub version: Option<String>,
     pub commit: Option<String>,
     pub source: ReleaseCandidateSource,
@@ -264,8 +272,7 @@ pub struct ReleaseCandidateView {
     pub features: Vec<EnvironmentCandidateFeature>,
 }
 
-/// What one entry of a release's record is: the tracked deployment status
-/// read before or after, a pre-release check, or a step of the runbook.
+/// The deployment status read before or after, a pre-release check, or a runbook step.
 #[contract]
 pub enum ReleaseStepKind {
     Status,
@@ -338,6 +345,7 @@ pub struct ReleaseView {
 pub struct EnvironmentLedger {
     pub project_id: String,
     pub environments: Vec<EnvironmentView>,
+    /// The production environment, if the project declares one.
     pub production: Option<EnvironmentView>,
     pub candidate: ReleaseCandidateView,
     /// Newest first; blocked and failed attempts stay in the record.
@@ -382,7 +390,6 @@ pub fn candidate_label(candidate: &ReleaseCandidateView) -> String {
     candidate.version.clone().filter(|version| !version.is_empty()).unwrap_or_else(|| "No merged change is ready".to_string())
 }
 
-/// One line for a blocker.
 pub fn environment_blocker_line(blocker: &EnvironmentBlocker) -> String {
     format!("{}: {}", blocker.label, blocker.detail)
 }

@@ -1,10 +1,3 @@
-//! Search: the sidebar's `.search` box and the `.palette` overlay it opens.
-//!
-//! [`SearchField`] holds either a live field (a bare [`crate::TextInput`])
-//! or, when it only opens the palette, its placeholder and keycap.
-//! [`Palette`] is controlled: the caller owns the query field, the rows and
-//! the active row, and hears hovers, choices and dismissal.
-
 use crate::badge::Keycap;
 use crate::events::{ClickHandler, SelectHandler};
 use crate::theme::{color, text, theme, translucent};
@@ -16,7 +9,6 @@ use std::rc::Rc;
 
 type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The magnifier the web draws as an icon.
 pub const SEARCH_GLYPH: &str = "⌕";
 
 #[derive(IntoElement)]
@@ -39,13 +31,11 @@ impl SearchField {
         }
     }
 
-    /// The editable field, usually a bare `TextInput`.
     pub fn field(mut self, field: impl IntoElement) -> Self {
         self.field = Some(field.into_any_element());
         self
     }
 
-    /// Shown in place of a field (a box that only opens the palette).
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
         self
@@ -107,7 +97,6 @@ impl RenderOnce for SearchField {
     }
 }
 
-/// One palette row: the label and the web's type column.
 #[derive(Debug, Clone)]
 pub struct PaletteRow {
     pub label: SharedString,
@@ -150,7 +139,6 @@ impl Palette {
         self
     }
 
-    /// Shown when no row matches.
     pub fn empty(mut self, text: impl Into<SharedString>) -> Self {
         self.empty = text.into();
         self
@@ -166,7 +154,6 @@ impl Palette {
         self
     }
 
-    /// A press on the backdrop outside the palette.
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self

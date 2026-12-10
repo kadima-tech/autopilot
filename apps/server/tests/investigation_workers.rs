@@ -1,7 +1,3 @@
-//! A PM starts a read-only investigation engineer: it runs as a workstream with
-//! no repository, branch or change request, and what it answers (or why it
-//! stopped) comes back to the PM as a reply in its conversation.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -75,13 +71,11 @@ async fn a_pm_starts_an_investigation_and_hears_how_it_ended() {
     assert_eq!(exchange.get::<String, _>("answerer_chat_id"), workstream_id);
     assert_eq!(exchange.get::<String, _>("status"), "asked");
 
-    // Its view says what it is, and presents it without a branch to merge.
     let (status, view) = server.call("GET", &format!("/api/workstreams/{workstream_id}"), None).await;
     assert_eq!(status, 200, "{view}");
     assert_eq!(view["kind"], "investigation");
     assert_eq!(view["presentation"]["state"], "queued");
 
-    // The run ending answers the PM's question, here by being stopped.
     let run_id: String = sqlx::query_scalar("select id from runs where workstream_id = $1").bind(&workstream_id).fetch_one(&db).await.unwrap();
     let (status, cancelled) = server.call("POST", "/api/commands", Some(&json!({ "type": "run.cancel", "payload": { "runId": run_id } }))).await;
     assert_eq!(status, 200, "{cancelled}");
@@ -91,10 +85,73 @@ async fn a_pm_starts_an_investigation_and_hears_how_it_ended() {
     let text = payload["text"].as_str().unwrap();
     assert!(text.contains("Investigation: Are there render errors") && text.contains("stopped before it answered"), "{text}");
 
-    // Its transcript is its own: the run that answers the PM is not hidden from the engineering panel.
     let (status, chat) = server.call("GET", &format!("/api/chat/workstream/{workstream_id}"), None).await;
     assert_eq!(status, 200, "{chat}");
     assert!(chat.to_string().contains("## Question"), "the question stays in its own log: {chat}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_paused_run_does_not_answer_for_the_investigation() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+
+    let answer = tool(&server, "action", investigate(None)).await;
+    assert_eq!(answer["result"]["status"], "applied", "{answer}");
+    let workstream_id: String = sqlx::query_scalar("select id from workstreams where project_id = 'proj_inv'").fetch_one(&db).await.unwrap();
+    let first: String = sqlx::query_scalar("select id from runs where workstream_id = $1").bind(&workstream_id).fetch_one(&db).await.unwrap();
+
+    let pause = |run: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query("update runs set status = 'paused', paused_until = now() + interval '1 hour' where id = $1").bind(run).execute(&db).await.unwrap();
+        }
+    };
+    let command = |kind: &str, payload: Value| {
+        let (kind, server) = (kind.to_string(), &server);
+        async move {
+            let (status, answer) = server.call("POST", "/api/commands", Some(&json!({ "type": kind, "payload": payload }))).await;
+            assert_eq!(status, 200, "{answer}");
+        }
+    };
+    let exchange_status = || async { sqlx::query_scalar::<_, String>("select status from agent_exchanges").fetch_one(&db).await.unwrap() };
+
+    // A paused run replaced by a retry of the same task: the retry's report is the answer.
+    pause(first.clone()).await;
+    command("task.retry", json!({ "runId": first })).await;
+    let retry: String = sqlx::query_scalar("select id from runs where workstream_id = $1 and id <> $2").bind(&workstream_id).bind(&first).fetch_one(&db).await.unwrap();
+    // It pauses too, then a follow-up replaces it: the superseded pause is cancelled, which answers nothing.
+    pause(retry.clone()).await;
+    command("workstream.message", json!({ "workstreamId": workstream_id, "text": "Look at the render queue as well" })).await;
+    wait_for(&db, "select exists (select 1 from events where type = 'run.cancelled' and payload->>'reason' like 'Superseded%')").await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(exchange_status().await, "asked", "the replacement run has not reported yet");
+    let replies: i64 = sqlx::query_scalar("select count(*) from events where type = 'agent.reply' and chat_id = 'pconv_inv'").fetch_one(&db).await.unwrap();
+    assert_eq!(replies, 0, "the PM heard nothing yet");
+
+    let mut worker = Worker::connect(&server).await;
+    // Admitted by hand: the lease comes while it settles, and `admit` would discard it.
+    worker.hello("inc_dispatch").await;
+    let ok = worker.until(Some("hello.ok")).await;
+    let (status, approved) = server.call("POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
+    assert_eq!(status, 200, "{approved}");
+    worker.until(Some("plugins.update")).await;
+    support::worker::answer_probe(&mut worker, &ok).await;
+    let lease = worker.until(Some("lease")).await;
+    let latest: String = sqlx::query_scalar("select id from runs where workstream_id = $1 order by created_at desc, id desc limit 1").bind(&workstream_id).fetch_one(&db).await.unwrap();
+    assert_eq!(lease["runId"], latest.as_str(), "{lease}");
+    let event = json!({ "type": "event", "event": { "type": "agent.message", "payload": { "text": "The render queue is healthy.", "final": true } } });
+    worker.send(support::worker::with(&support::worker::fence(&lease), event)).await;
+    let complete = json!({ "type": "complete", "status": "completed", "summary": "The render queue is healthy." });
+    worker.send(support::worker::with(&support::worker::fence(&lease), complete)).await;
+    wait_for(&db, "select exists (select 1 from agent_exchanges where status = 'answered')").await;
+    let reply: Value = sqlx::query_scalar("select payload from events where type = 'agent.reply' and chat_id = 'pconv_inv'").fetch_one(&db).await.unwrap();
+    assert!(reply["text"].as_str().unwrap().contains("The render queue is healthy."), "{reply}");
 
     drop(server);
     db.close().await;
@@ -151,7 +208,6 @@ async fn a_named_computer_pins_the_investigation_to_its_id() {
     let db = database.pool().await;
     seed_pm(&db).await;
 
-    // A name is matched case-insensitively and becomes the one id the runs are limited to.
     let answer = tool(&server, "action", investigate(Some("prod BASTION"))).await;
     assert_eq!(answer["result"]["status"], "applied", "{answer}");
     let pinned: Option<String> = sqlx::query_scalar("select required_runtime_id from workstreams where project_id = 'proj_inv'").fetch_one(&db).await.unwrap();
@@ -160,7 +216,6 @@ async fn a_named_computer_pins_the_investigation_to_its_id() {
     assert_eq!(recorded["computer"], "Prod bastion", "the card names the computer: {recorded}");
     assert_eq!(recorded["runtimeId"], "rt_prod");
 
-    // A caller cannot name an id of its own: only the control plane's lookup fills it.
     let forged = tool(
         &server,
         "action",
@@ -171,7 +226,6 @@ async fn a_named_computer_pins_the_investigation_to_its_id() {
     let unpinned: Option<String> = sqlx::query_scalar("select required_runtime_id from workstreams where title = 'Q?'").fetch_one(&db).await.unwrap();
     assert_eq!(unpinned, None);
 
-    // No computer named: any computer may run it.
     let any = tool(&server, "action", json!({ "requestKey": "inv-any", "reason": "x", "action": { "kind": "start_investigation", "question": "Anywhere?" } })).await;
     assert_eq!(any["result"]["status"], "applied", "{any}");
     let any_pin: Option<String> = sqlx::query_scalar("select required_runtime_id from workstreams where title = 'Anywhere?'").fetch_one(&db).await.unwrap();
@@ -209,14 +263,12 @@ async fn a_pinned_run_waits_for_its_computer_and_only_that_one_takes_it() {
     let mut worker = Worker::connect(&server).await;
     admit(&server, &mut worker).await;
 
-    // Pinned to a computer that is not this worker: the run queues and says why, and no lease is sent.
     let answer = tool(&server, "action", investigate(Some("Prod bastion"))).await;
     assert_eq!(answer["result"]["status"], "applied", "{answer}");
     wait_for(&db, "select exists (select 1 from runs where status = 'queued' and waiting like '%Prod bastion%')").await;
     worker.listen(std::time::Duration::from_secs(2)).await;
     assert!(worker.received.iter().all(|frame| frame["type"] != "lease"), "another computer must not take it: {:?}", worker.received);
 
-    // Pinned to the connected worker (by its name): it takes the lease, in a scratch workspace.
     let name: String = sqlx::query_scalar("select name from runtimes where id = $1").bind(RUNTIME).fetch_one(&db).await.unwrap();
     let mut mine = investigate(Some(&name));
     mine["requestKey"] = json!("inv-mine");
@@ -227,6 +279,82 @@ async fn a_pinned_run_waits_for_its_computer_and_only_that_one_takes_it() {
     let leased: String = sqlx::query_scalar("select id from workstreams where title = 'Is the render queue healthy?'").fetch_one(&db).await.unwrap();
     assert_eq!(lease["workstreamId"], leased.as_str(), "the lease is for the run pinned to this computer");
     assert_eq!(lease["chat"]["workspace"], "scratch", "an investigation never gets a repository checkout: {lease}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+fn investigate_on(request_key: &str, question: &str, choice: Value) -> Value {
+    let mut action = json!({ "kind": "start_investigation", "question": question });
+    for (key, value) in choice.as_object().cloned().unwrap_or_default() {
+        action[key] = value;
+    }
+    json!({ "requestKey": request_key, "reason": "The default account is at its usage limit", "action": action })
+}
+
+async fn run_of(db: &sqlx::PgPool, title: &str) -> (String, String, Option<String>) {
+    sqlx::query_as("select r.adapter, r.model, r.profile_id from runs r join workstreams w on w.id = r.workstream_id where w.title = $1")
+        .bind(title)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_investigation_runs_on_the_harness_and_account_the_pm_names() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+
+    let routed = tool(&server, "action", investigate_on("inv-routed", "Routed?", json!({}))).await;
+    assert_eq!(routed["result"]["status"], "applied", "{routed}");
+    assert_eq!(run_of(&db, "Routed?").await, ("scripted".into(), "scripted/deterministic".into(), None));
+
+    let named = tool(&server, "action", investigate_on("inv-named", "Named?", json!({ "adapter": "scripted", "model": "scripted/chosen" }))).await;
+    assert_eq!(named["result"]["status"], "applied", "{named}");
+    assert_eq!(run_of(&db, "Named?").await, ("scripted".into(), "scripted/chosen".into(), None));
+    let recorded: Value = sqlx::query_scalar("select action from planning_actions where request_key = 'inv-named'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded["adapter"], "scripted", "the card records the choice: {recorded}");
+
+    // The fallback is on by default, but no other harness is online to fall back to.
+    for (key, question, choice, reason) in [
+        ("inv-gone-harness", "No harness?", json!({ "adapter": "claude", "profileId": "prof_nope" }), "No other allowed harness is available to fall back to"),
+        ("inv-gone-account", "No account?", json!({ "adapter": "scripted", "profileId": "prof_nope" }), "Unknown harness profile"),
+    ] {
+        let unavailable = tool(&server, "action", investigate_on(key, question, choice)).await;
+        assert_eq!(unavailable["result"]["status"], "failed", "{unavailable}");
+        let error = unavailable["result"]["outcome"]["error"].as_str().unwrap_or_default();
+        assert!(error.contains(reason), "the failure says why: {unavailable}");
+        let stored: Value = sqlx::query_scalar("select result from planning_actions where request_key = $1").bind(key).fetch_one(&db).await.unwrap();
+        assert_eq!(stored["ok"], false, "{stored}");
+    }
+
+    sqlx::query("update projects set configuration = configuration || '{\"harnessFallback\":false}'::jsonb where id = 'proj_inv'").execute(&db).await.unwrap();
+    let refused = tool(&server, "action", investigate_on("inv-no-fallback", "No fallback?", json!({ "adapter": "claude" }))).await;
+    assert_eq!(refused["result"]["status"], "failed", "{refused}");
+    let error = refused["result"]["outcome"]["error"].as_str().unwrap_or_default();
+    assert!(error.contains("is not installed") && !error.contains("fall back"), "the chosen harness is refused, not replaced: {refused}");
+
+    let headless = tool(&server, "action", investigate_on("inv-headless", "Headless?", json!({ "profileId": "prof_claude" }))).await;
+    assert!(headless.to_string().contains("Name the harness too"), "{headless}");
+    let recorded: i64 = sqlx::query_scalar("select count(*) from planning_actions where request_key = 'inv-headless'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded, 0, "a refused proposal is not recorded");
+
+    sqlx::query("insert into project_tasks (id, project_id, title, kind, status) values ('ptask_inv', 'proj_inv', 'Fix renders', 'feature', 'backlog')").execute(&db).await.unwrap();
+    let delegate = tool(
+        &server,
+        "action",
+        json!({ "requestKey": "del-headless", "reason": "x", "action": { "kind": "delegate", "taskId": "ptask_inv", "objective": "Fix it", "profileId": "prof_claude" } }),
+    )
+    .await;
+    assert!(delegate.to_string().contains("Name the harness too"), "{delegate}");
+    let recorded: i64 = sqlx::query_scalar("select count(*) from planning_actions where request_key = 'del-headless'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded, 0, "a refused delegation is not recorded");
+
+    let started: Vec<String> = sqlx::query_scalar("select title from workstreams where project_id = 'proj_inv' order by title").fetch_all(&db).await.unwrap();
+    assert_eq!(started, vec!["Named?".to_string(), "Routed?".to_string()]);
 
     drop(server);
     db.close().await;

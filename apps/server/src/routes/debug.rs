@@ -1,7 +1,10 @@
 //! `GET /api/debug/leases`, `…/runs/:id` and `…/projection/:id`: the stored
 //! evidence of leases, a run's recovery and a workstream's projection, as the
-//! rows are.
+//! rows are, less their secrets: a lease's tool and broker tokens, a stored
+//! ciphertext and anything shaped like a credential read `[redacted]`
+//! ([`redact_value`]).
 
+use autopilot_contracts::redaction::redact_value;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::Router;
@@ -13,12 +16,13 @@ use crate::http::{ok, ApiError, ApiResult};
 use crate::state::AppState;
 
 async fn rows(db: &sqlx::PgPool, sql: &str, id: &str) -> sqlx::Result<Vec<Value>> {
-    Ok(sqlx::query(sql).bind(id).fetch_all(db).await?.iter().map(|row| Value::Object(node_row(row))).collect())
+    Ok(sqlx::query(sql).bind(id).fetch_all(db).await?.iter().map(|row| redact_value(&Value::Object(node_row(row)), &[])).collect())
 }
 
 async fn leases(State(state): State<AppState>) -> ApiResult {
     let rows = sqlx::query("select * from leases order by created_at desc limit 50").fetch_all(&state.db).await?;
-    Ok(ok(&crate::profile_scope::own_list(&state.db, &rows.iter().map(node_row).collect::<Vec<_>>()).await?))
+    let rows: Vec<Value> = rows.iter().map(|row| redact_value(&Value::Object(node_row(row)), &[])).collect();
+    Ok(ok(&crate::profile_scope::own_list(&state.db, &rows).await?))
 }
 
 async fn run(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
@@ -58,7 +62,6 @@ async fn run(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult
 
 async fn projection(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let workstream = load_workstream_view(&state.db, &id).await?;
-    // The TypeScript route counted one `forWorkstream` page of at most 2000 events.
     let count: i64 = sqlx::query_scalar("select count(*) from (select 1 from events where workstream_id = $1 and seq > 0 limit 2000) page")
         .bind(&id)
         .fetch_one(&state.db)

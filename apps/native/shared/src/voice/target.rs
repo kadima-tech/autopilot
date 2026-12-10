@@ -1,12 +1,7 @@
-//! The voice chat as the app sends to it and reads from it: the message body
-//! (`VoiceMessage` in the server contract) and the chat's events as they
-//! arrive on the stream.
-
 use autopilot_contracts::voice::{VoiceMessage, VoiceOrigin, VoiceRoute, VoiceTarget, VoiceVia, VoiceView};
 use serde_json::Value;
 
-/// The body of `POST /api/voice/messages`. `view` is what the app is showing,
-/// so the server can tell what "this" and "the board" mean.
+/// `view` lets the server tell what "this" and "the board" mean.
 pub fn message_body(
     text: &str,
     request_key: &str,
@@ -24,25 +19,20 @@ pub fn message_body(
     serde_json::to_value(message).unwrap_or_default()
 }
 
-/// One event of the voice chat, as far as voice mode acts on it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceEvent {
-    /// `agent.message` with `final: true`: the text to speak, and which tier
-    /// answered when the server says.
+    /// `agent.message` with `final: true`.
     Reply { text: String, via: Option<VoiceVia> },
-    /// `ui.focus`: show this. A target of a kind this build does not know is
-    /// not read, so the app stays where it is.
+    /// `ui.focus`; a target of a kind this build does not know is not read.
     Focus(VoiceTarget),
     /// `turn.status` saying the turn ended badly.
     TurnFailed(String),
-    /// `voice.route`: the command went to the agent, and why. It arrives
-    /// before the agent starts.
+    /// `voice.route`; arrives before the agent starts.
     Route(VoiceRoute),
 }
 
 impl VoiceEvent {
-    /// Read a chat stream message's `event` (`{ type, payload }`). Partial
-    /// agent messages, the user's own message and anything unknown are `None`.
+    /// Partial agent messages, the user's own message and anything unknown are `None`.
     pub fn read(event: &Value) -> Option<Self> {
         let payload = event.get("payload")?;
         match event.get("type")?.as_str()? {

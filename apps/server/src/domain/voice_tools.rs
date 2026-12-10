@@ -1,13 +1,4 @@
-//! The voice agent's and the Head of Product's tools, the spoken-confirmation
-//! gate, a voice message's fast tiers and `GET /api/voice/turns`. Port of
-//! `VoiceService` (`apps/api/src/domain/voice.ts`).
-//!
-//! Every tool reuses what the app's own controls call: the board's start
-//! (`board_start`), `run.cancel` and `approval.resolve` through the command
-//! path, applying and dismissing a PM's proposal (`planning_actions`),
-//! routing an instruction to a PM (`supervisor_turns::delegate`) and asking
-//! one (`agent_threads::ask`), so autonomy, approvals and scoping are decided
-//! in one place.
+//! Every tool reuses what the app's own controls call, so autonomy, approvals and scoping are decided in one place.
 
 use std::time::Instant;
 
@@ -76,7 +67,6 @@ pub struct Draft {
     confirmations: Vec<Value>,
 }
 
-/* Reading a tool's input as its zod schema did: the first issue's message. */
 
 fn received(value: Option<&Value>) -> &'static str {
     match value {
@@ -143,7 +133,6 @@ impl<'a> Read<'a> {
     }
 }
 
-/// `INPUTS[tool].safeParse(raw)`.
 fn parse_input(tool: &str, raw: &Value) -> Result<Map<String, Value>> {
     let mut read = Read::new(raw)?;
     match tool {
@@ -191,9 +180,8 @@ fn parse_input(tool: &str, raw: &Value) -> Result<Map<String, Value>> {
     read.done()
 }
 
-/* The tool route */
 
-/// `authorize`: the running voice or Head of Product turn a token belongs to.
+/// The running voice or Head of Product turn a token belongs to.
 async fn authorize(db: &PgPool, token: &str) -> Result<ToolTurn> {
     let row: Option<(String, String)> = if token.is_empty() {
         None
@@ -209,7 +197,7 @@ async fn authorize(db: &PgPool, token: &str) -> Result<ToolTurn> {
     }
 }
 
-/// `POST /api/voice/tools/:key`: one granted tool of the running turn the token belongs to.
+/// `POST /api/voice/tools/:key`.
 pub async fn tool(hub: &WorkerHub, token: &str, key: &str, body: &Value) -> Result<Value> {
     let mut turn = authorize(hub.db(), token).await?;
     let (_, tools) = supervisor_chat_tools(&turn.chat_id).unwrap_or(("", &[]));
@@ -226,7 +214,6 @@ pub async fn tool(hub: &WorkerHub, token: &str, key: &str, body: &Value) -> Resu
     Ok(json!({ "ok": true, "result": result }))
 }
 
-/// One tool call, for the agent's turn or a fast tier's draft: the input is checked, then the handler runs.
 async fn run(hub: &WorkerHub, tool: &str, turn: &mut ToolTurn, raw: &Value) -> Result<Value> {
     let input = parse_input(tool, raw)?;
     match tool {
@@ -296,7 +283,7 @@ fn merged(base: Value, extra: Value) -> Value {
     Value::Object(out)
 }
 
-/// `status`: the portfolio, one project, a ticket, a workstream, or what a reference names.
+/// The portfolio, one project, a ticket, a workstream, or what a reference names.
 async fn status(db: &PgPool, input: &Map<String, Value>) -> Result<Value> {
     let overview = supervisor::overview(db).await?;
     let field = |key: &str| input.get(key).and_then(Value::as_str);
@@ -363,7 +350,6 @@ async fn status(db: &PgPool, input: &Map<String, Value>) -> Result<Value> {
     }))
 }
 
-/// `show`: point the app at a target.
 async fn show(db: &PgPool, turn: &mut ToolTurn, target: &Value, reason: &str) -> Result<Value> {
     let target = resolve_voice_target(db, target).await?;
     emit(db, turn, "ui.focus", json!({ "target": target, "reason": reason })).await?;
@@ -378,7 +364,7 @@ fn request_of(turn: &ToolTurn) -> &str {
     if turn.request.is_empty() { &turn.id } else { &turn.request }
 }
 
-/// `instructPm`: an instruction queued for one project's PM, under a key stable for this turn and instruction.
+/// Under a key stable for this turn and instruction.
 async fn instruct_pm(hub: &WorkerHub, turn: &mut ToolTurn, project_id: &str, said: &str) -> Result<Value> {
     let request_key = keyed(&format!("voice:{}", request_of(turn)), project_id, said);
     let delegated = supervisor_turns::delegate(hub, project_id, said, &request_key, None, None).await?;
@@ -396,7 +382,7 @@ async fn instruct_pm(hub: &WorkerHub, turn: &mut ToolTurn, project_id: &str, sai
     Ok(queued)
 }
 
-/// `askPm`: a question for one project's PM in the thread between the Head of Product and that PM.
+/// In the thread between the Head of Product and that PM.
 async fn ask_pm(hub: &WorkerHub, turn: &mut ToolTurn, input: &Map<String, Value>) -> Result<Value> {
     let project_id = input["projectId"].as_str().unwrap_or_default();
     let question = input["question"].as_str().unwrap_or_default();
@@ -473,7 +459,6 @@ async fn start_work(hub: &WorkerHub, turn: &mut ToolTurn, input: Map<String, Val
     Ok(merged(merged(json!({ "status": "done" }), outcome), json!({ "target": target })))
 }
 
-/// What a command run through the command path answered, or its refusal as a `ChatError`.
 fn command_result(answer: Value, fallback: &str) -> Result<Value> {
     if answer["ok"] == json!(true) {
         return Ok(answer.get("result").cloned().unwrap_or_else(|| json!({})));
@@ -538,12 +523,8 @@ async fn decide(hub: &WorkerHub, turn: &mut ToolTurn, input: Map<String, Value>)
     Ok(json!({ "status": "done", "decision": decision, "target": target, "outcome": outcome }))
 }
 
-/* The spoken-confirmation gate */
 
-/// `confirm`: without a key it issues one and the caller performs nothing.
-/// With one it answers `None` (go ahead) only when the key was issued for
-/// exactly this action in an earlier voice turn, is unused and unexpired, and
-/// the user has spoken since; a system notice is not an answer.
+/// Without a key it issues one; with one it answers `None` (go ahead) only for exactly this action, issued in an earlier voice turn, unused, unexpired, and with the user having spoken since.
 async fn confirm(db: &PgPool, turn: &mut ToolTurn, input: &Map<String, Value>, action: &Value, say: &str) -> Result<Option<Value>> {
     let mut entries: Vec<(String, Value)> = action.as_object().into_iter().flatten().map(|(key, value)| (key.clone(), value.clone())).collect();
     entries.sort_by(|a, b| js::locale_compare(&a.0, &b.0));
@@ -608,7 +589,7 @@ async fn confirm(db: &PgPool, turn: &mut ToolTurn, input: &Map<String, Value>, a
     Ok(None)
 }
 
-/// How long ago a key was issued; NaN when its time does not parse, which passes neither check, as in TypeScript.
+/// NaN when the time does not parse, which passes neither check.
 fn age(issued: &Value) -> f64 {
     js::now_ms() - issued["issuedAt"].as_str().and_then(js::parse_date_ms).unwrap_or(f64::NAN)
 }
@@ -617,7 +598,7 @@ fn expired(issued: &Value) -> bool {
     age(issued) > CONFIRMATION_TTL_MS
 }
 
-/// `issuer`: the voice turn that issued a key, locked, with every confirmation it holds.
+/// Locked, with every confirmation it holds.
 async fn issuer(tx: &mut PgConnection, key: &str) -> Result<Option<(String, Vec<Value>)>> {
     let row: Option<(String, Option<Value>)> = sqlx::query_as("select id,data from chat_turns where surface='supervisor' and chat_id=$1 and data->'confirmations' @> $2::jsonb for update")
         .bind(VOICE_CHAT_ID)
@@ -645,15 +626,12 @@ async fn mark_used(tx: &mut PgConnection, issuer_id: &str, confirmations: &[Valu
     Ok(())
 }
 
-/* The fast tiers */
 
-/// What the fast tiers made of a message: a whole turn they wrote, or why the agent must answer.
 pub enum FastAnswer {
     Answered(Value),
     Escalated(Map<String, Value>),
 }
 
-/// The reply a fast tier chose, before the turn is written.
 struct Reply {
     tier: u8,
     intent: String,
@@ -684,9 +662,7 @@ fn escalate(started: Instant, reason: &str, jev: Option<Value>, hint: Vec<Value>
     FastAnswer::Escalated(escalated)
 }
 
-/// `VoiceService.answer`: tier 0 answers a pending confirmation without a
-/// model; tier 1 lets Jev choose one offered action. Either writes the whole
-/// turn; otherwise the agent's turn data says why, and what the message names.
+/// Tier 0 answers a pending confirmation without a model; tier 1 lets Jev choose one offered action.
 pub async fn answer(hub: &WorkerHub, input: &Outgoing) -> Result<FastAnswer> {
     let started = Instant::now();
     let db = hub.db();
@@ -758,7 +734,7 @@ pub async fn answer(hub: &WorkerHub, input: &Outgoing) -> Result<FastAnswer> {
     record(db, &turn, input, &scene.projects, reply, started).await.map(FastAnswer::Answered)
 }
 
-/// `attempt`: a refusal a handler raises is the reply; anything else is a failure of the request.
+/// A refusal a handler raises is the reply; anything else fails the request.
 fn attempt(done: Result<String>) -> Result<(String, Option<String>)> {
     match done {
         Ok(say) => Ok((say, None)),
@@ -771,7 +747,6 @@ fn attempt(done: Result<String>) -> Result<(String, Option<String>)> {
     }
 }
 
-/// `perform`: carry out what a fast tier chose and return the sentence to speak.
 async fn perform(hub: &WorkerHub, action: &VoiceAction, turn: &mut ToolTurn, scene: &VoiceScene<'_>) -> Result<String> {
     let db = hub.db();
     match action {
@@ -859,7 +834,6 @@ async fn declined(db: &PgPool, waiting: &Value) -> Result<String> {
     Ok("Okay, I did not do that.".into())
 }
 
-/// `record`: a fast answer as one finished turn: the message, what the handlers added, then the reply.
 async fn record(db: &PgPool, turn: &ToolTurn, input: &Outgoing, projects: &[(String, String)], reply: Reply, started: Instant) -> Result<Value> {
     let project_ids: Vec<&str> = projects.iter().map(|(id, _)| id.as_str()).collect();
     let voice = input.voice.clone().unwrap_or_else(|| json!({ "origin": "user" }));
@@ -916,10 +890,8 @@ async fn record(db: &PgPool, turn: &ToolTurn, input: &Outgoing, projects: &[(Str
     Ok(json!({ "turnId": turn.id }))
 }
 
-/* GET /api/voice/turns */
 
-/// `turns`: how the newest voice messages were routed, newest first. Only
-/// the listed fields leave the turn's data, so no confirmation key or token does.
+/// Newest first; only the listed fields leave the turn's data, so no confirmation key or token does.
 pub async fn turns(db: &PgPool, limit: Option<&str>) -> Result<Value> {
     let number = limit.map_or(f64::NAN, js_string_to_number).trunc();
     let count = if number.is_nan() || number == 0.0 { 20.0 } else { number }.clamp(1.0, 100.0) as i64;

@@ -1,7 +1,4 @@
-//! Project memory: the read models, the local search/correction client and
-//! the wording the native Memory tab and worker note use. The server owns
-//! retrieval, selection and the write path; this module never invents a
-//! memory and never writes one directly.
+//! The server owns retrieval, selection and writes; this module never invents or writes a memory.
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::de;
@@ -90,7 +87,6 @@ impl MemoryItem {
         self.status == "active"
     }
 
-    /// The one-line provenance the notice and page share.
     pub fn provenance(&self) -> String {
         if self.citation.trim().is_empty() {
             format!("v{} · {}", self.revision, self.assessed_by)
@@ -230,7 +226,6 @@ pub struct MemoryCandidate {
     pub created_at: String,
 }
 
-/// The status filter as the page renders it: label and API value.
 pub const MEMORY_FILTERS: [(&str, &str); 4] = [
     ("Active", "active"),
     ("Superseded", "superseded"),
@@ -245,8 +240,7 @@ pub fn filter_value(index: usize) -> &'static str {
         .unwrap_or("active")
 }
 
-/// A short result line; the score/reasons are the search contract, so show
-/// them rather than a fabricated snippet.
+/// Shows the search contract's score and reasons rather than a fabricated snippet.
 pub fn match_line(memory: &MemoryItem) -> String {
     let score = memory
         .score
@@ -282,8 +276,6 @@ pub fn index_label(index: &MemoryIndexState) -> String {
     }
 }
 
-/// Where a claim came from: the session that settled it, who assessed it and
-/// when, and who forgot it if it no longer takes part in recall.
 pub fn origin_line(memory: &MemoryItem) -> String {
     let by = if memory.assessed_by.trim().is_empty() {
         "the PM"
@@ -311,17 +303,15 @@ pub fn origin_line(memory: &MemoryItem) -> String {
     line
 }
 
-/// Why results are keyword-only; the server's reason is already a sentence.
+/// The server's reason is already a sentence.
 pub fn embedding_hint(reason: &str) -> String {
     let reason = reason.trim().trim_end_matches('.');
     format!("Semantic search unavailable: {reason}. Keyword results are shown.")
 }
 
-/// The reason recorded when the user forgets a claim from the Memory tab.
 pub const FORGET_REASON: &str = "Forgotten by the user";
 
-/// The correction that forgets a claim: it is retired, so it stops being
-/// recalled while its history stays.
+/// Retires the claim, so it stops being recalled while its history stays.
 pub fn forget_body(expected_revision: i64) -> Value {
     correction_body(None, None, FORGET_REASON, expected_revision, true)
 }
@@ -373,8 +363,7 @@ fn query_value(value: &str) -> String {
 }
 
 impl ApiClient {
-    /// One page of the project's memory search/list. An empty query lists by
-    /// importance/recency; a query uses the server's local keyword index.
+    /// An empty query lists by importance and recency; a query uses the server's local keyword index.
     pub fn memories(
         &self,
         project_id: &str,
@@ -489,8 +478,7 @@ impl ApiClient {
         .map(|body| body.contexts)
     }
 
-    /// The immutable memory snapshot one workstream's latest worker started
-    /// with. `None` means that run predates memory or nothing was selected.
+    /// `None` means that run predates memory or nothing was selected.
     pub fn workstream_memory_context(
         &self,
         workstream_id: &str,

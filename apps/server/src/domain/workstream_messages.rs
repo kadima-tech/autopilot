@@ -1,9 +1,3 @@
-//! A message to a workstream's agent: port of `messageWorkstream`,
-//! `stopForSteering` and `interruptWorkstreamRun` in
-//! `apps/api/src/domain/commands.ts`, which the workstream chat handler
-//! (`handlers/workstream.ts`) and an agent thread's question call. The chat
-//! engine's side of the workstream chat is `chat_engine.rs`.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::cancel_run as stream_cancel_run;
@@ -19,7 +13,6 @@ use crate::stream;
 
 const ACTIVE: &[&str] = &["pending_approval", "queued", "leased", "running"];
 
-/// The images a message carries as a client sent them (`prepareAttachments`' input).
 fn image_inputs(attachments: &[Value]) -> Vec<ImageInput> {
     let text = |value: &Value, key: &str| match value.get(key) {
         None | Some(Value::Null) => String::new(),
@@ -31,8 +24,7 @@ fn image_inputs(attachments: &[Value]) -> Vec<ImageInput> {
         .collect()
 }
 
-/// `messageWorkstream`: record the message, then queue it behind the active
-/// run, stop that run for it (`interrupt`), or start the follow-up run.
+/// Queues the message behind the active run, stops that run for it (`interrupt`), or starts the follow-up run.
 #[allow(clippy::too_many_arguments)]
 pub async fn message_workstream(
     hub: &WorkerHub,
@@ -102,10 +94,7 @@ pub async fn message_workstream(
     }))
 }
 
-/// `stopForSteering`: stop a run for a steering message and keep the work it
-/// produced. The flag is the `run_steering_interrupts` row, which the
-/// worker's `keepWork` and the completion read; the completion records the
-/// cancellation, so only the stop request is recorded here.
+/// The `run_steering_interrupts` row is the flag; the completion records the cancellation, so only the stop request is recorded here.
 pub async fn stop_for_steering(db: &PgPool, workstream_id: &str, run_id: &str, actor_id: &str) -> Result<()> {
     sqlx::query("insert into run_steering_interrupts (run_id) values ($1) on conflict do nothing").bind(run_id).execute(db).await?;
     let mut tx = db.begin().await?;

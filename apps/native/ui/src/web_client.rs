@@ -1,8 +1,4 @@
-//! [`WebClient`]: the HTTP client GPUI loads `img(url)` with. GPUI ships a
-//! client that fails every request, so without this a remote image never
-//! shows. It only reads: a `GET` of an `http(s)` URL, redirects followed,
-//! the body capped at [`MAX_BYTES`], on its own thread so the executor is
-//! never blocked.
+//! GPUI ships an HTTP client that fails every request, so without this a remote image never shows.
 
 use gpui_http_client::{
     anyhow, http::HeaderValue, AsyncBody, HttpClient, Method, Request, Response, Result, Url,
@@ -11,7 +7,6 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The most a response body may hold (an image or a poster).
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 pub struct WebClient {
@@ -33,7 +28,6 @@ impl WebClient {
 fn fetch(agent: &ureq::Agent, url: &str) -> Result<Response<AsyncBody>> {
     let response = match agent.get(url).call() {
         Ok(response) => response,
-        // A status the server answered is a response, for the caller to judge.
         Err(ureq::Error::Status(_, response)) => response,
         Err(error) => return Err(anyhow!("{error}")),
     };
@@ -55,7 +49,6 @@ fn fetch(agent: &ureq::Agent, url: &str) -> Result<Response<AsyncBody>> {
         .body(AsyncBody::from(body))?)
 }
 
-/// Whether `uri` may be fetched: an absolute `http(s)` URL with a host.
 pub fn fetchable(uri: &str) -> bool {
     Url::parse(uri).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
 }
@@ -114,8 +107,6 @@ mod tests {
         }
     }
 
-    /// A local server stands in for the web: the body arrives through
-    /// GPUI's client interface, and a refused scheme never leaves.
     #[test]
     fn a_get_returns_the_body() {
         use std::io::{BufRead, BufReader, Write};

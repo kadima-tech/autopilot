@@ -1,5 +1,3 @@
-//! DeepSeek Harness (`dsh`) on the worker: `dsh headless --json`, the API
-//! key's balance and model list.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,11 +26,9 @@ use serde_json::{json, Value};
 
 const DEFINITION: &str = include_str!("../../../../../plugins/harness-dsh/definition.json");
 const BALANCE_URL: &str = "https://api.deepseek.com/user/balance";
-/// The instance id suffix for the API-key identity this harness adds.
 const API_INSTANCE: &str = ":dsh-api";
-/// The route that authenticates with an API key.
 const KEY_ROUTE: &str = "deepseek-official";
-/// The route that authenticates through the desktop app's own sign-in.
+/// Authenticates through the desktop app's own sign-in.
 const ACCOUNT_ROUTE: &str = "deepseek-account";
 
 pub struct Dsh;
@@ -52,14 +48,12 @@ impl WorkerHarness for Dsh {
     }
 
     async fn usage(&self, instance: &HarnessInstance) -> Option<anyhow::Result<HarnessUsage>> {
-        // Only the API-key identity has a balance to read.
         if !instance.id.ends_with(API_INSTANCE) {
             return Some(Ok(unavailable("No usage source for this harness yet.")));
         }
         Some(Ok(probe_usage(None).await))
     }
 
-    /// A configured account's DeepSeek key has the same balance to read.
     async fn credential_usage(&self, credential: &autopilot_worker_kit::harness::UsageCredential) -> Option<HarnessUsage> {
         (credential.kind == "deepseek_api_key").then_some(())?;
         Some(probe_usage(Some(credential.value.trim().to_owned())).await)
@@ -74,7 +68,6 @@ impl WorkerHarness for Dsh {
     }
 
     fn ambient_instance(&self, runtime_id: &str) -> Option<HarnessInstance> {
-        // With no config directory, an API key in the environment is the identity.
         api_key()?;
         Some(HarnessInstance {
             id: format!("{runtime_id}:dsh{API_INSTANCE}"),
@@ -92,7 +85,6 @@ impl WorkerHarness for Dsh {
     }
 }
 
-/// The plugin `autopilot.harness-dsh`.
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-dsh", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Dsh)] }
 }
@@ -173,9 +165,7 @@ async fn probe_models(probe: &dyn ModelProbe) -> HarnessModelCatalog {
     HarnessModelCatalog { status, models: Vec::new(), stale: false, checked_at: None, detail: Some(detail) }
 }
 
-/// Which DSH route a run takes. An account's stored key can only authenticate
-/// the key route, so it wins over the saved setting; without a stored key the
-/// setting decides, and an unset one follows whether the machine has a key.
+/// An account's stored key can only authenticate the key route, so it wins over the saved setting.
 pub fn dsh_route(saved: Option<&str>, using_vault: bool, has_api_key: bool) -> String {
     if using_vault {
         return KEY_ROUTE.into();
@@ -183,8 +173,6 @@ pub fn dsh_route(saved: Option<&str>, using_vault: bool, has_api_key: bool) -> S
     saved.map(str::to_owned).unwrap_or_else(|| if has_api_key { KEY_ROUTE } else { ACCOUNT_ROUTE }.into())
 }
 
-/// Make the headless profile use the configured model route through DSH's
-/// patch layer, writing it once and saying so.
 async fn ensure_route(home: &Path, profile: &str, provider: &str, effort: Option<&str>, ctx: &AdapterContext) -> anyhow::Result<()> {
     let dir = home.join("profiles").join(profile);
     let patch_path = dir.join("cordis.patch.yml");
@@ -213,12 +201,10 @@ async fn ensure_route(home: &Path, profile: &str, provider: &str, effort: Option
             Ok(())
         }
         Ok(false) => Ok(()),
-        // A read-only home is fatal for DSH anyway; say so rather than run the wrong route.
         Err(err) => anyhow::bail!("DSH_HOME ({}) is not writable — DSH needs to own its home: {err}", home.display()),
     }
 }
 
-/// What `dsh headless --json` gathered for the run.
 pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
@@ -231,14 +217,11 @@ impl Stream {
     }
 }
 
-/// DSH's stream is session-scoped: `session`, `status`, `final`. The final
-/// `reason.kind` is the authoritative outcome — an error reason arrives with
-/// exit code 1 and stdout that still looks well-formed.
+/// The final `reason.kind` is authoritative: an error arrives with exit code 1 and well-formed stdout.
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("dsh", "dsh");
     let profile = setting(ctx, "profile").unwrap_or_else(|| "headless".into());
-    // A configured mode is a request: a host that cannot start a sandbox
-    // backend makes DSH refuse every shell command, so pick one it can honour.
+    // A host that cannot start a sandbox backend makes DSH refuse every shell command.
     let permission_mode = match (openshell_enabled(ctx), setting(ctx, "permissionMode")) {
         (true, _) => Some("danger-full-access".to_owned()),
         (false, Some(mode)) => Some(mode),
@@ -247,8 +230,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if let Some(policy) = setting(ctx, "approvalPolicy").filter(|policy| policy != "never") {
         ctx.log(&format!("dsh: ignoring configured approval policy \"{policy}\"; approvals are decided by Autopilot"));
     }
-    // A linked worktree's `.git` points at metadata outside the tree; without
-    // these roots `git fetch`/`merge` fail on exactly the conflict-fix runs.
+    // A linked worktree's `.git` points outside the tree; without these roots `git fetch`/`merge` fail.
     let git_dirs =
         if openshell_enabled(ctx) || permission_mode.as_deref() == Some("read-only") { Vec::new() } else { writable_git_dirs(&ctx.worktree).await };
     let mut args: Vec<String> = vec!["--profile".into(), profile.clone(), "--json".into()];
@@ -267,14 +249,11 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     if let Some(mode) = permission_mode.as_ref() {
         args.extend(["--permission-mode".into(), mode.clone()]);
     }
-    // The platform has already approved this run; DSH must never stop to ask.
     args.extend(["--approval-policy".into(), "never".into()]);
     args.extend(extra_args(ctx));
     args.push(ctx.prompt.combined.clone());
 
-    // DSH's credential service is bound to its own home, so it is not isolated
-    // per run unless a key authenticates it: with a key (vault or ambient) a
-    // per-run home in the workstream's git dir; without one the app's home.
+    // DSH's credential service is bound to its own home, so it is isolated per run only when a key authenticates it.
     let using_vault = vault_credential(ctx);
     let has_api_key = using_vault || std::env::var("DEEPSEEK_API_KEY").is_ok_and(|key| !key.is_empty());
     let home = if has_api_key {
@@ -322,7 +301,6 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
         }
         "status" => ctx.progress(format!("DSH {}", field("phase").map(|v| str_of(Some(v))).unwrap_or_else(|| "working".into()))),
         "thinking" => {
-            // Committed model reasoning; never rendered as the answer.
             let text = str_of(field("text"));
             if !text.trim().is_empty() {
                 ctx.emit("agent.thinking", json!({ "text": text }));
@@ -360,8 +338,7 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
                 stream.last_error = event.pointer("/reason/error/message").map(|v| str_of(Some(v))).unwrap_or_else(|| "run failed".into());
                 ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
             } else if let Some(text) = event.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
-                // Streamed `text` events already carried the answer; only emit
-                // the terminal one when it adds something.
+                // Streamed `text` events already carried the answer.
                 let duplicate = text == stream.last_text;
                 stream.last_text = text.to_owned();
                 if !duplicate {

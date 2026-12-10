@@ -1,5 +1,4 @@
-//! A project's applications: the products a project
-//! contains, project-wide and named by id wherever they appear.
+//! A project's applications: the products it contains, named by id wherever they appear.
 
 use crate::contract;
 
@@ -12,8 +11,7 @@ pub struct ProjectApplication {
     pub id: String,
     #[contract(trim, min = 1, max = APPLICATION_NAME_MAX)]
     pub name: String,
-    /// The project repository the application's code lives in; absent means
-    /// the project's only (or first) repository.
+    /// The repository the application's code lives in; absent means the project's first.
     #[contract(trim, min = 1, max = 64)]
     pub repo_id: Option<String>,
 }
@@ -52,7 +50,6 @@ pub fn new_application_id(name: &str, taken: &[ProjectApplication]) -> String {
     id
 }
 
-/// The application with `id` in a project's configuration.
 pub fn project_application(configuration: &serde_json::Value, id: Option<&str>) -> Option<ProjectApplication> {
     let id = id.filter(|id| !id.is_empty())?;
     project_applications(configuration).into_iter().find(|app| app.id == id)

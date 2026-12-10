@@ -1,11 +1,3 @@
-//! "Prepare a checkout of this workstream on this runtime": where a Verify
-//! step or a grounding capture runs, and what that runtime needs to have the
-//! workstream's checkout there. Port of
-//! `apps/plugin-host/src/domain/checkout-provisioning.ts`: the checkout leases
-//! (`checkout_leases`, whose tokens `/api/git` authorizes), the local
-//! provisioner, reading a workstream's checkout request, and the Verify
-//! activity (`verify_activity`, which `…/verify-status` answers from).
-
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -20,10 +12,8 @@ use crate::domain::repo_manager::{base_ref_for, has_ref, home_path, mirror_path,
 use crate::domain::worker_hub::VerifyRuntime;
 use crate::plugin_host::PluginHost;
 
-/// The setting that names the provisioner.
 pub const CHECKOUT_PROVISIONER_SETTING: &str = "AUTOPILOT_CHECKOUT_PROVISIONER";
 
-/// What is known about a workstream's checkout, read once for a Verify step.
 pub struct CheckoutRequest {
     pub workstream_id: String,
     pub branch: String,
@@ -42,7 +32,6 @@ pub struct CheckoutRequest {
     pub shared_path: String,
 }
 
-/// Where a step runs, or why not (`CheckoutPlan`).
 pub enum CheckoutPlan {
     Ready(Planned),
     Refused { state: &'static str, detail: String },
@@ -59,17 +48,13 @@ pub struct Planned {
     pub lease_id: Option<String>,
 }
 
-/// `checkoutProvisioner`: the provisioner the setting names, or why there is none. Only `local` is installed.
+/// Only `local` is installed.
 pub fn provisioner_refusal() -> Option<String> {
     let kind = std::env::var(CHECKOUT_PROVISIONER_SETTING).ok().map(|kind| kind.trim().to_string()).filter(|kind| !kind.is_empty()).unwrap_or_else(|| "local".into());
     (kind != "local").then(|| format!("{CHECKOUT_PROVISIONER_SETTING} names \"{kind}\", which no installed runtime kind provides (local)."))
 }
 
-/* ------------------------------------------------------------------ */
-/* Checkout leases                                                     */
-/* ------------------------------------------------------------------ */
-
-/// `CheckoutLeases.open`: a lease to prepare one checkout, readable over `/api/git` until it ends or expires.
+/// Readable over `/api/git` until it ends or expires.
 async fn open_lease(db: &PgPool, runtime_id: &str, workstream_id: &str, repo_id: &str, read_refs: &[String], ttl_ms: u64) -> sqlx::Result<(String, String)> {
     sqlx::query("delete from checkout_leases where expires_at <= now()").execute(db).await?;
     let id = format!("co_{}", random_uuid());
@@ -90,17 +75,15 @@ async fn open_lease(db: &PgPool, runtime_id: &str, workstream_id: &str, repo_id:
     Ok((id, token))
 }
 
-/// `CheckoutLeases.end`.
 pub async fn end_lease(db: &PgPool, id: &str) -> sqlx::Result<()> {
     sqlx::query("delete from checkout_leases where id = $1").bind(id).execute(db).await.map(drop)
 }
 
-/// `CheckoutLeases.endHeldBy`: a disconnected runtime's leases end with it.
 pub async fn end_leases_held_by(db: &PgPool, runtime_id: &str) -> sqlx::Result<()> {
     sqlx::query("delete from checkout_leases where runtime_id = $1").bind(runtime_id).execute(db).await.map(drop)
 }
 
-/// At boot, when this server runs the Verify steps: none of the leases or activity a previous process left survived it.
+/// At boot: none of the leases or activity a previous process left survived it.
 pub async fn clear(db: &PgPool) -> sqlx::Result<()> {
     sqlx::query("delete from checkout_leases").execute(db).await?;
     sqlx::query("delete from verify_activity").execute(db).await.map(drop)
@@ -111,7 +94,7 @@ fn verify_push_ref(lease_id: &str) -> String {
     format!("refs/autopilot/verify/{lease_id}")
 }
 
-/// `CheckoutLeases.authorizeGit`: a read-only grant for a held, unexpired checkout lease's token.
+/// A read-only grant for a held, unexpired lease's token.
 pub async fn authorize_checkout_lease(db: &PgPool, token: &str, repo_id: &str) -> sqlx::Result<Option<GitGrant>> {
     let row = sqlx::query("select id, token, repo_id, read_refs, expires_at > now() as live from checkout_leases where token = $1")
         .bind(token)
@@ -138,15 +121,10 @@ pub async fn authorize_checkout_lease(db: &PgPool, token: &str, repo_id: &str) -
     }))
 }
 
-/* ------------------------------------------------------------------ */
-/* What the reviewer reads                                             */
-/* ------------------------------------------------------------------ */
-
 fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
 
-/// `unpushedElsewhereDetail`.
 fn unpushed_elsewhere_detail(holder: &str, sha: &str) -> String {
     format!(
         "{holder} holds commits of this work that never reached the remote ({}), and it is offline. Any other computer would run the branch without them, so nothing ran. Bring {holder} back online, or discard those commits on the work first.",
@@ -154,7 +132,6 @@ fn unpushed_elsewhere_detail(holder: &str, sha: &str) -> String {
     )
 }
 
-/// `unsupportedWorkerDetail`.
 fn unsupported_worker_detail(runtime: &str, holder: Option<&str>) -> String {
     let where_ = match holder {
         Some(holder) => format!("{holder}, which ran this work, is offline"),
@@ -163,20 +140,13 @@ fn unsupported_worker_detail(runtime: &str, holder: Option<&str>) -> String {
     format!("{where_}, and {runtime} runs an older worker that cannot prepare a checkout. Update the worker on {runtime} and try again.")
 }
 
-/// `credentialUnavailableDetail`.
 fn credential_unavailable_detail(runtime: &str, remote_url: &str) -> String {
     format!(
         "The control plane has no forge credential it can seal to {runtime} for {remote_url}, so the branch cannot be fetched there. Connect the forge with an account that can read the repository, check {runtime} is approved, then try again."
     )
 }
 
-/* ------------------------------------------------------------------ */
-/* The local provisioner                                               */
-/* ------------------------------------------------------------------ */
-
-/// `LocalCheckoutProvisioner.plan`: the computer that already has the
-/// checkout, else another online computer that prepares one from the branch
-/// under a checkout lease.
+/// The computer that already has the checkout, else another online computer that prepares one under a checkout lease.
 pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, runtimes: &[VerifyRuntime], ttl_ms: u64) -> sqlx::Result<CheckoutPlan> {
     let name = |id: &str| -> String {
         runtimes
@@ -268,11 +238,7 @@ pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, run
     }))
 }
 
-/* ------------------------------------------------------------------ */
-/* Reading the request                                                 */
-/* ------------------------------------------------------------------ */
-
-/// `loadCheckoutRequest`: what a Verify step needs to know about a workstream's checkout; `None` for an unknown workstream.
+/// `None` for an unknown workstream.
 pub async fn load_checkout_request(db: &PgPool, data_dir: &Path, workstream_id: &str) -> sqlx::Result<Option<CheckoutRequest>> {
     let row = sqlx::query(
         "select w.id, w.branch, w.base_branch, w.workspace_mode, w.repo_ready, w.head_sha, w.repo_id,
@@ -335,11 +301,6 @@ pub async fn load_checkout_request(db: &PgPool, data_dir: &Path, workstream_id: 
     }))
 }
 
-/* ------------------------------------------------------------------ */
-/* What is running now                                                 */
-/* ------------------------------------------------------------------ */
-
-/// `VerifyActivity.view`: the step in progress for a workstream, or idle.
 pub async fn verify_activity_view(db: &PgPool, workstream_id: &str) -> sqlx::Result<Value> {
     let row = sqlx::query("select state, action, runtime_name, detail, since from verify_activity where workstream_id = $1")
         .bind(workstream_id)
@@ -356,7 +317,7 @@ pub async fn verify_activity_view(db: &PgPool, workstream_id: &str) -> sqlx::Res
     Ok(view)
 }
 
-/// `VerifyActivity.begin`: false when a step already runs for this workstream.
+/// False when a step already runs for this workstream.
 pub async fn begin_activity(db: &PgPool, workstream_id: &str, action: &str) -> sqlx::Result<bool> {
     let begun: Option<String> = sqlx::query_scalar(
         "insert into verify_activity (workstream_id, state, action) values ($1, 'running', $2)
@@ -377,10 +338,7 @@ pub struct ActivityPatch {
     pub detail: Option<String>,
 }
 
-/// One step's activity writes, applied in the order they were made, as the
-/// TypeScript `VerifyActivity` queued each workstream's writes: progress
-/// arrives as callbacks, and a later line must never be overwritten by an
-/// earlier one.
+/// Applied in order: progress arrives as callbacks, and a later line must never be overwritten by an earlier one.
 #[derive(Clone)]
 pub struct ActivityWriter {
     writes: mpsc::UnboundedSender<(Option<ActivityPatch>, Option<oneshot::Sender<()>>)>,
@@ -389,7 +347,7 @@ pub struct ActivityWriter {
 impl ActivityWriter {
     pub fn start(db: PgPool, workstream_id: String) -> ActivityWriter {
         let (writes, mut queue) = mpsc::unbounded_channel::<(Option<ActivityPatch>, Option<oneshot::Sender<()>>)>();
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             while let Some((patch, done)) = queue.recv().await {
                 let written = match &patch {
                     Some(patch) => sqlx::query(
@@ -429,7 +387,7 @@ impl ActivityWriter {
         }
     }
 
-    /// `VerifyActivity.end`, after every change queued before it.
+    /// After every change queued before it.
     pub async fn end(self) {
         let (done, written) = oneshot::channel();
         if self.writes.send((None, Some(done))).is_ok() {

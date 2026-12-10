@@ -1,8 +1,3 @@
-//! The GitHub tracker's pure parts (`github.test.ts`): the state mapping,
-//! the issue a card carries, its branch and change-request ticket, the view
-//! and auth a connection publishes, and how an issue's images are fetched.
-//! The sync and the claim against a database are in `tests/github.rs`.
-
 use autopilot_contracts::views::ProjectIntegrationAuthState;
 use serde_json::{json, Map, Value};
 

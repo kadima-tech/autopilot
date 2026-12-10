@@ -1,7 +1,3 @@
-//! What a client opens with answers as recorded: `GET /api/snapshot` and
-//! `GET /api/workspace`, held to the answers the TypeScript handlers gave
-//! (see `tests/parity.rs` and `docs/server.md`).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -32,23 +28,18 @@ async fn run(db: &sqlx::PgPool, statements: &[&str]) {
     }
 }
 
-/// A command the TypeScript API runs, for setup; it must succeed.
 async fn setup(server: &Server, kind: &str, payload: Value) {
     let (status, answer) = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
     assert!(status == 200 && answer["ok"] == true, "{kind}: {answer}");
 }
 
-/// A second project, open and archived workstreams, computers with and
-/// without an active lease, and stored events for the cursor.
 async fn seed(db: &sqlx::PgPool) {
     run(db, &[
-        // The seeded project's repository lives in this run's temporary directory.
         "update repos set remote_url = '/srv/git/notes-api' where id = 'repo_notes'",
         "insert into projects (id, name, slug, description, stage, sort_order, configuration, created_at)
            values ('proj_reads', 'Reads', 'reads', 'Second', 'planning', 5, '{}'::jsonb, '2026-10-01T00:00:00Z')",
         "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch, created_at)
            values ('repo_reads', 'proj_reads', 'reads', '/tmp/reads.git', 'https://github.com/acme/reads.git', 'main', '2026-10-01T00:00:00Z')",
-        // The local runtime reports the machine the test runs on.
         "update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'",
         "insert into runtimes (id, name, host, machine_id, os, arch, status, token, max_concurrent, created_at) values
            ('rt_busy', 'Busy', 'busy.local', 'mach_busy', 'darwin', 'arm64', 'online', 'x', 2, '2026-10-01T00:00:00Z'),
@@ -74,8 +65,6 @@ async fn snapshot(server: &Server) -> Vec<String> {
     check.finish()
 }
 
-/// Each plugin's server status and what it provides, as published by the
-/// last reload: running, turned off, and back on.
 async fn workspace(server: &Server) -> Vec<String> {
     let mut check = Check::new(server, "workspace");
     check.same("GET", "/api/workspace", None).await;

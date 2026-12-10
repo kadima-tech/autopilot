@@ -1,25 +1,17 @@
-//! The ticket and context a workstream's latest run started from, set against
-//! the ticket as it is now, and capturing it when a run is leased. Port of
-//! `workstreamTaskSnapshot`, `captureRunTaskSnapshot` and `ticketBriefPrompt`
-//! in `apps/api/src/domain/run-task-snapshot.ts`, which keeps its copies for
-//! the TypeScript run start.
-
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 
 use crate::domain::project_tasks::get_project_task_view;
 
-/// `run.error_code` of a run that could not start without its design.
 const DESIGN_MISSING: &str = "design_missing";
 
-/// What identifies a ticket's content: its title, description and pinned spec.
 fn fingerprint(ticket: &Value) -> String {
     let content = json!([ticket["title"], ticket["objective"], ticket["designSpec"].get("versionId").cloned().unwrap_or(Value::Null)]);
     Sha256::digest(content.to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// A jsonb column as its read model; malformed or absent values are null, never guessed.
+/// Malformed or absent values are null, never guessed.
 fn stored(value: Option<Value>) -> Value {
     match value {
         Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
@@ -28,7 +20,6 @@ fn stored(value: Option<Value>) -> Value {
     }
 }
 
-/// `{ runId, runStatus, taskId, snapshot, current, changed, context, designMissing, contextState }`.
 /// Never substitutes live state for a missing snapshot.
 pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyhow::Result<Value> {
     let run = sqlx::query(
@@ -79,9 +70,7 @@ pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyho
     }))
 }
 
-/// `captureRunTaskSnapshot`: the ticket as the run starts, stored once per run
-/// (a re-lease keeps the first capture). `None` without a linked ticket.
-/// `attachments` are `{ id, name, mimeType, size, readable?, reason? }`.
+/// Stored once per run (a re-lease keeps the first capture).
 pub async fn capture_run_task_snapshot(db: &PgPool, run_id: &str, project_task_id: Option<&str>, attachments: &[Value]) -> anyhow::Result<Option<Value>> {
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(None) };
     let Some(ticket) = get_project_task_view(db, project_task_id).await? else { return Ok(None) };
@@ -137,11 +126,9 @@ pub async fn capture_run_task_snapshot(db: &PgPool, run_id: &str, project_task_i
     Ok(Some(if kept.is_null() { snapshot } else { kept }))
 }
 
-/// How much of a ticket's description a run's prompt carries; the rest stays on the ticket.
+/// The rest stays on the ticket.
 pub const TICKET_BRIEF_MAX_CHARS: usize = 12_000;
 
-/// `ticketBriefPrompt`: the ticket a run delivers, as prompt text. Empty when
-/// the run has no ticket, it has no description, or the objective already carries it.
 pub fn ticket_brief_prompt(ticket: Option<&Value>, objective: &str) -> String {
     use autopilot_contracts::js;
     let Some(ticket) = ticket.filter(|ticket| ticket.is_object()) else { return String::new() };

@@ -1,9 +1,3 @@
-//! Images attached before a command is sent (the web's `useAttachments`,
-//! `AttachButton`, `AttachmentStrip` and `AttachmentError`): the draft with
-//! its thumbnails, reading picked or dropped files, the clipboard's images,
-//! and the strip of chips. The limits and wording are
-//! `autopilot_shared::attachments`.
-
 use crate::theme::{color, text, theme, MONO_FONT};
 use autopilot_shared::attachments::{admit, format_size, Attachment, Candidate};
 use gpui::{
@@ -14,11 +8,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The web's drop hint under a composer while images are dragged over it.
 pub const DROP_HINT: &str = "Drop images to attach";
 pub const ATTACH_LABEL: &str = "Attach image";
 
-/// The file picker "Attach image" opens.
 pub fn picker_options() -> PathPromptOptions {
     PathPromptOptions {
         files: true,
@@ -28,7 +20,6 @@ pub fn picker_options() -> PathPromptOptions {
     }
 }
 
-/// The images in a draft, each with its thumbnail, and the last refusal.
 #[derive(Default)]
 pub struct DraftImages {
     items: Vec<Attachment>,
@@ -49,7 +40,6 @@ impl DraftImages {
         self.error.as_deref()
     }
 
-    /// `useAttachments().add`: keep what fits, report the last refusal.
     pub fn add(&mut self, candidates: Vec<Candidate>) {
         let (added, error) = admit(&self.items, candidates);
         if let Some(error) = error {
@@ -64,8 +54,6 @@ impl DraftImages {
         }
     }
 
-    /// Files read off the UI thread ([`read_files`]); a file that could not
-    /// be read reports itself after the others are added.
     pub fn add_read(&mut self, read: Vec<Result<Candidate, String>>) {
         let mut candidates = Vec::new();
         let mut failed = None;
@@ -95,7 +83,6 @@ impl DraftImages {
         self.error = None;
     }
 
-    /// The chips, or nothing when the draft has no images.
     pub fn strip(
         &self,
         id: impl Into<SharedString>,
@@ -170,7 +157,6 @@ impl DraftImages {
         Some(div().flex().flex_wrap().gap(px(8.)).children(chips))
     }
 
-    /// `AttachmentError`.
     pub fn error_line(&self) -> Option<gpui::Div> {
         self.error.clone().map(|error| {
             div()
@@ -181,7 +167,7 @@ impl DraftImages {
     }
 }
 
-/// Read picked or dropped files; run it on the background executor.
+/// Blocking: run it on the background executor.
 pub fn read_files(paths: Vec<PathBuf>) -> Vec<Result<Candidate, String>> {
     paths
         .iter()
@@ -196,7 +182,6 @@ pub fn read_files(paths: Vec<PathBuf>) -> Vec<Result<Candidate, String>> {
         .collect()
 }
 
-/// The images on the clipboard, as a paste would attach them.
 pub fn clipboard_images(cx: &App) -> Vec<Candidate> {
     let Some(item) = cx.read_from_clipboard() else {
         return Vec::new();

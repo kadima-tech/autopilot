@@ -1,13 +1,4 @@
-//! A small RFB (VNC) client for the virtual machine's own VNC server.
-//!
-//! Virtualization.framework serves a guest's screen over VNC on the host's
-//! loopback (`tart run --vnc-experimental`). Reading the framebuffer there
-//! needs no permission inside the guest (an in-guest `screencapture` without
-//! Screen Recording shows only the wallpaper) and never touches the user's
-//! own screen. Pointer and key events go the same way.
-//!
-//! The server stops the whole virtual machine when a client does not accept
-//! the desktop-size pseudo-encodings, so they are always advertised.
+//! RFB (VNC) client: reading the guest's own VNC server needs no in-guest Screen Recording permission; desktop-size pseudo-encodings are always advertised or the server stops the VM.
 
 use std::time::Duration;
 
@@ -16,7 +7,6 @@ use des::cipher::{BlockEncrypt, KeyInit};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// Where a guest's VNC server listens, as `tart run` prints it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub host: String,
@@ -40,7 +30,6 @@ const ENCODING_DESKTOP_SIZE: i32 = -223;
 const ENCODING_LAST_RECT: i32 = -224;
 const ENCODING_EXTENDED_DESKTOP_SIZE: i32 = -308;
 
-/// How long one exchange with the server may take.
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The server's pixel layout; only 32-bit true colour is read.
@@ -59,7 +48,7 @@ pub struct Vnc {
     format: PixelFormat,
 }
 
-/// A captured screen: RGB, three bytes a pixel, row by row.
+/// RGB, three bytes a pixel, row by row.
 pub struct Frame {
     pub width: u16,
     pub height: u16,
@@ -135,17 +124,13 @@ impl Vnc {
         Ok(String::from_utf8_lossy(&reason).into_owned())
     }
 
-    /// The whole screen as it is now.
     pub async fn frame(&mut self) -> Result<Frame> {
         tokio::time::timeout(Duration::from_secs(60), self.read_frame()).await.map_err(|_| anyhow!("the desktop's screen did not send a picture"))?
     }
 
     async fn read_frame(&mut self) -> Result<Frame> {
         let mut rgb = vec![0u8; self.width as usize * self.height as usize * 3];
-        // A resize arrives as its own update; ask again until pixels come.
-        // x11vnc (the Linux desktops) answers every full request with only
-        // the screen's size, so after two of those ask for what changed,
-        // which it answers with the whole screen.
+        // A resize arrives as its own update; x11vnc answers full requests with only the size, so later attempts ask incrementally.
         for attempt in 0..4 {
             self.request_update(attempt >= 2).await?;
             let mut painted = false;
@@ -238,7 +223,7 @@ impl Vnc {
         }
     }
 
-    /// The pointer at (x, y) in screen pixels with the buttons in `mask` held (1 left, 2 middle, 4 right, 8 and 16 the wheel).
+    /// Screen pixels; `mask` buttons: 1 left, 2 middle, 4 right, 8 and 16 the wheel.
     pub async fn pointer(&mut self, mask: u8, x: u16, y: u16) -> Result<()> {
         let mut message = vec![5u8, mask];
         message.extend_from_slice(&x.to_be_bytes());
@@ -247,7 +232,7 @@ impl Vnc {
         Ok(())
     }
 
-    /// Move to (x, y) in screen pixels and click; `button` 1 left, 2 middle, 3 right.
+    /// Screen pixels; `button` 1 left, 2 middle, 3 right.
     pub async fn click(&mut self, x: u16, y: u16, button: u8, double: bool) -> Result<()> {
         if x >= self.width || y >= self.height {
             bail!("({x}, {y}) is outside the desktop's {}×{} screen", self.width, self.height);
@@ -271,7 +256,6 @@ impl Vnc {
         Ok(())
     }
 
-    /// Press a key with modifiers held, then release them in reverse.
     pub async fn chord(&mut self, chord: &Chord) -> Result<()> {
         for modifier in &chord.modifiers {
             self.key(*modifier, true).await?;
@@ -288,7 +272,6 @@ impl Vnc {
         Ok(())
     }
 
-    /// Type text one character at a time, as [`char_chord`] presses each.
     pub async fn text(&mut self, text: &str, keymap: Keymap) -> Result<()> {
         for ch in text.chars() {
             self.chord(&char_chord(ch, keymap)).await?;
@@ -296,7 +279,6 @@ impl Vnc {
         Ok(())
     }
 
-    /// Wait for the server to apply what was sent before the connection closes.
     pub async fn settle(&mut self) {
         let _ = self.stream.flush().await;
         pause(150).await;
@@ -330,22 +312,18 @@ pub struct Chord {
 
 const SHIFT: u32 = 0xffe1;
 const CONTROL: u32 = 0xffe3;
-// Virtualization.framework's VNC server maps Alt to Command and Meta to
-// Option, as Apple's Screen Sharing does; Super does nothing. Checked
-// against a macOS 15 guest: Alt_L+N opens a new TextEdit window, Meta_L+N
-// types "˜".
+// Virtualization.framework's VNC server maps Alt to Command and Meta to Option; Super does nothing.
 const OPTION: u32 = 0xffe7;
 const COMMAND: u32 = 0xffe9;
 // An X server (the Linux desktops) reads keysyms as named.
 const SUPER_L: u32 = 0xffeb;
 const ALT_L: u32 = 0xffe9;
 
-/// Which keysyms the desktop's VNC server reads as Command and Option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keymap {
     /// Virtualization.framework's server in a macOS guest.
     MacGuest,
-    /// x11vnc on an X server: cmd/super is Super, alt/option is Alt.
+    /// cmd/super is Super, alt/option is Alt.
     X11,
 }
 
@@ -371,10 +349,7 @@ const SHIFTED: &[(char, char)] = &[
     ('_', '-'), ('+', '='), ('{', '['), ('}', ']'), ('|', '\\'), (':', ';'), ('"', '\''), ('<', ','), ('>', '.'), ('?', '/'), ('~', '`'),
 ];
 
-/// How one character is typed. A macOS guest's server reads keys as
-/// keycaps, so uppercase letters and shifted symbols hold Shift; x11vnc
-/// reads the character itself and works out the modifiers (holding Shift
-/// there would be undone, and `!` would arrive as `1`).
+/// A macOS guest reads keycaps, so shifted characters hold Shift; x11vnc reads the character and holding Shift would be undone.
 pub fn char_chord(ch: char, keymap: Keymap) -> Chord {
     match ch {
         '\n' => return Chord { modifiers: vec![], key: 0xff0d },
@@ -395,7 +370,6 @@ pub fn char_chord(ch: char, keymap: Keymap) -> Chord {
     Chord { modifiers: vec![], key: keysym(code) }
 }
 
-/// A named key: `return`, `escape`, `f5`, a single character…
 fn named_key(name: &str) -> Option<u32> {
     let key = match name {
         "return" | "enter" => 0xff0d,
@@ -424,7 +398,6 @@ fn named_key(name: &str) -> Option<u32> {
     Some(key)
 }
 
-/// Parse `cmd+shift+s`, `return`, `ctrl+c`: modifiers, then one key.
 pub fn parse_chord(spec: &str, keymap: Keymap) -> Result<Chord> {
     let parts: Vec<String> = spec.split('+').map(|part| part.trim().to_ascii_lowercase()).collect();
     let Some((key, modifiers)) = parts.split_last() else { bail!("name a key, for example return or cmd+q") };
@@ -442,12 +415,11 @@ pub fn parse_chord(spec: &str, keymap: Keymap) -> Result<Chord> {
     Ok(Chord { modifiers: held, key })
 }
 
-/// Encode an RGB frame as PNG.
 pub fn png(frame: &Frame) -> Result<Vec<u8>> {
     encode_png(frame, png::Compression::Default)
 }
 
-/// Encode an RGB frame as PNG quickly, for a live view that sends many a second.
+/// Fast compression, for a live view that sends many a second.
 pub fn png_fast(frame: &Frame) -> Result<Vec<u8>> {
     encode_png(frame, png::Compression::Fast)
 }
@@ -478,8 +450,7 @@ mod tests {
 
     #[test]
     fn answers_the_vnc_challenge_like_other_clients() {
-        // The response a standard VNC client computes for password "password"
-        // and a challenge of 0..16 (bit-reversed key bytes, DES-ECB).
+        // The response a standard VNC client computes for "password" and challenge 0..16.
         let challenge: [u8; 16] = core::array::from_fn(|i| i as u8);
         let response = vnc_auth_response("password", challenge);
         let expected: [u8; 16] = [0xb8, 0x66, 0x92, 0x41, 0x25, 0xc8, 0xee, 0xbb, 0x9d, 0xeb, 0xc1, 0xdb, 0x61, 0xc5, 0x38, 0xe2];

@@ -1,6 +1,3 @@
-//! One tool call: a row that opens into what the call recorded — the
-//! command and its output, the lines a read returned, or an edit's diff.
-
 use super::{meta, summary_text};
 use crate::registry::{ChatWidget, WidgetCx};
 use autopilot_shared::chat::tool::{
@@ -23,7 +20,6 @@ fn element_id(key: &str, part: &str) -> ElementId {
     ElementId::Name(SharedString::from(format!("tool-{part}-{key}")))
 }
 
-/// A sentence under a row: why there is nothing to show, or how it ended.
 fn sentence(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(text::control())
@@ -31,7 +27,6 @@ fn sentence(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// The clipped text in a block, with the line that says what was left out.
 fn clipped_block(clipped: Clipped) -> Div {
     let note = clipped.note();
     code_block(clipped.text).when_some(note, |el, note| {
@@ -39,7 +34,6 @@ fn clipped_block(clipped: Clipped) -> Div {
     })
 }
 
-/// A row inside this call's own level: `Output · 2 lines`, `Change context`.
 fn inner_row(
     key: String,
     id: ElementId,
@@ -132,8 +126,6 @@ fn edit_body(call: &ToolCall, edit: ToolEdit, entry: &ChatEntry, ctx: &WidgetCx)
     body
 }
 
-/// "Report" beside a failed call: opens the bug reporter with the call as the
-/// failing call. Clicking it does not open the row.
 fn report_link(key: &str, call: FailingCall, ctx: &WidgetCx) -> AnyElement {
     let base = theme().base;
     let links = ctx.links.clone();
@@ -165,7 +157,6 @@ impl ChatWidget for ToolCallRow {
             return div().into_any_element();
         };
         let base = theme().base;
-        // Only a started call in a live burst has a clock.
         let clock = ctx.clocks.get(&entry.key).cloned();
         let running = clock.is_some();
         let facts = call.meta(running);

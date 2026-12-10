@@ -1,5 +1,3 @@
-//! The Canvas view as the host sees it.
-
 use super::model::{CanvasTab, InspectorTab, Representation};
 use super::{board, CanvasScreen, CANVAS_OPEN};
 use autopilot_kit::screen;
@@ -11,19 +9,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const PLUGIN: &str = "autopilot.canvas";
-/// The slot other plugins add chat widgets to the design agent's chat through.
 const CHAT_SLOT: &str = "chat";
 
-/// What the view remembers about this window.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct CanvasState {
     wireframe: bool,
-    /// The open tab, so the design agent's chat stays open across launches.
     tab: CanvasTab,
-    /// The inspector's tab beside the canvas.
     inspector: InspectorTab,
-    /// The design ticket open on its isolated canvas.
     #[serde(skip_serializing_if = "Option::is_none")]
     ticket: Option<String>,
 }

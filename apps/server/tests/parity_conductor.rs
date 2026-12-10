@@ -1,14 +1,3 @@
-//! Importing from Conductor answers as the TypeScript API did
-//! (`conductor`, see `docs/server.md`): the status read with and without a
-//! catalog, `project.importConductor` with its refusals and skips,
-//! `project.syncConductor`, and the sync the control plane runs when it
-//! starts, with the projects, repositories, workstreams, events and
-//! attachments each leaves.
-//!
-//! Conductor's catalog is a SQLite file built here with the columns the
-//! reader looks for (`CONDUCTOR_DB_PATH`); its workspaces are git checkouts
-//! in a temporary directory, so the change summaries are real.
-
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -52,7 +41,6 @@ fn assistant(text: &str) -> String {
     json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": text }, { "type": "tool_use", "name": "Read" }] } }).to_string()
 }
 
-/// A checkout on `branch` off `main`: one committed change, one uncommitted, one untracked file.
 fn checkout(dir: &Path, name: &str, changed: bool) -> PathBuf {
     let repo = dir.join(name);
     std::fs::create_dir_all(&repo).unwrap();
@@ -130,7 +118,6 @@ impl Fixture {
     }
 }
 
-/// What differs between runs but is not under test: temporary paths, the home directory and ids inside text.
 struct Masks {
     replacements: Vec<(String, &'static str)>,
     ids: Regex,
@@ -222,12 +209,10 @@ async fn conductor_imports_answer_as_recorded() {
     rows(&mut check, &masks, &db, "workstreams", WORKSTREAMS).await;
     rows(&mut check, &masks, &db, "events", EVENTS).await;
     rows(&mut check, &masks, &db, "attachments", ATTACHMENTS).await;
-    // Everything else that is available, but not the hidden repository.
     step(&mut check, &masks, "POST", "/api/commands", import(json!({}))).await;
     step(&mut check, &masks, "POST", "/api/commands", import(json!({}))).await;
     step(&mut check, &masks, "GET", "/api/import/conductor", None).await;
 
-    // Conductor moves on: a new workspace, a status change, a reopened one and a session switch.
     let conn = fixture.open();
     conn.execute_batch(
         "insert into workspaces (local_id, repository_id, directory_name, branch, state, derived_status, updated_at) values
@@ -247,7 +232,6 @@ async fn conductor_imports_answer_as_recorded() {
     rows(&mut check, &masks, &db, "events after syncing", EVENTS).await;
     rows(&mut check, &masks, &db, "projects after syncing", PROJECTS).await;
 
-    // A workstream imported before history existed, and a branch with runs of its own.
     sqlx::raw_sql(
         "update workstreams set status = 'queued' where external_id = 'w_empty';
          delete from events where workstream_id = (select id from workstreams where external_id = 'w_empty');
@@ -266,7 +250,6 @@ async fn conductor_imports_answer_as_recorded() {
     .unwrap();
     drop(conn);
 
-    // The control plane reconciles every imported project when it starts.
     let Check { mode, steps, recorded, failures, .. } = check;
     drop(server);
     let server: Server = start_with(&data_dir, &database.url, &envs).await;

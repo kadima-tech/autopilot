@@ -1,6 +1,3 @@
-//! The routes. A path none of them matches is a plugin's route or not found
-//! (see `proxy::unrouted`).
-
 mod access_grants;
 mod agent_tools;
 mod app_update;
@@ -29,6 +26,7 @@ mod memory;
 mod note_captures;
 mod planning;
 mod project_mcps;
+mod project_services;
 mod project_notes;
 mod project_tasks;
 mod project_workflow;
@@ -82,6 +80,7 @@ pub fn router() -> Router<AppState> {
         .merge(note_captures::routes())
         .merge(planning::routes())
         .merge(project_mcps::routes())
+        .merge(project_services::routes())
         .merge(project_notes::routes())
         .merge(project_tasks::routes())
         .merge(project_workflow::routes())
@@ -101,12 +100,10 @@ pub fn router() -> Router<AppState> {
         .merge(workstreams::routes())
 }
 
-/// `/api/stream`.
 pub fn stream() -> Router<AppState> {
     stream::routes()
 }
 
-/// The routes that call plugin code.
 pub fn plugin_host() -> Router<AppState> {
     providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes()).merge(environments::routes())
 }

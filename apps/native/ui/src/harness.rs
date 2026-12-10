@@ -1,11 +1,4 @@
-//! Development harness for native windows: PNG capture and synthetic input.
-//!
-//! [`capture`] is the one way a native window becomes an image (`--capture
-//! <path>`, the control channel's `capture`, the bug reporter): it reads the
-//! frame the app itself rendered, so it needs no Screen Recording permission
-//! and works with the screen locked or asleep.
-//! [`dispatch`] replays the shell's `test-input` messages through the same
-//! hit-testing, focus and IME paths a user's input takes.
+//! [`capture`] reads the frame the app itself rendered, so it needs no Screen Recording permission and works with the screen locked.
 
 use autopilot_shared::surface::TestInput;
 use autopilot_shared::window_capture::{CaptureFlags, CAPTURE_USAGE};
@@ -18,9 +11,6 @@ mod layer;
 
 pub use capture::{capture, capture_after, capture_png, capture_to, window_options, Capture};
 
-/// A fixture example's command line: the capture flags, with every other
-/// argument handed to `other` (which reads a flag's value from its second
-/// parameter). A bad capture flag ends the run with status 2.
 pub fn fixture_flags(
     mut other: impl FnMut(&str, &mut dyn FnMut() -> Option<String>),
 ) -> CaptureFlags {
@@ -39,9 +29,6 @@ pub fn fixture_flags(
     flags
 }
 
-/// Replay one `test-input` message. Keystrokes go through GPUI's dispatch
-/// (after this update); clicks are real NSEvents sent from a later
-/// main-thread task.
 pub fn dispatch<V: 'static>(input: TestInput, window: &mut Window, cx: &mut Context<V>) {
     keep_on_top(window);
     if let TestInput::Click { x, y } = input {
@@ -134,9 +121,7 @@ fn type_keys(input: TestInput, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Draw the window's frames one after another while `more` says so, with
-/// no display link (which macOS does not run for a window it is not
-/// showing): a scripted run sees every frame drawn, screen on or not.
+/// macOS runs no display link for a window it is not showing, so this draws the frames itself.
 pub fn drive_frames(window: &mut Window, cx: &mut App, more: impl Fn() -> bool + 'static) {
     let Ok(view) = content_view(window) else {
         return;
@@ -147,7 +132,6 @@ pub fn drive_frames(window: &mut Window, cx: &mut App, more: impl Fn() -> bool +
                 if cx.update(|window, _| window.refresh()).is_err() {
                     break;
                 }
-                // Before the window has a layer there is nothing to draw yet.
                 #[cfg(target_os = "macos")]
                 let _ = layer::draw_frame(view);
                 #[cfg(not(target_os = "macos"))]
@@ -160,8 +144,6 @@ pub fn drive_frames(window: &mut Window, cx: &mut App, more: impl Fn() -> bool +
         .detach();
 }
 
-/// The window's NSView, as an address that can cross into a later main-thread
-/// task.
 #[cfg(target_os = "macos")]
 pub fn content_view(window: &gpui::Window) -> Result<usize, String> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -180,21 +162,13 @@ pub fn content_view(_window: &gpui::Window) -> Result<usize, String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MousePhase {
-    /// Move there and press.
     Down,
     Up,
-    /// Move there only (hover), so a following scroll hits that element.
     Move,
-    /// Move there with the left button held.
     Drag,
 }
 
-/// Half of a left click at window coordinates (points, top-left origin),
-/// delivered as real NSEvents to the content view so it takes AppKit's and
-/// GPUI's normal path. Send the halves on separate frames: some GPUI elements
-/// (links in text) only listen for the release after a repaint. Must run on
-/// the main thread outside any GPUI update, because the view re-enters the
-/// window.
+/// Send each half on its own frame: links in text only listen for the release after a repaint.
 #[cfg(target_os = "macos")]
 pub fn mouse(view: usize, x: f64, y: f64, phase: MousePhase) -> Result<(), String> {
     use core_graphics::geometry::CGPoint;
@@ -247,8 +221,7 @@ extern "C" {
     fn CGEventSetLocation(event: *mut std::ffi::c_void, location: core_graphics::geometry::CGPoint);
 }
 
-/// A pixel scroll-wheel event at window point (`x`, `y`); positive `dy`
-/// moves the content up (scrolls down), as a trackpad swipe up does.
+/// Positive `dy` scrolls down, as a trackpad swipe up does.
 #[cfg(target_os = "macos")]
 pub fn scroll(view: usize, x: f64, y: f64, dy: f32) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventField, ScrollEventUnit};
@@ -268,9 +241,7 @@ pub fn scroll(view: usize, x: f64, y: f64, dy: f32) -> Result<(), String> {
         let frame: core_graphics::geometry::CGRect = msg_send![content, frame];
         let wanted = CGPoint::new(x, frame.size.height - y);
         let class = Class::get("NSEvent").ok_or("no NSEvent")?;
-        // Screen coordinates differ between AppKit and CoreGraphics (and
-        // across displays), so place the event once, read where AppKit puts
-        // it in the window, and move it by the difference.
+        // AppKit and CoreGraphics screen coordinates differ, so place the event once and correct it by where AppKit puts it.
         let make = |global: CGPoint| -> Result<*mut Object, String> {
             let source = CGEventSource::new(CGEventSourceStateID::Private)
                 .map_err(|_| "no event source".to_owned())?;
@@ -305,9 +276,7 @@ pub fn scroll(view: usize, x: f64, y: f64, dy: f32) -> Result<(), String> {
     Ok(())
 }
 
-/// A driven window floats above other apps' windows: macOS stops drawing an
-/// occluded window, and an accessory app cannot always take focus, so a
-/// check would otherwise act on (and capture) a stale frame.
+/// macOS stops drawing an occluded window, so a driven window floats above other apps.
 #[cfg(target_os = "macos")]
 fn keep_on_top(window: &Window) {
     use objc::runtime::Object;

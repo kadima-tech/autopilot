@@ -1,13 +1,3 @@
-//! A virtualised, selectable list of equal-height rows.
-//!
-//! [`SelectableList`] draws the selection the same way everywhere: a
-//! `--panel-3` row with a 2px accent stripe, `--panel-2` on hover, hairline
-//! dividers. Keyboard movement is the [`SelectNext`] / [`SelectPrevious`]
-//! actions (↓/j and ↑/k), resolved with [`step`]. Give the list a focus
-//! handle and it handles them itself; or bind [`bindings`] to the host's own
-//! key context and call [`step`] from the host, as a screen whose root holds
-//! focus does.
-
 use crate::events::SelectHandler;
 use crate::theme::{color, theme};
 use gpui::{
@@ -19,10 +9,8 @@ use std::rc::Rc;
 
 actions!(list, [SelectNext, SelectPrevious]);
 
-/// The key context a focused [`SelectableList`] sets.
 pub const CONTEXT: &str = "List";
 
-/// ↓/j and ↑/k in `context`.
 pub fn bindings(context: &str) -> Vec<KeyBinding> {
     let cx = Some(context);
     vec![
@@ -33,8 +21,6 @@ pub fn bindings(context: &str) -> Vec<KeyBinding> {
     ]
 }
 
-/// The row `delta` steps from `current` in a list of `len`, clamped to the
-/// ends. With nothing selected, any step selects the first row.
 pub fn step(current: Option<usize>, delta: isize, len: usize) -> Option<usize> {
     if len == 0 {
         return None;
@@ -60,9 +46,6 @@ pub struct SelectableList {
 }
 
 impl SelectableList {
-    /// `render_row(ix, …)` draws row `ix`'s content; the list adds the row
-    /// chrome. Use `cx.processor(|this, ix: usize, window, cx| …)` to render
-    /// from a view.
     pub fn new(
         id: impl Into<ElementId>,
         count: usize,
@@ -90,20 +73,16 @@ impl SelectableList {
         self
     }
 
-    /// Keep the scroll position across renders and let keyboard moves bring
-    /// the selection into view.
     pub fn track_scroll(mut self, handle: UniformListScrollHandle) -> Self {
         self.scroll = Some(handle);
         self
     }
 
-    /// Handle ↓/j and ↑/k while this handle (or a child) is focused.
     pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self
     }
 
-    /// Called with the row the user clicked or moved to.
     pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self

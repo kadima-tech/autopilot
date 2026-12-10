@@ -1,10 +1,3 @@
-//! The General page's Virtual desktop panel: a switch that lets the
-//! project's runs test apps in a throwaway sandbox instead of the user's
-//! screen, and which kind of sandbox (Linux container, Linux micro VM or
-//! macOS VM). Each change saves the project's configuration with
-//! `project.update`; the wording and the payload are
-//! `autopilot_shared::projects::virtual_desktop`.
-
 use super::{panel, prose, ProjectsScreen};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, Project};

@@ -1,26 +1,4 @@
-/**
- * Holding the running API to its reference, the way smikkel's
- * `crates/api/tests/openapi.rs` does: start the real API, send it requests,
- * and fail when an answer is not documented exactly.
- *
- * "The real API" is what the control plane image runs: `autopilot-server`,
- * with its plugin host running the built-in plugins (docs/server.md).
- * `AUTOPILOT_SERVER_BIN` names a built binary;
- * without it the debug build is built (or found up to date) with cargo.
- *
- * - Every answer's status must be documented for that route, and its body
- *   must match the documented schema with no undocumented fields.
- * - A request the API accepted must fit the documented request body.
- * - When an area's test ends (`done()`), every response documented for that
- *   area must have been seen, unless it is marked `x-unverified: true`; and a
- *   response marked unverified that was seen must lose the mark. So the set
- *   of unverified responses only shrinks.
- *
- * The server runs in a process of its own over a fresh data directory, with a
- * throwaway git repository as its working directory so the updater can never
- * touch this checkout. The `401` every operator route documents is checked
- * for all of them at once by `auth.test.ts`.
- */
+/** Starts the real `autopilot-server` and fails when an answer is not documented exactly; the set of `x-unverified` responses only shrinks. */
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -75,7 +53,6 @@ function server(): string {
   return serverBinary;
 }
 
-/** Starts the control plane on a free port over a new data directory. */
 export async function startApi(env: Record<string, string> = {}): Promise<RunningApi> {
   const binary = server();
   const port = await freePort();
@@ -88,8 +65,7 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
     cwd,
     env: {
       PATH: process.env.PATH ?? "",
-      // The checkout whose plugins the server hosts; the working directory
-      // stays the throwaway one above.
+      // The checkout whose plugins the server hosts; the working directory stays the throwaway one.
       AUTOPILOT_REPO_ROOT: abs("."),
       HOME: home,
       PORT: String(port),
@@ -147,11 +123,7 @@ export interface CallOptions {
   headers?: Record<string, string>;
   /** Sent as `Authorization: Bearer …`. */
   token?: string;
-  /**
-   * For a route that streams (server-sent events): read the first chunk, then
-   * hang up. The body is that chunk's text; only the status and content type
-   * are checked against the reference.
-   */
+  /** For a server-sent events route: read the first chunk, then hang up; only status and content type are checked. */
   stream?: boolean;
 }
 
@@ -170,7 +142,6 @@ function operation(bundle: Bundle, method: string, template: string): OperationR
 
 export interface Contract {
   api: RunningApi;
-  /** Sends a request to a documented route and checks the answer against the reference. */
   call(method: string, template: string, options?: CallOptions): Promise<Answer>;
   /** `POST /api/commands`; returns the parsed answer, checked like any call. */
   command(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<Answer>;
@@ -182,10 +153,7 @@ export interface Contract {
   done(): void;
 }
 
-/**
- * Starts the API for one area's test. `areas` are the area files whose
- * responses `done()` holds the test to.
- */
+/** `areas` are the area files whose responses `done()` holds the test to. */
 export async function contract(t: { after(fn: () => Promise<void> | void): void }, areas: string[], env: Record<string, string> = {}): Promise<Contract> {
   const { bundle, validator } = reference();
   for (const area of areas) {

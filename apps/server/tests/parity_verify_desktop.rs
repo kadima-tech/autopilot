@@ -1,17 +1,3 @@
-//! A workstream's Verify steps, the step runs they start, the reviewer's
-//! Verify activity and the virtual desktop answer as the TypeScript handlers
-//! they replaced did.
-//!
-//! The steps and their refusals, and a live run of each kind of step (one
-//! that fails, one that passes, a service stopped with `DELETE`, a command
-//! that cannot start, and paging its output), are held to recordings made
-//! from the TypeScript handlers (`verify-steps`, `step-runs`). The Verify
-//! activity of a `workstream.verify` a scripted worker answers, and a
-//! scripted worker relaying a kept desktop's state, frame and input and the
-//! agent's desktop tool, are held to
-//! `tests/fixtures/parity/live/verify-desktop.json`, with the git access a
-//! Verify step's checkout lease token gets on `/api/git`.
-
 mod support;
 
 use std::sync::LazyLock;
@@ -27,13 +13,11 @@ use support::parity::{Check, command, compare_transcript, normalize};
 use support::worker::{admit, Worker, KEY, RUNTIME, SETTLE};
 use support::{start, Database, Server, TOKEN};
 
-/// An 8×8 PNG.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg==";
 const RUN_TOKEN: &str = "tok-desktop-run";
 
 static STEP_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"step_[0-9a-f]{16}").unwrap());
 
-/// What differs between two runs by design: step and request ids, and the server's port and data directory.
 struct Scrub {
     base: String,
     data_dir: String,
@@ -83,14 +67,12 @@ async fn seed(db: &PgPool, data_dir: &std::path::Path) {
     std::fs::create_dir_all(data_dir.join("worktrees/ws_verify/home")).unwrap();
 }
 
-/// One request to the side under test, observed scrubbed; answers the body as sent.
 async fn call(check: &mut Check<'_>, scrub: &Scrub, method: &str, path: &str) -> Value {
     let (status, body) = check.server.call(method, path, None).await;
     check.observe(&format!("{method} {}", scrub.text(path)), None, (status, scrub.value(&body)));
     body
 }
 
-/// Read a step run until it is no longer running or stopping, and observe that read.
 async fn settled(check: &mut Check<'_>, scrub: &Scrub, id: &str) -> Value {
     let path = format!("/api/step-runs/{id}");
     for _ in 0..200 {
@@ -146,7 +128,6 @@ async fn step_runs(server: &Server, scrub: &Scrub) -> Vec<String> {
     check.finish()
 }
 
-/// A request as clients send it: status, type and body.
 async fn request(server: &Server, method: &str, path: &str, body: Option<Value>, token: &str) -> Value {
     let mut request = server.http.request(method.parse().unwrap(), format!("{}{path}", server.base)).bearer_auth(token);
     if let Some(body) = body {
@@ -166,7 +147,6 @@ async fn request(server: &Server, method: &str, path: &str, body: Option<Value>,
     json!({ "status": status, "type": kind, "cache": cache, "body": body })
 }
 
-/// The steps of one live transcript.
 struct Transcript {
     scrub: Scrub,
     steps: Vec<Value>,
@@ -179,7 +159,6 @@ impl Transcript {
     }
 }
 
-/// A request the worker answers: it waits for the `kind` frame, then sends `reply` with that frame's request id.
 async fn relayed(server: &Server, worker: &mut Worker, kind: &str, http: (&str, &str, Option<Value>, &str), reply: Value) -> Value {
     let (method, path, body, token) = http;
     let answering = async {
@@ -192,7 +171,6 @@ async fn relayed(server: &Server, worker: &mut Worker, kind: &str, http: (&str, 
     answer
 }
 
-/// A request no worker frame answers; the worker listens a while to show none was sent.
 async fn unrelayed(server: &Server, worker: &mut Worker, http: (&str, &str, Option<Value>, &str)) -> Value {
     let (method, path, body, token) = http;
     let answer = request(server, method, path, body, token).await;
@@ -204,7 +182,6 @@ async fn verify_status(server: &Server) -> Value {
     request(server, "GET", "/api/workstreams/ws_verify/verify-status", None, TOKEN).await
 }
 
-/// The reviewer's Verify step on a computer that ran the work, and what `verify-status` says meanwhile.
 async fn verify_activity(server: &Server, worker: &mut Worker, t: &mut Transcript) {
     t.step("idle", verify_status(server).await, worker);
     let verify = command("workstream.verify", json!({ "workstreamId": "ws_verify", "action": "test" }));
@@ -230,7 +207,6 @@ async fn verify_activity(server: &Server, worker: &mut Worker, t: &mut Transcrip
     t.step("idle again", verify_status(server).await, worker);
 }
 
-/// A scripted worker relays a kept desktop's state, frame and input, and the agent's desktop tool.
 async fn desktop(server: &Server, db: &PgPool, worker: &mut Worker, t: &mut Transcript) {
     for statement in [
         "insert into runs (id, task_id, workstream_id, adapter, status, runtime_id) values ('run_desktop', 'task_desktop', 'ws_desktop', 'scripted', 'running', 'rt_parity')",
@@ -300,7 +276,6 @@ async fn desktop(server: &Server, db: &PgPool, worker: &mut Worker, t: &mut Tran
     t.step("the computer is offline", answer, worker);
 }
 
-/// What git can do on `/api/git` with a Verify step's checkout lease token, answered by one side.
 fn checkout_lease_git(server: &Server, work: &std::path::Path) -> Value {
     let run = |token: &str, repo: &str, args: &[&str]| {
         let auth = format!("http.extraHeader=Authorization: Bearer {token}");
@@ -345,7 +320,6 @@ async fn checkout_leases(server: &Server, db: &PgPool, data_dir: &std::path::Pat
     checkout_lease_git(server, &work)
 }
 
-/// Both groups held to their recordings, then the live transcript.
 async fn transcript() -> (Vec<String>, Vec<Value>) {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();

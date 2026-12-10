@@ -28,7 +28,7 @@ The stack uses a Postgres server reachable as `db` on an external overlay
 network named `shared` (`AUTOPILOT_DB_HOST` names another service) through
 `DATABASE_URL`, with its own `autopilot` role and database. Reasons:
 
-- PGlite is single-process with no cross-process locking. `acquireDataDirLock`
+- PGlite is single-process with no cross-process locking. `DataDirLock::acquire`
   guards it with a pid file, and every container's main process is pid 1, so
   the guard cannot tell two API containers apart. A real server removes the
   failure mode instead of relying on placement.

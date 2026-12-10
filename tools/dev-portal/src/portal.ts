@@ -1,8 +1,4 @@
-/**
- * The portal's table of contents, `docs/portal/portal.json`: which files are
- * pages, under which slug, in which section. The portal site
- * (`autopilot-web/apps/docs`) renders exactly these files.
- */
+/** The portal site (`autopilot-web/apps/docs`) renders exactly the files `docs/portal/portal.json` lists. */
 import type { Problem } from "./problem";
 import { exists, read, readJson } from "./repo";
 import { title } from "./markdown";
@@ -14,11 +10,7 @@ export interface PortalPage {
   slug: string;
   /** The Markdown file, relative to the repository root. */
   file?: string;
-  /**
-   * Instead of `file`: an OpenAPI document (the generated
-   * `docs/portal/reference/openapi.json`). The portal renders one page per
-   * tag under this slug, each endpoint with its parameters, body and responses.
-   */
+  /** Instead of `file`: an OpenAPI document, rendered as one page per tag under this slug. */
   openapi?: string;
   /** The sidebar label, when it should differ from the page's title. */
   label?: string;

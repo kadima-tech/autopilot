@@ -1,8 +1,4 @@
-//! The demo project a fresh install starts with. Port of `ensureSeed`
-//! (`apps/api/src/seed.ts`): a real git repository written into the data
-//! directory, its project and repository rows, its mirror, and the local
-//! runtime, from the contracts' `seed-project.json`. Idempotent: once any
-//! project exists the database is left strictly alone.
+//! Idempotent: once any project exists the database is left strictly alone.
 
 use std::path::Path;
 
@@ -28,7 +24,6 @@ async fn git(cwd: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// `ensureSeed`.
 pub async fn ensure_seed(db: &PgPool, data_dir: &Path) -> Result<()> {
     let existing: Option<String> = sqlx::query_scalar("select id from projects limit 1").fetch_optional(db).await?;
     if existing.is_some() {

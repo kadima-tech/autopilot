@@ -1,7 +1,4 @@
-//! GitHub's OAuth device flow and repository picker, as the web runs them
-//! (`GithubReconnect.tsx`, `startGithubOAuth` / `pollGithubOAuth` /
-//! `fetchGithubRepositories` / `fetchGithubOAuthStatus`). The device code and
-//! token stay on the server; only the short user code reaches the client.
+//! The device code and token stay on the server; only the short user code reaches the client.
 
 use crate::api::{encode, ApiClient, ApiError};
 use crate::de;
@@ -10,7 +7,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// One started device-flow attempt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceFlow {
     pub flow_id: String,
@@ -29,7 +25,6 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 impl DeviceFlow {
-    /// The `oauth/start` reply; an attempt missing its id, code or URL is refused.
     pub fn parse(body: &Value) -> Result<Self, String> {
         match (
             text(body, "flowId"),
@@ -51,7 +46,6 @@ impl DeviceFlow {
     }
 }
 
-/// One `oauth/:flowId/poll` answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OAuthPoll {
     Pending { interval_seconds: f64 },
@@ -76,7 +70,6 @@ impl OAuthPoll {
     }
 }
 
-/// `Math.max(5, Number(intervalSeconds) || 5)` seconds.
 pub fn poll_delay(interval_seconds: f64) -> Duration {
     let seconds = if interval_seconds.is_finite() && interval_seconds != 0. {
         interval_seconds
@@ -86,22 +79,16 @@ pub fn poll_delay(interval_seconds: f64) -> Duration {
     Duration::from_secs_f64(seconds.max(5.))
 }
 
-/// What the poll loop does after an answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    /// Poll again after this long.
     Wait(Duration),
-    /// Authorised: refresh, and tell the panel this sentence.
     Connected { reconnected: String },
-    /// The attempt is over (refused, expired, cancelled or unreachable).
     Stopped,
 }
 
-/// `GithubReconnect`'s state: the attempt in flight and its messages.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reconnect {
     pub flow: Option<DeviceFlow>,
-    /// Waiting for `oauth/start` to answer.
     pub starting: bool,
     pub note: Option<String>,
     pub error: Option<String>,
@@ -116,8 +103,6 @@ impl Reconnect {
         };
     }
 
-    /// Apply the `oauth/start` answer. `true` when an attempt began, so the
-    /// caller opens the verification page and starts polling at once.
     pub fn started(&mut self, result: Result<DeviceFlow, String>) -> bool {
         self.starting = false;
         match result {
@@ -137,8 +122,6 @@ impl Reconnect {
         }
     }
 
-    /// Apply a poll answer. An answer for an attempt that is no longer the
-    /// current one (cancelled, or replaced) is ignored.
     pub fn polled(&mut self, flow_id: &str, result: Result<OAuthPoll, String>) -> Step {
         if self.flow.as_ref().map(|f| f.flow_id.as_str()) != Some(flow_id) {
             return Step::Stopped;
@@ -182,7 +165,6 @@ impl Reconnect {
         self.note = Some("GitHub reconnect cancelled.".to_owned());
     }
 
-    /// `Reconnect failed. <error> <next step>`.
     pub fn failure(&self) -> Option<String> {
         let error = self.error.as_ref()?;
         Some(match &self.next_step {
@@ -192,7 +174,6 @@ impl Reconnect {
     }
 }
 
-/// A repository the connected account can link (`GithubRepository`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Repository {
@@ -215,7 +196,6 @@ pub struct RepositoryList {
     pub truncated: bool,
 }
 
-/// The picker's search: name or description, case-insensitive.
 pub fn filter_repositories<'a>(repositories: &'a [Repository], query: &str) -> Vec<&'a Repository> {
     let query = query.trim().to_lowercase();
     repositories
@@ -233,7 +213,6 @@ pub fn filter_repositories<'a>(repositories: &'a [Repository], query: &str) -> V
         .collect()
 }
 
-/// The `oauth/start` body.
 pub fn start_body(integration_id: Option<&str>, config: Value) -> Value {
     match integration_id {
         Some(id) => json!({ "integrationId": id, "config": config }),
@@ -252,7 +231,6 @@ pub fn repositories_path(project_id: &str, integration_id: Option<&str>) -> Stri
     }
 }
 
-/// The server's `error`, or `HTTP <status>` when it sent none, as the web shows.
 fn refusal(error: ApiError) -> String {
     match error {
         ApiError::Status { status, message } if message == "request failed" => {
@@ -262,12 +240,9 @@ fn refusal(error: ApiError) -> String {
     }
 }
 
-/// What `GET /api/integrations/github/oauth/status` reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OAuthStatus {
-    /// Whether the server can start the device flow.
     pub available: bool,
-    /// The install's already-authorized GitHub account, if any.
     pub account: Option<GithubAccount>,
 }
 
@@ -280,8 +255,6 @@ impl OAuthStatus {
     }
 }
 
-/// `GET /api/integrations/github/oauth/status`; unreachable reads as
-/// unavailable with no account.
 pub fn oauth_status(client: &ApiClient) -> OAuthStatus {
     client
         .get_json::<Value>("/api/integrations/github/oauth/status")

@@ -1,5 +1,4 @@
-// The core area (docs/api/core.yaml) against the running API. The API runs
-// with the operator token required, so the worker route's 401 can be seen.
+// The API runs with the operator token required, so the worker route's 401 can be seen.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract, type CallOptions } from "./harness";
@@ -13,7 +12,6 @@ test("core routes answer as documented", async (t) => {
   const call = (method: string, path: string, options: CallOptions = {}) => api.call(method, path, { token: TOKEN, ...options });
   const command = (type: string, payload: unknown, headers: Record<string, string> = {}) => api.command(type, payload, { token: TOKEN, headers });
 
-  // Commands: one that runs (with an image, to read back below), and refusals.
   const created = await command("task.create", {
     projectId: "proj_notes",
     title: "Pin notes",
@@ -33,7 +31,6 @@ test("core routes answer as documented", async (t) => {
   assert.equal(again.body.result.noteId, first.body.result.noteId);
   const noteId: string = first.body.result.noteId;
 
-  // Chats.
   const chat = "/api/chat/{surface}/{id}";
   const page = await call("get", chat, { params: { surface: "workstream", id: workstreamId }, query: { limit: 50 } });
   assert.equal(page.status, 200);
@@ -41,20 +38,17 @@ test("core routes answer as documented", async (t) => {
   assert.equal((await call("get", chat, { params: { surface: "workstream", id: "ws_missing" } })).status, 404);
   assert.equal((await call("get", chat, { params: { surface: "nope", id: "x" } })).status, 404);
 
-  // The image the task carried, by the id its chat entry names.
   const attachment = page.body.entries.flatMap((entry: { attachments?: Array<{ id: string }> }) => entry.attachments ?? [])[0];
   const image = await call("get", "/api/attachments/{id}", { params: { id: attachment.id } });
   assert.equal(image.status, 200);
   assert.equal(image.headers.get("content-type"), "image/png");
   assert.equal((await call("get", "/api/attachments/{id}", { params: { id: "att_missing" } })).status, 404);
 
-  // References.
   const references = await call("get", "/api/references", { query: { ids: `${workstreamId},${noteId},x_1` } });
   assert.deepEqual(references.body.references.map((reference: { id: string }) => reference.id), [workstreamId, noteId]);
   const tooMany = Array.from({ length: 101 }, (_, index) => `ws_${index}`).join(",");
   assert.equal((await call("get", "/api/references", { query: { ids: tooMany } })).status, 400);
 
-  // Snapshot, stream and workspace.
   const snapshot = await call("get", "/api/snapshot");
   assert.equal(snapshot.status, 200);
   assert.equal((await call("get", "/api/stream", { query: { cursor: snapshot.body.cursor }, stream: true })).status, 200);

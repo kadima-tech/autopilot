@@ -1,16 +1,4 @@
-//! Voice mode: the app listens for a wake phrase, takes a spoken command,
-//! sends its text to the voice agent, reads the reply aloud and follows the
-//! agent around the app.
-//!
-//! [`Voice`] is a pure state machine. The platform layer reports what
-//! happened (with the time it happened) and carries out the [`Action`]s it
-//! gets back; nothing here opens a microphone, a socket or a speaker.
-//!
-//! ```text
-//! Off ─ turn_on ─▶ Waiting ─ wake ─▶ Listening ─ utterance ─▶ Thinking ─ reply ─▶ Speaking
-//!                     ▲                 │  ▲                      │                  │
-//!                     └── 15 s quiet ───┘  └──── 15 s follow-up ──┴──── spoken ──────┘
-//! ```
+//! A pure state machine: the platform layer reports events and carries out the returned [`Action`]s.
 
 pub mod command;
 pub mod models;
@@ -34,39 +22,26 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 pub const WAKE_PHRASE: &str = "Hey Autopilot";
-/// The voice conversation: chat `{ surface: "supervisor", id: "voice" }`.
 pub const CHAT_ID: &str = "voice";
 /// Milliseconds on whatever clock the platform layer reads.
 pub type Millis = u64;
-/// How long the app listens without hearing speech, after the wake phrase and
-/// after it finishes a reply.
+/// Listening without speech, after the wake phrase and after a reply.
 pub const LISTEN_WINDOW: Millis = 15_000;
-/// A sent command with no reply by now is given up on.
 pub const REPLY_TIMEOUT: Millis = 120_000;
-/// Spoken when the agent's turn fails or is cancelled: such a turn has no
-/// final message of its own.
+/// A failed or cancelled turn has no final message of its own.
 pub const FAILED_LINE: &str = "Sorry, I could not finish that.";
 
-/// Why one exchange produced no text. The mode itself stays on.
+/// Why one exchange produced no text; the mode stays on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// macOS refused microphone access.
     PermissionDenied,
-    /// No input device, or capture could not start.
     NoMicrophone(String),
-    /// macOS refused speech recognition.
     SpeechAccessDenied,
-    /// Dictation is switched off in System Settings; Apple's recogniser
-    /// refuses to run without it.
+    /// Apple's recogniser refuses to run while Dictation is off.
     DictationOff,
-    /// Apple's recogniser cannot run here for another reason; the text says
-    /// which and what to do.
     DictationUnavailable(String),
-    /// The offline speech model is not on this Mac.
     ModelMissing,
-    /// The chosen speech-to-text engine is not ready; the text says what to do.
     NotSetUp(String),
-    /// The engine ran and failed.
     Transcription(String),
 }
 
@@ -83,7 +58,6 @@ impl Failure {
         }
     }
 
-    /// What the popover offers to do about it.
     pub fn remedy(&self) -> Option<Remedy> {
         match self {
             Failure::SpeechAccessDenied
@@ -95,13 +69,10 @@ impl Failure {
     }
 }
 
-/// A fix the app can carry out itself, offered as a button beside the
-/// problem. It is never taken without the press.
+/// Never taken without the user pressing its button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remedy {
-    /// Switch speech to text to the offline model.
     UseOfflineModel,
-    /// Download the missing models and start again.
     Retry,
 }
 
@@ -114,12 +85,10 @@ impl Remedy {
     }
 }
 
-/// Why voice mode cannot run at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unavailable {
     NoMicrophone(String),
     PermissionDenied,
-    /// The mode was on last time, but the models are gone.
     ModelsMissing,
     Downloading { percent: u8 },
     DownloadFailed(String),
@@ -127,7 +96,6 @@ pub enum Unavailable {
 }
 
 impl Unavailable {
-    /// The status bar's words.
     pub fn label(&self) -> String {
         match self {
             Unavailable::NoMicrophone(_) => "No microphone".into(),
@@ -152,7 +120,6 @@ impl Unavailable {
         }
     }
 
-    /// What the user can do about it.
     pub fn fix(&self) -> &'static str {
         match self {
             Unavailable::NoMicrophone(_) => "Connect or choose an input device in System Settings › Sound, then turn voice mode on again.",
@@ -183,14 +150,11 @@ impl From<Failure> for Unavailable {
     }
 }
 
-/// Where a sent command is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Thinking {
-    /// The clip is with the speech-to-text engine. `resume` is the listening
-    /// deadline to go back to when it hears no words.
+    /// `resume` is the listening deadline to return to when no words are heard.
     Transcribing { id: u64, resume: Millis },
-    /// The text is with the agent. `interjection` is something said meanwhile
-    /// that is being checked for "stop".
+    /// `interjection` is something said meanwhile, checked for "stop".
     Sent {
         since: Millis,
         interjection: Option<u64>,
@@ -202,19 +166,15 @@ pub enum State {
     #[default]
     Off,
     Unavailable(Unavailable),
-    /// Only the wake phrase is listened for.
     Waiting,
-    /// Capturing a command. `speaking` holds the deadline off while the user
-    /// is mid-sentence.
+    /// `speaking` holds the deadline off while the user is mid-sentence.
     Listening { deadline: Millis, speaking: bool },
     Thinking(Thinking),
-    /// A reply is being read aloud; capture is paused so the app does not
-    /// hear itself.
+    /// Capture is paused so the app does not hear itself.
     Speaking { id: u64 },
 }
 
 impl State {
-    /// The status bar's words. State is never shown by colour alone.
     pub fn label(&self) -> String {
         match self {
             State::Off => "Voice off".into(),
@@ -235,12 +195,10 @@ impl State {
         }
     }
 
-    /// The mode is on, whether or not it can run right now.
     pub fn is_on(&self) -> bool {
         !matches!(self, State::Off)
     }
 
-    /// A command, its reply or its follow-up window is in progress.
     pub fn in_exchange(&self) -> bool {
         matches!(
             self,
@@ -249,19 +207,15 @@ impl State {
     }
 }
 
-/// What the platform layer must do next, in order.
+/// Carried out by the platform layer in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Download the models, then report `models_ready` or `download_failed`.
     FetchModels,
-    /// Open the microphone and listen for the wake phrase.
     StartWake,
-    /// Close the microphone.
     StopWake,
-    /// Start buffering a command. After the wake phrase the buffer begins a
-    /// moment earlier, because the phrase is recognised after it ends.
+    /// After the wake phrase the buffer starts early: the phrase is recognised after it ends.
     StartCapture { after_wake: bool },
-    /// Stop buffering and throw the audio away.
     StopCapture,
     /// Hand what was buffered to speech to text; answer with `transcribed`.
     Transcribe { id: u64 },
@@ -269,7 +223,6 @@ pub enum Action {
         text: String,
         about: Option<VoiceTarget>,
     },
-    /// Ask the agent to stop its turn.
     StopTurn,
     /// Read `text` aloud; answer with `speech_finished(id)`.
     Speak { id: u64, text: String },
@@ -277,7 +230,6 @@ pub enum Action {
     Navigate(VoiceTarget),
 }
 
-/// A question the system wants to ask, and what it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Prompt {
     question: String,
@@ -292,17 +244,11 @@ pub struct Voice {
     /// What the system's question was about; sent with the user's answer.
     about: Option<VoiceTarget>,
     next_id: u64,
-    /// The last command heard, for the status bar's popover.
     pub heard: Option<String>,
-    /// The last reply, as the agent wrote it.
     pub reply: Option<String>,
-    /// Which tier gave the last reply and how long it took, when the server said.
     pub answered: Option<VoiceVia>,
-    /// Why the command being answered went to the agent, once the server says.
     pub route: Option<VoiceRoute>,
-    /// Why the last exchange ended without a reply.
     pub problem: Option<String>,
-    /// What the popover offers to do about `problem`.
     pub remedy: Option<Remedy>,
 }
 
@@ -316,7 +262,6 @@ impl Voice {
         self.remedy = remedy;
     }
 
-    /// The problem is dealt with; stop showing it.
     pub fn dismiss_problem(&mut self) {
         self.problem = None;
         self.remedy = None;
@@ -327,7 +272,6 @@ impl Voice {
         self.next_id
     }
 
-    /// The user turned the mode on (or retried). Missing models are fetched.
     pub fn turn_on(&mut self, models_present: bool) -> Vec<Action> {
         let startable = match &self.state {
             State::Off => true,
@@ -347,8 +291,7 @@ impl Voice {
         }
     }
 
-    /// The mode was on when the app last quit. Nothing is downloaded at
-    /// launch: that only ever follows the user turning the mode on.
+    /// Never downloads at launch: that only follows the user turning the mode on.
     pub fn restore(&mut self, models_present: bool) -> Vec<Action> {
         if models_present {
             self.turn_on(true)
@@ -369,7 +312,6 @@ impl Voice {
         actions
     }
 
-    /// Everything to stop for the state being left.
     fn halt(&self) -> Vec<Action> {
         match &self.state {
             State::Off | State::Unavailable(_) => Vec::new(),
@@ -407,7 +349,6 @@ impl Voice {
         }
     }
 
-    /// The microphone or the wake-phrase engine stopped working.
     pub fn engine_failed(&mut self, why: Unavailable) -> Vec<Action> {
         if !self.state.is_on() {
             return Vec::new();
@@ -419,8 +360,6 @@ impl Voice {
         actions
     }
 
-    /// The wake phrase was heard. It starts a command from anywhere, and
-    /// interrupts whatever the app was doing for the last one.
     pub fn wake(&mut self, now: Millis) -> Vec<Action> {
         let mut actions = match &self.state {
             State::Off | State::Unavailable(_) => return Vec::new(),
@@ -443,7 +382,6 @@ impl Voice {
         }
     }
 
-    /// The speaker paused long enough to count as finished.
     pub fn utterance_ended(&mut self) -> Vec<Action> {
         match self.state.clone() {
             State::Listening { deadline, .. } => {
@@ -469,7 +407,6 @@ impl Voice {
         }
     }
 
-    /// Speech to text answered request `id`. Late answers are ignored.
     pub fn transcribed(&mut self, id: u64, transcript: &str, now: Millis) -> Vec<Action> {
         let text = strip_wake_phrase(transcript);
         match self.state.clone() {
@@ -534,7 +471,6 @@ impl Voice {
         }
     }
 
-    /// Nothing but noise: keep the window that was open, if any of it is left.
     fn resume_listening(&mut self, deadline: Millis, now: Millis) -> Vec<Action> {
         if now >= deadline {
             return self.idle();
@@ -556,8 +492,7 @@ impl Voice {
         actions
     }
 
-    /// The agent's finished message. Outside an exchange it is a replay of
-    /// something old, and is not spoken.
+    /// Outside an exchange the message is a replay and is not spoken.
     pub fn reply(&mut self, text: &str, via: Option<VoiceVia>, now: Millis) -> Vec<Action> {
         let expected = matches!(
             self.state,
@@ -596,7 +531,6 @@ impl Voice {
         vec![Action::Speak { id, text }]
     }
 
-    /// The window after a reply, in which a follow-up needs no wake phrase.
     fn follow_up(&mut self, now: Millis) -> Vec<Action> {
         self.state = State::Listening {
             deadline: now + LISTEN_WINDOW,
@@ -605,8 +539,6 @@ impl Voice {
         vec![Action::StartCapture { after_wake: false }]
     }
 
-    /// The agent's turn failed or was cancelled, so no message is coming.
-    /// A short line says so, and the follow-up window opens after it.
     pub fn turn_failed(&mut self, why: impl Into<String>) -> Vec<Action> {
         if !matches!(self.state, State::Thinking(Thinking::Sent { .. })) {
             return Vec::new();
@@ -617,16 +549,13 @@ impl Voice {
         actions
     }
 
-    /// The server said the command went to the agent, and why. Kept only
-    /// while that command is being answered.
     pub fn routed(&mut self, route: VoiceRoute) {
         if matches!(self.state, State::Thinking(Thinking::Sent { .. })) {
             self.route = Some(route);
         }
     }
 
-    /// The agent pointed at something. Followed only during an exchange, so
-    /// a replayed event never moves the app.
+    /// Followed only during an exchange, so a replayed event never moves the app.
     pub fn focus(&self, target: VoiceTarget) -> Vec<Action> {
         if self.state.in_exchange() {
             vec![Action::Navigate(target)]
@@ -635,7 +564,6 @@ impl Voice {
         }
     }
 
-    /// The reply `id` finished playing (or its voice failed to start).
     pub fn speech_finished(&mut self, id: u64, now: Millis) -> Vec<Action> {
         if self.state != (State::Speaking { id }) {
             return Vec::new();
@@ -643,8 +571,7 @@ impl Voice {
         self.follow_up(now)
     }
 
-    /// The system starts an exchange: show `target`, ask `question`, listen.
-    /// It never interrupts: during an exchange it waits its turn.
+    /// Never interrupts: during an exchange the prompt is queued.
     pub fn prompt(&mut self, question: &str, target: VoiceTarget) -> Vec<Action> {
         let prompt = Prompt {
             question: question.trim().to_owned(),
@@ -669,8 +596,6 @@ impl Voice {
         actions
     }
 
-    /// The exchange is over: the next queued question, or back to the wake
-    /// phrase.
     fn idle(&mut self) -> Vec<Action> {
         self.about = None;
         match self.queue.pop_front() {
@@ -682,7 +607,7 @@ impl Voice {
         }
     }
 
-    /// Time passed. Call it a few times a second while the mode is on.
+    /// Call a few times a second while the mode is on.
     pub fn tick(&mut self, now: Millis) -> Vec<Action> {
         match self.state {
             State::Listening {
@@ -711,7 +636,6 @@ fn spoken_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// "Stop", "cancel" and their like, said as the whole utterance.
 pub fn is_stop(transcript: &str) -> bool {
     matches!(
         spoken_words(transcript).join(" ").as_str(),
@@ -720,9 +644,7 @@ pub fn is_stop(transcript: &str) -> bool {
     )
 }
 
-/// The command without a leading wake phrase or the tail of one: capture
-/// starts a moment before the phrase was recognised, so its end can be on
-/// the clip.
+/// Capture starts before the wake phrase is recognised, so its tail can be on the clip.
 pub fn strip_wake_phrase(transcript: &str) -> String {
     let mut rest = transcript.trim();
     for _ in 0..3 {
@@ -756,7 +678,6 @@ fn patterns() -> &'static [(Regex, &'static str)] {
             // Internal ids: a short prefix, `_`, then an opaque suffix.
             p(r"\b[a-z]{2,12}_[a-z0-9]*\d[a-z0-9_]{5,}\b", ""),
             p(r"\b[0-9a-f]{7,40}\b", ""),
-            // Anything long and opaque.
             p(r"\b[A-Za-z0-9+/_=-]{28,}\b", "a redacted value"),
         ]
     })
@@ -777,9 +698,6 @@ fn flatten(blocks: &[Block], out: &mut Vec<String>) {
     }
 }
 
-/// What may be spoken for an agent reply: prose only. Code and tables are
-/// left to the screen; URLs, internal ids and anything that looks like a
-/// secret are never read out. `None` when nothing speakable remains.
 pub fn speakable(reply: &str) -> Option<String> {
     let mut parts = Vec::new();
     flatten(&markdown::parse(reply), &mut parts);
@@ -791,8 +709,7 @@ pub fn speakable(reply: &str) -> Option<String> {
     (text.chars().any(char::is_alphanumeric)).then_some(text)
 }
 
-/// The newest finished agent message: its key and text. A reply is only
-/// final once no turn is running, so a half-written one is never spoken.
+/// A reply is final only once no turn is running.
 pub fn latest_reply(entries: &[ChatEntry], turn_running: bool) -> Option<(&str, &str)> {
     if turn_running {
         return None;
@@ -822,7 +739,6 @@ mod tests {
         voice
     }
 
-    /// Woken at `at`, with the command captured and handed to speech to text.
     fn transcribing(at: Millis) -> (Voice, u64) {
         let mut voice = waiting();
         voice.wake(at);
@@ -834,7 +750,6 @@ mod tests {
         (voice, id)
     }
 
-    /// A command sent at `at`, waiting for the agent.
     fn sent(at: Millis) -> Voice {
         let (mut voice, id) = transcribing(at);
         voice.transcribed(id, "what is blocked?", at);

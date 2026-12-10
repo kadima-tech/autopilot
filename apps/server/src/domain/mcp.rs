@@ -1,10 +1,4 @@
-//! `POST /api/mcp`, the MCP protocol for external clients: the stateless
-//! JSON-RPC transport (`apps/api/src/mcp-protocol.ts`) and its tools
-//! (`McpService`, `apps/api/src/domain/mcp.ts`). A client's bearer token is
-//! resolved before any method runs; every tool call, refused or not, is
-//! audited. `propose_work` goes through the PM's delegation ledger
-//! (`planning_actions::propose_external_work`), so the project's autonomy
-//! decides whether it starts.
+//! `POST /api/mcp`: every tool call, refused or not, is audited; `propose_work` goes through the PM's delegation ledger, so the project's autonomy decides whether it starts.
 
 use std::sync::LazyLock;
 
@@ -37,7 +31,7 @@ static MCP_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"apmcp_[A-Za-z0
 static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Bearer\s+\S+").unwrap());
 static SECRET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(token|secret|api[_-]?key)\s*[:=]\s*\S+").unwrap());
 
-/// A secret reaching a message by accident is redacted at the boundary (`redactMcpText`).
+/// A secret reaching a message by accident is redacted at the boundary.
 pub fn redact_mcp_text(value: &str) -> String {
     let text = MCP_TOKEN.replace_all(value, "[redacted MCP token]");
     let text = BEARER.replace_all(&text, "Bearer [redacted]");
@@ -48,7 +42,6 @@ fn refusal(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(McpRefusal(message.into()))
 }
 
-/// One HTTP answer of the endpoint.
 pub struct McpAnswer {
     pub status: u16,
     pub body: Option<Value>,
@@ -76,7 +69,7 @@ fn error_result(message: String) -> Value {
     json!({ "content": [{ "type": "text", "text": message }], "structuredContent": { "ok": false, "error": message }, "isError": true })
 }
 
-/// The stateless Streamable-HTTP-shaped transport: JSON-RPC over one POST, a batch or one request (`handleMcpRequest`).
+/// JSON-RPC over one POST, a batch or one request.
 pub async fn handle_mcp_request(p: &Planning<'_>, authorization: Option<&str>, body: Option<Value>) -> Result<McpAnswer> {
     let raw = js::trim(authorization.unwrap_or_default());
     let token = raw.split_once(char::is_whitespace).filter(|(scheme, rest)| scheme.eq_ignore_ascii_case("bearer") && !js::trim(rest).is_empty()).map(|(_, rest)| js::trim(rest));
@@ -176,7 +169,6 @@ async fn run_method(p: &Planning<'_>, client: &McpClient, method: &str, params: 
     }))
 }
 
-/* The tools */
 
 fn request_key_of(input: &Value) -> Option<String> {
     input.get("requestKey").and_then(Value::as_str).map(|key| js::truncate(key, 200))
@@ -220,7 +212,7 @@ fn audit_detail(name: &str, result: &Value) -> Value {
     }
 }
 
-/// One authenticated call, audited before the answer (`McpService.call`).
+/// Audited before the answer.
 async fn call(p: &Planning<'_>, client: &McpClient, name: &str, input: &Value) -> Result<Value> {
     let db = p.db();
     let known = mcp_tools().as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name));
@@ -252,7 +244,6 @@ async fn call(p: &Planning<'_>, client: &McpClient, name: &str, input: &Value) -
     }
 }
 
-/// Read a tool's arguments; a failure is refused with zod's message (`parseArgs`).
 fn args<T>(tool: &str, input: &Value, read: impl FnOnce(&mut Fields<'_>) -> T) -> Result<T> {
     let mut fields = Fields::new(Some(input));
     let value = read(&mut fields);
@@ -439,7 +430,7 @@ fn note_flags(fields: &mut Fields<'_>) -> NoteFlags {
     NoteFlags { promoted: fields.flag("includePromoted", false), dismissed: fields.flag("includeDismissed", false) }
 }
 
-/// Promotion archives a note, so an archived note with a promotion time is still promoted (`noteGroup`).
+/// Promotion archives a note, so an archived note with a promotion time is still promoted.
 fn note_group(note: &ProjectNoteSummary) -> &'static str {
     match note.status.as_str() {
         "raw" | "shaping" => "open",
@@ -570,7 +561,7 @@ async fn propose_work(p: &Planning<'_>, client: &McpClient, task_id: &str, objec
     Ok(json!({ "ok": true, "taskId": id, "actionId": result["actionId"], "status": result["status"], "outcome": result["outcome"], "message": result["message"] }))
 }
 
-/// A project made through `project.create`, granted to the client with the scopes of the grant that allowed it (`createProject`).
+/// Granted to the client with the scopes of the grant that allowed it.
 async fn create_project(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
     let db = p.db();
     let (name, description) = args("create_project", input, |f| {

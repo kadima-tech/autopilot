@@ -1,14 +1,4 @@
-//! Updating the app itself: the build this app is, the newest dev build the
-//! control plane reports (`GET /api/app-releases/dev`, from the GitHub
-//! plugin's `app-releases.ts`), whether to offer it, and installing it: the
-//! download is checked against its checksum, unpacked, checked for its bundle
-//! id, build number and signature, and only then swapped in for the running
-//! bundle, which is put back if the swap fails. Wording lives here; the
-//! engineering crate's `updates.rs` only renders it and relaunches.
-//!
-//! The stack updater (`/api/updates`) updates a source checkout; this one
-//! updates the bundle. Runs execute on workers, which the app never starts or
-//! stops, so an active run never holds an app update back.
+//! Runs execute on workers the app never starts or stops, so an active run never holds an app update back.
 
 use crate::api::{ApiClient, ApiResult};
 use serde::Deserialize;
@@ -37,8 +27,7 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// A whole build on a slow line.
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// What this app is. A build CI published has a build number; a local
-/// compile has none and is never offered an update over itself.
+/// A local compile has no build number and is never offered an update over itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildInfo {
     pub version: String,
@@ -47,8 +36,7 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
-    /// From the values `scripts/native-release.mjs` compiles in
-    /// (`AUTOPILOT_APP_VERSION`, `AUTOPILOT_APP_BUILD`, `AUTOPILOT_COMMIT`).
+    /// From what `scripts/native-release.mjs` compiles in.
     pub fn from_env(version: Option<&str>, build: Option<&str>, commit: Option<&str>) -> Self {
         let clean = |value: Option<&str>| value.map(str::trim).unwrap_or_default().to_owned();
         Self {
@@ -62,8 +50,7 @@ impl BuildInfo {
         self.build > 0
     }
 
-    /// The version bug reports carry: "0.1.42+42", or `local` (the crate's
-    /// own version) for a local compile.
+    /// "0.1.42+42", or `local` for a local compile.
     pub fn report_version(&self, local: &str) -> String {
         if self.is_published() {
             format!("{}+{}", self.version, self.build)
@@ -72,7 +59,6 @@ impl BuildInfo {
         }
     }
 
-    /// "Autopilot 0.1.42 (build 42 · abc1234)", or "a local build (abc1234)".
     pub fn label(&self) -> String {
         if self.is_published() {
             format!(
@@ -112,7 +98,6 @@ pub struct Asset {
     pub size: u64,
 }
 
-/// One published dev build.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Release {
@@ -136,7 +121,6 @@ impl Release {
     }
 }
 
-/// `GET /api/app-releases/dev`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DevBuilds {
@@ -147,14 +131,10 @@ pub fn fetch(client: &ApiClient) -> ApiResult<DevBuilds> {
     client.get_json(DEV_BUILDS_PATH)
 }
 
-/// What a check found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
-    /// Nothing newer than this build (or nothing published yet).
     UpToDate,
-    /// This app was compiled locally, so there is nothing to install over.
     LocalBuild { newest: Option<Release> },
-    /// A newer build.
     Available { release: Release },
 }
 
@@ -170,7 +150,6 @@ pub fn assess(current: &BuildInfo, answer: DevBuilds) -> Check {
     }
 }
 
-/// The dialog's sentence for a check.
 pub fn summary(current: &BuildInfo, check: &Check) -> String {
     match check {
         Check::UpToDate => format!(
@@ -196,20 +175,13 @@ pub fn summary(current: &BuildInfo, check: &Check) -> String {
     }
 }
 
-/// A failed check or install, with the reassurance that nothing changed.
 pub fn failure(reason: &str) -> String {
     format!("{}. {KEPT}", reason.trim().trim_end_matches('.'))
 }
 
-/// Whether the automatic check should open the dialog for `check`:
-/// only for a newer build the user has not already turned down.
 pub fn should_prompt(check: &Check, dismissed: Option<u64>) -> bool {
     matches!(check, Check::Available { release, .. } if Some(release.build) != dismissed)
 }
-
-/* ------------------------------------------------------------------ */
-/* Installing                                                          */
-/* ------------------------------------------------------------------ */
 
 /// The `.app` the running executable is in (`…/X.app/Contents/MacOS/bin`).
 pub fn bundle_of(executable: &Path) -> Option<PathBuf> {
@@ -240,7 +212,6 @@ impl<W: Write> Write for Hashing<W> {
     }
 }
 
-/// Download `release` to `dest` and check its size and checksum.
 pub fn download(client: &ApiClient, release: &Release, dest: &Path) -> Result<(), String> {
     let file = fs::File::create(dest).map_err(|e| format!("Could not save the download: {e}"))?;
     let mut sink = Hashing {
@@ -302,8 +273,6 @@ fn plist_value(app: &Path, key: &str) -> Result<String, String> {
     .map_err(|e| format!("The downloaded app has no {key}: {e}"))
 }
 
-/// The unpacked bundle is the one published: Autopilot's bundle id, the
-/// build number the release names, and an intact signature.
 pub fn check_bundle(app: &Path, release: &Release) -> Result<(), String> {
     if !app.join("Contents/Info.plist").is_file() {
         return Err("The download holds no Autopilot.app".to_owned());
@@ -342,9 +311,7 @@ fn sibling(app: &Path, suffix: &str) -> PathBuf {
     app.with_file_name(format!(".{name}.{suffix}"))
 }
 
-/// Put `staged` (beside `current`, same volume) where `current` is. The old
-/// bundle is moved aside first and moved back if the new one cannot take its
-/// place, so `current` is always one whole bundle.
+/// `staged` must be on the same volume; `current` is always one whole bundle.
 pub fn swap_bundle(current: &Path, staged: &Path) -> Result<(), String> {
     let backup = sibling(current, "previous");
     let _ = fs::remove_dir_all(&backup);
@@ -365,9 +332,7 @@ pub fn swap_bundle(current: &Path, staged: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Download, verify and install `release` over the bundle at `current`.
-/// `work` is a scratch directory (in Application Support); every failure
-/// leaves `current` as it was and removes what was staged.
+/// Every failure leaves `current` as it was and removes what was staged.
 pub fn install(
     client: &ApiClient,
     release: &Release,
@@ -413,16 +378,12 @@ pub fn install(
     result
 }
 
-/// `/bin/sh -c <script>` that waits for `pid` to exit, then starts
-/// `executable`: the new build opens only once this one has saved its state
-/// and gone.
+/// The new build opens only once this one has saved its state and exited.
 pub fn relaunch_script() -> &'static str {
     "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; shift; exec \"$@\""
 }
 
-/// Development harness (`--open-updates STATE`): a fixed running build and
-/// what a check found, so the dialog can be captured before any build is
-/// published. `None` for a state it does not know.
+/// Development harness for `--open-updates STATE`.
 pub fn preview(state: &str) -> Option<(BuildInfo, Result<Check, String>)> {
     let current = BuildInfo {
         version: "0.1.42".into(),
@@ -625,7 +586,6 @@ mod tests {
         assert_eq!(release.download_path(), "/api/app-releases/assets/1007");
     }
 
-    /// A scratch directory for one test.
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "autopilot-app-update-{name}-{}",
@@ -692,7 +652,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Serves `body` to every request, as the control plane streams a build.
     fn serve(body: Vec<u8>, status: &'static str) -> String {
         use std::io::{BufRead, BufReader};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -777,7 +736,6 @@ mod tests {
         fake_app(&current, 7);
         let client = ApiClient::new(serve(bytes.clone(), "200 OK"));
 
-        // Wrong checksum.
         let mut tampered = release(8);
         tampered.sha256 = "f".repeat(64);
         let error = install(&client, &tampered, &current, &dir.join("work")).unwrap_err();
@@ -786,7 +744,6 @@ mod tests {
             "{error}"
         );
 
-        // The right bytes, but not the build the release names.
         let mut mislabeled = release(9);
         mislabeled.sha256 = sha256_hex(&bytes);
         let error = install(&client, &mislabeled, &current, &dir.join("work")).unwrap_err();

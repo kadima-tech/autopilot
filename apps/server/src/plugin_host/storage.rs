@@ -1,6 +1,4 @@
-//! One plugin's data: JSON values in named collections, in `plugin_storage`.
-//! Port of `apps/plugin-host/src/plugins/storage.ts`. Every statement is bound to the
-//! plugin id the host supplies, never one the plugin names.
+//! Every statement is bound to the plugin id the host supplies, never one the plugin names.
 
 use std::sync::OnceLock;
 
@@ -21,7 +19,7 @@ fn named<'a>(what: &str, value: &'a str) -> Result<&'a str, String> {
     }
 }
 
-/// A stored value as the plugin put it; an old row stored as a JSON string is read as JSON.
+/// An old row stored as a JSON string is read as JSON.
 fn parse(value: Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -37,7 +35,6 @@ fn text(params: &Value, name: &str) -> String {
     }
 }
 
-/// A plugin's `storage.*` request, answered for `plugin_id`.
 pub async fn serve(db: &PgPool, plugin_id: &str, method: &str, params: &Value) -> Result<Value, String> {
     let (collection, key) = (text(params, "collection"), text(params, "key"));
     let fail = |err: sqlx::Error| err.to_string();
@@ -98,7 +95,6 @@ pub async fn serve(db: &PgPool, plugin_id: &str, method: &str, params: &Value) -
     }
 }
 
-/// Everything a plugin stored, removed when it is uninstalled.
 pub async fn clear(db: &PgPool, plugin_id: &str) -> sqlx::Result<()> {
     sqlx::query("delete from plugin_storage where plugin_id = $1").bind(plugin_id).execute(db).await?;
     Ok(())

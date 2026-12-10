@@ -1,14 +1,9 @@
-//! The app's screens and routes, the state file a window restores, and the
-//! optional stdin/stdout control channel (`--control`) that end-to-end checks
-//! use to drive and capture the window: [`Control`] in, [`ControlEvent`] out,
-//! newline-delimited JSON. A closed stdin ends a controlled process.
+//! `--control` speaks newline-delimited JSON; a closed stdin ends a controlled process.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// A view's route id: the name the layout gives one of its views
-/// (`autopilot://<id>`). The built-in layout's ids are constants here; a
-/// layout may add any others.
+/// `autopilot://<id>`; a layout may add ids beyond the built-in constants.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub struct ViewId(String);
@@ -20,8 +15,7 @@ impl ViewId {
     pub const DESIGN: &'static str = "design";
     pub const SETTINGS: &'static str = "settings";
 
-    /// A view id as typed or saved: trimmed, lowercased, with the names the
-    /// built-in views used to go by.
+    /// Trimmed, lowercased, with the names the built-in views used to go by.
     pub fn new(value: impl AsRef<str>) -> Self {
         let value = value.as_ref().trim().to_ascii_lowercase();
         Self(match value.as_str() {
@@ -77,7 +71,6 @@ impl fmt::Display for ViewId {
     }
 }
 
-/// A destination: a view plus, optionally, the workstream to select.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Route {
@@ -102,8 +95,7 @@ impl Route {
         }
     }
 
-    /// A stable identifier for this route in the native app, used in bug
-    /// reports and diagnostics.
+    /// Stable: used in bug reports and diagnostics.
     pub fn native_url(&self) -> String {
         let mut url = format!("autopilot://{}", self.view);
         if let Some(id) = &self.workstream_id {
@@ -117,20 +109,16 @@ impl Route {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Control {
-    /// Bring the window forward on this route (opening it if needed).
     Show {
         route: Route,
     },
     Hide,
     Quit,
-    /// Write a PNG of the surface window (macOS; no screen-recording permission
-    /// needed for a process's own window).
+    /// macOS; needs no screen-recording permission for a process's own window.
     Capture {
         path: String,
     },
-    /// Drive the window through GPUI's own event dispatch, for end-to-end
-    /// checks. A surface ignores it unless started with
-    /// `AUTOPILOT_NATIVE_TEST_INPUT=1`.
+    /// Ignored unless started with `AUTOPILOT_NATIVE_TEST_INPUT=1`.
     TestInput {
         input: TestInput,
     },
@@ -141,13 +129,11 @@ pub enum Control {
 pub enum TestInput {
     /// A left click at window coordinates in points.
     Click { x: f32, y: f32 },
-    /// Text typed into whatever has focus.
     Text { text: String },
     /// Space-separated keystrokes in GPUI syntax, e.g. `enter` or `cmd-enter`.
     Keys { keys: String },
     /// A scroll-wheel turn at window points; positive `dy` scrolls the content down.
     Scroll { x: f32, y: f32, dy: f32 },
-    /// Press at (`x`, `y`), move with the button held to (`to_x`, `to_y`), release.
     Drag {
         x: f32,
         y: f32,
@@ -164,31 +150,24 @@ pub enum ControlEvent {
     Ready { screen: ViewId },
 }
 
-/// What the window restores when it is started without a route (`--state`).
-/// Only the shell's own state is typed here; each view keeps its state as a
-/// JSON value under its view id ([`crate::view_state`]).
+/// Each view keeps its own state as JSON under its view id ([`crate::view_state`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ViewState {
     /// The selected project tab; `None` is All Projects.
     pub project_id: Option<String>,
-    /// The projects whose tabs are open, in tab order. Empty means no project
-    /// tabs, not "every project"; the tab bar is explicit membership.
+    /// In tab order; empty means no project tabs, not every project.
     pub open_projects: Vec<String>,
     /// The view the window showed last; `None` is the layout's default.
     pub screen: Option<ViewId>,
     /// The sub-view each project tab showed last, by project id.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_views: crate::navigation::RememberedViews,
-    /// Each view's own state, by view id.
     pub views: std::collections::BTreeMap<String, serde_json::Value>,
-    /// The workspace configuration last served, so the window opens on the
-    /// user's layout before the control plane answers.
+    /// Lets the window open on the user's layout before the control plane answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::layout::WorkspaceConfig>,
-    /// Voice mode: whether it is on and how it is set up.
     pub voice: crate::voice::VoiceSettings,
-    /// The sidebar and panel widths the user chose, per project.
     #[serde(skip_serializing_if = "crate::panel_sizes::PanelSizes::is_empty")]
     pub panel_sizes: crate::panel_sizes::PanelSizes,
 }
@@ -201,8 +180,7 @@ impl ViewState {
             .unwrap_or_default()
     }
 
-    /// A view's saved state, or its default when none (or an unreadable one)
-    /// was saved.
+    /// The default when none, or an unreadable one, was saved.
     pub fn view<T: serde::de::DeserializeOwned + Default>(&self, id: &str) -> T {
         self.views
             .get(id)

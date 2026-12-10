@@ -1,15 +1,4 @@
-//! A workstream run's events and completion. Port of
-//! `WorkstreamTurnSource.onEvent` and of `onComplete` up to
-//! `CommandService.completeRun`
-//! (`apps/api/src/domain/chat/sources/workstream.ts`).
-//!
-//! Events are appended here (`store::append_chat`) with the turn
-//! source's bookkeeping: the run's fetched base, the project MCP report, the
-//! checkpoint fold and the harness session row. A completion is fenced here
-//! (the lease ends before the pushed ref is read) and the pushed commit is
-//! fast-forwarded into the workstream's home; `run_completion.rs` finishes
-//! it. See "A workstream run's lifecycle with the plugin host" in
-//! `docs/server.md`.
+//! A completion is fenced here (the lease ends before the pushed ref is read); `run_completion.rs` finishes it.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -31,7 +20,6 @@ use crate::stream::publish_hint;
 
 static BASE_SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{40,64}$").expect("static pattern"));
 
-/// `onEvent` after the fence: the worker's event, stored with its bookkeeping.
 pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()> {
     note_resumed(db, lease).await?;
     let reported = message.get("event").cloned().unwrap_or(Value::Null);
@@ -93,8 +81,7 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
     Ok(())
 }
 
-/// `integratePushed`: move the workstream branch to what a git transport
-/// worker pushed, before the completion reads it. Why the work was not taken, if it was not.
+/// Answers why the work was not taken, if it was not.
 pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_sha: Option<&str>) -> Option<String> {
     let repo_id = git.get("repoId").and_then(Value::as_str).unwrap_or_default();
     let push_ref = git.get("pushRef").and_then(Value::as_str).unwrap_or_default();

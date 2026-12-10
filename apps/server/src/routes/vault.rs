@@ -1,8 +1,4 @@
-//! Settings reads: the accounts across harnesses, the vault, the vault
-//! settings screen, a project's vault and what rotating the vault key
-//! re-encrypts. Only the rotation read returns ciphertext, which the native
-//! app opens locally. The vault writes are commands (`domain::commands`);
-//! the account commands are still the TypeScript API's.
+//! Only the rotation read returns ciphertext, which the native app opens locally.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -18,7 +14,6 @@ async fn list_accounts(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&json!({ "accounts": accounts::list(&state.db).await? })))
 }
 
-/// The vault as the native app reads it for display and recovery.
 async fn read_vault(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&json!({ "vault": vault::vault(&state.db).await? })))
 }
@@ -27,8 +22,7 @@ async fn settings(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&vault::settings(&state.db).await?))
 }
 
-/// The native app opens each value locally, re-encrypts it under a new key
-/// and sends the result back as one command; no key or plaintext comes here.
+/// No key or plaintext comes here: the native app re-encrypts and sends the result back as one command.
 async fn rotation(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&vault::rotation(&state.db).await?))
 }
