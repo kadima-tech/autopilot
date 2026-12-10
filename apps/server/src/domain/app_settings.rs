@@ -4,6 +4,7 @@
 
 use autopilot_contracts::harness_settings::{effective_project_configuration, parse_harness_defaults};
 use autopilot_contracts::views::AppSettings;
+use autopilot_contracts::workstream_permissions::parse_workstream_permissions;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Row};
 
@@ -35,7 +36,7 @@ fn harness_order(value: &Value) -> Option<Vec<String>> {
 /// (`profile_settings`). Another profile's defaults never apply.
 pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
     let install = sqlx::query("select key, value from app_settings").fetch_all(db).await?;
-    let mut settings = AppSettings { auto_update: true, harness_fallback_order: None, harness_defaults: None, jev: None };
+    let mut settings = AppSettings { auto_update: true, harness_fallback_order: None, harness_defaults: None, workstream_permissions: None, jev: None };
     for row in install {
         let key: String = row.get("key");
         if key == "autoUpdate" {
@@ -57,6 +58,9 @@ pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
                     settings.harness_fallback_order = Some(order);
                 }
             }
+            profile_settings::WORKSTREAM_PERMISSIONS => {
+                settings.workstream_permissions = parse_workstream_permissions(&value).ok().filter(|stored| !stored.is_empty());
+            }
             _ => {}
         }
     }
@@ -77,7 +81,7 @@ pub async fn save_app_settings(
         if let Err(message) = crate::domain::jev_routing::save_install_jev_api_key(db, key.as_deref()).await {
             return Ok(Err(message.to_string()));
         }
-        let only_key = input.auto_update.is_none() && input.harness_fallback_order.is_none() && input.harness_defaults.is_none();
+        let only_key = input.auto_update.is_none() && input.harness_fallback_order.is_none() && input.harness_defaults.is_none() && input.workstream_permissions.is_none();
         if only_key {
             return Ok(Ok(app_settings_view(db).await?));
         }
@@ -98,6 +102,16 @@ pub async fn save_app_settings(
         match parse_harness_defaults(&Value::Object(defaults.clone())) {
             Ok(parsed) => profile.push((profile_settings::HARNESS_DEFAULTS, serde_json::to_value(parsed)?)),
             Err(message) => return Ok(Err(message)),
+        }
+    }
+    if let Some(permissions) = &input.workstream_permissions {
+        match parse_workstream_permissions(&Value::Object(permissions.clone())) {
+            Ok(parsed) if parsed.is_empty() => profile_settings::remove(db, &current(), profile_settings::WORKSTREAM_PERMISSIONS).await?,
+            Ok(parsed) => profile.push((profile_settings::WORKSTREAM_PERMISSIONS, serde_json::to_value(parsed)?)),
+            Err(message) => return Ok(Err(message)),
+        }
+        if install.is_none() && profile.is_empty() {
+            return Ok(Ok(app_settings_view(db).await?));
         }
     }
     if install.is_none() && profile.is_empty() {

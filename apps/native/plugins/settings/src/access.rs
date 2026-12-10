@@ -34,6 +34,7 @@ pub struct AccessPanel {
     dialog_error: Option<String>,
     note: Option<String>,
     investigations: Entity<crate::investigate::InvestigatePanel>,
+    permissions: Entity<crate::permissions::PermissionsPanel>,
     credential: Entity<TextInput>,
 }
 
@@ -48,8 +49,13 @@ impl AccessPanel {
             let client = client.clone();
             cx.new(|cx| crate::investigate::InvestigatePanel::new(client, cx))
         };
+        let permissions = {
+            let client = client.clone();
+            cx.new(|cx| crate::permissions::PermissionsPanel::new(client, cx))
+        };
         let mut panel = Self {
             investigations,
+            permissions,
             credential,
             client,
             entries: Vec::new(),
@@ -71,6 +77,7 @@ impl AccessPanel {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.investigations.update(cx, |panel, cx| panel.refresh(cx));
+        self.permissions.update(cx, |panel, cx| panel.refresh(cx));
         self.loading = true;
         screen::fetch(
             &self.client,
@@ -487,6 +494,7 @@ impl Render for AccessPanel {
             .children(self.error.clone().filter(|_| !self.entries.is_empty()).map(Banner::error))
             .child(body)
             .child(self.investigations.clone())
+            .child(self.permissions.clone())
             .children(self.confirm.clone().map(|confirm| self.dialog(&confirm, cx)))
     }
 }

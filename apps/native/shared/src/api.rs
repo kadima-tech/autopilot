@@ -8,6 +8,7 @@ use crate::harness_credentials::{
     VaultDeviceView, VaultRecipient, VaultRotationView, VaultSettingsView, VaultView,
 };
 use crate::routing;
+use autopilot_contracts::workstream_permissions::WorkstreamPermissions;
 pub use autopilot_contracts::project_vault::{
     ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, RepositoryOwnersForge,
     RepositoryOwnersView,
@@ -1953,6 +1954,24 @@ impl ApiClient {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default())
+    }
+
+    pub fn workstream_permissions(&self) -> ApiResult<WorkstreamPermissions> {
+        let settings: Value = self.get_json("/api/settings")?;
+        Ok(settings
+            .get("workstreamPermissions")
+            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_workstream_permissions(&self, permissions: &WorkstreamPermissions) -> Result<(), String> {
+        run_command(
+            self,
+            "app.settings.update",
+            serde_json::json!({ "workstreamPermissions": permissions }),
+            "Could not save the workstream permissions.",
+        )
+        .map(drop)
     }
 
     /// Waits as long as the control plane does (10 minutes): npm may take that long.

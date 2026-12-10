@@ -57,6 +57,7 @@ pub mod terminal;
 pub mod text;
 pub mod theme;
 pub mod usage;
+pub mod workstream_permissions;
 pub mod vault_store;
 pub mod vendor_login;
 pub mod verify;

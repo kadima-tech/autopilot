@@ -9,6 +9,7 @@ use autopilot_contracts::credential_broker::{profile_billing_mode, project_billi
 use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::views::{project_harness_policy, WorkstreamKind};
+use autopilot_contracts::workstream_permissions::{PermissionAccess, PermissionArea};
 use autopilot_contracts::virtual_desktop::project_virtual_desktop;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChat, LeaseChatOptions, LeaseToolUrls};
 use autopilot_contracts::chat::{ChatSession, ChatSurface, ChatWorkspace};
@@ -810,7 +811,11 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
             tx.commit().await?;
         }
     }
-    if let Some(project_id) = &project_id {
+    let memory_blocked = match &project_id {
+        Some(project_id) => crate::domain::workstream_permissions::blocked_for_project(db, project_id, WorkstreamKind::from_stored(text(&project, "kind").as_deref()), PermissionArea::Memory, PermissionAccess::Read).await?,
+        None => None,
+    };
+    if let Some(project_id) = project_id.as_ref().filter(|_| memory_blocked.is_none()) {
         let query = autopilot_contracts::js::truncate(
             &format!("{}\n{}", text_or(run, "task_title", "undefined"), text_or(run, "task_objective", "")),
             400,
@@ -823,6 +828,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         .await?;
         let note = autopilot_contracts::js::to_string(snapshot.get("note")).unwrap_or_default();
         objective = [objective.as_str(), "", note.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
+    }
+    if let Some(refusal) = &memory_blocked {
+        objective = format!("{objective}\n\nProject memory is withheld from this run. {refusal}");
     }
     task.insert("objective".into(), json!(objective));
 

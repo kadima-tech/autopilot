@@ -28,6 +28,7 @@ pub fn app(state: AppState) -> Router {
         .merge(routes::stream())
         .merge(routes::plugin_host())
         // Inside auth: it reads the profile the operator check resolved.
+        .route_layer(from_fn_with_state(state.clone(), domain::workstream_permissions::guard))
         .route_layer(from_fn_with_state(state.clone(), profile_scope::guard))
         .route_layer(from_fn_with_state(state.clone(), auth::require_operator))
         // Outside auth, so a refusal carries the CORS headers too.

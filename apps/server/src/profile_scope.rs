@@ -227,6 +227,25 @@ fn has_json_body(request: &Request) -> bool {
             .is_some_and(|kind| kind.to_ascii_lowercase().contains("json"))
 }
 
+/// A JSON body, read once and put back so the handler still receives it.
+pub async fn buffered_json(request: Request) -> Result<(Request, Option<Value>), Box<Response>> {
+    if !has_json_body(&request) {
+        return Ok((request, None));
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return Err(Box::new(error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large")));
+    };
+    let value = serde_json::from_slice::<Value>(&bytes).ok();
+    Ok((Request::from_parts(parts, Body::from(bytes)), value))
+}
+
+/// The token a tool call carries: a bearer header, or `token` in the body.
+pub fn run_token(request: &Request, body: Option<&Value>) -> Option<String> {
+    let bearer = request.headers().get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer ")).map(str::to_owned);
+    bearer.or_else(|| body.and_then(|body| body.get("token")).and_then(Value::as_str).map(str::to_owned))
+}
+
 /// A run's tool token acts as its run's profile, a PM turn's as its project's, the voice agent's as the Head of Product's.
 async fn token_profile(db: &PgPool, path: &str, token: Option<&str>) -> sqlx::Result<Option<String>> {
     if path.starts_with("/api/voice/tools/") {
@@ -259,30 +278,17 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     }
     let mut ids = Vec::new();
     ids_in_uri(&path, request.uri().query(), &mut ids);
-    let mut body_token = None;
-    let request = if has_json_body(&request) {
-        let (parts, body) = request.into_parts();
-        let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
-            return error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
-        };
-        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-            ids_in_value(&value, &mut ids);
-            body_token = value.get("token").and_then(Value::as_str).map(str::to_owned);
-        }
-        Request::from_parts(parts, Body::from(bytes))
-    } else {
-        request
+    let (request, body) = match buffered_json(request).await {
+        Ok(buffered) => buffered,
+        Err(refused) => return *refused,
     };
+    if let Some(value) = &body {
+        ids_in_value(value, &mut ids);
+    }
     let profile = match operator {
         Some(profile) => profile,
         None => {
-            let bearer = request
-                .headers()
-                .get(header::AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.strip_prefix("Bearer "))
-                .map(str::to_owned);
-            match token_profile(&state.db, &path, bearer.or(body_token).as_deref()).await {
+            match token_profile(&state.db, &path, run_token(&request, body.as_ref()).as_deref()).await {
                 Ok(Some(profile)) => profile,
                 Ok(None) => return next.run(request).await,
                 Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
