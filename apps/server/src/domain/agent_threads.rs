@@ -68,6 +68,7 @@ pub async fn ensure_pm_conversation(db: &PgPool, project_id: &str) -> sqlx::Resu
 
 /// Returns the asking chat to wake when this call recorded the answer.
 async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyhow::Result<Option<(String, String)>> {
+    let mut tx = db.begin().await?;
     let Some(exchange) = sqlx::query(&format!(
         "update agent_exchanges set status=$2,answer=$3,error=$4,answered_at=now() where id=$1 and status in {OPEN} returning thread_id, question"
     ))
@@ -75,15 +76,14 @@ async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyho
     .bind(if ok { "answered" } else { "failed" })
     .bind(ok.then_some(text))
     .bind((!ok).then_some(text))
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?
     else {
         return Ok(None);
     };
     let thread_id: String = exchange.try_get("thread_id")?;
     let question: String = exchange.try_get("question")?;
-    let thread = sqlx::query("select * from agent_threads where id=$1").bind(&thread_id).fetch_one(db).await?;
-    sqlx::query("update agent_threads set updated_at=now() where id=$1").bind(&thread_id).execute(db).await?;
+    let thread = sqlx::query("update agent_threads set updated_at=now() where id=$1 returning *").bind(&thread_id).fetch_one(&mut *tx).await?;
     let asker_surface: String = thread.try_get("asker_surface")?;
     let asker_chat: String = thread.try_get("asker_chat_id")?;
     let answerer_name: String = thread.try_get("answerer_name")?;
@@ -102,7 +102,6 @@ async fn answered(db: &PgPool, exchange_id: &str, ok: bool, text: &str) -> anyho
         _ => None,
     };
     let answerer = (thread.try_get::<String, _>("answerer_surface")?, thread.try_get::<String, _>("answerer_chat_id")?);
-    let mut tx = db.begin().await?;
     store::append_chat(&mut tx, surface, &asker_chat, None, AGENT_REPLY_EVENT, &payload, "local-user").await?;
     for (hint_surface, id) in main.iter().chain(std::iter::once(&answerer)) {
         crate::stream::publish(&mut tx, &chat_hint(hint_surface, id)).await?;

@@ -129,21 +129,17 @@ fn push_history(
     by: &str,
     reference: &str,
     at: &str,
-    before: Option<&str>,
-    after: Option<&str>,
+    (before, after): (&str, &str),
 ) {
     let mut entry = json!({ "field": field, "change": change, "by": by, "at": at });
     if !reference.is_empty() {
         entry["ref"] = json!(reference);
     }
-    if let Some(before) = before
-        .map(js::trim)
-        .filter(|before| !before.is_empty() && secret_problem(before).is_none())
-    {
-        entry["before"] = json!(js::truncate(before, MAX_HISTORY_BEFORE));
-    }
-    if let Some(after) = after.map(js::trim).filter(|after| !after.is_empty() && secret_problem(after).is_none()) {
-        entry["after"] = json!(js::truncate(after, MAX_HISTORY_BEFORE));
+    for (key, text) in [("before", before), ("after", after)] {
+        let text = js::trim(text);
+        if !text.is_empty() && secret_problem(text).is_none() {
+            entry[key] = json!(js::truncate(text, MAX_HISTORY_BEFORE));
+        }
     }
     let mut history = match playbook.get(HISTORY_KEY) {
         Some(Value::Array(items)) => items.clone(),
@@ -201,8 +197,7 @@ pub fn record_playbook_entry(configuration: Option<&Value>, input: &Map<String, 
         source.by,
         source.run_id,
         source.at,
-        Some(&before),
-        Some(&command),
+        (&before, &command),
     );
     playbook.insert(field.clone(), json!(command));
     let mut record = json!({ "by": source.by, "runId": source.run_id, "workstreamId": source.workstream_id, "at": source.at });
@@ -321,8 +316,7 @@ pub fn apply_pm_update(
             "pm",
             source.turn_id,
             source.at,
-            Some(&before),
-            Some(&text),
+            (&before, &text),
         );
         playbook.insert(field.into(), json!(text));
         let mut record =
@@ -484,7 +478,7 @@ pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<
             } else {
                 "replaced"
             };
-            push_history(&mut playbook, field, change, "user", "", &at, Some(&was), Some(&now));
+            push_history(&mut playbook, field, change, "user", "", &at, (&was, &now));
         }
     }
     if !kept.is_empty() {
