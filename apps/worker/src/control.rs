@@ -253,6 +253,10 @@ async fn handle_workspaces_release(shared: Arc<Shared>, ids: Vec<String>) {
     if ids.is_empty() {
         return;
     }
+    // Their assignments in the project's services go with them, and the containers of their own.
+    for note in crate::services::release_workstreams(&ids).await {
+        shared.log(&note);
+    }
     let busy: HashSet<String> = shared.active.lock().unwrap_or_else(|p| p.into_inner()).values().map(|run| run.workstream_id.clone()).collect();
     let released = release_git_worktrees(&shared.git, &ids, &busy).await;
     if !released.is_empty() {
@@ -343,6 +347,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let protocol = if ok.protocol.unwrap_or(1) >= 2 { 2 } else { 1 };
             shared.protocol.store(protocol, Ordering::Relaxed);
             shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
+            // A report sent while the worker was away was lost: send each project's services again.
+            tokio::spawn(crate::services::report_all());
             if let Some(approval) = ok.approval.as_ref() {
                 let fingerprint = approval.fingerprint.clone().unwrap_or_else(|| shared.identity.fingerprint.clone());
                 shared.log(&match approval.state {
