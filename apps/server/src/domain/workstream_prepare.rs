@@ -17,7 +17,7 @@ pub fn prepare(hub: Arc<WorkerHub>, workstream_id: String) {
     if !hub.start_preparing(&workstream_id) {
         return;
     }
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         if let Err(err) = prepared(&hub, &workstream_id).await {
             eprintln!("[server] repository preparation of {workstream_id} did not settle: {err:#}");
         }

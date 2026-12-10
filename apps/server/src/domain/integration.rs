@@ -418,7 +418,7 @@ fn sync_interval() -> Option<Duration> {
 
 pub fn start_change_sync(core: Core) {
     let Some(interval) = sync_interval() else { return };
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         let mut reported: HashMap<String, String> = HashMap::new();
         loop {
             if let Err(error) = sync_all(&core, &mut reported).await {

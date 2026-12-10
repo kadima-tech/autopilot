@@ -16,6 +16,7 @@ use crate::domain::worker_hub::WorkerHub;
 use crate::domain::workstream_grant::{self, ClaimOptions};
 use crate::domain::planning_turns;
 use crate::domain::supervisor_turns::{self, SUPERVISOR};
+use crate::profile_scope;
 
 pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
@@ -222,7 +223,8 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
             fleet_mirror: fleet.mirror,
             incarnation: slot.incarnation.as_deref(),
         };
-        if let Some(lease) = workstream_grant::claim_run(hub, &options, &run_id).await? {
+        // Leased acting as the run's profile: its accounts, credentials and settings, never another's.
+        if let Some(lease) = profile_scope::for_owner(db, &run_id, workstream_grant::claim_run(hub, &options, &run_id)).await?? {
             return Ok(Some(lease));
         }
     }
@@ -240,7 +242,9 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
         if turn.workstream_id.as_ref().is_some_and(|id| busy.contains(id)) {
             continue;
         }
-        if let Some(mut lease) = node_turns::claim_turn(hub.db(), &context.plugin_host, (&context.data_dir, &context.public_url), &slot.runtime_id, node_turns::Reaches { git: slot.git, forge_workspace: slot.forge_workspace }, &turn.id).await? {
+        let reaches = node_turns::Reaches { git: slot.git, forge_workspace: slot.forge_workspace };
+        let claimed = node_turns::claim_turn(hub.db(), &context.plugin_host, (&context.data_dir, &context.public_url), &slot.runtime_id, reaches, &turn.id);
+        if let Some(mut lease) = profile_scope::for_owner(hub.db(), &turn.id, claimed).await?? {
             if slot.git {
                 lease["workspace"]["transport"] = json!("git");
             }

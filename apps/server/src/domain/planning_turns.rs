@@ -835,7 +835,19 @@ struct Claimed {
     configuration: Value,
 }
 
-/// The oldest queued turn this runtime's adapters run; one whose account cannot travel here waits for another, one that cannot run at all fails.
+/// What one queued turn came to: a lease, a turn to pass over, or the end of
+/// this claim.
+enum Next {
+    Lease(Value),
+    Skip,
+    Stop,
+}
+
+/// `PlanningService.lease`: lease the oldest queued planning turn this
+/// runtime's adapters run, or `None`. A turn whose account cannot travel to
+/// this runtime waits for another; one that cannot run at all fails. Each
+/// turn is leased acting as its project's profile, so it runs on that
+/// profile's harness accounts and settings.
 pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
     let db = hub.db();
     for turn in turn_store::queued_turn_rows(db, SURFACES, 30).await? {
@@ -843,54 +855,65 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
         if !slot.adapters.iter().any(|offered| offered.as_str() == Some(adapter.as_str())) {
             continue;
         }
-        let turn_id = text(&turn, "id").unwrap_or_default();
-        let c = conversation(db, &text(&turn, "conversation_id").unwrap_or_default()).await?;
-        let stored: Value = sqlx::query_scalar::<_, Option<Value>>("select configuration from projects where id=$1")
-            .bind(&c.project_id)
-            .fetch_optional(db)
-            .await?
-            .flatten()
-            .unwrap_or(Value::Null);
-        let configuration = Value::Object(effective_configuration(db, &stored).await?);
-        let policy = project_harness_policy(&configuration);
-        let account = id(&turn, "profile_id").or_else(|| project_harness_account(&policy, &adapter).map(str::to_string));
-        let (profile_id, profile) = match check_planning_access(db, &policy, &adapter, account.as_deref(), &accounts::configured(db).await?).await? {
-            Ok(found) => found,
-            Err(error) => {
-                finish(hub, &turn_id, "failed", "", Some(&format!("Error: {error}"))).await?;
-                return Err(anyhow!(error));
-            }
-        };
-        let delivered = lease_credential_for(db, slot.runtime_id, profile_id.as_deref()).await?;
-        if !delivered.ok {
-            let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
-            if turn_store::note_waiting(db, &turn_id, &reason).await? {
-                event(db, c.surface(), &c.id, Some(&turn_id), "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
-            }
-            continue;
-        }
-        let lease_id = new_id("please");
-        let mut secret = [0u8; 32];
-        getrandom::getrandom(&mut secret)?;
-        let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
-        let Some(epoch) = turn_store::claim_turn(db, &turn_id, slot.runtime_id, &lease_id, Some(&token), None).await? else { continue };
-        let claimed = Claimed { turn, c, lease_id, token, epoch, profile, profile_id, credential: delivered.credential, configuration };
-        let canvas = claimed.c.kind() == "canvas";
-        let built = if canvas { canvas_lease(hub, &claimed, slot).await } else { planning_lease(hub, &claimed, slot).await };
-        match built {
-            Ok(Some(lease)) => return Ok(Some(lease)),
-            Ok(None) if canvas => return Ok(None),
-            Ok(None) => continue,
-            Err(err) => {
-                finish(hub, &turn_id, "failed", "", Some(&thrown(&err))).await?;
-                return Err(err);
-            }
+        let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
+        match crate::profile_scope::for_owner(db, &conversation_id, claim_one(hub, slot, turn, adapter)).await?? {
+            Next::Lease(lease) => return Ok(Some(lease)),
+            Next::Skip => continue,
+            Next::Stop => return Ok(None),
         }
     }
     Ok(None)
 }
 
-/// Kept to what the turn's surface allows.
+/// One queued turn of [`claim`]: its account, the claim and the lease.
+async fn claim_one(hub: &WorkerHub, slot: &Slot<'_>, turn: Row, adapter: String) -> Result<Next> {
+    let db = hub.db();
+    let turn_id = text(&turn, "id").unwrap_or_default();
+    let c = conversation(db, &text(&turn, "conversation_id").unwrap_or_default()).await?;
+    let stored: Value = sqlx::query_scalar::<_, Option<Value>>("select configuration from projects where id=$1")
+        .bind(&c.project_id)
+        .fetch_optional(db)
+        .await?
+        .flatten()
+        .unwrap_or(Value::Null);
+    let configuration = Value::Object(effective_configuration(db, &stored).await?);
+    let policy = project_harness_policy(&configuration);
+    let account = id(&turn, "profile_id").or_else(|| project_harness_account(&policy, &adapter).map(str::to_string));
+    let (profile_id, profile) = match check_planning_access(db, &policy, &adapter, account.as_deref(), &accounts::configured(db).await?).await? {
+        Ok(found) => found,
+        Err(error) => {
+            finish(hub, &turn_id, "failed", "", Some(&format!("Error: {error}"))).await?;
+            return Err(anyhow!(error));
+        }
+    };
+    let delivered = lease_credential_for(db, slot.runtime_id, profile_id.as_deref()).await?;
+    if !delivered.ok {
+        let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
+        if turn_store::note_waiting(db, &turn_id, &reason).await? {
+            event(db, c.surface(), &c.id, Some(&turn_id), "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
+        }
+        return Ok(Next::Skip);
+    }
+    let lease_id = new_id("please");
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret)?;
+    let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+    let Some(epoch) = turn_store::claim_turn(db, &turn_id, slot.runtime_id, &lease_id, Some(&token), None).await? else { return Ok(Next::Skip) };
+    let claimed = Claimed { turn, c, lease_id, token, epoch, profile, profile_id, credential: delivered.credential, configuration };
+    let canvas = claimed.c.kind() == "canvas";
+    let built = if canvas { canvas_lease(hub, &claimed, slot).await } else { planning_lease(hub, &claimed, slot).await };
+    match built {
+        Ok(Some(lease)) => Ok(Next::Lease(lease)),
+        Ok(None) if canvas => Ok(Next::Stop),
+        Ok(None) => Ok(Next::Skip),
+        Err(err) => {
+            finish(hub, &turn_id, "failed", "", Some(&thrown(&err))).await?;
+            Err(err)
+        }
+    }
+}
+
+/// The tools a turn's role is granted, kept to what its surface allows (`resolveLeaseToolGrants`, `grantsForSurface`).
 async fn tools_for(hub: &WorkerHub, project_id: &str, role: &str, surface: ChatSurface, endpoints: Vec<(&str, Option<String>)>) -> Result<ResolvedLeaseTools> {
     let context = context_of(hub)?;
     let plugin_tools = context.plugin_host.lease_tools(project_id).await;

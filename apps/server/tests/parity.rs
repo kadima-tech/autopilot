@@ -411,9 +411,16 @@ async fn settings(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     sqlx::query(
         "insert into app_settings (key, value) values
            ('jev:apiKey', '{\"apiKey\": \" saved \"}'),
-           ('autoUpdate', 'false'),
-           ('harnessFallbackOrder', '[\" codex \", \"claude\", \"codex\"]')
+           ('autoUpdate', 'false')
          on conflict (key) do update set value = excluded.value",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into profile_settings (owner_profile_id, key, value) values
+           ('profile_default', 'harnessFallbackOrder', '[\" codex \", \"claude\", \"codex\"]')
+         on conflict (owner_profile_id, key) do update set value = excluded.value",
     )
     .execute(db)
     .await
@@ -1679,7 +1686,7 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     check.same("GET", "/api/projects/proj_mcpc/mcps", None).await;
     let stored = "select provider, name, enabled, config->>'value' as value, config->>'setBy' as set_by from project_integrations
                    where project_id = 'proj_mcpc' order by name";
-    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from app_settings where key like 'config:mcp:%' order by key";
+    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from profile_settings where key like 'config:mcp:%' order by key";
     check.observe("stored values", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
     check.same("POST", "/api/commands", Some(value(&secret_request, "mine", "project"))).await;
     check.observe("stored values after a move", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
@@ -1693,7 +1700,7 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     }
     check.observe("stored values after a revoke", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
     sqlx::query("delete from configuration_requests where id = $1").bind(&secret_request).execute(db).await.unwrap();
-    sqlx::query("insert into app_settings (key, value) values ($1, '{\"value\": \"acct\", \"setBy\": \"someone\", \"setAt\": \"2026-11-01T00:00:00.000Z\"}'::jsonb)")
+    sqlx::query("insert into profile_settings (owner_profile_id, key, value) values ('profile_default', $1, '{\"value\": \"acct\", \"setBy\": \"someone\", \"setAt\": \"2026-11-01T00:00:00.000Z\"}'::jsonb)")
         .bind(format!("config:mcp:{docs_id}:SECRET"))
         .execute(db)
         .await

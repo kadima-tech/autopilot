@@ -1,8 +1,12 @@
-use std::sync::OnceLock;
+//! The Engineering container's `ci.failed` handler (`handleBranchFailed` in
+//! `apps/plugin-host/src/domain/ci-responder.ts`) with the wording and the secret
+//! redaction it sends (`branchFixMessage`, `redactSecrets`). The CI
+//! responder that watches the branches and decides to send it is the native
+//! CI plugin (`crate::plugins::ci_responder`), which delivers `ci.failed`
+//! through the workflow.
 
 use anyhow::Result;
 use autopilot_contracts::js;
-use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::domain::hosted_commands::Reach;
@@ -12,38 +16,11 @@ pub const BRANCH_ATTEMPTS: f64 = 2.0;
 pub(crate) const LOG_CHARS: usize = 4_000;
 pub(crate) const OBJECTIVE_CHARS: usize = 16_000;
 
-fn secret_patterns() -> &'static [Regex] {
-    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        [
-            r"gh[pousr]_[A-Za-z0-9_]{20,}",
-            r"github_pat_[A-Za-z0-9_]{20,}",
-            r"glpat-[A-Za-z0-9\-_]{8,}",
-            r"xox[baprs]-[A-Za-z0-9-]{10,}",
-            r"sk-[A-Za-z0-9]{20,}",
-            r"AKIA[0-9A-Z]{16}",
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-            r"(?i)(authorization:\s*bearer\s+)\S+",
-            r#"(?i)((?:token|password|secret|api[_-]?key)\s*[=:]\s*)(["']?)[^\s"',]+"#,
-        ]
-        .iter()
-        .map(|pattern| Regex::new(pattern).expect("a valid secret pattern"))
-        .collect()
-    })
-}
-
-/// A second pass changes nothing.
+/// `redactSecrets`: credentials in text a person or an engineer will read
+/// (the shared [`autopilot_contracts::redaction`] rules); a second pass
+/// changes nothing.
 pub fn redact_secrets(value: &str) -> String {
-    let mut out = value.to_string();
-    for pattern in secret_patterns() {
-        out = pattern
-            .replace_all(&out, |captures: &regex::Captures<'_>| match captures.get(1) {
-                Some(kept) => format!("{}[redacted]", kept.as_str()),
-                None => "[redacted]".to_string(),
-            })
-            .into_owned();
-    }
-    out
+    autopilot_contracts::redaction::redact_secrets(value, &[])
 }
 
 /// At most `max` UTF-16 units, marked when cut.
@@ -126,7 +103,7 @@ mod tests {
     fn secrets_are_redacted_once_and_keep_their_label() {
         let text = "token=abc123 Authorization: Bearer xyz ghp_0123456789abcdefghijABCD password: \"hunter2\" AKIA0123456789ABCDEF";
         let redacted = redact_secrets(text);
-        assert_eq!(redacted, "token=[redacted] Authorization: Bearer [redacted] [redacted] password: [redacted]\" [redacted]");
+        assert_eq!(redacted, "token=[redacted] Authorization: Bearer [redacted] [redacted] password: \"[redacted]\" [redacted]");
         assert_eq!(redact_secrets(&redacted), redacted);
         let key = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----";
         assert_eq!(redact_secrets(key), "[redacted]");

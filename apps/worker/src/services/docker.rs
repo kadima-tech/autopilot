@@ -16,6 +16,7 @@ use crate::desktop::linux::{inspect_running, last_line, parse_published, Engine 
 /// How long a container may take to answer after it starts (a first start initialises its database).
 pub const READY_LIMIT: Duration = Duration::from_secs(120);
 
+/// A command and its environment, run in a container until it succeeds.
 pub type ReadyCheck<'a> = (&'a [String], &'a [(&'a str, &'a str)]);
 
 #[derive(Clone)]
