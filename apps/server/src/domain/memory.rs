@@ -672,7 +672,7 @@ pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>
     let started = rebuilding.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(project_id.to_string());
     if started {
         let (db, rebuilding, project_id) = (db.clone(), rebuilding.clone(), project_id.to_string());
-        tokio::spawn(async move {
+        crate::profile_scope::spawn(async move {
             if let Err(err) = rebuild_now(&db, &project_id).await {
                 let _ = sqlx::query(
                     "update memory_index_state set status='unavailable', error=$2, updated_at=now() where project_id=$1",

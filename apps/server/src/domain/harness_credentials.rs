@@ -25,16 +25,21 @@ use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::{self, INSTALL_VAULT_ID};
 use crate::domain::credential_broker;
 use crate::plugins::refresh_harness_registry;
+use crate::profile_scope::current;
 
 /// The key a profile's allowance and run serialisation are counted under.
 pub fn credential_key_for_profile(profile_id: &str) -> Option<String> {
     (!profile_id.is_empty()).then(|| format!("credential:{profile_id}"))
 }
 
-/// Each profile's credentials, oldest first, by profile id. Never a value.
+/// The acting profile's credentials, oldest first, by harness account id.
+/// Never a value.
 pub async fn credential_summaries(db: &PgPool) -> sqlx::Result<HashMap<String, Vec<HarnessCredentialSummary>>> {
     let rows: Vec<(String, String, DateTime<Utc>)> =
-        sqlx::query_as("select profile_id, kind, created_at from harness_credentials order by created_at asc").fetch_all(db).await?;
+        sqlx::query_as("select profile_id, kind, created_at from harness_credentials where owner_profile_id = $1 order by created_at asc")
+            .bind(current())
+            .fetch_all(db)
+            .await?;
     let mut by_profile: HashMap<String, Vec<HarnessCredentialSummary>> = HashMap::new();
     for (profile_id, kind, created_at) in rows {
         let Some(spec) = credential_spec_for_kind(&kind) else { continue };
@@ -101,15 +106,19 @@ pub fn credential_unavailable_reason(detail: &str) -> String {
     format!("Waiting for a computer that can open this account's credential ({detail}).")
 }
 
-/// `leaseCredentialFor`: one profile's credential for a lease, ciphertext
-/// only, or why it cannot be delivered. Records that it was used.
+/// `leaseCredentialFor`: one account's credential for a lease, ciphertext
+/// only, or why it cannot be delivered. Records that it was used. Only the
+/// acting profile's: a lease built for one profile's run never carries
+/// another profile's credential, even when it names its account.
 pub async fn lease_credential_for(db: &PgPool, runtime_id: &str, profile_id: Option<&str>) -> anyhow::Result<LeaseCredential> {
     let Some(profile_id) = profile_id.filter(|id| !id.is_empty()) else { return Ok(LeaseCredential::none()) };
-    let row: Option<(String, String, Option<String>, Option<Value>)> =
-        sqlx::query_as("select id, kind, vault_id, ciphertext from harness_credentials where profile_id = $1 order by created_at asc limit 1")
-            .bind(profile_id)
-            .fetch_optional(db)
-            .await?;
+    let row: Option<(String, String, Option<String>, Option<Value>)> = sqlx::query_as(
+        "select id, kind, vault_id, ciphertext from harness_credentials where profile_id = $1 and owner_profile_id = $2 order by created_at asc limit 1",
+    )
+    .bind(profile_id)
+    .bind(current())
+    .fetch_optional(db)
+    .await?;
     let Some((id, kind, vault_id, ciphertext)) = row else { return Ok(LeaseCredential::none()) };
     let Some(spec) = credential_spec_for_kind(&kind) else {
         return Ok(LeaseCredential::refused(format!("the credential attached to profile {profile_id} has an unknown kind")));
@@ -314,8 +323,11 @@ pub async fn save_credential(db: &PgPool, input: &HarnessCredentialSave) -> anyh
     if !input.ciphertext.valid() {
         return Ok(Err("The credential must be the native app's ciphertext envelope".into()));
     }
-    let profile: Option<(String, Option<String>)> =
-        sqlx::query_as("select harness_id, name from harness_profiles where id = $1").bind(&profile_id).fetch_optional(db).await?;
+    let profile: Option<(String, Option<String>)> = sqlx::query_as("select harness_id, name from harness_profiles where id = $1 and owner_profile_id = $2")
+        .bind(&profile_id)
+        .bind(current())
+        .fetch_optional(db)
+        .await?;
     let Some((harness_id, name)) = profile else { return Ok(Err("Unknown harness profile".into())) };
     if harness_id != spec.harness_id {
         return Ok(Err(format!("{} belongs to {}, not {harness_id}", spec.label, spec.harness_id)));

@@ -6,7 +6,8 @@
 //!   known values, credential shapes, `Bearer …` and `password=…`-style
 //!   assignments.
 //! - [`redact_credentials`] for a run's own output (events, logs, errors):
-//!   known values, credential shapes and `Bearer …`, but not assignments,
+//!   known values, credential shapes, `Authorization:` headers and
+//!   `Bearer …`, but not assignments,
 //!   which would also eat ordinary text such as `max_tokens: 4096`.
 //! - [`redact_value`] for a record leaving the control plane (an export, a
 //!   debug dump): a field whose name says it holds a secret loses its value,
@@ -29,6 +30,7 @@ const MAX_DEPTH: usize = 12;
 
 struct Patterns {
     shapes: Vec<Regex>,
+    header: Regex,
     bearer: Regex,
     assignment: Regex,
 }
@@ -38,9 +40,9 @@ fn patterns() -> &'static Patterns {
     PATTERNS.get_or_init(|| Patterns {
         shapes: [
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-            r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            r"\bglpat-[A-Za-z0-9_-]{20,}\b",
+            r"\bgh[pousr]_[A-Za-z0-9_]{8,}",
+            r"\bgithub_pat_[A-Za-z0-9_]+",
+            r"\bglpat-[A-Za-z0-9_-]{8,}",
             r"\bsk-[A-Za-z0-9_-]{20,}\b",
             r"\bxai-[A-Za-z0-9_-]{20,}\b",
             r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b",
@@ -50,9 +52,10 @@ fn patterns() -> &'static Patterns {
         .iter()
         .map(|source| Regex::new(source).expect("a valid secret pattern"))
         .collect(),
-        bearer: Regex::new(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}").expect("a valid secret pattern"),
+        header: Regex::new(r"(?i)(authorization:\s*(?:bearer|basic)\s+)\S+").expect("a valid secret pattern"),
+        bearer: Regex::new(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}").expect("a valid secret pattern"),
         assignment: Regex::new(
-            r#"(?i)\b((?:[A-Za-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*)["']?\s*[=:]\s*["']?)([^\s"',;]{4,})"#,
+            r#"(?i)\b((?:[A-Za-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*)["']?\s*[=:]\s*["']?)([^\s"',;]{3,})"#,
         )
         .expect("a valid secret pattern"),
     })
@@ -68,13 +71,15 @@ fn redact_known(text: &str, known: &[String]) -> String {
 }
 
 /// Credentials in a run's output, log or error: the values this process
-/// knows are secret, anything shaped like a credential, and `Bearer …`.
+/// knows are secret, anything shaped like a credential, an
+/// `Authorization:` header's value, and `Bearer …`.
 pub fn redact_credentials(text: &str, known: &[String]) -> String {
     let p = patterns();
     let mut out = redact_known(text, known);
     for pattern in &p.shapes {
         out = pattern.replace_all(&out, REDACTED).into_owned();
     }
+    out = p.header.replace_all(&out, |caps: &regex::Captures| format!("{}{REDACTED}", &caps[1])).into_owned();
     p.bearer.replace_all(&out, |caps: &regex::Captures| format!("{} {REDACTED}", &caps[1])).into_owned()
 }
 
@@ -169,6 +174,14 @@ mod tests {
         assert!(out.contains("abc stays"), "a short known value is left alone: {out}");
         assert!(out.ends_with("Bearer [redacted]"), "{out}");
         assert_eq!(redact_credentials(&out, &known), out, "a second pass changes nothing");
+    }
+
+    #[test]
+    fn what_a_vendor_echoes_back_is_redacted() {
+        assert_eq!(redact_credentials("Authorization: Bearer xyz", &[]), "Authorization: Bearer [redacted]");
+        assert_eq!(redact_credentials("github_pat_11ABC_x is set", &[]), "[redacted] is set");
+        assert_eq!(redact_credentials("fetch with ghs_12345678 failed", &[]), "fetch with [redacted] failed");
+        assert_eq!(redact_credentials("Use a Bearer token", &[]), "Use a Bearer token", "prose about a credential is not one");
     }
 
     #[test]

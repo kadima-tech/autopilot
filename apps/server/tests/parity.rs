@@ -1774,7 +1774,7 @@ async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String>
     check.same("GET", "/api/projects/proj_mcpc/mcps", None).await;
     let stored = "select provider, name, enabled, config->>'value' as value, config->>'setBy' as set_by from project_integrations
                    where project_id = 'proj_mcpc' order by name";
-    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from app_settings where key like 'config:mcp:%' order by key";
+    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from profile_settings where key like 'config:mcp:%' order by key";
     check.observe("stored values", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
     // Moving a value to the other scope removes the old copy.
     check.same("POST", "/api/commands", Some(value(&secret_request, "mine", "project"))).await;

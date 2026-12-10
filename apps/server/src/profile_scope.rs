@@ -69,6 +69,18 @@ pub async fn acting<F: std::future::Future>(profile: String, future: F) -> F::Ou
     ACTING.scope(profile, future).await
 }
 
+/// `tokio::spawn`, still acting as the profile that spawned it: a task does
+/// not inherit its spawner's task-locals, so work a request starts in the
+/// background (a step, a sync, a note's routing) would otherwise act as the
+/// default profile and read its harness accounts and settings.
+pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(acting(current(), future))
+}
+
 /// The profile that owns `id` (a project, workstream, run, turn, review…),
 /// or the default profile for an id nobody owns.
 pub async fn owner_of(db: &PgPool, id: &str) -> sqlx::Result<String> {

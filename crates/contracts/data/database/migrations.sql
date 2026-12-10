@@ -1739,3 +1739,39 @@ select 'profile_default', key, value, updated_at from app_settings
  where key in ('harnessDefaults', 'harnessFallbackOrder') or key like 'config:%'
 on conflict (owner_profile_id, key) do nothing;
 delete from app_settings where key in ('harnessDefaults', 'harnessFallbackOrder') or key like 'config:%'
+
+-- migration
+-- A harness credential belongs to the profile of the harness account it is
+-- attached to, and a subscription account to its harness account's profile
+-- (one connected before accounts were profiles keeps the owner its insert
+-- named), whichever process writes it.
+create or replace function autopilot_owner_from_harness_profile() returns trigger language plpgsql as $$
+declare
+  owner text;
+begin
+  if new.profile_id is not null then
+    select owner_profile_id into owner from harness_profiles where id = new.profile_id;
+    if owner is not null then new.owner_profile_id := owner; end if;
+  end if;
+  if new.owner_profile_id is null then new.owner_profile_id := 'profile_default'; end if;
+  return new;
+end $$;
+drop trigger if exists autopilot_owner on harness_credentials;
+create trigger autopilot_owner before insert or update of profile_id on harness_credentials for each row execute function autopilot_owner_from_harness_profile();
+drop trigger if exists autopilot_owner on broker_accounts;
+create trigger autopilot_owner before insert or update of profile_id on broker_accounts for each row execute function autopilot_owner_from_harness_profile();
+update harness_credentials hc set owner_profile_id = hp.owner_profile_id
+  from harness_profiles hp where hp.id = hc.profile_id and hc.owner_profile_id <> hp.owner_profile_id;
+update broker_accounts b set owner_profile_id = hp.owner_profile_id
+  from harness_profiles hp where hp.id = b.profile_id and b.owner_profile_id <> hp.owner_profile_id
+
+-- migration
+-- Two profiles may connect the same vendor subscription: each holds its own
+-- copy of the account, refreshed and revoked on its own.
+alter table broker_accounts drop constraint if exists broker_accounts_harness_id_account_id_key;
+create unique index if not exists broker_accounts_owner_account_idx on broker_accounts (owner_profile_id, harness_id, account_id)
+
+-- migration
+-- A settings ledger entry about a credential or a subscription account
+-- belongs to that credential's profile; Settings shows each profile its own.
+alter table settings_audit add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id)

@@ -1,9 +1,14 @@
-//! Install-wide settings. Port of the read half of `apps/plugin-host/src/domain/app-settings.ts`.
+//! The settings a client reads and saves: the install's preferences
+//! (`app_settings`) and the acting profile's harness configuration
+//! (`profile_settings`).
 
 use autopilot_contracts::harness_settings::{effective_project_configuration, parse_harness_defaults};
 use autopilot_contracts::views::AppSettings;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Row};
+
+use crate::domain::profile_settings;
+use crate::profile_scope::current;
 
 /// A string the TypeScript API stored double-encoded is read as its JSON.
 fn parse_value(value: Value) -> Value {
@@ -25,24 +30,29 @@ fn harness_order(value: &Value) -> Option<Vec<String>> {
     Some(order)
 }
 
+/// The settings in force for the acting profile: the install's preferences
+/// (`app_settings`) and the profile's own harness configuration
+/// (`profile_settings`). Another profile's defaults never apply.
 pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
-    let rows = sqlx::query("select key, value from app_settings").fetch_all(db).await?;
+    let install = sqlx::query("select key, value from app_settings").fetch_all(db).await?;
     let mut settings = AppSettings { auto_update: true, harness_fallback_order: None, harness_defaults: None, jev: None };
-    for row in rows {
+    for row in install {
         let key: String = row.get("key");
-        let value = parse_value(row.get("value"));
-        match key.as_str() {
-            "autoUpdate" => {
-                if let Some(on) = value.as_bool() {
-                    settings.auto_update = on;
-                }
+        if key == "autoUpdate" {
+            if let Some(on) = parse_value(row.get("value")).as_bool() {
+                settings.auto_update = on;
             }
-            "harnessDefaults" => {
+        }
+    }
+    for (key, value) in profile_settings::all(db, &current()).await? {
+        let value = parse_value(value);
+        match key.as_str() {
+            profile_settings::HARNESS_DEFAULTS => {
                 if let Ok(parsed) = parse_harness_defaults(&value) {
                     settings.harness_defaults = Some(parsed);
                 }
             }
-            "harnessFallbackOrder" => {
+            profile_settings::HARNESS_FALLBACK_ORDER => {
                 if let Some(order) = harness_order(&value).filter(|order| !order.is_empty()) {
                     settings.harness_fallback_order = Some(order);
                 }
@@ -76,41 +86,45 @@ pub async fn save_app_settings(
             return Ok(Ok(app_settings_view(db).await?));
         }
     }
-    let mut entries: Vec<(&str, Value)> = Vec::new();
+    let mut install: Option<Value> = None;
+    let mut profile: Vec<(&str, Value)> = Vec::new();
     if let Some(on) = input.auto_update {
-        entries.push(("autoUpdate", Value::Bool(on)));
+        install = Some(Value::Bool(on));
     }
     if let Some(order) = &input.harness_fallback_order {
         let value = Value::from(order.clone());
         let Some(order) = harness_order(&value) else {
             return Ok(Err("harnessFallbackOrder must be a list of harness ids".into()));
         };
-        entries.push(("harnessFallbackOrder", Value::from(order)));
+        profile.push((profile_settings::HARNESS_FALLBACK_ORDER, Value::from(order)));
     }
     if let Some(defaults) = &input.harness_defaults {
         match parse_harness_defaults(&Value::Object(defaults.clone())) {
-            Ok(parsed) => entries.push(("harnessDefaults", serde_json::to_value(parsed)?)),
+            Ok(parsed) => profile.push((profile_settings::HARNESS_DEFAULTS, serde_json::to_value(parsed)?)),
             Err(message) => return Ok(Err(message)),
         }
     }
-    if entries.is_empty() {
+    if install.is_none() && profile.is_empty() {
         return Ok(Err("No settings provided".into()));
     }
-    for (key, value) in entries {
+    if let Some(on) = install {
         sqlx::query(
-            "insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
+            "insert into app_settings (key, value, updated_at) values ('autoUpdate',$1::jsonb,now())
              on conflict (key) do update set value = excluded.value, updated_at = now()",
         )
-        .bind(key)
-        .bind(value)
+        .bind(on)
         .execute(db)
         .await?;
+    }
+    let owner = current();
+    for (key, value) in profile {
+        profile_settings::put(db, &owner, key, &value).await?;
     }
     Ok(Ok(app_settings_view(db).await?))
 }
 
 /// A project's configuration with its harness settings resolved against the
-/// global defaults. Every surface that reads a project's harness setup goes
+/// acting profile's defaults. Every surface that reads a project's harness setup goes
 /// through here, so no reader sees the stored overrides alone.
 pub async fn effective_configuration(db: &PgPool, stored: &Value) -> sqlx::Result<Map<String, Value>> {
     let settings = load_app_settings(db).await?;

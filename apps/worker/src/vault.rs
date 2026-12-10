@@ -5,6 +5,7 @@
 //! run goes through one [`Redactor`].
 
 use autopilot_contracts::harness_credentials::{decrypt_harness_credential, open_sealed_vault_key, HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
+use autopilot_contracts::redaction::{redact_credentials, REDACTED};
 use autopilot_contracts::worker::CredentialReadiness;
 use autopilot_worker_kit::RunCredential;
 use serde_json::Value;
@@ -41,8 +42,12 @@ pub fn credential_probe_result(vault_key: &str, probe: &HarnessCredentialProbe) 
     }
 }
 
-/// Removes a run's secrets from anything before it leaves the process. Only
-/// exact values are replaced: a credential has no safe substrings.
+/// Removes a run's secrets from anything before it leaves the process: the
+/// exact values this run was given (a credential has no safe substrings),
+/// then anything shaped like a credential (the shared
+/// [`autopilot_contracts::redaction::redact_credentials`] rules), so a key
+/// the agent read from a file or its environment does not reach the
+/// control plane's events, logs or errors either.
 #[derive(Default, Clone)]
 pub struct Redactor {
     secrets: Vec<String>,
@@ -56,14 +61,12 @@ impl Redactor {
     }
 
     pub fn text(&self, value: &str) -> String {
-        self.secrets.iter().fold(value.to_owned(), |text, secret| text.replace(secret.as_str(), "[redacted]"))
+        let known = self.secrets.iter().fold(value.to_owned(), |text, secret| text.replace(secret.as_str(), REDACTED));
+        redact_credentials(&known, &[])
     }
 
     /// Redact strings anywhere in a value, eight levels deep.
     pub fn value(&self, value: Value) -> Value {
-        if self.secrets.is_empty() {
-            return value;
-        }
         self.walk(value, 0)
     }
 
@@ -155,6 +158,13 @@ mod tests {
         redactor.add("tok");
         assert_eq!(redactor.text("a tok b"), "a [redacted] b");
         assert_eq!(redactor.value(json!({ "x": ["tok", { "y": "tok!" }], "n": 1 })), json!({ "x": ["[redacted]", { "y": "[redacted]!" }], "n": 1 }));
+    }
+
+    #[test]
+    fn a_credential_the_run_was_not_given_is_redacted_by_its_shape() {
+        let redactor = Redactor::default();
+        assert_eq!(redactor.text("cat ~/.env -> OPENAI_API_KEY=sk-proj-AAAAAAAAAAAAAAAAAAAAAAAA"), "cat ~/.env -> OPENAI_API_KEY=[redacted]");
+        assert_eq!(redactor.value(json!({ "output": "max_tokens: 4096" })), json!({ "output": "max_tokens: 4096" }), "ordinary output is kept");
     }
 
     #[test]

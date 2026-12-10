@@ -545,7 +545,7 @@ pub async fn renew_mcp_oauth_tokens(db: &PgPool) -> sqlx::Result<bool> {
 /// the clients when a server's state changed.
 pub fn start_renewing(db: PgPool) {
     const EVERY: Duration = Duration::from_secs(60);
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         let mut ticks = tokio::time::interval(EVERY);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
