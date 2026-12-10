@@ -9,6 +9,8 @@ pub struct AttentionCard {
     label: SharedString,
     title: SharedString,
     detail: Option<SharedString>,
+    /// Every line of the detail, instead of two clamped lines.
+    full_detail: bool,
     urgent: bool,
     actions: Vec<AnyElement>,
 }
@@ -20,6 +22,7 @@ impl AttentionCard {
             label: label.into(),
             title: title.into(),
             detail: None,
+            full_detail: false,
             urgent: false,
             actions: Vec::new(),
         }
@@ -28,6 +31,13 @@ impl AttentionCard {
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         let detail = detail.into();
         self.detail = (!detail.trim().is_empty()).then_some(detail);
+        self
+    }
+
+    /// Show the detail line by line and in full: for a decision whose every
+    /// line matters, such as which credential goes into which file.
+    pub fn full_detail(mut self, full: bool) -> Self {
+        self.full_detail = full;
         self
     }
 
@@ -77,7 +87,12 @@ impl RenderOnce for AttentionCard {
                     .flex_col()
                     .child(self.title)
                     .when_some(self.detail, |el, detail| {
-                        el.child(autopilot_ui::clamped(&detail, 2).text_color(color(base.dim)))
+                        if self.full_detail {
+                            let lines = detail.split('\n').map(|line| div().min_h(px(6.)).child(line.to_owned())).collect::<Vec<_>>();
+                            el.child(div().flex().flex_col().text_color(color(base.dim)).children(lines))
+                        } else {
+                            el.child(autopilot_ui::clamped(&detail, 2).text_color(color(base.dim)))
+                        }
                     }),
             )
             .when(!self.actions.is_empty(), |el| {

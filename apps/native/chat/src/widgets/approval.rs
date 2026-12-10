@@ -321,6 +321,7 @@ impl ChatWidget for Approval {
         };
         let card = AttentionCard::new("approval", title(&data))
             .detail(detail_text)
+            .full_detail(data.shows_full_detail())
             .urgent(data.text("severity") == "urgent")
             .action(Self::button(ctx, &approval, APPROVE, labels.approve).primary());
         let card = match data.approval_answer_label() {

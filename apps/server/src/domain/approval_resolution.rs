@@ -12,6 +12,7 @@
 use anyhow::Result;
 use autopilot_contracts::commands::{ApprovalReach, ApprovalResolve};
 use autopilot_contracts::commit_limit::COMMIT_LIMIT_ACTION;
+use autopilot_contracts::credential_files::CREDENTIAL_FILE_ACTION;
 use autopilot_contracts::discovery::{fresh_discovery, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION};
 use autopilot_contracts::events::ApprovalDecision;
 use autopilot_contracts::investigate::is_investigate_approval_action;
@@ -28,7 +29,7 @@ use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::tool_approvals::{append_approval_events, Conversation, AUTO_APPROVED_NOTE, PLANNING_SURFACES};
 use crate::domain::workstream_lifecycle::{append, row, Row};
-use crate::domain::{access_grants, commit_limit, discovery_decisions, investigations};
+use crate::domain::{access_grants, commit_limit, credential_files, discovery_decisions, investigations};
 use crate::stream;
 
 
@@ -280,6 +281,9 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         if let Some(Err(error)) = access_grants::resolve_access_approval(db, &approval, decision.approved, actor_id).await? {
             return Ok(Err(error));
         }
+    }
+    if action == CREDENTIAL_FILE_ACTION {
+        credential_files::resolve(db, &approval, decision.approved, actor_id).await?;
     }
     Ok(Ok(()))
 }

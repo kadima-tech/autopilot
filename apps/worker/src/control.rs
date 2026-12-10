@@ -117,6 +117,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             checkout_on_demand: Some(true),
             investigate: Some(true),
             investigate_live: Some(true),
+            credential_files: Some(true),
             desktop: Some(true),
             desktop_kinds: Some(crate::desktop::SUPPORTED_KINDS.iter().map(|kind| kind.as_str().to_owned()).collect()),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
@@ -419,6 +420,15 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 let shared = shared.clone();
                 tokio::spawn(async move {
                     let result = crate::desktop::handle(&request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
+        "credential.file.write" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::CredentialFileWrite>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::credential_files::handle(&shared, &request).await;
                     send(&shared, WorkerToControl::WorkspaceExecResult(result));
                 });
             }
