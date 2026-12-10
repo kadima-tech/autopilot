@@ -1,0 +1,121 @@
+# Project services
+
+A project's work often needs supporting services, a database first of all.
+Autopilot reads them from the project's own docker-compose file, committed in
+its repository, and runs them for its workstreams: once per computer where
+the service allows it, with each workstream given its own part of it.
+
+Ticket: kadima-tech/autopilot#967. Code: `crates/contracts/src/project_services.rs`
+(reading the file, the read model), `apps/worker/src/services` (running them),
+`apps/server/src/domain/project_services.rs` (`GET /api/projects/{id}/services`),
+`apps/native/plugins/projects/src/services.rs` (the Repositories tab's panel).
+
+## The declaration is the compose file
+
+The file is the project's regular compose file (`compose.yaml`,
+`compose.yml`, `docker-compose.yaml` or `docker-compose.yml`, the names and
+order `docker compose` uses) and keeps working unchanged with plain
+`docker compose`. Everything Autopilot needs is in the same file, in one
+extension key per service, which `docker compose` ignores (every `x-` key):
+
+```yaml
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: dev
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    x-autopilot: true          # run it for workstreams, with the defaults
+  search:
+    image: getmeili/meilisearch:v1.11
+    ports: ["7700"]
+    x-autopilot:
+      share: false             # a container per workstream
+volumes:
+  pgdata: {}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `x-autopilot` | absent: not run | `true`, or a map of the keys below, runs the service for the project's workstreams; `false` or absent lists it as not run. |
+| `share` | `true` for a database engine, else `false` | One container per computer with an assignment per workstream, or a container per workstream. |
+| `engine` | read from the image (`postgres`, `postgis`, `pgvector`, `timescaledb`, `mysql`, `mariadb`) | Names the engine of a custom image, so it can be shared. |
+| `env` | `DATABASE_URL` | The variable a run's connection URL is put in. |
+
+The file's `image`, `environment` (with `${VAR}` interpolation from the `.env`
+beside it), `ports`, `command`, `entrypoint` and named `volumes` are used as
+`docker compose` would. A setting Autopilot cannot honour is shown as the
+service's problem, never guessed: `share: true` on an image that is not a
+database engine, a service with only `build:`, one that publishes no port.
+
+## What runs where
+
+- **Shared** (a database engine, the default): one container per project on
+  each computer, on the project's own Docker network
+  (`autopilot-svc-<project>`), reachable from other services of the project by
+  its compose name. A service is never started twice for one project on a
+  computer: every start goes through the project's lock in the worker.
+- **Assignment**: each workstream gets its own database and login in the
+  shared container (`ap_<workstream>`), created when its first run starts.
+  The database is closed to every other login (Postgres:
+  `REVOKE ALL ON DATABASE … FROM PUBLIC`, the role has no superuser,
+  createdb or createrole; MySQL/MariaDB: privileges on that database only),
+  so two workstreams running at once cannot read or write each other's data.
+- **Per workstream** (`share: false`): a container of the workstream's own,
+  with volumes of its own.
+- **The run's environment**: `<env>` (the connection URL, with the
+  workstream's own credentials), and `<SERVICE>_HOST` / `<SERVICE>_PORT`
+  for every service. Ports are published on the computer's loopback at a port
+  Docker picks, never the file's fixed host port, so Autopilot's containers
+  do not clash with a stack the user runs with `docker compose up`.
+- **Admin login**: Autopilot replaces the file's admin password
+  (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, …) with one it generates, and
+  drops settings that would let anyone in (`POSTGRES_HOST_AUTH_METHOD`,
+  `MYSQL_ALLOW_EMPTY_PASSWORD`). No run gets it.
+
+## Lifecycle
+
+- A run holds the containers it uses. A container no run holds is stopped
+  after `IDLE_STOP_SECONDS` (60 s, so back-to-back runs reuse it); its data
+  volume stays, so the workstream's next run finds its data.
+- A workstream that ends (merged, archived or discarded) loses its
+  assignments: the control plane sends `services.release` to every approved
+  computer that takes leases, and on connect for workstreams that ended while
+  it was away. The worker drops the database and login (starting the
+  container for that if it is stopped) and removes the workstream's own
+  containers and their volumes.
+- A worker that starts or stops stops every service container it left
+  running; none is held by a run then.
+
+## Failure never falls back
+
+If a service cannot start (Docker missing or not running, the image cannot be
+pulled, the container does not answer within two minutes), the run's
+progress says so, the agent's instructions say which service failed and why,
+and the service's variable is set to a URL whose host never resolves
+(`service-unavailable.invalid`, RFC 2606). It is set rather than left out, so
+a `DATABASE_URL` from the worker's own environment (the user's real database)
+never reaches the run. The app shows the service as failed with the reason.
+
+## What is stored where, and why
+
+| What | Where | Why not in the repository |
+| --- | --- | --- |
+| Which services run, shared or not, the engine, the variable | The compose file (`x-autopilot`) | It is the repository's: reviewed and versioned with the code that needs it. |
+| Generated passwords (admin, each assignment) and which containers and volumes Autopilot made | The worker's `services.json` in its data directory, mode 0600, on the computer that made them | Secrets, and they exist only on that computer's containers; committing them would publish them. |
+| Each service's state, containers and the workstreams holding an assignment | Control plane, `project_service_reports` (one row per project and computer) | Live runtime state that changes with every run; the app needs it while the computer is away. |
+
+The control plane never sees a credential: the worker's report carries names
+and states only. Every generated password is redacted from the run's events,
+logs and errors (the run's redactor, and `scrub` on what Docker or the
+database client print), and values reach `docker` through its environment
+(`-e NAME` without a value), never its arguments.
+
+## Not included
+
+Remote or cloud hosting, production deployment, scheduling across computers
+(each computer runs its own containers for the runs it takes), a new sandbox
+technology, per-profile isolation (#250), `build:`-only services, bind mounts
+(a path from one workstream's checkout is not mounted into a shared
+container), and sharing engines other than Postgres and MySQL/MariaDB.

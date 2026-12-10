@@ -305,8 +305,10 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
         return Ok(false);
     }
     crate::domain::workstream_steps::step_moved(db, &turn.id, status, if status == "completed" { summary } else { error }).await;
+    let denied: Option<Value> = sqlx::query_scalar("select access_denied from node_turns where id = $1").bind(&turn.id).fetch_optional(db).await?;
     let result = json!({
         "turnId": turn.id,
+        "accessDenied": denied.unwrap_or_else(|| json!([])),
         "projectId": turn.project_id,
         "agent": turn.agent,
         "workstreamId": turn.workstream_id,
@@ -321,6 +323,20 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
         }
     }
     Ok(true)
+}
+
+/// The running turn a tool token belongs to: its id and project.
+pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(String, String)>> {
+    if token.is_empty() {
+        return Ok(None);
+    }
+    sqlx::query_as("select id, project_id from node_turns where tool_token = $1 and status = 'running' order by created_at desc limit 1").bind(token).fetch_optional(db).await
+}
+
+/// Remember a call the turn was refused, for the verdict that reads it.
+pub async fn record_access_denied(db: &PgPool, turn_id: &str, call: &str) -> sqlx::Result<()> {
+    sqlx::query("update node_turns set access_denied = access_denied || to_jsonb($2::text) where id = $1").bind(turn_id).bind(call).execute(db).await?;
+    Ok(())
 }
 
 async fn turns_where(db: &PgPool, condition: &str) -> sqlx::Result<Vec<NodeTurn>> {
@@ -437,7 +453,7 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
 /// `NodeTurnSource.claimTurn`: lease the queued turn dispatch chose for this
 /// runtime (its account, credential, billing and frame), or `None` when it
 /// waits or failed.
-pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Path, runtime_id: &str, reaches: Reaches, turn_id: &str) -> anyhow::Result<Option<Value>> {
+pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): (&std::path::Path, &str), runtime_id: &str, reaches: Reaches, turn_id: &str) -> anyhow::Result<Option<Value>> {
     use crate::domain::harness_resolver::check_harness_access;
     use autopilot_contracts::views::{project_harness_account, project_harness_policy};
 
@@ -542,6 +558,13 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Pa
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
+        // A review asks before a tool call with its own token; nobody answers for a turn, so the control plane decides.
+        if field("agent") == crate::plugins::review::REVIEW_AGENT {
+            let tool_token = crate::domain::ids::random_uuid();
+            sqlx::query("update node_turns set tool_token = $2, access_denied = '[]'::jsonb where id = $1").bind(turn_id).bind(&tool_token).execute(db).await?;
+            let approval_url = format!("{public_url}{}", crate::domain::tools::TOOL_APPROVAL_PATH);
+            lease.insert("tools".into(), json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": tool_token }));
+        }
         let objective = match &checkout {
             Some((.., note)) => format!("{note}\n\n{}", field("objective")),
             None => field("objective"),

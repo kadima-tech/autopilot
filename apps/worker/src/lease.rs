@@ -343,7 +343,10 @@ async fn run_lease_with(
     };
 
     let mut git = TurnState { prepared: None, credential: ForgeCredential::leased(None), harness_credential: None };
-    let outcome = match turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await {
+    let turned = turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await;
+    // The agent is done: nothing more is written into its checkout on its behalf.
+    shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).remove(&lease.lease_id);
+    let outcome = match turned {
         Ok(done) => push(&lease, &git, None).await.map(|report| (done, report)).map_err(Failure::Push),
         Err(err) => Err(Failure::Turn(err)),
     };
@@ -351,6 +354,8 @@ async fn run_lease_with(
     if let Some(note) = crate::desktop::release_run(&lease.run_id).await {
         sink.log(&note);
     }
+    // The run no longer holds the project's services; one nothing holds stops once idle.
+    crate::services::release_run(&lease.run_id).await;
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
     let redactor = sink.redactor();
     match outcome {
@@ -546,6 +551,9 @@ async fn turn(
         tokio::fs::create_dir_all(&worktree).await?;
     }
     crate::desktop::register_run(&lease.run_id, &lease.workstream_id, &worktree).await;
+    let redacting = sink.clone();
+    let checkout = crate::state::RunCheckout { run_id: lease.run_id.clone(), worktree: worktree.clone(), redact: Arc::new(move |secret| redacting.redact(secret)) };
+    shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).insert(lease.lease_id.clone(), checkout);
     // The base is recorded before the harness starts, so review can name the
     // exact commit this run fetched rather than the branch it expected.
     sink.emit(
@@ -567,6 +575,18 @@ async fn turn(
             None => format!("Fetched {base_ref} at {base_sha}"),
         };
         sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
+    }
+
+    // The project's services (its compose file), with this workstream's own assignment in each.
+    let services = match (chat.workspace, lease.project_id.as_deref().filter(|id| !id.is_empty())) {
+        (workspace, Some(project_id)) if workspace != ChatWorkspace::Scratch => {
+            let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
+            crate::services::acquire(project_id, &lease.workstream_id, &lease.run_id, &worktree, &shared.name, &noting).await
+        }
+        _ => crate::services::RunServices::default(),
+    };
+    for secret in &services.secrets {
+        sink.redact(secret);
     }
 
     let mut task = Task {
@@ -597,6 +617,9 @@ async fn turn(
         task.objective = format!("{}\n\n{}", unpushed_work_note(unpushed, &lease.workspace.branch), task.objective);
     }
     if let Some(note) = setup.note() {
+        task.objective = format!("{note}\n\n{}", task.objective);
+    }
+    if let Some(note) = services.note.as_deref() {
         task.objective = format!("{note}\n\n{}", task.objective);
     }
     if let Some(context) = chat.context_file.as_ref() {
@@ -632,6 +655,7 @@ async fn turn(
         credential: git_state.harness_credential.clone(),
         git_env,
         git_config,
+        service_env: services.env,
         billing: lease.billing.clone(),
         broker: lease.broker.clone(),
         control_base: Some(shared.git.control_base.clone()),

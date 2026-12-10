@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "tools": [
     {
       "key": "pr.open",
@@ -626,6 +626,35 @@
           "name": "step",
           "type": "string",
           "description": "The runbook step that failed (a failed outcome).",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "credential.file",
+      "name": "Write a credential into a file",
+      "description": "Ask for a named credential from the project credential store to be written into one file of this run's checkout, for example a token the work must encrypt into a secrets file. The user approves each write, seeing the credential's name, the file and the run; a declined or unanswered request writes nothing. The value goes from the store straight into the file: it is never shown to the agent, the file is kept out of commits and pushes, and the value is hidden from the run's logs and messages.",
+      "permission": "credential:write-file",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "The credential's name in the project credential store, such as CM_IDIN_MERCHANT_TOKEN.",
+          "required": true
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "The file to write it into, relative to the checkout. Not a file git tracks.",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why the work needs it, shown to the user with the request.",
           "required": false
         }
       ],

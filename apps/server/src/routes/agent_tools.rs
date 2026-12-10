@@ -16,6 +16,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL;
 use autopilot_contracts::js;
 use serde_json::{json, Map, Value};
 
@@ -150,6 +151,39 @@ async fn investigate(State(state): State<AppState>, Path(op): Path<String>, head
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
+/// `autopilot credential write|wait`: ask for one credential file write, read
+/// where it stands, and perform it once approved, through the worker hub.
+/// Only the run token's own refusals are a 401: a credential's name often
+/// says "token", so the rest are a 400 whatever they say.
+async fn credential_file(state: &AppState, headers: &HeaderMap, op: &str, body: Map<String, Value>, approval_id: Option<String>) -> ApiResult {
+    use crate::domain::credential_files;
+    let finished = "The run has already finished; nothing was written";
+    let run = match agent_tools::tool_run(&state.db, &run_token(headers, &body), finished, Some(CREDENTIAL_FILE_TOOL)).await? {
+        Ok(run) => run,
+        Err(refusal) => return answer(Ok(Err(refusal))),
+    };
+    let approval_id = approval_id.unwrap_or_default();
+    let result = match op {
+        "status" => credential_files::status(&state.db, &run, &approval_id).await?,
+        "write" => credential_files::write(&state.db, &state.hub, &run, &approval_id).await?,
+        _ => credential_files::request(&state.db, &run, &body).await?,
+    };
+    let status = if result.is_ok() { StatusCode::OK } else { StatusCode::BAD_REQUEST };
+    Ok(json_response(status, &tool_body(&result)))
+}
+
+async fn credential_file_request(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    credential_file(&state, &headers, "request", object(body), None).await
+}
+
+async fn credential_file_status(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    credential_file(&state, &headers, "status", object(body), Some(id)).await
+}
+
+async fn credential_file_write(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    credential_file(&state, &headers, "write", object(body), Some(id)).await
+}
+
 /// `autopilot desktop <op>`: the run's virtual desktop, through the worker hub that holds its computer's socket.
 async fn desktop(State(state): State<AppState>, Path(op): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let body = object(body);
@@ -252,6 +286,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/discovery", post(discovery))
         .route("/api/agent/tools/discovery/status", post(discovery_status))
         .route("/api/agent/tools/investigate/{op}", post(investigate))
+        .route("/api/agent/tools/credential-file", post(credential_file_request))
+        .route("/api/agent/tools/credential-file/{id}/status", post(credential_file_status))
+        .route("/api/agent/tools/credential-file/{id}/write", post(credential_file_write))
         .route("/api/agent/tools/desktop/{op}", post(desktop))
         .route("/api/agent/tools/forge-access", post(forge_access))
         .route("/api/agent/tools/open-change", post(open_change))

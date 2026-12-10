@@ -1775,3 +1775,9 @@ create unique index if not exists broker_accounts_owner_account_idx on broker_ac
 -- A settings ledger entry about a credential or a subscription account
 -- belongs to that credential's profile; Settings shows each profile its own.
 alter table settings_audit add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id)
+
+-- migration
+-- A node turn asks before a tool call with its own bearer token, and keeps the
+-- calls it was refused, so a review that lacked access says so.
+alter table node_turns add column if not exists tool_token text;
+alter table node_turns add column if not exists access_denied jsonb not null default '[]'::jsonb

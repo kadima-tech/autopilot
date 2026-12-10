@@ -12959,7 +12959,7 @@
                   },
                   "adapter": {
                     "type": "string",
-                    "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default."
+                    "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default; `model` and `profileId` need `adapter`."
                   },
                   "model": {
                     "type": "string"
@@ -13250,6 +13250,16 @@
                   "runtimeId": {
                     "type": "string",
                     "description": "Filled by the control plane from `computer`."
+                  },
+                  "adapter": {
+                    "type": "string",
+                    "description": "An explicit harness, model and account for the investigation, as delegate takes them from context.harnesses. Omitted means the project's worker default, then normal routing; `model` and `profileId` need `adapter`. An unavailable choice fails the action with its reason, or, with the project's harness fallback on, runs on another allowed harness with a \"Fell back to\" note."
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "profileId": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -25408,6 +25418,16 @@
         },
         "example": "itg_7173b13c8a"
       },
+      "AgentCredentialFileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The request's approval id, from `POST /api/agent/tools/credential-file`.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "apv_4c1e09b2aa"
+      },
       "AgentWriteApprovalId": {
         "name": "id",
         "in": "path",
@@ -27430,6 +27450,336 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/plugin_tools.rs"
+      }
+    },
+    "/api/agent/tools/credential-file": {
+      "post": {
+        "summary": "Ask to write a credential into a file",
+        "description": "Asks the user to approve writing one named credential from the project\ncredential store (a project value, else the shared account value) into\none file of this run's checkout (`autopilot credential write`). The\napproval (`credential_file`) shows the credential's name, the file and\nthe run; it is never remembered or auto-approved and covers one write.\nA request for the same credential and file that is still pending is\nanswered with that approval again. Nothing is written until the run\ncalls `/credential-file/{id}/write` after the user approves. No answer\ncarries the value.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "The key the credential store files the value under (the configuration request's key)."
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "The file, relative to the checkout; not absolute, no `..`, not inside `.git` or `.autopilot`."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why the work needs it",
+                    "shown to the user.": null
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "path"
+                ]
+              },
+              "example": {
+                "name": "CM_IDIN_MERCHANT_TOKEN",
+                "path": "secrets/idin.token",
+                "reason": "Encrypt it into secrets.enc.yaml with sops"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The approval the user is asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "approvalId": {
+                          "type": "string"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "const": "pending"
+                        }
+                      },
+                      "required": [
+                        "approvalId",
+                        "decision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "approvalId": "apv_4c1e09b2aa",
+                    "decision": "pending"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name or path is not acceptable, the run has no computer, or the credential store holds no credential of that name (`needsYou` says to store it).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "\"../outside\" cannot receive a credential: A vault path cannot contain empty, `.` or `..` segments"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/credential-file/{id}/status": {
+      "post": {
+        "summary": "Read a credential file request's decision",
+        "description": "Whether the user approved, declined or has not yet decided the request, or its one write was already made. `message` says what the run does next. The run polls it.",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentCredentialFileId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentTokenBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The decision, with the user's note when they left one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "approvalId": {
+                          "type": "string"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "approved",
+                            "declined",
+                            "written"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "approvalId",
+                        "decision",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "approvalId": "apv_4c1e09b2aa",
+                    "decision": "pending",
+                    "message": "Waiting for the user's approval. Run `autopilot credential wait apv_4c1e09b2aa` to keep waiting."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No credential file request of this run has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown credential file request for this run"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/credential-file/{id}/write": {
+      "post": {
+        "summary": "Write an approved credential into its file",
+        "description": "Performs an approved request once. The approval is spent first, then\nthe value is sealed to the run's computer and its worker writes it at\nthe path inside the run's checkout (`credential.file.write`), private to\nits owner, excluded from commits and refused at push, and redacted from\nwhat the run reports. Each write, failed write and decline is in the\nsettings audit (`credential.file.*`). The answer names the file, never\nthe value.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentCredentialFileId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentTokenBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "credential": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "written": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "detail": {
+                          "type": "string",
+                          "description": "What the worker reported: the file and its size."
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "credential",
+                        "path",
+                        "written",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "credential": "CM_IDIN_MERCHANT_TOKEN",
+                    "path": "secrets/idin.token",
+                    "written": true,
+                    "detail": "Wrote CM_IDIN_MERCHANT_TOKEN (28 bytes) into secrets/idin.token.",
+                    "message": "Wrote CM_IDIN_MERCHANT_TOKEN into secrets/idin.token. The value is not shown to you; use the file (for example pass it to the tool that encrypts it) without printing it. The file is kept out of commits and pushes."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such request, it is not approved, it was declined or already used, the run moved to another computer, or the worker could not write it (nothing was written; a failed write still spends the approval).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This write is not approved yet; nothing was written",
+                  "needsYou": "Approve or decline the credential file write"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/desktop/{op}": {
@@ -37301,6 +37651,186 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/project_mcps.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/services": {
+      "get": {
+        "summary": "List a project's services",
+        "description": "The supporting services (a database, first of all) the docker-compose\nfile committed in the project's repository declares, read from the\ndefault branch of its first repository that has one (`compose.yaml`,\n`compose.yml`, `docker-compose.yaml` or `docker-compose.yml`), each\nwith the state the computers that run it reported. A service with an\n`x-autopilot` key is run by Autopilot for the project's workstreams:\nshared (one container per computer, a database and login of its own\nfor each workstream) or, with `share: false`, a container per\nworkstream. Read only: the file is the configuration. No credential\nis ever part of the answer.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectsProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The compose file and its services.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "projectId": {
+                      "type": "string"
+                    },
+                    "file": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The compose file",
+                      "relative to the repository root; null when the project has none.": null
+                    },
+                    "problem": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "What is wrong with the file itself."
+                    },
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "image": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "managed": {
+                            "type": "boolean",
+                            "description": "Autopilot runs it (its `x-autopilot` key asks it to and nothing is wrong)."
+                          },
+                          "shared": {
+                            "type": "boolean",
+                            "description": "One container for every workstream",
+                            "each with its own database in it.": null
+                          },
+                          "engine": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "postgres",
+                              "mysql",
+                              null
+                            ]
+                          },
+                          "env": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The variable a run finds its connection URL in."
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "starting",
+                              "running",
+                              "stopped",
+                              "failed",
+                              "unused"
+                            ]
+                          },
+                          "detail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Why it is not run",
+                            "or why it failed to start.": null
+                          },
+                          "workstreams": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "The workstreams holding an assignment in it."
+                          },
+                          "containers": {
+                            "type": "integer",
+                            "description": "How many containers run it."
+                          },
+                          "runtimes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "The computers it runs on",
+                            "by name.": null
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "image",
+                          "managed",
+                          "shared",
+                          "engine",
+                          "env",
+                          "state",
+                          "detail",
+                          "workstreams",
+                          "containers",
+                          "runtimes"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "projectId",
+                    "file",
+                    "problem",
+                    "services"
+                  ]
+                },
+                "example": {
+                  "projectId": "proj_notes",
+                  "file": null,
+                  "problem": null,
+                  "services": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No project has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown project"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_services.rs",
         "security": [
           {
             "operatorToken": []

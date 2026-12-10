@@ -207,7 +207,7 @@ fn setup_summary(steps: &[AccessSetupStep]) -> String {
     steps.iter().enumerate().map(|(index, step)| format!("{}. {}: {}", index + 1, step.owner, step.text)).collect::<Vec<_>>().join("\n")
 }
 
-async fn append_note(tx: &mut PgConnection, run: &AgentRun, message: &str) -> Result<()> {
+pub(crate) async fn append_note(tx: &mut PgConnection, run: &AgentRun, message: &str) -> Result<()> {
     append_workstream(tx, &run.workstream_id, &[("run.progress", json!({ "runId": run.run_id, "message": message }))], "worker").await?;
     Ok(())
 }

@@ -232,3 +232,87 @@ async fn a_pinned_run_waits_for_its_computer_and_only_that_one_takes_it() {
     db.close().await;
     database.close().await;
 }
+
+/// One investigation proposal naming the harness choice fields given.
+fn investigate_on(request_key: &str, question: &str, choice: Value) -> Value {
+    let mut action = json!({ "kind": "start_investigation", "question": question });
+    for (key, value) in choice.as_object().cloned().unwrap_or_default() {
+        action[key] = value;
+    }
+    json!({ "requestKey": request_key, "reason": "The default account is at its usage limit", "action": action })
+}
+
+async fn run_of(db: &sqlx::PgPool, title: &str) -> (String, String, Option<String>) {
+    sqlx::query_as("select r.adapter, r.model, r.profile_id from runs r join workstreams w on w.id = r.workstream_id where w.title = $1")
+        .bind(title)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_investigation_runs_on_the_harness_and_account_the_pm_names() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+
+    // Omitted: the normal routing, as before.
+    let routed = tool(&server, "action", investigate_on("inv-routed", "Routed?", json!({}))).await;
+    assert_eq!(routed["result"]["status"], "applied", "{routed}");
+    assert_eq!(run_of(&db, "Routed?").await, ("scripted".into(), "scripted/deterministic".into(), None));
+
+    // Named: the run uses exactly that harness and model.
+    let named = tool(&server, "action", investigate_on("inv-named", "Named?", json!({ "adapter": "scripted", "model": "scripted/chosen" }))).await;
+    assert_eq!(named["result"]["status"], "applied", "{named}");
+    assert_eq!(run_of(&db, "Named?").await, ("scripted".into(), "scripted/chosen".into(), None));
+    let recorded: Value = sqlx::query_scalar("select action from planning_actions where request_key = 'inv-named'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded["adapter"], "scripted", "the card records the choice: {recorded}");
+
+    // A harness or account that is not available fails the action with its reason; nothing starts.
+    // With the project's harness fallback on (the default) an unavailable harness would run on
+    // another allowed one, with a "Fell back to" routing note; here none is online, so it says so.
+    for (key, question, choice, reason) in [
+        ("inv-gone-harness", "No harness?", json!({ "adapter": "claude", "profileId": "prof_nope" }), "No other allowed harness is available to fall back to"),
+        ("inv-gone-account", "No account?", json!({ "adapter": "scripted", "profileId": "prof_nope" }), "Unknown harness profile"),
+    ] {
+        let unavailable = tool(&server, "action", investigate_on(key, question, choice)).await;
+        assert_eq!(unavailable["result"]["status"], "failed", "{unavailable}");
+        let error = unavailable["result"]["outcome"]["error"].as_str().unwrap_or_default();
+        assert!(error.contains(reason), "the failure says why: {unavailable}");
+        let stored: Value = sqlx::query_scalar("select result from planning_actions where request_key = $1").bind(key).fetch_one(&db).await.unwrap();
+        assert_eq!(stored["ok"], false, "{stored}");
+    }
+
+    // With the fallback off, the named harness is refused outright with its reason.
+    sqlx::query("update projects set configuration = configuration || '{\"harnessFallback\":false}'::jsonb where id = 'proj_inv'").execute(&db).await.unwrap();
+    let refused = tool(&server, "action", investigate_on("inv-no-fallback", "No fallback?", json!({ "adapter": "claude" }))).await;
+    assert_eq!(refused["result"]["status"], "failed", "{refused}");
+    let error = refused["result"]["outcome"]["error"].as_str().unwrap_or_default();
+    assert!(error.contains("is not installed") && !error.contains("fall back"), "the chosen harness is refused, not replaced: {refused}");
+
+    // An account without its harness is refused, not silently dropped.
+    let headless = tool(&server, "action", investigate_on("inv-headless", "Headless?", json!({ "profileId": "prof_claude" }))).await;
+    assert!(headless.to_string().contains("Name the harness too"), "{headless}");
+    let recorded: i64 = sqlx::query_scalar("select count(*) from planning_actions where request_key = 'inv-headless'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded, 0, "a refused proposal is not recorded");
+
+    // Delegate follows the same rule: an account without its harness is refused, not dropped.
+    sqlx::query("insert into project_tasks (id, project_id, title, kind, status) values ('ptask_inv', 'proj_inv', 'Fix renders', 'feature', 'backlog')").execute(&db).await.unwrap();
+    let delegate = tool(
+        &server,
+        "action",
+        json!({ "requestKey": "del-headless", "reason": "x", "action": { "kind": "delegate", "taskId": "ptask_inv", "objective": "Fix it", "profileId": "prof_claude" } }),
+    )
+    .await;
+    assert!(delegate.to_string().contains("Name the harness too"), "{delegate}");
+    let recorded: i64 = sqlx::query_scalar("select count(*) from planning_actions where request_key = 'del-headless'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded, 0, "a refused delegation is not recorded");
+
+    let started: Vec<String> = sqlx::query_scalar("select title from workstreams where project_id = 'proj_inv' order by title").fetch_all(&db).await.unwrap();
+    assert_eq!(started, vec!["Named?".to_string(), "Routed?".to_string()]);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}

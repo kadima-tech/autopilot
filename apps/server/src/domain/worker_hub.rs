@@ -57,6 +57,7 @@ const HEARTBEAT_MS: u64 = 5000;
 const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -94,6 +95,8 @@ struct Live {
     investigate: bool,
     /// It opens grant credentials for live-system investigation commands.
     investigate_live: bool,
+    /// It writes an approved credential into a run's checkout (`capabilities.credentialFiles`).
+    credential_files: bool,
 }
 
 impl Live {
@@ -346,6 +349,15 @@ impl ExecAnswer {
 }
 
 /// One `desktop.exec` for [`WorkerHub::desktop_exec`].
+/// One approved credential for [`WorkerHub::credential_file_write`].
+pub struct CredentialFileRequest<'a> {
+    pub runtime_id: &'a str,
+    pub run_id: &'a str,
+    pub credential: &'a str,
+    pub path: &'a str,
+    pub sealed: &'a autopilot_contracts::harness_credentials::SealedBoxEnvelope,
+}
+
 pub struct DesktopRequest<'a> {
     pub runtime_id: &'a str,
     /// Empty for a viewer operation, which names the workstream instead.
@@ -518,16 +530,18 @@ impl WorkerHub {
                 }
             }
         }
-        if mode == "git" && previous != Some("git") && approved {
-            self.release_finished_on(conn, desktops).await;
+        if matches!(mode, "git" | "shared") && previous != Some(mode) && approved {
+            self.release_finished_on(conn, mode == "git", desktops).await;
         }
         if mode != "none" {
             self.wake();
         }
     }
 
-    /// `releaseFinishedOn`: the most recently finished workstreams, whose worktrees and kept desktops a `git` runtime may still hold.
-    async fn release_finished_on(&self, conn: u64, desktops: bool) {
+    /// `releaseFinishedOn`: the most recently finished workstreams, whose
+    /// worktrees and kept desktops a `git` runtime may still hold, and whose
+    /// service assignments any runtime may.
+    async fn release_finished_on(&self, conn: u64, git: bool, desktops: bool) {
         let ids: Vec<String> = sqlx::query_scalar(&format!(
             "select id from workstreams where archived = true or status = 'done' order by updated_at desc limit {FINISHED_RELEASE_LIMIT}"
         ))
@@ -535,6 +549,10 @@ impl WorkerHub {
         .await
         .unwrap_or_default();
         if ids.is_empty() {
+            return;
+        }
+        self.send(conn, &json!({ "type": "services.release", "workstreamIds": ids }));
+        if !git {
             return;
         }
         if desktops {
@@ -1185,6 +1203,7 @@ impl WorkerHub {
                     checkout_on_demand: flag("checkoutOnDemand"),
                     investigate,
                     investigate_live,
+                    credential_files: flag("credentialFiles"),
                 },
             );
             json!(HEARTBEAT_MS)
@@ -1318,18 +1337,23 @@ impl WorkerHub {
     }
 
     /// `releaseWorkspaces`: every approved computer that keeps its own
-    /// checkouts (`git`) removes those of these finished workstreams. Their
-    /// kept desktops are released by the lifecycle (`release_desktops`).
+    /// checkouts (`git`) removes those of these finished workstreams, and
+    /// every computer that takes leases removes their assignments in the
+    /// project's services (`services.release`). Their kept desktops are
+    /// released by the lifecycle (`release_desktops`).
     pub fn release_workspaces(&self, workstream_ids: &[String]) {
         if workstream_ids.is_empty() {
             return;
         }
-        let conns: Vec<u64> = {
+        let conns: Vec<(u64, bool)> = {
             let state = self.state();
-            state.live.values().filter(|live| live.approved && live.mode == Some("git")).map(|live| live.conn).collect()
+            state.live.values().filter(|live| live.approved && matches!(live.mode, Some("git") | Some("shared"))).map(|live| (live.conn, live.mode == Some("git"))).collect()
         };
-        for conn in conns {
-            self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
+        for (conn, git) in conns {
+            if git {
+                self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
+            }
+            self.send(conn, &json!({ "type": "services.release", "workstreamIds": workstream_ids }));
         }
     }
 
@@ -1674,6 +1698,40 @@ impl WorkerHub {
         self.request_runtime_with(conn, request.runtime_id, "running an investigation command", (wait, timeout_detail), waiting, message).await
     }
 
+    /// Write one approved credential, sealed to the runtime's key, into a run's
+    /// checkout on the computer the run is on and nowhere else. The answer
+    /// names the path and size; the value never comes back.
+    pub async fn credential_file_write(&self, request: CredentialFileRequest<'_>) -> ExecAnswer {
+        let target = {
+            let state = self.state();
+            state
+                .live
+                .get(request.runtime_id)
+                .filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|live| (live.conn, live.approved, live.credential_files))
+        };
+        let Some((conn, approved, capable)) = target else {
+            return ExecAnswer::failed(format!("The computer {} this run is on is not connected, so nothing was written.", request.runtime_id));
+        };
+        if !approved {
+            return ExecAnswer::failed(format!("The computer {} is not approved, so nothing was written.", request.runtime_id));
+        }
+        if !capable {
+            return ExecAnswer::failed(format!(
+                "The worker on {} is too old to write a credential into a file; it updates itself to the latest main, or the user updates it. Nothing was written.",
+                request.runtime_id
+            ));
+        }
+        let message = |request_id: &str| {
+            json!({
+                "type": "credential.file.write", "requestId": request_id, "runId": request.run_id,
+                "credential": request.credential, "path": request.path, "sealed": request.sealed,
+            })
+        };
+        let timeout_detail = "The computer did not answer within 30 seconds; the file may not have been written.".to_string();
+        self.request_runtime(conn, request.runtime_id, "writing a credential file", CREDENTIAL_FILE_TIMEOUT, timeout_detail, message).await
+    }
+
     /// End a running `investigate_exec`; its result arrives with the output so far.
     pub fn stop_investigation(&self, runtime_id: &str, request_id: &str) -> bool {
         let conn = {
@@ -1749,6 +1807,10 @@ impl WorkerHub {
                 }
             }
             "broker.token" => self.answer_broker_token(conn, runtime_id, message).await,
+            "services.report" => {
+                let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
+                if approved { crate::domain::project_services::record_report(&self.db, runtime_id, message).await } else { Ok(()) }
+            }
             _ => return false,
         };
         if let Err(err) = outcome {

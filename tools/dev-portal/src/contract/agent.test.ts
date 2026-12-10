@@ -118,6 +118,10 @@ test("agent endpoints answer as documented", async (t) => {
   for (const route of ["status", "authorize", "complete"]) {
     assert.equal((await api.call("post", `/api/agent/tools/access/write/{id}/${route}`, { params: { id: "apv_unknown" }, body: {} })).status, 401);
   }
+  assert.equal((await api.call("post", "/api/agent/tools/credential-file", { body: {} })).status, 401);
+  for (const route of ["status", "write"]) {
+    assert.equal((await api.call("post", `/api/agent/tools/credential-file/{id}/${route}`, { params: { id: "apv_unknown" }, body: {} })).status, 401);
+  }
   assert.equal((await api.call("post", "/api/agent/tools/investigate/{op}", { params: { op: "targets" }, body: {} })).status, 401);
   assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "status" }, body: {} })).status, 401);
   assert.equal((await api.call("get", "/api/agent/tools/approval/{id}", { params: { id: "apv_unknown" } })).status, 401);
@@ -135,7 +139,7 @@ test("agent endpoints answer as documented", async (t) => {
   await api.run("project.addRepository", { projectId: "proj_notes", name: "billing", sourcePath: secondRepo });
 
   const worker = await connectWorker(t, api, {
-    capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true, desktop: true, desktopKinds: ["container", "microvm", "macos"] },
+    capabilities: { adapters: ["scripted", "codex"], models: [], cwdWorktrees: true, maxConcurrent: 4, protocol: 2, supervisorChat: true, voiceChat: true, desktop: true, desktopKinds: ["container", "microvm", "macos"], credentialFiles: true },
   });
 
   // The vault, and a Codex subscription account in it.
@@ -240,6 +244,31 @@ test("agent endpoints answer as documented", async (t) => {
   await api.run("approval.resolve", { approvalId: id, decision: "approved" });
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/authorize", { params: { id }, token, body: {} })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/access/write/{id}/complete", { params: { id }, token, body: { result: "Added the tags column." } })).status, 200);
+
+  // A credential from the project credential store, written into a file of the run's checkout once the user approves.
+  const configRequest = await api.call("post", "/api/planning/tools", {
+    token: pmToken,
+    body: { tool: "config", input: { requestKey: "NOTES_TOKEN", name: "Notes token", purpose: "Encrypt into the secrets file", secret: true } },
+  });
+  assert.equal(configRequest.status, 200);
+  const configRequestId: string = configRequest.body.result?.result?.requestId ?? configRequest.body.result?.requestId;
+  await api.run("config.value.save", { requestId: configRequestId, value: "tok_contract_9f8e7d6c", scope: "project" });
+  assert.equal((await api.call("post", "/api/agent/tools/credential-file", { token, body: { name: "NOTES_TOKEN", path: "../outside" } })).status, 400);
+  const credentialRequest = await api.call("post", "/api/agent/tools/credential-file", { token, body: { name: "NOTES_TOKEN", path: "secrets/notes.token", reason: "Encrypt it into secrets.enc.yaml" } });
+  assert.equal(credentialRequest.status, 200);
+  const credentialId: string = credentialRequest.body.result.approvalId;
+  assert.equal((await api.call("post", "/api/agent/tools/credential-file/{id}/status", { params: { id: credentialId }, token, body: {} })).status, 200);
+  assert.equal((await api.call("post", "/api/agent/tools/credential-file/{id}/status", { params: { id: "apv_unknown" }, token, body: {} })).status, 400);
+  assert.equal((await api.call("post", "/api/agent/tools/credential-file/{id}/write", { params: { id: credentialId }, token, body: {} })).status, 400, "not approved yet");
+  await api.run("approval.resolve", { approvalId: credentialId, decision: "approved" });
+  const credentialWrite = api.call("post", "/api/agent/tools/credential-file/{id}/write", { params: { id: credentialId }, token, body: {} });
+  const credentialFrame = await worker.waitFor(() => worker.messages.find((message) => message.type === "credential.file.write"), "the credential.file.write request");
+  assert.equal(credentialFrame.path, "secrets/notes.token");
+  assert.ok(!JSON.stringify(credentialFrame).includes("tok_contract_9f8e7d6c"), "the value travels sealed");
+  worker.send({ type: "workspace.exec.result", requestId: credentialFrame.requestId, ok: true, detail: "Wrote NOTES_TOKEN (21 bytes) into secrets/notes.token." });
+  const credentialWritten = await credentialWrite;
+  assert.equal(credentialWritten.status, 200);
+  assert.ok(!JSON.stringify(credentialWritten.body).includes("tok_contract_9f8e7d6c"));
 
   // ── A release run reports on the release it carries out ───────────────
   const check = { input: { kind: "check", name: "Tests", state: "passed", detail: "12 passed" } };

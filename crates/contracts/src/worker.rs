@@ -76,6 +76,10 @@ pub struct WorkerCapabilities {
     /// command's environment; an older worker must not be sent one.
     #[contract(optional)]
     pub investigate_live: Option<bool>,
+    /// Writes an approved credential into a run's checkout (`credential.file.write`);
+    /// an older worker must not be sent one.
+    #[contract(optional)]
+    pub credential_files: Option<bool>,
     /// Runs `desktop.exec`: it can start a virtual desktop for a run; an older worker must not be sent one.
     #[contract(optional)]
     pub desktop: Option<bool>,
@@ -327,6 +331,9 @@ pub enum WorkerToControl {
     WorkspaceExecResult(WorkspaceExecResult),
     #[serde(rename = "workspace.exec.progress")]
     WorkspaceExecProgress(WorkspaceExecProgress),
+    /// A project's services on this computer and their state, never a credential.
+    #[serde(rename = "services.report")]
+    ServicesReport(crate::project_services::ProjectServicesView),
 }
 
 /// The encrypted material an approved runtime receives on connect and when the
@@ -452,6 +459,9 @@ pub struct Lease {
     pub epoch: i64,
     pub run_id: String,
     pub workstream_id: String,
+    /// The project the workstream belongs to: its services (`project_services`) are run once per project on a computer.
+    #[contract(optional)]
+    pub project_id: Option<String>,
     pub adapter: String,
     pub model: String,
     pub task: LeaseTask,
@@ -504,6 +514,14 @@ pub struct CancelRequest {
 /// Workstreams that finished (merged or archived): a `git` transport runtime removes its worktrees for them.
 #[view]
 pub struct WorkspacesRelease {
+    pub workstream_ids: Vec<String>,
+}
+
+/// Workstreams that finished (merged, archived or discarded): every runtime
+/// that takes leases removes their assignments in the project's services and
+/// the containers that were theirs alone.
+#[view]
+pub struct ServicesRelease {
     pub workstream_ids: Vec<String>,
 }
 
@@ -623,6 +641,24 @@ pub struct InvestigateCredential {
     pub ciphertext: crate::harness_credentials::CredentialCiphertext,
 }
 
+/// Write one approved credential into a file of a run's checkout, answered by
+/// `workspace.exec.result`. The value is sealed to this runtime's key; the
+/// worker opens it, writes it at `path` inside the run's worktree (refusing a
+/// path that leaves it or that git tracks), keeps the file out of commits and
+/// pushes, and redacts the value from what the run reports. The answer names
+/// the path and size, never the value.
+#[view]
+pub struct CredentialFileWrite {
+    pub request_id: String,
+    /// The run whose checkout receives the file; it must be running on this worker.
+    pub run_id: String,
+    /// The credential's name, for the worker's messages.
+    pub credential: String,
+    /// Relative to the run's worktree.
+    pub path: String,
+    pub sealed: crate::harness_credentials::SealedBoxEnvelope,
+}
+
 /// One operation on a run's virtual desktop (`autopilot desktop <op>`),
 /// answered by `workspace.exec.result`; a screenshot travels as `screenshot`.
 #[view]
@@ -701,6 +737,8 @@ pub enum ControlToWorker {
     InvestigateStop(InvestigateStop),
     #[serde(rename = "desktop.exec")]
     DesktopExec(DesktopExec),
+    #[serde(rename = "credential.file.write")]
+    CredentialFileWrite(CredentialFileWrite),
     #[serde(rename = "desktops.release")]
     DesktopsRelease(DesktopsRelease),
     #[serde(rename = "broker.token.result")]

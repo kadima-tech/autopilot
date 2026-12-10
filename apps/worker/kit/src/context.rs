@@ -94,6 +94,10 @@ pub struct AdapterContext {
     /// Per-command git config entries that go with `git_env`, through
     /// `GIT_CONFIG_*` variables alone.
     pub git_config: Vec<(String, String)>,
+    /// The project's services this run was given (`services` in the worker):
+    /// each one's connection variables, with this workstream's own
+    /// credentials. Applied to every harness child by `run_harness`.
+    pub service_env: Vec<(String, String)>,
     /// How this run pays; absent on an older control plane.
     pub billing: Option<LeaseBilling>,
     /// A lease-bound capability to mint a short-lived subscription token.

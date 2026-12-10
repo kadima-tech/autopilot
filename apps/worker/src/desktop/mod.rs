@@ -23,7 +23,7 @@
 
 mod guest;
 mod kept;
-mod linux;
+pub(crate) mod linux;
 mod prepare;
 mod rfb;
 mod tart;

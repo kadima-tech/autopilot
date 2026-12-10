@@ -117,6 +117,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             checkout_on_demand: Some(true),
             investigate: Some(true),
             investigate_live: Some(true),
+            credential_files: Some(true),
             desktop: Some(true),
             desktop_kinds: Some(crate::desktop::SUPPORTED_KINDS.iter().map(|kind| kind.as_str().to_owned()).collect()),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
@@ -343,6 +344,8 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let protocol = if ok.protocol.unwrap_or(1) >= 2 { 2 } else { 1 };
             shared.protocol.store(protocol, Ordering::Relaxed);
             shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
+            // A report sent while the worker was away was lost: send each project's services again.
+            tokio::spawn(crate::services::report_all());
             if let Some(approval) = ok.approval.as_ref() {
                 let fingerprint = approval.fingerprint.clone().unwrap_or_else(|| shared.identity.fingerprint.clone());
                 shared.log(&match approval.state {
@@ -421,6 +424,15 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "credential.file.write" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::CredentialFileWrite>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::credential_files::handle(&shared, &request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
         "desktops.release" => {
             if let Some(request) = parse::<autopilot_contracts::worker::DesktopsRelease>(shared, &kind, message) {
                 let shared = shared.clone();
@@ -473,6 +485,17 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         "workspaces.release" => {
             let ids = message.get("workstreamIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()).unwrap_or_default();
             tokio::spawn(handle_workspaces_release(shared.clone(), ids));
+        }
+        "services.release" => {
+            // Finished workstreams: their assignments in the project's services go, and the containers of their own.
+            if let Some(request) = parse::<autopilot_contracts::worker::ServicesRelease>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    for note in crate::services::release_workstreams(&request.workstream_ids).await {
+                        shared.log(&note);
+                    }
+                });
+            }
         }
         "cancel" => {
             let run_id = text_field(&message, "runId");

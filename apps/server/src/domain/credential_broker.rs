@@ -107,7 +107,7 @@ fn action_for(account: Option<&BrokerAccountView>) -> Option<String> {
 pub async fn settings(db: &PgPool) -> anyhow::Result<BrokerSettingsView> {
     refresh_harness_registry(db).await?;
     let public_key = broker_public_key();
-    let accounts = sqlx::query(&format!("select {ACCOUNT_COLUMNS} from broker_accounts where owner_profile_id = $1 order by harness_id, created_at"))
+    let accounts = sqlx::query(&format!("select {ACCOUNT_COLUMNS} from broker_accounts where owner_profile_id = $1 order by harness_id, created_at, id"))
         .bind(current())
         .fetch_all(db)
         .await?

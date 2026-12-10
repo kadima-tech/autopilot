@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::Result;
+use autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL;
 use autopilot_contracts::credential_broker::{profile_billing_mode, project_billing_mode};
 use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::chat_hint;
@@ -686,6 +687,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 ("investigate", Some(format!("{base}/api/agent/tools/investigate"))),
                 ("workstream.status", Some(format!("{base}/api/agent/tools/status"))),
                 ("desktop", virtual_desktop.enabled.then(|| format!("{base}/api/agent/tools/desktop"))),
+                (CREDENTIAL_FILE_TOOL, engineering.then(|| format!("{base}/api/agent/tools/credential-file"))),
             ],
             plugin_tools: &plugin_tools,
             instructions: context.plugin_host.agent_instructions("engineering"),
@@ -804,6 +806,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
     if has("desktop") {
         objective += &desktop_prompt(virtual_desktop.kind);
+    }
+    if has(CREDENTIAL_FILE_TOOL) {
+        objective += &crate::domain::credential_files::credential_file_prompt();
     }
     let investigation_kind = if has("investigate") {
         let investigation = prepare_investigation_run(db, project_task_id.as_deref(), &ws_id).await?;
@@ -1006,6 +1011,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         "epoch": epoch,
         "runId": run_id,
         "workstreamId": ws_id,
+        "projectId": id(&project, "project_id"),
         "adapter": adapter,
         "model": text_or(run, "model", ""),
         "task": task_value,

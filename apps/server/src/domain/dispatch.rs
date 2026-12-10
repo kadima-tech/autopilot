@@ -265,7 +265,7 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
             continue;
         }
         let reaches = node_turns::Reaches { git: slot.git, forge_workspace: slot.forge_workspace };
-        let claimed = node_turns::claim_turn(hub.db(), &context.plugin_host, &context.data_dir, &slot.runtime_id, reaches, &turn.id);
+        let claimed = node_turns::claim_turn(hub.db(), &context.plugin_host, (&context.data_dir, &context.public_url), &slot.runtime_id, reaches, &turn.id);
         if let Some(mut lease) = profile_scope::for_owner(hub.db(), &turn.id, claimed).await?? {
             if slot.git {
                 lease["workspace"]["transport"] = json!("git");
