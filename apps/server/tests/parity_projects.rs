@@ -53,7 +53,7 @@ async fn seed(server: &Server, db: &sqlx::PgPool) {
     run(db, &[
         // The seeded project's repository lives in this run's temporary directory.
         "update repos set remote_url = '/srv/git/notes-api' where id = 'repo_notes'",
-        "insert into app_settings (key, value) values ('harnessDefaults', '{\"defaultHarness\": \"codex\", \"allowedHarnesses\": [\"claude\", \"codex\"]}'::jsonb)",
+        "insert into profile_settings (owner_profile_id, key, value) values ('profile_default', 'harnessDefaults', '{\"defaultHarness\": \"codex\", \"allowedHarnesses\": [\"claude\", \"codex\"]}'::jsonb)",
         "insert into projects (id, name, slug, description, stage, organization, sort_order, configuration, external_source, workspace_count, open_workspace_count, last_active_at, created_at)
            values
            ('proj_web', 'Web', 'web', 'The site', 'planning', null, 2,

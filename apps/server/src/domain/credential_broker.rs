@@ -31,6 +31,7 @@ use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::INSTALL_VAULT_ID;
 use crate::plugins::refresh_harness_registry;
+use crate::profile_scope::current;
 
 mod mint;
 pub use mint::{mint_broker_token, mint_usage_token, MintRefusal, Minted};
@@ -106,7 +107,8 @@ fn action_for(account: Option<&BrokerAccountView>) -> Option<String> {
 pub async fn settings(db: &PgPool) -> anyhow::Result<BrokerSettingsView> {
     refresh_harness_registry(db).await?;
     let public_key = broker_public_key();
-    let accounts = sqlx::query(&format!("select {ACCOUNT_COLUMNS} from broker_accounts order by harness_id, created_at"))
+    let accounts = sqlx::query(&format!("select {ACCOUNT_COLUMNS} from broker_accounts where owner_profile_id = $1 order by harness_id, created_at, id"))
+        .bind(current())
         .fetch_all(db)
         .await?
         .iter()
@@ -198,9 +200,10 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
     if vault.is_none() {
         return Ok(Err("Create the vault in the native app before connecting a subscription account"));
     }
-    let existing: Option<String> = sqlx::query_scalar("select id from broker_accounts where harness_id = $1 and account_id = $2")
+    let existing: Option<String> = sqlx::query_scalar("select id from broker_accounts where harness_id = $1 and account_id = $2 and owner_profile_id = $3")
         .bind(harness_id)
         .bind(&account_id)
+        .bind(current())
         .fetch_optional(db)
         .await?;
     let reused = existing.is_some();
@@ -214,7 +217,11 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
     let profile_id = non_empty(text(&input.profile_id, 120));
     if let Some(profile_id) = &profile_id {
         let profile: Option<String> =
-            sqlx::query_scalar("select harness_id from harness_profiles where id = $1").bind(profile_id).fetch_optional(db).await?;
+            sqlx::query_scalar("select harness_id from harness_profiles where id = $1 and owner_profile_id = $2")
+                .bind(profile_id)
+                .bind(current())
+                .fetch_optional(db)
+                .await?;
         if profile.as_deref() != Some(harness_id) {
             return Ok(Err("The account's profile does not exist for this harness"));
         }
@@ -225,9 +232,9 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
         "insert into broker_accounts
            (id, harness_id, display_name, account_id, plan_type, vault_id, ciphertext,
             token_endpoint, client_id, oauth_scope, status, status_reason,
-            access_ciphertext, access_expires_at, generation, revoked_at, profile_id)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',null,null,null,1,null,$11)
-         on conflict (harness_id, account_id) do update set
+            access_ciphertext, access_expires_at, generation, revoked_at, profile_id, owner_profile_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',null,null,null,1,null,$11,$12)
+         on conflict (owner_profile_id, harness_id, account_id) do update set
            profile_id = coalesce(excluded.profile_id, broker_accounts.profile_id),
            display_name = excluded.display_name,
            plan_type = excluded.plan_type,
@@ -254,6 +261,7 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
     .bind(&client_id)
     .bind(&scope)
     .bind(&profile_id)
+    .bind(current())
     .execute(&mut *tx)
     .await?;
     end_refresh_lineage(&mut tx, &id).await?;
@@ -450,8 +458,10 @@ pub struct ResolvedBilling {
     pub account: Value,
 }
 
+/// One of the acting profile's subscription accounts: `sql` names it by `$1`
+/// and its owner by `$2`.
 async fn broker_account(db: &PgPool, sql: &str, key: &str) -> sqlx::Result<Option<Value>> {
-    Ok(sqlx::query(sql).bind(key).fetch_optional(db).await?.map(|row| Value::Object(crate::db::node_row(&row))))
+    Ok(sqlx::query(sql).bind(key).bind(current()).fetch_optional(db).await?.map(|row| Value::Object(crate::db::node_row(&row))))
 }
 
 /// `accountKeyBilling`: `credits` when the profile holds an API key (a credits method).
@@ -475,7 +485,7 @@ pub async fn resolve_billing(db: &PgPool, input: &ResolveBillingInput<'_>) -> an
     let profile_id = input.profile_id.filter(|id| !id.is_empty());
     let linked = match profile_id {
         Some(profile_id) => {
-            broker_account(db, "select * from broker_accounts where profile_id = $1 and status <> 'revoked' order by created_at limit 1", profile_id).await?
+            broker_account(db, "select * from broker_accounts where profile_id = $1 and owner_profile_id = $2 and status <> 'revoked' order by created_at limit 1", profile_id).await?
         }
         None => None,
     };
@@ -516,7 +526,7 @@ pub async fn resolve_billing(db: &PgPool, input: &ResolveBillingInput<'_>) -> an
         None => {
             broker_account(
                 db,
-                "select * from broker_accounts where harness_id = $1 and status <> 'revoked'
+                "select * from broker_accounts where harness_id = $1 and status <> 'revoked' and owner_profile_id = $2
                   order by (profile_id is null) desc, created_at limit 1",
                 input.adapter,
             )

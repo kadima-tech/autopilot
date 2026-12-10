@@ -85,6 +85,7 @@ pub mod planning_turns;
 pub mod pm_notes;
 pub mod plugin_tools;
 pub mod png_evidence;
+pub mod profile_settings;
 pub mod project_integrations;
 pub mod project_mcps;
 pub mod project_services;

@@ -249,7 +249,7 @@ pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> a
     listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
     let (sender, mut ends) = tokio::sync::mpsc::unbounded_channel::<RunEnd>();
     let db = hub.db().clone();
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         loop {
             match listener.try_recv().await {
                 Ok(Some(notification)) => {
@@ -267,7 +267,7 @@ pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> a
             }
         }
     });
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         while let Some(end) = ends.recv().await {
             if let Err(err) = run_ended(&hub, &end.workstream_id, &end.run_id, &end.kind, end.error.as_deref()).await {
                 eprintln!("[server] agent threads: could not record a worker's answer for run {}: {err:#}", end.run_id);

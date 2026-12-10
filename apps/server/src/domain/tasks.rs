@@ -298,7 +298,20 @@ pub async fn create_task_of_kind(reach: &Reach<'_>, payload: &TaskCreate, actor_
     create_workstream_task(reach, payload, actor_id, None, Some(kind)).await
 }
 
+/// Work starts acting as its project's profile, whoever starts it (a
+/// request, a signal, a sync): it is pinned to that profile's harness
+/// accounts and model settings, never another's.
 async fn create_workstream_task(
+    reach: &Reach<'_>,
+    payload: &TaskCreate,
+    actor_id: &str,
+    continuing: Option<&Continuing>,
+    kind: Option<WorkstreamKind>,
+) -> anyhow::Result<Result<Value, String>> {
+    crate::profile_scope::for_owner(reach.db, &payload.project_id, create_workstream_task_as_owner(reach, payload, actor_id, continuing, kind)).await?
+}
+
+async fn create_workstream_task_as_owner(
     reach: &Reach<'_>,
     payload: &TaskCreate,
     actor_id: &str,
@@ -691,7 +704,12 @@ async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> 
 /// `startContinuation`: a follow-up run in an existing workstream for `text`,
 /// keeping the previous run's harness and account while the project still
 /// allows it (the ticket's own choice wins), and the previous task's gate.
+/// It acts as its workstream's profile ([`create_workstream_task`]).
 pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
+    crate::profile_scope::for_owner(db, workstream_id, start_continuation_as_owner(db, workstream_id, text, actor_id, attachments, mode)).await?
+}
+
+async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
     let Some(ws) = row_json(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
     let previous: Option<Value> =
         sqlx::query_scalar("select to_jsonb(r) from runs r where workstream_id = $1 order by created_at desc limit 1").bind(workstream_id).fetch_optional(db).await?;
@@ -857,7 +875,12 @@ pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, ac
 /// `task.retry`: run a task again. A parked run resumes from its checkpoint;
 /// a paused one continues once; otherwise a new attempt passes the same gate
 /// and keeps its harness unless the ticket's choice or the project changed.
+/// It acts as the run's profile ([`create_workstream_task`]).
 pub async fn retry_task(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
+    crate::profile_scope::for_owner(db, run_id, retry_task_as_owner(db, run_id, actor_id)).await?
+}
+
+async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let Some(run) = row_json(db, "runs", run_id).await? else { return Ok(Err("Unknown run".into())) };
     let Some(task) = row_json(db, "tasks", &text(&run, "task_id")).await? else { return Ok(Err("Unknown task".into())) };
     let workstream_id = text(&run, "workstream_id");

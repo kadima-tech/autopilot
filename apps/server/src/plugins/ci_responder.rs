@@ -1251,7 +1251,7 @@ pub fn poll_loop(host: Arc<PluginHost>) {
     if interval == 0 {
         return;
     }
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(interval));
         ticker.tick().await;
         loop {

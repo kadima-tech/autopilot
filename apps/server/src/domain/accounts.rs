@@ -1,7 +1,8 @@
 //! Every account across harnesses (Settings › Accounts): each harness profile
 //! with the credential it runs with, plus subscriptions connected before
-//! accounts were profiles. The TypeScript API keeps its own reader
-//! (`apps/plugin-host/src/domain/accounts.ts`) for choosing an account for a run.
+//! accounts were profiles. Only the acting profile's
+//! ([`crate::profile_scope::current`]): a run chooses among its owner's
+//! accounts and never another profile's.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -9,6 +10,8 @@ use autopilot_contracts::accounts::{is_configured_account, AccountKind, AccountS
 use autopilot_contracts::credential_broker::BillingMode;
 use autopilot_contracts::harnesses::{harness_credential_methods, harness_definition, harness_short_name, CredentialStorage};
 use sqlx::{PgPool, Row};
+
+use crate::profile_scope::current;
 
 fn harness_name(harness_id: &str) -> String {
     harness_definition(harness_id).map_or_else(|| harness_id.to_string(), |definition| definition.spec.name)
@@ -58,14 +61,20 @@ fn from_broker(row: &Broker, profile_id: Option<String>, name: String) -> Accoun
 }
 
 pub async fn list(db: &PgPool) -> sqlx::Result<Vec<AccountView>> {
-    let profiles = sqlx::query("select id, harness_id, name, source_path, credential_rejected_at from harness_profiles order by harness_id, name")
-        .fetch_all(db)
-        .await?;
-    let credentials: Vec<(String, String)> = sqlx::query_as("select profile_id, kind from harness_credentials").fetch_all(db).await?;
+    let owner = current();
+    let profiles = sqlx::query(
+        "select id, harness_id, name, source_path, credential_rejected_at from harness_profiles where owner_profile_id = $1 order by harness_id, name",
+    )
+    .bind(&owner)
+    .fetch_all(db)
+    .await?;
+    let credentials: Vec<(String, String)> =
+        sqlx::query_as("select profile_id, kind from harness_credentials where owner_profile_id = $1").bind(&owner).fetch_all(db).await?;
     let brokers: Vec<Broker> = sqlx::query(
         "select id, harness_id, profile_id, status, revoked_at is not null as revoked, plan_type, display_name from broker_accounts
-          where status <> 'revoked' or revoked_at > now() - interval '7 days' order by created_at",
+          where owner_profile_id = $1 and (status <> 'revoked' or revoked_at > now() - interval '7 days') order by created_at",
     )
+    .bind(&owner)
     .fetch_all(db)
     .await?
     .iter()
@@ -137,8 +146,12 @@ pub async fn harnesses_with_accounts(db: &PgPool) -> sqlx::Result<BTreeSet<Strin
 
 /// The configured accounts of each harness, oldest first, one whose credential was refused last.
 pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String>>> {
-    let order: Vec<String> =
-        sqlx::query_scalar("select id from harness_profiles order by (credential_rejected_at is not null), created_at asc, id asc").fetch_all(db).await?;
+    let order: Vec<String> = sqlx::query_scalar(
+        "select id from harness_profiles where owner_profile_id = $1 order by (credential_rejected_at is not null), created_at asc, id asc",
+    )
+    .bind(current())
+    .fetch_all(db)
+    .await?;
     let position: HashMap<&str, usize> = order.iter().enumerate().map(|(index, id)| (id.as_str(), index)).collect();
     let mut listed = list(db).await?;
     listed.sort_by_key(|account| account.profile_id.as_deref().and_then(|id| position.get(id).copied()).unwrap_or(usize::MAX));
@@ -154,7 +167,12 @@ pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String
 
 /// `rejectedAccounts`: the accounts whose credential a harness last refused.
 pub async fn rejected(db: &PgPool) -> sqlx::Result<BTreeSet<String>> {
-    Ok(sqlx::query_scalar("select id from harness_profiles where credential_rejected_at is not null").fetch_all(db).await?.into_iter().collect())
+    Ok(sqlx::query_scalar("select id from harness_profiles where credential_rejected_at is not null and owner_profile_id = $1")
+        .bind(current())
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 /// `usableAccount`: the pinned account, unless its credential was refused and another's was not.

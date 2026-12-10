@@ -120,7 +120,9 @@ pub async fn lease(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &s
             fail_now(db, &turn_id, "The design ticket was closed before this stage started.").await?;
             continue;
         }
-        if let Some(lease) = claim(db, context, runtime_id, &job, &harness, &turn_id).await? {
+        // Leased acting as the review's profile: its accounts and settings, never another's.
+        let review_id = text(&job, "review_id");
+        if let Some(lease) = crate::profile_scope::for_owner(db, &review_id, claim(db, context, runtime_id, &job, &harness, &turn_id)).await?? {
             return Ok(Some(lease));
         }
     }

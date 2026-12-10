@@ -43,9 +43,12 @@ pub use autopilot_contracts::profiles::PROFILE_HEADER;
 /// What another profile's id answers: the same as an id nobody has.
 pub const NOT_FOUND: &str = "Not found";
 
-/// Tables whose isolation is per-profile configuration, not data (package 3:
-/// harness accounts and credentials). They are left to their own checks.
-const NOT_DATA: &[&str] = &["profiles", "harness_profiles", "harness_credentials", "broker_accounts", "credential_vaults"];
+/// Tables with an owner that names no profile's data: the profiles
+/// themselves, and the install's one credential vault (its key is the
+/// install's; what is sealed under it is each profile's own row). Harness
+/// accounts, their credentials and broker accounts are owned like data, so a
+/// request naming another profile's account is refused the same way.
+const NOT_DATA: &[&str] = &["profiles", "credential_vaults"];
 
 /// At most this many distinct ids are checked in one request; a body naming
 /// more is refused rather than checked in part.
@@ -64,6 +67,34 @@ pub fn current() -> String {
 /// Run `future` acting as `profile`, so [`current`] answers it.
 pub async fn acting<F: std::future::Future>(profile: String, future: F) -> F::Output {
     ACTING.scope(profile, future).await
+}
+
+/// `tokio::spawn`, still acting as the profile that spawned it: a task does
+/// not inherit its spawner's task-locals, so work a request starts in the
+/// background (a step, a sync, a note's routing) would otherwise act as the
+/// default profile and read its harness accounts and settings.
+pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(acting(current(), future))
+}
+
+/// The profile that owns `id` (a project, workstream, run, turn, review…),
+/// or the default profile for an id nobody owns.
+pub async fn owner_of(db: &PgPool, id: &str) -> sqlx::Result<String> {
+    let id = id.to_owned();
+    Ok(owners(db, std::slice::from_ref(&id)).await?.remove(&id).unwrap_or_else(|| DEFAULT_PROFILE_ID.to_owned()))
+}
+
+/// Run `future` acting as the profile that owns `id`: work the server does
+/// on its own (a lease, a signal, a workflow step) for one profile's data
+/// reads that profile's harness accounts, credentials and settings, never
+/// another's. Inside a request for the same profile this changes nothing.
+pub async fn for_owner<F: std::future::Future>(db: &PgPool, id: &str, future: F) -> sqlx::Result<F::Output> {
+    let owner = owner_of(db, id).await?;
+    Ok(acting(owner, future).await)
 }
 
 /// Whether `text` has the shape of a stored id (`proj_1a2b3c4d5e`,
@@ -428,7 +459,7 @@ mod tests {
         assert!(sql.contains("from \"planning_conversations\" t join projects p"));
         assert!(sql.contains("from \"attachments\" t join workstreams w"));
         assert!(sql.contains("from \"step_outputs\" t join runs r"));
-        assert!(!sql.contains("harness_profiles"));
-        assert!(!sql.contains("settings"));
+        assert!(sql.contains("from \"harness_profiles\" where"), "harness accounts are owned like data");
+        assert!(!sql.contains("\"settings\""));
     }
 }

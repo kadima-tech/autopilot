@@ -208,7 +208,9 @@ pub async fn deliver_pending(reach: &Reach<'_>) -> Result<Vec<Delivery>> {
             }
             let Some(kind) = SignalKind::from_wire(&kind) else { continue };
             let signal = Signal { kind, project_id, workstream_id, task_id, payload, actor_id };
-            match deliver(reach, &signal).await {
+            // Delivered acting as the profile whose work it is about, so what it starts uses that profile's configuration.
+            let about = signal.workstream_id.clone().or_else(|| signal.project_id.clone()).unwrap_or_default();
+            match crate::profile_scope::for_owner(reach.db, &about, deliver(reach, &signal)).await.map_err(anyhow::Error::from).and_then(|delivered| delivered) {
                 Ok(delivery) => done.push(delivery),
                 Err(err) => eprintln!("[server] signal {} #{seq} could not be delivered: {err:#}", kind.as_str()),
             }
@@ -354,7 +356,7 @@ fn dispatch_interval() -> Duration {
 /// Deliver signals as they are recorded, and on a timer for any a crash or
 /// another process left behind.
 pub fn start_dispatch(core: Core) {
-    tokio::spawn(async move {
+    crate::profile_scope::spawn(async move {
         loop {
             if let Err(err) = deliver_pending(&core.reach()).await {
                 eprintln!("[server] signal delivery failed: {err:#}");

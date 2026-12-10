@@ -137,12 +137,11 @@ impl Http for LiveHttp {
     }
 }
 
-static SECRET_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9._-]+)\b").unwrap());
-
 /// `redactGithubSecrets`: never put a credential into a user-visible message,
-/// even if GitHub (or a proxy in front of it) echoes one back.
+/// even if GitHub (or a proxy in front of it) echoes one back (the shared
+/// [`autopilot_contracts::redaction`] rules).
 pub fn redact_secrets(value: &str) -> String {
-    SECRET_TOKEN.replace_all(value, "[redacted]").into_owned()
+    autopilot_contracts::redaction::redact_secrets(value, &[])
 }
 
 /// `AUTH_FAILURE_PATTERN`: words GitHub uses for a credential it no longer accepts.

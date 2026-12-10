@@ -2,9 +2,9 @@
 //! the write-only save and revoke path. Port of the parts of
 //! `apps/plugin-host/src/domain/configuration.ts` that `config.value.*` and
 //! `project.mcp.*` use. A project value is an entry in the project credential
-//! store (`project_integrations`, provider `config`), an account value an
-//! install setting; a value never appears in a request row, a chat event, a
-//! log or an error. Reading a value for a run (`loadConfigurationValue`) and
+//! store (`project_integrations`, provider `config`), an account value a
+//! setting of the acting profile (`profile_settings`), never another's; a
+//! value never appears in a request row, a chat event, a log or an error. Reading a value for a run (`loadConfigurationValue`) and
 //! the requests the PM raises stay in TypeScript with their callers.
 
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope, ConfigurationStatus, MAX_CONFIGURATION_VALUE};
@@ -16,6 +16,8 @@ use sqlx::{PgConnection, Row};
 
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
+use crate::domain::profile_settings;
+use crate::profile_scope::current;
 
 pub const CONFIG_PROVIDER: &str = "config";
 const ACCOUNT_KEY_PREFIX: &str = "config:";
@@ -89,7 +91,7 @@ async fn configuration_presence(tx: &mut PgConnection, project_id: &str, key: &s
     .await?;
     let account = match project {
         Some(row) if stored_value(&row.try_get::<Value, _>("config")?).is_some() => return presence(&row, "config", ConfigurationScope::Project).map(Some),
-        _ => sqlx::query("select value, updated_at from app_settings where key = $1").bind(account_key(key)).fetch_optional(&mut *tx).await?,
+        _ => profile_settings::row(&mut *tx, &current(), &account_key(key)).await?,
     };
     match account {
         Some(row) if stored_value(&row.try_get::<Value, _>("value")?).is_some() => presence(&row, "value", ConfigurationScope::Account).map(Some),
@@ -185,8 +187,7 @@ pub async fn delete_project_value(tx: &mut PgConnection, project_id: &str, key: 
 async fn delete_stored_value(tx: &mut PgConnection, project_id: &str, key: &str, scope: ConfigurationScope) -> sqlx::Result<()> {
     match scope {
         ConfigurationScope::Account => {
-            sqlx::query("delete from app_settings where key = $1").bind(account_key(key)).execute(&mut *tx).await?;
-            Ok(())
+            profile_settings::remove(&mut *tx, &current(), &account_key(key)).await
         }
         ConfigurationScope::Project => delete_project_value(tx, project_id, key).await,
     }
@@ -195,15 +196,7 @@ async fn delete_stored_value(tx: &mut PgConnection, project_id: &str, key: &str,
 async fn write_stored_value(tx: &mut PgConnection, request: &ConfigurationRequestView, value: &str, scope: ConfigurationScope, actor: &str) -> sqlx::Result<()> {
     let record = json!({ "value": value, "setBy": actor, "setAt": js::now_iso() });
     match scope {
-        ConfigurationScope::Account => sqlx::query(
-            "insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
-             on conflict (key) do update set value = excluded.value, updated_at = now()",
-        )
-        .bind(account_key(&request.key))
-        .bind(record)
-        .execute(&mut *tx)
-        .await
-        .map(drop),
+        ConfigurationScope::Account => profile_settings::put(&mut *tx, &current(), &account_key(&request.key), &record).await,
         ConfigurationScope::Project => store_project_value(tx, &request.project_id, &request.key, value, actor).await,
     }
 }

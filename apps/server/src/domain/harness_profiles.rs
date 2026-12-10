@@ -23,6 +23,7 @@ use sqlx::{PgPool, Row};
 use crate::db::iso;
 use crate::domain::harness_credentials::credential_summaries;
 use crate::domain::ids::new_id;
+use crate::profile_scope::current;
 
 /// The fields a harness accepts: common ones plus its own.
 pub fn setting_fields(harness_id: &str) -> Vec<HarnessSettingField> {
@@ -118,13 +119,25 @@ fn map_profile(row: &PgRow, credentials: Vec<HarnessCredentialSummary>) -> sqlx:
     })
 }
 
+/// One of the acting profile's harness accounts; another profile's is `None`,
+/// the same as one that does not exist.
 async fn load(db: &PgPool, id: &str) -> sqlx::Result<Option<PgRow>> {
-    sqlx::query("select * from harness_profiles where id = $1").bind(id).fetch_optional(db).await
+    sqlx::query("select * from harness_profiles where id = $1 and owner_profile_id = $2").bind(id).bind(current()).fetch_optional(db).await
 }
 
-/// Every profile, oldest first, with its credentials' metadata.
+/// The acting profile's account of `harness_id` named `name`, if any.
+async fn named(db: &PgPool, harness_id: &str, name: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2 and owner_profile_id = $3")
+        .bind(harness_id)
+        .bind(name)
+        .bind(current())
+        .fetch_optional(db)
+        .await
+}
+
+/// Every account of the acting profile, oldest first, with its credentials' metadata.
 pub async fn list_profiles(db: &PgPool) -> sqlx::Result<Vec<HarnessProfile>> {
-    let rows = sqlx::query("select * from harness_profiles order by created_at asc, id asc").fetch_all(db).await?;
+    let rows = sqlx::query("select * from harness_profiles where owner_profile_id = $1 order by created_at asc, id asc").bind(current()).fetch_all(db).await?;
     let mut credentials = credential_summaries(db).await?;
     rows.iter()
         .map(|row| {
@@ -152,19 +165,14 @@ pub async fn create_profile(
     if name.is_empty() {
         return Ok(Err("A profile name is required".to_string()));
     }
-    let existing: Option<String> = sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2")
-        .bind(harness_id)
-        .bind(&name)
-        .fetch_optional(db)
-        .await?;
-    if existing.is_some() {
+    if named(db, harness_id, &name).await?.is_some() {
         return Ok(Err(format!("A profile named \"{name}\" already exists for {}", spec.name)));
     }
     let layout = harness_definition(harness_id).and_then(|definition| definition.config_layout);
     let id = new_id("prof");
     sqlx::query(
-        "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings)
-         values ($1,$2,$3,null,$4,$5::jsonb,$6::jsonb)",
+        "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings, owner_profile_id)
+         values ($1,$2,$3,null,$4,$5::jsonb,$6::jsonb,$7)",
     )
     .bind(&id)
     .bind(harness_id)
@@ -172,6 +180,7 @@ pub async fn create_profile(
     .bind(layout.as_ref().and_then(|layout| layout.config_dir_env.clone()))
     .bind(json!({ "files": {}, "subdir": layout.as_ref().and_then(|layout| layout.subdir.clone()) }))
     .bind(Value::Object(settings))
+    .bind(current())
     .execute(db)
     .await?;
     let row = load(db, &id).await?.ok_or(sqlx::Error::RowNotFound)?;
@@ -323,8 +332,7 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
         Ok(settings) => settings,
         Err(error) => return Ok(Err(error)),
     };
-    let existing: Option<String> =
-        sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2").bind(harness_id).bind(&name).fetch_optional(db).await?;
+    let existing = named(db, harness_id, &name).await?;
     let id = existing.clone().unwrap_or_else(|| new_id("prof"));
     let config = json!({ "files": files, "subdir": layout.as_ref().and_then(|layout| layout.subdir.clone()), "skipped": skipped });
     let config_dir_env = layout.as_ref().and_then(|layout| layout.config_dir_env.clone());
@@ -340,7 +348,8 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
             .await?;
     } else {
         sqlx::query(
-            "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)",
+            "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings, owner_profile_id)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8)",
         )
         .bind(&id)
         .bind(harness_id)
@@ -349,6 +358,7 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
         .bind(&config_dir_env)
         .bind(&config)
         .bind(Value::Object(settings))
+        .bind(current())
         .execute(db)
         .await?;
     }
@@ -358,13 +368,16 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
     Ok(Ok(json!({ "profile": profile, "skipped": skipped, "truncated": truncated })))
 }
 
-/// `false` when there is no such profile.
+/// `false` when the acting profile has no such account.
 pub async fn delete_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<bool> {
-    let deleted = sqlx::query("delete from harness_profiles where id = $1").bind(profile_id).execute(db).await?;
+    let deleted = sqlx::query("delete from harness_profiles where id = $1 and owner_profile_id = $2").bind(profile_id).bind(current()).execute(db).await?;
     Ok(deleted.rows_affected() > 0)
 }
 
-/// `profilePayload`: what a worker needs to materialise this profile for a run.
+/// `profilePayload`: what a worker needs to materialise this account for a
+/// run. Only the acting profile's: a lease is built acting as its work's
+/// owner (`profile_scope::for_owner`), so it never carries another
+/// profile's configuration.
 pub async fn profile_payload(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<Value>> {
     let Some(row) = load(db, profile_id).await? else { return Ok(None) };
     let config = row.try_get::<Option<Value>, _>("config")?.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);

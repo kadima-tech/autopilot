@@ -175,7 +175,7 @@ static ROUTING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::defaul
 
 fn schedule(db: &PgPool, id: &str) {
     let (db, id) = (db.clone(), id.to_string());
-    tokio::spawn(async move { process(&db, &id).await });
+    crate::profile_scope::spawn(async move { process(&db, &id).await });
 }
 
 /// Route every capture a stopped control plane left pending.
