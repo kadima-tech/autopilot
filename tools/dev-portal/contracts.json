@@ -9781,6 +9781,14 @@
       "type": "object",
       "properties": {}
     },
+    "Engine": {
+      "type": "string",
+      "enum": [
+        "postgres",
+        "mysql"
+      ],
+      "description": "A database engine Autopilot can give each workstream its own database in."
+    },
     "EnvironmentBlocker": {
       "type": "object",
       "properties": {
@@ -14253,6 +14261,10 @@
         },
         "workstreamId": {
           "type": "string"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "The project the workstream belongs to: its services (`project_services`) are run once per project on a computer."
         },
         "adapter": {
           "type": "string"
@@ -20505,6 +20517,142 @@
         "jev"
       ],
       "description": "How this project's model routing is configured. Never the key itself."
+    },
+    "ProjectServiceView": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "Autopilot runs it for the project's workstreams (its `x-autopilot` key asks it to and nothing is wrong)."
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "One container for every workstream, each with its own database in it."
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/Engine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The variable a run finds the service's connection URL in."
+        },
+        "state": {
+          "$ref": "#/components/schemas/ServiceState"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it is not run, or why it failed to start."
+        },
+        "workstreams": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The workstreams that hold an assignment in it."
+        },
+        "containers": {
+          "type": "integer",
+          "description": "The containers running it: at most one per computer when shared."
+        },
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The computers it runs on, by name; empty until one ran it."
+        }
+      },
+      "required": [
+        "name",
+        "image",
+        "managed",
+        "shared",
+        "engine",
+        "env",
+        "state",
+        "detail",
+        "workstreams",
+        "containers",
+        "runtimes"
+      ],
+      "description": "One service of a project, as the app shows it. Never holds a credential: workstreams are named, their assignments are not."
+    },
+    "ProjectServicesView": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The compose file the services are declared in, relative to the repository root."
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What is wrong with the file itself."
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ProjectServiceView"
+          }
+        }
+      },
+      "required": [
+        "projectId",
+        "file",
+        "problem",
+        "services"
+      ],
+      "description": "`GET /api/projects/{id}/services`, and what a worker reports for one project (`services.report`)."
     },
     "ProjectStage": {
       "type": "string",
@@ -27473,6 +27621,32 @@
         "ephemeralPublicKey",
         "ciphertext"
       ]
+    },
+    "ServiceState": {
+      "type": "string",
+      "enum": [
+        "starting",
+        "running",
+        "stopped",
+        "failed",
+        "unused"
+      ],
+      "description": "The state of a service, as the app shows it."
+    },
+    "ServicesRelease": {
+      "type": "object",
+      "properties": {
+        "workstreamIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "workstreamIds"
+      ],
+      "description": "Workstreams that finished (merged, archived or discarded): every runtime that takes leases removes their assignments in the project's services and the containers that were theirs alone."
     },
     "SessionStarted": {
       "type": "object",
