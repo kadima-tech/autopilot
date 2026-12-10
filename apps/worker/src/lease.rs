@@ -510,6 +510,19 @@ async fn turn(
     if chat.workspace == ChatWorkspace::Scratch {
         tokio::fs::create_dir_all(&worktree).await?;
     }
+    if let Some(repositories) = lease.repositories.as_deref().filter(|list| !list.is_empty()) {
+        let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
+        let secret_key = shared.identity.secret_key.clone();
+        let redacting = sink.clone();
+        let access = move |forge: &autopilot_contracts::worker_protocol::LeaseGitForge| {
+            let opened = forge.access.as_ref().and_then(|envelope| open_forge_git_access(envelope, &secret_key).ok());
+            for value in opened.iter().flat_map(|access| access.env.values()) {
+                redacting.redact(value);
+            }
+            opened
+        };
+        crate::workspace::checkout_repositories(&worktree, repositories, &access, &noting).await?;
+    }
     crate::desktop::register_run(&lease.run_id, &lease.workstream_id, &worktree).await;
     let redacting = sink.clone();
     let checkout = crate::state::RunCheckout { run_id: lease.run_id.clone(), worktree: worktree.clone(), redact: Arc::new(move |secret| redacting.redact(secret)) };

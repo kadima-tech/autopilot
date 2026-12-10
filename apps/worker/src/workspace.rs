@@ -1096,6 +1096,35 @@ async fn materialise_design_file(worktree: &Path, relative: Option<&str>, body: 
     Ok(Some(file.display().to_string()))
 }
 
+/// Each repository cloned (shallow, at its branch) into a folder of its name under `workspace`, for reading. A repository that cannot be provided fails with its name and the reason; nothing is left half-cloned.
+pub async fn checkout_repositories(
+    workspace: &Path,
+    repositories: &[autopilot_contracts::worker::LeaseRepository],
+    credential_for: &(dyn Fn(&LeaseGitForge) -> Option<ForgeGitAccess> + Sync),
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> anyhow::Result<()> {
+    for repository in repositories {
+        let folder = autopilot_contracts::worker::repository_folder(&repository.name);
+        let target = workspace.join(&folder);
+        remove_path(&target).await;
+        let access = credential_for(&repository.forge);
+        let (env, config) = git_access_parts(access.as_ref());
+        let env = expanded_git_env(&env, &config);
+        on_progress(&format!("Checking out {} ({})", repository.name, repository.branch));
+        let cloned = git_with_env(
+            workspace,
+            &env,
+            &["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", &repository.branch, &repository.forge.url, &folder],
+        )
+        .await;
+        if let Err(err) = cloned {
+            remove_path(&target).await;
+            bail!("Repository {} could not be provided: {}", repository.name, git_failure(&err));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub mod testing {
     use super::*;
@@ -1814,5 +1843,26 @@ mod git_access_tests {
         assert_eq!(entries[0].1, "Authorization: Bearer lease-token");
         let expanded = expanded_git_env(&env, &entries);
         assert!(expanded.iter().any(|(key, _)| key == "GIT_CONFIG_COUNT"));
+    }
+
+    #[tokio::test]
+    async fn each_repository_is_cloned_at_its_branch_and_an_unreachable_one_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, url) = testing::forge(root.path()).await;
+        let workspace = root.path().join("ws");
+        tokio::fs::create_dir_all(&workspace).await.unwrap();
+        let repo = |name: &str, url: &str, branch: &str| autopilot_contracts::worker::LeaseRepository {
+            name: name.into(),
+            branch: branch.into(),
+            forge: LeaseGitForge { url: url.into(), access: None, refresh_url: None },
+        };
+        let none = |_: &LeaseGitForge| None;
+        checkout_repositories(&workspace, &[repo("app", &url, "main")], &none, &|_| {}).await.unwrap();
+        assert_eq!(tokio::fs::read_to_string(workspace.join("app/README.md")).await.unwrap(), "hello\n");
+
+        let missing = format!("file://{}/nowhere.git", root.path().display());
+        let err = checkout_repositories(&workspace, &[repo("web", &missing, "main")], &none, &|_| {}).await.unwrap_err().to_string();
+        assert!(err.starts_with("Repository web could not be provided:"), "{err}");
+        assert!(!workspace.join("web").exists());
     }
 }

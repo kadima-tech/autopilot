@@ -20,6 +20,18 @@ pub const DISCOVERY_PLUGIN_ID: &str = "autopilot.discovery";
 const TURN_FAILED: &str = "turn_failed";
 const PENDING: &str = "Discovery is inspecting this package. Engineering starts when it finishes.";
 const DEPENDENCIES_MAX: usize = 20;
+/// A result is sent back to the worker this many times before a person is asked.
+const ATTEMPTS_MAX: u32 = 2;
+const UNAVAILABLE_MID: &str = " could not be provided: ";
+
+/// The error a turn fails with when a repository could not be put in its workspace; `repository_unavailable_in` reads it back.
+pub fn repository_unavailable(name: &str, reason: &str) -> String {
+    format!("Repository {name}{UNAVAILABLE_MID}{reason}")
+}
+
+fn repository_unavailable_in(error: &str) -> Option<(&str, &str)> {
+    error.strip_prefix("Repository ")?.split_once(UNAVAILABLE_MID)
+}
 
 fn status_of(verdict: &str) -> &'static str {
     match verdict {
@@ -288,6 +300,30 @@ pub fn stored_record(outcome: &DiscoveryOutcome, bug: bool, constraints: &[Strin
     })
 }
 
+/// A repository the workspace could not be given is a blocked state that names it, never a format error.
+pub fn repository_blocked(name: &str, reason: &str) -> DiscoveryOutcome {
+    let unblock = format!("Make {name} readable to the worker ({reason}), then run discovery again.");
+    let reason = finding("repo_unavailable", format!("{name} could not be checked out for discovery: {reason}"), "blocked", Some(unblock));
+    DiscoveryOutcome {
+        verdict: "blocked",
+        headline: reason.summary.clone(),
+        reasons: vec![reason.clone()],
+        brief: None,
+        children: None,
+        blockers: vec![reason],
+        questions: Vec::new(),
+        withheld_split: None,
+        options: None,
+    }
+}
+
+/// After the worker had its chance to fix a malformed result, in words a person can act on.
+fn unusable_result(error: &str) -> DiscoveryOutcome {
+    needs_human(&format!(
+        "Discovery wrote a result the platform could not use, even after being asked to correct it. The last problem was: {error} Run discovery again, or describe the work yourself."
+    ))
+}
+
 pub fn needs_human(headline: &str) -> DiscoveryOutcome {
     let reason = finding(TURN_FAILED, headline, "needs_human", None);
     DiscoveryOutcome {
@@ -321,11 +357,32 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
     json!({ "verdict": verdict, "headline": headline, "repoId": repo_id, "delivery": delivery.to_value() })
 }
 
+/// A ticket that discovery could not move forward is not in progress: nothing is working it.
+async fn release_ticket(reach: &Reach<'_>, task_id: &str) -> Result<()> {
+    let active: Vec<String> = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| status.to_string()).collect();
+    let released = sqlx::query(
+        "update project_tasks set status = 'planned', updated_at = now()
+          where id = $1 and status = 'in_progress'
+            and not exists (select 1 from workstreams w where w.project_task_id = $1 and w.archived = false and w.kind in ('work', 'investigation') and w.status = any($2))",
+    )
+    .bind(task_id)
+    .bind(&active)
+    .execute(reach.db)
+    .await?;
+    if released.rows_affected() > 0 {
+        crate::domain::board_start::board_changed(reach).await?;
+    }
+    Ok(())
+}
+
 async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutcome, bug: bool, constraints: &[String]) -> Result<Value> {
     let (project_id, task_id, payload) = (run.project_id, run.task_id, run.payload);
     let node_id = project_node(reach.db, project_id, DISCOVERY_AGENT).await?.map(|node| node.id);
     let record = stored_record(outcome, bug, constraints, &js::now_iso());
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(reach.db).await?;
+    if matches!(outcome.verdict, "blocked" | "needs_human") {
+        release_ticket(reach, task_id).await?;
+    }
     if let (Some(brief), "ready") = (&outcome.brief, outcome.verdict) {
         let body = json!({
             "verdict": "ready",
@@ -438,6 +495,37 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
     Ok(json!({ "pending": true, "headline": PENDING }))
 }
 
+/// The turn's own objective plus what was wrong with the last result, so the worker fixes exactly that.
+fn correction_objective(objective: &str, attempt: u32, error: &str, previous: &Value) -> String {
+    let shown = js::truncate(&serde_json::to_string_pretty(previous).unwrap_or_default(), 6000);
+    let base = objective.lines().filter(|line| !line.starts_with("Attempt: ")).collect::<Vec<_>>().join("\n");
+    format!(
+        "{base}\nAttempt: {attempt}\n\nYour previous discovery.json was rejected. The exact problem: {error}\nFix that, keep what was right, and write discovery.json again in the allowed format. If you could not read something, record that as unreadable instead of guessing.\n\nPrevious discovery.json:\n{shown}"
+    )
+}
+
+/// Sends a malformed result back once with its exact error; only a second failure reaches a person.
+async fn reject_result(reach: &Reach<'_>, run: &Run<'_>, objective: &str, attempt: u32, error: String, previous: &Value, bug: bool) -> Result<Value> {
+    if attempt < ATTEMPTS_MAX {
+        let target = project_node(reach.db, run.project_id, DISCOVERY_AGENT).await?;
+        if let Ok(harness) = crate::domain::task_worker::node_turn_harness(reach.db, run.project_id, target.as_ref(), "Discovery").await? {
+            let title = sqlx::query_scalar::<_, String>("select title from project_tasks where id = $1").bind(run.task_id).fetch_optional(reach.db).await?.unwrap_or_default();
+            let turn = json!({
+                "agent": DISCOVERY_AGENT,
+                "projectId": run.project_id,
+                "projectTaskId": run.task_id,
+                "title": js::truncate(&format!("Discovery (correction): {title}"), 200),
+                "objective": correction_objective(objective, attempt + 1, &error, previous),
+                "instructions": [DISCOVERY_INSTRUCTIONS],
+            });
+            if crate::domain::node_turns::enqueue_on_harness(reach.db, turn, harness).await.is_ok() {
+                return Ok(json!({ "pending": true, "headline": PENDING }));
+            }
+        }
+    }
+    emit_outcome(reach, run, &unusable_result(&error), bug, &[]).await
+}
+
 async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value> {
     let turn_id = result.get("turnId").and_then(Value::as_str).unwrap_or_default();
     let Some(turn) = sqlx::query("select project_id, objective, step_workstream_id from node_turns where id = $1").bind(turn_id).fetch_optional(reach.db).await? else { return Ok(Value::Null) };
@@ -445,18 +533,25 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
     let objective: String = turn.try_get::<Option<String>, _>("objective")?.unwrap_or_default();
     let payload = json!({ "actorId": ticket_line(&objective, "Actor"), "trigger": ticket_line(&objective, "Trigger") });
     let Some(task_id) = ticket_line(&objective, "Ticket") else { return Ok(Value::Null) };
+    let attempt = ticket_line(&objective, "Attempt").and_then(|attempt| attempt.parse::<u32>().ok()).unwrap_or(1);
     let step: Option<String> = turn.try_get("step_workstream_id")?;
     let run = Run { project_id: &project_id, task_id: &task_id, payload: &payload, step: step.as_deref() };
-    let failed = |headline: String| needs_human(&headline);
     if result.get("status").and_then(Value::as_str) != Some("completed") {
         let error = result.get("error").and_then(Value::as_str).map(js::trim).filter(|error| !error.is_empty());
-        let headline = error.unwrap_or("Discovery did not finish inspecting this package.").to_string();
-        return emit_outcome(reach, &run, &failed(headline), false, &[]).await;
+        let outcome = match error.and_then(repository_unavailable_in) {
+            Some((name, reason)) => repository_blocked(name, reason),
+            None => needs_human(error.unwrap_or("Discovery did not finish inspecting this package.")),
+        };
+        return emit_outcome(reach, &run, &outcome, false, &[]).await;
     }
-    let found = object(result.get("output")).and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let Some(output) = object(result.get("output")) else {
+        let error = "discovery.json was missing or was not one JSON object.".to_string();
+        return reject_result(reach, &run, &objective, attempt, error, &Value::Null, false).await;
+    };
+    let found = output.as_object().cloned().unwrap_or_default();
     let mut snapshot = match observe_package(reach.db, &project_id, &task_id, &found_input(&found)).await? {
         Ok(snapshot) => snapshot,
-        Err(error) => return emit_outcome(reach, &run, &failed(error), false, &[]).await,
+        Err(error) => return emit_outcome(reach, &run, &needs_human(&error), false, &[]).await,
     };
     if let Some(summary) = found.get("summary").filter(|summary| summary.is_string()) {
         snapshot["summary"] = summary.clone();
@@ -468,7 +563,7 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
     }
     let bug = snapshot["package"]["bug"] == json!(true);
     match assess_discovery(&snapshot) {
-        Err(error) => emit_outcome(reach, &run, &failed(error), bug, &[]).await,
+        Err(error) => reject_result(reach, &run, &objective, attempt, error, &output, bug).await,
         Ok(outcome) => {
             // The constraints the ticket states, which an option that breaks one quotes.
             let constraints = user_constraints(snapshot["package"]["objective"].as_str().unwrap_or_default());

@@ -433,6 +433,24 @@ pub struct LeaseWorkspace {
     pub repo_path: String,
 }
 
+/// The folder a repository is checked out in: its name as one safe path segment.
+pub fn repository_folder(name: &str) -> String {
+    let mapped: String = name.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-') { ch } else { '-' }).collect();
+    let trimmed = mapped.trim_start_matches('.');
+    let folder: String = if trimmed.is_empty() { "repository".into() } else { trimmed.chars().take(120).collect() };
+    folder
+}
+
+/// A repository checked out beside the run's work for reading.
+#[view]
+pub struct LeaseRepository {
+    /// The folder it is checked out in; a single path segment.
+    pub name: String,
+    /// The branch to check out, the repository's default.
+    pub branch: String,
+    pub forge: LeaseGitForge,
+}
+
 /// One leased chat turn.
 #[view]
 pub struct Lease {
@@ -478,6 +496,9 @@ pub struct Lease {
     pub mcp: Option<crate::project_mcps::LeaseMcp>,
     #[contract(optional)]
     pub git: Option<LeaseGit>,
+    /// Repositories to have read-only at the default branch in the run's workspace, each in a folder of its name (a discovery turn reads every repository of the project).
+    #[contract(optional)]
+    pub repositories: Option<Vec<LeaseRepository>>,
     /// The checkout is for reading only: the worker never commits or pushes it.
     #[contract(optional)]
     pub read_only: Option<bool>,

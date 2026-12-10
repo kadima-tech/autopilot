@@ -14389,6 +14389,13 @@
             }
           ]
         },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LeaseRepository"
+          },
+          "description": "Repositories to have read-only at the default branch in the run's workspace, each in a folder of its name (a discovery turn reads every repository of the project)."
+        },
         "readOnly": {
           "type": "boolean",
           "description": "The checkout is for reading only: the worker never commits or pushes it."
@@ -15055,6 +15062,28 @@
         "canvas"
       ],
       "description": "The lease purposes protocol v1 knew; a workstream run has none."
+    },
+    "LeaseRepository": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The folder it is checked out in; a single path segment."
+        },
+        "branch": {
+          "type": "string",
+          "description": "The branch to check out, the repository's default."
+        },
+        "forge": {
+          "$ref": "#/components/schemas/LeaseGitForge"
+        }
+      },
+      "required": [
+        "name",
+        "branch",
+        "forge"
+      ],
+      "description": "A repository checked out beside the run's work for reading."
     },
     "LeaseTask": {
       "type": "object",

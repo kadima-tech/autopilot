@@ -26,7 +26,20 @@ A split lists at least two packages. Each one names the repository it targets an
 
 When there are materially different ways to solve the package, list them as `options` so the user chooses; you do not choose. Materially different means one leaves manual steps for a person (database operations, console clicks, a runbook) where another does not, or they carry clearly different risk or scope. Each option is `{"title","changes","manualSteps":[every step a person still does by hand],"repositories":[every repository it touches],"size":"small|medium|large","risk","violates":[a constraint the ticket states that it breaks, quoted exactly]}`. List at least two, or none: a single clear approach is no option.
 
-When the work needs a repository the project does not have, or a credential or access you lack, record it as a gap and attach what the user can grant, so it is requested before work starts: `{"kind":"repository","summary","unblock","request":{"kind":"repository","forge":"github","fullName":"owner/name"}}` for a repository, or `{"kind":"credential","summary","unblock","request":{"kind":"config","key":"STRIPE_API_KEY","name":"Stripe API key","purpose":"why","scope":"project","secret":true}}` for a value."#;
+When the work needs a repository the project does not have, or a credential or access you lack, record it as a gap and attach what the user can grant, so it is requested before work starts: `{"kind":"repository","summary","unblock","request":{"kind":"repository","forge":"github","fullName":"owner/name"}}` for a repository, or `{"kind":"credential","summary","unblock","request":{"kind":"config","key":"STRIPE_API_KEY","name":"Stripe API key","purpose":"why","scope":"project","secret":true}}` for a value.
+
+## Format
+
+Every repository of the project is already checked out at its default branch in your working directory, in a folder named after the repository. Read the code there; do not clone, fetch or call `gh` yourself, and do not use stale copies elsewhere on the machine.
+
+Write `discovery.json` as one JSON object. The server rejects any other shape, and then asks you to fix it. Allowed values, exactly:
+- `touches`: a list of `{"repoId","summary","dependsOnRepoIds":[repoId…]}`; `repoId` is the id given in the repository list.
+- `dependencies`: a list of `{"id","title","kind":"ticket"|"work","blocks":true|false,"repoId"?}`. Leave it out when there are none.
+- `gaps`: a list of `{"kind":"credential"|"access"|"repository"|"decision","summary","unblock"?,"request"?}`. No other kind exists; never invent one.
+- `signals`: a list of `{"repoId","read":"read"|"unreadable"|"not_tried","unreadReason"?,"ci":"green"|"red"|"pending"|"none"|"unknown","contracts":"ok"|"broken"|"none"|"unknown"}`.
+- `inspected`, `couldNotInspect`, `risks` and `questions` are lists of text.
+
+If you could not read a repository or a part of one, say so honestly: set `"read":"unreadable"` with `unreadReason` in its `signals` entry and name it in `couldNotInspect`. That is a valid, complete answer; a guess is not. If a list has nothing to say, use `[]`."#;
 
 const CI: &[&str] = &["green", "red", "pending", "none", "unknown"];
 const CONTRACTS: &[&str] = &["ok", "broken", "none", "unknown"];
