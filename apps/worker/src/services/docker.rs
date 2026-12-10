@@ -16,6 +16,8 @@ use crate::desktop::linux::{inspect_running, last_line, parse_published, Engine 
 /// How long a container may take to answer after it starts (a first start initialises its database).
 pub const READY_LIMIT: Duration = Duration::from_secs(120);
 
+pub type ReadyCheck<'a> = (&'a [String], &'a [(&'a str, &'a str)]);
+
 #[derive(Clone)]
 pub struct Docker {
     bin: PathBuf,
@@ -122,7 +124,7 @@ impl Docker {
     }
 
     /// Poll `ready` (a command in the container) until it succeeds, the container stops, or the limit passes.
-    pub async fn wait_ready(&self, name: &str, ready: Option<(&[String], &[(&str, &str)])>) -> Result<(), String> {
+    pub async fn wait_ready(&self, name: &str, ready: Option<ReadyCheck<'_>>) -> Result<(), String> {
         let started = Instant::now();
         loop {
             match self.state(name).await {
@@ -212,6 +214,19 @@ pub fn run_args(spec: &ContainerSpec<'_>) -> (Vec<String>, Vec<(String, String)>
 }
 
 #[cfg(test)]
+impl Docker {
+    pub async fn cli_for_tests(&self, args: &[&str]) -> CommandOutput {
+        self.cli(args).await
+    }
+}
+
+/// How a project id appears in its containers' names.
+#[cfg(test)]
+pub fn tests_project_part(project_id: &str) -> String {
+    super::engine::docker_part(project_id)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use autopilot_contracts::project_services::parse_compose;
@@ -244,17 +259,4 @@ mod tests {
         assert!(!line.contains("s3cret-admin"), "{line}");
         assert_eq!(env, [("POSTGRES_PASSWORD".to_owned(), "s3cret-admin".to_owned())]);
     }
-}
-
-#[cfg(test)]
-impl Docker {
-    pub async fn cli_for_tests(&self, args: &[&str]) -> CommandOutput {
-        self.cli(args).await
-    }
-}
-
-/// How a project id appears in its containers' names.
-#[cfg(test)]
-pub fn tests_project_part(project_id: &str) -> String {
-    super::engine::docker_part(project_id)
 }
