@@ -214,8 +214,8 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
     record_debt_turn(&db, &result("proj_rep", "m1", one_finding("Hard-coded retries"), "completed", None), "code_change", NOW).await.unwrap();
     let filed = notes(&db, "proj_rep").await;
     assert_eq!(filed.len(), 1);
-    assert!(filed[0].0.contains("1 new item") && filed[0].0.contains("Add the queue"), "{:?}", filed[0]);
-    assert!(filed[0].1.contains("Hard-coded retries") && filed[0].1.contains("Status: open"));
+    assert!(filed[0].0.contains("1 item found") && filed[0].0.contains("Add the queue"), "{:?}", filed[0]);
+    assert!(filed[0].1.contains("Hard-coded retries") && filed[0].1.contains("1 of 1 still open"));
     assert_eq!(filed[0].2, "raw", "it waits in the inbox for triage");
 
     // The same finding again is not reported again; a check that finds nothing reports nothing.
@@ -255,29 +255,43 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
     assert_eq!(call("act", json!({ "id": id, "answer": "yes" })).await["ok"], true);
     assert_eq!(store.item("proj_rep", &id).await.unwrap().unwrap().status, "dismissed");
     let closed = notes(&db, "proj_rep").await;
-    assert_eq!(closed.len(), 3);
-    assert_eq!((closed[2].0.as_str(), closed[2].2.as_str()), ("Technical debt dismissed: No dead-letter queue", "archived"));
+    assert_eq!(closed.len(), 2, "closing files no extra note");
+    assert_eq!(closed[0].2, "raw", "the other check's note still has an open item");
+    assert!(closed[1].1.contains("[dismissed] No dead-letter queue") && closed[1].1.contains("0 of 1 still open"), "{:?}", closed[1]);
+    assert_eq!(closed[1].2, "archived", "a note with nothing left open leaves the inbox");
 
     // A dismissed item found again stays dismissed and is not reported.
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s4" })).await;
     let again = json!({ "checked": true, "summary": "ok", "findings": [{ "title": "No dead-letter queue", "description": "d", "location": "src/y.ts", "whyItMatters": "Lost jobs.", "priority": "medium" }] });
     record_debt_turn(&db, &result("proj_rep", "s4", again, "completed", None), "existing", NOW).await.unwrap();
     assert_eq!(store.item("proj_rep", &id).await.unwrap().unwrap().status, "dismissed");
-    assert_eq!(notes(&db, "proj_rep").await.len(), 3);
+    assert_eq!(notes(&db, "proj_rep").await.len(), 2);
 
-    // Merging the workstream that solves an item marks it done, visibly; a debt failure cannot block the merge.
+    // The flow the Project Lead follows: ask, the user says yes, act hands back a brief, the ticket made from it is merged through another workstream.
     let solving = item_id("proj_rep", "src/x.ts", "Hard-coded retries");
-    let item = store.item("proj_rep", &solving).await.unwrap().unwrap();
-    store.put_item(&autopilot_server::plugins::tech_debt::DebtItem { status: "solving".into(), workstream_id: Some("proj_rep_ws".into()), ..item }).await.unwrap();
-    queue_merged(&db, "proj_rep", &json!({ "workstreamId": "proj_rep_ws", "title": "Fix retries" }), None, Some(&harness_node(json!({ "adapter": "scripted" })))).await.unwrap().unwrap();
+    assert_eq!(call("ask", json!({ "id": solving, "kind": "solve", "question": "Start a ticket?" })).await["ok"], true);
+    user_says(&db, "conv_rep", "yes please").await;
+    let agreed = call("act", json!({ "id": solving, "answer": "yes" })).await;
+    assert_eq!(store.item("proj_rep", &solving).await.unwrap().unwrap().status, "solving");
+    sqlx::query("insert into project_tasks (id, project_id, title, objective) values ('ptask_debt', 'proj_rep', 'Resolve', $1)").bind(agreed["brief"]["objective"].as_str().unwrap()).execute(&db).await.unwrap();
+    queue_merged(&db, "proj_rep", &json!({ "workstreamId": "proj_rep_ws", "taskId": "ptask_debt", "title": "Fix retries" }), None, Some(&harness_node(json!({ "adapter": "scripted" })))).await.unwrap().unwrap();
     assert_eq!(store.item("proj_rep", &solving).await.unwrap().unwrap().status, "done");
-    assert_eq!(notes(&db, "proj_rep").await.len(), 4);
+    let merged = notes(&db, "proj_rep").await;
+    assert_eq!(merged.len(), 2);
+    assert!(merged[0].0.contains("1 item") && merged[0].0.contains("0 still open"), "{:?}", merged[0]);
+    assert!(merged[0].1.contains("[done] Hard-coded retries"));
+    assert_eq!(merged[0].2, "archived");
+
+    // A merge with nothing being solved changes nothing.
+    queue_merged(&db, "proj_rep", &json!({ "workstreamId": "proj_rep_ws", "title": "Unrelated" }), None, Some(&harness_node(json!({ "adapter": "scripted" })))).await.unwrap().unwrap();
 
     // Found again after being solved, it is open again and reported again.
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s5" })).await;
     record_debt_turn(&db, &result("proj_rep", "s5", one_finding("Hard-coded retries"), "completed", None), "existing", "2026-12-05T00:00:00.000Z").await.unwrap();
     assert_eq!(store.item("proj_rep", &solving).await.unwrap().unwrap().status, "open");
-    assert_eq!(notes(&db, "proj_rep").await.len(), 5);
+    let reopened = notes(&db, "proj_rep").await;
+    assert_eq!(reopened.len(), 3);
+    assert_eq!(reopened[2].2, "raw");
 
     drop(server);
     db.close().await;

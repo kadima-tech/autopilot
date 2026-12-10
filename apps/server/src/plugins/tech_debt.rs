@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin, NativeStorage, NativeTool, WorkflowCall};
 use super::node_kit::{self, bounded, list_field, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::project_notes::file_system_note;
+use crate::domain::project_notes::{file_system_note, update_system_note};
 use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
 use crate::plugin_host::ToolCaller;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
@@ -176,7 +176,7 @@ pub fn debt_ticket_brief(item: &DebtItem) -> Value {
     } else {
         "Found by a codebase scan.".to_string()
     };
-    let objective = [item.description.clone(), String::new(), format!("Where: {}", item.location), format!("Why it matters: {}", item.why_it_matters), format!("Priority: {}", item.priority), from].join("\n");
+    let objective = [item.description.clone(), String::new(), format!("Where: {}", item.location), format!("Why it matters: {}", item.why_it_matters), format!("Priority: {}", item.priority), from, String::new(), ticket_marker(&item.id)].join("\n");
     json!({ "title": js::truncate(&format!("Resolve technical debt: {}", item.title), 300), "objective": objective })
 }
 
@@ -263,7 +263,7 @@ pub async fn on_merged(reach: &Reach<'_>, project_id: &str, payload: &Value, nod
 pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: Option<std::result::Result<Value, String>>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let workstream_id = text(payload, "workstreamId");
     if let Some(id) = &workstream_id {
-        close_solved_by(db, project_id, id, &js::now_iso()).await;
+        close_solved_by(db, project_id, id, text(payload, "taskId").as_deref(), &js::now_iso()).await;
     }
     let title = text(payload, "title").unwrap_or_else(|| "the merged change".into());
     let number = payload.get("number").and_then(Value::as_i64);
@@ -374,7 +374,7 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
         let item = match store.item(project_id, &id).await? {
             // Found again after it was solved: it came back, so it is open again and reported again. A dismissed item stays dismissed.
             Some(existing) if existing.status == "done" => {
-                let item = DebtItem { description: finding.description.clone(), why_it_matters: finding.why_it_matters.clone(), status: "open".into(), updated_at: now.to_string(), ..existing };
+                let item = DebtItem { description: finding.description.clone(), why_it_matters: finding.why_it_matters.clone(), status: "open".into(), source: source.clone(), updated_at: now.to_string(), ..existing };
                 reported.push(item.clone());
                 item
             }
@@ -415,42 +415,80 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
     Ok(saved)
 }
 
+/// The note a check files, keyed by the check's turn so a replay files it once.
+fn report_key(turn_id: &str) -> String {
+    format!("debt-check:{turn_id}")
+}
+
+/// The report note for the items one check recorded: each item's status shows, so the note stays true as they close.
+fn report_note(source: &DebtSource, items: &[DebtItem]) -> (String, String) {
+    let from = match (source.kind.as_str(), source.title.as_deref()) {
+        ("merge", Some(title)) => format!("after merging {title}"),
+        _ => "in a codebase scan".to_string(),
+    };
+    let open = items.iter().filter(|item| item.status == "open" || item.status == "solving").count();
+    let mut title = format!("Technical debt: {} {} found {from}", items.len(), if items.len() == 1 { "item" } else { "items" });
+    if open < items.len() {
+        title.push_str(&format!(" ({open} still open)"));
+    }
+    let mut lines = vec![
+        format!("{open} of {} still open. Owner: the Project Lead triages these; nothing is solved or reprioritised until you agree.", items.len()),
+        String::new(),
+    ];
+    lines.extend(items.iter().map(|item| format!("- [{}] {} ({}) - {}: {}", item.status, item.title, item.location, item.priority, item.why_it_matters)));
+    if open > 0 {
+        lines.push(String::new());
+        lines.push("Ask the Project Lead to solve, reprioritise or dismiss any of them. The full record is autopilot.tech-debt.list.".to_string());
+    }
+    (title, lines.join("\n"))
+}
+
 /// One note in the project's note inbox per check, listing only the items not reported before: the Project Lead reads that inbox and the user sees it. A failure to file it is logged and never fails the check.
 async fn report_new_items(db: &PgPool, project_id: &str, turn_id: &str, source: &DebtSource, items: &[DebtItem]) {
     if items.is_empty() {
         return;
     }
-    let from = match (source.kind.as_str(), source.title.as_deref()) {
-        ("merge", Some(title)) => format!("after merging {title}"),
-        _ => "in a codebase scan".to_string(),
-    };
-    let title = format!("Technical debt: {} new {} found {from}", items.len(), if items.len() == 1 { "item" } else { "items" });
-    let mut lines = vec!["Status: open. Owner: the Project Lead triages these; nothing is solved or reprioritised until you agree.".to_string(), String::new()];
-    lines.extend(items.iter().map(|item| format!("- [{}] {} ({}): {}", item.priority, item.title, item.location, item.why_it_matters)));
-    lines.push(String::new());
-    lines.push("Ask the Project Lead to solve, reprioritise or dismiss any of them. The full record is autopilot.tech-debt.list.".to_string());
-    if let Err(error) = file_system_note(db, project_id, &format!("debt-check:{turn_id}"), "tech-debt", &title, &lines.join("\n"), false).await {
+    let (title, body) = report_note(source, items);
+    if let Err(error) = file_system_note(db, project_id, &report_key(turn_id), "tech-debt", &title, &body).await {
         plugin_log(TECH_DEBT_PLUGIN_ID, &format!("technical debt was recorded but not reported: {error}"));
     }
 }
 
-/// An item closed (solved or dismissed) is closed visibly: a note filed already archived says so.
-async fn report_closed(db: &PgPool, item: &DebtItem) {
-    let body = format!("Technical debt \"{}\" ({}) is {}.", item.title, item.location, item.status);
-    let title = format!("Technical debt {}: {}", item.status, item.title);
-    if let Err(error) = file_system_note(db, &item.project_id, &format!("debt-closed:{}:{}", item.id, item.updated_at), "tech-debt", &title, &body, true).await {
-        plugin_log(TECH_DEBT_PLUGIN_ID, &format!("a closed debt item was not reported: {error}"));
+/// An item changed status: the note that reported it says so, and leaves the inbox once none of its items is open.
+async fn refresh_report(db: &PgPool, item: &DebtItem) {
+    let refreshed = async {
+        let reported: Vec<DebtItem> = DebtStore::new(db).items(&item.project_id).await?.into_iter().filter(|other| other.source.turn_id == item.source.turn_id).collect();
+        let (title, body) = report_note(&item.source, &reported);
+        let closed = reported.iter().all(|other| other.status == "done" || other.status == "dismissed");
+        update_system_note(db, &item.project_id, &report_key(&item.source.turn_id), &title, &body, closed).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(error) = refreshed {
+        plugin_log(TECH_DEBT_PLUGIN_ID, &format!("a debt report was not updated: {error}"));
     }
 }
 
-/// A merged workstream solves the items being solved through it. Never fails the merge.
-async fn close_solved_by(db: &PgPool, project_id: &str, workstream_id: &str, now: &str) {
+/// The marker a solving ticket carries, so merging it finds the item whatever workstream does the work.
+fn ticket_marker(item_id: &str) -> String {
+    format!("Technical debt item: {item_id}")
+}
+
+/// A merged change solves the items being solved through it: by the workstream or ticket recorded on the item, or by the marker in the ticket's objective. Never fails the merge.
+async fn close_solved_by(db: &PgPool, project_id: &str, workstream_id: &str, task_id: Option<&str>, now: &str) {
     let store = DebtStore::new(db);
     let Ok(items) = store.items(project_id).await else { return };
-    for item in items.into_iter().filter(|item| item.status == "solving" && item.workstream_id.as_deref() == Some(workstream_id)) {
+    let objective: String = match task_id {
+        Some(task) => sqlx::query_scalar("select objective from project_tasks where id = $1 and project_id = $2").bind(task).bind(project_id).fetch_optional(db).await.ok().flatten().unwrap_or_default(),
+        None => String::new(),
+    };
+    let solved = |item: &DebtItem| {
+        item.workstream_id.as_deref() == Some(workstream_id) || (task_id.is_some() && item.ticket_id.as_deref() == task_id) || objective.contains(&ticket_marker(&item.id))
+    };
+    for item in items.into_iter().filter(|item| item.status == "solving" && solved(item)) {
         let item = DebtItem { status: "done".into(), updated_at: now.to_string(), ..item };
         if store.put_item(&item).await.is_ok() {
-            report_closed(db, &item).await;
+            refresh_report(db, &item).await;
         }
     }
 }
@@ -571,7 +609,7 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
                 let status = if proposal.kind == "resolve" { "done" } else { "dismissed" };
                 let closed = DebtItem { status: status.into(), proposal: Some(done), updated_at: now.to_string(), ..item };
                 store.put_item(&closed).await?;
-                report_closed(db, &closed).await;
+                refresh_report(db, &closed).await;
                 return Ok(json!({ "ok": true, "message": format!("The item is now {status}.") }));
             }
             let brief = debt_ticket_brief(&item);
@@ -587,7 +625,7 @@ pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &Too
                 .await?;
             Ok(json!({
                 "ok": true,
-                "message": "The user agreed. Propose the ticket with planning.action (create_task, then delegate); the project's autonomy and worker-start rules still apply, and nothing has been started.",
+                "message": "The user agreed. Propose the ticket with planning.action (create_task, then delegate), keeping the \"Technical debt item\" line of the brief in the ticket objective so its merge closes the item; the project's autonomy and worker-start rules still apply, and nothing has been started.",
                 "brief": brief,
             }))
         }

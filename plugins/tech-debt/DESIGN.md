@@ -40,10 +40,13 @@ note inbox (`project_notes`, captured via `tech-debt`, keyed `debt-check:<turn>`
 the Project Lead's turn brief and the user's notes screen both show. Only new
 items are listed: a finding already on record is not reported again, and a
 dismissed one stays dismissed. A solved item found again reopens and is reported
-again. Status is `open`, `solving`, `done` or `dismissed`. `done` follows
-the merge of the workstream recorded for a `solving` item, or an answered
-`resolve` question; `dismissed` an answered `dismiss` question. Each closure files
-an already archived note. Failing to file a note is logged and never fails the check.
+again in a new note. Status is `open`, `solving`, `done` or `dismissed`. `done` follows
+the merge of a ticket made from a `solve` brief (the brief carries a "Technical debt
+item: <id>" line that the merge finds, so it works whatever workstream does the work)
+or an answered `resolve` question; `dismissed` an answered `dismiss` question. Every
+status change rewrites the note that reported the item (its lines show each item's
+status), and the note is archived out of the inbox once none of its items is open.
+Failing to file or update a note is logged and never fails the check or the merge.
 
 ## The Project Lead acts only after asking
 
