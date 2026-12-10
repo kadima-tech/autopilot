@@ -354,6 +354,32 @@ pub async fn create(db: &PgPool, input: &ProjectNoteCreate) -> sqlx::Result<Resu
     Ok(Ok(changed(db, &input.project_id, &note_id).await?))
 }
 
+/// A note a plugin files on its own. The same `origin_key` files it once; true when it was new. `archived` files it already closed.
+pub async fn file_system_note(db: &PgPool, project_id: &str, origin_key: &str, via: &str, title: &str, body: &str, archived: bool) -> sqlx::Result<bool> {
+    let mut tx = db.begin().await?;
+    let status = if archived { "archived" } else { "raw" };
+    let inserted: Option<String> = sqlx::query_scalar(
+        "insert into project_notes (id, project_id, title, body, status, captured_via, created_by, updated_by, origin_key, archived_at, archived_from)
+         values ($1,$2,$3,$4,$5,$6,$6,$6,$7, case when $5='archived' then now() end, case when $5='archived' then 'raw' end)
+         on conflict (origin_key) where origin_key is not null do nothing
+         returning id",
+    )
+    .bind(new_id("pnote"))
+    .bind(project_id)
+    .bind(js::slice(title, 0, MAX_PROJECT_NOTE_TITLE))
+    .bind(js::slice(body, 0, MAX_PROJECT_NOTE_BODY))
+    .bind(status)
+    .bind(via)
+    .bind(origin_key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if inserted.is_some() {
+        announce(&mut tx, project_id).await?;
+    }
+    tx.commit().await?;
+    Ok(inserted.is_some())
+}
+
 pub enum Step<'a> {
     Update { title: Option<&'a str>, body: Option<&'a str> },
     Shape,

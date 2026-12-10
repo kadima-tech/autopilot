@@ -33,10 +33,22 @@ The workstream's Stages tab gets a Technical debt stage after Review
 The Project Lead reads the whole record, scan findings included, with
 `autopilot.tech-debt.list`.
 
+## Reporting and status
+
+Each check that records items not reported before files one note in the project's
+note inbox (`project_notes`, captured via `tech-debt`, keyed `debt-check:<turn>`), which
+the Project Lead's turn brief and the user's notes screen both show. Only new
+items are listed: a finding already on record is not reported again, and a
+dismissed one stays dismissed. A solved item found again reopens and is reported
+again. Status is `open`, `solving`, `done` or `dismissed`. `done` follows
+the merge of the workstream recorded for a `solving` item, or an answered
+`resolve` question; `dismissed` an answered `dismiss` question. Each closure files
+an already archived note. Failing to file a note is logged and never fails the check.
+
 ## The Project Lead acts only after asking
 
-`ask` records a question for the user about one item (solve it, or prioritise it
-at a proposed priority). `act` refuses until the user has sent a message in that
+`ask` records a question for the user about one item (solve it, prioritise it
+at a proposed priority, mark it resolved or dismiss it). `act` refuses until the user has sent a message in that
 planning conversation after the question. A yes to prioritising sets the
 priority. A yes to solving marks the item `solving` and returns a ticket brief for
 `planning.action`; the approval card, project autonomy and worker-start rules
