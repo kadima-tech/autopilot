@@ -174,7 +174,8 @@ pub struct DelegateAction {
     #[contract(default = Risk::Low)]
     pub risk: Risk,
     /// An explicit worker harness/account/model for this delegation. Omitted
-    /// means the ticket's saved choice, then the project's worker default.
+    /// means the ticket's saved choice, then the project's worker default;
+    /// `model` and `profile_id` need `adapter`.
     #[contract(trim, min = 1, max = 80)]
     pub adapter: Option<String>,
     #[contract(trim, min = 1, max = 160)]
@@ -331,6 +332,18 @@ pub struct StartInvestigationAction {
     /// Filled by the control plane from `computer`.
     #[contract(min = 1, max = 120)]
     pub runtime_id: Option<String>,
+    /// An explicit harness, model and account for the investigation, as
+    /// delegate takes them from context.harnesses. Omitted means the project's
+    /// worker default, then normal routing; `model` and `profile_id` need
+    /// `adapter`. An unavailable choice fails the action with its reason, or,
+    /// with the project's harness fallback on, runs on another allowed harness
+    /// with a "Fell back to" note.
+    #[contract(trim, min = 1, max = 80)]
+    pub adapter: Option<String>,
+    #[contract(trim, min = 1, max = 160)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 120)]
+    pub profile_id: Option<String>,
 }
 
 /// Resolve an open discovery: split the ticket (as suggested or adjusted) or

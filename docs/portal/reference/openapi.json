@@ -12959,7 +12959,7 @@
                   },
                   "adapter": {
                     "type": "string",
-                    "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default."
+                    "description": "An explicit worker harness/account/model for this delegation. Omitted means the ticket's saved choice, then the project's worker default; `model` and `profileId` need `adapter`."
                   },
                   "model": {
                     "type": "string"
@@ -13250,6 +13250,16 @@
                   "runtimeId": {
                     "type": "string",
                     "description": "Filled by the control plane from `computer`."
+                  },
+                  "adapter": {
+                    "type": "string",
+                    "description": "An explicit harness, model and account for the investigation, as delegate takes them from context.harnesses. Omitted means the project's worker default, then normal routing; `model` and `profileId` need `adapter`. An unavailable choice fails the action with its reason, or, with the project's harness fallback on, runs on another allowed harness with a \"Fell back to\" note."
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "profileId": {
+                    "type": "string"
                   }
                 },
                 "required": [
