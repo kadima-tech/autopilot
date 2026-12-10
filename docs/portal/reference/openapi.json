@@ -7717,11 +7717,11 @@
             "type": "string",
             "enum": [
               "check",
+              "release",
               "state",
               "flag",
               "dependent_feature",
-              "candidate",
-              "release"
+              "candidate"
             ]
           },
           "key": {
@@ -7884,6 +7884,10 @@
               "$ref": "#/components/schemas/ReleaseView"
             },
             "description": "Newest first; blocked and failed attempts stay in the record."
+          },
+          "runbook": {
+            "type": "boolean",
+            "description": "Whether the project's playbook has a release runbook, which a release needs."
           }
         },
         "required": [
@@ -7891,7 +7895,8 @@
           "environments",
           "production",
           "candidate",
-          "releases"
+          "releases",
+          "runbook"
         ],
         "x-generated": "typescript"
       },
@@ -9197,6 +9202,10 @@
           },
           "autoApproveTools": {
             "type": "boolean"
+          },
+          "harnessFallback": {
+            "type": "boolean",
+            "description": "Run on another allowed harness when the chosen one is unavailable; on unless turned off."
           }
         },
         "x-generated": "typescript"
@@ -17015,6 +17024,14 @@
                   "project",
                   "global"
                 ]
+              },
+              "harnessFallback": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "project",
+                  "global"
+                ]
               }
             },
             "description": "Where each harness setting in `effectiveConfiguration` came from."
@@ -17601,6 +17618,49 @@
         ],
         "x-generated": "typescript"
       },
+      "ReleaseStep": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "status",
+              "step"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "passed",
+              "skipped",
+              "info"
+            ]
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "state",
+          "detail",
+          "at"
+        ],
+        "description": "One entry of a release's record, in the order it happened.",
+        "x-generated": "typescript"
+      },
       "ReleaseView": {
         "type": "object",
         "properties": {
@@ -17614,7 +17674,8 @@
             "type": "string"
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty until the release agent reports the version it released."
           },
           "commit": {
             "type": [
@@ -17643,6 +17704,27 @@
               "$ref": "#/components/schemas/EnvironmentBlocker"
             }
           },
+          "workstreamId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The release agent's workstream, when an agent carried this release out."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseStep"
+            },
+            "description": "The status before, each check, each runbook step and the status after."
+          },
+          "failedStep": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The runbook step a failed release stopped at."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -17663,6 +17745,9 @@
           "triggeredBy",
           "message",
           "blockers",
+          "workstreamId",
+          "steps",
+          "failedStep",
           "createdAt",
           "finishedAt"
         ],
@@ -23984,7 +24069,8 @@
               "investigation",
               "discovery",
               "review",
-              "debt"
+              "debt",
+              "release"
             ],
             "description": "The workflow step this workstream is. `work` is engineering and ends in a change request; `investigation` reads and reports findings to the PM that started it (no branch, checkout or change request); `discovery`, `review` and `debt` are a workflow node turn's own workstream and only read. Absent from an older control plane means `work`."
           },
@@ -25321,6 +25407,16 @@
           "type": "string"
         },
         "example": "itg_7173b13c8a"
+      },
+      "AgentCredentialFileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The request's approval id, from `POST /api/agent/tools/credential-file`.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "apv_4c1e09b2aa"
       },
       "AgentWriteApprovalId": {
         "name": "id",
@@ -27346,6 +27442,336 @@
         "x-source": "apps/server/src/routes/plugin_tools.rs"
       }
     },
+    "/api/agent/tools/credential-file": {
+      "post": {
+        "summary": "Ask to write a credential into a file",
+        "description": "Asks the user to approve writing one named credential from the project\ncredential store (a project value, else the shared account value) into\none file of this run's checkout (`autopilot credential write`). The\napproval (`credential_file`) shows the credential's name, the file and\nthe run; it is never remembered or auto-approved and covers one write.\nA request for the same credential and file that is still pending is\nanswered with that approval again. Nothing is written until the run\ncalls `/credential-file/{id}/write` after the user approves. No answer\ncarries the value.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "The key the credential store files the value under (the configuration request's key)."
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "The file, relative to the checkout; not absolute, no `..`, not inside `.git` or `.autopilot`."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why the work needs it",
+                    "shown to the user.": null
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "path"
+                ]
+              },
+              "example": {
+                "name": "CM_IDIN_MERCHANT_TOKEN",
+                "path": "secrets/idin.token",
+                "reason": "Encrypt it into secrets.enc.yaml with sops"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The approval the user is asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "approvalId": {
+                          "type": "string"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "const": "pending"
+                        }
+                      },
+                      "required": [
+                        "approvalId",
+                        "decision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "approvalId": "apv_4c1e09b2aa",
+                    "decision": "pending"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name or path is not acceptable, the run has no computer, or the credential store holds no credential of that name (`needsYou` says to store it).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "\"../outside\" cannot receive a credential: A vault path cannot contain empty, `.` or `..` segments"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/credential-file/{id}/status": {
+      "post": {
+        "summary": "Read a credential file request's decision",
+        "description": "Whether the user approved, declined or has not yet decided the request, or its one write was already made. `message` says what the run does next. The run polls it.",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentCredentialFileId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentTokenBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The decision, with the user's note when they left one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "approvalId": {
+                          "type": "string"
+                        },
+                        "decision": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "approved",
+                            "declined",
+                            "written"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "approvalId",
+                        "decision",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "approvalId": "apv_4c1e09b2aa",
+                    "decision": "pending",
+                    "message": "Waiting for the user's approval. Run `autopilot credential wait apv_4c1e09b2aa` to keep waiting."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No credential file request of this run has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown credential file request for this run"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/credential-file/{id}/write": {
+      "post": {
+        "summary": "Write an approved credential into its file",
+        "description": "Performs an approved request once. The approval is spent first, then\nthe value is sealed to the run's computer and its worker writes it at\nthe path inside the run's checkout (`credential.file.write`), private to\nits owner, excluded from commits and refused at push, and redacted from\nwhat the run reports. Each write, failed write and decline is in the\nsettings audit (`credential.file.*`). The answer names the file, never\nthe value.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentCredentialFileId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentTokenBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "credential": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "written": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "detail": {
+                          "type": "string",
+                          "description": "What the worker reported: the file and its size."
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "credential",
+                        "path",
+                        "written",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "credential": "CM_IDIN_MERCHANT_TOKEN",
+                    "path": "secrets/idin.token",
+                    "written": true,
+                    "detail": "Wrote CM_IDIN_MERCHANT_TOKEN (28 bytes) into secrets/idin.token.",
+                    "message": "Wrote CM_IDIN_MERCHANT_TOKEN into secrets/idin.token. The value is not shown to you; use the file (for example pass it to the tool that encrypts it) without printing it. The file is kept out of commits and pushes."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such request, it is not approved, it was declined or already used, the run moved to another computer, or the worker could not write it (nothing was written; a failed write still spends the approval).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToolError"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "This write is not approved yet; nothing was written",
+                  "needsYou": "Approve or decline the credential file write"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
     "/api/agent/tools/desktop/{op}": {
       "post": {
         "summary": "Drive the run's virtual desktop",
@@ -28428,6 +28854,155 @@
           },
           "400": {
             "$ref": "#/components/responses/AgentChangeRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/release": {
+      "post": {
+        "summary": "Report on a release",
+        "description": "A release run (started by the user's Release button, `release.start`)\nreports each pre-release check, each step of the project's release\nrunbook and the outcome (`autopilot tool release.report`). Each report\nis added to the release record the environment ledger shows. With the\noutcome the release ends: `released` needs the version, `blocked`\nwhat blocked it and where, `failed` the state it was left in (and\n`step`, the runbook step that failed); the platform then reads the\nenvironment's deployment status again and adds it to the record.\nOnly a release run holds this tool.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "object",
+                    "description": "The report. Sent at the top level instead, it is read the same.",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "check",
+                          "step",
+                          "outcome"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "description": "The check or runbook step (check and step)."
+                      },
+                      "state": {
+                        "type": "string",
+                        "description": "passed, failed or skipped for a check or step; released, blocked or failed for the outcome."
+                      },
+                      "detail": {
+                        "type": "string",
+                        "description": "What was found or done",
+                        "and where. Required for a failure": null,
+                        "a block and the outcome.": null
+                      },
+                      "version": {
+                        "type": "string",
+                        "description": "The version released (a released outcome)."
+                      },
+                      "step": {
+                        "type": "string",
+                        "description": "The runbook step that failed (a failed outcome)."
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "state"
+                    ]
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "input": {
+                  "kind": "check",
+                  "name": "Tests",
+                  "state": "passed",
+                  "detail": "212 passed"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded on the release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "releaseId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "succeeded",
+                            "blocked",
+                            "failed"
+                          ],
+                          "description": "The release's status (an outcome only)."
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "releaseId",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "releaseId": "rel_1",
+                    "message": "Recorded on the release: Check · Tests: Passed — 212 passed"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The report is incomplete, the run is not carrying out a release or the release already ended, the tool is not granted to this run, or the run has finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Give the version that was released (\"version\")."
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/AgentRunTokenRefused"
@@ -31796,6 +32371,7 @@
                       "chat.harness.select",
                       "environment.declare",
                       "environment.release",
+                      "release.start",
                       "chat.pending.update",
                       "chat.pending.remove",
                       "chat.pending.deliver",
@@ -36288,7 +36864,8 @@
                       "detectedAt": null,
                       "features": []
                     },
-                    "releases": []
+                    "releases": [],
+                    "runbook": false
                   }
                 }
               }

@@ -1,4 +1,4 @@
-//! A forge credential for git (`git-access.ts`): environment variables and
+//! A forge credential for git: environment variables and
 //! per-command git configuration, sealed to one runtime's key.
 
 use indexmap::IndexMap;
@@ -82,7 +82,7 @@ pub fn seal_forge_git_access(access: &ForgeGitAccess, recipient_public_key: &str
 }
 
 /// Open a sealed forge credential with the runtime's secret key. Malformed
-/// members are dropped, as the TypeScript reader does.
+/// members are dropped.
 pub fn open_forge_git_access(envelope: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<ForgeGitAccess, String> {
     let bytes = open_sealed_value(envelope, recipient_secret_key)?;
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| "the forge credential is not JSON".to_owned())?;

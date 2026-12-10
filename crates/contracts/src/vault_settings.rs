@@ -1,4 +1,4 @@
-//! The credential vault's Settings view (`vault-settings.ts`): metadata only.
+//! The credential vault's Settings view: metadata only.
 
 use serde_json::{Map, Value};
 

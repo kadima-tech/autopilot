@@ -391,8 +391,11 @@ pub struct DiscoveryRun {
 
 /// `prepareDiscoveryRun`: what a run on this ticket is told about discovery,
 /// and the record it starts, called when the lease is granted. `brief` is
-/// the run's objective, which carries the user's constraints.
-pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str, brief: &str) -> sqlx::Result<DiscoveryRun> {
+/// the run's objective, which carries the user's constraints. With
+/// `node_judges` (the project's workflow sends tickets to a Discovery node)
+/// the run is told what was decided but never discovers itself: the node is
+/// the only judge.
+pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str, brief: &str, node_judges: bool) -> sqlx::Result<DiscoveryRun> {
     let none = DiscoveryRun::default();
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(none) };
     let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(project_task_id).fetch_optional(db).await?.map(|row| node_row(&row)) else {
@@ -415,9 +418,12 @@ pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, w
                     ..none
                 });
             }
-            "discovering" | "blocked" | "needs_human" => {}
+            "discovering" | "blocked" | "needs_human" if !node_judges => {}
             _ => return Ok(none),
         }
+    }
+    if node_judges {
+        return Ok(none);
     }
     let bug = task_is_bug(&task);
     let constraints = user_constraints(brief);

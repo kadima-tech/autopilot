@@ -57,6 +57,7 @@ const HEARTBEAT_MS: u64 = 5000;
 const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -94,6 +95,8 @@ struct Live {
     investigate: bool,
     /// It opens grant credentials for live-system investigation commands.
     investigate_live: bool,
+    /// It writes an approved credential into a run's checkout (`capabilities.credentialFiles`).
+    credential_files: bool,
 }
 
 impl Live {
@@ -346,6 +349,15 @@ impl ExecAnswer {
 }
 
 /// One `desktop.exec` for [`WorkerHub::desktop_exec`].
+/// One approved credential for [`WorkerHub::credential_file_write`].
+pub struct CredentialFileRequest<'a> {
+    pub runtime_id: &'a str,
+    pub run_id: &'a str,
+    pub credential: &'a str,
+    pub path: &'a str,
+    pub sealed: &'a autopilot_contracts::harness_credentials::SealedBoxEnvelope,
+}
+
 pub struct DesktopRequest<'a> {
     pub runtime_id: &'a str,
     /// Empty for a viewer operation, which names the workstream instead.
@@ -618,6 +630,21 @@ impl WorkerHub {
         self.send(conn, &json!({ "type": "error", "message": message }));
     }
 
+    /// A lease message the fence refused: the error that makes the worker
+    /// abandon that turn. It echoes the refused message's run, lease and
+    /// epoch, so a worker running a newer lease of the same run (granted
+    /// after an outage) abandons only the old turn.
+    fn stale(&self, conn: u64, refused: &Value) {
+        let run = js::to_string(refused.get("runId")).unwrap_or_else(|| "undefined".into());
+        let mut frame = json!({ "type": "error", "message": format!("stale lease epoch for run {run}") });
+        for key in ["runId", "leaseId", "epoch"] {
+            if let Some(value) = refused.get(key).filter(|value| !value.is_null()) {
+                frame[key] = value.clone();
+            }
+        }
+        self.send(conn, &frame);
+    }
+
     /// Whether the socket answers a ping in time.
     async fn answers(&self, conn: u64) -> bool {
         let (done, answered) = oneshot::channel();
@@ -744,8 +771,7 @@ impl WorkerHub {
         };
         match outcome.await {
             Ok(None) => {
-                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                self.error(conn, &format!("stale lease epoch for run {run}"));
+                self.stale(conn, message);
                 false
             }
             Ok(Some(_)) => kind != LeaseMessageKind::Heartbeat,
@@ -761,14 +787,10 @@ impl WorkerHub {
     /// completion is recorded in a task of its own, then the slot is free
     /// (`released`) and dispatch runs.
     async fn design_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
-        let stale = |hub: &WorkerHub| {
-            let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-            hub.error(conn, &format!("stale lease epoch for run {run}"));
-        };
         if kind != LeaseMessageKind::Complete {
             match design_agent::on_message(&self.db, runtime_id, &message).await {
                 Ok(true) => {}
-                Ok(false) => stale(self),
+                Ok(false) => self.stale(conn, &message),
                 Err(err) => self.error(conn, &format!("{err:#}")),
             }
             return;
@@ -782,10 +804,7 @@ impl WorkerHub {
                     hub.chat_turn_released(&runtime_id, design_agent::DESIGN, &review_id);
                     hub.wake();
                 }
-                Ok(None) => {
-                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                    hub.error(conn, &format!("stale lease epoch for run {run}"));
-                }
+                Ok(None) => hub.stale(conn, &message),
                 Err(err) => hub.error(conn, &format!("{err:#}")),
             }
         });
@@ -813,16 +832,12 @@ impl WorkerHub {
     async fn run_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         let fence = Fence::of(&message);
         let fenced = match kind {
-            LeaseMessageKind::Complete => lease_fence::fence_lease_ending(&self.db, runtime_id, &fence).await,
+            LeaseMessageKind::Complete => lease_fence::fence_lease_ending(&self.db, runtime_id, &fence, &message).await,
             _ => lease_fence::fence_lease(&self.db, runtime_id, &fence).await,
         };
         let lease = match fenced {
             Ok(Some(lease)) => lease,
-            Ok(None) => {
-                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                self.error(conn, &format!("stale lease epoch for run {run}"));
-                return;
-            }
+            Ok(None) => return self.stale(conn, &message),
             Err(err) => {
                 self.error(conn, &format!("{err:#}"));
                 return;
@@ -837,7 +852,7 @@ impl WorkerHub {
         let hub = self.clone();
         let runtime_id = runtime_id.to_string();
         tokio::spawn(async move {
-            if let Err(err) = hub.complete_run(&runtime_id, &lease, &message).await {
+            if let Err(err) = hub.complete_run(&runtime_id, &lease, &message, None).await {
                 hub.error(conn, &format!("{err:#}"));
             }
             hub.wake();
@@ -856,7 +871,7 @@ impl WorkerHub {
         }
         let turn = match node_turns::fence(&self.db, runtime_id, &Fence::of(&message)).await {
             Ok(Some(turn)) => turn,
-            Ok(None) => return self.error(conn, &format!("stale lease epoch for run {run}")),
+            Ok(None) => return self.stale(conn, &message),
             Err(err) => return self.error(conn, &format!("{err:#}")),
         };
         let done = match kind {
@@ -894,10 +909,7 @@ impl WorkerHub {
         let runtime_id = runtime_id.to_string();
         let handled = async move {
             match planning_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
-                Ok(planning_turns::Handled::Stale) => {
-                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                    hub.error(conn, &format!("stale lease epoch for run {run}"));
-                }
+                Ok(planning_turns::Handled::Stale) => hub.stale(conn, &message),
                 Ok(planning_turns::Handled::Completed(surface, chat)) => {
                     hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
                     hub.wake();
@@ -920,10 +932,7 @@ impl WorkerHub {
         let runtime_id = runtime_id.to_string();
         let handled = async move {
             match supervisor_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
-                Ok(planning_turns::Handled::Stale) => {
-                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                    hub.error(conn, &format!("stale lease epoch for run {run}"));
-                }
+                Ok(planning_turns::Handled::Stale) => hub.stale(conn, &message),
                 Ok(planning_turns::Handled::Completed(surface, chat)) => {
                     hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
                     hub.wake();
@@ -972,13 +981,19 @@ impl WorkerHub {
 
     /// `onComplete` after the fence: the pushed commit is integrated, the run
     /// finished (`run_completion`), then its slot is free and dispatch
-    /// wakes (`released`).
-    async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value) -> anyhow::Result<()> {
+    /// wakes (`released`). `integrated` is the integration's outcome when a
+    /// taken completion is finished again after a restart that already ran it.
+    async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value, integrated: Option<Option<String>>) -> anyhow::Result<()> {
         lease_fence::note_resumed(&self.db, lease).await?;
         let context = &self.runs;
-        let refused = match &lease.git {
-            Some(git) => workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await,
-            None => None,
+        let refused = match (integrated, &lease.git) {
+            (Some(refused), _) => refused,
+            (None, Some(git)) => {
+                let refused = workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await;
+                lease_fence::note_integrated(&self.db, &lease.lease_id, refused.as_deref()).await?;
+                refused
+            }
+            (None, None) => None,
         };
         let reach = Reach { db: &self.db, data_dir: &context.data_dir, host: &context.plugin_host, hub: Some(self) };
         let finished = run_completion::complete_run(self, &reach, lease, run_completion::Finished::of(message, refused)).await;
@@ -988,12 +1003,27 @@ impl WorkerHub {
         finished
     }
 
-    /// Rebuild the workstream leases after a restart; before any worker is admitted.
-    pub async fn recover_leases(&self) {
-        match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
-            Ok(0) => {}
-            Ok(marked) => println!("[server] marked {marked} in-flight run(s) for recovery after a restart"),
-            Err(err) => eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
+    /// Rebuild the workstream leases after a restart; before any worker is
+    /// admitted. A run whose completion was taken before the restart is
+    /// finished from it, in a task of its own as `run_message` does.
+    pub async fn recover_leases(self: &Arc<Self>) {
+        let recovered = match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
+            Ok(recovered) => recovered,
+            Err(err) => return eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
+        };
+        if recovered.marked > 0 {
+            println!("[server] marked {} in-flight run(s) for recovery after a restart", recovered.marked);
+        }
+        for taken in recovered.taken {
+            println!("[server] finishing run {} from the completion taken before the restart", taken.lease.run_id);
+            let hub = self.clone();
+            tokio::spawn(async move {
+                let lease = &taken.lease;
+                if let Err(err) = hub.complete_run(&lease.runtime_id, lease, &taken.message, taken.integrated).await {
+                    eprintln!("[server] could not finish run {}: {err:#}", lease.run_id);
+                }
+                hub.wake();
+            });
         }
     }
 
@@ -1167,6 +1197,7 @@ impl WorkerHub {
                     checkout_on_demand: flag("checkoutOnDemand"),
                     investigate,
                     investigate_live,
+                    credential_files: flag("credentialFiles"),
                 },
             );
             json!(HEARTBEAT_MS)
@@ -1184,11 +1215,12 @@ impl WorkerHub {
         if identity.approved {
             self.send_plugins(conn);
             let incarnation = self.state().live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
-            let active_runs: Option<Vec<String>> = message
-                .get("activeRuns")
-                .and_then(Value::as_array)
-                .map(|runs| runs.iter().filter_map(Value::as_str).map(str::to_string).collect());
-            let adopted = lease_fence::adopt(&self.db, id, incarnation.as_deref(), active_runs.as_deref()).await?;
+            let ids = |key: &str| -> Option<Vec<String>> {
+                message.get(key).and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            };
+            let (runs, leases) = (ids("activeRuns"), ids("activeLeases"));
+            let running = lease_fence::Running { runs: runs.as_deref(), leases: leases.as_deref() };
+            let adopted = lease_fence::adopt(&self.db, id, incarnation.as_deref(), running).await?;
             if adopted > 0 {
                 eprintln!("[server] worker {id} re-adopted {adopted} in-flight run(s)");
             }
@@ -1653,6 +1685,40 @@ impl WorkerHub {
         });
         let waiting = Waiting { request_id: request.request_id, progress };
         self.request_runtime_with(conn, request.runtime_id, "running an investigation command", (wait, timeout_detail), waiting, message).await
+    }
+
+    /// Write one approved credential, sealed to the runtime's key, into a run's
+    /// checkout on the computer the run is on and nowhere else. The answer
+    /// names the path and size; the value never comes back.
+    pub async fn credential_file_write(&self, request: CredentialFileRequest<'_>) -> ExecAnswer {
+        let target = {
+            let state = self.state();
+            state
+                .live
+                .get(request.runtime_id)
+                .filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|live| (live.conn, live.approved, live.credential_files))
+        };
+        let Some((conn, approved, capable)) = target else {
+            return ExecAnswer::failed(format!("The computer {} this run is on is not connected, so nothing was written.", request.runtime_id));
+        };
+        if !approved {
+            return ExecAnswer::failed(format!("The computer {} is not approved, so nothing was written.", request.runtime_id));
+        }
+        if !capable {
+            return ExecAnswer::failed(format!(
+                "The worker on {} is too old to write a credential into a file; it updates itself to the latest main, or the user updates it. Nothing was written.",
+                request.runtime_id
+            ));
+        }
+        let message = |request_id: &str| {
+            json!({
+                "type": "credential.file.write", "requestId": request_id, "runId": request.run_id,
+                "credential": request.credential, "path": request.path, "sealed": request.sealed,
+            })
+        };
+        let timeout_detail = "The computer did not answer within 30 seconds; the file may not have been written.".to_string();
+        self.request_runtime(conn, request.runtime_id, "writing a credential file", CREDENTIAL_FILE_TIMEOUT, timeout_detail, message).await
     }
 
     /// End a running `investigate_exec`; its result arrives with the output so far.

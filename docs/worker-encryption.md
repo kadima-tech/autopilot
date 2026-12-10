@@ -6,7 +6,7 @@ volume under the worker's data directory, including a Mac acting as a worker.
 
 | Platform | Volume | Needs |
 | --- | --- | --- |
-| macOS | AES-256 APFS sparsebundle (`workspace.vault.sparsebundle`) | `hdiutil` (built in) |
+| macOS | AES-256 HFS+ sparsebundle (`workspace.vault.sparsebundle`) | `hdiutil` and `ditto` (built in) |
 | Linux | gocryptfs directory (`workspace.vault`) | `gocryptfs` and `fusermount` |
 | Windows | none: `auto` stores checkouts unencrypted and logs why, `on` refuses to start | BitLocker on the data drive instead ([windows-runtime.md](windows-runtime.md)) |
 
@@ -16,6 +16,26 @@ SIGINT/SIGTERM. The passphrase is HKDF-SHA256 of the runtime's X25519 device key
 so there is no second key store. An approved device unlocks at start with no
 prompt. What a worker can read at runtime is unchanged; archiving a workstream
 still deletes its worktree (`release_git_worktrees` in `apps/worker/src/workspace.rs`, inside the volume).
+
+## Compaction
+
+Deleting files inside a sparsebundle never shrinks it on the host disk; only
+`hdiutil compact` does, and only for band files the filesystem no longer uses
+at all. When a worker mounts the volume and finds the sparsebundle has grown
+10 GiB since it was last compacted (`workspace.vault.compacted` records the
+size), it unmounts it, compacts it and mounts it again before taking leases
+(`compact_if_worthwhile` in `apps/worker/src/workspace_vault.rs`). A volume
+another worker already mounted is left alone. gocryptfs needs none: its
+ciphertext files go when the files do.
+
+The volume is HFS+ because `hdiutil compact` gives back almost nothing from an
+APFS volume larger than 8 GB. A worker that mounts an APFS volume made by an
+older worker moves it to HFS+ (`rebuild`): it deletes the caches a run rebuilds
+(directories tagged `CACHEDIR.TAG`, such as Cargo's `target`, plus
+`node_modules` and `.pnpm-store`), copies the rest into a new volume with
+`ditto`, mounts the new one in its place and only then deletes the old one.
+Without room on the disk for the copy plus 2 GiB, it logs how much it needs
+and tries again at the next start.
 
 ## One worker per data directory
 

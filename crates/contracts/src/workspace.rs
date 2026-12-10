@@ -1,8 +1,8 @@
-//! The workspace configuration (`workspace.ts`): which plugins are installed
+//! The workspace configuration: which plugins are installed
 //! and how their contributions are laid out.
 //!
-//! `packages/contracts/src/workspace.defaults.json` is the default setup; the
-//! TypeScript, the native client and this module all read that one file.
+//! `crates/contracts/data/workspace.defaults.json` is the default setup; the
+//! native client and this module both read that one file.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::schema::{Contract, Field, Issue, Schema};
 use crate::{contract, view};
 
-const DEFAULTS_JSON: &str = include_str!("../../../packages/contracts/src/workspace.defaults.json");
+const DEFAULTS_JSON: &str = include_str!("../data/workspace.defaults.json");
 
 const ID_PATTERN: &str = "^[a-z0-9]+(?:[.-][a-z0-9]+)*$";
 
@@ -670,5 +670,175 @@ mod tests {
         assert!(!node.server.as_ref().unwrap().is_native());
         let installed = manifest(json!({ "kind": "path", "path": "/p" }), json!({ "runtime": "native", "api": 1 })).unwrap();
         assert!(manifest_problem(&installed).unwrap().contains("native server half"));
+    }
+
+    fn builtins(disabled: &[&str]) -> Vec<InstalledPlugin> {
+        builtin_plugins().iter().map(|manifest| installed(manifest, !disabled.contains(&manifest.id.as_str()))).collect()
+    }
+
+    fn plugin(manifest: Value) -> InstalledPlugin {
+        InstalledPlugin { manifest: crate::parse(&manifest).unwrap(), enabled: true, builtin: false, server: None, provides: None }
+    }
+
+    fn kanban() -> InstalledPlugin {
+        plugin(json!({
+            "id": "acme.kanban", "name": "Kanban", "version": "0.1.0",
+            "source": { "kind": "git", "url": "https://example.test/kanban.git", "rev": "main" },
+            "contributes": [{ "id": "view", "kind": "view", "title": "Kanban", "handles": ["task.open", "board.open"] }]
+        }))
+    }
+
+    /// The default layout with `change` applied to its JSON, parsed back.
+    fn layout_with(change: impl FnOnce(&mut Value)) -> Layout {
+        let mut value = serde_json::to_value(default_layout()).unwrap();
+        change(&mut value);
+        crate::parse(&value).unwrap()
+    }
+
+    fn view_ids(layout: &Layout) -> Vec<&str> {
+        layout.views.iter().map(|view| view.id.as_str()).collect()
+    }
+
+    /// A manifest written for a later Autopilot.
+    fn future() -> Value {
+        json!({
+            "id": "acme.future", "name": "Future", "version": "2.0.0",
+            "source": { "kind": "registry", "name": "acme/future", "channel": "stable" },
+            "client": { "crate": "acme-future", "sdk": 3, "features": ["gpu"] },
+            "marketplace": { "category": "boards" },
+            "contributes": [
+                { "id": "view", "kind": "view", "title": "Future", "icon": "spark" },
+                { "id": "dock", "kind": "dock.item", "title": "Dock", "position": "left" }
+            ]
+        })
+    }
+
+    fn with(mut value: Value, extra: Value) -> Value {
+        value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        value
+    }
+
+    #[test]
+    fn the_default_layout_names_only_what_the_built_ins_provide() {
+        let plugins = builtins(&[]);
+        let available = enabled_contributions(&plugins);
+        let layout = default_layout();
+        for view in &layout.views {
+            assert_eq!(available.get(&view.contribution).map(|contribution| contribution.kind.as_str()), Some("view"), "{}", view.contribution);
+        }
+        for (slot, entries) in &layout.slots {
+            for entry in entries {
+                assert_eq!(available.get(entry).and_then(|contribution| contribution.slot.as_deref()), Some(slot.as_str()), "{entry}");
+            }
+        }
+        for (intent, view) in &layout.intents {
+            assert!(layout.views.iter().any(|candidate| &candidate.id == view), "{intent} targets {view}");
+        }
+        assert_eq!(&resolve_layout(layout, &plugins), layout);
+    }
+
+    #[test]
+    fn a_disabled_plugins_views_tabs_and_intents_leave_the_layout() {
+        let resolved = resolve_layout(default_layout(), &builtins(&["autopilot.engineering"]));
+        assert_eq!(view_ids(&resolved), ["design", "planning", "projects", "settings"]);
+        assert_eq!(resolved.default_view, "design");
+        assert_eq!(resolved.slots.get(DETAIL), Some(&Vec::new()));
+        assert_eq!(resolved.intents.get("workstream.open"), None);
+    }
+
+    #[test]
+    fn swapping_a_views_contribution_keeps_its_route_and_intents_follow_their_handlers() {
+        let swapped = layout_with(|value| {
+            for view in value["views"].as_array_mut().unwrap() {
+                if view["id"] == "planning" {
+                    view["contribution"] = json!("acme.kanban/view");
+                }
+            }
+        });
+        let mut plugins = builtins(&[]);
+        plugins.push(kanban());
+        let resolved = resolve_layout(&swapped, &plugins);
+        assert_eq!(resolved.views.iter().find(|view| view.id == "planning").map(|view| view.contribution.as_str()), Some("acme.kanban/view"));
+        assert_eq!(resolved.intents.get("task.open").map(String::as_str), Some("planning"));
+
+        let added = layout_with(|value| value["views"].as_array_mut().unwrap().push(json!({ "id": "kanban", "contribution": "acme.kanban/view" })));
+        let mut plugins = builtins(&["autopilot.planning"]);
+        plugins.push(kanban());
+        let resolved = resolve_layout(&added, &plugins);
+        assert_eq!(resolved.intents.get("task.open").map(String::as_str), Some("kanban"));
+        assert_eq!(resolved.intents.get("notes.open"), None);
+
+        // A layout saved when the Head of Product lived in Planning.
+        let stale = layout_with(|value| value["intents"]["supervisor.open"] = json!("planning"));
+        let resolved = resolve_layout(&stale, &builtins(&[]));
+        assert_eq!(resolved.intents.get("supervisor.open").map(String::as_str), Some("projects"));
+        assert_eq!(resolved.intents.get("pm.open").map(String::as_str), Some("planning"));
+    }
+
+    #[test]
+    fn a_layout_without_a_main_view_falls_back_and_an_invalid_one_is_refused() {
+        let orphan: Layout = crate::parse(&json!({ "version": 1, "views": [{ "id": "kanban", "contribution": "acme.kanban/view" }], "defaultView": "kanban" })).unwrap();
+        let resolved = resolve_layout(&orphan, &builtins(&[]));
+        assert_eq!(view_ids(&resolved), view_ids(default_layout()));
+        assert_eq!(resolved.default_view, "engineering");
+        assert!(crate::parse::<Layout>(&json!({
+            "version": 1, "defaultView": "settings",
+            "views": [{ "id": "settings", "contribution": "autopilot.settings/view", "placement": "preferences" }]
+        }))
+        .is_err());
+        assert!(crate::parse::<Layout>(&json!({
+            "version": 1, "defaultView": "a",
+            "views": [{ "id": "a", "contribution": "autopilot.design/view" }, { "id": "a", "contribution": "autopilot.planning/view" }]
+        }))
+        .is_err());
+        assert!(crate::parse::<PluginManifest>(&json!({
+            "id": "acme.dup", "name": "Dup", "version": "1", "source": { "kind": "builtin" },
+            "contributes": [{ "id": "view", "kind": "view", "title": "A" }, { "id": "view", "kind": "view", "title": "B" }]
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn a_later_manifest_keeps_what_this_build_does_not_know_and_never_fills_a_view_with_it() {
+        let manifest: PluginManifest = crate::parse(&future()).unwrap();
+        assert_eq!(manifest.manifest_version, 1, "absent means 1");
+        let stored = serde_json::to_value(&manifest).unwrap();
+        for field in ["source", "client", "marketplace"] {
+            assert_eq!(stored[field], future()[field], "{field} survives storage");
+        }
+        assert_eq!(stored["contributes"][1]["kind"], "dock.item");
+        assert_eq!(stored["contributes"][1]["position"], "left");
+        assert_eq!(stored["contributes"][0]["icon"], "spark");
+        let layout = layout_with(|value| value["views"].as_array_mut().unwrap().push(json!({ "id": "dock", "contribution": "acme.future/dock" })));
+        let mut plugins = builtins(&[]);
+        plugins.push(plugin(future()));
+        assert!(!resolve_layout(&layout, &plugins).views.iter().any(|view| view.id == "dock"));
+    }
+
+    #[test]
+    fn only_a_newer_format_or_api_is_refused_and_worker_code_must_ask() {
+        let parse = |value: Value| crate::parse::<PluginManifest>(&value).unwrap();
+        assert_eq!(manifest_problem(&parse(future())), None);
+        assert!(manifest_problem(&parse(with(future(), json!({ "manifestVersion": MANIFEST_VERSION + 1 })))).unwrap().contains("Update Autopilot"));
+        let server = parse(with(future(), json!({ "server": { "runtime": "wasm", "entry": "server.wasm", "api": 99 } })));
+        assert!(manifest_problem(&server).unwrap().contains("server plugin API 99"));
+        let worker = json!({ "entry": "worker.mjs", "api": 1 });
+        assert!(manifest_problem(&parse(with(future(), json!({ "worker": worker })))).unwrap().contains("worker:execute"));
+        let asks = parse(with(future(), json!({ "worker": worker, "permissions": ["worker:execute", "tasks:write"] })));
+        assert_eq!(manifest_problem(&asks), None);
+        assert_eq!(unapproved_permissions(&asks, &[]), ["worker:execute"]);
+        assert!(unapproved_permissions(&asks, &["worker:execute".to_string()]).is_empty());
+        let later = parse(with(future(), json!({ "worker": { "entry": "worker.mjs", "api": 99 }, "permissions": ["worker:execute"] })));
+        assert!(manifest_problem(&later).unwrap().contains("worker plugin API 99"));
+    }
+
+    #[test]
+    fn a_plugin_whose_requirement_is_off_is_out_of_effect_and_so_is_what_needs_it() {
+        let needs = |id: &str, requires: &[&str]| plugin(json!({ "id": id, "name": id, "version": "1", "source": { "kind": "builtin" }, "requires": requires }));
+        let mut plugins = builtins(&["autopilot.planning"]);
+        plugins.extend([needs("acme.cards", &["autopilot.planning"]), needs("acme.stats", &["acme.cards"]), needs("acme.notes", &["autopilot.design"])]);
+        let active: Vec<&str> = active_plugins(&plugins).iter().map(|plugin| plugin.manifest.id.as_str()).collect();
+        assert!(!active.contains(&"acme.cards") && !active.contains(&"acme.stats"));
+        assert!(active.contains(&"acme.notes"));
     }
 }

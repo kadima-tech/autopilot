@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. An unknown type is refused with `400`.
 
-104 command types.
+105 command types.
 
 | Group | Commands |
 | --- | --- |
@@ -28,6 +28,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | [note](#note) | `note.capture`, `note.capture.resolve`, `note.capture.retry`, `note.capture.ack` |
 | [chat](#chat) | `chat.send`, `chat.stop`, `chat.harness.select`, `chat.pending.update`, `chat.pending.remove`, `chat.pending.deliver`, `chat.decide` |
 | [environment](#environment) | `environment.declare`, `environment.detect`, `environment.release` |
+| [release](#release) | `release.start` |
 
 ## task
 
@@ -51,6 +52,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | `projectTaskId` | string |  |  | Spawn this execution from a planning task. The planning task supplies the project (and a default title/objective); one planning task can own several workstreams, so this is a link, not a rename of the workstream. Not empty. |
 | `investigation` | boolean |  | `false` | A read-only investigation: no repository, branch or change request. The run reports its findings in its final message. Started for a PM's question, so it takes no planning task. |
 | `runtimeId` | string |  |  | Limit the workstream's runs to this computer. Not empty. |
+| `ticket` | boolean |  | `false` | Open a board ticket for this work and start it through the board's start, so the project's workflow (discovery, design gate, tracker claim) decides it like any other ticket. Ignored when `projectTaskId` names one. |
 
 ### task.retry
 
@@ -1295,3 +1297,14 @@ Release the reviewed production candidate to one environment.
 | `confirm` | true | yes |  |  |
 | `confirmEnvironment` | string | yes |  | At most 80 characters. |
 | `confirmVersion` | string | yes |  | At most 120 characters. |
+
+## release
+
+### release.start
+
+Start the release agent: it runs the pre-release checks and, when nothing blocks, rolls out a release the way the project's release runbook says. The press is the user's decision to release now; the agent decides nothing about timing. Refused when the project has no release runbook.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `projectId` | string | yes |  | Not empty. |
+| `environmentId` | string |  |  | The environment to release to; omitted is the project's production environment. Not empty. |

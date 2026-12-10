@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -32,9 +32,22 @@ fn new_incarnation() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// A turn this process is running, filed under its lease id: after an
+/// outage the same run can be granted again while its old turn still runs.
 pub struct ActiveRun {
     pub cancel: CancellationToken,
+    pub run_id: String,
     pub workstream_id: String,
+}
+
+/// What a run in flight lends to requests about its checkout
+/// (`credential.file.write`): where it is, and the run's redactor.
+#[derive(Clone)]
+pub struct RunCheckout {
+    pub run_id: String,
+    pub worktree: std::path::PathBuf,
+    /// Hides a value from everything the run reports from now on.
+    pub redact: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 pub struct Shared {
@@ -49,7 +62,10 @@ pub struct Shared {
     /// reconnect follows the new one.
     pub protocol: AtomicI64,
     pub vault: Mutex<VaultKey>,
+    /// The turns in flight, by lease id.
     pub active: Mutex<HashMap<String, ActiveRun>>,
+    /// The checkouts of the turns in flight, by lease id, once prepared.
+    pub checkouts: Mutex<HashMap<String, RunCheckout>>,
     /// The worker is shutting down: runs push what they have and leave the
     /// control plane to resume them, instead of reporting themselves cancelled.
     stopping: std::sync::atomic::AtomicBool,
@@ -76,6 +92,7 @@ impl Shared {
             protocol: AtomicI64::new(1),
             vault: Mutex::default(),
             active: Mutex::default(),
+            checkouts: Mutex::default(),
             stopping: Default::default(),
             stop: CancellationToken::new(),
             sleep: SleepGuard::default(),
@@ -129,6 +146,15 @@ impl Shared {
 
     pub fn active_count(&self) -> usize {
         self.active.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    /// `test_shared` with an outbox the test reads.
+    #[cfg(test)]
+    pub fn for_test(data_dir: std::path::PathBuf) -> (Self, mpsc::UnboundedReceiver<String>) {
+        let shared = test_shared(data_dir, "ws://127.0.0.1:1/api/worker");
+        let (sender, outbox) = mpsc::unbounded_channel();
+        shared.set_outbox(Some(sender));
+        (shared, outbox)
     }
 }
 

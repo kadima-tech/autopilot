@@ -2,7 +2,8 @@
 //! resolving the pinned design, the unpinned gate, the chosen option's mock,
 //! materialising the artifact under `.autopilot/design` in the worktree, and
 //! the workflow check that an approved design reaches engineering (which the
-//! canvas's approval asks too).
+//! canvas's approval asks too), and `design.approved`, which the approval
+//! sends along the workflow so the implementation ticket starts.
 
 use std::path::{Path, PathBuf};
 
@@ -326,6 +327,59 @@ pub fn approved_design_reaches_engineering(workflow: &ProjectWorkflow, source_no
             .any(|next| next.capability.as_deref() == Some("engineering")),
         _ => false,
     })
+}
+
+/// The approving node of a handoff: the Design node for a review's own
+/// gates and stages, the Canvas node for a proposal approved on a ticket's canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovedBy {
+    Design,
+    Canvas,
+}
+
+impl ApprovedBy {
+    fn capability(self) -> &'static str {
+        match self {
+            ApprovedBy::Design => "design",
+            ApprovedBy::Canvas => "canvas",
+        }
+    }
+}
+
+/// `design.approved` for a handed-off review, from the node that approved
+/// it, carrying the implementation ticket the spec is pinned to. Engineering
+/// (or a Discovery node in between) starts that ticket through the board's
+/// start. The approval itself is already committed: a delivery that fails is
+/// logged and leaves the ticket in the backlog, as before.
+pub async fn announce_design_approved(reach: &crate::domain::hosted_commands::Reach<'_>, review_id: &str, by: ApprovedBy) {
+    if let Err(error) = deliver_design_approved(reach, review_id, by).await {
+        println!("[design] design.approved for {review_id} could not be delivered: {error:#}");
+    }
+}
+
+async fn deliver_design_approved(reach: &crate::domain::hosted_commands::Reach<'_>, review_id: &str, by: ApprovedBy) -> anyhow::Result<()> {
+    let review = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<String>)>(
+        "select r.project_id, r.status, coalesce(r.handoff_project_task_id, r.design_for_task_id), r.project_task_id from design_reviews r where r.id = $1",
+    )
+    .bind(review_id)
+    .fetch_optional(reach.db)
+    .await?;
+    let Some((Some(project_id), status, Some(task_id), design_task_id)) = review else { return Ok(()) };
+    if status.as_deref() != Some("handed_off") {
+        return Ok(());
+    }
+    let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_optional(reach.db).await?.flatten();
+    crate::plugins::refresh_harness_registry(reach.db).await?;
+    let view = project_workflow(&configuration.unwrap_or(Value::Null));
+    let source_node_id = view
+        .workflow
+        .nodes
+        .iter()
+        .find(|node| node_emits(node, crate::domain::workflow_dispatch::DESIGN_APPROVED) && autopilot_contracts::workflow_events::node_agent_ref(node).and_then(autopilot_contracts::workflow_events::container_capability).as_deref() == Some(by.capability()))
+        .map(|node| node.id.clone());
+    let payload = json!({ "projectId": project_id, "taskId": task_id, "designTaskId": design_task_id, "reviewId": review_id, "actorId": by.capability() });
+    let event = crate::domain::workflow_dispatch::WorkflowEvent { project_id, kind: crate::domain::workflow_dispatch::DESIGN_APPROVED.into(), source_node_id, payload };
+    crate::domain::workflow_dispatch::deliver_workflow_event(reach, None, &event).await.map(drop)
 }
 
 /// `workflowHandsApprovedDesignsToEngineering`: some node that sends approved

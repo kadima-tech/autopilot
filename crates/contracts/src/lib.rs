@@ -1,12 +1,13 @@
-//! The Rust port of `packages/contracts`.
+//! The wire contract: the schemas, read models and shared rules the server,
+//! the worker and the native app agree on.
 //!
-//! One module per TypeScript module, with the same names and the same rules.
-//! Until the API and the worker move to Rust, both implementations exist; the
-//! generated fixtures in `packages/contracts/src/fixtures` (the zod conformance
-//! cases, the exported constants, the composed prompts and the built-in
-//! harness definitions as test data) and the shared test vectors keep them
-//! identical. A change to one side changes the other in the
-//! same commit.
+//! This crate is the source of truth. It began as a port of the TypeScript
+//! `packages/contracts`, and the fixtures that port was held to are frozen
+//! here as test data in `crates/contracts/data/fixtures` (the zod conformance
+//! cases, the constants, the composed prompts and the built-in harness
+//! definitions); a deliberate change updates them in the same commit.
+//! `packages/contracts` keeps only the TypeScript types and zod schemas the
+//! docs portal reads, and follows this crate.
 
 // `#[contract]` expands to `::autopilot_contracts::...` paths, which must also
 // resolve inside this crate.
@@ -37,6 +38,7 @@ pub mod commands;
 pub mod computers;
 pub mod configuration;
 pub mod credential_broker;
+pub mod credential_files;
 pub mod design_review;
 pub mod discovery;
 pub mod domain;

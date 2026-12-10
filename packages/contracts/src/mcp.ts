@@ -92,16 +92,6 @@ export interface McpCallView {
   createdAt: string;
 }
 
-export function isMcpScope(value: unknown): value is McpScope {
-  return typeof value === "string" && (MCP_SCOPES as readonly string[]).includes(value);
-}
-
-/** Keep grant order stable so a UI and a test compare the same array. */
-export function normalizeMcpScopes(values: readonly string[] | undefined | null): McpScope[] {
-  const wanted = new Set(values ?? []);
-  return MCP_SCOPES.filter((scope) => wanted.has(scope));
-}
-
 export interface McpToolDefinition {
   name: string;
   title: string;

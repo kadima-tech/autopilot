@@ -16,7 +16,8 @@
 //! `--state` is one of working, started, queued, waiting, access, completed,
 //! failed, interrupted, recovering, resumed, unavailable, restoring, empty,
 //! loading, error. `access` pins an environment write approval; `github` an
-//! approval-gated GitHub operation. `investigate` pins an investigation
+//! approval-gated GitHub operation; `credential-file` a run asking for one
+//! credential to be written into a file of its checkout. `investigate` pins an investigation
 //! command approval and `investigate-target` a proposed target;
 //! `investigate-login` asks for the first use of one of the user's logins
 //! and `investigate-write` for one write to a live system through it.
@@ -31,7 +32,10 @@
 //! agent-to-agent thread, and the Head of Product's instruction as a PM's
 //! conversation shows it, labelled with its sender. `streamed` is a Grok
 //! answer streamed word by word, stored as one row per word, projected by
-//! the contracts' chat projection: one message.
+//! the contracts' chat projection: one message. `review-run` is a review
+//! node's step after its run, its agent turns and the workflow event it sent;
+//! `review-run-older` the same run from before node runs kept their turns,
+//! and `review-run-never` a step no agent took.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -341,6 +345,48 @@ fn write_approval() -> ChatEntry {
                     "approveLabel": "Approve one write",
                     "declineLabel": "Decline write",
                     "alwaysAsk": true
+                }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
+/// A run asking for one credential from the project credential store to be
+/// written into a file of its checkout: the credential, the file and the run,
+/// worded as the control plane words it.
+fn credential_file_approval() -> ChatEntry {
+    use autopilot_contracts::credential_files::{
+        credential_file_approval_detail, CredentialFileRequest, CREDENTIAL_FILE_ACTION, CREDENTIAL_FILE_APPROVE, CREDENTIAL_FILE_DECLINE, CREDENTIAL_FILE_TITLE,
+    };
+    let detail = credential_file_approval_detail(&CredentialFileRequest {
+        credential: "CM_IDIN_MERCHANT_TOKEN",
+        path: "secrets/idin-merchant.token",
+        run_label: "Add the iDIN merchant to checkout",
+        run_id: "run_8f3a2c",
+        computer: "Build Mac",
+        reason: "Encrypt it into deploy/secrets.enc.yaml with sops so the staging deploy can read it",
+    });
+    ChatEntry {
+        key: "apv_credential".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(5),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_credential",
+                "action": CREDENTIAL_FILE_ACTION,
+                "title": CREDENTIAL_FILE_TITLE,
+                "detail": detail,
+                "scope": {
+                    "credential": "CM_IDIN_MERCHANT_TOKEN",
+                    "path": "secrets/idin-merchant.token",
+                    "approveLabel": CREDENTIAL_FILE_APPROVE,
+                    "declineLabel": CREDENTIAL_FILE_DECLINE,
+                    "alwaysAsk": true,
+                    "fullDetail": true
                 }
             }),
         }),
@@ -668,7 +714,61 @@ fn streamed_model() -> ChatViewModel {
     ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
 }
 
+/// A review node's step workstream as the control plane stores it, through
+/// the contracts' own workstream projection: `review-run` is a run since node
+/// runs keep their agent turns (the event that reached the node, then its
+/// turns); `review-run-older` the same run from before they were kept (only
+/// its status rows); `review-run-never` a step cancelled before an agent took it.
+fn review_run_model(state: &str) -> ChatViewModel {
+    use autopilot_contracts::chat::{chat_entries_from_events, ChatEventRow, WorkstreamProjection, AGENT_TURN_TYPES};
+    const REVIEW_TURN: &str = "nturn_5d1c0a9e42";
+    let row = |seq: i64, kind: &str, payload: Value| ChatEventRow {
+        seq,
+        kind: kind.into(),
+        payload: payload.as_object().cloned().unwrap_or_default(),
+        created_at: ago(60 - seq * 4),
+        turn_id: AGENT_TURN_TYPES.contains(&kind).then(|| REVIEW_TURN.to_owned()),
+    };
+    let status = |seq: i64, status: &str, message: &str| {
+        let mut payload = json!({ "turnId": REVIEW_TURN, "status": status, "message": message });
+        if state == "review-run" {
+            payload["recordsTurns"] = json!(true);
+        }
+        row(seq, "step.status", payload)
+    };
+    let mut rows = vec![status(1, "queued", "Review queued")];
+    if state == "review-run-never" {
+        rows.push(status(2, "cancelled", "Review cancelled"));
+    } else {
+        rows.push(status(2, "running", "Review running"));
+        if state == "review-run" {
+            rows.extend([
+                row(3, "agent.thinking", json!({ "text": "Reading the diff of #12 against the ticket's objective." })),
+                row(4, "tool.call", json!({ "callId": "c1", "name": "Read", "args": { "path": "src/client.rs" }, "output": "fn retry(attempts: u32) -> Result<()> {" })),
+                row(5, "tool.call", json!({ "callId": "c2", "name": "Bash", "args": { "command": "cargo test -p client retry" }, "output": "test retry_is_bounded ... ok" })),
+                row(6, "agent.message", json!({ "text": "Approved: the retry is bounded at three attempts and its test passes." })),
+                row(7, "workflow.delivered", json!({
+                    "event": "work.state_changed",
+                    "from": { "id": "node_review", "title": "Review" },
+                    "reached": [{ "id": "node_pm", "title": "Project Lead" }],
+                    "message": "Workflow: work.state_changed from Review reached Project Lead",
+                })),
+            ]);
+        }
+        rows.push(status(8, "completed", "Review completed"));
+    }
+    let projected = chat_entries_from_events(&WorkstreamProjection, &rows, false);
+    let entries: Vec<ChatEntry> =
+        serde_json::from_value(serde_json::to_value(projected).expect("entries serialize")).expect("entries read back");
+    let ended = if state == "review-run-never" { "cancelled" } else { "completed" };
+    let turn = ChatTurnState { id: REVIEW_TURN.into(), status: ended.into(), adapter: "claude".into(), ..Default::default() };
+    ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
+}
+
 fn model(state: &str) -> ChatViewModel {
+    if state.starts_with("review-run") {
+        return review_run_model(state);
+    }
     if state == "agent-thread" {
         return agent_thread_model();
     }
@@ -685,7 +785,7 @@ fn model(state: &str) -> ChatViewModel {
     let (status, newest) = match state {
         "queued" => ("queued", 12),
         "discovery-access" | "discovery-answer" | "discovery-choice" => ("running", 12),
-        "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
+        "waiting" | "access" | "github" | "credential-file" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
         "failed" | "commit-limit" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
@@ -751,6 +851,8 @@ fn model(state: &str) -> ChatViewModel {
     };
     let (pinned, open_decisions) = if state == "access" {
         (vec![write_approval()], ["apv_write".to_owned()].into_iter().collect())
+    } else if state == "credential-file" {
+        (vec![credential_file_approval()], ["apv_credential".to_owned()].into_iter().collect())
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
     } else if state == "discovery-choice" {
@@ -920,6 +1022,17 @@ fn main() {
                 }
                 if state == "agent-thread" {
                     chat.update(cx, |chat, cx| chat.expand(["atlas".to_owned()], cx));
+                } else if state.starts_with("review-run") {
+                    // Every activity burst open, with its tool calls.
+                    let open: Vec<String> = model(&state)
+                        .entries
+                        .iter()
+                        .flat_map(|entry| {
+                            let inner = entry.activity.iter().flat_map(|activity| activity.entries.iter().map(|inner| inner.key.clone()));
+                            std::iter::once(entry.key.clone()).chain(inner.collect::<Vec<_>>())
+                        })
+                        .collect();
+                    chat.update(cx, |chat, cx| chat.expand(open, cx));
                 } else if !collapsed {
                     let open = [BURST, "bash", "read", "write", "missing", "failed", "running"];
                     chat.update(cx, |chat, cx| {

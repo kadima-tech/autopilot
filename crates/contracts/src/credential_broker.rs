@@ -1,4 +1,4 @@
-//! Subscription credential broker: the shared vocabulary (`credential-broker.ts`).
+//! Subscription credential broker: the shared vocabulary.
 //!
 //! The broker (in the API) is the only process allowed to spend a vendor
 //! refresh token; workers receive short-lived access tokens. This module holds
@@ -363,5 +363,49 @@ mod tests {
         assert_eq!(vendor_refresh_error_code(&json!({ "error": { "code": "refresh_token_reused" } })), "refresh_token_reused");
         assert_eq!(vendor_refresh_error_code(&json!({ "error": "invalid_grant" })), "invalid_grant");
         assert_eq!(vendor_refresh_error_code(&json!(null)), "refresh_rejected");
+    }
+
+    #[test]
+    fn billing_labels_are_explicit_and_unproven_subscription_keeps_saying_so() {
+        assert_eq!(normalize_billing_mode(&json!(" CREDITS ")), Some(BillingMode::Credits));
+        assert_eq!(normalize_billing_mode(&json!("")), None);
+        assert_eq!(normalize_billing_mode(&json!("default")), None);
+        assert_eq!(BillingMode::Subscription.label(), "Subscription usage");
+        assert_eq!(BillingMode::Credits.label(), "API credits");
+        assert!(BillingMode::Credits.description().contains("API key"));
+        assert_eq!(BillingEvidence::Unverified.label(), "Live billing test not recorded — credit-backed until proven");
+        assert_eq!(BillingEvidence::Recorded.label(), "Live billing test recorded");
+        assert_eq!(BillingEvidence::Unverified.subscription_label(), "Subscription usage (unverified)");
+        assert_eq!(BillingEvidence::Recorded.subscription_label(), "Subscription usage");
+    }
+
+    #[test]
+    fn a_reconnect_and_a_broker_error_never_suggest_credits_or_carry_a_token() {
+        crate::harnesses::register_fixture_definitions();
+        let text = reconnect_instruction("codex");
+        assert!(text.contains("Sign in to Codex again"), "{text}");
+        assert!(text.contains("will not retry or switch to API credits"));
+        assert!(reconnect_reason_label(Some("refresh_token_reused")).contains("already used"));
+        assert!(reconnect_reason_label(Some("crash_during_refresh")).contains("could not be saved"));
+        assert!(reconnect_reason_label(Some("something_else")).contains("did not succeed"));
+        assert!(broker_error_message(BrokerErrorCode::BrokerUnavailable, None).contains("did not fall back to API credits"));
+        assert!(broker_error_message(BrokerErrorCode::LeaseLost, None).contains("stopped instead of racing"));
+        assert!(broker_error_message(BrokerErrorCode::VaultUnavailable, None).contains("Seal the vault key"));
+        for code in [BrokerErrorCode::BrokerUnavailable, BrokerErrorCode::CapabilityInvalid, BrokerErrorCode::AccountMissing, BrokerErrorCode::RefreshFailed] {
+            let message = broker_error_message(code, None);
+            assert!(!["Bearer", "access_token", "refresh_token="].iter().any(|secret| message.contains(secret)), "{message}");
+        }
+        assert_eq!(BrokerAccountStatus::NeedsReconnect.label(), "Needs reconnect");
+        assert!(is_subscription_harness("grok"));
+        assert!(!is_subscription_harness("claude"));
+    }
+
+    #[test]
+    fn terminal_vendor_errors_are_told_from_transient_ones() {
+        assert!(is_terminal_refresh_error(Some("refresh_token_reused")));
+        assert!(is_terminal_refresh_error(Some("invalid_grant")));
+        assert!(!is_terminal_refresh_error(Some("server_error")));
+        assert_eq!(vendor_refresh_error_code(&json!({ "error": { "code": "refresh_token_invalidated" } })), "refresh_token_invalidated");
+        assert_eq!(vendor_refresh_error_code(&json!({ "message": "nope" })), "refresh_rejected");
     }
 }

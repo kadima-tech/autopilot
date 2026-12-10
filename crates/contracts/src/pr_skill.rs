@@ -1,4 +1,4 @@
-//! The portable pull-request contract (`pr-skill.ts`). Every adapter receives
+//! The portable pull-request contract. Every adapter receives
 //! the same text; `skills/pull-request/SKILL.md` is its human-readable mirror.
 
 use crate::constants;
@@ -10,7 +10,7 @@ pub fn pull_request_skill() -> &'static str {
 }
 
 /// What the agent prompt is composed from. `None` fields render as JavaScript
-/// renders a missing value in a template (`undefined`), as the TypeScript does.
+/// renders a missing value in a template (`undefined`), as the prompt always has.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentPromptInput<'a> {
     pub title: Option<&'a str>,

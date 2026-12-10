@@ -1,4 +1,4 @@
-//! Agent threads (`agent-threads.ts`): one agent asks another a question and
+//! Agent threads: one agent asks another a question and
 //! gets its reply in a sub-thread of their own. The Head of Product asks a
 //! project's PM; a PM asks another project's PM or one of its workstreams' workers.
 //!

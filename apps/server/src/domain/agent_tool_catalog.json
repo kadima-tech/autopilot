@@ -202,6 +202,33 @@
       }
     },
     {
+      "name": "request_credential_file",
+      "description": "Ask the user to approve writing one named credential from the project credential store into one file of this run's checkout. Poll /api/agent/tools/credential-file/:id/status until it is approved or declined, then call /api/agent/tools/credential-file/:id/write once to write it. The value is never returned; a declined request writes nothing, and every write needs its own approval.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/credential-file",
+      "input": {
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The credential's name in the project credential store."
+          },
+          "path": {
+            "type": "string",
+            "description": "The file to write it into, relative to the checkout; not a file git tracks."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the work needs it, shown to the user."
+          }
+        }
+      }
+    },
+    {
       "name": "record_discovery",
       "description": "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket or chooses among options itself.",
       "method": "POST",
@@ -374,6 +401,49 @@
           "note": {
             "type": "string",
             "description": "Caveats, such as what a capture does not show."
+          }
+        }
+      }
+    },
+    {
+      "name": "report_release",
+      "description": "Report one pre-release check, one runbook step or the outcome of the release this run carries out, so the user sees each result on the release. Only a release run holds it.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/release",
+      "input": {
+        "type": "object",
+        "required": [
+          "kind",
+          "state"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "check",
+              "step",
+              "outcome"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The check or runbook step."
+          },
+          "state": {
+            "type": "string",
+            "description": "passed, failed or skipped for a check or step; released, blocked or failed for the outcome."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What was found or done, and where. Required for a failure, a block and the outcome."
+          },
+          "version": {
+            "type": "string",
+            "description": "The version released (a released outcome)."
+          },
+          "step": {
+            "type": "string",
+            "description": "The runbook step that failed (a failed outcome)."
           }
         }
       }

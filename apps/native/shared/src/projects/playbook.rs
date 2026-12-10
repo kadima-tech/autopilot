@@ -19,7 +19,7 @@ pub struct Entry {
     pub prose: bool,
 }
 
-pub const ENTRIES: [Entry; 9] = [
+pub const ENTRIES: [Entry; 10] = [
     Entry {
         field: "setup",
         label: "Install dependencies",
@@ -39,6 +39,12 @@ pub const ENTRIES: [Entry; 9] = [
     },
     Entry { field: "toolchains", label: "Toolchains", hint: "Compilers, package managers and system tools the project needs.", prose: true },
     Entry { field: "rules", label: "Rules for agents", hint: "What every agent working in this project follows.", prose: true },
+    Entry {
+        field: "release",
+        label: "Release runbook",
+        hint: "How a release happens here, step by step: what to check, how the version is cut and published, how it is deployed. The Release button's agent checks first and then follows these steps; without them there is nothing to release by.",
+        prose: true,
+    },
 ];
 
 pub const TITLE: &str = "Playbook";

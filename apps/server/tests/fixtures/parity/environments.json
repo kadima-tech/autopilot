@@ -237,7 +237,8 @@
           "url": null
         },
         "projectId": "proj_env",
-        "releases": []
+        "releases": [],
+        "runbook": false
       }
     }
   },
@@ -558,7 +559,8 @@
           "url": null
         },
         "projectId": "proj_env",
-        "releases": []
+        "releases": [],
+        "runbook": false
       }
     }
   },
@@ -922,7 +924,8 @@
           "url": null
         },
         "projectId": "proj_multi",
-        "releases": []
+        "releases": [],
+        "runbook": false
       }
     }
   },
@@ -1265,7 +1268,8 @@
           "url": null
         },
         "projectId": "proj_multi",
-        "releases": []
+        "releases": [],
+        "runbook": false
       }
     }
   },
@@ -1442,7 +1446,8 @@
           "url": null
         },
         "projectId": "proj_empty",
-        "releases": []
+        "releases": [],
+        "runbook": false
       }
     }
   },
@@ -1695,7 +1700,8 @@
             "url": null
           },
           "projectId": "proj_multi",
-          "releases": []
+          "releases": [],
+          "runbook": false
         }
       }
     }
@@ -1950,7 +1956,8 @@
             "url": null
           },
           "projectId": "proj_empty",
-          "releases": []
+          "releases": [],
+          "runbook": false
         }
       }
     }
@@ -1980,7 +1987,8 @@
           "environments": [],
           "production": null,
           "projectId": "proj_none",
-          "releases": []
+          "releases": [],
+          "runbook": false
         }
       }
     }
@@ -3026,12 +3034,15 @@
           "createdAt": "<generated>",
           "environmentId": "<generated>",
           "environmentName": "Production",
+          "failedStep": null,
           "finishedAt": "<generated>",
           "id": "<generated>",
           "message": "Release blocked: Check Smoke tests has not passed; Feature flag New checkout is off; Faster checkout is not done.",
           "status": "blocked",
+          "steps": [],
           "triggeredBy": "local-user",
-          "version": "feed000"
+          "version": "feed000",
+          "workstreamId": null
         }
       }
     }
@@ -3121,7 +3132,7 @@
     },
     "status": 400,
     "response": {
-      "error": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+      "error": "This project has no release runbook, so nothing was started. Add the release steps to the project's playbook (Release runbook) and press Release again.",
       "ok": false,
       "result": {
         "release": {
@@ -3130,12 +3141,15 @@
           "createdAt": "<generated>",
           "environmentId": "<generated>",
           "environmentName": "Production",
+          "failedStep": null,
           "finishedAt": "<generated>",
           "id": "<generated>",
-          "message": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+          "message": "This project has no release runbook, so nothing was started. Add the release steps to the project's playbook (Release runbook) and press Release again.",
           "status": "failed",
+          "steps": [],
           "triggeredBy": "local-user",
-          "version": "feed000"
+          "version": "feed000",
+          "workstreamId": null
         }
       }
     }
@@ -3183,7 +3197,7 @@
         "confirmation": "Production / feed000",
         "environment": "Production",
         "finished": true,
-        "message": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+        "message": "This project has no release runbook, so nothing was started. Add the release steps to the project's playbook (Release runbook) and press Release again.",
         "project_id": "proj_env",
         "started": true,
         "status": "failed",
@@ -3529,12 +3543,15 @@
             "createdAt": "<generated>",
             "environmentId": "<generated>",
             "environmentName": "Production",
+            "failedStep": null,
             "finishedAt": "<generated>",
             "id": "<generated>",
-            "message": "No release provider is connected for this project, so nothing was sent. The previous deployment is still live.",
+            "message": "This project has no release runbook, so nothing was started. Add the release steps to the project's playbook (Release runbook) and press Release again.",
             "status": "failed",
+            "steps": [],
             "triggeredBy": "local-user",
-            "version": "feed000"
+            "version": "feed000",
+            "workstreamId": null
           },
           {
             "blockers": [
@@ -3561,14 +3578,18 @@
             "createdAt": "<generated>",
             "environmentId": "<generated>",
             "environmentName": "Production",
+            "failedStep": null,
             "finishedAt": "<generated>",
             "id": "<generated>",
             "message": "Release blocked: Check Smoke tests has not passed; Feature flag New checkout is off; Faster checkout is not done.",
             "status": "blocked",
+            "steps": [],
             "triggeredBy": "local-user",
-            "version": "feed000"
+            "version": "feed000",
+            "workstreamId": null
           }
-        ]
+        ],
+        "runbook": false
       }
     }
   },

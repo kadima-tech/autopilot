@@ -1,4 +1,4 @@
-//! Shared tool management (`tools.ts`).
+//! Shared tool management.
 //!
 //! A tool is defined once in the install-wide library, then granted to an agent
 //! role or a project; every grant pins the version it was made against.
@@ -56,6 +56,8 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "investigate",
     "workstream.status",
     "desktop",
+    "release.report",
+    "credential.file",
 ];
 
 /// Environment variables a tool definition may reference as `env:NAME`.

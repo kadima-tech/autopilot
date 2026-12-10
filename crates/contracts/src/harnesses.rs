@@ -1,5 +1,4 @@
-//! What a harness is (`harnesses/*.ts` and the harness declaration types in
-//! `index.ts`), and the registry of the harnesses in effect.
+//! What a harness is, and the registry of the harnesses in effect.
 //!
 //! A harness is a plugin: its definition is registered when the plugin is in
 //! effect, so the contracts know no harness by name. Every table that lists
@@ -102,7 +101,7 @@ pub struct HarnessLocalLogin {
 }
 
 /// Where the credential and its identity live in a vendor login file. Each
-/// list is tried in order (see `LoginFieldPaths` in the TypeScript source).
+/// list is tried in order.
 #[view]
 pub struct HarnessSignInFields {
     pub secret: Vec<String>,
@@ -419,12 +418,12 @@ pub fn common_harness_settings() -> Vec<HarnessSettingField> {
     ]
 }
 
-/// The built-in plugins' definitions as the TypeScript test setup registers
-/// them, for tests that need real harness data.
+/// The built-in plugins' definitions, frozen, for tests that need real
+/// harness data.
 #[cfg(test)]
-pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../../../packages/contracts/src/fixtures/harness-definitions.json");
+pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../data/fixtures/harness-definitions.json");
 
-/// Register the built-in plugins' definitions, as the TypeScript tests do.
+/// Register the built-in plugins' frozen definitions.
 #[cfg(test)]
 pub(crate) fn register_fixture_definitions() {
     set_harness_definitions(harness_definitions_from_json(FIXTURE_DEFINITIONS_JSON).expect("the definitions fixture parses"));
@@ -477,5 +476,69 @@ mod tests {
         assert_eq!(plugin_harness_definitions(&one).unwrap(), vec![list[0].clone()]);
         assert_eq!(plugin_harness_definitions(FIXTURE_DEFINITIONS_JSON).unwrap(), list);
         assert!(plugin_harness_definitions("{\"id\": 1}").is_err());
+    }
+
+    #[test]
+    fn every_harness_is_declared_once_with_unique_names_and_adapters() {
+        register_fixture_definitions();
+        let definitions = harness_definitions();
+        let ids: Vec<&str> = definitions.iter().map(HarnessDefinition::id).collect();
+        let unique = |values: &[String]| values.iter().collect::<std::collections::HashSet<_>>().len() == values.len();
+        assert!(unique(&ids.iter().map(|id| id.to_string()).collect::<Vec<_>>()));
+        let names: Vec<String> = definitions.iter().flat_map(|definition| std::iter::once(definition.id().to_string()).chain(definition.aliases().iter().cloned())).collect();
+        assert!(unique(&names), "an alias never names two harnesses");
+        let adapters: Vec<String> = definitions
+            .iter()
+            .filter_map(|definition| serde_json::to_value(definition).unwrap()["adapter"].as_str().map(str::to_string))
+            .collect();
+        assert!(unique(&adapters));
+        assert_eq!(harness_catalog().iter().map(|spec| spec.id.clone()).collect::<Vec<_>>(), ids, "the catalog is the registry");
+    }
+
+    #[test]
+    fn each_credential_method_declares_what_its_storage_needs() {
+        register_fixture_definitions();
+        let methods = harness_credential_methods();
+        for (_, method) in &methods {
+            assert!(!method.label.is_empty() && !method.description.is_empty(), "{} is described", method.id);
+            if method.storage == CredentialStorage::Vault {
+                assert!(method.kind.is_some() && method.env_var.is_some(), "{} names its vault kind and variable", method.id);
+            } else {
+                let broker = method.broker.as_ref().unwrap_or_else(|| panic!("{} names its OAuth client", method.id));
+                assert!(!broker.token_endpoint.is_empty() && !broker.client_id.is_empty(), "{}", method.id);
+                assert_eq!(method.billing, crate::credential_broker::BillingMode::Subscription);
+            }
+            if let Some(sign_in) = &method.sign_in {
+                assert!(!sign_in.command.is_empty() && !sign_in.home_env.is_empty(), "{}", method.id);
+                let leaves_a_file = sign_in.login_file.is_some() && sign_in.fields.as_ref().is_some_and(|fields| !fields.secret.is_empty());
+                assert!(sign_in.output_pattern.is_some() || leaves_a_file, "{} says where its sign-in leaves the credential", method.id);
+            }
+        }
+        let ids: std::collections::HashSet<&str> = methods.iter().map(|(_, method)| method.id.as_str()).collect();
+        assert_eq!(ids.len(), methods.len());
+    }
+
+    #[test]
+    fn the_credential_tables_and_login_files_derive_from_the_harness_modules() {
+        register_fixture_definitions();
+        let with_storage = |storage: CredentialStorage| -> Vec<String> {
+            harness_definitions()
+                .iter()
+                .filter(|definition| definition.credentials().iter().any(|method| method.storage == storage))
+                .map(|definition| definition.id().to_string())
+                .collect()
+        };
+        let specs: Vec<String> = crate::harness_credentials::harness_credential_specs().into_iter().map(|spec| spec.harness_id).collect();
+        assert_eq!(specs, with_storage(CredentialStorage::Vault));
+        let broker = with_storage(CredentialStorage::Broker);
+        assert_eq!(crate::credential_broker::subscription_harnesses(), broker);
+        assert!(broker.iter().all(|id| crate::credential_broker::broker_provider_defaults(id).is_some()));
+        assert_eq!(&harness_fallback_order()[..3], ["claude", "codex", "opencode"], "ranked harnesses lead");
+        assert_eq!(harness_by_name("grok-build").map(|definition| definition.id().to_string()).as_deref(), Some("grok"));
+        assert!(harness_by_name("nope").is_none());
+        use crate::harness_credentials::refresh_token_login_file;
+        assert_eq!(refresh_token_login_file("/home/me/.claude/.credentials.json").as_deref(), Some("claude"));
+        assert!(refresh_token_login_file("auth.json").is_some());
+        assert_eq!(refresh_token_login_file("settings.json"), None);
     }
 }

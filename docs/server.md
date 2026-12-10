@@ -43,7 +43,7 @@ multi-process mode: real Postgres sessions on a private unix socket. The files a
 
 At every start, before anything reads the database (`db::boot_database`),
 the server applies the schema: the tables, the migrations, then the indexes,
-from `packages/contracts/src/database` (`schema.sql`, `migrations.sql`, one
+from `crates/contracts/data/database` (`schema.sql`, `migrations.sql`, one
 migration per `-- migration` line). The same boot backfills the workstream
 chat columns and seeds the tool catalog (`builtin-tools.json`,
 `tools::seed_tool_catalog`). A fresh install is then seeded with the demo
@@ -247,10 +247,13 @@ Workers hold one WebSocket each, `/api/worker` (the protocol is
   `workspaces.release` for the 2000 most recently finished workstreams.
 - **Leases.** Every workstream lease message is fenced and renewed before
   anything else reads it (`domain/lease_fence.rs`, over "The lease table"
-  below; a stale one gets `stale lease epoch for run …`), heartbeats renew
+  below; a stale one gets `stale lease epoch for run …`, with the refused
+  message's `runId`, `leaseId` and `epoch`, so the worker abandons that
+  lease's turn and not a newer lease of the same run), heartbeats renew
   and resume interrupted runs, leases whose time ran out expire (the run is
   interrupted, then requeued or parked), a reconnecting worker's leases are
-  adopted, and at boot they are rebuilt (`recover`, before any worker is
+  adopted (only those its hello lists in `activeLeases`, or by run id in
+  `activeRuns` from a worker that sends no lease ids), and at boot they are rebuilt (`recover`, before any worker is
   admitted). Chat, design, node and supervisor turns are fenced on their own
   rows the same way.
 - **Dispatch** ("Dispatch", below) decides which connection has a free slot,
@@ -950,9 +953,20 @@ each environment is read through its release flow:
 whether it reads deployments in its descriptor (`deployments`). When each
 repository was last detected (10 minutes, retried at once after a failure)
 and each environment's last reading (a minute) are this process's memory.
-The release executor is the unconfigured one, the only one there is: a
-release that passes its guard is recorded and refused. A declare sends
-`board`.
+A release is carried out by the release agent (`domain/releases.rs`):
+`release.start` (the Release button) and an `environment.release` that
+passes its guard start a `release` workstream in the environment's
+repository, whose brief carries the project's release runbook (the
+playbook's `release` entry), every environment's tracked deployment status
+and the ledger's blockers. Without a runbook nothing starts (and a guarded
+release is recorded as failed). The run holds `release.report`
+(`POST /api/agent/tools/release`, `autopilot tool release.report`) instead
+of the pull-request, discovery and playbook tools, and its checkout is
+read-only: nothing it leaves is committed or pushed. Each check, runbook
+step and the outcome lands in the release's `steps`; the status is read
+before the agent starts and read again, fresh, after its outcome. A running
+release whose workstream has no live run left is failed on the next ledger
+read. A declare, a release start and each report send `board`.
 
 `tests/parity_environments.rs` runs the real GitHub plugin against a stub of
 GitHub's API (`AUTOPILOT_GITHUB_API_URL`) serving a temporary repository's

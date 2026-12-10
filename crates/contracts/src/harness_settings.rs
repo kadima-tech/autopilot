@@ -1,5 +1,5 @@
 //! Harness settings: configured once globally, overridden per project
-//! (`harness-settings.ts`).
+//!.
 //!
 //! Every surface reads the effective configuration from
 //! [`effective_project_configuration`]: a project value wins, then the global
@@ -20,6 +20,7 @@ pub enum HarnessSettingKey {
     AutoRouteModels,
     BillingMode,
     AutoApproveTools,
+    HarnessFallback,
 }
 
 pub const HARNESS_SETTING_KEYS: &[&str] = HarnessSettingKey::WIRE;
@@ -35,6 +36,7 @@ impl HarnessSettingKey {
             HarnessSettingKey::AutoRouteModels => &["autoRouteModels", "autoRoute"],
             HarnessSettingKey::BillingMode => &["billingMode", "billing"],
             HarnessSettingKey::AutoApproveTools => &["autoApproveTools"],
+            HarnessSettingKey::HarnessFallback => &["harnessFallback"],
         }
     }
 
@@ -61,6 +63,9 @@ pub struct HarnessSettings {
     pub billing_mode: Option<BillingMode>,
     #[contract(optional)]
     pub auto_approve_tools: Option<bool>,
+    /// Run on another allowed harness when the chosen one is unavailable; on unless turned off.
+    #[contract(optional)]
+    pub harness_fallback: Option<bool>,
 }
 
 /// Where an effective value came from.
@@ -129,7 +134,7 @@ fn parse_value(key: HarnessSettingKey, value: &Value) -> Option<Value> {
         HarnessSettingKey::HarnessAccounts | HarnessSettingKey::HarnessModels => {
             string_map(value).map(|map| serde_json::to_value(map).unwrap())
         }
-        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools => value.as_bool().map(Value::Bool),
+        HarnessSettingKey::AutoRouteModels | HarnessSettingKey::AutoApproveTools | HarnessSettingKey::HarnessFallback => value.as_bool().map(Value::Bool),
         HarnessSettingKey::BillingMode => normalize_billing_mode(value).map(|mode| Value::String(mode.as_str().to_string())),
     }
 }
@@ -256,5 +261,62 @@ mod tests {
             "harnessDefaults.billingMode has an invalid value"
         );
         assert!(parse_harness_defaults(&json!({ "billingMode": null })).is_ok());
+    }
+
+    fn global() -> HarnessSettings {
+        parse_harness_defaults(&json!({
+            "allowedHarnesses": ["claude", "codex"],
+            "defaultHarness": "claude",
+            "harnessAccounts": { "claude": "prof_personal", "codex": "prof_chatgpt" },
+            "harnessModels": { "claude": "claude/opus" },
+            "billingMode": "subscription",
+            "autoApproveTools": true
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_project_that_sets_nothing_runs_on_the_global_setup() {
+        let effective = effective_project_configuration(Some(&global()), &json!({ "planning": { "autonomy": "delegate" } }));
+        let config = &effective.configuration;
+        assert_eq!(config["allowedHarnesses"], json!(["claude", "codex"]));
+        assert_eq!(config["defaultHarness"], json!("claude"));
+        assert_eq!(config["billingMode"], json!("subscription"));
+        assert_eq!(config["planning"], json!({ "autonomy": "delegate" }), "other configuration is kept");
+        assert_eq!(effective.sources[&HarnessSettingKey::DefaultHarness], HarnessSettingSource::Global);
+        let policy = crate::views::project_harness_policy(&Value::Object(effective.configuration.clone()));
+        assert_eq!(policy.default_harness.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_project_override_wins_and_resetting_restores_the_global_value() {
+        let effective = effective_project_configuration(Some(&global()), &json!({ "defaultHarness": "codex", "harnessAccounts": { "claude": "prof_work" }, "billing": "credits" }));
+        assert_eq!(effective.configuration["defaultHarness"], json!("codex"));
+        assert_eq!(effective.configuration["harnessAccounts"], json!({ "claude": "prof_work", "codex": "prof_chatgpt" }));
+        assert_eq!(effective.configuration["billingMode"], json!("credits"), "an old key name still counts as an override");
+        assert!(!effective.configuration.contains_key("billing"), "old names are folded into the current one");
+        assert_eq!(effective.sources[&HarnessSettingKey::HarnessAccounts], HarnessSettingSource::Project);
+        let reset = effective_project_configuration(Some(&global()), &json!({ "harnessAccounts": { "claude": "prof_work" } }));
+        assert_eq!(reset.configuration["defaultHarness"], json!("claude"));
+        assert_eq!(reset.sources[&HarnessSettingKey::DefaultHarness], HarnessSettingSource::Global);
+    }
+
+    #[test]
+    fn a_project_harness_list_replaces_the_global_one_and_empty_disables_every_harness() {
+        assert_eq!(effective_project_configuration(Some(&global()), &json!({ "allowedHarnesses": ["grok"] })).configuration["allowedHarnesses"], json!(["grok"]));
+        let none = effective_project_configuration(Some(&global()), &json!({ "harnesses": [] }));
+        assert_eq!(none.configuration["allowedHarnesses"], json!([]));
+        assert_eq!(none.sources[&HarnessSettingKey::AllowedHarnesses], HarnessSettingSource::Project);
+        assert_eq!(pick_harness_settings(&json!({ "harnessAccounts": {} })), HarnessSettings::default(), "an empty map sets nothing");
+    }
+
+    #[test]
+    fn without_global_defaults_a_project_behaves_as_before() {
+        let project = json!({ "allowedHarnesses": "claude, codex", "autoRouteModels": false, "autoApproveTools": true });
+        let effective = effective_project_configuration(None, &project);
+        assert_eq!(crate::views::project_harness_policy(&Value::Object(effective.configuration.clone())), crate::views::project_harness_policy(&project));
+        assert_eq!(effective.configuration["autoApproveTools"], json!(true));
+        assert!(parse_harness_defaults(&json!({ "billingMode": "subscription", "defaultHarness": "codex" })).is_ok());
+        assert!(parse_harness_defaults(&json!({ "billingMode": "free beer" })).is_err());
     }
 }

@@ -1,7 +1,7 @@
-//! Exported constants of `packages/contracts`, as generated data.
+//! The contract's constants, as frozen data.
 //!
-//! `packages/contracts/src/fixtures/constants.json` is generated from every
-//! exported constant. Long texts and tables (prompts, skill packs, rules) are
+//! `crates/contracts/data/fixtures/constants.json` holds every constant the
+//! wire contract names. Long texts and tables (prompts, skill packs, rules) are
 //! read from it here so they exist once; small values are declared in their
 //! modules and checked against it by `tests/constants.rs`.
 
@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-const CONSTANTS_JSON: &str = include_str!("../../../packages/contracts/src/fixtures/constants.json");
+const CONSTANTS_JSON: &str = include_str!("../data/fixtures/constants.json");
 
-/// Every generated constant, by its TypeScript name.
+/// Every frozen constant, by its wire name.
 pub fn all() -> &'static Map<String, Value> {
     static ALL: OnceLock<Map<String, Value>> = OnceLock::new();
     ALL.get_or_init(|| serde_json::from_str(CONSTANTS_JSON).expect("constants.json parses"))

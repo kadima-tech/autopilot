@@ -815,13 +815,65 @@ pub async fn respond_to_branch_failure(ports: &dyn BranchPorts, failure: &Branch
 
 /// `ciFailedSource`: the Engineering node a link carries `ci.failed` out of; none when no link does.
 pub fn ci_failed_source(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode> {
+    engineering_source(workflow, CI_FAILED_EVENT)
+}
+
+/// The Engineering node a link carries `event` out of; none when no link does.
+pub fn engineering_source<'a>(workflow: &'a ProjectWorkflow, event: &str) -> Option<&'a ProjectWorkflowNode> {
     let engineering = engineering_agent();
     workflow.nodes.iter().filter(|node| node_agent_ref(node) == Some(engineering)).find(|node| {
-        workflow
-            .links
-            .iter()
-            .any(|link| link.from == node.id && link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(CI_FAILED_EVENT))
+        workflow.links.iter().any(|link| link.from == node.id && link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(event))
     })
+}
+
+/// The `ci.status_changed` a pull request's CI sends a review: the package is
+/// the workstream that opened it (as `pr.opened` names it), scoped to the
+/// pull request, green or red.
+pub fn pull_request_ci_payload(workstream_id: &str, task_id: Option<&str>, number: Option<i64>, remote_url: Option<&str>, branch: Option<&str>, passed: bool) -> Value {
+    json!({
+        "id": workstream_id,
+        "workstreamId": workstream_id,
+        "taskId": task_id,
+        "status": if passed { "green" } else { "red" },
+        "scope": "pull_request",
+        "number": number,
+        "remoteUrl": remote_url,
+        "head": branch,
+    })
+}
+
+/// A workstream's pull request CI newly read green or red: `ci.status_changed`
+/// from its project's Engineering node, naming the workstream, when a link
+/// carries that event out of Engineering (to a Review node, so an approval
+/// waiting on CI can finish). Publishing needs no CI plugin; with no link
+/// nothing is sent.
+pub async fn on_pull_request_ci(reach: &Reach<'_>, workstream_id: &str, passed: bool) -> Result<()> {
+    let row = sqlx::query(
+        "select w.project_id, w.project_task_id, w.pr_number::bigint as pr_number, w.pr_url, w.branch, w.archived, r.remote_url, p.configuration
+           from workstreams w join projects p on p.id = w.project_id left join repos r on r.id = w.repo_id where w.id = $1",
+    )
+    .bind(workstream_id)
+    .fetch_optional(reach.db)
+    .await?;
+    let Some(row) = row else { return Ok(()) };
+    let archived = row.try_get::<Option<bool>, _>("archived").ok().flatten() == Some(true);
+    if archived || row_text(&row, "pr_url").is_none_or(|url| url.is_empty()) {
+        return Ok(());
+    }
+    let configuration: Option<Value> = row.try_get("configuration").ok().flatten();
+    let view = project_workflow(&configuration.unwrap_or(Value::Null));
+    let Some(node) = engineering_source(&view.workflow, CI_STATUS_EVENT) else { return Ok(()) };
+    let number = row.try_get::<Option<i64>, _>("pr_number").ok().flatten();
+    let payload = pull_request_ci_payload(
+        workstream_id,
+        row_text(&row, "project_task_id").as_deref(),
+        number,
+        row_text(&row, "remote_url").as_deref(),
+        row_text(&row, "branch").as_deref(),
+        passed,
+    );
+    let event = WorkflowEvent { project_id: row_text(&row, "project_id").unwrap_or_default(), kind: CI_STATUS_EVENT.into(), source_node_id: Some(node.id.clone()), payload };
+    deliver_workflow_event(reach, None, &event).await.map(drop)
 }
 
 /* ── The server's side ─────────────────────────────────────────────────── */

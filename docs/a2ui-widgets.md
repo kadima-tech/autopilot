@@ -11,15 +11,15 @@ prompt part (below).
 ## How agents learn A2UI
 
 The instructions are the prompt part `ui.a2ui`: its text is `A2UI_PROMPT` in
-`packages/contracts/src/prompt-parts.ts` (Rust reads it from the generated
-constants, `prompt_parts::a2ui_prompt`). The injection point is prompt
+`crates/contracts/data/fixtures/constants.json`, read by
+`prompt_parts::a2ui_prompt`. The injection point is prompt
 assembly, `composePrompt` / `compose_prompt`, which every harness gets its
 prompt from on every turn, so it applies the same way to all of them: the text
 follows the rules in `system` (Claude's system-prompt channel) and ends
 `combined` (Codex, dsh, Grok, OpenCode, Antigravity).
 
 A surface gets the part only when its node container grants it
-(`packages/contracts/src/node-containers.json`), and it grants it only when its
+(`crates/contracts/data/node-containers.json`), and it grants it only when its
 transcript is the native chat, which renders A2UI and sends the user's actions
 back: workstream, planning, breakout, canvas and supervisor. Surfaces where
 A2UI is unavailable do not get it: design (its output is a JSON artifact),

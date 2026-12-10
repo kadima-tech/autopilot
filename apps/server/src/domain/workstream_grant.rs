@@ -14,10 +14,11 @@ use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::Result;
+use autopilot_contracts::credential_files::CREDENTIAL_FILE_TOOL;
 use autopilot_contracts::credential_broker::{profile_billing_mode, project_billing_mode};
 use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::chat_hint;
-use autopilot_contracts::views::project_harness_policy;
+use autopilot_contracts::views::{project_harness_policy, WorkstreamKind};
 use autopilot_contracts::virtual_desktop::project_virtual_desktop;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChat, LeaseChatOptions, LeaseToolUrls};
 use autopilot_contracts::chat::{ChatSession, ChatSurface, ChatWorkspace};
@@ -661,7 +662,13 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     };
     // An investigation reports findings in its final message: it records no discovery, opens no change request and switches no repository.
     let investigating = text(&project, "kind").as_deref() == Some("investigation");
-    let switchable = !conflict_fix && !investigating && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
+    // A release checks and follows the runbook: it reports on the release, and changes nothing in the repository itself.
+    let releasing = text(&project, "kind").as_deref() == Some(WorkstreamKind::Release.as_str());
+    let engineering = !investigating && !releasing;
+    // A project whose workflow sends tickets to a Discovery node has that node judge them; the run does not discover itself.
+    crate::plugins::refresh_harness_registry(db).await?;
+    let node_judges = crate::domain::workflow_dispatch::entry_reaches(&configuration, "ticket.ready", "discovery");
+    let switchable = !conflict_fix && engineering && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
     let plugin_tools = context.plugin_host.lease_tools(project_id.as_deref().unwrap_or_default()).await;
     let resolved_tools = resolve_lease_tool_grants(
         db,
@@ -670,15 +677,17 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
             role: "engineering",
             api_base_url: Some(base),
             endpoints: vec![
-                ("pr.open", open_change_url.clone()),
+                ("pr.open", open_change_url.clone().filter(|_| !releasing)),
                 ("image.add", Some(image_url.clone())),
                 ("memory.propose", Some(memory_url.clone())),
-                ("discovery.record", (!investigating).then(|| format!("{base}/api/agent/tools/discovery"))),
-                ("playbook.record", (!investigating).then(|| format!("{base}/api/agent/tools/playbook"))),
+                ("discovery.record", (engineering && !node_judges).then(|| format!("{base}/api/agent/tools/discovery"))),
+                ("playbook.record", engineering.then(|| format!("{base}/api/agent/tools/playbook"))),
+                (crate::domain::releases::REPORT_TOOL, releasing.then(|| format!("{base}/api/agent/tools/release"))),
                 ("repo.switch", switchable.then(|| format!("{base}/api/agent/tools/repo-switch"))),
                 ("investigate", Some(format!("{base}/api/agent/tools/investigate"))),
                 ("workstream.status", Some(format!("{base}/api/agent/tools/status"))),
                 ("desktop", virtual_desktop.enabled.then(|| format!("{base}/api/agent/tools/desktop"))),
+                (CREDENTIAL_FILE_TOOL, engineering.then(|| format!("{base}/api/agent/tools/credential-file"))),
             ],
             plugin_tools: &plugin_tools,
             instructions: context.plugin_host.agent_instructions("engineering"),
@@ -798,6 +807,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     if has("desktop") {
         objective += &desktop_prompt(virtual_desktop.kind);
     }
+    if has(CREDENTIAL_FILE_TOOL) {
+        objective += &crate::domain::credential_files::credential_file_prompt();
+    }
     let investigation_kind = if has("investigate") {
         let investigation = prepare_investigation_run(db, project_task_id.as_deref(), &ws_id).await?;
         objective += &investigation.prompt;
@@ -805,8 +817,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     } else {
         "none"
     };
-    if has("discovery.record") && investigation_kind != "investigate" {
-        let discovery = prepare_discovery_run(db, project_task_id.as_deref(), &ws_id, &objective).await?;
+    if (has("discovery.record") || (node_judges && !investigating && !question)) && investigation_kind != "investigate" {
+        let discovery = prepare_discovery_run(db, project_task_id.as_deref(), &ws_id, &objective, node_judges).await?;
         objective += &discovery.prompt;
         if let Some(attention) = discovery.attention {
             let mut tx = db.begin().await?;
@@ -1036,6 +1048,10 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
     let scratch = (investigating && !options.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
     let mut workspace = json!({ "path": worktree_path.clone().or(scratch).unwrap_or_default() });
+    if releasing {
+        // The checkout is for running the checks; nothing the release run leaves is committed or pushed.
+        lease["readOnly"] = json!(true);
+    }
     if question {
         // A computer without the git transport needs a directory from here; one with it makes its own scratch directory.
         workspace["path"] = json!(context.data_dir.join("scratch").join("question").join(&ws_id).display().to_string());

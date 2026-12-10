@@ -2,7 +2,7 @@
 //! implementation, and the technical debt check after its merge, as `GET /api/workstreams/:id/stages` answers them.
 //!
 //! The route is the Rust server's own (`apps/server/src/routes/stages.rs`);
-//! the TypeScript API has no twin, so this read model is Rust only. The
+//! this read model was always Rust only. The
 //! server words every state; the native Stages tab only lays it out.
 
 use crate::{contract, view};

@@ -150,6 +150,7 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         investigation,
         // An investigation reads on the computer it was pinned to; its continuation stays there.
         runtime_id: if investigation { optional(&ws, "required_runtime_id") } else { None },
+        ticket: false,
     };
     let continuing = (archive_source && !investigation).then(|| continuation_of(&ws));
     let created = match create_task_continuing(reach, &create, actor_id, continuing.as_ref()).await? {

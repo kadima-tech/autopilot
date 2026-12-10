@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const DEFAULTS: &str = include_str!("../../../../packages/contracts/src/workspace.defaults.json");
+const DEFAULTS: &str = include_str!("../../../../crates/contracts/data/workspace.defaults.json");
 
 pub const KIND_VIEW: &str = "view";
 pub const KIND_NODE: &str = "node";

@@ -6,10 +6,10 @@ rule for this: `bash:gh` and `bash:git ls-remote` are default rules. Autopilot
 intercepts only the operations listed below.
 
 The authoritative list is `GITHUB_INTERCEPTS` in
-`packages/contracts/src/github-access.ts`. Each entry there carries its reason
+`crates/contracts/data/fixtures/constants.json`, read by
+`crates/contracts/src/github_access.rs`. Each entry carries its reason
 (`why`) and the commands it matches (`examples`), and those examples are the
-table's own tests in TypeScript and in Rust (`crates/contracts/src/github_access.rs`
-reads the same table from `constants.json`). This page explains the model and
+table's own tests. This page explains the model and
 summarises the list. When the two differ, the table is right.
 
 ## How a call is decided
@@ -34,6 +34,40 @@ When a compound command contains both kinds, `platform` wins.
 
 All other shell commands go through the existing rules: the defaults, the
 playbook and "Always allow", or auto-approve.
+
+## Repositories outside the project
+
+The run's GitHub sign-in reaches every repository the connection can, not
+only the project's. A run may read any of them, for example to follow the
+conventions of a sibling repository: `gh repo clone`, `git clone`, `gh api`
+reads, `gh … view`/`list`/`diff`. It works only in the project's own
+repositories (`repos.remote_url`). Before the table below is consulted,
+`githubRepositoryWrites` (`github_repository_writes` in Rust) names the GitHub
+repositories a command would change, and the server's tool approval
+(`apps/server/src/domain/tool_approvals.rs`) refuses a command that would
+change one outside the project, whatever auto-approve or an approval says
+(`apps/server/tests/unlinked_repositories.rs`):
+
+- a write through `gh api` (`POST`, `PUT`, `PATCH`, `DELETE`) under
+  `repos/<owner>/<name>/…`, such as `contents` (a commit), `git/commits`,
+  `git/refs`, `pulls` or `releases`;
+- a GraphQL mutation that names `repositoryNameWithOwner`
+  (`createCommitOnBranch`);
+- a `gh` command given `--repo`/`-R` that is not a read (`pr create`,
+  `pr merge`, `pr comment`, `release create`, `workflow run`, …), and
+  `gh repo edit`/`archive`/`unarchive`/`delete`/`sync` of a named repository;
+- `git push` to a github.com URL.
+
+Issues are not work in the repository, so `gh issue …` and `gh api` writes
+under `repos/<owner>/<name>/issues` are left to the table. The run is told:
+`` Autopilot does not let a run change `owner/name`: it is not one of this
+project's repositories. `` followed by what it may do instead. The
+repositories of the project keep the behaviour described below.
+
+Only a repository the command names is known. A push from a clone of another
+repository through its remote's name (`git push origin`) is still caught by
+the table (a plain push is refused, a force push asks), and a GraphQL mutation
+that names the repository only by node id asks, as every mutation does.
 
 ## The intercepted operations
 

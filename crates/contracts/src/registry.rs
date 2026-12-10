@@ -1,6 +1,6 @@
-//! The TypeScript names of every schema, for the conformance fixture: each
-//! exported zod schema, each command payload and each event payload maps to
-//! its Rust schema here.
+//! The wire names of every schema, for the conformance fixture: each named
+//! schema, each command payload and each event payload maps to its Rust
+//! schema here.
 
 use crate::schema::{Contract, Schema};
 
@@ -56,6 +56,8 @@ named! {
     "schema:ProjectApplicationSchema" => crate::applications::ProjectApplication,
     "schema:EnvironmentStateSource" => crate::environments::EnvironmentStateSource,
     "schema:ReleaseStatus" => crate::environments::ReleaseStatus,
+    "schema:ReleaseStepKind" => crate::environments::ReleaseStepKind,
+    "schema:ReleaseStepState" => crate::environments::ReleaseStepState,
     "schema:ToolDefinitionInputSchema" => crate::tools::ToolDefinitionInput,
     "schema:ToolDefinitionUpdateSchema" => crate::tools::ToolDefinitionUpdate,
     "schema:ToolGrantInputSchema" => crate::tools::ToolGrantInput,
@@ -193,10 +195,10 @@ fn value<T: serde::Serialize>(value: T) -> serde_json::Value {
 
 macro_rules! constants {
     ($($name:literal => $value:expr),* $(,)?) => {
-        /// Every exported TypeScript constant's Rust value, by name.
+        /// Every frozen constant's Rust value, by name.
         pub const CONSTANT_NAMES: &[&str] = &[$($name),*];
 
-        /// The Rust value of one exported TypeScript constant, as JSON.
+        /// The Rust value of one frozen constant, as JSON.
         pub fn constant(name: &str) -> Option<serde_json::Value> {
             match name {
                 $($name => Some(value($value)),)*
@@ -214,6 +216,7 @@ constants! {
     "PROFILE_HEADER" => profiles::PROFILE_HEADER,
     "AGENT_REPLY_EVENT" => agent_threads::AGENT_REPLY_EVENT,
     "AGENT_THREAD_EVENT" => agent_threads::AGENT_THREAD_EVENT,
+    "AGENT_TURN_TYPES" => chat::AGENT_TURN_TYPES,
     "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,
     "DISCOVERY_CHOICE_ACTION" => discovery::DISCOVERY_CHOICE_ACTION,
     "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,
@@ -483,6 +486,9 @@ constants! {
     "RUNTIME_PUBLIC_KEY_PREFIX" => runtime_identity::RUNTIME_PUBLIC_KEY_PREFIX,
     "SEALED_BOX_ALGORITHM" => harness_credentials::SEALED_BOX_ALGORITHM,
     "SELECT_JEV" => routing::SELECT_JEV,
+    "STEP_NEVER_RAN" => chat::STEP_NEVER_RAN,
+    "STEP_RAN_QUIETLY" => chat::STEP_RAN_QUIETLY,
+    "STEP_TURNS_NOT_RECORDED" => chat::STEP_TURNS_NOT_RECORDED,
     "STREAM_API_NOTIFY_CHANNEL" => stream::STREAM_API_NOTIFY_CHANNEL,
     "STREAM_HINT_KINDS" => stream::STREAM_HINT_KINDS,
     "STREAM_NOTIFY_CHANNEL" => stream::STREAM_NOTIFY_CHANNEL,
