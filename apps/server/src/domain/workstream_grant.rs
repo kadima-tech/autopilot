@@ -786,9 +786,11 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     if has("desktop") {
         objective += &desktop_prompt(virtual_desktop.kind);
     }
-    if has(CREDENTIAL_FILE_TOOL) {
-        objective += &crate::domain::credential_files::credential_file_prompt();
-    }
+    let credential_names = match &project_id {
+        Some(project_id) => crate::domain::configuration::stored_credential_names(db, project_id).await?,
+        None => Vec::new(),
+    };
+    objective += &crate::domain::credential_files::credential_file_prompt(has(CREDENTIAL_FILE_TOOL), &credential_names);
     let investigation_kind = if has("investigate") {
         let investigation = prepare_investigation_run(db, project_task_id.as_deref(), &ws_id).await?;
         objective += &investigation.prompt;

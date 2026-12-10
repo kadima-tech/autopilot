@@ -226,6 +226,24 @@ pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &s
     Ok(config.map(|config| crate::db::stored_json(&config)).as_ref().and_then(stored_value).map(str::to_string))
 }
 
+/// The names of the values this project can use, never the values: its own first, then the shared account's. Sorted, without repeats.
+pub async fn stored_credential_names(db: &sqlx::PgPool, project_id: &str) -> sqlx::Result<Vec<String>> {
+    let project: Vec<(String, Value)> = sqlx::query_as("select name, config from project_integrations where project_id = $1 and provider = $2 and enabled = true")
+        .bind(project_id)
+        .bind(CONFIG_PROVIDER)
+        .fetch_all(db)
+        .await?;
+    let mut names: Vec<String> = project.into_iter().filter(|(_, config)| stored_value(&crate::db::stored_json(config)).is_some()).map(|(name, _)| name).collect();
+    for (key, value) in profile_settings::all(db, &current()).await? {
+        if let Some(name) = key.strip_prefix(ACCOUNT_KEY_PREFIX).filter(|_| stored_value(&crate::db::stored_json(&value)).is_some()) {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
 pub async fn load_configuration_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
     if let Some(value) = load_project_value(tx, project_id, key).await? {
         return Ok(Some(value));
