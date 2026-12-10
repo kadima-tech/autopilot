@@ -44,6 +44,7 @@
         { "slug": "architecture", "file": "docs/portal/architecture.md", "label": "System overview" },
         { "slug": "architecture/components", "file": "docs/portal/reference/components.md" },
         { "slug": "architecture/environment-access", "file": "docs/architecture/07-environment-access.md" },
+        { "slug": "architecture/project-services", "file": "docs/architecture/08-project-services.md", "label": "Project services" },
         { "slug": "architecture/github-access", "file": "docs/github-access.md", "label": "GitHub access for workers" },
         { "slug": "architecture/worker-encryption", "file": "docs/worker-encryption.md", "label": "Worker encryption" },
         { "slug": "architecture/deployment", "file": "docs/deployment.md", "label": "Deployment" }
