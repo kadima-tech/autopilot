@@ -425,6 +425,33 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
     Ok(Some((git, branch, base, note)))
 }
 
+/// A discovery turn reads every repository of the project: each cloned at its default branch into the workspace. Err names the first repository that cannot be provided.
+async fn discovery_repositories(db: &PgPool, host: &PluginHost, runtime_id: &str, project_id: &str) -> anyhow::Result<Result<(Vec<Value>, String), String>> {
+    use crate::plugins::discovery::repository_unavailable;
+    let rows: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("select name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc").bind(project_id).fetch_all(db).await?;
+    let key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+    let key = key.flatten().filter(|key| !key.is_empty());
+    let mut repositories = Vec::new();
+    let mut lines = Vec::new();
+    for (name, remote, branch) in rows {
+        let url = remote.as_deref().map(js::trim).unwrap_or_default().to_string();
+        if url.is_empty() {
+            return Ok(Err(repository_unavailable(&name, "it has no remote the worker can clone from")));
+        }
+        let branch = branch.map(|branch| js::trim(&branch).to_string()).filter(|branch| !branch.is_empty()).unwrap_or_else(|| "main".into());
+        let folder = autopilot_contracts::worker::repository_folder(&name);
+        let access = host.sealed_forge_access(&url, key.as_deref()).await;
+        lines.push(format!("- {folder}/ is {name} at {branch}"));
+        repositories.push(json!({ "name": folder, "branch": branch, "forge": { "url": url, "access": access } }));
+    }
+    let note = format!(
+        "Working directory: the project's repositories are already checked out here at their default branch, read only, in these folders. Read the code from them; do not clone or fetch.\n{}",
+        lines.join("\n")
+    );
+    Ok(Ok((repositories, note)))
+}
+
 /// `NodeTurnSource.claimTurn`: lease the queued turn dispatch chose for this
 /// runtime (its account, credential, billing and frame), or `None` when it
 /// waits or failed.
@@ -540,10 +567,19 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             let approval_url = format!("{public_url}{}", crate::domain::tools::TOOL_APPROVAL_PATH);
             lease.insert("tools".into(), json!({ "openChangeUrl": null, "imageUrl": "", "approvalUrl": approval_url, "token": tool_token }));
         }
-        let objective = match &checkout {
+        let mut objective = match &checkout {
             Some((.., note)) => format!("{note}\n\n{}", field("objective")),
             None => field("objective"),
         };
+        if field("agent") == crate::plugins::discovery_assess::DISCOVERY_AGENT {
+            match discovery_repositories(db, host, runtime_id, project_id.unwrap_or_default()).await? {
+                Ok((repositories, note)) => {
+                    lease.insert("repositories".into(), json!(repositories));
+                    objective = format!("{note}\n\n{objective}");
+                }
+                Err(error) => return Ok(Err(error)),
+            }
+        }
         lease.insert("task".into(), json!({ "title": field("title"), "objective": objective, "risk": "low" }));
         match checkout {
             Some((git, branch, base, _)) => {
