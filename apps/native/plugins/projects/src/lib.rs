@@ -28,7 +28,7 @@ mod settings;
 mod supervisor;
 mod tools;
 mod vault;
-mod services;
+pub mod services;
 mod virtual_desktop;
 
 pub use plugin::ProjectsPlugin;
