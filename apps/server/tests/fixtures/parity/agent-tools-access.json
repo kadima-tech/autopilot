@@ -590,7 +590,7 @@
           "payload": {
             "action": "access_followup",
             "approvalId": "<generated>",
-            "detail": "Environment: Acme / Storefront / Production\nAgent identity: autopilot-reader\nGrant: <generated> · Identity approved · Setup pending\n\nRemaining: Repository maintainer: Merge the IAM pull request",
+            "detail": "Environment: Acme / Storefront / Production\nAgent identity: autopilot-reader\nGrant: <generated> · Identity approved · Setup pending\n\nSetup checklist:\n✗ Repository maintainer: Merge the IAM pull request — to fix: Do this step, then verify again.\n✗ You: Grant read on the bucket — to fix: Do this step, then verify again.\n✗ The agent's credential is stored in the vault — to fix: Open Settings › External access, find this grant and store the agent's credential there, then verify again.\n\nWhen the steps are done, press Verify setup. It checks each item and says which one still needs work.",
             "runId": "run_live",
             "scope": {
               "alwaysAsk": true,
