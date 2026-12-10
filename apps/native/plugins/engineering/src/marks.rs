@@ -30,13 +30,26 @@ pub fn sidebar_row(key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -
     }
 }
 
-/// The linked workstream's title, else its id; an id the control plane no longer returns is said so.
+/// The linked workstream's title, else its id; never a sentence about it being missing.
 pub fn step_name(id: &str, other: Option<&Workstream>) -> String {
     match other {
         Some(other) if !other.title.trim().is_empty() => other.title.clone(),
-        Some(_) => id.to_owned(),
-        None => format!("{id} (no longer available)"),
+        _ => id.to_owned(),
     }
+}
+
+/// The one statement shown when a chain links workstreams the control plane no longer returns.
+pub const UNRESOLVED_NOTE: &str = "Some linked workstreams could not be found; their ids are shown.";
+
+/// `(label, resolved)` for each previous link then each next link of `ws`.
+pub fn step_labels<'a>(ws: &Workstream, listed: impl Fn(&str) -> Option<&'a Workstream>) -> Vec<(String, bool)> {
+    let label = |link: &WorkstreamLink, incoming: bool| {
+        let other = listed(&link.workstream_id);
+        let kind = other.map_or("Workstream", |other| other.kind().label());
+        (format!("{} {kind}: {}", link_label(&link.relation, incoming), step_name(&link.workstream_id, other)), other.is_some())
+    };
+    let before = ws.previous.iter().map(|link| label(link, true));
+    before.chain(ws.next.iter().map(|link| label(link, false))).collect()
 }
 
 pub fn chain_line<'a>(
@@ -49,27 +62,27 @@ pub fn chain_line<'a>(
     }
     let faint = theme().base.faint;
     let on_open = Rc::new(on_open);
-    let step = |ix: usize, link: &WorkstreamLink, incoming: bool| {
-        let other = listed(&link.workstream_id);
-        let kind = other.map_or("Workstream", |other| other.kind().label());
-        let name = step_name(&link.workstream_id, other);
+    let labels = step_labels(ws, &listed);
+    let unresolved = labels.iter().any(|(_, resolved)| !resolved);
+    let step = |ix: usize, link: &WorkstreamLink| {
         let (id, on_open) = (link.workstream_id.clone(), on_open.clone());
-        Button::new(("chain-step", ix), format!("{} {kind}: {name}", link_label(&link.relation, incoming)))
+        Button::new(("chain-step", ix), labels[ix].0.clone())
             .on_click(move |_, window, cx| on_open(id.clone(), window, cx))
             .into_any_element()
     };
     let arrow = || div().text_color(color(faint)).child("→").into_any_element();
     let mut items: Vec<AnyElement> = Vec::new();
     for (ix, link) in ws.previous.iter().enumerate() {
-        items.push(step(ix, link, true));
+        items.push(step(ix, link));
         items.push(arrow());
     }
     items.push(div().font_weight(FontWeight::SEMIBOLD).child(ws.kind().label()).into_any_element());
     for (ix, link) in ws.next.iter().enumerate() {
         items.push(arrow());
-        items.push(step(ws.previous.len() + ix, link, false));
+        items.push(step(ws.previous.len() + ix, link));
     }
-    Some(div().flex().flex_wrap().items_center().gap(px(6.)).text_size(text::small()).children(items).into_any_element())
+    let row = div().flex().flex_wrap().items_center().gap(px(6.)).text_size(text::small()).children(items);
+    Some(div().flex().flex_col().gap(px(4.)).child(row).children(unresolved.then(|| div().text_size(text::small()).text_color(color(faint)).child(UNRESOLVED_NOTE))).into_any_element())
 }
 
 #[cfg(test)]
@@ -80,15 +93,31 @@ mod tests {
         Workstream { id: id.into(), title: title.into(), archived, ..Default::default() }
     }
 
-    #[test]
-    fn archived_and_continued_workstreams_are_named_by_title() {
-        assert_eq!(step_name("ws_a", Some(&ws("ws_a", "Old run", true))), "Old run");
-        assert_eq!(step_name("ws_c", Some(&ws("ws_c", "Continued run", false))), "Continued run");
+    fn link(id: &str, relation: &str) -> WorkstreamLink {
+        WorkstreamLink { workstream_id: id.into(), relation: relation.into() }
     }
 
     #[test]
-    fn an_untitled_workstream_shows_its_id_and_a_missing_one_says_so() {
+    fn archived_and_continued_workstreams_are_named_through_the_lookup() {
+        let archived = ws("ws_old", "Old run", true);
+        let continued = ws("ws_next", "Continued run", false);
+        let all = [archived, continued];
+        let listed = |id: &str| all.iter().find(|ws| ws.id == id);
+        let mut review = ws("ws_now", "Review", false);
+        review.previous = vec![link("ws_old", "return")];
+        review.next = vec![link("ws_next", "continue")];
+        let labels = step_labels(&review, listed);
+        assert_eq!(labels[0], ("Returned by Work: Old run".replace("Work", all[0].kind().label()), true));
+        assert_eq!(labels[1], (format!("Continued in {}: Continued run", all[1].kind().label()), true));
+    }
+
+    #[test]
+    fn unresolved_steps_keep_their_ids_without_repeating_a_sentence() {
+        let mut review = ws("ws_now", "Review", false);
+        review.previous = vec![link("ws_a", "return"), link("ws_b", "return")];
+        let labels = step_labels(&review, |_| None);
+        assert_eq!(labels[0], ("Returned by Workstream: ws_a".to_owned(), false));
+        assert_eq!(labels[1], ("Returned by Workstream: ws_b".to_owned(), false));
         assert_eq!(step_name("ws_x", Some(&ws("ws_x", " ", false))), "ws_x");
-        assert_eq!(step_name("ws_y", None), "ws_y (no longer available)");
     }
 }
