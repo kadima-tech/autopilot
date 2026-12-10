@@ -30,6 +30,15 @@ pub fn sidebar_row(key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -
     }
 }
 
+/// The linked workstream's title, else its id; an id the control plane no longer returns is said so.
+pub fn step_name(id: &str, other: Option<&Workstream>) -> String {
+    match other {
+        Some(other) if !other.title.trim().is_empty() => other.title.clone(),
+        Some(_) => id.to_owned(),
+        None => format!("{id} (no longer available)"),
+    }
+}
+
 pub fn chain_line<'a>(
     ws: &Workstream,
     listed: impl Fn(&str) -> Option<&'a Workstream>,
@@ -43,9 +52,9 @@ pub fn chain_line<'a>(
     let step = |ix: usize, link: &WorkstreamLink, incoming: bool| {
         let other = listed(&link.workstream_id);
         let kind = other.map_or("Workstream", |other| other.kind().label());
-        let title = other.map_or("not listed", |other| other.title.as_str());
+        let name = step_name(&link.workstream_id, other);
         let (id, on_open) = (link.workstream_id.clone(), on_open.clone());
-        Button::new(("chain-step", ix), format!("{} {kind}: {title}", link_label(&link.relation, incoming)))
+        Button::new(("chain-step", ix), format!("{} {kind}: {name}", link_label(&link.relation, incoming)))
             .on_click(move |_, window, cx| on_open(id.clone(), window, cx))
             .into_any_element()
     };
@@ -61,4 +70,25 @@ pub fn chain_line<'a>(
         items.push(step(ws.previous.len() + ix, link, false));
     }
     Some(div().flex().flex_wrap().items_center().gap(px(6.)).text_size(text::small()).children(items).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ws(id: &str, title: &str, archived: bool) -> Workstream {
+        Workstream { id: id.into(), title: title.into(), archived, ..Default::default() }
+    }
+
+    #[test]
+    fn archived_and_continued_workstreams_are_named_by_title() {
+        assert_eq!(step_name("ws_a", Some(&ws("ws_a", "Old run", true))), "Old run");
+        assert_eq!(step_name("ws_c", Some(&ws("ws_c", "Continued run", false))), "Continued run");
+    }
+
+    #[test]
+    fn an_untitled_workstream_shows_its_id_and_a_missing_one_says_so() {
+        assert_eq!(step_name("ws_x", Some(&ws("ws_x", " ", false))), "ws_x");
+        assert_eq!(step_name("ws_y", None), "ws_y (no longer available)");
+    }
 }

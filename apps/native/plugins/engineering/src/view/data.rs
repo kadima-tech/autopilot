@@ -144,6 +144,12 @@ impl EngineeringScreen {
             }
         }
         let missing = !self.workstreams.iter().any(|ws| ws.id == id);
+        // Linked steps are often archived; resolve their names without opening the archive group.
+        if self.archived.is_none()
+            && self.workstreams.iter().any(|ws| ws.id == id && !(ws.previous.is_empty() && ws.next.is_empty()))
+        {
+            self.load_archived(cx);
+        }
         self.workstreams.retain(|ws| !ws.archived || ws.id == id);
         self.selected = Some(id.clone());
         self.viewer = None;
