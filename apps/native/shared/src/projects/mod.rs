@@ -18,6 +18,7 @@ pub mod new_task;
 pub mod node_harness;
 pub mod playbook;
 pub mod sections;
+pub mod services;
 pub mod tools;
 pub mod vault;
 pub mod virtual_desktop;

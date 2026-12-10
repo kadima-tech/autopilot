@@ -28,6 +28,7 @@ mod settings;
 mod supervisor;
 mod tools;
 mod vault;
+mod services;
 mod virtual_desktop;
 
 pub use plugin::ProjectsPlugin;
@@ -109,6 +110,8 @@ pub struct ProjectsScreen {
     /// The open project's playbook editor, by project id.
     playbook_editor: Option<(String, Entity<playbook::PlaybookEditor>)>,
     _playbook_events: Option<Subscription>,
+    /// The open project's Services panel, by project id.
+    services: Option<(String, Entity<services::ServicesPanel>)>,
     /// The open project's Jev key field, by project id.
     routing_key: Option<(String, Entity<autopilot_kit::jev_key::JevKeyField>)>,
     _routing_key_events: Option<Subscription>,
@@ -219,6 +222,7 @@ impl ProjectsScreen {
             harness_editor: None,
             _harness_events: None,
             playbook_editor: None,
+            services: None,
             _playbook_events: None,
             routing_key: None,
             _routing_key_events: None,
@@ -305,6 +309,12 @@ impl ProjectsScreen {
         self.others.on_stream(message, cx);
         if let Some(supervisor) = &self.supervisor {
             supervisor.update(cx, |screen, cx| screen.on_stream(message, cx));
+        }
+        // A computer reported a service's state (`runtime`), or the project changed.
+        if matches!(message, StreamMessage::Other(kind) if kind == "runtime" || kind == "projects") {
+            if let Some((_, services)) = &self.services {
+                services.update(cx, |panel, cx| panel.load(cx));
+            }
         }
         if matches!(message, StreamMessage::Other(kind) if kind == "board" || kind == "projects") {
             self.load_tasks(cx);
