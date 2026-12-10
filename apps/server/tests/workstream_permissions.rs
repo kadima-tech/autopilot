@@ -7,6 +7,14 @@ use support::{start, Database, Server};
 
 const REVIEW_TOKEN: &str = "tok-perm-review";
 const WORK_TOKEN: &str = "tok-perm-work";
+const TURN_TOKEN: &str = "tok-perm-turn";
+
+async fn approve(server: &Server, token: &str, tool: &str, input: Value) -> Value {
+    let body = json!({ "tool": tool, "input": input });
+    let (status, answer) = server.call_with("POST", "/api/agent/tools/approval", Some(&body), &[("authorization", &format!("Bearer {token}"))]).await;
+    assert_eq!(status, 200, "{answer}");
+    answer["result"].clone()
+}
 
 async fn call(server: &Server, token: &str, path: &str) -> (u16, Value) {
     server.call_with("POST", &format!("/api/agent/tools/{path}"), Some(&json!({})), &[("authorization", &format!("Bearer {token}"))]).await
@@ -40,6 +48,13 @@ async fn a_workstream_is_held_to_its_types_permissions() {
         }
     }
 
+    sqlx::query("insert into workstreams (id, project_id, title, branch, kind) values ('ws_step', 'proj_perm', 'Review #1', 'ws_step', 'review')").execute(&db).await.unwrap();
+    sqlx::query("insert into node_turns (id, project_id, agent, step_workstream_id, status, adapter, title, tool_token) values ('turn_perm', 'proj_perm', 'autopilot.review/agent', 'ws_step', 'running', 'scripted', 'Review #1', $1)")
+        .bind(TURN_TOKEN)
+        .execute(&db)
+        .await
+        .unwrap();
+
     for token in [REVIEW_TOKEN, WORK_TOKEN] {
         for path in ["access/read", "memory-candidate", "open-change"] {
             let answer = call(&server, token, path).await;
@@ -71,6 +86,19 @@ async fn a_workstream_is_held_to_its_types_permissions() {
 
     let (status, invalid) = server.call("POST", "/api/commands", Some(&command("app.settings.update", json!({ "workstreamPermissions": { "nope": {} } })))).await;
     assert_ne!(status, 200, "{invalid}");
+
+    save(&server, json!({})).await;
+    let read_call = json!({ "command": "git status" });
+    assert_eq!(approve(&server, TURN_TOKEN, "Bash", read_call.clone()).await["decision"], "allow", "a review's read-only call is allowed until a setting says otherwise");
+    save(&server, json!({ "review": { "areas": { "tools": { "read": false } } } })).await;
+    let denied = approve(&server, TURN_TOKEN, "Bash", read_call.clone()).await;
+    assert_eq!(denied["decision"], "deny", "{denied}");
+    assert!(denied["message"].as_str().unwrap().contains("tools.read"), "{denied}");
+    let recorded: serde_json::Value = sqlx::query_scalar("select access_denied from node_turns where id = 'turn_perm'").fetch_one(&db).await.unwrap();
+    assert!(recorded.to_string().contains("tools.read"), "the review's verdict hears of it: {recorded}");
+    assert_eq!(approve(&server, WORK_TOKEN, "Bash", read_call.clone()).await["decision"], "allow", "another type keeps its permissions");
+    let denied_write = approve(&server, REVIEW_TOKEN, "Bash", read_call).await;
+    assert_eq!(denied_write["decision"], "deny", "a leased run of the type is held to it too: {denied_write}");
 
     save(&server, json!({})).await;
     assert_ne!(call(&server, REVIEW_TOKEN, "open-change").await.0, 403, "an empty setting restores the default");

@@ -8,11 +8,11 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::domain::profile_settings::{self, WORKSTREAM_PERMISSIONS};
-use crate::http::error;
+use crate::http::{error, json_response};
 use crate::profile_scope::{buffered_json, run_token};
 use crate::state::AppState;
 
@@ -38,8 +38,15 @@ pub async fn blocked_for_project(db: &PgPool, project_id: &str, kind: Workstream
     }
 }
 
-async fn run_of_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(WorkstreamKind, String)>> {
-    let row: Option<(Option<String>, String)> = sqlx::query_as(
+struct Caller {
+    kind: WorkstreamKind,
+    owner: String,
+    node_turn: Option<String>,
+}
+
+/// A run's lease token, or a node turn's: a review turn works in its step workstream and asks with its own token.
+async fn caller_of_token(db: &PgPool, token: &str) -> sqlx::Result<Option<Caller>> {
+    let lease: Option<(Option<String>, String)> = sqlx::query_as(
         "select w.kind, r.owner_profile_id from leases l
            join runs r on r.id = l.run_id
            join workstreams w on w.id = r.workstream_id
@@ -49,7 +56,20 @@ async fn run_of_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(Workstre
     .bind(token)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(kind, owner)| (WorkstreamKind::from_stored(kind.as_deref()), owner)))
+    if let Some((kind, owner)) = lease {
+        return Ok(Some(Caller { kind: WorkstreamKind::from_stored(kind.as_deref()), owner, node_turn: None }));
+    }
+    let turn: Option<(String, Option<String>, String)> = sqlx::query_as(
+        "select t.id, w.kind, p.owner_profile_id from node_turns t
+           join projects p on p.id = t.project_id
+           left join workstreams w on w.id = t.step_workstream_id
+          where t.tool_token = $1 and t.status = 'running'
+          order by t.created_at desc limit 1",
+    )
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
+    Ok(turn.map(|(id, kind, owner)| Caller { kind: WorkstreamKind::from_stored(kind.as_deref()), owner, node_turn: Some(id) }))
 }
 
 async fn requirement(db: &PgPool, path: &str, body: &Value) -> sqlx::Result<Option<(PermissionArea, PermissionAccess)>> {
@@ -73,11 +93,18 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     let outcome = async {
         let Some((area, access)) = requirement(&state.db, &path, &body).await? else { return Ok(None) };
         let Some(token) = &token else { return Ok(None) };
-        let Some((kind, owner)) = run_of_token(&state.db, token).await? else { return Ok(None) };
-        blocked(&state.db, &owner, kind, area, access).await
+        let Some(caller) = caller_of_token(&state.db, token).await? else { return Ok(None) };
+        let refusal = blocked(&state.db, &caller.owner, caller.kind, area, access).await?;
+        if let (Some(message), Some(turn)) = (&refusal, &caller.node_turn) {
+            crate::domain::node_turns::record_access_denied(&state.db, turn, message).await?;
+        }
+        Ok::<_, sqlx::Error>(refusal)
     }
     .await;
     match outcome {
+        Ok(Some(message)) if path == crate::domain::tools::TOOL_APPROVAL_PATH => {
+            json_response(StatusCode::OK, &json!({ "ok": true, "result": { "decision": "deny", "message": message } }))
+        }
         Ok(Some(message)) => error(StatusCode::FORBIDDEN, &message),
         Ok(None) => next.run(request).await,
         Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),

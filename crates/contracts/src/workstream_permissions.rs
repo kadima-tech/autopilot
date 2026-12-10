@@ -3,6 +3,7 @@
 use indexmap::IndexMap;
 use serde_json::Value;
 
+use crate::tool_approval::{default_tool_approval_rules, review_tool_approval_rules, tool_approval_allowed, tool_approval_subject};
 use crate::view;
 use crate::views::WorkstreamKind;
 
@@ -88,7 +89,7 @@ impl PermissionArea {
         match self {
             PermissionArea::Repositories => "Read: fetch the forge credential to clone and fetch. Write: open a pull request, switch repository.",
             PermissionArea::Memory => "Read: project memory placed in the run's brief. Write: propose a memory.",
-            PermissionArea::Tools => "The shared tool library. A tool whose permission ends in :read reads; any other writes.",
+            PermissionArea::Tools => "The shared tool library and the agent's own tool calls. A call that only reads (a read-only command, a check) reads; any other writes.",
             PermissionArea::Environments => "Read: environments through a retained grant. Write: propose access or request a write.",
             PermissionArea::Investigation => "Read: list targets, read files and logs, watch. Write: request access, run commands, record notes.",
             PermissionArea::Credentials => "Write: ask for a project credential in a file.",
@@ -209,9 +210,23 @@ pub fn route_requirement(path: &str, body: &Value) -> Option<(PermissionArea, Pe
         "memory-candidate" | "memory" => Some((Memory, Write)),
         "access" => Some((Environments, if tail == "read" { Read } else { Write })),
         "investigate" => Some((Investigation, if matches!(tail, "targets" | "read" | "watch" | "output" | "stop" | "status") { Read } else { Write })),
+        "approval" if tail.is_empty() => Some((PermissionArea::Tools, approval_access(body))),
         "credential-file" => Some((Credentials, Write)),
         "desktop" => Some((Desktop, if matches!(tail, "screenshot" | "status") { Read } else { Write })),
         _ => None,
+    }
+}
+
+/// An agent's own tool call reads when the read-only rules a review is held to cover it, and writes otherwise.
+pub fn approval_access(body: &Value) -> PermissionAccess {
+    let tool = body.get("tool").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+    let input = body.get("input").and_then(Value::as_object).cloned().unwrap_or_default();
+    let subject = tool_approval_subject(tool, &input);
+    let reads = review_tool_approval_rules(default_tool_approval_rules());
+    if tool_approval_allowed(&subject, &reads) {
+        PermissionAccess::Read
+    } else {
+        PermissionAccess::Write
     }
 }
 
@@ -315,6 +330,14 @@ mod tests {
         assert_eq!(route_requirement("/api/agent/tools/attach-image", &none), None);
         assert_eq!(route_requirement("/api/agent/tools/status", &none), None);
         assert_eq!(route_requirement("/api/settings", &none), None);
+    }
+
+    #[test]
+    fn an_agents_own_tool_call_reads_or_writes_by_the_read_only_rules() {
+        let call = |tool: &str, input: Value| json!({ "tool": tool, "input": input });
+        assert_eq!(route_requirement("/api/agent/tools/approval", &call("Bash", json!({ "command": "git status" }))), Some((PermissionArea::Tools, PermissionAccess::Read)));
+        assert_eq!(route_requirement("/api/agent/tools/approval", &call("Bash", json!({ "command": "rm -rf build" }))), Some((PermissionArea::Tools, PermissionAccess::Write)));
+        assert_eq!(route_requirement("/api/agent/tools/approval", &call("Edit", json!({ "file_path": "a.rs" }))), Some((PermissionArea::Tools, PermissionAccess::Write)));
     }
 
     #[test]

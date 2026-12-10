@@ -829,6 +829,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         let note = autopilot_contracts::js::to_string(snapshot.get("note")).unwrap_or_default();
         objective = [objective.as_str(), "", note.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
     }
+    if let Some(refusal) = &memory_blocked {
+        objective = format!("{objective}\n\nProject memory is withheld from this run. {refusal}");
+    }
     task.insert("objective".into(), json!(objective));
 
     let tool_urls = LeaseToolUrls {
