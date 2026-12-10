@@ -630,7 +630,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
                         None if opts.optional => (quote!(<#inner as #k::docs::DocType>::doc_type(docs)), false),
                         None => (quote!(#k::docs::nullable(<#inner as #k::docs::DocType>::doc_type(docs))), true),
                     },
-                    None => (quote!(<#field_ty as #k::docs::DocType>::doc_type(docs)), !opts.optional),
+                    None => (quote!(<#field_ty as #k::docs::DocType>::doc_type(docs)), !opts.optional && opts.default.is_none()),
                 }
             };
             view_fields.push(quote!(fields.push((::std::string::String::from(#wire), #schema, #required, #field_doc));));

@@ -2314,7 +2314,6 @@
           "issue",
           "screenshotUrl",
           "warnings",
-          "earlier",
           "body"
         ],
         "x-generated": "rust"
@@ -4874,15 +4873,9 @@
           "host",
           "os",
           "arch",
-          "roles",
           "online",
           "lastSeen",
-          "approvalState",
-          "harnesses",
-          "installable",
-          "signIn",
-          "unavailable",
-          "keys"
+          "approvalState"
         ],
         "description": "Lists default to empty so an older control plane that omits one still reads.",
         "x-generated": "rust"
@@ -16386,8 +16379,7 @@
           "defaultBranch",
           "sortOrder",
           "workstreamCount",
-          "activeWorkstreams",
-          "localSources"
+          "activeWorkstreams"
         ],
         "description": "One repository inside a project. A project is no longer defined by a repository: it owns a collection of them. The workstream still targets exactly one repository, which is why this read model carries the counts per repository as well as provider metadata.",
         "x-generated": "rust"
@@ -17941,10 +17933,6 @@
             }
           }
         },
-        "required": [
-          "files",
-          "checkouts"
-        ],
         "description": "A project's vault page, in one read.",
         "x-generated": "rust"
       },
@@ -18931,7 +18919,6 @@
         "required": [
           "forge",
           "label",
-          "owners",
           "error"
         ],
         "x-generated": "rust"
@@ -18946,9 +18933,6 @@
             }
           }
         },
-        "required": [
-          "forges"
-        ],
         "description": "The forges that can create a repository for the connected account.",
         "x-generated": "rust"
       },
@@ -24081,13 +24065,6 @@
             }
           }
         },
-        "required": [
-          "credentials",
-          "brokerAccounts",
-          "projectFiles",
-          "accessGrants",
-          "recipients"
-        ],
         "description": "The rotation read: ciphertext only.",
         "x-generated": "rust"
       },
@@ -24131,11 +24108,7 @@
           }
         },
         "required": [
-          "vault",
-          "credentials",
-          "devices",
-          "computers",
-          "audit"
+          "vault"
         ],
         "description": "The whole Settings screen, in one read.",
         "x-generated": "rust"
@@ -25861,12 +25834,10 @@
           "status",
           "branch",
           "baseBranch",
-          "kind",
           "repoId",
           "source",
           "createdAt",
           "updatedAt",
-          "version",
           "prUrl",
           "prNumber",
           "prProvider",
@@ -25874,9 +25845,7 @@
           "latestRun",
           "runCount",
           "attentions",
-          "stats",
-          "previous",
-          "next"
+          "stats"
         ],
         "x-generated": "rust"
       }

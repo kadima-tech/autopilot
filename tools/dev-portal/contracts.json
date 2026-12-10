@@ -3490,7 +3490,6 @@
         "issue",
         "screenshotUrl",
         "warnings",
-        "earlier",
         "body"
       ]
     },
@@ -5162,15 +5161,9 @@
         "host",
         "os",
         "arch",
-        "roles",
         "online",
         "lastSeen",
-        "approvalState",
-        "harnesses",
-        "installable",
-        "signIn",
-        "unavailable",
-        "keys"
+        "approvalState"
       ],
       "description": "Lists default to empty so an older control plane that omits one still reads."
     },
@@ -8830,9 +8823,7 @@
       "required": [
         "requestId",
         "runId",
-        "workstreamId",
         "op",
-        "kind",
         "image",
         "args",
         "timeoutMs"
@@ -10621,8 +10612,7 @@
       },
       "required": [
         "id",
-        "label",
-        "remoteHostsContaining"
+        "label"
       ],
       "description": "A forge in effect: it owns a remote whose lowercased host contains one of `remote_hosts_containing`."
     },
@@ -18492,12 +18482,6 @@
           "description": "Each installed plugin's server status and what it provides, by plugin id."
         }
       },
-      "required": [
-        "tools",
-        "trackers",
-        "forges",
-        "plugins"
-      ],
       "description": "What the plugins in effect provide, written to `plugin_runtime` after every reload."
     },
     "PluginsUpdate": {
@@ -20469,8 +20453,7 @@
         "defaultBranch",
         "sortOrder",
         "workstreamCount",
-        "activeWorkstreams",
-        "localSources"
+        "activeWorkstreams"
       ],
       "description": "One repository inside a project. A project is no longer defined by a repository: it owns a collection of them. The workstream still targets exactly one repository, which is why this read model carries the counts per repository as well as provider metadata."
     },
@@ -23112,10 +23095,6 @@
           }
         }
       },
-      "required": [
-        "files",
-        "checkouts"
-      ],
       "description": "A project's vault page, in one read."
     },
     "ProjectView": {
@@ -24297,7 +24276,6 @@
       "required": [
         "forge",
         "label",
-        "owners",
         "error"
       ]
     },
@@ -24311,9 +24289,6 @@
           }
         }
       },
-      "required": [
-        "forges"
-      ],
       "description": "The forges that can create a repository for the connected account."
     },
     "RepositoryVisibility": {
@@ -30318,13 +30293,6 @@
           }
         }
       },
-      "required": [
-        "credentials",
-        "brokerAccounts",
-        "projectFiles",
-        "accessGrants",
-        "recipients"
-      ],
       "description": "The rotation read: ciphertext only."
     },
     "VaultSettingsView": {
@@ -30367,11 +30335,7 @@
         }
       },
       "required": [
-        "vault",
-        "credentials",
-        "devices",
-        "computers",
-        "audit"
+        "vault"
       ],
       "description": "The whole Settings screen, in one read."
     },
@@ -32787,12 +32751,10 @@
         "status",
         "branch",
         "baseBranch",
-        "kind",
         "repoId",
         "source",
         "createdAt",
         "updatedAt",
-        "version",
         "prUrl",
         "prNumber",
         "prProvider",
@@ -32800,9 +32762,7 @@
         "latestRun",
         "runCount",
         "attentions",
-        "stats",
-        "previous",
-        "next"
+        "stats"
       ]
     },
     "WorkstreamWorkspaceChosen": {
