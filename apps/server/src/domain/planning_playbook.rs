@@ -8,7 +8,7 @@ use sqlx::PgPool;
 
 use crate::db::stored_json;
 use crate::domain::planning_actions::thrown;
-use crate::domain::project_playbook::{apply_pm_update, playbook_state, pm_overwrites, PmSource};
+use crate::domain::project_playbook::{apply_pm_update, entry_current, playbook_state, pm_overwrites, PmSource};
 use crate::stream;
 
 async fn stored(db: &PgPool, project_id: &str) -> Result<Value> {
@@ -44,8 +44,11 @@ pub async fn overwrites(
     db: &PgPool,
     project_id: &str,
     action: &Map<String, Value>,
-) -> Result<Vec<String>> {
-    pm_overwrites(Some(&stored(db, project_id).await?), action).map_err(thrown)
+) -> Result<(Vec<String>, Vec<Value>)> {
+    let configuration = stored(db, project_id).await?;
+    let fields = pm_overwrites(Some(&configuration), action).map_err(thrown)?;
+    let replaced = fields.iter().map(|field| json!({ "field": field, "text": entry_current(&configuration, field) })).collect();
+    Ok((fields, replaced))
 }
 
 pub async fn save(

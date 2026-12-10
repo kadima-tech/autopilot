@@ -479,8 +479,9 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
         resolve_application_proposal(db, &t.project_id, &mut action).await?;
     }
     if kind == "save_playbook" {
-        let overwrites = planning_playbook::overwrites(db, &t.project_id, &action).await?;
+        let (overwrites, replaced) = planning_playbook::overwrites(db, &t.project_id, &action).await?;
         action.insert("overwrites".into(), json!(overwrites));
+        action.insert("replaced".into(), json!(replaced));
     }
     if kind == "save_mcp" {
         let fields: ProjectMcpFields = serde_json::from_value(Value::Object(action.clone()))?;

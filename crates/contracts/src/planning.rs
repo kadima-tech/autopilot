@@ -266,6 +266,18 @@ pub struct SavePlaybookAction {
     /// Filled when it is proposed: the entries the user wrote by hand that this would replace.
     #[contract(max = 16, items(max = 40))]
     pub overwrites: Option<Vec<String>>,
+    /// Filled when it is proposed: what those entries say now, so the card shows what would be replaced.
+    #[contract(max = 16)]
+    pub replaced: Option<Vec<PlaybookReplaced>>,
+}
+
+/// One hand-written playbook entry and its current text.
+#[contract]
+pub struct PlaybookReplaced {
+    #[contract(max = 40)]
+    pub field: String,
+    #[contract(max = PLAYBOOK_MAX_PROSE)]
+    pub text: String,
 }
 
 /// Add, rename, relink or remove an application; linking a repository or removing one always waits for approval.

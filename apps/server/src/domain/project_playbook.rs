@@ -130,6 +130,7 @@ fn push_history(
     reference: &str,
     at: &str,
     before: Option<&str>,
+    after: Option<&str>,
 ) {
     let mut entry = json!({ "field": field, "change": change, "by": by, "at": at });
     if !reference.is_empty() {
@@ -141,6 +142,9 @@ fn push_history(
     {
         entry["before"] = json!(js::truncate(before, MAX_HISTORY_BEFORE));
     }
+    if let Some(after) = after.map(js::trim).filter(|after| !after.is_empty() && secret_problem(after).is_none()) {
+        entry["after"] = json!(js::truncate(after, MAX_HISTORY_BEFORE));
+    }
     let mut history = match playbook.get(HISTORY_KEY) {
         Some(Value::Array(items)) => items.clone(),
         _ => Vec::new(),
@@ -149,6 +153,10 @@ fn push_history(
     let excess = history.len().saturating_sub(MAX_HISTORY);
     history.drain(..excess);
     playbook.insert(HISTORY_KEY.into(), Value::Array(history));
+}
+
+pub fn entry_current(configuration: &Value, field: &str) -> String {
+    entry_text(&as_object(as_object(Some(configuration)).get(PLAYBOOK_KEY)), field)
 }
 
 fn entry_text(playbook: &Map<String, Value>, field: &str) -> String {
@@ -194,6 +202,7 @@ pub fn record_playbook_entry(configuration: Option<&Value>, input: &Map<String, 
         source.run_id,
         source.at,
         Some(&before),
+        Some(&command),
     );
     playbook.insert(field.clone(), json!(command));
     let mut record = json!({ "by": source.by, "runId": source.run_id, "workstreamId": source.workstream_id, "at": source.at });
@@ -264,6 +273,19 @@ pub fn pm_overwrites(
         .collect())
 }
 
+/// The first changed playbook text in a user's save that looks like a credential.
+pub fn changed_secret_problem(previous: &Value, next: &Map<String, Value>) -> Option<String> {
+    let before = as_object(as_object(Some(previous)).get(PLAYBOOK_KEY));
+    let after = as_object(next.get(PLAYBOOK_KEY));
+    FIELDS.iter().find_map(|field| {
+        let now = entry_text(&after, field);
+        if now == entry_text(&before, field) {
+            return None;
+        }
+        secret_problem(&now).map(|problem| format!("{field}: {problem}"))
+    })
+}
+
 /// Saves the given entries, marked as the PM's. `approved` names the hand-written entries the user agreed to replace.
 pub fn apply_pm_update(
     configuration: Option<&Value>,
@@ -300,6 +322,7 @@ pub fn apply_pm_update(
             source.turn_id,
             source.at,
             Some(&before),
+            Some(&text),
         );
         playbook.insert(field.into(), json!(text));
         let mut record =
@@ -327,23 +350,24 @@ pub fn apply_pm_update(
     })
 }
 
-/// What the PM reads about the playbook: whether it exists, whether the project moved on since it was last worked out, and what changed lately.
+/// What the PM reads about the playbook: the text of each entry, whether it exists, whether the project moved on since it was last worked out, and what changed lately.
 pub fn playbook_state(configuration: &Value, repositories: &[String]) -> Value {
     let root = as_object(Some(configuration));
     let playbook = as_object(root.get(PLAYBOOK_KEY));
-    let entries: Vec<&str> = PM_FIELDS
+    let entries: Map<String, Value> = PM_FIELDS
         .iter()
-        .copied()
-        .filter(|field| !entry_text(&playbook, field).is_empty())
+        .map(|field| (field.to_string(), entry_text(&playbook, field)))
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(field, text)| (field, json!(text)))
         .collect();
     let mut names = repositories.to_vec();
     names.sort();
     let mut reasons = Vec::new();
-    if let Some(basis) = playbook
-        .get(BASIS_KEY)
-        .and_then(|basis| basis.get("repositories"))
-        .and_then(Value::as_array)
-    {
+    let basis = playbook.get(BASIS_KEY).and_then(|basis| basis.get("repositories")).and_then(Value::as_array);
+    if basis.is_none() && !entries.is_empty() {
+        reasons.push("It was never checked against the project's repositories: confirm or correct each entry, then save it so the check is recorded.".to_string());
+    }
+    if let Some(basis) = basis {
         let known: Vec<&str> = basis.iter().filter_map(Value::as_str).collect();
         let added: Vec<&String> = names
             .iter()
@@ -460,7 +484,7 @@ pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<
             } else {
                 "replaced"
             };
-            push_history(&mut playbook, field, change, "user", "", &at, Some(&was));
+            push_history(&mut playbook, field, change, "user", "", &at, Some(&was), Some(&now));
         }
     }
     if !kept.is_empty() {
@@ -568,7 +592,7 @@ mod tests {
         assert!(recorded.replaced);
         assert_eq!(
             recorded.configuration,
-            json!({ "playbook": { "test": "cargo test", "rules": "be kind", "history": [{ "field": "test", "change": "replaced", "by": "agent", "ref": "run_1", "at": "2026-01-01T00:00:00.000Z", "before": "pnpm test" }], "recorded": { "test": { "by": "agent", "runId": "run_1", "workstreamId": "ws_1", "at": "2026-01-01T00:00:00.000Z", "note": "slow" } } }, "other": 1 })
+            json!({ "playbook": { "test": "cargo test", "rules": "be kind", "history": [{ "field": "test", "change": "replaced", "by": "agent", "ref": "run_1", "at": "2026-01-01T00:00:00.000Z", "before": "pnpm test", "after": "cargo test" }], "recorded": { "test": { "by": "agent", "runId": "run_1", "workstreamId": "ws_1", "at": "2026-01-01T00:00:00.000Z", "note": "slow" } } }, "other": 1 })
         );
         let refused = |input: Value| record_playbook_entry(None, input.as_object().unwrap(), &source).err().unwrap();
         assert_eq!(refused(json!({ "field": "rules", "command": "x" })), "Unknown playbook entry \"rules\". An agent can record: toolchains, setup, run, runFake, runReal, build, test, capture.");
@@ -784,5 +808,26 @@ mod tests {
         assert!(note.configuration["playbook"]["recorded"]["run"]
             .get("note")
             .is_none());
+    }
+
+    #[test]
+    fn entries_nobody_checked_against_the_repositories_are_stale_and_the_pm_reads_their_text() {
+        let recorded = json!({ "playbook": { "test": "cargo test", "recorded": { "test": { "by": "agent", "runId": "r", "at": "t" } } } });
+        let state = playbook_state(&recorded, &["web".into()]);
+        assert_eq!(state["state"], "stale");
+        assert_eq!(state["entries"]["test"], "cargo test");
+        assert!(state["instruction"].as_str().unwrap().contains("save_playbook"));
+        let saved = apply_pm_update(Some(&recorded), &entries(json!({ "test": "cargo test" })), &["web".into()], &[], &pm_source()).unwrap();
+        assert!(saved.changed.is_empty());
+        assert_eq!(playbook_state(&saved.configuration, &["web".into()])["state"], "current");
+    }
+
+    #[test]
+    fn a_secret_pasted_into_the_settings_editor_is_refused() {
+        let previous = json!({ "playbook": { "run": "pnpm dev", "rules": "export API_KEY=abcd1234efgh5678" } });
+        let save = |value: Value| changed_secret_problem(&previous, value.as_object().unwrap());
+        assert!(save(json!({ "playbook": { "run": "deploy --token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "rules": "export API_KEY=abcd1234efgh5678" } })).unwrap().starts_with("run:"));
+        assert_eq!(save(json!({ "playbook": { "run": "pnpm dev", "rules": "export API_KEY=abcd1234efgh5678" } })), None);
+        assert_eq!(save(json!({ "playbook": { "run": "pnpm start" } })), None);
     }
 }

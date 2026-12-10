@@ -132,13 +132,35 @@ pub fn recent_changes(
                 _ => "you",
             };
             let verb = change.get("change")?.as_str()?;
+            let shown = |key: &str| {
+                change
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map_or_else(|| "nothing".to_owned(), |text| format!("\"{}\"", clip(text)))
+            };
+            let detail = if change.get("before").is_some() || change.get("after").is_some() {
+                format!(": {} → {}", shown("before"), shown("after"))
+            } else {
+                String::new()
+            };
             Some(format!(
-                "{label}: {verb} by {who} {}",
+                "{label}: {verb} by {who} {}{detail}",
                 when(change.get("at")?.as_str()?)
             ))
         })
         .take(limit)
         .collect()
+}
+
+const CLIP: usize = 80;
+
+pub fn clip(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.chars().count() > CLIP || text.trim().lines().count() > 1 {
+        format!("{}…", line.chars().take(CLIP).collect::<String>())
+    } else {
+        line.to_owned()
+    }
 }
 
 /// `drafts` pairs with [`ENTRIES`].
@@ -254,6 +276,13 @@ mod tests {
             1
         );
         assert!(recent_changes(&config(json!({})), 5, |_| String::new()).is_empty());
+        let replaced = config(json!({ "playbook": { "history": [
+            { "field": "test", "change": "replaced", "by": "pm", "at": "t", "before": "make check", "after": "cargo test" }
+        ] } }));
+        assert_eq!(
+            recent_changes(&replaced, 5, |_| "now".into()),
+            vec!["Run the tests: replaced by the project manager now: \"make check\" → \"cargo test\""]
+        );
     }
 
     #[test]
