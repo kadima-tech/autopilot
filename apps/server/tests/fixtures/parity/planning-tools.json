@@ -170,6 +170,12 @@
           ],
           "mcps": [],
           "name": "Release",
+          "playbook": {
+            "entries": {},
+            "instruction": "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start a read-only investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.",
+            "recentChanges": [],
+            "state": "missing"
+          },
           "repositories": []
         },
         "recentPlanning": [],
@@ -590,6 +596,12 @@
             ],
             "mcps": [],
             "name": "Release",
+            "playbook": {
+              "entries": {},
+              "instruction": "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start a read-only investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.",
+              "recentChanges": [],
+              "state": "missing"
+            },
             "repositories": []
           },
           "repositorySync": {

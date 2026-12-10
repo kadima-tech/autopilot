@@ -29,10 +29,11 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "repositories": [],
         "resumeSessionId": null,
         "runId": "nturn_a",
         "task": {
-          "objective": "Ticket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
+          "objective": "Working directory: the project's repositories are already checked out here at their default branch, read only, in these folders. Read the code from them; do not clone or fetch.\n\n\nTicket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
           "risk": "low",
           "title": "Discovery: Inspect it"
         },
@@ -183,10 +184,11 @@
         "leaseId": "<generated>",
         "model": "",
         "profile": null,
+        "repositories": [],
         "resumeSessionId": null,
         "runId": "nturn_b",
         "task": {
-          "objective": "Ticket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
+          "objective": "Working directory: the project's repositories are already checked out here at their default branch, read only, in these folders. Read the code from them; do not clone or fetch.\n\n\nTicket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
           "risk": "low",
           "title": "Discovery: Inspect it"
         },

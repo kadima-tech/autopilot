@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 use support::parity::{command, id_of, normalize, rows_json, Check};
-use support::{start, Database, Server, TOKEN};
+use support::{start_with, Database, Server, TOKEN};
 
 #[test]
 fn citation_dates_follow_the_row_without_expiring_the_recording() {
@@ -37,7 +37,7 @@ fn graph(model: &str) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn owned_routes_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let server = start(&database.data_dir(), &database.url).await;
+    let server = start_with(&database.data_dir(), &database.url, &[("GITHUB_TOKEN", ""), ("GH_TOKEN", "")]).await;
     let db = database.pool().await;
 
     let capabilities = json!({

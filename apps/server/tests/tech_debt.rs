@@ -249,7 +249,7 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
         async move { call_debt_tool(&db, tool, &input, &pm("proj_rep", Some("conv_rep")), NOW).await.unwrap() }
     };
     assert_eq!(call("ask", json!({ "id": id, "kind": "dismiss", "question": "Dismiss it?" })).await["ok"], true);
-    assert_eq!(call("act", json!({ "id": id, "answer": "yes" })).await["error"].as_str().is_some(), true, "not before the user answers");
+    assert!(call("act", json!({ "id": id, "answer": "yes" })).await["error"].as_str().is_some(), "not before the user answers");
     assert_eq!(store.item("proj_rep", &id).await.unwrap().unwrap().status, "open");
     user_says(&db, "conv_rep", "yes dismiss it").await;
     assert_eq!(call("act", json!({ "id": id, "answer": "yes" })).await["ok"], true);
