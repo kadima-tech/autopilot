@@ -2,6 +2,9 @@
 # Build from the repository root:
 #   docker buildx build -f deploy/docker/Dockerfile --target api    --platform linux/arm64 -t autopilot-api .
 #   docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux/arm64 -t autopilot-worker .
+# With binaries already built for the image's platform (as CI does), skip the
+# compile by naming a directory holding them:
+#   docker buildx build ... --build-context binaries=<dir> .
 
 ARG NODE_VERSION=22
 
@@ -64,6 +67,11 @@ RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/loc
  && cargo build --release -p autopilot-worker -p autopilot-server -p autopilot-plugin-runner --target "$triple" \
  && cp "target/$triple/release/autopilot-worker" "target/$triple/release/autopilot-server" "target/$triple/release/autopilot-plugin-runner" /usr/local/bin/
 
+# The three binaries at the root. `--build-context binaries=<dir>` replaces
+# this stage, and with it the compile.
+FROM scratch AS binaries
+COPY --from=rust-build /usr/local/bin/autopilot-worker /usr/local/bin/autopilot-server /usr/local/bin/autopilot-plugin-runner /
+
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
 FROM base AS os
@@ -106,9 +114,9 @@ RUN mkdir -p /home/node/.claude /home/node/.codex /home/node/.config/opencode /h
 # autopilot-server owns the port and the database and answers every route;
 # built-in plugins are compiled into it (docs/server.md).
 FROM os AS api
-COPY --from=rust-build /usr/local/bin/autopilot-server /usr/local/bin/autopilot-server
+COPY --from=binaries --chmod=0755 /autopilot-server /usr/local/bin/autopilot-server
 # Installed WebAssembly plugins run in it; the server finds it beside itself.
-COPY --from=rust-build /usr/local/bin/autopilot-plugin-runner /usr/local/bin/autopilot-plugin-runner
+COPY --from=binaries --chmod=0755 /autopilot-plugin-runner /usr/local/bin/autopilot-plugin-runner
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT} \
     AUTOPILOT_HOST=0.0.0.0 \
@@ -120,7 +128,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 CMD ["/usr/local/bin/autopilot-server"]
 
 FROM worker-tools AS worker
-COPY --from=rust-build /usr/local/bin/autopilot-worker /usr/local/bin/autopilot-worker
+COPY --from=binaries --chmod=0755 /autopilot-worker /usr/local/bin/autopilot-worker
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT}
 USER node
