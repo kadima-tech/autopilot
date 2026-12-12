@@ -202,6 +202,11 @@
             "investigation": null,
             "kind": "feature",
             "needsDesign": false,
+            "outcome": {
+              "detail": "no workstream has worked on this ticket",
+              "state": "not_started",
+              "workstreamId": null
+            },
             "progress": {
               "done": 0.0,
               "needsAction": 0.0,
@@ -223,6 +228,11 @@
             "investigation": null,
             "kind": "feature",
             "needsDesign": false,
+            "outcome": {
+              "detail": "no workstream has worked on this ticket",
+              "state": "not_started",
+              "workstreamId": null
+            },
             "progress": {
               "done": 0.0,
               "needsAction": 0.0,
@@ -270,7 +280,7 @@
         "history": {
           "liveWorkstreamId": null,
           "outcome": {
-            "detail": "no run has started on this ticket",
+            "detail": "no workstream has worked on this ticket",
             "state": "not_started",
             "workstreamId": null
           },
@@ -392,6 +402,7 @@
       "ok": true,
       "result": {
         "conversation": [],
+        "earlierBefore": null,
         "hasEarlier": false,
         "workstream": {
           "archived": false,
@@ -491,6 +502,11 @@
                 "externalIdentifier": "REL-1",
                 "id": "ptask_log",
                 "kind": "feature",
+                "outcome": {
+                  "detail": "no workstream has worked on this ticket",
+                  "state": "not_started",
+                  "workstreamId": null
+                },
                 "progress": {
                   "done": 0.0,
                   "needsAction": 0.0,
@@ -504,6 +520,11 @@
               {
                 "id": "ptask_ship",
                 "kind": "feature",
+                "outcome": {
+                  "detail": "no workstream has worked on this ticket",
+                  "state": "not_started",
+                  "workstreamId": null
+                },
                 "progress": {
                   "done": 0.0,
                   "needsAction": 0.0,
@@ -620,7 +641,7 @@
           }
         },
         "conversation": [],
-        "hint": "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current."
+        "hint": "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. A long conversation is paged: pass the earlierBefore a read returns as before, with the same workstreamId, until hasEarlier is false; archived workstreams read the same way. Before you report that a ticket landed, check its outcome in the complete context: only landed, with mergedChange naming the merged change request, means its change merged, and board.doneWithoutMergedChange lists the tickets marked done with no merged change. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current."
       }
     }
   },

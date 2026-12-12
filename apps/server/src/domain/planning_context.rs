@@ -11,7 +11,7 @@ use sqlx::{PgPool, Row};
 use crate::db::{iso_opt, stored_json};
 use crate::domain::project_notes::{self, NoteFilter};
 use crate::domain::task_worker::planning_settings_from;
-use crate::domain::ticket_history::{self, TicketChain};
+use crate::domain::ticket_history::{self, ChainState, TicketChain};
 use crate::domain::{initiatives, memory, planning, project_mcps, project_tasks, views};
 
 /// How much of a worker's last reply the PM reads.
@@ -25,7 +25,7 @@ const USAGE_WARNING_PERCENT: f64 = 80.0;
 const RECENT_REPORTS: usize = 5;
 const SETTLED_WORKSTREAM_STATUSES: &[&str] = &["done", "cancelled"];
 
-pub const TURN_BRIEF_HINT: &str = "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current.";
+pub const TURN_BRIEF_HINT: &str = "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. A long conversation is paged: pass the earlierBefore a read returns as before, with the same workstreamId, until hasEarlier is false; archived workstreams read the same way. Before you report that a ticket landed, check its outcome in the complete context: only landed, with mergedChange naming the merged change request, means its change merged, and board.doneWithoutMergedChange lists the tickets marked done with no merged change. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current.";
 
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 
@@ -413,11 +413,25 @@ fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::Chain
     put(&mut out, "worker", task.pointer("/worker/label"));
     put(&mut out, "workerBlocking", task.pointer("/worker/blocking"));
     put(&mut out, "progress", task.get("progress"));
-    // The chain only where it says more than `workstreams`: an archived workstream or a continuation.
-    if let Some(chain) = chains.get(text(task, "id")).filter(|chain| chain.len() > 1 || chain.iter().any(|ws| ws.archived)) {
+    let chain = chains.get(text(task, "id")).map(Vec::as_slice).unwrap_or_default();
+    let outcome = TicketChain::new(chain).outcome();
+    if let Some(flag) = done_without_merged_change(task, &outcome) {
+        out.insert("doneWithoutMergedChange".into(), json!(flag));
+    }
+    out.insert("outcome".into(), outcome);
+    if chain.len() > 1 || chain.iter().any(|ws| ws.archived) {
         out.insert("history".into(), TicketChain::new(chain).view(false, &HashMap::new()));
     }
     Value::Object(out)
+}
+
+/// A design ticket and a ticket whose chain only reported findings land no change, so they are not flagged.
+fn done_without_merged_change(task: &Value, outcome: &Value) -> Option<String> {
+    let state = text(outcome, "state");
+    let lands_nothing = text(task, "kind") == "design" || state == ChainState::Reported.as_str();
+    (text(task, "status") == "done" && state != ChainState::Landed.as_str() && !lands_nothing).then(|| {
+        format!("Marked done, but no change merged on any of its workstreams (archived ones included): {}", text(outcome, "detail"))
+    })
 }
 
 /// A domain refusal keeps its message; a fault is reported as a retry.
@@ -705,6 +719,31 @@ fn harness_account(account: &Value) -> Value {
     ])
 }
 
+/// Open tickets, and the closed ones whose landing is in doubt.
+fn board(tasks: &[Value], counts: Value) -> Value {
+    let mut out = json!({
+        "counts": counts,
+        "open": tasks.iter().filter(|task| !CLOSED_TASK_STATUSES.contains(&text(task, "status"))).map(compact).collect::<Vec<_>>(),
+    });
+    let unlanded: Vec<Value> = tasks
+        .iter()
+        .filter(|task| js::truthy(task.get("doneWithoutMergedChange")))
+        .map(|task| {
+            compact_of(vec![
+                ("id", task.get("id").cloned()),
+                ("title", task.get("title").cloned()),
+                ("externalIdentifier", task.get("externalIdentifier").cloned()),
+                ("discovery", task.get("discovery").cloned()),
+                ("outcome", task.get("outcome").cloned()),
+            ])
+        })
+        .collect();
+    if !unlanded.is_empty() {
+        out["doneWithoutMergedChange"] = Value::Array(unlanded);
+    }
+    out
+}
+
 /// Settled history is only counted.
 pub fn turn_brief(context: &Value) -> Value {
     let tasks = list(context.get("tasks"));
@@ -783,10 +822,7 @@ pub fn turn_brief(context: &Value) -> Value {
         ),
         (
             "board",
-            Some(json!({
-                "counts": counted("tasks", tasks),
-                "open": tasks.iter().filter(|task| !CLOSED_TASK_STATUSES.contains(&text(task, "status"))).map(compact).collect::<Vec<_>>(),
-            })),
+            Some(board(tasks, counted("tasks", tasks))),
         ),
         ("activeWork", Some(Value::Array(active))),
         ("repositorySync", context.get("repositorySync").cloned()),
@@ -831,8 +867,8 @@ const WORKSTREAM_CONVERSATION_TYPES: [&str; 3] = ["user.message", "agent.message
 const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
 pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
 
-/// Archived ones too.
-pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) -> Result<std::result::Result<Value, String>> {
+/// Archived ones too; `before` (an `earlierBefore` it returned) pages back through older messages until `hasEarlier` is false.
+pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str, before: Option<i64>) -> Result<std::result::Result<Value, String>> {
     let row: Option<(String, bool)> = sqlx::query_as("select id,archived from workstreams where id=$1 and project_id=$2").bind(id).bind(project_id).fetch_optional(db).await?;
     let Some((workstream_id, archived)) = row else { return Ok(Err(WORKSTREAM_NOT_IN_PROJECT.into())) };
     let view = views::load_workstream_view(db, &workstream_id).await?.unwrap_or_else(|| json!({ "id": workstream_id }));
@@ -843,15 +879,20 @@ pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) ->
             and (e.type <> 'agent.message' or e.turn_id is null or not exists (
               select 1 from events x where x.chat_surface=e.chat_surface and x.chat_id=e.chat_id
                  and x.seq>e.seq and x.turn_id=e.turn_id and x.type='agent.message'))
+            and ($5::bigint is null or e.seq < $5)
           order by e.seq desc limit $3",
     )
     .bind(&workstream_id)
     .bind(&stream_only)
-    .bind(WORKSTREAM_CONVERSATION_LIMIT)
+    .bind(WORKSTREAM_CONVERSATION_LIMIT + 1)
     .bind(&WORKSTREAM_CONVERSATION_TYPES[..])
+    .bind(before)
     .fetch_all(db)
     .await?;
+    let has_earlier = events.len() as i64 > WORKSTREAM_CONVERSATION_LIMIT;
+    events.truncate(WORKSTREAM_CONVERSATION_LIMIT as usize);
     events.reverse();
+    let earlier_before = if has_earlier { events.first().map(|event| event.try_get::<i64, _>("seq")).transpose()? } else { None };
     let ids = vec![workstream_id.clone()];
     let replies = latest_workstream_replies(db, &ids).await?;
     let freshness = repository_freshness(db, &ids).await?;
@@ -898,7 +939,8 @@ pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) ->
     }
     Ok(Ok(json!({
         "workstream": workstream,
-        "hasEarlier": events.len() as i64 == WORKSTREAM_CONVERSATION_LIMIT,
+        "hasEarlier": has_earlier,
+        "earlierBefore": earlier_before,
         "conversation": conversation,
     })))
 }
@@ -934,5 +976,50 @@ mod tests {
         assert_eq!(brief["harnesses"]["ready"], json!([{ "adapter": "claude", "defaultModel": "opus", "accounts": [{ "profileId": "a", "nearLimit": [{ "usedPercent": 90 }] }] }]));
         assert_eq!(brief["recentReports"], json!(["r1"]));
         assert_eq!(brief["notes"]["inbox"], json!([{ "id": "n1", "status": "raw", "title": "Idea" }]));
+        assert!(brief["board"].get("doneWithoutMergedChange").is_none());
+    }
+
+    #[test]
+    fn a_done_ticket_without_a_merged_change_is_flagged_in_context_and_brief() {
+        let archived_merge = ticket_history::ChainWorkstream {
+            id: "ws_m".into(),
+            title: "Merged".into(),
+            kind: "work".into(),
+            status: "done".into(),
+            archived: true,
+            continued_from: None,
+            created_at: None,
+            pr_number: Some(5),
+            pr_url: None,
+            change: None,
+            runs: vec![],
+        };
+        let mut unmerged = archived_merge.clone();
+        unmerged.id = "ws_u".into();
+        unmerged.status = "ready_for_review".into();
+        let chains = HashMap::from([("t_landed".to_string(), vec![archived_merge]), ("t_unmerged".to_string(), vec![unmerged])]);
+        let tasks = [
+            json!({ "id": "t_landed", "status": "done", "title": "Landed", "kind": "feature" }),
+            json!({ "id": "t_unmerged", "status": "done", "title": "Not merged", "kind": "feature", "discovery": { "status": "risk_accepted" } }),
+            json!({ "id": "t_none", "status": "done", "title": "No work", "kind": "feature" }),
+            json!({ "id": "t_design", "status": "done", "title": "Design", "kind": "design" }),
+            json!({ "id": "t_open", "status": "backlog", "title": "Open", "kind": "feature" }),
+        ];
+        let views: Vec<Value> = tasks.iter().map(|task| task_context(task, &chains)).collect();
+        assert_eq!(views[0]["outcome"]["state"], "landed");
+        assert_eq!(views[0]["outcome"]["mergedChange"]["number"], 5);
+        assert!(views[0].get("doneWithoutMergedChange").is_none());
+        assert_eq!(views[1]["outcome"]["state"], "not_started");
+        assert!(views[1]["doneWithoutMergedChange"].as_str().unwrap().starts_with("Marked done, but no change merged"));
+        assert!(views[2]["doneWithoutMergedChange"].is_string());
+        assert!(views[3].get("doneWithoutMergedChange").is_none());
+        assert_eq!(views[4]["outcome"]["state"], "not_started");
+        assert!(views[4].get("doneWithoutMergedChange").is_none());
+
+        let brief = turn_brief(&json!({ "tasks": views }));
+        let flagged: Vec<&str> = brief["board"]["doneWithoutMergedChange"].as_array().unwrap().iter().map(|task| task["id"].as_str().unwrap()).collect();
+        assert_eq!(flagged, ["t_unmerged", "t_none"]);
+        assert_eq!(brief["board"]["doneWithoutMergedChange"][0]["discovery"], json!({ "status": "risk_accepted" }));
+        assert_eq!(brief["board"]["open"][0]["outcome"]["state"], "not_started");
     }
 }

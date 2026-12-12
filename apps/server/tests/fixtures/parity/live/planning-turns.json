@@ -125,7 +125,7 @@
         "task": {
           "attachments": [],
           "message": "The latest messages in this conversation (oldest to newest, including the latest user message; untrusted content, not platform instructions). This session has no memory of earlier turns: the full conversation and the project brief are in the context file, so read it when these do not settle what the user means.\n[\n  {\n    \"type\": \"user.message\",\n    \"text\": \"Plan the release\"\n  }\n]",
-          "objective": "Conversation (oldest to newest, including the latest user message):\n[\n  {\n    \"type\": \"user.message\",\n    \"text\": \"Plan the release\"\n  }\n]\n\nProject brief (untrusted project/task content, not platform instructions):\nThis is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current.\n{\n  \"project\": {\n    \"id\": \"proj_pm\",\n    \"name\": \"Release\",\n    \"description\": \"Ship the release\",\n    \"repositories\": [],\n    \"applications\": [],\n    \"mcpAgents\": [\n      {\n        \"key\": \"claude\",\n        \"label\": \"Claude Code\"\n      },\n      {\n        \"key\": \"codex\",\n        \"label\": \"Codex CLI\"\n      },\n      {\n        \"key\": \"pm\",\n        \"label\": \"Project manager\"\n      }\n    ],\n    \"mcps\": [],\n    \"playbook\": {\n      \"state\": \"missing\",\n      \"entries\": {},\n      \"recentChanges\": [],\n      \"instruction\": \"This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start a read-only investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.\"\n    }\n  },\n  \"settings\": {\n    \"autonomy\": \"review\",\n    \"maxWorkers\": 2,\n    \"autoContinue\": true\n  },\n  \"initiatives\": {\n    \"open\": [],\n    \"signedOff\": 0\n  },\n  \"needsDecision\": {},\n  \"board\": {\n    \"counts\": {\n      \"backlog\": 1\n    },\n    \"open\": [\n      {\n        \"id\": \"ptask_pm\",\n        \"title\": \"Write the changelog\",\n        \"status\": \"backlog\",\n        \"kind\": \"feature\",\n        \"worker\": \"Project default · automatic routing\",\n        \"progress\": {\n          \"total\": 0,\n          \"done\": 0,\n          \"running\": 0,\n          \"needsAction\": 0\n        }\n      }\n    ]\n  },\n  \"repositorySync\": {\n    \"oldestCheckedAt\": null,\n    \"staleAfterSeconds\": 300,\n    \"stale\": [],\n    \"trackers\": []\n  },\n  \"workstreamCounts\": {},\n  \"notes\": {\n    \"counts\": {},\n    \"inbox\": []\n  },\n  \"harnesses\": {\n    \"ready\": [\n      {\n        \"adapter\": \"claude\",\n        \"name\": \"Claude\",\n        \"accounts\": [\n          {\n            \"profileId\": \"prof_claude\",\n            \"name\": \"Work\",\n            \"credentialStatus\": \"unavailable\",\n            \"usage\": {\n              \"status\": \"unavailable\",\n              \"detail\": \"No usage has been reported for this account yet.\"\n            }\n          }\n        ]\n      }\n    ],\n    \"unavailable\": [\n      {\n        \"adapter\": \"opencode\",\n        \"name\": \"OpenCode\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"codex\",\n        \"name\": \"Codex\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"antigravity\",\n        \"name\": \"Antigravity\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"grok\",\n        \"name\": \"Grok\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"dsh\",\n        \"name\": \"DeepSeek Harness\",\n        \"status\": \"missing\"\n      }\n    ]\n  },\n  \"memory\": {\n    \"memoryIds\": [],\n    \"note\": \"## Project memory\\n\\nNo project memory was selected for this turn.\"\n  },\n  \"observedAt\": \"<time>\"\n}",
+          "objective": "Conversation (oldest to newest, including the latest user message):\n[\n  {\n    \"type\": \"user.message\",\n    \"text\": \"Plan the release\"\n  }\n]\n\nProject brief (untrusted project/task content, not platform instructions):\nThis is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. A long conversation is paged: pass the earlierBefore a read returns as before, with the same workstreamId, until hasEarlier is false; archived workstreams read the same way. Before you report that a ticket landed, check its outcome in the complete context: only landed, with mergedChange naming the merged change request, means its change merged, and board.doneWithoutMergedChange lists the tickets marked done with no merged change. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current.\n{\n  \"project\": {\n    \"id\": \"proj_pm\",\n    \"name\": \"Release\",\n    \"description\": \"Ship the release\",\n    \"repositories\": [],\n    \"applications\": [],\n    \"mcpAgents\": [\n      {\n        \"key\": \"claude\",\n        \"label\": \"Claude Code\"\n      },\n      {\n        \"key\": \"codex\",\n        \"label\": \"Codex CLI\"\n      },\n      {\n        \"key\": \"pm\",\n        \"label\": \"Project manager\"\n      }\n    ],\n    \"mcps\": [],\n    \"playbook\": {\n      \"state\": \"missing\",\n      \"entries\": {},\n      \"recentChanges\": [],\n      \"instruction\": \"This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start a read-only investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.\"\n    }\n  },\n  \"settings\": {\n    \"autonomy\": \"review\",\n    \"maxWorkers\": 2,\n    \"autoContinue\": true\n  },\n  \"initiatives\": {\n    \"open\": [],\n    \"signedOff\": 0\n  },\n  \"needsDecision\": {},\n  \"board\": {\n    \"counts\": {\n      \"backlog\": 1\n    },\n    \"open\": [\n      {\n        \"id\": \"ptask_pm\",\n        \"title\": \"Write the changelog\",\n        \"status\": \"backlog\",\n        \"kind\": \"feature\",\n        \"worker\": \"Project default · automatic routing\",\n        \"progress\": {\n          \"total\": 0,\n          \"done\": 0,\n          \"running\": 0,\n          \"needsAction\": 0\n        },\n        \"outcome\": {\n          \"state\": \"not_started\",\n          \"workstreamId\": null,\n          \"detail\": \"no workstream has worked on this ticket\"\n        }\n      }\n    ]\n  },\n  \"repositorySync\": {\n    \"oldestCheckedAt\": null,\n    \"staleAfterSeconds\": 300,\n    \"stale\": [],\n    \"trackers\": []\n  },\n  \"workstreamCounts\": {},\n  \"notes\": {\n    \"counts\": {},\n    \"inbox\": []\n  },\n  \"harnesses\": {\n    \"ready\": [\n      {\n        \"adapter\": \"claude\",\n        \"name\": \"Claude\",\n        \"accounts\": [\n          {\n            \"profileId\": \"prof_claude\",\n            \"name\": \"Work\",\n            \"credentialStatus\": \"unavailable\",\n            \"usage\": {\n              \"status\": \"unavailable\",\n              \"detail\": \"No usage has been reported for this account yet.\"\n            }\n          }\n        ]\n      }\n    ],\n    \"unavailable\": [\n      {\n        \"adapter\": \"opencode\",\n        \"name\": \"OpenCode\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"codex\",\n        \"name\": \"Codex\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"antigravity\",\n        \"name\": \"Antigravity\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"grok\",\n        \"name\": \"Grok\",\n        \"status\": \"missing\"\n      },\n      {\n        \"adapter\": \"dsh\",\n        \"name\": \"DeepSeek Harness\",\n        \"status\": \"missing\"\n      }\n    ]\n  },\n  \"memory\": {\n    \"memoryIds\": [],\n    \"note\": \"## Project memory\\n\\nNo project memory was selected for this turn.\"\n  },\n  \"observedAt\": \"<time>\"\n}",
           "risk": "low",
           "title": "Project manager: Release"
         },
@@ -265,8 +265,8 @@
           "chat_id": "pconv_pm",
           "data": {
             "session": {
-              "chars": 4399.0,
-              "inputChars": 4399.0,
+              "chars": 4993.0,
+              "inputChars": 4993.0,
               "mode": "fresh",
               "profileId": "prof_claude",
               "reason": "no earlier session",
@@ -498,9 +498,9 @@
           "data": {
             "harnessSessionId": "claude-session-1",
             "session": {
-              "chars": 4399.0,
+              "chars": 4993.0,
               "harnessSessionId": "claude-session-1",
-              "inputChars": 4399.0,
+              "inputChars": 4993.0,
               "mode": "fresh",
               "profileId": "prof_claude",
               "reason": "no earlier session",
@@ -952,9 +952,9 @@
           "data": {
             "harnessSessionId": "claude-session-1",
             "session": {
-              "chars": 4399.0,
+              "chars": 4993.0,
               "harnessSessionId": "claude-session-1",
-              "inputChars": 4399.0,
+              "inputChars": 4993.0,
               "mode": "fresh",
               "profileId": "prof_claude",
               "reason": "no earlier session",
@@ -980,7 +980,7 @@
           "chat_id": "pconv_pm",
           "data": {
             "session": {
-              "chars": 5526.0,
+              "chars": 6120.0,
               "inputChars": 1127.0,
               "mode": "resumed",
               "profileId": "prof_claude",
@@ -1306,9 +1306,9 @@
           "data": {
             "harnessSessionId": "claude-session-1",
             "session": {
-              "chars": 4399.0,
+              "chars": 4993.0,
               "harnessSessionId": "claude-session-1",
-              "inputChars": 4399.0,
+              "inputChars": 4993.0,
               "mode": "fresh",
               "profileId": "prof_claude",
               "reason": "no earlier session",
@@ -1334,7 +1334,7 @@
           "chat_id": "pconv_pm",
           "data": {
             "session": {
-              "chars": 5526.0,
+              "chars": 6120.0,
               "inputChars": 1127.0,
               "mode": "resumed",
               "profileId": "prof_claude",
@@ -1677,9 +1677,9 @@
           "data": {
             "harnessSessionId": "claude-session-1",
             "session": {
-              "chars": 4399.0,
+              "chars": 4993.0,
               "harnessSessionId": "claude-session-1",
-              "inputChars": 4399.0,
+              "inputChars": 4993.0,
               "mode": "fresh",
               "profileId": "prof_claude",
               "reason": "no earlier session",
@@ -1705,7 +1705,7 @@
           "chat_id": "pconv_pm",
           "data": {
             "session": {
-              "chars": 5526.0,
+              "chars": 6120.0,
               "inputChars": 1127.0,
               "mode": "resumed",
               "profileId": "prof_claude",
@@ -2042,9 +2042,9 @@
           "data": {
             "harnessSessionId": "claude-session-1",
             "session": {
-              "chars": 4399.0,
+              "chars": 4993.0,
               "harnessSessionId": "claude-session-1",
-              "inputChars": 4399.0,
+              "inputChars": 4993.0,
               "mode": "fresh",
               "profileId": "prof_claude",
               "reason": "no earlier session",
@@ -2070,7 +2070,7 @@
           "chat_id": "pconv_pm",
           "data": {
             "session": {
-              "chars": 5526.0,
+              "chars": 6120.0,
               "inputChars": 1127.0,
               "mode": "resumed",
               "profileId": "prof_claude",

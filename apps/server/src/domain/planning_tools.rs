@@ -169,6 +169,16 @@ fn context_filter(input: Option<&Value>) -> Result<Map<String, Value>> {
             }
         }
     }
+    match object.get("before") {
+        None => {}
+        Some(Value::Number(number)) if number.as_i64().is_some_and(|before| before > 0) && object.get("workstreamId").is_some() => {
+            parsed.insert("before".into(), Value::Number(number.clone()));
+        }
+        Some(Value::Number(number)) if number.as_i64().is_some_and(|before| before > 0) => {
+            return Err(refuse("before", "Pages a workstream's conversation: give it with workstreamId"));
+        }
+        Some(_) => return Err(refuse("before", "Invalid input: expected a positive integer (earlierBefore from the previous read)")),
+    }
     match object.get("turn") {
         None => {}
         Some(Value::String(turn)) if turn == "full" => {
@@ -176,7 +186,7 @@ fn context_filter(input: Option<&Value>) -> Result<Map<String, Value>> {
         }
         Some(_) => return Err(refuse("turn", "Invalid input: expected \"full\"")),
     }
-    let unknown: Vec<&str> = object.keys().map(String::as_str).filter(|key| !["taskId", "query", "workstreamId", "turn"].contains(key)).collect();
+    let unknown: Vec<&str> = object.keys().map(String::as_str).filter(|key| !["taskId", "query", "workstreamId", "before", "turn"].contains(key)).collect();
     if !unknown.is_empty() {
         let quoted: Vec<String> = unknown.iter().map(|key| format!("\"{key}\"")).collect();
         let message = if unknown.len() == 1 { format!("Unrecognized key: {}", quoted[0]) } else { format!("Unrecognized keys: {}", quoted.join(", ")) };
@@ -198,7 +208,7 @@ async fn context_tool(db: &PgPool, t: &Turn, c: &Conversation, input: Option<&Va
             return Ok(json!({ "ok": true, "result": { "task": project_tasks::get_project_task_view(db, &id).await?, "history": history } }));
         }
         if let Some(workstream_id) = filter.get("workstreamId").and_then(Value::as_str) {
-            let conversation = planning_context::workstream_conversation(db, workstream_id, &t.project_id).await?.map_err(thrown)?;
+            let conversation = planning_context::workstream_conversation(db, workstream_id, &t.project_id, filter.get("before").and_then(Value::as_i64)).await?.map_err(thrown)?;
             return Ok(json!({ "ok": true, "result": conversation }));
         }
         let selection = memory::injection(db, "pm_turn", &t.id).await?;
@@ -548,4 +558,21 @@ async fn ask_tool(p: &Planning<'_>, t: &Turn, c: &Conversation, input: Option<&V
         ));
     }
     Ok(json!({ "ok": true, "result": asked }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn before_pages_a_workstream_conversation_only() {
+        let parsed = context_filter(Some(&json!({ "workstreamId": "ws_a", "before": 42 }))).unwrap();
+        assert_eq!(parsed.get("before"), Some(&json!(42)));
+        let alone = context_filter(Some(&json!({ "before": 42 }))).unwrap_err().to_string();
+        assert!(alone.contains("give it with workstreamId"), "{alone}");
+        for wrong in [json!(0), json!(-3), json!("42"), json!(1.5)] {
+            let refused = context_filter(Some(&json!({ "workstreamId": "ws_a", "before": wrong }))).unwrap_err().to_string();
+            assert!(refused.contains("Invalid planning context filter \"before\""), "{refused}");
+        }
+    }
 }
