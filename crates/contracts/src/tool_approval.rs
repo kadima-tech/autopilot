@@ -74,6 +74,9 @@ const REVIEW_WITHHELD_PROGRAMS: &[&str] = &["autopilot", "gh"];
 /// Why a review run's call was refused, said to the model; the review then reports the access as missing.
 pub const REVIEW_ACCESS_REFUSAL: &str = "A review run reads and verifies; it cannot change anything and nobody is available to approve a command. This command is not available to review runs. Do not retry it or work around it: say in your verdict which check you could not make because of it, with outcome \"blocked\".";
 
+/// Why a discovery run's call was refused, said to the model; discovery then finds the fact another read-only way or asks the platform to investigate it.
+pub const DISCOVERY_ACCESS_REFUSAL: &str = "A discovery run only reads; it cannot change anything and nobody is available to approve a command. This command is not available to discovery. Do not retry it or work around it: establish the fact another read-only way, or list it under `investigations` in discovery.json so the platform investigates it on a computer that can. Name it in `couldNotInspect` only when neither can reach it.";
+
 fn review_may_run(rule: &str) -> bool {
     let Some(words) = rule.strip_prefix("bash:") else { return true };
     let mut words = words.split_whitespace();

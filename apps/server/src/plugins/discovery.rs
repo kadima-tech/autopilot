@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use super::discovery_assess::{assess_discovery, finding, DiscoveryOutcome, DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS};
+use super::discovery_context::{project_state, PROJECT_STATE_HEADING};
 use super::native::{project_node, NativeBinding, NativePlugin, WorkflowCall};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::workflow_dispatch::{deliver_workflow_event_on, Delivered, WorkflowEvent};
@@ -23,6 +24,16 @@ const DEPENDENCIES_MAX: usize = 20;
 /// A result is sent back to the worker this many times before a person is asked.
 const ATTEMPTS_MAX: u32 = 2;
 const UNAVAILABLE_MID: &str = " could not be provided: ";
+const INVESTIGATING: &str = "Discovery asked a read-only investigation for what it could not read itself. It runs again with the findings.";
+/// Rounds of investigation one discovery may ask for before what is still unsettled blocks it.
+const INVESTIGATION_ROUNDS: u32 = 2;
+const INVESTIGATION_QUESTIONS_MAX: usize = 5;
+/// Characters of one investigation's report carried into the next discovery turn.
+const REPORT_MAX: usize = 3000;
+/// A node turn's objective holds at most this many characters.
+const OBJECTIVE_MAX: usize = 16_000;
+const FINDINGS_HEADING: &str = "## Investigation findings";
+const INVESTIGATION_ACTOR: &str = "system:discovery";
 
 /// The error a turn fails with when a repository could not be put in its workspace; `repository_unavailable_in` reads it back.
 pub fn repository_unavailable(name: &str, reason: &str) -> String {
@@ -257,7 +268,9 @@ pub async fn observe_package(db: &PgPool, project_id: &str, task_id: &str, input
 /// What `project_tasks.discovery` keeps.
 pub fn stored_record(outcome: &DiscoveryOutcome, bug: bool, constraints: &[String], updated_at: &str) -> Value {
     let blocked = outcome.verdict == "blocked";
-    let missing = blocked.then(|| outcome.blockers.iter().map(|item| item.unblock.clone().unwrap_or_else(|| item.summary.clone())).collect::<Vec<_>>().join(" "));
+    // An unreadable item with no unblock of its own is covered by the gap that asks for its access.
+    let asked = |item: &&super::discovery_assess::DiscoveryFinding| item.unblock.is_some() || item.code != "could_not_inspect";
+    let missing = blocked.then(|| outcome.blockers.iter().filter(asked).map(|item| item.unblock.clone().unwrap_or_else(|| item.summary.clone())).collect::<Vec<_>>().join(" "));
     let brief = outcome.brief.as_ref();
     let unread = |code: &str| matches!(code, "could_not_inspect" | "repo_unreadable" | "repo_not_read");
     let reproduction = brief.and_then(|brief| brief.reproduction.as_ref()).map(|reproduction| {
@@ -410,6 +423,14 @@ async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutco
     Ok(judgement(outcome.verdict, &outcome.headline, None, &delivery))
 }
 
+async fn ticket_is_bug_of(db: &PgPool, task_id: &str) -> Result<bool> {
+    let row: Option<(Option<Value>, Option<String>)> = sqlx::query_as("select external_metadata, objective from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?;
+    let Some((metadata, objective)) = row else { return Ok(false) };
+    let metadata = object(metadata.as_ref());
+    let objective = objective.map(Value::String);
+    Ok(ticket_is_bug(metadata.as_ref().and_then(|metadata| metadata.get("labels")), objective.as_ref()))
+}
+
 pub fn objective_for(task_id: &str, snapshot: &Value, payload: &Value) -> String {
     let repos = snapshot["repositories"]
         .as_array()
@@ -429,9 +450,143 @@ pub fn objective_for(task_id: &str, snapshot: &Value, payload: &Value) -> String
         "Repositories in this project. Read every one, not only the one the ticket names:".to_string(),
         if repos.is_empty() { "(none)".to_string() } else { repos },
         String::new(),
-        "Write discovery.json only. Include summary, inspected, couldNotInspect, risks, questions, touches, proposal or null, gaps, signals (ci, contracts, read per repository), reproduction or null, and options (two or more materially different approaches, or empty). Do not choose the verdict or the approach, and do not implement.".to_string(),
+        "Write discovery.json only. Include summary, inspected, couldNotInspect, risks, questions, touches, proposal or null, gaps, signals (ci, contracts, read per repository), reproduction or null, options (two or more materially different approaches, or empty), and investigations (facts only a running computer or system shows, or empty). Do not choose the verdict or the approach, and do not implement.".to_string(),
     ]
     .join("\n")
+}
+
+/// The objective a discovery turn starts from: the ticket, the findings of investigations it asked for, then the project's state from the control plane, cut at the end when too long.
+async fn turn_objective(db: &PgPool, project_id: &str, task_id: &str, snapshot: &Value, payload: &Value, findings: Option<(u32, &str)>) -> Result<String> {
+    let mut parts = vec![objective_for(task_id, snapshot, payload)];
+    if let Some((rounds, findings)) = findings {
+        parts.push(format!(
+            "Investigated: {rounds}\n\n{FINDINGS_HEADING}\nRead-only investigations answered what you listed under `investigations`. Use what they found; list a fact again only if they could not settle it.\n{}",
+            findings.trim()
+        ));
+    }
+    parts.push(project_state(db, project_id, task_id).await?);
+    Ok(js::truncate(&parts.join("\n\n"), OBJECTIVE_MAX))
+}
+
+/// The part of an objective before the project state, and the project state.
+fn split_state(objective: &str) -> (&str, &str) {
+    match objective.find(PROJECT_STATE_HEADING) {
+        Some(at) => (objective[..at].trim_end(), &objective[at..]),
+        None => (objective.trim_end(), ""),
+    }
+}
+
+/// The findings an earlier round carried, without their heading.
+fn earlier_findings(objective: &str) -> String {
+    let (before, _) = split_state(objective);
+    let Some(at) = before.find(FINDINGS_HEADING) else { return String::new() };
+    before[at + FINDINGS_HEADING.len()..].lines().skip_while(|line| !line.starts_with("### ")).collect::<Vec<_>>().join("\n")
+}
+
+/// Each `{"question","scope"?}` (or plain text) discovery listed under `investigations`.
+pub fn investigation_questions(found: &Map<String, Value>) -> Vec<(String, Option<String>)> {
+    found
+        .get("investigations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| match item {
+            Value::String(question) => Some((question.clone(), None)),
+            Value::Object(item) => item.get("question").and_then(Value::as_str).map(|question| {
+                (question.to_string(), item.get("scope").and_then(Value::as_str).map(js::trim).filter(|scope| !scope.is_empty()).map(str::to_string))
+            }),
+            _ => None,
+        })
+        .map(|(question, scope)| (js::trim(&question).to_string(), scope))
+        .filter(|(question, _)| !question.is_empty())
+        .take(INVESTIGATION_QUESTIONS_MAX)
+        .collect()
+}
+
+fn investigation_question(questions: &[(String, Option<String>)]) -> String {
+    questions
+        .iter()
+        .enumerate()
+        .map(|(index, (question, scope))| format!("{}. {question}{}", index + 1, scope.as_ref().map(|scope| format!("\n   Where to look: {scope}")).unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Starts one read-only investigation for every question and keeps the ticket in discovery, linked to it; Err is why none could start.
+async fn start_investigation(reach: &Reach<'_>, run: &Run<'_>, questions: &[(String, Option<String>)], bug: bool) -> Result<Result<(), String>> {
+    use autopilot_contracts::commands::{parse_command, CommandInput};
+    let db = reach.db;
+    let title: String = sqlx::query_scalar("select title from project_tasks where id = $1").bind(run.task_id).fetch_optional(db).await?.unwrap_or_default();
+    let asker = format!("discovery for the ticket \"{}\"", js::truncate(&title, 120));
+    let question = format!("Discovery needs these facts to judge the ticket and cannot read them itself. Establish each one, read-only:\n{}", investigation_question(questions));
+    let mut payload = crate::domain::agent_threads::investigation_task(db, run.project_id, &asker, &js::truncate(&format!("Discovery: {title}"), 200), &question, None).await?;
+    let target = project_node(db, run.project_id, DISCOVERY_AGENT).await?;
+    if let Ok(harness) = crate::domain::task_worker::node_turn_harness(db, run.project_id, target.as_ref(), "Discovery").await? {
+        payload.insert("adapter".into(), json!(harness.adapter));
+        payload.extend(harness.model.map(|model| ("model".to_string(), json!(model))));
+        payload.extend(harness.profile_id.map(|profile| ("profileId".to_string(), json!(profile))));
+    }
+    let input = match parse_command("task.create", Some(&Value::Object(payload))) {
+        Ok(CommandInput::TaskCreate(input)) => input,
+        Ok(_) => return Ok(Err("the investigation could not be described".into())),
+        Err(error) => return Ok(Err(error.message().to_string())),
+    };
+    let created = match crate::domain::tasks::create_task(reach, &input, INVESTIGATION_ACTOR).await? {
+        Ok(created) => created,
+        Err(error) => return Ok(Err(error)),
+    };
+    let Some(workstream_id) = created.get("workstreamId").and_then(Value::as_str) else { return Ok(Err("no investigation workstream was created".into())) };
+    let mut record = autopilot_contracts::discovery::fresh_discovery("discovering", Some(workstream_id), bug, &js::now_iso());
+    record.summary = INVESTIGATING.to_string();
+    record.asked = questions.iter().map(|(question, _)| js::truncate(question, 400)).collect();
+    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(run.task_id).bind(record.stored()).execute(db).await?;
+    Ok(Ok(()))
+}
+
+/// When the investigation a discovery is waiting on ends, discovery runs again with its report; false when no discovery waits on it.
+pub async fn investigation_ended(reach: &Reach<'_>, workstream_id: &str, run_id: &str, error: Option<&str>) -> Result<bool> {
+    let db = reach.db;
+    let waiting: Option<(String, String)> = sqlx::query_as(
+        "select id, project_id from project_tasks where discovery->>'status' = 'discovering' and discovery->>'workstreamId' = $1 limit 1",
+    )
+    .bind(workstream_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((task_id, project_id)) = waiting else { return Ok(false) };
+    let previous: Option<String> =
+        sqlx::query_scalar("select objective from node_turns where project_task_id = $1 and agent = $2 order by created_at desc limit 1").bind(&task_id).bind(DISCOVERY_AGENT).fetch_optional(db).await?;
+    let previous = previous.unwrap_or_default();
+    let reply: Option<Option<String>> = sqlx::query_scalar(
+        "select payload->>'text' from events where chat_surface = 'workstream' and chat_id = $1 and turn_id = $2 and type = 'agent.message' order by seq desc limit 1",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .fetch_optional(db)
+    .await?;
+    let report = reply.flatten().map(|text| js::trim(&text).to_string()).filter(|text| !text.is_empty());
+    let report = report.unwrap_or_else(|| format!("The investigation ended without a report{}.", error.map(|error| format!(": {error}")).unwrap_or_default()));
+    let rounds = ticket_line(&previous, "Investigated").and_then(|rounds| rounds.parse::<u32>().ok()).unwrap_or(0) + 1;
+    let findings = format!("{}\n\n### Round {rounds} (investigation {workstream_id})\n{}", earlier_findings(&previous), js::truncate(&report, REPORT_MAX));
+    let payload = json!({ "actorId": ticket_line(&previous, "Actor"), "trigger": ticket_line(&previous, "Trigger") });
+    let target = project_node(db, &project_id, DISCOVERY_AGENT).await?;
+    let harness = crate::domain::task_worker::node_turn_harness(db, &project_id, target.as_ref(), "Discovery").await?;
+    let snapshot = observe_package(db, &project_id, &task_id, &ObserveInput::default()).await?;
+    let (Ok(harness), Ok(snapshot)) = (harness, snapshot) else {
+        let run = Run { project_id: &project_id, task_id: &task_id, payload: &payload, step: None };
+        let outcome = needs_human("Discovery could not run again with the investigation's findings: no harness can run it in this project.");
+        emit_outcome(reach, &run, &outcome, false, &[]).await?;
+        return Ok(true);
+    };
+    let turn = json!({
+        "agent": DISCOVERY_AGENT,
+        "projectId": project_id,
+        "projectTaskId": task_id,
+        "title": js::truncate(&format!("Discovery: {}", snapshot["package"]["title"].as_str().unwrap_or_default()), 200),
+        "objective": turn_objective(db, &project_id, &task_id, &snapshot, &payload, Some((rounds, &findings))).await?,
+        "instructions": [DISCOVERY_INSTRUCTIONS],
+    });
+    crate::domain::node_turns::enqueue_on_harness(db, turn, harness).await.map_err(anyhow::Error::msg)?;
+    Ok(true)
 }
 
 fn ticket_line(objective: &str, label: &str) -> Option<String> {
@@ -488,7 +643,7 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
         "projectId": project_id,
         "projectTaskId": task_id,
         "title": title,
-        "objective": objective_for(&task_id, &snapshot, payload),
+        "objective": turn_objective(reach.db, project_id, &task_id, &snapshot, payload, None).await?,
         "instructions": [DISCOVERY_INSTRUCTIONS],
     });
     crate::domain::node_turns::enqueue_on_harness(reach.db, turn, harness).await.map_err(anyhow::Error::msg)?;
@@ -498,10 +653,12 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
 /// The turn's own objective plus what was wrong with the last result, so the worker fixes exactly that.
 fn correction_objective(objective: &str, attempt: u32, error: &str, previous: &Value) -> String {
     let shown = js::truncate(&serde_json::to_string_pretty(previous).unwrap_or_default(), 6000);
-    let base = objective.lines().filter(|line| !line.starts_with("Attempt: ")).collect::<Vec<_>>().join("\n");
-    format!(
-        "{base}\nAttempt: {attempt}\n\nYour previous discovery.json was rejected. The exact problem: {error}\nFix that, keep what was right, and write discovery.json again in the allowed format. If you could not read something, record that as unreadable instead of guessing.\n\nPrevious discovery.json:\n{shown}"
-    )
+    let (base, state) = split_state(objective);
+    let base = base.lines().filter(|line| !line.starts_with("Attempt: ")).collect::<Vec<_>>().join("\n");
+    let corrected = format!(
+        "{base}\nAttempt: {attempt}\n\nYour previous discovery.json was rejected. The exact problem: {error}\nFix that, keep what was right, and write discovery.json again in the allowed format. If you could not read something, record that as unreadable instead of guessing.\n\nPrevious discovery.json:\n{shown}\n\n{state}"
+    );
+    js::truncate(corrected.trim_end(), OBJECTIVE_MAX)
 }
 
 /// Sends a malformed result back once with its exact error; only a second failure reaches a person.
@@ -549,6 +706,21 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
         return reject_result(reach, &run, &objective, attempt, error, &Value::Null, false).await;
     };
     let found = output.as_object().cloned().unwrap_or_default();
+    let asked = investigation_questions(&found);
+    let rounds = ticket_line(&objective, "Investigated").and_then(|rounds| rounds.parse::<u32>().ok()).unwrap_or(0);
+    let mut unsettled: Vec<String> = Vec::new();
+    if !asked.is_empty() {
+        let bug = ticket_is_bug_of(reach.db, &task_id).await?;
+        let why = if rounds >= INVESTIGATION_ROUNDS {
+            format!("{rounds} investigations did not settle it")
+        } else {
+            match start_investigation(reach, &run, &asked, bug).await? {
+                Ok(()) => return Ok(json!({ "pending": true, "headline": INVESTIGATING })),
+                Err(reason) => format!("no investigation could start: {reason}"),
+            }
+        };
+        unsettled = asked.iter().map(|(question, _)| format!("{question} ({why})")).collect();
+    }
     let mut snapshot = match observe_package(reach.db, &project_id, &task_id, &found_input(&found)).await? {
         Ok(snapshot) => snapshot,
         Err(error) => return emit_outcome(reach, &run, &needs_human(&error), false, &[]).await,
@@ -560,6 +732,11 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
         if let Some(list) = found.get(key).filter(|list| list.is_array()) {
             snapshot[key] = json!(strings(list));
         }
+    }
+    if !unsettled.is_empty() {
+        let mut unread = strings(&snapshot["couldNotInspect"]);
+        unread.extend(unsettled);
+        snapshot["couldNotInspect"] = json!(unread);
     }
     let bug = snapshot["package"]["bug"] == json!(true);
     match assess_discovery(&snapshot) {
@@ -598,5 +775,31 @@ impl NativePlugin for DiscoveryPlugin {
 
     fn turn_result<'a>(&'a self, reach: &'a Reach<'a>, result: &'a Value) -> BoxFuture<'a, Result<Value>> {
         on_discovery_result(reach, result).boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn investigations_are_questions_with_where_to_look() {
+        let found = json!({ "investigations": [{ "question": " Is Docker installed? ", "scope": "the Mac Studio" }, "Does loopback TCP connect?", { "scope": "no question" }, 3] });
+        let asked = investigation_questions(found.as_object().unwrap());
+        assert_eq!(asked, vec![("Is Docker installed?".to_string(), Some("the Mac Studio".to_string())), ("Does loopback TCP connect?".to_string(), None)]);
+        assert_eq!(investigation_question(&asked), "1. Is Docker installed?\n   Where to look: the Mac Studio\n2. Does loopback TCP connect?");
+        assert!(investigation_questions(&Map::new()).is_empty());
+    }
+
+    #[test]
+    fn findings_carry_into_the_next_round_and_the_state_stays_last() {
+        let objective = format!("Ticket: t\n\nInvestigated: 1\n\n{FINDINGS_HEADING}\nUse them.\n### Round 1 (investigation ws_1)\nDocker 27.\n\n{PROJECT_STATE_HEADING}\nplaybook");
+        assert_eq!(earlier_findings(&objective), "### Round 1 (investigation ws_1)\nDocker 27.");
+        assert_eq!(earlier_findings("Ticket: t"), "");
+        let corrected = correction_objective(&objective, 2, "bad shape", &json!({}));
+        assert!(corrected.ends_with("playbook") && corrected.contains("Attempt: 2") && corrected.contains("Docker 27."), "{corrected}");
+        let long = format!("Ticket: t\n\n{PROJECT_STATE_HEADING}\n{}", "x".repeat(OBJECTIVE_MAX));
+        let cut = correction_objective(&long, 2, "bad shape", &json!({}));
+        assert!(cut.encode_utf16().count() <= OBJECTIVE_MAX && cut.contains("The exact problem: bad shape"), "the project state is cut, not the correction");
     }
 }

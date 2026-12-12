@@ -521,7 +521,11 @@ async fn turn(
             }
             opened
         };
-        crate::workspace::checkout_repositories(&worktree, repositories, &access, &noting).await?;
+        let (env, config) = crate::workspace::checkout_repositories(&worktree, repositories, &access, &noting).await?;
+        if git_env.is_empty() {
+            git_env = env;
+            git_config = config;
+        }
     }
     crate::desktop::register_run(&lease.run_id, &lease.workstream_id, &worktree).await;
     let redacting = sink.clone();

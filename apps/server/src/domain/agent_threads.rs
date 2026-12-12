@@ -534,11 +534,14 @@ pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &An
     Ok(json!({ "threadId": thread_id, "exchangeId": exchange_id, "status": status, "duplicate": false }))
 }
 
-/// It may read everything it can reach; it may not change anything.
-pub const INVESTIGATION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: look at anything you need, but never write. You have no branch and no change request, and your working directory is a scratch area.\n\nYou may read: clone the project's repositories (listed below) shallow into your working directory and read them (`git clone --depth 1`, `git fetch`, `git log`, `git show`, `git diff`, `git blame`, `git ls-remote`); read forge state with `gh` (`gh pr view|list`, `gh issue view|list`, `gh run view|list`, `gh api` with GET); gather evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); and use any other read-only tool you have. Ask for access with `autopilot investigate request` when something is out of reach.\n\nYou must not write: no `git push`, no commit to a project repository, no pull request, issue, comment, review or label, no deploy, restart, migration or other change to a running system, no non-GET request, and no write query. If answering needs one of those, say so in your report instead.\n\nDo not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to the project manager: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
+/// It may read everything it can reach; it may not change anything. `{asker}` is who asked.
+const INVESTIGATION_NOTE: &str = "Autopilot: {asker} (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: look at anything you need, but never write. You have no branch and no change request, and your working directory is a scratch area.\n\nYou may read: clone the project's repositories (listed below) shallow into your working directory and read them (`git clone --depth 1`, `git fetch`, `git log`, `git show`, `git diff`, `git blame`, `git ls-remote`); read forge state with `gh` (`gh pr view|list`, `gh issue view|list`, `gh run view|list`, `gh api` with GET); gather evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); and use any other read-only tool you have. Ask for access with `autopilot investigate request` when something is out of reach.\n\nYou must not write: no `git push`, no commit to a project repository, no pull request, issue, comment, review or label, no deploy, restart, migration or other change to a running system, no non-GET request, and no write query. If answering needs one of those, say so in your report instead.\n\nDo not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to {asker}: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
 
-pub fn investigation_objective(question: &str, scope: Option<&str>, repositories: &[(String, Option<String>)]) -> String {
-    let mut brief = INVESTIGATION_NOTE.to_string();
+/// Who asked an investigation, as its brief names them.
+pub const PM_ASKER: &str = "the project manager";
+
+pub fn investigation_objective(asker: &str, question: &str, scope: Option<&str>, repositories: &[(String, Option<String>)]) -> String {
+    let mut brief = INVESTIGATION_NOTE.replace("{asker}", asker);
     if !repositories.is_empty() {
         brief.push_str("\n\n## Repositories");
         for (name, url) in repositories {
@@ -550,6 +553,17 @@ pub fn investigation_objective(question: &str, scope: Option<&str>, repositories
         brief.push_str(&format!("\n\n## Scope\n{scope}"));
     }
     brief
+}
+
+/// What `task.create` starts a read-only investigation with; the caller adds the harness or computer that runs it.
+pub async fn investigation_task(db: &PgPool, project_id: &str, asker: &str, title: &str, question: &str, scope: Option<&str>) -> sqlx::Result<Map<String, Value>> {
+    let repositories: Vec<_> = crate::domain::repo_switch::project_repos(db, project_id).await?.into_iter().map(|repo| (repo.name, repo.remote_url)).collect();
+    let mut payload = Map::new();
+    payload.insert("projectId".into(), json!(project_id));
+    payload.insert("title".into(), json!(title));
+    payload.insert("objective".into(), json!(investigation_objective(asker, question, scope, &repositories)));
+    payload.insert("investigation".into(), json!(true));
+    Ok(payload)
 }
 
 /// Its first run is the open question; the run's final message returns to the PM as the reply and starts its next turn.

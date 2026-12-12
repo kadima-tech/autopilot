@@ -26,20 +26,25 @@ A split lists at least two packages. Each one names the repository it targets an
 
 When there are materially different ways to solve the package, list them as `options` so the user chooses; you do not choose. Materially different means one leaves manual steps for a person (database operations, console clicks, a runbook) where another does not, or they carry clearly different risk or scope. Each option is `{"title","changes","manualSteps":[every step a person still does by hand],"repositories":[every repository it touches],"size":"small|medium|large","risk","violates":[a constraint the ticket states that it breaks, quoted exactly]}`. List at least two, or none: a single clear approach is no option.
 
+Find out what you need instead of stopping at it. Read GitHub for the project's repositories with `gh`, read-only: the default branch's CI (`gh run list --branch <branch>`, `gh run view`), pull requests (`gh pr list|view|checks`) and issues (`gh issue list|view`). Run the project's builds and tests when they settle a question. The control plane's state for this project (the playbook, this ticket and its earlier discovery, other tickets, workstreams with their latest run, the computers) is in your objective under "Project state"; read it there. You never write: no commit, push, comment, label or other change, and a command that is refused stays refused.
+
+A fact only a running computer or system shows, such as whether a worker machine has Docker or allows loopback TCP, or a failure that has to be reproduced where it happens, is not missing access. List it under `investigations`; the platform runs a read-only investigation on a computer that can answer and runs discovery again with its findings. Do not also list it in `couldNotInspect`.
+
 When the work needs a repository the project does not have, or a credential or access you lack, record it as a gap and attach what the user can grant, so it is requested before work starts: `{"kind":"repository","summary","unblock","request":{"kind":"repository","forge":"github","fullName":"owner/name"}}` for a repository, or `{"kind":"credential","summary","unblock","request":{"kind":"config","key":"STRIPE_API_KEY","name":"Stripe API key","purpose":"why","scope":"project","secret":true}}` for a value.
 
 ## Format
 
-Every repository of the project is already checked out at its default branch in your working directory, in a folder named after the repository. Read the code there; do not clone, fetch or call `gh` yourself, and do not use stale copies elsewhere on the machine.
+Every repository of the project is already checked out at its default branch in your working directory, in a folder named after the repository. Read the code there; do not clone or fetch, and do not use stale copies elsewhere on the machine.
 
 Write `discovery.json` as one JSON object. The server rejects any other shape, and then asks you to fix it. Allowed values, exactly:
 - `touches`: a list of `{"repoId","summary","dependsOnRepoIds":[repoId…]}`; `repoId` is the id given in the repository list.
 - `dependencies`: a list of `{"id","title","kind":"ticket"|"work","blocks":true|false,"repoId"?}`. Leave it out when there are none.
 - `gaps`: a list of `{"kind":"credential"|"access"|"repository"|"decision","summary","unblock"?,"request"?}`. No other kind exists; never invent one.
 - `signals`: a list of `{"repoId","read":"read"|"unreadable"|"not_tried","unreadReason"?,"ci":"green"|"red"|"pending"|"none"|"unknown","contracts":"ok"|"broken"|"none"|"unknown"}`.
+- `investigations`: a list of `{"question","scope"?}`: one fact each, and where to look (a computer, an app, a log, a port).
 - `inspected`, `couldNotInspect`, `risks` and `questions` are lists of text.
 
-If you could not read a repository or a part of one, say so honestly: set `"read":"unreadable"` with `unreadReason` in its `signals` entry and name it in `couldNotInspect`. That is a valid, complete answer; a guess is not. If a list has nothing to say, use `[]`."#;
+`couldNotInspect` is for what neither you nor an investigation can read. Name each item so a person knows what to supply (the system, the computer or the credential that has it), and add a gap with its `request` when one exists. If you could not read a repository or a part of one, say so honestly: set `"read":"unreadable"` with `unreadReason` in its `signals` entry and name it in `couldNotInspect`. That is a valid, complete answer; a guess is not. If a list has nothing to say, use `[]`."#;
 
 const CI: &[&str] = &["green", "red", "pending", "none", "unknown"];
 const CONTRACTS: &[&str] = &["ok", "broken", "none", "unknown"];
@@ -832,8 +837,10 @@ fn decide(snapshot: &DiscoverySnapshot) -> DiscoveryOutcome {
     if snapshot.inspected.is_empty() {
         reasons.push(finding("uninspected", "Discovery has not recorded what it inspected.", "blocked", Some("Inspect the repositories and record what was read.".into())));
     }
+    let asks_for_access = snapshot.gaps.iter().any(|gap| gap.kind != "decision" && gap.unblock.is_some());
     for item in &snapshot.could_not_inspect {
-        reasons.push(finding("could_not_inspect", format!("Could not inspect {item}."), "blocked", Some("Inspect it, or name the access that would make it readable.".into())));
+        let unblock = (!asks_for_access).then(|| format!("Tell discovery where {item} can be read (the computer, system or account that has it), then run discovery again."));
+        reasons.push(finding("could_not_inspect", format!("Could not inspect {item}."), "blocked", unblock));
     }
     if let Target::Blocked(found) | Target::Human(found) = &target {
         if !reasons.iter().any(|item| item.code == found.code && item.summary == found.summary) {
@@ -1213,6 +1220,19 @@ mod tests {
         assert!(judged.reasons.iter().any(|item| item.code == "ci_red" && item.effect == "note"));
         assert!(judged.questions.contains(&"Which queue library?".to_string()));
         assert_eq!(judged.withheld_split.map(|split| split.len()), Some(2));
+    }
+
+    #[test]
+    fn an_unreadable_item_names_what_a_person_can_supply() {
+        let blocked = outcome(snap(json!({ "couldNotInspect": ["the staging queue"] })));
+        let unblock = blocked.blockers[0].unblock.clone().unwrap();
+        assert!(unblock.contains("the staging queue") && unblock.contains("computer, system or account"), "{unblock}");
+        let gap = json!([{ "kind": "credential", "summary": "Needs the queue key.", "unblock": "Store QUEUE_KEY." }]);
+        let covered = outcome(snap(json!({ "couldNotInspect": ["the staging queue"], "gaps": gap })));
+        let item = covered.blockers.iter().find(|item| item.code == "could_not_inspect").unwrap();
+        assert_eq!(item.unblock, None, "the gap already says what to grant");
+        let missing = crate::plugins::discovery::stored_record(&covered, false, &[], "now")["missingAccess"].clone();
+        assert_eq!(missing, json!("Store QUEUE_KEY."));
     }
 
     #[test]

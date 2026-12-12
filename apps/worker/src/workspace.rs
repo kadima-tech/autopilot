@@ -120,7 +120,7 @@ async fn is_repository(dir: &Path) -> bool {
 }
 
 /// Environment variables and per-command git config entries for one git client.
-type GitParts = (Vec<(String, String)>, Vec<(String, String)>);
+pub type GitParts = (Vec<(String, String)>, Vec<(String, String)>);
 
 /// Credential values live only in the child's environment; config entries travel through `GIT_CONFIG_*`.
 fn git_access_parts(access: Option<&ForgeGitAccess>) -> GitParts {
@@ -1097,18 +1097,23 @@ async fn materialise_design_file(worktree: &Path, relative: Option<&str>, body: 
 }
 
 /// Each repository cloned (shallow, at its branch) into a folder of its name under `workspace`, for reading. A repository that cannot be provided fails with its name and the reason; nothing is left half-cloned.
+/// Returns the environment and git config of the first repository that carried a credential, so the harness reads the forge (its CI, pull requests and issues) as the same identity.
 pub async fn checkout_repositories(
     workspace: &Path,
     repositories: &[autopilot_contracts::worker::LeaseRepository],
     credential_for: &(dyn Fn(&LeaseGitForge) -> Option<ForgeGitAccess> + Sync),
     on_progress: &(dyn Fn(&str) + Sync),
-) -> anyhow::Result<()> {
+) -> anyhow::Result<GitParts> {
+    let mut forge_reads: Option<GitParts> = None;
     for repository in repositories {
         let folder = autopilot_contracts::worker::repository_folder(&repository.name);
         let target = workspace.join(&folder);
         remove_path(&target).await;
         let access = credential_for(&repository.forge);
         let (env, config) = git_access_parts(access.as_ref());
+        if access.is_some() && forge_reads.is_none() {
+            forge_reads = Some((env.clone(), config.clone()));
+        }
         let env = expanded_git_env(&env, &config);
         on_progress(&format!("Checking out {} ({})", repository.name, repository.branch));
         let cloned = git_with_env(
@@ -1122,7 +1127,7 @@ pub async fn checkout_repositories(
             bail!("Repository {} could not be provided: {}", repository.name, git_failure(&err));
         }
     }
-    Ok(())
+    Ok(forge_reads.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -1857,8 +1862,13 @@ mod git_access_tests {
             forge: LeaseGitForge { url: url.into(), access: None, refresh_url: None },
         };
         let none = |_: &LeaseGitForge| None;
-        checkout_repositories(&workspace, &[repo("app", &url, "main")], &none, &|_| {}).await.unwrap();
+        let (env, _) = checkout_repositories(&workspace, &[repo("app", &url, "main")], &none, &|_| {}).await.unwrap();
         assert_eq!(tokio::fs::read_to_string(workspace.join("app/README.md")).await.unwrap(), "hello\n");
+        assert!(env.is_empty(), "no credential, nothing for the harness");
+
+        let token = |_: &LeaseGitForge| Some(ForgeGitAccess { env: [("GH_TOKEN".to_string(), "tok".to_string())].into_iter().collect(), config: Vec::new() });
+        let (env, _) = checkout_repositories(&workspace, &[repo("app", &url, "main")], &token, &|_| {}).await.unwrap();
+        assert!(env.contains(&("GH_TOKEN".to_string(), "tok".to_string())), "the harness reads the forge as the identity that cloned");
 
         let missing = format!("file://{}/nowhere.git", root.path().display());
         let err = checkout_repositories(&workspace, &[repo("web", &missing, "main")], &none, &|_| {}).await.unwrap_err().to_string();
