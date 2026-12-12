@@ -18,15 +18,20 @@ on:
 # still going for the older commit. An older run can then never publish after
 # a newer one and leave `latest` on the older image, and no runner time goes to
 # an image that is replaced as soon as it is pushed. A superseded main commit
-# gets no image of its own; deploys follow `latest`.
+# may keep a SHA tag but never becomes `latest`; deploys follow `latest`.
 concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: true
 
-# Docker's layer cache, in GitHub's Actions cache, one scope per image.
+# Images are pushed for every event but a pull request, and only where the
+# registry variables are set: forks build and test but publish nothing.
 env:
-  CACHE_API: type=gha,scope=autopilot-api
-  CACHE_WORKER: type=gha,scope=autopilot-worker
+  PUBLISH: ${{ github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != '' }}
+  REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_REPOSITORY }}
+  IMAGE_TAGS: |
+    type=sha,format=long,prefix=
+    type=raw,value=latest,enable={{is_default_branch}}
+    type=semver,pattern={{version}}
 
 # The Rust caches are saved by main only: a pull request restores main's and
 # skips the upload, which is slow and is never read by anything but that
@@ -132,7 +137,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
           # Installed plugins are WebAssembly components (crates/plugin-sdk).
           targets: wasm32-wasip2
       # pglite-rs-sys downloads the PGlite engine into ~/.cache/pglite-rs from
@@ -142,89 +146,209 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: server
           key: pglite-engine
           cache-directories: ~/.cache/pglite-rs
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       # The example plugins and the runner's probe, and the runner the server
       # starts them in: the tests that install them need both, and fail
       # rather than skip when either is missing.
       - run: node scripts/wasm-plugins.mjs
       - run: cargo build -p autopilot-plugin-runner
-      - run: cargo test -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk
+      - run: cargo nextest run -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk
         env:
           AUTOPILOT_REQUIRE_WASM_PLUGINS: "1"
-      - run: cargo clippy -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk --all-targets -- -D warnings
+      # nextest does not run doc-tests.
+      - run: cargo test --doc -p autopilot-server -p autopilot-plugin-sdk
 
-  smoke:
+  # Restores server-rust's cache (build scripts, proc macros and the PGlite
+  # engine) and saves none of its own.
+  server-clippy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 22
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+          shared-key: server
+          key: pglite-engine
+          cache-directories: ~/.cache/pglite-rs
+      - run: cargo clippy -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk --all-targets -- -D warnings
+
+  # Per architecture, on a runner of that architecture: the release binaries,
+  # built on the runner (Ubuntu 24.04, glibc 2.39; the images' Debian 13 has
+  # 2.41), then both images from them, smoke-tested, then pushed by digest.
+  # Not gated on the tests: promote only tags what they passed.
+  images:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install zlib headers
+        run: dpkg -s zlib1g-dev >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq zlib1g-dev; }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: release-${{ matrix.arch }}
+          cache-directories: ~/.cache/pglite-rs
+      - run: cargo build --release --locked -p autopilot-worker -p autopilot-server -p autopilot-plugin-runner
+      - name: Collect the binaries
+        run: |
+          mkdir -p dist/bin
+          cp target/release/autopilot-worker target/release/autopilot-server target/release/autopilot-plugin-runner dist/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autopilot-linux-${{ matrix.arch }}
+          path: dist/bin
+          retention-days: 7
       - uses: docker/setup-buildx-action@v3
-      # The same daily value as publish, so both reuse the harness-CLI layer.
+      # The date, so the harness-CLI layer re-resolves `latest` once a day.
       - id: day
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-      # Both images in one invocation (deploy/docker/docker-bake.hcl): they
-      # build in parallel and share the one Rust compile.
-      - name: Build api and worker (amd64)
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: autopilot
+          tags: ${{ env.IMAGE_TAGS }}
+      - name: Build api and worker
         uses: docker/bake-action@v6
         env:
           AUTOPILOT_COMMIT: ${{ github.sha }}
           HARNESS_CLI_REFRESH: ${{ steps.day.outputs.date }}
+          PLATFORM: linux/${{ matrix.arch }}
+          BINARIES: dist/bin
         with:
-          files: deploy/docker/docker-bake.hcl
+          source: .
+          files: |
+            deploy/docker/docker-bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
           targets: smoke
           load: true
           set: |
-            api.cache-from=${{ env.CACHE_API }}
-            worker.cache-from=${{ env.CACHE_WORKER }}
+            api.cache-from=type=gha,scope=autopilot-api-${{ matrix.arch }}
+            worker.cache-from=type=gha,scope=autopilot-worker-${{ matrix.arch }}
       - run: deploy/docker/smoke-test.sh autopilot-api:smoke autopilot-worker:smoke
+      - if: env.PUBLISH == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - if: env.PUBLISH == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+      - if: env.PUBLISH == 'true'
+        run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
+      - name: Push api and worker by digest
+        id: push
+        if: env.PUBLISH == 'true'
+        uses: docker/bake-action@v6
+        env:
+          AUTOPILOT_COMMIT: ${{ github.sha }}
+          HARNESS_CLI_REFRESH: ${{ steps.day.outputs.date }}
+          PLATFORM: linux/${{ matrix.arch }}
+          BINARIES: dist/bin
+        with:
+          source: .
+          files: |
+            deploy/docker/docker-bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
+          targets: smoke
+          set: |
+            api.output=type=image,name=${{ env.REGISTRY }}/autopilot-api,push-by-digest=true,name-canonical=true,push=true
+            worker.output=type=image,name=${{ env.REGISTRY }}/autopilot-worker,push-by-digest=true,name-canonical=true,push=true
+            api.cache-from=type=gha,scope=autopilot-api-${{ matrix.arch }}
+            worker.cache-from=type=gha,scope=autopilot-worker-${{ matrix.arch }}
+            api.cache-to=type=gha,scope=autopilot-api-${{ matrix.arch }},ignore-error=true
+            worker.cache-to=type=gha,scope=autopilot-worker-${{ matrix.arch }},ignore-error=true
+      - name: Record the digests
+        if: env.PUBLISH == 'true'
+        env:
+          METADATA: ${{ steps.push.outputs.metadata }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          for target in api worker; do
+            jq -er --arg t "$target" '.[$t]["containerimage.digest"]' <<<"$METADATA" > "$RUNNER_TEMP/digests/$target-${{ matrix.arch }}"
+          done
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests
+          retention-days: 1
 
+  # Both architectures under the commit's SHA, as soon as both are pushed.
   publish:
-    # Forks without the registry variables build and test but publish nothing.
     if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
-    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, smoke]
+    needs: [images]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    strategy:
-      matrix:
-        target: [api, worker]
-    env:
-      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_REPOSITORY }}/autopilot-${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
       - run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - id: day
-        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Tag the multi-arch images with the commit
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          for target in api worker; do
+            image="$REGISTRY/autopilot-$target"
+            docker buildx imagetools create -t "$image:$GITHUB_SHA" \
+              "$image@$(cat "$target-amd64")" "$image@$(cat "$target-arm64")"
+          done
+
+  # The remaining tags (`latest`, the version) once every test has passed.
+  promote:
+    if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
+    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, server-clippy, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
+      - uses: docker/setup-buildx-action@v3
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=sha,format=long,prefix=
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            AUTOPILOT_COMMIT=${{ github.sha }}
-            HARNESS_CLI_REFRESH=${{ steps.day.outputs.date }}
-          cache-from: ${{ matrix.target == 'api' && env.CACHE_API || env.CACHE_WORKER }}
-          cache-to: ${{ matrix.target == 'api' && env.CACHE_API || env.CACHE_WORKER }},mode=max
+          images: |
+            ${{ env.REGISTRY }}/autopilot-api
+            ${{ env.REGISTRY }}/autopilot-worker
+          tags: ${{ env.IMAGE_TAGS }}
+      - name: Tag the tested images
+        run: |
+          for target in api worker; do
+            image="$REGISTRY/autopilot-$target"
+            mapfile -t tags < <(jq -r --arg prefix "$image:" '.tags[] | select(startswith($prefix))' <<<"$DOCKER_METADATA_OUTPUT_JSON")
+            args=()
+            for tag in "${tags[@]}"; do args+=(-t "$tag"); done
+            docker buildx imagetools create "${args[@]}" "$image:$GITHUB_SHA"
+          done

@@ -328,15 +328,22 @@ needs the `repo` scope (the default the OAuth flow asks for).
 
 ## Build the images
 
-CI builds them: `.github/workflows/images.yml` typechecks and tests, builds both
-targets and runs `deploy/docker/smoke-test.sh` against them on every pull request
-and push. On `main` (and `v*` tags) it pushes multi-arch (`linux/amd64`,
-`linux/arm64`) images to the Google Artifact Registry repository named by
-the `GCP_*` repository variables, tagged with the full commit SHA and
-`latest` (plus the version for tags). Deploy a SHA tag to know exactly what runs.
-A newer push cancels the run still going for an older commit on the same
-branch, so `latest` is always the newest commit, and a commit pushed over before
-its run finished has no SHA tag of its own.
+CI builds them: `.github/workflows/images.yml` builds the release binaries on
+an amd64 and an arm64 runner, builds both targets from them on each
+(`--build-context binaries=…`, so the image build compiles nothing) and runs
+`deploy/docker/smoke-test.sh` against them, on every pull request and push,
+alongside the typecheck and tests. On `main` (and `v*` tags) it pushes the
+multi-arch (`linux/amd64`, `linux/arm64`) images to the Google Artifact
+Registry repository named by the `GCP_*` repository variables, tagged with the
+full commit SHA as soon as both architectures pass the smoke test, then adds
+`latest` (plus the version for tags) once every test has passed. A SHA tag can
+therefore exist for a commit whose tests failed; `latest` and version tags
+never point at one. Deploy a SHA tag to know exactly what runs. A newer push
+cancels the run still going for an older commit on the same branch, so
+`latest` is always the newest commit, and a commit pushed over before its run
+finished has no `latest` and may have no SHA tag. Each run's binaries are also
+kept for a week as the `autopilot-linux-amd64` and `autopilot-linux-arm64`
+artifacts.
 
 The smoke test runs anywhere with Docker, so the published images can be checked
 on another machine before deploying:
@@ -348,7 +355,7 @@ deploy/docker/smoke-test.sh $REG/autopilot-api:<sha> $REG/autopilot-worker:<sha>
 CI authenticates to Google Cloud with workload identity federation
 (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`) and pushes to
 `GCP_REGION`, `GCP_PROJECT_ID` and `GCP_REPOSITORY`. A fork without those
-variables still runs every check; only the publish job fails.
+variables still runs every check and publishes nothing.
 
 To build by hand, use an Apple Silicon Mac (native arm64) or anywhere with
 buildx, and push to any registry you can reach:
