@@ -520,12 +520,32 @@ paths:
                         containers: { type: integer, description: How many containers run it. }
                         runtimes: { type: array, items: { type: string }, description: The computers it runs on, by name. }
                       required: [name, image, managed, shared, engine, env, state, detail, workstreams, containers, runtimes]
-                required: [projectId, file, problem, services]
+                  computers:
+                    type: array
+                    description: >-
+                      The approved computers and whether each can run the services. A computer whose worker
+                      found no working Docker (installed, running, a published loopback port answering) is
+                      not leased the workstreams of a project whose services Autopilot runs.
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        online: { type: boolean }
+                        ready: { type: boolean, description: Docker works there, so it can run the project's services and is leased its workstreams. }
+                        problem: { type: [string, "null"], description: Why it cannot, and how to fix it. }
+                      required: [name, online, ready, problem]
+                required: [projectId, file, problem, services, computers]
               example:
                 projectId: proj_notes
                 file: null
                 problem: null
                 services: []
+                computers:
+                  - { name: Mac Studio, online: true, ready: true, problem: null }
+                  - name: build-box
+                    online: false
+                    ready: false
+                    problem: "Docker is not installed on this computer. Install Docker Desktop, OrbStack or Colima (`brew install colima docker && colima start`) on macOS, or Docker Engine on Linux (https://docs.docker.com/engine/install/), then restart the worker"
         "404":
           description: No project has that id.
           content:

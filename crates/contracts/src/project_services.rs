@@ -890,5 +890,7 @@ services:
         assert!(view.declares_services());
         let (unused, _) = declaration("p", "compose.yaml", "services:\n  cache:\n    image: redis:7\n", None);
         assert!(!unused.declares_services());
+        let ready = ServiceComputerView { name: "Mac Studio".into(), online: true, ready: true, problem: None };
+        assert_eq!(serde_json::to_value(&ready).unwrap(), serde_json::json!({ "name": "Mac Studio", "online": true, "ready": true, "problem": null }));
     }
 }
