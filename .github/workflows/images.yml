@@ -160,12 +160,11 @@ jobs:
       - run: cargo nextest run -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk
         env:
           AUTOPILOT_REQUIRE_WASM_PLUGINS: "1"
-      # nextest does not run doc-tests.
-      - run: cargo test --doc -p autopilot-server -p autopilot-plugin-sdk
 
-  # Restores server-rust's cache (build scripts, proc macros and the PGlite
+  # The doc-tests, which nextest does not run, and clippy, beside server-rust:
+  # it restores that job's cache (dependencies, build scripts and the PGlite
   # engine) and saves none of its own.
-  server-clippy:
+  server-doctests-clippy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -178,6 +177,7 @@ jobs:
           shared-key: server
           key: pglite-engine
           cache-directories: ~/.cache/pglite-rs
+      - run: cargo test --doc -p autopilot-server -p autopilot-plugin-sdk
       - run: cargo clippy -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk --all-targets -- -D warnings
 
   # Per architecture, on a runner of that architecture: the release binaries,
@@ -323,7 +323,7 @@ jobs:
   # The remaining tags (`latest`, the version) once every test has passed.
   promote:
     if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
-    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, server-clippy, publish]
+    needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, server-doctests-clippy, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: read
