@@ -42,9 +42,14 @@ that are blocked, failed or asking something, with their latest reply, and
 memory candidates); open tickets and active workstreams as a compact index; notes
 still to shape; ready harnesses with their default model and only the account
 problems or near-limit usage windows; and recent worker reports. Settled history
-(closed tickets, finished workstreams, processed notes) is only counted, and the
-brief names `autopilot planning context`, which still returns the complete live
-project. The brief is delivered in a scratch file whose lines stay below harness
+(closed tickets, finished workstreams, processed notes) is only counted, except
+that a ticket marked done with no merged change on any of its workstreams is
+listed under `board.doneWithoutMergedChange`. The brief names
+`autopilot planning context`, which still returns the complete live project.
+Every ticket there carries `outcome`, read from every workstream that ever
+worked on it, archived and continued ones included: `landed` (with
+`mergedChange`, the merged change request), `in_review`, `working`, `failed`,
+`reported` (an investigation, which lands no change) or `not_started`. The brief is delivered in a scratch file whose lines stay below harness
 readers' 2,000-character cap, so a long plan or message is not cut off with a
 truncation marker. The runtime's normal capacity limit
 also counts PM turns. The app waits for active PM turns before updating itself.
@@ -87,6 +92,7 @@ The worker places these on PATH for PM turns only:
 ```sh
 autopilot planning context
 autopilot planning context --input '{"taskId":"ptask_…"}'
+autopilot planning context --input '{"workstreamId":"ws_…","before":1234}'
 autopilot planning focus --input '{"panel":"task","taskId":"ptask_…","reason":"Review the acceptance criteria"}'
 autopilot planning focus --input '{"panel":"workers","workstreamId":"ws_…","reason":"This worker needs your attention"}'
 autopilot planning action --input-file proposal.json

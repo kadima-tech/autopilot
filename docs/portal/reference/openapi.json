@@ -37941,7 +37941,7 @@
                     ]
                   },
                   "input": {
-                    "description": "The tool's input. For `context`: one of `taskId`, `workstreamId`, `query`, or `turn: full`."
+                    "description": "The tool's input. For `context`: one of `taskId`, `workstreamId` (with `before`, the `earlierBefore` a read returned, to page back through older messages), `query`, or `turn: full`."
                   }
                 },
                 "required": [

@@ -9,7 +9,7 @@ use support::{seed, start_with, Database};
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
+async fn a_cancelled_run_continued_on_another_harness_reads_as_in_review_then_landed() {
     let Some(database) = Database::open().await else { return };
     let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
     let db = database.pool().await;
@@ -50,13 +50,13 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     assert!(archived, "the source is archived");
 
     let history = planning_context::ticket_history_view(&db, "ptask_chain").await.unwrap();
-    assert_ne!(history["outcome"]["state"], "stopped", "{history}");
+    assert_ne!(history["outcome"]["state"], "failed", "{history}");
 
     sqlx::query("update runs set status = 'completed', summary = 'Fixed the login form' where workstream_id = $1").bind(&continuation).execute(&db).await.unwrap();
     sqlx::query("update workstreams set status = 'ready_for_review' where id = $1").bind(&continuation).execute(&db).await.unwrap();
 
     let history = planning_context::ticket_history_view(&db, "ptask_chain").await.unwrap();
-    assert_eq!(history["outcome"]["state"], "finished", "{history}");
+    assert_eq!(history["outcome"]["state"], "in_review", "{history}");
     assert_eq!(history["outcome"]["workstreamId"], json!(continuation));
     assert_eq!(history["liveWorkstreamId"], json!(continuation));
     let chain = history["workstreams"].as_array().unwrap();
@@ -72,18 +72,46 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
 
     let context = planning_context::context(&db, "proj_chain", None).await.unwrap().unwrap_or_else(|error| panic!("{}", error.0));
     let ticket = context["tasks"].as_array().unwrap().iter().find(|task| task["id"] == "ptask_chain").unwrap();
-    assert_eq!(ticket["history"]["outcome"]["state"], "finished", "{ticket}");
+    assert_eq!(ticket["history"]["outcome"]["state"], "in_review", "{ticket}");
+    assert_eq!(ticket["outcome"]["state"], "in_review", "{ticket}");
     let live = context["workstreams"].as_array().unwrap().iter().find(|ws| ws["id"] == json!(continuation)).unwrap();
     assert_eq!(live["continuedFrom"], "ws_src");
     let source = context["archivedWorkstreams"].as_array().unwrap().iter().find(|ws| ws["id"] == "ws_src").unwrap();
     assert_eq!(source["continuedBy"], json!([continuation]));
 
-    let read = planning_context::workstream_conversation(&db, "ws_src", "proj_chain").await.unwrap().unwrap();
+    let read = planning_context::workstream_conversation(&db, "ws_src", "proj_chain", None).await.unwrap().unwrap();
     assert_eq!(read["workstream"]["liveSuccessor"], json!(continuation));
-    assert_eq!(read["workstream"]["ticketHistory"]["outcome"]["state"], "finished");
+    assert_eq!(read["workstream"]["ticketHistory"]["outcome"]["state"], "in_review");
 
     assert_eq!(ticket_history::live_successor(&db, "ws_src").await.unwrap(), Some(continuation.clone()));
     assert_eq!(ticket_history::live_successor(&db, &continuation).await.unwrap(), None);
+
+    sqlx::query("update workstreams set pr_number = 77, pr_url = 'https://github.com/acme/web/pull/77', archived = true where id = $1")
+        .bind(&continuation)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "update workstreams set pr_status = '{\"provider\":\"github\",\"number\":77,\"url\":\"https://github.com/acme/web/pull/77\",\"state\":\"closed\",\"merged\":true,\"mergeableState\":\"clean\"}'::jsonb where id = $1",
+    )
+    .bind(&continuation)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("update project_tasks set status = 'done' where id = 'ptask_chain'").execute(&db).await.unwrap();
+    let context = planning_context::context(&db, "proj_chain", None).await.unwrap().unwrap_or_else(|error| panic!("{}", error.0));
+    let ticket = context["tasks"].as_array().unwrap().iter().find(|task| task["id"] == "ptask_chain").unwrap();
+    assert_eq!(ticket["outcome"]["state"], "landed", "{ticket}");
+    assert_eq!(ticket["outcome"]["mergedChange"], json!({ "workstreamId": continuation, "number": 77, "url": "https://github.com/acme/web/pull/77", "archived": true }));
+    assert!(ticket.get("doneWithoutMergedChange").is_none(), "{ticket}");
+    assert!(planning_context::turn_brief(&context)["board"].get("doneWithoutMergedChange").is_none());
+
+    sqlx::query("update workstreams set pr_status = null, pr_number = null, pr_url = null, status = 'ready_for_review' where id = $1").bind(&continuation).execute(&db).await.unwrap();
+    let context = planning_context::context(&db, "proj_chain", None).await.unwrap().unwrap_or_else(|error| panic!("{}", error.0));
+    let flagged = &planning_context::turn_brief(&context)["board"]["doneWithoutMergedChange"];
+    assert_eq!(flagged[0]["id"], "ptask_chain", "{flagged}");
+    assert_eq!(flagged[0]["outcome"]["state"], "in_review", "{flagged}");
+
 
     drop(server);
     db.close().await;
@@ -108,6 +136,44 @@ async fn continuations_from_before_the_link_are_backfilled() {
     let links: Vec<(String, String, String)> =
         sqlx::query_as("select from_workstream_id, to_workstream_id, relation from workstream_links order by id").fetch_all(&db).await.unwrap();
     assert_eq!(links, vec![("ws_old".into(), "ws_new".into(), "continue".into())]);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+/// An archived workstream's whole conversation, older than one page, is reachable by paging back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_archived_conversation_pages_back_to_its_first_message() {
+    let Some(database) = Database::open().await else { return };
+    let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
+    let db = database.pool().await;
+    seed(&db, &[
+        "insert into projects (id, name, slug, configuration) values ('proj_long', 'Long', 'long', '{}'::jsonb)",
+        "insert into workstreams (id, project_id, title, objective, branch, archived) values ('ws_long', 'proj_long', 'Long', 'Talk a lot', 'agent/long', true)",
+        "insert into events (workstream_id, type, payload, chat_surface, chat_id)
+           select 'ws_long', 'user.message', jsonb_build_object('text', 'message ' || n), 'workstream', 'ws_long' from generate_series(1, 200) n",
+    ])
+    .await;
+
+    let mut texts: Vec<String> = Vec::new();
+    let mut before = None;
+    loop {
+        let page = planning_context::workstream_conversation(&db, "ws_long", "proj_long", before).await.unwrap().unwrap();
+        assert_eq!(page["workstream"]["archived"], true);
+        let mut older: Vec<String> = page["conversation"].as_array().unwrap().iter().map(|entry| entry["text"].as_str().unwrap().to_string()).collect();
+        older.append(&mut texts);
+        texts = older;
+        if page["hasEarlier"] != true {
+            assert!(page["earlierBefore"].is_null());
+            break;
+        }
+        before = page["earlierBefore"].as_i64();
+        assert!(before.is_some(), "{page}");
+    }
+    assert_eq!(texts.len(), 200);
+    assert_eq!(texts.first().map(String::as_str), Some("message 1"));
+    assert_eq!(texts.last().map(String::as_str), Some("message 200"));
 
     drop(server);
     db.close().await;

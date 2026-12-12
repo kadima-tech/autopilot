@@ -1560,7 +1560,7 @@ paths:
               type: object
               properties:
                 tool: { type: string, enum: [context, focus, action, plan, refine, note, memory, config, initiative, ask] }
-                input: { description: "The tool's input. For `context`: one of `taskId`, `workstreamId`, `query`, or `turn: full`." }
+                input: { description: "The tool's input. For `context`: one of `taskId`, `workstreamId` (with `before`, the `earlierBefore` a read returned, to page back through older messages), `query`, or `turn: full`." }
               required: [tool]
             example: { tool: context, input: { query: tags } }
       responses:
