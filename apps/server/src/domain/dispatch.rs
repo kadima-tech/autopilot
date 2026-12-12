@@ -10,6 +10,7 @@ use sqlx::Row;
 use crate::domain::node_turns;
 use crate::domain::project_task_start::{agent_capacity_refusal, Computer};
 use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
+use crate::domain::model_selection::runtime_offers_model;
 use crate::domain::runtime_capabilities::offered_capabilities;
 use crate::domain::turn_store::running_per_runtime;
 use crate::domain::worker_hub::WorkerHub;
@@ -25,7 +26,7 @@ const PLANNING: &str = "planning";
 pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
 /// Oldest first.
-const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter
+const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter, r.model
    from runs r
    join workstreams w on w.id = r.workstream_id
    join tasks t on t.id = r.task_id
@@ -42,12 +43,14 @@ struct Slot {
     max: i64,
     active: i64,
     adapters: Vec<Value>,
+    capabilities: Value,
     drained: bool,
 }
 
 struct Fleet {
     forge: bool,
     mirror: bool,
+    capabilities: Vec<Value>,
 }
 
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
@@ -55,7 +58,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     let connections: Vec<(u64, String, Option<String>, bool, i64)> =
         hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect();
     if connections.is_empty() {
-        return Ok((Vec::new(), Fleet { forge: false, mirror: false }));
+        return Ok((Vec::new(), Fleet { forge: false, mirror: false, capabilities: Vec::new() }));
     }
 
     let db = hub.db();
@@ -93,6 +96,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
                     + nodes.get(&runtime_id).copied().unwrap_or(0),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
+                capabilities,
                 git,
                 conn,
                 runtime_id,
@@ -102,7 +106,11 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
         })
         .collect();
     let pushes_to_forge = |slot: &Slot| slot.git && slot.forge_workspace;
-    let fleet = Fleet { forge: slots.iter().any(pushes_to_forge), mirror: slots.iter().any(|slot| !pushes_to_forge(slot)) };
+    let fleet = Fleet {
+        forge: slots.iter().any(pushes_to_forge),
+        mirror: slots.iter().any(|slot| !pushes_to_forge(slot)),
+        capabilities: slots.iter().map(|slot| slot.capabilities.clone()).collect(),
+    };
     Ok((slots, fleet))
 }
 
@@ -201,19 +209,25 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
 /// The oldest queued run this runtime runs whose workstream has no run in flight.
 async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
     let db = hub.db();
-    let candidates: Vec<(String, String, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
+    let candidates: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
     if candidates.is_empty() {
         return Ok(None);
     }
     // One run per workstream: two runs on one branch would race the fast-forward into its home.
     let busy: HashSet<String> =
         sqlx::query_scalar("select distinct workstream_id from runs where status in ('leased','running')").fetch_all(db).await?.into_iter().collect();
-    for (run_id, workstream_id, adapter) in candidates {
+    for (run_id, workstream_id, adapter, model) in candidates {
         if busy.contains(&workstream_id) {
             continue;
         }
-        if !slot.adapters.is_empty() && !adapter.is_some_and(|adapter| slot.adapters.contains(&Value::String(adapter))) {
+        if !slot.adapters.is_empty() && !adapter.as_ref().is_some_and(|adapter| slot.adapters.contains(&Value::String(adapter.clone()))) {
             continue;
+        }
+        if let Some(adapter) = adapter.as_deref() {
+            let offers = |capabilities: &Value| runtime_offers_model(capabilities, adapter, model.as_deref());
+            if !offers(&slot.capabilities) && fleet.capabilities.iter().any(offers) {
+                continue;
+            }
         }
         let options = ClaimOptions {
             runtime_id: &slot.runtime_id,
