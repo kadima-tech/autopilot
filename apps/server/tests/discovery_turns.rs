@@ -176,3 +176,96 @@ async fn a_result_that_is_still_malformed_after_the_retry_reaches_a_person_in_pl
     db.close().await;
     database.close().await;
 }
+
+async fn approve(server: &support::Server, token: &str, command: &str) -> Value {
+    let body = json!({ "tool": "Bash", "input": { "command": command } });
+    let (status, answer) = server.call_with("POST", "/api/agent/tools/approval", Some(&body), &[("authorization", &format!("Bearer {token}"))]).await;
+    assert_eq!(status, 200, "{answer}");
+    answer["result"].clone()
+}
+
+async fn next_discovery_lease(worker: &mut Worker) -> Value {
+    loop {
+        let lease = worker.until(Some("lease")).await;
+        if lease["runId"].as_str().is_some_and(|id| id.starts_with("nturn")) {
+            return lease;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_discovery_turn_reads_github_and_the_control_plane_and_writes_nothing() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db, &["app"]).await;
+    sqlx::query("update projects set configuration = configuration || '{\"playbook\":{\"test\":\"cargo test --workspace\"}}'::jsonb where id = 'proj_dt'").execute(&db).await.unwrap();
+    sqlx::query("update project_tasks set discovery = '{\"status\":\"blocked\",\"summary\":\"Needed CI.\",\"couldNotInspect\":[\"CI on main\"]}'::jsonb where id = 'ptask_dt'").execute(&db).await.unwrap();
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    queue(&db).await;
+    let lease = worker.until(Some("lease")).await;
+    let token = lease["tools"]["token"].as_str().expect("a discovery turn asks before each tool call with its own token");
+    assert!(lease["tools"]["approvalUrl"].as_str().unwrap().ends_with("/api/agent/tools/approval"));
+    for read in ["gh run list --branch trunk", "gh pr view 12 --json state", "gh issue list", "git log --oneline -5", "cargo test -p app"] {
+        assert_eq!(approve(&server, token, read).await["decision"], "allow", "{read} reads");
+    }
+    for write in ["gh pr comment 12 -b hi", "gh issue close 3", "cargo fmt"] {
+        let refused = approve(&server, token, write).await;
+        assert_eq!(refused["decision"], "deny", "{write} writes");
+        assert!(refused["message"].as_str().unwrap().contains("`investigations`"), "discovery is told how to go on: {refused}");
+    }
+    assert_eq!(approve(&server, token, &format!("git {} origin HEAD", "push")).await["decision"], "deny", "the platform pushes");
+
+    let state = autopilot_server::plugins::discovery_context::project_state(&db, "proj_dt", "ptask_dt").await.unwrap();
+    assert!(state.contains("cargo test --workspace"), "the playbook: {state}");
+    assert!(state.contains("Status: in_progress") && state.contains("Earlier discovery: blocked") && state.contains("CI on main"), "this ticket: {state}");
+    assert!(state.contains("### Open workstreams") && state.contains("### Computers"), "{state}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fact_only_a_computer_shows_is_investigated_and_discovery_runs_again_with_the_report() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db, &["app"]).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    queue(&db).await;
+    let lease = worker.until(Some("lease")).await;
+    let mut output = unreadable("app");
+    output["couldNotInspect"] = json!([]);
+    output["signals"] = json!([{ "repoId": "repo_app", "read": "read", "ci": "green", "contracts": "none" }]);
+    output["investigations"] = json!([{ "question": "Does the worker machine have Docker and allow loopback TCP?", "scope": "the Mac Studio" }]);
+    finish(&mut worker, &lease, json!({ "type": "complete", "status": "completed", "summary": "done", "output": output })).await;
+
+    wait_for(&db, "select coalesce(discovery->>'status' = 'discovering' and discovery->>'workstreamId' is not null, false) from project_tasks where id = 'ptask_dt'").await;
+    let found = record(&db).await;
+    assert_eq!(found["asked"], json!(["Does the worker machine have Docker and allow loopback TCP?"]));
+    let investigation = found["workstreamId"].as_str().unwrap().to_string();
+    let (kind, objective): (String, String) = sqlx::query_as("select kind, objective from workstreams where id = $1").bind(&investigation).fetch_one(&db).await.unwrap();
+    assert_eq!(kind, "investigation");
+    assert!(objective.contains("discovery for the ticket \"Search\"") && objective.contains("Docker") && objective.contains("Where to look: the Mac Studio"), "{objective}");
+    assert_eq!(status(&db).await, "in_progress", "still being discovered, not blocked");
+
+    let run = worker.until(Some("lease")).await;
+    assert_eq!(run["workstreamId"], json!(investigation), "{run}");
+    let report = json!({ "type": "event", "event": { "type": "agent.message", "payload": { "text": "Docker 27.3 is installed and loopback TCP connects.", "final": true } } });
+    worker.send(with(&support::worker::fence(&run), report)).await;
+    worker.send(with(&support::worker::fence(&run), json!({ "type": "complete", "status": "completed", "summary": "Docker is installed." }))).await;
+    let again = next_discovery_lease(&mut worker).await;
+    let objective = again["task"]["objective"].as_str().unwrap();
+    assert!(objective.contains("Investigated: 1") && objective.contains("## Investigation findings") && objective.contains(&investigation), "{objective}");
+    assert!(objective.contains("Docker 27.3 is installed and loopback TCP connects."), "the report reaches discovery: {objective}");
+    assert!(objective.contains("Ticket: ptask_dt") && objective.contains("Actor: user") && objective.contains("## Project state"), "{objective}");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}

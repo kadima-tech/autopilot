@@ -16,6 +16,7 @@ use crate::domain::workspace::list_plugins;
 pub mod ci_responder;
 pub mod discovery;
 pub mod discovery_assess;
+pub mod discovery_context;
 pub mod canvas;
 pub mod canvas_store;
 pub mod github;

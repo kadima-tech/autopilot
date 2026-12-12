@@ -7,7 +7,7 @@ use autopilot_contracts::github_access::{
 };
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
-use autopilot_contracts::tool_approval::{review_tool_approval_rules, tool_approval_allowed, REVIEW_ACCESS_REFUSAL, tool_approval_reach, tool_approval_subject, tool_denial_message};
+use autopilot_contracts::tool_approval::{review_tool_approval_rules, tool_approval_allowed, tool_approval_reach, tool_approval_subject, tool_denial_message};
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
@@ -27,8 +27,8 @@ pub(crate) enum Conversation {
     Workstream(String),
     Review(String),
     Chat { surface: String, id: String, project_id: String },
-    /// A review turn: nobody is there to answer, so a call its rules do not allow is refused.
-    NodeTurn,
+    /// A review or discovery turn: nobody is there to answer, so a call its rules do not allow is refused with this text.
+    NodeTurn { refusal: &'static str },
 }
 
 /// Approval events go where the asking run's conversation is, with that page's hint.
@@ -50,7 +50,7 @@ pub(crate) async fn append_approval_events(
             }
             stream::publish_planning(tx, project_id, id).await?;
         }
-        Conversation::NodeTurn => {}
+        Conversation::NodeTurn { .. } => {}
         Conversation::Review(id) => {
             for (kind, payload) in events {
                 append_chat(tx, ChatSurface::Design, id, run_id, kind, payload.as_object().expect("an object"), actor_id).await?;
@@ -85,8 +85,9 @@ async fn requester(db: &PgPool, token: &str, finished_error: &str) -> sqlx::Resu
     if token.is_empty() {
         return Ok(Err(refusal));
     }
-    if let Some((turn_id, project_id)) = crate::domain::node_turns::running_turn_for_token(db, token).await? {
-        return Ok(Ok(Requester { run_id: turn_id.clone(), project_id, task_id: None, conversation: Conversation::NodeTurn }));
+    if let Some((turn_id, project_id, agent)) = crate::domain::node_turns::running_turn_for_token(db, token).await? {
+        let refusal = crate::domain::node_turns::read_only_refusal(&agent).unwrap_or(autopilot_contracts::tool_approval::REVIEW_ACCESS_REFUSAL);
+        return Ok(Ok(Requester { run_id: turn_id, project_id, task_id: None, conversation: Conversation::NodeTurn { refusal } }));
     }
     let surfaces: Vec<String> = PLANNING_SURFACES.iter().map(|surface| surface.to_string()).collect();
     let turn = sqlx::query(
@@ -149,7 +150,7 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     if let Some(intercept) = &subject.intercept {
         match intercept.handling {
             GithubInterceptHandling::Platform => return Ok(Ok(json!({ "decision": "deny", "message": github_platform_message(intercept) }))),
-            GithubInterceptHandling::Approval if matches!(requester.conversation, Conversation::NodeTurn) => {
+            GithubInterceptHandling::Approval if matches!(requester.conversation, Conversation::NodeTurn { .. }) => {
                 return refuse_node_turn(db, &requester, &subject.summary).await;
             }
             GithubInterceptHandling::Approval => {
@@ -164,8 +165,8 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     let stored: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&requester.project_id).fetch_optional(db).await?.flatten();
     let configuration = Value::Object(effective_configuration(db, &stored.unwrap_or(Value::Null)).await?);
     let policy = tool_approval_policy(db, &requester.project_id, &configuration).await?;
-    if let Conversation::NodeTurn = &requester.conversation {
-        // Auto-approve is a person's choice for runs a person watches; a review gets the read-only set.
+    if let Conversation::NodeTurn { .. } = &requester.conversation {
+        // Auto-approve is a person's choice for runs a person watches; a review or discovery gets the read-only set.
         let rules = review_tool_approval_rules(&policy.rules);
         if tool_approval_allowed(&subject, &rules) {
             return Ok(Ok(decision("allow")));
@@ -207,10 +208,14 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     ask(db, &requester, scope, &subject.summary, &detail).await.map(Ok)
 }
 
-/// Refuse a review's call, and keep it for the verdict: the review is then blocked on access.
+/// Refuse a node turn's call, and keep it for the verdict that reads it.
 async fn refuse_node_turn(db: &PgPool, requester: &Requester, call: &str) -> Result<ToolAnswer> {
     crate::domain::node_turns::record_access_denied(db, &requester.run_id, &js::slice(call, 0, 300)).await?;
-    Ok(Ok(json!({ "decision": "deny", "message": REVIEW_ACCESS_REFUSAL })))
+    let message = match requester.conversation {
+        Conversation::NodeTurn { refusal } => refusal,
+        _ => autopilot_contracts::tool_approval::REVIEW_ACCESS_REFUSAL,
+    };
+    Ok(Ok(json!({ "decision": "deny", "message": message })))
 }
 
 /// Record a pending `tool` approval and tell the conversation; the harness hook polls its status.
@@ -219,7 +224,7 @@ async fn ask(db: &PgPool, requester: &Requester, scope: Value, title: &str, deta
     let (workstream_id, review_id) = match &requester.conversation {
         Conversation::Workstream(id) => (Some(id.as_str()), None),
         Conversation::Review(id) => (None, Some(id.as_str())),
-        Conversation::Chat { .. } | Conversation::NodeTurn => (None, None),
+        Conversation::Chat { .. } | Conversation::NodeTurn { .. } => (None, None),
     };
     let mut stored_scope = scope.clone();
     if let Conversation::Chat { surface, id, project_id } = &requester.conversation {

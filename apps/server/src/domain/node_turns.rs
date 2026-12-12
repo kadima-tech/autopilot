@@ -308,12 +308,22 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
     Ok(true)
 }
 
-/// The running turn a tool token belongs to: its id and project.
-pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(String, String)>> {
+/// A turn of these containers asks before each tool call with its own token and may only read; the text is what a refused call tells the model.
+pub fn read_only_refusal(agent: &str) -> Option<&'static str> {
+    use autopilot_contracts::tool_approval::{DISCOVERY_ACCESS_REFUSAL, REVIEW_ACCESS_REFUSAL};
+    match agent {
+        crate::plugins::review::REVIEW_AGENT => Some(REVIEW_ACCESS_REFUSAL),
+        crate::plugins::discovery_assess::DISCOVERY_AGENT => Some(DISCOVERY_ACCESS_REFUSAL),
+        _ => None,
+    }
+}
+
+/// The running turn a tool token belongs to: its id, project and container.
+pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(String, String, String)>> {
     if token.is_empty() {
         return Ok(None);
     }
-    sqlx::query_as("select id, project_id from node_turns where tool_token = $1 and status = 'running' order by created_at desc limit 1").bind(token).fetch_optional(db).await
+    sqlx::query_as("select id, project_id, agent from node_turns where tool_token = $1 and status = 'running' order by created_at desc limit 1").bind(token).fetch_optional(db).await
 }
 
 /// Remember a call the turn was refused, for the verdict that reads it.
@@ -560,8 +570,8 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
-        // A review asks before a tool call with its own token; nobody answers for a turn, so the control plane decides.
-        if field("agent") == crate::plugins::review::REVIEW_AGENT {
+        // Nobody answers for a turn, so the control plane decides each call from the read-only rules.
+        if read_only_refusal(&field("agent")).is_some() {
             let tool_token = crate::domain::ids::random_uuid();
             sqlx::query("update node_turns set tool_token = $2, access_denied = '[]'::jsonb where id = $1").bind(turn_id).bind(&tool_token).execute(db).await?;
             let approval_url = format!("{public_url}{}", crate::domain::tools::TOOL_APPROVAL_PATH);

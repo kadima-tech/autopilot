@@ -857,15 +857,11 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             ("workstream.message", json!({ "workstreamId": reached, "text": message }))
         }
         "start_investigation" => {
-            let mut payload = Map::new();
+            let scope = action.get("scope").and_then(Value::as_str);
+            let mut payload = agent_threads::investigation_task(p.db(), &project_id, agent_threads::PM_ASKER, &text(action, "title"), &text(action, "question"), scope).await?;
             if !insert_named_worker(&mut payload, action) {
                 insert_project_worker(&mut payload, &settings(p.db(), &project_id).await?);
             }
-            payload.insert("projectId".into(), json!(project_id));
-            payload.insert("title".into(), json!(text(action, "title")));
-            let repositories: Vec<_> = crate::domain::repo_switch::project_repos(p.db(), &project_id).await?.into_iter().map(|repo| (repo.name, repo.remote_url)).collect();
-            payload.insert("objective".into(), json!(agent_threads::investigation_objective(&text(action, "question"), action.get("scope").and_then(Value::as_str), &repositories)));
-            payload.insert("investigation".into(), json!(true));
             if let Some(runtime_id) = action.get("runtimeId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
                 payload.insert("runtimeId".into(), json!(runtime_id));
             }

@@ -378,6 +378,11 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         ("run.cancelled", json!({ "runId": run_id, "reason": reason }))
     };
     append(db, &workstream_id, &[event], "worker").await?;
+    if pause.is_none() && ws.as_ref().is_some_and(|ws| ws.get("kind").and_then(Value::as_str) == Some("investigation")) {
+        if let Err(err) = crate::plugins::discovery::investigation_ended(reach, &workstream_id, run_id, stored_error.as_deref()).await {
+            eprintln!("[server] discovery could not continue after investigation {workstream_id}: {err:#}");
+        }
+    }
     if let (true, Some(error), None) = (final_status == "failed", stored_error.as_deref(), pause.as_ref()) {
         crate::domain::commit_limit::open_approval(db, &run, &workstream_id, error).await?;
     }

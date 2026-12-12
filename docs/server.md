@@ -1074,6 +1074,21 @@ breadth.
   hands its result to the plugin (`turns.result` on the plugin host),
   expires lapsed turns and ends interrupted ones at boot. No chat surface
   names a node turn, so none is cancelled from a chat.
+- **What discovery reads** (`apps/server/src/plugins/discovery.rs`,
+  `apps/server/src/plugins/discovery_context.rs`): a review or discovery turn carries its own
+  tool token (`node_turns::read_only_refusal`), so each call is decided from
+  the read-only rules (`review_tool_approval_rules`: `gh` reads, git reads,
+  builds and tests) and anything else is refused. A discovery turn gets every
+  repository checked out, the first repository's forge credential in its
+  harness environment for `gh`, and the project's state from the control
+  plane in its objective (the playbook, the ticket and its earlier discovery,
+  other open tickets, workstreams with their latest run, the computers).
+  Facts only a running computer shows are listed under `investigations`:
+  the plugin starts one read-only investigation workstream
+  (`agent_threads::investigation_task`), keeps the ticket `discovering`
+  linked to it, and when its run ends (`run_completion` calls
+  `discovery::investigation_ended`) queues discovery again with the report.
+  After two rounds, what is still unsettled is named in `couldNotInspect`.
 
 `tests/parity_workflow.rs` (`workflow_starts`) holds the drops, edits and
 discovery decisions, with every refusal and the tickets, workstreams, runs,

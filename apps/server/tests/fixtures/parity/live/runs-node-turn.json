@@ -37,6 +37,12 @@
           "risk": "low",
           "title": "Discovery: Inspect it"
         },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
         "type": "lease",
         "workspace": {
           "baseBranch": "",
@@ -191,6 +197,12 @@
           "objective": "Working directory: the project's repositories are already checked out here at their default branch, read only, in these folders. Read the code from them; do not clone or fetch.\n\n\nTicket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it",
           "risk": "low",
           "title": "Discovery: Inspect it"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "",
+          "openChangeUrl": null,
+          "token": "<generated>"
         },
         "type": "lease",
         "workspace": {
