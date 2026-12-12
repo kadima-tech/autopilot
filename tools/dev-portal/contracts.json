@@ -9705,6 +9705,64 @@
       ],
       "description": "The approval card a recorded discovery opens."
     },
+    "DockerCheck": {
+      "type": "object",
+      "properties": {
+        "installed": {
+          "type": "boolean",
+          "description": "The `docker` command is on the computer."
+        },
+        "running": {
+          "type": "boolean",
+          "description": "The Docker engine answered."
+        },
+        "loopback": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A port Docker published on the computer's loopback answered the worker; null when Docker does not run."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The engine's version, as `docker info` reports it."
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What does not work and how to fix it; null when Docker works."
+        },
+        "checkedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "installed",
+        "running",
+        "loopback",
+        "version",
+        "problem",
+        "checkedAt"
+      ],
+      "description": "What a worker found when it checked Docker on its computer (`capabilities.docker`)."
+    },
     "EffectiveHarnessSettings": {
       "type": "object",
       "properties": {
@@ -20766,6 +20824,13 @@
           "items": {
             "$ref": "#/components/schemas/ProjectServiceView"
           }
+        },
+        "computers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ServiceComputerView"
+          },
+          "description": "The approved computers that take workstreams, and whether each can run the services; empty in a worker's report."
         }
       },
       "required": [
@@ -27806,6 +27871,39 @@
         "ciphertext"
       ]
     },
+    "ServiceComputerView": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Docker works there, so it can run the project's services and is leased its workstreams."
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it cannot, and how to fix it."
+        }
+      },
+      "required": [
+        "name",
+        "online",
+        "ready",
+        "problem"
+      ],
+      "description": "A computer that takes workstreams, as the services panel shows it."
+    },
     "ServiceState": {
       "type": "string",
       "enum": [
@@ -31501,6 +31599,14 @@
             "type": "string"
           },
           "description": "The kinds of virtual desktop it can start; absent with `desktop` means only `macos`."
+        },
+        "docker": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/DockerCheck"
+            }
+          ],
+          "description": "Docker on this computer: whether it is installed, runs and publishes a loopback port a run can reach. Project services need it."
         },
         "commit": {
           "type": "string",

@@ -88,18 +88,48 @@ impl Docker {
             None => {}
         }
         let image = spec.service.image.as_deref().unwrap_or_default();
-        if !self.cli(&["image", "inspect", image]).await.ok() {
-            let pulled = self.run(&["pull".to_owned(), image.to_owned()], Vec::new(), None, Duration::from_secs(15 * 60)).await;
-            if !pulled.ok() {
-                return Err(format!("Docker could not pull {image}: {}", last_line(&pulled)));
-            }
-        }
+        self.ensure_image(image).await?;
         let (args, env) = run_args(spec);
         let out = self.run(&args, env, None, Duration::from_secs(120)).await;
         if out.ok() {
             Ok(())
         } else {
             Err(format!("Docker could not start {} from {image}: {}", spec.service.name, last_line(&out)))
+        }
+    }
+
+    /// The image, pulled when this computer does not have it yet.
+    pub async fn ensure_image(&self, image: &str) -> Result<(), String> {
+        if self.cli(&["image", "inspect", image]).await.ok() {
+            return Ok(());
+        }
+        let pulled = self.run(&["pull".to_owned(), image.to_owned()], Vec::new(), None, Duration::from_secs(15 * 60)).await;
+        if pulled.ok() {
+            Ok(())
+        } else {
+            Err(format!("Docker could not pull {image}: {}", last_line(&pulled)))
+        }
+    }
+
+    /// The engine's version, or why it does not answer.
+    pub async fn server_version(&self) -> Result<String, String> {
+        let out = self.run(&["info".to_owned(), "--format".to_owned(), "{{.ServerVersion}}".to_owned()], Vec::new(), None, Duration::from_secs(20)).await;
+        if out.ok() {
+            Ok(out.stdout.trim().to_owned())
+        } else {
+            Err(last_line(&out))
+        }
+    }
+
+    /// Start a throwaway container that is removed when it stops.
+    pub async fn run_throwaway(&self, name: &str, publish: &str, image: &str, command: &[&str]) -> Result<(), String> {
+        let mut args: Vec<&str> = vec!["run", "-d", "--rm", "--name", name, "--label", LABEL, "--publish", publish, image];
+        args.extend(command);
+        let out = self.cli(&args).await;
+        if out.ok() {
+            Ok(())
+        } else {
+            Err(last_line(&out))
         }
     }
 

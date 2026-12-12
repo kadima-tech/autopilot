@@ -39537,20 +39537,69 @@
                           "runtimes"
                         ]
                       }
+                    },
+                    "computers": {
+                      "type": "array",
+                      "description": "The approved computers and whether each can run the services. A computer whose worker found no working Docker (installed, running, a published loopback port answering) is not leased the workstreams of a project whose services Autopilot runs.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "online": {
+                            "type": "boolean"
+                          },
+                          "ready": {
+                            "type": "boolean",
+                            "description": "Docker works there",
+                            "so it can run the project's services and is leased its workstreams.": null
+                          },
+                          "problem": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Why it cannot",
+                            "and how to fix it.": null
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "online",
+                          "ready",
+                          "problem"
+                        ]
+                      }
                     }
                   },
                   "required": [
                     "projectId",
                     "file",
                     "problem",
-                    "services"
+                    "services",
+                    "computers"
                   ]
                 },
                 "example": {
                   "projectId": "proj_notes",
                   "file": null,
                   "problem": null,
-                  "services": []
+                  "services": [],
+                  "computers": [
+                    {
+                      "name": "Mac Studio",
+                      "online": true,
+                      "ready": true,
+                      "problem": null
+                    },
+                    {
+                      "name": "build-box",
+                      "online": false,
+                      "ready": false,
+                      "problem": "Docker is not installed on this computer. Install Docker Desktop, OrbStack or Colima (`brew install colima docker && colima start`) on macOS, or Docker Engine on Linux (https://docs.docker.com/engine/install/), then restart the worker"
+                    }
+                  ]
                 }
               }
             }

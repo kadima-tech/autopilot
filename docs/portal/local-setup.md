@@ -11,6 +11,14 @@ worker and the native app. The control plane and worker also run on Linux
 - Rust 1.90 or later (`rust-version` in `Cargo.toml`). The control plane's
   Rust server, the worker and the native app are all in the one Cargo
   workspace, and `target/` holds their build output.
+- Docker on every computer that runs a worker (Docker Desktop, OrbStack or
+  Colima on macOS, Docker Engine on Linux), running and usable by the
+  worker's user. Projects whose compose file declares services (a database,
+  say) run them in it. The worker checks it at start and every rescan: that
+  Docker is installed, that it answers, and that a port it publishes on
+  `127.0.0.1` reaches the worker (with a small `busybox` container). A
+  computer that fails is shown as not ready, with the fix, in the project's
+  Services panel and is not leased that project's workstreams.
 - git. At least one coding agent CLI (Claude Code, Codex, OpenCode, …) if you
   want runs to do real work; `pnpm harnesses` shows what the worker finds.
 

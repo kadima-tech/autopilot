@@ -5,7 +5,11 @@
 //! the settings live in the committed file and the credentials on the
 //! computer that generated them.
 
-use autopilot_contracts::project_services::{declaration, merge_reports, ProjectServicesView, COMPOSE_FILES};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use autopilot_contracts::project_services::{declaration, docker_readiness, merge_reports, ProjectServicesView, ServiceComputerView, COMPOSE_FILES};
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -73,5 +77,51 @@ pub async fn project_services(db: &PgPool, project_id: &str) -> anyhow::Result<O
     .await?;
     let reports: Vec<(String, ProjectServicesView)> =
         rows.into_iter().filter_map(|(runtime, report)| serde_json::from_value(crate::db::stored_json(&report)).ok().map(|report| (runtime, report))).collect();
-    Ok(Some(merge_reports(project_id, declared(db, project_id).await?, &reports)))
+    let mut view = merge_reports(project_id, declared(db, project_id).await?, &reports);
+    view.computers = computers(db).await?;
+    Ok(Some(view))
+}
+
+/// How long dispatch trusts what it read about a project's compose file.
+const DECLARED_FOR: Duration = Duration::from_secs(30);
+
+static DECLARES: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Mutex::default);
+
+/// Autopilot runs services for the project's workstreams, so they need a computer with working Docker.
+pub async fn declares_services(db: &PgPool, project_id: &str) -> anyhow::Result<bool> {
+    if project_id.is_empty() {
+        return Ok(false);
+    }
+    if let Some((at, declares)) = DECLARES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(project_id) {
+        if at.elapsed() < DECLARED_FOR {
+            return Ok(*declares);
+        }
+    }
+    let declares = declared(db, project_id).await?.is_some_and(|view| view.declares_services());
+    DECLARES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(project_id.to_owned(), (Instant::now(), declares));
+    Ok(declares)
+}
+
+/// A runtime's id, name, status and reported capabilities.
+type RuntimeRow = (String, Option<String>, Option<String>, Option<Value>);
+
+/// The approved computers, and whether each can run project services.
+pub async fn computers(db: &PgPool) -> anyhow::Result<Vec<ServiceComputerView>> {
+    let rows: Vec<RuntimeRow> = sqlx::query_as(
+        "select id, name, status, capabilities from runtimes where approval_state = 'approved' and removed_at is null order by name asc, id asc",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, status, capabilities)| {
+            let readiness = docker_readiness(&crate::db::stored_json(&capabilities.unwrap_or(Value::Null)));
+            ServiceComputerView {
+                name: name.filter(|name| !name.is_empty()).unwrap_or(id),
+                online: status.as_deref() == Some("online"),
+                ready: readiness.is_ok(),
+                problem: readiness.err(),
+            }
+        })
+        .collect())
 }

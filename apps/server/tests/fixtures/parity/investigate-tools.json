@@ -20,6 +20,7 @@
             "arch": "x64",
             "commit": null,
             "current": true,
+            "docker": "Docker not ready: Its worker does not check Docker yet; update the worker to the latest version",
             "name": "Build box",
             "online": false,
             "os": "linux",
@@ -30,6 +31,7 @@
             "arch": "arm64",
             "commit": "0123456789abcdef0123",
             "current": false,
+            "docker": "Docker not ready: Its worker does not check Docker yet; update the worker to the latest version",
             "name": "Home Mac",
             "online": false,
             "os": "darwin",
@@ -1058,7 +1060,7 @@
       "ok": true,
       "result": {
         "decision": "allow",
-        "output": "Build box (rt_build) · offline · linux/x64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nHome Mac (rt_home) · offline, last seen <time> · darwin/arm64 · worker 0123456789ab, protocol 2 · harnesses codex 1.2 · workspaces shared, git · investigates\nNew laptop (rt_new) · offline · approval pending · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nlocal-runtime (rt_local) · offline · approval pending · darwin/arm64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate",
+        "output": "Build box (rt_build) · offline · linux/x64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · cannot investigate\nHome Mac (rt_home) · offline, last seen <time> · darwin/arm64 · worker 0123456789ab, protocol 2 · harnesses codex 1.2 · workspaces shared, git · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · investigates\nNew laptop (rt_new) · offline · approval pending · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · cannot investigate\nlocal-runtime (rt_local) · offline · approval pending · darwin/arm64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · cannot investigate",
         "runtimes": [
           {
             "approval": "approved",
@@ -1066,6 +1068,11 @@
             "capabilities": {
               "adapters": [],
               "checkoutOnDemand": false,
+              "docker": {
+                "check": null,
+                "problem": "Its worker does not check Docker yet; update the worker to the latest version",
+                "ready": false
+              },
               "harnesses": [],
               "investigate": false,
               "investigateLive": false,
@@ -1093,6 +1100,11 @@
             "capabilities": {
               "adapters": [],
               "checkoutOnDemand": false,
+              "docker": {
+                "check": null,
+                "problem": "Its worker does not check Docker yet; update the worker to the latest version",
+                "ready": false
+              },
               "harnesses": [
                 {
                   "id": "codex",
@@ -1128,6 +1140,11 @@
             "capabilities": {
               "adapters": [],
               "checkoutOnDemand": false,
+              "docker": {
+                "check": null,
+                "problem": "Its worker does not check Docker yet; update the worker to the latest version",
+                "ready": false
+              },
               "harnesses": [],
               "investigate": false,
               "investigateLive": false,
@@ -1158,6 +1175,11 @@
                 "opencode"
               ],
               "checkoutOnDemand": false,
+              "docker": {
+                "check": null,
+                "problem": "Its worker does not check Docker yet; update the worker to the latest version",
+                "ready": false
+              },
               "harnesses": [],
               "investigate": false,
               "investigateLive": false,
@@ -1940,6 +1962,7 @@
             "arch": "x64",
             "commit": null,
             "current": true,
+            "docker": "Docker not ready: Its worker does not check Docker yet; update the worker to the latest version",
             "name": "Build box",
             "online": false,
             "os": "linux",
@@ -1950,6 +1973,7 @@
             "arch": "arm64",
             "commit": "0123456789abcdef0123",
             "current": false,
+            "docker": "Docker not ready: Its worker does not check Docker yet; update the worker to the latest version",
             "name": "Home Mac",
             "online": false,
             "os": "darwin",
@@ -2873,7 +2897,7 @@
             "callId": "<call>",
             "name": "investigate",
             "ok": true,
-            "output": "Build box (rt_build) · offline · linux/x64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nHome Mac (rt_home) · offline, last seen <time> · darwin/arm64 · worker 0123456789ab, protocol 2 · harnesses codex 1.2 · workspaces shared, git · investigates\nNew laptop (rt_new) · offline · approval pending · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nlocal-runtime (rt_local) · offline · approval pending · darwin/arm64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate",
+            "output": "Build box (rt_build) · offline · linux/x64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · cannot investigate\nHome Mac (rt_home) · offline, last seen <time> · darwin/arm64 · worker 0123456789ab, protocol 2 · harnesses codex 1.2 · workspaces shared, git · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · investigates\nNew laptop (rt_new) · offline · approval pending · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · cannot investigate\nlocal-runtime (rt_local) · offline · approval pending · darwin/arm64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · Docker not ready: Its worker does not check Docker yet; update the worker to the latest version · cannot investigate",
             "phase": "completed",
             "runId": "run_rec"
           },
