@@ -7,7 +7,7 @@
 use autopilot_kit::panel::{empty, panel, prose};
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
-use autopilot_shared::projects::services::{self as rules, ProjectServiceView, ProjectServicesView};
+use autopilot_shared::projects::services::{self as rules, ProjectServiceView, ProjectServicesView, ServiceComputerView};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Banner, StatusDot, Tag};
 use gpui::{div, prelude::*, px, AnyElement, Context, Render, Window};
@@ -87,6 +87,33 @@ pub fn service_row(service: &ProjectServiceView) -> AnyElement {
         .into_any_element()
 }
 
+/// One computer: whether its Docker can run the services, and what to fix when it cannot.
+pub fn computer_row(computer: &ServiceComputerView) -> AnyElement {
+    let base = theme().base;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .px(px(9.))
+        .py(px(6.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(color(base.line_soft))
+        .bg(color(base.panel_2))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .child(StatusDot::new(rules::computer_tone(computer).into()))
+                .child(div().text_size(text::body()).child(computer.name.clone()))
+                .child(Tag::new(rules::computer_label(computer)))
+                .child(div().text_size(text::small()).text_color(color(base.faint)).child(rules::computer_presence(computer))),
+        )
+        .children(computer.problem.clone().map(|problem| div().text_size(text::small()).text_color(color(base.dim)).child(problem)))
+        .into_any_element()
+}
+
 /// The panel for a services read model, as the tab and a fixture example draw it.
 pub fn services_body(view: Option<&ProjectServicesView>, error: Option<&str>) -> gpui::Div {
     let count = view.map(|view| view.services.len());
@@ -101,8 +128,19 @@ pub fn services_body(view: Option<&ProjectServicesView>, error: Option<&str>) ->
     if view.file.is_none() {
         return body.child(empty(rules::NO_FILE));
     }
+    let computers = rules::computers(view);
     body.child(div().flex().flex_col().gap(px(5.)).children(view.services.iter().map(service_row)))
         .children(rules::summary(view).map(|line| div().text_size(text::small()).text_color(color(theme().base.faint)).child(line)))
+        .children((!computers.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .pt(px(6.))
+                .child(div().text_size(text::heading()).child(rules::COMPUTERS_TITLE))
+                .child(prose(rules::COMPUTERS_INTRO))
+                .children(computers.iter().map(computer_row))
+        }))
 }
 
 impl Render for ServicesPanel {

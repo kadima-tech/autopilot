@@ -88,6 +88,28 @@ database engine, a service with only `build:`, one that publishes no port.
 - A worker that starts or stops stops every service container it left
   running; none is held by a run then.
 
+## Docker is a requirement, and it is checked
+
+Every computer that takes workstreams needs working Docker for a project
+whose compose file declares services. The worker checks it at start and on
+every rescan (`apps/worker/src/services/check.rs`) and reports
+`capabilities.docker` (`DockerCheck`): the `docker` command is installed,
+the engine answers `docker info`, and a throwaway `busybox` container's port
+published on `127.0.0.1` answers the worker, as a run reaches a service. The
+container probe's verdict is reused for ten minutes (two after a failure);
+the engine is asked every time. A failure carries what to do about it.
+
+- **Leasing:** dispatch does not lease a run with a repository of such a
+  project to a computer whose check failed, or whose worker reports none
+  (`docker_readiness`). When no connected computer has working Docker, the
+  run waits and says why, naming the computer and its fix. Projects without
+  services, and runs with no repository, are leased as before.
+- **Shown:** the project's Services panel lists each approved computer as
+  Docker ready or not ready, with the fix (`ProjectServicesView.computers`).
+  The PM's context carries the same list (`computers`) and whether the
+  project declares services; discovery sees it in `investigate targets` and
+  the control plane's `runtimes` read.
+
 ## Failure never falls back
 
 If a service cannot start (Docker missing or not running, the image cannot be

@@ -10,6 +10,7 @@ use sqlx::{PgPool, Row};
 
 use crate::db::{iso_opt, stored_json};
 use crate::domain::project_notes::{self, NoteFilter};
+use crate::domain::project_services;
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::ticket_history::{self, TicketChain};
 use crate::domain::{initiatives, memory, planning, project_mcps, project_tasks, views};
@@ -567,6 +568,10 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
         project_out.insert("repositories".into(), Value::Array(repositories));
     }
     project_out.insert("applications".into(), Value::Array(pm_applications(db, project_id).await?));
+    let declares_services = project_services::declares_services(db, project_id).await?;
+    if declares_services {
+        project_out.insert("declaresServices".into(), json!(true));
+    }
     project_out.extend(pm_mcps(db, project_id).await?);
     project_out.insert(
         "playbook".into(),
@@ -582,6 +587,9 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
     out.insert("project".into(), Value::Object(project_out));
     out.insert("settings".into(), settings.clone());
     out.insert("harnesses".into(), Value::Array(harnesses));
+    if declares_services {
+        out.insert("computers".into(), serde_json::to_value(project_services::computers(db).await?)?);
+    }
     out.insert("conventions".into(), settings.get("instructions").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| json!("")));
     out.insert("taskCount".into(), json!(tasks.len()));
     out.insert(
@@ -808,6 +816,7 @@ pub fn turn_brief(context: &Value) -> Value {
             })),
         ),
         ("harnesses", Some(json!({ "ready": ready, "unavailable": unavailable }))),
+        ("computers", context.get("computers").cloned()),
         ("recentReports", Some(Value::Array(reports))),
         ("memory", context.get("memory").cloned()),
         ("observedAt", context.get("observedAt").cloned()),
@@ -922,9 +931,11 @@ mod tests {
             "harnesses": [{ "adapter": "claude", "status": "ready", "models": [{ "id": "opus", "default": true }], "accounts": [{ "profileId": "a", "usage": { "status": "ok", "windows": [{ "usedPercent": 90 }] } }] }],
             "recentPlanning": [{ "type": "pm.report", "payload": "r1" }, { "type": "user.message", "payload": "x" }],
             "pendingActions": [],
+            "computers": [{ "name": "Studio", "online": true, "ready": false, "problem": "Docker is not installed on this computer." }],
             "observedAt": "now",
         });
         let brief = turn_brief(&context);
+        assert_eq!(brief["computers"][0]["problem"], json!("Docker is not installed on this computer."));
         assert_eq!(brief["instructions"], json!("Be brief"));
         assert_eq!(brief["settings"], json!({ "autonomy": "propose" }));
         assert_eq!(brief["board"]["counts"], json!({ "done": 1, "backlog": 1 }));

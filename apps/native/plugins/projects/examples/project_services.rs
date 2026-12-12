@@ -7,11 +7,14 @@
 //!
 //! `db` is shared: one running container, a database for each of two
 //! workstreams. `search` gives each workstream a container of its own,
-//! `legacy` failed to start, and `cache` has no `x-autopilot` key.
+//! `legacy` failed to start, and `cache` has no `x-autopilot` key. The Mac
+//! Studio has working Docker; the laptop's Docker is not running, so it is
+//! not given this project's workstreams.
 
 use autopilot_contracts::project_services::declaration;
 use autopilot_plugin_projects::services::services_body;
-use autopilot_shared::projects::services::{ProjectServicesView, ServiceState};
+use autopilot_contracts::project_services::{DOCKER_START_FIX, DOCKER_INSTALL_FIX};
+use autopilot_shared::projects::services::{ProjectServicesView, ServiceComputerView, ServiceState};
 use autopilot_ui::harness;
 use autopilot_ui::theme::{color, theme};
 use gpui::{div, prelude::*, px, size, App, Application, Bounds, Context, TitlebarOptions, Window, WindowBounds, WindowOptions};
@@ -59,6 +62,16 @@ fn fixture() -> ProjectServicesView {
             _ => {}
         }
     }
+    view.computers = vec![
+        ServiceComputerView { name: "Mac Studio".into(), online: true, ready: true, problem: None },
+        ServiceComputerView {
+            name: "MacBook Air".into(),
+            online: true,
+            ready: false,
+            problem: Some(format!("Docker is installed but not running (Cannot connect to the Docker daemon at unix:///Users/dev/.docker/run/docker.sock). {DOCKER_START_FIX}")),
+        },
+        ServiceComputerView { name: "build-box".into(), online: false, ready: false, problem: Some(format!("Docker is not installed on this computer. {DOCKER_INSTALL_FIX}")) },
+    ];
     view
 }
 
@@ -82,7 +95,7 @@ fn main() {
     let capture = harness::fixture_flags(|_, _| {});
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
-        let bounds = Bounds::centered(None, size(px(1000.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(1000.), px(1100.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some("Project services".into()), ..Default::default() }),

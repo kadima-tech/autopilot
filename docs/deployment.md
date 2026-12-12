@@ -63,6 +63,13 @@ Before this change the API was unauthenticated because it only listened on
   (defaults to the API token). An unknown `RUNTIME_ID` presenting it is
   registered on first hello. While auth is on, the seeded
   `rt_local`/`dev-local-token` credential is never accepted.
+- **Docker for project services:** a worker reports whether Docker works on
+  its computer (`capabilities.docker`): installed, running, and a port it
+  publishes on the loopback answering the worker. The worker container in
+  this stack has no Docker of its own, so it reports not ready and takes no
+  workstreams of a project whose compose file declares services; run a
+  worker on a host with Docker for those projects
+  (`docs/architecture/08-project-services.md`).
 - **Still public:** `/api/health`, `/api/auth/*`, and the endpoints that already
   check their own scoped bearer tokens (`/api/agent/tools/*` run tokens,
   `POST /api/planning/tools`, `POST /api/mcp` client tokens, `/api/git/*` lease

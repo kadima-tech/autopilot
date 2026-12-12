@@ -5,7 +5,7 @@
 
 use crate::api::ApiClient;
 use crate::present::Tone;
-pub use autopilot_contracts::project_services::{ProjectServiceView, ProjectServicesView, ServiceState};
+pub use autopilot_contracts::project_services::{ProjectServiceView, ProjectServicesView, ServiceComputerView, ServiceState};
 use autopilot_contracts::project_services::EXTENSION_KEY;
 
 pub const TITLE: &str = "Services";
@@ -94,6 +94,45 @@ pub fn summary(view: &ProjectServicesView) -> Option<String> {
     ))
 }
 
+pub const COMPUTERS_TITLE: &str = "Computers";
+
+pub const COMPUTERS_INTRO: &str = "These services run in Docker on the computer that takes the workstream. A computer \
+     without working Docker is not given this project's workstreams until its worker reports Docker working again.";
+
+/// The computers to show: only a project whose services Autopilot runs needs Docker.
+pub fn computers(view: &ProjectServicesView) -> &[ServiceComputerView] {
+    if view.declares_services() {
+        &view.computers
+    } else {
+        &[]
+    }
+}
+
+pub fn computer_label(computer: &ServiceComputerView) -> &'static str {
+    if computer.ready {
+        "Docker ready"
+    } else {
+        "Not ready"
+    }
+}
+
+pub fn computer_tone(computer: &ServiceComputerView) -> Tone {
+    match (computer.ready, computer.online) {
+        (true, true) => Tone::Green,
+        (true, false) => Tone::Faint,
+        (false, _) => Tone::Red,
+    }
+}
+
+/// Beside the name: whether it is connected now.
+pub fn computer_presence(computer: &ServiceComputerView) -> &'static str {
+    if computer.online {
+        "online"
+    } else {
+        "offline"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +151,19 @@ mod tests {
         assert_eq!(sharing(&view.services[1]), None);
         assert_eq!(state_label(view.services[1].state), "Not run");
         assert_eq!(summary(&view).unwrap(), "From docker-compose.yml: 1 of 2 services run by Autopilot. Add `x-autopilot: true` to a service to run it.");
+    }
+
+    #[test]
+    fn computers_show_only_for_a_project_with_services_and_say_which_lack_docker() {
+        let studio = ServiceComputerView { name: "Mac Studio".into(), online: true, ready: true, problem: None };
+        let laptop = ServiceComputerView { name: "Laptop".into(), online: false, ready: false, problem: Some("Docker is not installed on this computer.".into()) };
+        let (mut view, _) = declaration("p", "compose.yaml", "services:\n  db:\n    image: postgres:17\n    x-autopilot: true\n", None);
+        view.computers = vec![studio.clone(), laptop.clone()];
+        assert_eq!(computers(&view).len(), 2);
+        assert_eq!((computer_label(&studio), computer_tone(&studio), computer_presence(&studio)), ("Docker ready", Tone::Green, "online"));
+        assert_eq!((computer_label(&laptop), computer_tone(&laptop), computer_presence(&laptop)), ("Not ready", Tone::Red, "offline"));
+        let (mut plain, _) = declaration("p", "compose.yaml", "services:\n  cache:\n    image: redis:7\n", None);
+        plain.computers = vec![laptop];
+        assert!(computers(&plain).is_empty());
     }
 }

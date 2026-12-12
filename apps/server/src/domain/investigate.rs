@@ -14,6 +14,7 @@ use autopilot_contracts::investigate::{
 };
 use autopilot_contracts::harness_credentials::is_credential_ciphertext;
 use autopilot_contracts::js;
+use autopilot_contracts::project_services::{docker_line, docker_readiness};
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
@@ -371,6 +372,7 @@ impl Investigate<'_> {
                     "arch": row.get("arch").cloned().unwrap_or(Value::Null),
                     "online": online.contains(&id),
                     "commit": capabilities.get("commit").filter(|commit| commit.is_string()).cloned().unwrap_or(Value::Null),
+                    "docker": docker_line(&docker_readiness(&Value::Object(capabilities.clone()))),
                     "current": Some(&id) == run.runtime_id.as_ref(),
                     "user": user.as_ref().is_some_and(|(user, _)| *user == id),
                 })
@@ -1270,6 +1272,7 @@ impl Investigate<'_> {
             let protocol = caps.get("protocol").filter(|protocol| protocol.is_number()).cloned().unwrap_or(json!(1));
             let update_note = caps.get("updateNote").and_then(Value::as_str).map(str::to_string);
             let workspaces = caps.get("workspaces").filter(|list| list.is_array()).cloned().unwrap_or(json!(["shared"]));
+            let docker = docker_readiness(&Value::Object(caps.clone()));
             let investigates = caps.get("investigate") == Some(&Value::Bool(true));
             let live = caps.get("investigateLive") == Some(&Value::Bool(true));
             let max_concurrent = row.get("max_concurrent").filter(|value| !value.is_null()).cloned().or_else(|| caps.get("maxConcurrent").filter(|value| !value.is_null()).cloned()).unwrap_or(Value::Null);
@@ -1298,6 +1301,7 @@ impl Investigate<'_> {
                 update_note.as_ref().map(|note| format!("update: {note}")),
                 Some(harness_line),
                 Some(workspace_line),
+                Some(docker_line(&docker)),
                 Some(if investigates { if live { "investigates, incl. live systems" } else { "investigates" } } else { "cannot investigate" }.into()),
             ]));
             items.push(json!({
@@ -1319,6 +1323,7 @@ impl Investigate<'_> {
                     "investigateLive": live,
                     "checkoutOnDemand": caps.get("checkoutOnDemand") == Some(&Value::Bool(true)),
                     "maxConcurrent": max_concurrent,
+                    "docker": { "ready": docker.is_ok(), "problem": docker.err(), "check": caps.get("docker").cloned().unwrap_or(Value::Null) },
                 },
             }));
         }

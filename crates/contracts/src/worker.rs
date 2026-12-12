@@ -82,6 +82,9 @@ pub struct WorkerCapabilities {
     /// The kinds of virtual desktop it can start; absent with `desktop` means only `macos`.
     #[contract(optional)]
     pub desktop_kinds: Option<Vec<String>>,
+    /// Docker on this computer: whether it is installed, runs and publishes a loopback port a run can reach. Project services need it.
+    #[contract(optional)]
+    pub docker: Option<crate::project_services::DockerCheck>,
     /// The commit the worker was built from, when its supervisor knows it.
     #[contract(optional)]
     pub commit: Option<String>,

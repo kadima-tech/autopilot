@@ -225,6 +225,85 @@ pub struct ProjectServicesView {
     /// What is wrong with the file itself.
     pub problem: Option<String>,
     pub services: Vec<ProjectServiceView>,
+    /// The approved computers that take workstreams, and whether each can run the services; empty in a worker's report.
+    #[contract(default)]
+    pub computers: Vec<ServiceComputerView>,
+}
+
+impl ProjectServicesView {
+    /// Autopilot runs at least one of the services, so the project's workstreams need a computer with working Docker.
+    pub fn declares_services(&self) -> bool {
+        self.services.iter().any(|service| service.managed)
+    }
+}
+
+/// A computer that takes workstreams, as the services panel shows it.
+#[view]
+pub struct ServiceComputerView {
+    pub name: String,
+    pub online: bool,
+    /// Docker works there, so it can run the project's services and is leased its workstreams.
+    pub ready: bool,
+    /// Why it cannot, and how to fix it.
+    pub problem: Option<String>,
+}
+
+/// What a worker found when it checked Docker on its computer (`capabilities.docker`).
+#[view]
+pub struct DockerCheck {
+    /// The `docker` command is on the computer.
+    pub installed: bool,
+    /// The Docker engine answered.
+    pub running: bool,
+    /// A port Docker published on the computer's loopback answered the worker; null when Docker does not run.
+    pub loopback: Option<bool>,
+    /// The engine's version, as `docker info` reports it.
+    pub version: Option<String>,
+    /// What does not work and how to fix it; null when Docker works.
+    pub problem: Option<String>,
+    pub checked_at: String,
+}
+
+impl DockerCheck {
+    pub fn ready(&self) -> bool {
+        self.installed && self.running && self.loopback == Some(true)
+    }
+
+    /// Why it is not ready; `Ok` when it is.
+    pub fn readiness(&self) -> Result<(), String> {
+        if self.ready() {
+            Ok(())
+        } else {
+            Err(self.problem.clone().unwrap_or_else(|| format!("Docker does not work on this computer. {DOCKER_START_FIX}")))
+        }
+    }
+}
+
+/// How to get Docker onto a computer, for a check that found it missing.
+pub const DOCKER_INSTALL_FIX: &str = "Install Docker Desktop, OrbStack or Colima (`brew install colima docker && colima start`) on macOS, \
+     or Docker Engine on Linux (https://docs.docker.com/engine/install/), then restart the worker";
+
+/// How to start Docker, for a check that found it installed but not answering.
+pub const DOCKER_START_FIX: &str =
+    "Start Docker Desktop, OrbStack or Colima (`colima start`), or the Docker service on Linux (`sudo systemctl enable --now docker`), and make sure the worker's user may use it";
+
+/// Why a computer's worker reported no Docker check.
+pub const DOCKER_NOT_REPORTED: &str = "Its worker does not check Docker yet; update the worker to the latest version";
+
+/// Whether a computer can run project services, from the capabilities its worker reported: `Err` says why not and how to fix it.
+pub fn docker_readiness(capabilities: &Value) -> Result<(), String> {
+    match capabilities.get("docker").and_then(|value| serde_json::from_value::<DockerCheck>(value.clone()).ok()) {
+        Some(check) => check.readiness(),
+        None => Err(DOCKER_NOT_REPORTED.to_owned()),
+    }
+}
+
+/// One line on a computer's Docker readiness, for the PM, discovery and the worker's log.
+pub fn docker_line(readiness: &Result<(), String>) -> String {
+    match readiness {
+        Ok(()) => "Docker ready (project services can run)".to_owned(),
+        Err(problem) => format!("Docker not ready: {problem}"),
+    }
 }
 
 /// A service as declared, before any computer runs it.
@@ -265,6 +344,7 @@ pub fn declaration(project_id: &str, file: &str, text: &str, dotenv: Option<&str
         file: Some(file.to_owned()),
         problem,
         services: services.iter().map(declared_view).collect(),
+        computers: Vec::new(),
     };
     (view, services)
 }
@@ -286,6 +366,7 @@ pub fn merge_reports(project_id: &str, declared: Option<ProjectServicesView>, re
             services: newest
                 .map(|report| report.services.iter().map(|service| ProjectServiceView { state: rest_state(service), detail: rest_detail(service), workstreams: Vec::new(), containers: 0, runtimes: Vec::new(), ..service.clone() }).collect())
                 .unwrap_or_default(),
+            computers: Vec::new(),
         }
     });
     view.project_id = project_id.to_owned();
@@ -781,7 +862,7 @@ services:
         failed.state = ServiceState::Failed;
         failed.containers = 0;
         failed.detail = Some("Docker is not running".into());
-        let report = ProjectServicesView { project_id: "proj_a".into(), file: Some("compose.yaml".into()), problem: None, services: vec![failed] };
+        let report = ProjectServicesView { project_id: "proj_a".into(), file: Some("compose.yaml".into()), problem: None, services: vec![failed], computers: Vec::new() };
         let view = merge_reports("proj_a", None, &[("Mac".into(), report)]);
         assert_eq!(view.services[0].state, ServiceState::Failed);
         assert_eq!(view.services[0].detail.as_deref(), Some("Docker is not running"));
@@ -793,5 +874,21 @@ services:
         assert_eq!(Engine::Postgres.url("ws_a", "pw", "127.0.0.1", 55001, "ws_a"), "postgres://ws_a:pw@127.0.0.1:55001/ws_a");
         assert_eq!(Engine::Mysql.unavailable_url(), "mysql://unavailable@service-unavailable.invalid:3306/unavailable");
         assert_eq!(env_name("my-cache.v2"), "MY_CACHE_V2");
+    }
+
+    #[test]
+    fn a_computer_runs_services_only_when_its_docker_check_passed() {
+        let check = |installed: bool, running: bool, loopback: Option<bool>, problem: Option<&str>| {
+            serde_json::json!({ "docker": { "installed": installed, "running": running, "loopback": loopback, "version": "27.1", "problem": problem, "checkedAt": "2026-12-12T00:00:00Z" } })
+        };
+        assert_eq!(docker_readiness(&check(true, true, Some(true), None)), Ok(()));
+        assert_eq!(docker_readiness(&serde_json::json!({ "adapters": [] })), Err(DOCKER_NOT_REPORTED.to_owned()));
+        assert_eq!(docker_readiness(&check(true, false, None, Some("Docker is installed but not running"))), Err("Docker is installed but not running".to_owned()));
+        assert!(docker_readiness(&check(true, true, Some(false), None)).unwrap_err().contains(DOCKER_START_FIX));
+        assert!(docker_line(&docker_readiness(&check(false, false, None, Some("Docker is not installed")))).starts_with("Docker not ready: Docker is not installed"));
+        let (view, _) = declaration("p", "compose.yaml", "services:\n  db:\n    image: postgres:17\n    ports: ['5432']\n    x-autopilot: true\n", None);
+        assert!(view.declares_services());
+        let (unused, _) = declaration("p", "compose.yaml", "services:\n  cache:\n    image: redis:7\n", None);
+        assert!(!unused.declares_services());
     }
 }

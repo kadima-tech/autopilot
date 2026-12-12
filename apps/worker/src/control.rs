@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use autopilot_contracts::harness::{DetectedHarness, DetectedSandbox, HarnessConfigCandidate, HarnessInstance, HarnessModelCatalog};
+use autopilot_contracts::project_services::DockerCheck;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::worker::{
     CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, SandboxInstallResult, VaultDelivery, WorkerCapabilities, WorkerHello,
@@ -30,6 +31,7 @@ struct Scan {
     candidates: Vec<HarnessConfigCandidate>,
     instances: Vec<HarnessInstance>,
     sandbox: DetectedSandbox,
+    docker: DockerCheck,
     catalogs: IndexMap<String, HarnessModelCatalog>,
 }
 
@@ -40,6 +42,7 @@ impl Scan {
             candidates_signature(&self.candidates),
             instance_signature(&self.instances),
             sandbox_signature(Some(&self.sandbox)),
+            crate::services::check::signature(&self.docker),
         ]
         .join("\u{0}")
     }
@@ -61,12 +64,12 @@ fn send(shared: &Shared, message: WorkerToControl) {
 }
 
 async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
-    let (harnesses, sandbox) = tokio::join!(detect_harnesses(force), detect_openshell(force));
+    let (harnesses, sandbox, docker) = tokio::join!(detect_harnesses(force), detect_openshell(force), crate::services::check::check());
     let candidates = detect_config_candidates();
     let instances = attach_usage(detect_instances(&harnesses, &candidates, &shared.config.runtime_id).await).await;
     // After instances, so discovery uses the same account directory (and credential) the harness runs with.
     let (harnesses, catalogs) = attach_model_catalogs(harnesses, &instances, force, model_only).await;
-    Scan { harnesses, candidates, instances, sandbox, catalogs }
+    Scan { harnesses, candidates, instances, sandbox, docker, catalogs }
 }
 
 fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
@@ -114,6 +117,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             credential_files: Some(true),
             desktop: Some(true),
             desktop_kinds: Some(crate::desktop::SUPPORTED_KINDS.iter().map(|kind| kind.as_str().to_owned()).collect()),
+            docker: Some(scan.docker.clone()),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
             update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },
@@ -129,6 +133,7 @@ async fn register(shared: &Shared, session: &Session, force: bool) {
     *session.last_signature.lock().unwrap_or_else(|p| p.into_inner()) = scan.signature();
     send(shared, hello(shared, &scan));
     let ready: Vec<&str> = scan.harnesses.iter().filter(|h| h.status == autopilot_contracts::harness::HarnessStatus::Ready).map(|h| h.name.as_str()).collect();
+    shared.log(&autopilot_contracts::project_services::docker_line(&scan.docker.readiness()));
     let count = scan.instances.len();
     shared.log(&format!(
         "harnesses: {} · {count} instance{}",
@@ -602,7 +607,7 @@ async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
             }
             *last = signature;
         }
-        shared.log("harness, usage or sandbox changed; re-registering");
+        shared.log("harness, usage, sandbox or Docker changed; re-registering");
         send(&shared, hello(&shared, &scan));
     }
 }

@@ -18,6 +18,7 @@
 //! The control plane hears each service's state, never a credential
 //! (`services.report`).
 
+pub mod check;
 pub mod docker;
 pub mod engine;
 

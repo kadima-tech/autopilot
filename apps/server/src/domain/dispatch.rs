@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autopilot_contracts::computers::agents_per_computer;
+use autopilot_contracts::project_services::docker_readiness;
 use serde_json::{json, Value};
 use sqlx::Row;
 
@@ -42,12 +43,15 @@ struct Slot {
     max: i64,
     active: i64,
     adapters: Vec<Value>,
+    /// Why Docker does not work there, so it cannot run project services.
+    docker_problem: Option<String>,
     drained: bool,
 }
 
 struct Fleet {
     forge: bool,
     mirror: bool,
+    docker: bool,
 }
 
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
@@ -55,7 +59,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     let connections: Vec<(u64, String, Option<String>, bool, i64)> =
         hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect();
     if connections.is_empty() {
-        return Ok((Vec::new(), Fleet { forge: false, mirror: false }));
+        return Ok((Vec::new(), Fleet { forge: false, mirror: false, docker: false }));
     }
 
     let db = hub.db();
@@ -93,6 +97,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
                     + nodes.get(&runtime_id).copied().unwrap_or(0),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
+                docker_problem: docker_readiness(&capabilities).err(),
                 git,
                 conn,
                 runtime_id,
@@ -102,7 +107,11 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
         })
         .collect();
     let pushes_to_forge = |slot: &Slot| slot.git && slot.forge_workspace;
-    let fleet = Fleet { forge: slots.iter().any(pushes_to_forge), mirror: slots.iter().any(|slot| !pushes_to_forge(slot)) };
+    let fleet = Fleet {
+        forge: slots.iter().any(pushes_to_forge),
+        mirror: slots.iter().any(|slot| !pushes_to_forge(slot)),
+        docker: slots.iter().any(|slot| slot.docker_problem.is_none()),
+    };
     Ok((slots, fleet))
 }
 
@@ -221,6 +230,8 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
             forge_workspace: slot.forge_workspace,
             fleet_forge: fleet.forge,
             fleet_mirror: fleet.mirror,
+            docker_problem: slot.docker_problem.as_deref(),
+            fleet_docker: fleet.docker,
             incarnation: slot.incarnation.as_deref(),
         };
         // Leased acting as the run's profile: its accounts, credentials and settings, never another's.

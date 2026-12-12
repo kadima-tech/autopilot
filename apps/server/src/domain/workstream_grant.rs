@@ -34,6 +34,7 @@ use crate::domain::investigations::investigate_prompt;
 use crate::domain::lease_fence::{park_run, LEASE_TTL};
 use crate::domain::memory::{get_or_create_injection, select_for_task, InjectionInput};
 use crate::domain::project_mcps::lease_project_mcp;
+use crate::domain::project_services;
 use crate::domain::project_playbook::{playbook_prompt, playbook_record_prompt, playbook_records, project_playbook};
 use crate::domain::project_vault::{lease_project_files, local_seed_for};
 use crate::domain::projector::lock_workstream;
@@ -55,7 +56,7 @@ use crate::stream::publish;
 
 /// `dispatch.rs` selects from the same rows.
 const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
+        w.repo_id as ws_repo_id, w.project_id as ws_project_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
         t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
    from runs r
@@ -74,6 +75,10 @@ pub struct ClaimOptions<'a> {
     pub forge_workspace: bool,
     pub fleet_forge: bool,
     pub fleet_mirror: bool,
+    /// Why Docker does not work on this computer; such a computer runs no project's services.
+    pub docker_problem: Option<&'a str>,
+    /// A connected computer that takes leases has working Docker.
+    pub fleet_docker: bool,
     pub incarnation: Option<&'a str>,
 }
 
@@ -188,6 +193,13 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
             note_waiting(db, run, Some(&format!("Waiting for {}: this workstream needs something only that computer has", name.flatten().unwrap_or(required)))).await?;
             return Ok(None);
         }
+        if let Some(problem) = options.docker_problem.filter(|_| id(run, "ws_repo_id").is_some()) {
+            if project_services::declares_services(db, &id(run, "ws_project_id").unwrap_or_default()).await? {
+                let reason = if options.fleet_docker { None } else { Some(docker_wait_reason(&runtime_name(db, options.runtime_id).await?, problem)) };
+                note_waiting(db, run, reason.as_deref()).await?;
+                return Ok(None);
+            }
+        }
         let profile_id = id(run, "profile_id");
         let resolved = lease_credential_for(db, options.runtime_id, profile_id.as_deref()).await?;
         if !resolved.ok {
@@ -276,6 +288,16 @@ pub async fn fail_unleased_run(db: &PgPool, run: &Row, error: &str, shown: &str,
 }
 
 /// A `None` reason means it can be leased again; the chat hears it when that is news.
+/// Why a run of a project with services waits when no connected computer has working Docker.
+pub fn docker_wait_reason(computer: &str, problem: &str) -> String {
+    format!("Waiting for a computer with working Docker: this project's services run in it. {computer}: {problem}")
+}
+
+async fn runtime_name(db: &PgPool, runtime_id: &str) -> Result<String, GrantError> {
+    let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+    Ok(name.flatten().filter(|name| !name.is_empty()).unwrap_or_else(|| runtime_id.to_owned()))
+}
+
 async fn note_waiting(db: &PgPool, run: &Row, reason: Option<&str>) -> Result<(), GrantError> {
     let mut tx = db.begin().await?;
     let changed: Option<String> =
