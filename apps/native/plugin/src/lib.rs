@@ -179,6 +179,30 @@ impl Workspace {
     }
 }
 
+/// What a contributed tab is about: the project, and the workstream when its host has one selected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Subject {
+    pub project_id: Option<String>,
+    pub workstream_id: Option<String>,
+}
+
+impl Subject {
+    pub fn project(id: impl Into<String>) -> Self {
+        Self {
+            project_id: Some(id.into()),
+            workstream_id: None,
+        }
+    }
+
+    pub fn workstream(project_id: impl Into<String>, workstream_id: impl Into<String>) -> Self {
+        Self {
+            project_id: Some(project_id.into()),
+            workstream_id: Some(workstream_id.into()),
+        }
+    }
+}
+
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ViewContext {
@@ -189,6 +213,7 @@ pub struct ViewContext {
     pub focus: FocusHandle,
     pub saved: Value,
     pub registry: Rc<Registry>,
+    pub subject: Subject,
 }
 
 impl ViewContext {
@@ -208,7 +233,13 @@ impl ViewContext {
             focus,
             saved: Value::Null,
             registry,
+            subject: Subject::default(),
         }
+    }
+
+    pub fn with_subject(mut self, subject: Subject) -> Self {
+        self.subject = subject;
+        self
     }
 
     pub fn with_saved(mut self, saved: Value) -> Self {
@@ -255,6 +286,9 @@ pub trait View {
     fn state(&self, _cx: &App) -> Value {
         Value::Null
     }
+
+    /// A tab contributed into another view is told when that view moves to another project or workstream.
+    fn subject_changed(&self, _subject: &Subject, _cx: &mut App) {}
 
     /// `false` means the view does not handle it.
     fn handle(&self, _intent: &Intent, _window: &mut Window, _cx: &mut App) -> bool {

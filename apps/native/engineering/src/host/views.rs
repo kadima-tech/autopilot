@@ -20,6 +20,7 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     registry.install(&autopilot_plugin_workspace::WorkspacePlugin);
     registry.install(&autopilot_plugin_linear::LinearPlugin);
     registry.install(&autopilot_plugin_github::GithubPlugin);
+    registry.install(&autopilot_plugin_formal_verification::FormalVerificationPlugin);
     for plugin in extra {
         registry.install(plugin.as_ref());
     }

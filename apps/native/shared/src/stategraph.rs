@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use autopilot_contracts::stategraph::{
-    Chart, ChartChange, ChartRule, EdgeStyle, RuleOutcome, StategraphChart,
+pub use autopilot_contracts::stategraph::{
+    BugPath, Chart, ChartChange, ChartRule, EdgeStyle, PathStep, RuleOutcome, StategraphChart,
 };
 use serde::Deserialize;
 
@@ -374,6 +374,14 @@ impl RunSummary {
         }
     }
 
+    pub fn pill(&self) -> &'static str {
+        match (self.state.as_str(), self.verdict.as_str()) {
+            ("failed", _) | (_, "broken") => "needs_action",
+            (_, "holds") => "running",
+            _ => "backlog",
+        }
+    }
+
     pub fn verdict_word(&self) -> &'static str {
         match (self.state.as_str(), self.verdict.as_str()) {
             ("failed", _) => "failed",
@@ -382,6 +390,17 @@ impl RunSummary {
             _ => "drawn",
         }
     }
+}
+
+/// A line of the change list: `+ state X`, `~ arrow Y`, `- state Z`.
+pub fn change_text(line: &autopilot_contracts::stategraph::ChangeLine) -> String {
+    let sign = match line.change {
+        ChartChange::Added => "+",
+        ChartChange::Removed => "\u{2212}",
+        ChartChange::Changed => "~",
+        ChartChange::Same => " ",
+    };
+    format!("{sign} {} {}", line.what, line.text)
 }
 
 pub fn runs_path(project_id: &str) -> String {
@@ -477,6 +496,13 @@ mod tests {
         let rule = |base, head| ChartRule { id: "R1".into(), name: "N".into(), sentence: "S".into(), base, head, path: None };
         assert_eq!(rule_line(&rule(Some(RuleOutcome::Holds), Some(RuleOutcome::Breaks))), "R1 now breaks; it held at the base");
         assert_eq!(rule_line(&rule(None, Some(RuleOutcome::Holds))), "R1 holds");
+    }
+
+    #[test]
+    fn a_change_line_leads_with_its_sign() {
+        let line = |change| autopilot_contracts::stategraph::ChangeLine { change, what: "state".into(), text: "Paid".into() };
+        assert_eq!(change_text(&line(ChartChange::Added)), "+ state Paid");
+        assert_eq!(change_text(&line(ChartChange::Removed)), "\u{2212} state Paid");
     }
 
     #[test]

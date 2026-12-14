@@ -1,4 +1,5 @@
 pub mod cards;
+pub mod chart_view;
 pub mod ci_panel;
 pub mod graph_paint;
 pub mod harness_editor;

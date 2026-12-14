@@ -117,6 +117,8 @@ impl ProjectsScreen {
             self.agents = None;
             self.tools = None;
         }
+        self.others
+            .set_subject(autopilot_plugin::Subject::project(project.id.clone()), cx);
         let other = self.others.element();
         let body = match other {
             Some(other) => other.into_any_element(),

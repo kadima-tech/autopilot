@@ -2,7 +2,7 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 50 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 51 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
@@ -41,6 +41,7 @@ The only client: a GPUI app in Rust. The host window knows no view by type; ever
 | [`apps/native/plugins/canvas`](../../../apps/native/plugins/canvas/Cargo.toml) | `autopilot-plugin-canvas` | Rust crate | The Canvas view: the design canvas the user and the design agent edit together |
 | [`apps/native/plugins/design`](../../../apps/native/plugins/design/Cargo.toml) | `autopilot-plugin-design` | Rust crate | The Design view: design tasks, previews and reviews |
 | [`apps/native/plugins/engineering`](../../../apps/native/plugins/engineering/Cargo.toml) | `autopilot-plugin-engineering` | Rust crate | The Engineering view: workstreams, their activity, changes and memory |
+| [`apps/native/plugins/formal-verification`](../../../apps/native/plugins/formal-verification/Cargo.toml) | `autopilot-plugin-formal-verification` | Rust crate | The Statecharts tab of a project: the state graphs the formal-verification plugin drew, what a contribution changes in them and the rules they break |
 | [`apps/native/plugins/github`](../../../apps/native/plugins/github/Cargo.toml) | `autopilot-plugin-github` | Rust crate | The GitHub Issues connection panel in a project's Integrations tab |
 | [`apps/native/plugins/linear`](../../../apps/native/plugins/linear/Cargo.toml) | `autopilot-plugin-linear` | Rust crate | The Linear connection panel in a project's Integrations tab |
 | [`apps/native/plugins/planning`](../../../apps/native/plugins/planning/Cargo.toml) | `autopilot-plugin-planning` | Rust crate | The Planning view: the PM, the board, notes and memory |
@@ -72,7 +73,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | [`plugins/canvas`](../../../plugins/canvas/plugin.json) | `autopilot.canvas` | Plugin | A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features. |
 | [`plugins/ci-responder`](../../../plugins/ci-responder/plugin.json) | `autopilot.ci-responder` | Plugin | CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own. |
 | [`plugins/discovery`](../../../plugins/discovery/plugin.json) | `autopilot.discovery` | Plugin | Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node. |
-| [`plugins/formal-verification`](../../../plugins/formal-verification/plugin.json) | `autopilot.formal-verification` | Plugin | Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. It also draws the states and arrows of any codebase, or of a branch against its base, as statecharts. |
+| [`plugins/formal-verification`](../../../plugins/formal-verification/plugin.json) | `autopilot.formal-verification` | Plugin | Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts. |
 | [`plugins/github`](../../../plugins/github/plugin.json) | `autopilot.github` | Plugin | GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues. |
 | [`plugins/gitlab`](../../../plugins/gitlab/plugin.json) | `autopilot.gitlab` | Plugin | GitLab as a forge for merge requests. |
 | [`plugins/harness-antigravity`](../../../plugins/harness-antigravity/plugin.json) | `autopilot.harness-antigravity` | Plugin | Runs Antigravity as a harness. |

@@ -71,6 +71,12 @@
         "file": "stategraph.json",
         "maxBytes": 1048576
       }
+    },
+    {
+      "id": "models",
+      "kind": "tab",
+      "title": "Statecharts",
+      "slot": "autopilot.projects/detail"
     }
   ]
 }

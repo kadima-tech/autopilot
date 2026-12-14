@@ -1697,6 +1697,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -3246,6 +3253,13 @@
                 ],
                 "title": "Formal statechart",
                 "workspace": "scratch"
+              },
+              {
+                "handles": [],
+                "id": "models",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Statecharts"
               }
             ],
             "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -4660,6 +4674,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -6422,6 +6443,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -7974,6 +8002,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -10155,6 +10190,13 @@
                 ],
                 "title": "Formal statechart",
                 "workspace": "scratch"
+              },
+              {
+                "handles": [],
+                "id": "models",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Statecharts"
               }
             ],
             "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -11637,6 +11679,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -13229,6 +13278,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
@@ -15371,6 +15427,13 @@
                     ],
                     "title": "Formal statechart",
                     "workspace": "scratch"
+                  },
+                  {
+                    "handles": [],
+                    "id": "models",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Statecharts"
                   }
                 ],
                 "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",

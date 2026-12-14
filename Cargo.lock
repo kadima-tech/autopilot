@@ -563,6 +563,7 @@ dependencies = [
  "autopilot-plugin-canvas",
  "autopilot-plugin-design",
  "autopilot-plugin-engineering",
+ "autopilot-plugin-formal-verification",
  "autopilot-plugin-github",
  "autopilot-plugin-linear",
  "autopilot-plugin-planning",
@@ -656,6 +657,17 @@ dependencies = [
  "autopilot-ui",
  "gpui",
  "serde_json",
+]
+
+[[package]]
+name = "autopilot-plugin-formal-verification"
+version = "0.1.0"
+dependencies = [
+ "autopilot-kit",
+ "autopilot-plugin",
+ "autopilot-shared",
+ "autopilot-ui",
+ "gpui",
 ]
 
 [[package]]
