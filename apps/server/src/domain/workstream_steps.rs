@@ -93,7 +93,7 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
         return Ok(None);
     };
     let agent: String = row.try_get("agent")?;
-    let Some(kind) = container_capability(&agent).as_deref().and_then(WorkstreamKind::from_capability) else { return Ok(None) };
+    let kind = WorkstreamKind::of_node_turn(container_capability(&agent).as_deref());
     let project_id: String = row.try_get("project_id")?;
     let judged: Option<String> = row.try_get("workstream_id")?;
     let ticket: Option<String> = row.try_get("project_task_id")?;
@@ -214,5 +214,6 @@ mod tests {
         assert_eq!(status_message(WorkstreamKind::Debt, "completed", "x", None), "Tech debt finished");
         assert_eq!(status_message(WorkstreamKind::Review, "failed", "x", Some("lease ran out")), "Review failed: lease ran out");
         assert_eq!(status_message(WorkstreamKind::Discovery, "cancelled", "x", None), "Discovery cancelled");
+        assert_eq!(status_message(WorkstreamKind::Background, "failed", "x", Some("git clone was refused")), "Background agent failed: git clone was refused");
     }
 }

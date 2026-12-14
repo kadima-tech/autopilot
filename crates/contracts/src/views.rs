@@ -255,7 +255,7 @@ pub enum ImportSource {
 }
 
 /// What a workstream is for, which is also its workflow step: `work` ends in a change request; `investigation`,
-/// `discovery`, `review` and `debt` only read. Steps chain via [`WorkstreamLinkRelation`].
+/// `discovery`, `review`, `debt` and `background` only read. Steps chain via [`WorkstreamLinkRelation`].
 #[crate::contract(derive(Default))]
 pub enum WorkstreamKind {
     #[default]
@@ -266,6 +266,8 @@ pub enum WorkstreamKind {
     Debt,
     /// A release the user started: checks, then the project's release runbook.
     Release,
+    /// An agent turn the platform started that names no other step, such as a formal verification scan.
+    Background,
 }
 
 impl WorkstreamKind {
@@ -274,9 +276,14 @@ impl WorkstreamKind {
         match capability {
             "discovery" => Some(WorkstreamKind::Discovery),
             "review" => Some(WorkstreamKind::Review),
-            "debt.post_merge" => Some(WorkstreamKind::Debt),
+            "debt.post_merge" | "debt.scan" => Some(WorkstreamKind::Debt),
             _ => None,
         }
+    }
+
+    /// The kind of the step workstream a node turn is listed in: its capability's step, else `background`.
+    pub fn of_node_turn(capability: Option<&str>) -> Self {
+        capability.and_then(WorkstreamKind::from_capability).unwrap_or(WorkstreamKind::Background)
     }
 
     /// The stored kind, `work` for anything unknown (an older or newer writer).
@@ -293,6 +300,7 @@ impl WorkstreamKind {
             WorkstreamKind::Review => "Review",
             WorkstreamKind::Debt => "Tech debt",
             WorkstreamKind::Release => "Release",
+            WorkstreamKind::Background => "Background agent",
         }
     }
 
@@ -1665,13 +1673,21 @@ mod tests {
         assert_eq!(WorkstreamKind::from_capability("discovery"), Some(WorkstreamKind::Discovery));
         assert_eq!(WorkstreamKind::from_capability("review"), Some(WorkstreamKind::Review));
         assert_eq!(WorkstreamKind::from_capability("debt.post_merge"), Some(WorkstreamKind::Debt));
+        assert_eq!(WorkstreamKind::from_capability("debt.scan"), Some(WorkstreamKind::Debt));
         assert_eq!(WorkstreamKind::from_capability("design"), None);
+    }
+
+    #[test]
+    fn every_node_turn_is_listed_in_a_step() {
+        assert_eq!(WorkstreamKind::of_node_turn(Some("review")), WorkstreamKind::Review);
+        assert_eq!(WorkstreamKind::of_node_turn(Some("formal.scan")), WorkstreamKind::Background);
+        assert_eq!(WorkstreamKind::of_node_turn(None), WorkstreamKind::Background);
     }
 
     #[test]
     fn only_the_engineering_step_writes() {
         assert!(!WorkstreamKind::Work.read_only());
-        for kind in [WorkstreamKind::Investigation, WorkstreamKind::Discovery, WorkstreamKind::Review, WorkstreamKind::Debt, WorkstreamKind::Release] {
+        for kind in [WorkstreamKind::Investigation, WorkstreamKind::Discovery, WorkstreamKind::Review, WorkstreamKind::Debt, WorkstreamKind::Release, WorkstreamKind::Background] {
             assert!(kind.read_only(), "{kind} reads only");
         }
         assert_eq!(WorkstreamKind::from_stored(None), WorkstreamKind::Work);
