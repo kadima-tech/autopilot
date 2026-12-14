@@ -149,13 +149,16 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
     })
 }
 
+/// Ticket, workstream, its title, approval, card title and detail.
+type WaitRow = (String, String, String, Option<String>, String, Option<String>);
+
 /// By ticket: the first approval the run or investigation a discovering ticket waits on has pending.
 pub async fn discovery_waits(db: &PgPool, task_ids: &[String]) -> sqlx::Result<HashMap<String, Value>> {
     let mut waits = HashMap::new();
     if task_ids.is_empty() {
         return Ok(waits);
     }
-    let rows: Vec<(String, String, String, Option<String>, String, Option<String>)> = sqlx::query_as(
+    let rows: Vec<WaitRow> = sqlx::query_as(
         "select t.id, a.workstream_id, w.title, a.approval_id, a.title, a.detail
            from project_tasks t
            join attention_items a on a.workstream_id = t.discovery->>'workstreamId' and a.kind = 'approval'
