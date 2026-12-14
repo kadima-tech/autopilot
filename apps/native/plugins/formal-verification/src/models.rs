@@ -338,7 +338,7 @@ impl Models {
             .gap(px(10.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(verdict))
             .when(!summary.is_empty(), |el| el.child(prose(summary)))
-            .children(problems.into_iter().map(|problem| prose(problem)))
+            .children(problems.into_iter().map(prose))
             .when(titles.len() > 1, |el| {
                 el.child(
                     Tabs::new("statechart-charts")
