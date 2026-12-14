@@ -1,9 +1,10 @@
 mod models;
 
+pub use models::Models;
+
 use autopilot_plugin::{Plugin, Registrar, Subject, View};
 use gpui::{AnyView, App, AppContext, Entity};
 
-use models::Models;
 
 pub const PLUGIN: &str = "autopilot.formal-verification";
 

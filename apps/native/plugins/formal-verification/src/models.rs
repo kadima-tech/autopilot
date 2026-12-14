@@ -46,6 +46,21 @@ impl Models {
         models
     }
 
+    /// A run already read, for a screen that has no control plane to ask.
+    pub fn preview(client: ApiClient, run: RunSummary, detail: RunDetail) -> Self {
+        Self {
+            client,
+            project: Some("preview".into()),
+            selected: Some(run.id.clone()),
+            runs: Load::Ready(vec![run]),
+            detail: Load::Ready(detail),
+            chart: 0,
+            side: Side::default(),
+            zoom: 1.0,
+            epoch: 0,
+        }
+    }
+
     pub fn show(&mut self, project: Option<String>, cx: &mut Context<Self>) {
         if self.project == project {
             return;

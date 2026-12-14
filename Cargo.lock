@@ -668,6 +668,7 @@ dependencies = [
  "autopilot-shared",
  "autopilot-ui",
  "gpui",
+ "serde_json",
 ]
 
 [[package]]

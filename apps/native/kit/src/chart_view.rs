@@ -85,7 +85,8 @@ fn edge_label(edge: &PlacedEdge, zoom: f32) -> Option<AnyElement> {
     let base = theme().base;
     let middle = edge.points.len() / 2;
     let ((x0, y0), (x1, y1)) = (edge.points[middle - 1], edge.points[middle]);
-    let (x, y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let along = if edge.points.len() == 2 { 0.68 } else { 0.5 };
+    let (x, y) = (x0 + (x1 - x0) * along, y0 + (y1 - y0) * along);
     let ink = change_ink(edge.change).unwrap_or(base.dim);
     Some(
         div()

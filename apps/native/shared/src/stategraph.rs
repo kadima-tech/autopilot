@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use autopilot_contracts::stategraph::{
     BugPath, Chart, ChartChange, ChartRule, EdgeStyle, PathStep, RuleOutcome, StategraphChart,
+    read_chart,
 };
 use serde::Deserialize;
 
