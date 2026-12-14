@@ -32266,9 +32266,10 @@
         "discovery",
         "review",
         "debt",
-        "release"
+        "release",
+        "background"
       ],
-      "description": "What a workstream is for, which is also its workflow step: `work` ends in a change request; `investigation`, `discovery`, `review` and `debt` only read. Steps chain via [`WorkstreamLinkRelation`]."
+      "description": "What a workstream is for, which is also its workflow step: `work` ends in a change request; `investigation`, `discovery`, `review`, `debt` and `background` only read. Steps chain via [`WorkstreamLinkRelation`]."
     },
     "WorkstreamLink": {
       "type": "object",

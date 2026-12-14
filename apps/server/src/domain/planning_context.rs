@@ -196,10 +196,8 @@ fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&
     put(&mut out, "projectTaskId", workstream.get("projectTaskId"));
     put(&mut out, "title", workstream.get("title"));
     put(&mut out, "status", workstream.get("status"));
-    // Only an investigation says so: a read-only workstream with no branch or change request, finished once it reported.
-    if workstream.get("kind").and_then(Value::as_str) == Some("investigation") {
-        out.insert("kind".into(), json!("investigation"));
-    }
+    // Only a read-only step says so (investigation, discovery, review, debt, background): no change request of its own, finished once it reported.
+    put(&mut out, "kind", workstream.get("kind"));
     put(&mut out, "attentions", workstream.get("attentions"));
     out.insert("repository".into(), pm_repository(workstream, freshness));
     let latest = match workstream.get("latestRun").filter(|run| js::truthy(Some(run))) {
@@ -872,7 +870,7 @@ pub async fn ticket_history_view(db: &PgPool, task_id: &str) -> Result<Value> {
     Ok(TicketChain::new(chain).view(true, &replies))
 }
 
-const WORKSTREAM_CONVERSATION_TYPES: [&str; 3] = ["user.message", "agent.message", "run.failed"];
+const WORKSTREAM_CONVERSATION_TYPES: [&str; 4] = ["user.message", "agent.message", "run.failed", "step.status"];
 const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
 pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
 
@@ -929,14 +927,14 @@ pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str, be
         let actor: Option<String> = event.try_get("actor_id")?;
         let from = match kind.as_str() {
             "agent.message" => "worker",
-            "run.failed" => "platform",
+            "run.failed" | "step.status" => "platform",
             _ if actor.as_deref().is_some_and(|actor| actor.starts_with("planning:")) => "pm",
             _ => "user",
         };
-        let text = if kind == "run.failed" {
-            format!("The run failed: {}", js::to_string(payload.get("error")).unwrap_or_else(|| "no error was recorded".into()))
-        } else {
-            js::to_string(payload.get("text")).unwrap_or_default()
+        let text = match kind.as_str() {
+            "run.failed" => format!("The run failed: {}", js::to_string(payload.get("error")).unwrap_or_else(|| "no error was recorded".into())),
+            "step.status" => js::to_string(payload.get("message")).unwrap_or_default(),
+            _ => js::to_string(payload.get("text")).unwrap_or_default(),
         };
         let latest = index == last || Some(index) == newest_reply;
         conversation.push(json!({
