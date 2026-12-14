@@ -14,6 +14,8 @@ use sqlx::PgPool;
 use crate::db::stored_json;
 use crate::domain::agent_tools::{publish_run_image, ImageInput};
 use crate::domain::app_settings::effective_configuration;
+use crate::domain::board_start::{start_successor, Outcome, Overrides};
+use crate::domain::ids::new_id;
 use crate::domain::forge_workspace::{unpushed_after_run, FinishedRunReport};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::lease_fence::Lease;
@@ -393,7 +395,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
 
     if let (true, Some(ws)) = (final_status == "completed", &ws) {
         if investigation_hands_off(db, ws.get("project_task_id").and_then(Value::as_str), &workstream_id).await? {
-            return hand_off_investigation(reach, run_id, ws).await;
+            return hand_off_investigation(reach, &run, ws).await;
         }
     }
 
@@ -409,6 +411,11 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     }
 
     apply_queued_messages(db, &run).await?;
+    if let Some(task_id) = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        if let Err(err) = crate::plugins::discovery::settle_stopped(db, Some(task_id), 0.0).await {
+            eprintln!("[server] could not settle the discovery of {task_id} after run {run_id}: {err:#}");
+        }
+    }
     let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
     Ok(())
 }
@@ -453,42 +460,152 @@ async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor_id: &str, trigger: &str, repo_id: Option<&str>, objective: Option<&str>) -> Value {
-    let overrides = crate::domain::board_start::Overrides {
-        repo_id: repo_id.map(str::to_string),
-        objective: objective.filter(|objective| !objective.is_empty()).map(str::to_string),
-        from_workflow: false,
-        replaces_worker: true,
-        request: None,
-    };
-    match crate::domain::board_start::start_project_task(reach, task_id, actor_id, trigger, overrides).await {
-        Ok(Ok(result)) => json!({ "ok": true, "result": result }),
-        Ok(Err(error)) => json!({ "ok": false, "error": error }),
-        Err(err) => json!({ "ok": false, "error": format!("{err:#}") }),
+/// Approving it starts the successor a finished run could not start; the finished workstream closes once it has.
+pub const HANDOFF_ACTION: &str = "handoff_start";
+
+/// The step a finished run hands its ticket to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handoff {
+    pub task_id: String,
+    pub trigger: String,
+    pub repo_id: Option<String>,
+    pub objective: Option<String>,
+    /// The finished run already judged the ticket, so the workflow's discovery does not hold the start.
+    pub judged: bool,
+    /// Why the finished workstream is closed.
+    pub closed: String,
+    /// The card's heading when the start must be retried.
+    pub title: String,
+}
+
+impl Handoff {
+    fn overrides(&self) -> Overrides {
+        Overrides { repo_id: self.repo_id.clone(), objective: self.objective.clone(), from_workflow: self.judged, replaces_worker: true, request: None }
     }
+
+    fn scope(&self, error: &str) -> Value {
+        json!({
+            "taskId": self.task_id,
+            "trigger": self.trigger,
+            "repoId": self.repo_id,
+            "objective": self.objective,
+            "judged": self.judged,
+            "closed": self.closed,
+            "title": self.title,
+            "error": error,
+            "approveLabel": "Start it now",
+            "declineLabel": "Leave it",
+        })
+    }
+
+    pub fn from_scope(scope: &Value) -> Option<Handoff> {
+        let text = |key: &str| scope.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+        Some(Handoff {
+            task_id: text("taskId")?,
+            trigger: text("trigger").unwrap_or_else(|| "handoff".into()),
+            repo_id: text("repoId"),
+            objective: text("objective"),
+            judged: scope.get("judged") == Some(&Value::Bool(true)),
+            closed: text("closed").unwrap_or_else(|| "closed after its successor started".into()),
+            title: text("title").unwrap_or_else(|| "Start the next step".into()),
+        })
+    }
+}
+
+/// The card's detail: what could not start, why, and what approving does.
+pub fn handoff_detail(handoff: &Handoff, error: &str) -> String {
+    format!("{} could not start: {} Approve to start it now; this workstream closes once it has.", handoff.title, js::trim(error))
+}
+
+/// Closes the finished workstream and starts its successor at once under the project's autonomy and worker limit; when the start cannot happen the workstream stays open with a card that starts it.
+async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str, handoff: &Handoff) -> anyhow::Result<Result<Outcome, String>> {
+    let db = reach.db;
+    lifecycle::archive(reach, workstream_id, actor, &handoff.closed, None).await?.ok();
+    let started = start_successor(reach, &handoff.task_id, actor, &handoff.trigger, handoff.overrides()).await?;
+    if let Err(error) = &started {
+        lifecycle::restore(db, workstream_id, actor).await?;
+        let approval_id = new_id("apv");
+        sqlx::query("insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,$2,$3,$4,$5,$6::jsonb,'pending')")
+            .bind(&approval_id)
+            .bind(workstream_id)
+            .bind(run.get("task_id").and_then(Value::as_str))
+            .bind(run.get("id").and_then(Value::as_str))
+            .bind(HANDOFF_ACTION)
+            .bind(handoff.scope(error))
+            .execute(db)
+            .await?;
+        let requested = json!({
+            "approvalId": approval_id,
+            "runId": run.get("id"),
+            "action": HANDOFF_ACTION,
+            "title": handoff.title,
+            "detail": handoff_detail(handoff, error),
+            "severity": "urgent",
+            "scope": handoff.scope(error),
+        });
+        append(db, workstream_id, &[("approval.requested", requested)], "system").await?;
+    }
+    Ok(started)
+}
+
+/// Approving starts the successor again: the workstream closes once it starts, and stays open with the card when it still cannot.
+pub async fn resolve_handoff(reach: &Reach<'_>, approval: &Row, approved: bool, note: Option<&str>, actor_id: &str) -> anyhow::Result<Result<(), String>> {
+    let db = reach.db;
+    let (approval_id, workstream_id) = (text(approval, "id"), text(approval, "workstream_id"));
+    let scope = stored_json(approval.get("scope").unwrap_or(&Value::Null));
+    let handoff = Handoff::from_scope(&scope);
+    if approved {
+        let Some(handoff) = &handoff else { return Ok(Err("This card does not say what to start.".into())) };
+        lifecycle::archive(reach, &workstream_id, actor_id, &handoff.closed, None).await?.ok();
+        if let Err(error) = start_successor(reach, &handoff.task_id, actor_id, &handoff.trigger, handoff.overrides()).await? {
+            lifecycle::restore(db, &workstream_id, actor_id).await?;
+            return Ok(Err(format!("{} still could not start: {error}", handoff.title)));
+        }
+    }
+    let decision = if approved { "approved" } else { "denied" };
+    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
+        .bind(&approval_id)
+        .bind(decision)
+        .bind(note)
+        .bind(actor_id)
+        .execute(db)
+        .await?;
+    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
+    if let Some(note) = note.filter(|note| !note.is_empty()) {
+        resolved["note"] = json!(note);
+    }
+    append(db, &workstream_id, &[("approval.resolved", resolved)], actor_id).await?;
+    let mut conn = db.acquire().await?;
+    stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
+    Ok(Ok(()))
 }
 
 async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &RepoSwitchRequest) -> anyhow::Result<()> {
     let db = reach.db;
     let actor_id = "system:repo-switch";
     let workstream_id = text(ws, "id");
-    lifecycle::archive(reach, &workstream_id, actor_id, &format!("moved to {}", request.repo_name), None).await?.ok();
     let started: Result<Option<String>, String> = match ws.get("project_task_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
         Some(task_id) => {
             let objective: Option<Option<String>> = sqlx::query_scalar("select objective from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?;
-            let objective = repo_switch_objective(&objective.flatten().unwrap_or_default(), request);
-            let outcome = start_project_task(reach, task_id, actor_id, "repo_switch", Some(&request.repo_id), Some(&objective)).await;
-            if outcome["ok"] != Value::Bool(true) {
-                Err(js::to_string(outcome.get("error").filter(|error| !error.is_null())).unwrap_or_else(|| "the ticket could not be started".into()))
-            } else if let Some(id) = outcome.pointer("/result/workstreamId").and_then(Value::as_str) {
-                Ok(Some(id.to_string()))
-            } else {
-                let fields = outcome.get("result").cloned().unwrap_or(Value::Null);
-                let error = fields.get("error").filter(|value| !value.is_null()).or(fields.get("message").filter(|value| !value.is_null()));
-                Err(js::to_string(error).unwrap_or_else(|| "the ticket could not be started".into()))
-            }
+            // The switch is this run's verdict on the ticket: the discovery it was running is over.
+            sqlx::query("update project_tasks set discovery = null where id = $1 and discovery->>'status' = 'discovering' and discovery->>'workstreamId' = $2")
+                .bind(task_id)
+                .bind(&workstream_id)
+                .execute(db)
+                .await?;
+            let handoff = Handoff {
+                task_id: task_id.to_string(),
+                trigger: "repo_switch".into(),
+                repo_id: Some(request.repo_id.clone()),
+                objective: Some(repo_switch_objective(&objective.flatten().unwrap_or_default(), request)),
+                judged: true,
+                closed: format!("moved to {}", request.repo_name),
+                title: format!("Start this ticket in {}", request.repo_name),
+            };
+            hand_off(reach, run, &workstream_id, actor_id, &handoff).await?.map(|outcome| outcome.workstream_id)
         }
         None => {
+            lifecycle::archive(reach, &workstream_id, actor_id, &format!("moved to {}", request.repo_name), None).await?.ok();
             let objective: Option<Option<String>> = sqlx::query_scalar("select objective from tasks where id = $1").bind(text(run, "task_id")).fetch_optional(db).await?;
             let objective = objective.flatten().or_else(|| ws.get("objective").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
             let mut payload = json!({
@@ -502,7 +619,7 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                     payload[key] = value.clone();
                 }
             }
-            match autopilot_contracts::commands::parse_command("task.create", Some(&payload)) {
+            let started = match autopilot_contracts::commands::parse_command("task.create", Some(&payload)) {
                 Ok(autopilot_contracts::commands::CommandInput::TaskCreate(input)) => match crate::domain::tasks::create_task(reach, &input, actor_id).await? {
                     Ok(result) => match result.get("workstreamId").and_then(Value::as_str) {
                         Some(id) => Ok(Some(id.to_string())),
@@ -512,12 +629,13 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
                 },
                 Ok(_) => Err("the work could not be started".into()),
                 Err(error) => Err(error.message().to_string()),
+            };
+            if started.is_err() {
+                lifecycle::restore(db, &workstream_id, actor_id).await?;
             }
+            started
         }
     };
-    if started.is_err() {
-        lifecycle::restore(db, &workstream_id, actor_id).await?;
-    }
     let message = repo_switch_message(request, started.as_ref().map(|id| id.as_deref()).map_err(String::as_str));
     append(db, &workstream_id, &[("run.progress", json!({ "runId": run.get("id"), "message": message }))], "system").await?;
     let mut conn = db.acquire().await?;
@@ -525,29 +643,23 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
     Ok(())
 }
 
-async fn hand_off_investigation(reach: &Reach<'_>, run_id: &str, ws: &Row) -> anyhow::Result<()> {
+async fn hand_off_investigation(reach: &Reach<'_>, run: &Row, ws: &Row) -> anyhow::Result<()> {
     let db = reach.db;
-    let actor_id = "system:investigation";
     let workstream_id = text(ws, "id");
-    lifecycle::archive(reach, &workstream_id, actor_id, "closed after its investigation", None).await?.ok();
-    let outcome = start_project_task(reach, &text(ws, "project_task_id"), actor_id, "investigation", None, None).await;
-    let fields = if outcome["ok"] == Value::Bool(true) { outcome.get("result").cloned().unwrap_or(Value::Null) } else { Value::Null };
-    let error = if outcome["ok"] != Value::Bool(true) {
-        Some(js::to_string(outcome.get("error").filter(|error| !error.is_null())).unwrap_or_else(|| "the ticket could not be started".into()))
-    } else if fields.get("workstreamId").is_some_and(Value::is_string) || fields.get("approvalId").is_some_and(Value::is_string) {
-        None
-    } else {
-        let reason = fields.get("startError").filter(|value| !value.is_null()).or(fields.get("startMessage").filter(|value| !value.is_null()));
-        Some(js::to_string(reason).unwrap_or_else(|| "the ticket could not be started".into()))
+    let handoff = Handoff {
+        task_id: text(ws, "project_task_id"),
+        trigger: "investigation".into(),
+        repo_id: None,
+        objective: None,
+        judged: false,
+        closed: "closed after its investigation".into(),
+        title: "Start the engineering run".into(),
     };
-    if error.is_some() {
-        lifecycle::restore(db, &workstream_id, actor_id).await?;
-    }
-    let message = match error {
-        Some(error) => format!("The investigation is on the ticket, but the engineering run could not start: {error}"),
-        None => "The investigation is on the ticket. The engineering run starts from it.".into(),
+    let message = match hand_off(reach, run, &workstream_id, "system:investigation", &handoff).await? {
+        Err(error) => format!("The investigation is on the ticket, but the engineering run could not start: {error}"),
+        Ok(_) => "The investigation is on the ticket. The engineering run starts from it.".into(),
     };
-    append(db, &workstream_id, &[("run.progress", json!({ "runId": run_id, "message": message }))], "system").await?;
+    append(db, &workstream_id, &[("run.progress", json!({ "runId": run.get("id"), "message": message }))], "system").await?;
     let mut conn = db.acquire().await?;
     stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
     Ok(())

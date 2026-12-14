@@ -100,6 +100,9 @@ pub fn discovery_state_label(status: &str) -> Option<&'static str> {
     })
 }
 
+/// A ticket in discovery whose run or investigation waits on an approval: the person, not the run, holds it up.
+pub const DISCOVERY_WAITING_LABEL: &str = "Needs you · Discovery waits on your approval";
+
 /// One materially different approach discovery found.
 #[view]
 pub struct DiscoveryOption {

@@ -358,7 +358,9 @@ async fn engineering_ticket_ready(reach: &Reach<'_>, payload: &Value) -> Result<
         let overrides = Overrides { repo_id: payload_text(payload, "repoId").map(str::to_string), from_workflow: true, ..Overrides::default() };
         let actor = payload_text(payload, "actorId").unwrap_or("discovery");
         let trigger = payload_text(payload, "trigger").unwrap_or("discovery");
-        let _ = board_start::start_project_task(reach, task_id, actor, trigger, overrides).await?;
+        if let Err(error) = board_start::start_successor(reach, task_id, actor, trigger, overrides).await? {
+            crate::plugins::discovery::engineering_not_started(reach, task_id, &error).await?;
+        }
         return Ok(Value::Null);
     }
     if payload_text(payload, "start") != Some("immediate") {

@@ -18,7 +18,7 @@ use sqlx::PgPool;
 
 use crate::db::node_row;
 use crate::domain::design_tickets::{ensure_legacy_design_reviews_migrated, normalize_design_intent, normalize_design_mode, ticket_kind};
-use crate::domain::discovery::discovery_view_from_row;
+use crate::domain::discovery::{discovery_view_from_row, discovery_waits, with_discovery_wait};
 use crate::domain::project_task_start::design_skip_from_row;
 use crate::domain::repeat_report::investigation_from_row;
 use crate::domain::task_worker::{default_task_worker_view, planning_settings_from, task_worker_availability, task_worker_view, TaskWorkerAvailability};
@@ -403,6 +403,7 @@ struct Page<'a> {
     labels: &'a TrackerLabels,
     design: &'a DesignMeta,
     worker: Value,
+    discovery_wait: Option<&'a Value>,
 }
 
 fn map_task(row: &Row, page: Page<'_>, origin_note: Value) -> Map<String, Value> {
@@ -448,7 +449,7 @@ fn map_task(row: &Row, page: Page<'_>, origin_note: Value) -> Map<String, Value>
         "designTicket": design.ticket_link(design_ticket),
         "designBlock": design.block_for(row, design_ticket, feature_review),
         "designSkip": if kind == "design" { Value::Null } else { design_skip_from_row(row) },
-        "discovery": discovery_view_from_row(row),
+        "discovery": with_discovery_wait(discovery_view_from_row(row), page.discovery_wait),
         "investigation": investigation_from_row(row),
         "ignored": js::truthy(row.get("external_source")) && row.get("ignored_at").is_some_and(|at| !at.is_null()),
         "design": design_review.map_or(Value::Null, |review| design.view_from_review(review, (text(row, "kind").as_deref() == Some("design")).then_some(row))),
@@ -507,6 +508,7 @@ pub async fn get_project_task_view(db: &PgPool, id: &str) -> anyhow::Result<Opti
     let origin_note = project_notes::project_task_origin_note(db, id, &project_id).await?;
     let contexts = load_worker_contexts(db, &project_ids).await?;
     let results = load_run_results(db, &workstream_ids(&workstreams)).await?;
+    let waits = discovery_waits(db, &[id.to_string()]).await?;
     let workstreams = workstreams
         .iter()
         .filter(|ws| ws["projectTaskId"].as_str() == Some(id))
@@ -518,6 +520,7 @@ pub async fn get_project_task_view(db: &PgPool, id: &str) -> anyhow::Result<Opti
         labels: &labels,
         design: &design,
         worker: worker_for(&row, &contexts),
+        discovery_wait: waits.get(id),
     };
     Ok(Some(Value::Object(map_task(&row, page, serde_json::to_value(origin_note)?))))
 }
@@ -556,6 +559,7 @@ pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> any
     let design = load_design_meta(db, &tickets).await?;
     let contexts = load_worker_contexts(db, &projects).await?;
     let results = load_run_results(db, &workstream_ids(&workstreams)).await?;
+    let waits = discovery_waits(db, &ticket_ids).await?;
     let mut by_task: HashMap<&str, Vec<Value>> = HashMap::new();
     for ws in &workstreams {
         let Some(task) = ws["projectTaskId"].as_str().filter(|task| !task.is_empty()) else { continue };
@@ -571,6 +575,7 @@ pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> any
                 labels: &labels,
                 design: &design,
                 worker: worker_for(row, &contexts),
+                discovery_wait: text(row, "id").and_then(|id| waits.get(&id)),
             };
             map_task_summary(row, page)
         })

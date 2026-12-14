@@ -98,6 +98,7 @@ async fn run() -> Result<()> {
             Err(err) => eprintln!("[server] could not settle the review steps of merged workstreams: {err:#}"),
         }
     });
+    autopilot_server::plugins::discovery::start_settling(database.pool.clone());
     autopilot_server::domain::signals::start_dispatch(core);
     tokio::spawn(hub.clone().run_bridge(database.url.clone()));
     tokio::spawn(hub.clone().run_dispatch());

@@ -64,6 +64,18 @@ pub enum WorkspaceTransport {
 /// How many changed paths a `complete` message lists at most.
 pub const MAX_REPORTED_CHANGED_PATHS: i64 = 500;
 
+const OUTPUT_UNUSABLE: &str = "The output file could not be used: ";
+
+/// A turn's error when the harness wrote its output file but the file is not usable JSON; the turn's owner can ask the harness to correct it.
+pub fn output_unusable(problem: &str) -> String {
+    format!("{OUTPUT_UNUSABLE}{problem}")
+}
+
+/// What was wrong with the output file, when a turn failed because of it.
+pub fn output_unusable_in(error: &str) -> Option<&str> {
+    error.split_once(OUTPUT_UNUSABLE).map(|(_, problem)| problem.trim()).filter(|problem| !problem.is_empty())
+}
+
 /// Where a workstream's branch lives for a `git` transport lease.
 #[contract]
 pub enum LeaseGitMode {
@@ -523,6 +535,14 @@ mod tests {
         assert_eq!(read(json!("complete"), Some(json!("design"))), (LeaseMessageKind::Complete, Some(ChatSurface::Design), Some("design".into()), 2));
         assert_eq!(read(json!("complete"), Some(json!("supervisor"))), (LeaseMessageKind::Complete, Some(ChatSurface::Supervisor), Some("supervisor".into()), 2));
         assert!(read_lease_message(Some(&json!("planning.hello")), None).is_none());
+    }
+
+    #[test]
+    fn an_unusable_output_file_is_told_apart_from_a_failed_turn() {
+        let error = output_unusable("discovery.json is not valid JSON (trailing comma at line 3 column 1).");
+        assert_eq!(output_unusable_in(&format!("lease failed: {error}")), Some("discovery.json is not valid JSON (trailing comma at line 3 column 1)."));
+        assert_eq!(output_unusable_in("the harness exited with status 1"), None);
+        assert_eq!(output_unusable_in(&output_unusable(" ")), None);
     }
 
     #[test]
