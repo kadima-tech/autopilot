@@ -50,6 +50,7 @@ pub mod routing_canvas;
 pub use autopilot_contracts::runtime_identity;
 pub use autopilot_contracts::{canvas, canvas_design};
 pub mod stages;
+pub mod stategraph;
 pub mod stream;
 pub mod surface;
 pub mod task_snapshot;
