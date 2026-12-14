@@ -118,7 +118,10 @@ impl SidebarRow<'_> {
                     plural(commits)
                 )
             }
-            GroupKey::NeedsAction => ws.title.clone(),
+            GroupKey::NeedsAction => match self.attention {
+                Some(item) => format!("{} · {}", ws.title, crate::needs_action::of_attention_item(item).label()),
+                None => ws.title.clone(),
+            },
             GroupKey::Running => match &ws.imported_session {
                 Some(session) => format!(
                     "{} · {}",

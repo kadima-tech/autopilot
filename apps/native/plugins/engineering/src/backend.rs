@@ -2,7 +2,7 @@ use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
-use autopilot_shared::needs_action::Variant;
+use autopilot_shared::needs_action;
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
 use autopilot_shared::harness::RequestFields;
 use autopilot_shared::chat::{
@@ -169,7 +169,7 @@ fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
         _ => (
             WidgetKind::Other(ATTENTION.to_owned()),
             json!({
-                "id": item.id, "kind": item.kind, "variant": Variant::of_attention(item).label(), "title": item.title, "detail": item.detail,
+                "id": item.id, "kind": item.kind, "variant": needs_action::of_attention_item(item).label(), "title": item.title, "detail": item.detail,
                 "severity": item.severity, "action": item.action, "runId": run,
                 "workstreamId": workstream,
             }),

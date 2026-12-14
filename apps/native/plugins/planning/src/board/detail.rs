@@ -2,6 +2,7 @@ use super::{field, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::design::ProjectTask;
+use autopilot_kit::needs_action;
 use autopilot_shared::needs_action::NeedsAction;
 use autopilot_shared::harness::{PickerContext, PickerSpec};
 use autopilot_shared::planning::task_worker;
@@ -721,49 +722,17 @@ impl PlanningScreen {
             .into_any_element()
     }
 
-    /// The shared needs-action record, drawn once; its button opens the workstream that asked.
     fn render_needs_action(&self, ix: usize, item: &NeedsAction, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let tone = color(theme().tone(item.variant.tone()));
         let open = item
             .workstream
             .clone()
             .filter(|_| self.links.can_open_workstream())
             .map(|id| {
-                Button::new(SharedString::from(format!("needs-action-open-{ix}")), "Open in Activity →")
-                    .primary()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_link(LinkTarget::Workstream(id.clone()), cx)
-                    }))
+                needs_action::open_button(&ix.to_string()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.open_link(LinkTarget::Workstream(id.clone()), cx)
+                }))
             });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(14.))
-            .py(px(10.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(tone)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(tone).child(item.variant.label()))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(color(base.text)).child(item.headline.clone())),
-                    )
-                    .child(div().text_size(text::small()).text_color(color(base.dim)).child(item.needed.clone())),
-            )
-            .children(open)
-            .into_any_element()
+        needs_action::strip(item, open)
     }
 
     fn render_brief(&self, task_id: &str, cx: &mut Context<Self>) -> gpui::Div {

@@ -3,11 +3,12 @@ use crate::registry::{ChatWidget, WidgetCx};
 use crate::write::decide_key;
 use autopilot_shared::actions::Command;
 use autopilot_shared::chat::choice::{choose_decision, choose_label, chosen_option, ChoiceOption, DiscoveryChoice};
-use autopilot_shared::chat::{approval_answer, approval_answer_question, ChatEntry, ChatWidgetData};
+use autopilot_shared::chat::{approval_answer, approval_answer_question, approval_receipt, ChatEntry, ChatWidgetData};
 use autopilot_shared::investigate::{
     behavior_pill, decline_question, dont_ask_again_label, reach_at, reach_key, reach_options, InvestigationApproval,
     InvestigationDecision,
 };
+use autopilot_shared::needs_action::Variant;
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{code_block, Button, Pill, Select};
@@ -188,7 +189,7 @@ impl Approval {
                     .items_center()
                     .gap(px(8.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(15.)).child(choice.title.clone()))
-                    .child(Pill::new("needs_action", "Needs your choice")),
+                    .child(Pill::new("needs_action", Variant::Options.label())),
             )
             .when(!choice.detail.is_empty(), |el| el.child(div().text_color(color(base.dim)).child(choice.detail.clone())))
             .when_some(choice.constraints_line(), |el, line| {
@@ -266,7 +267,7 @@ impl ChatWidget for Approval {
         let data = entry.widget_data();
         if entry.event_type.as_deref() == Some("approval.resolved") {
             return tone_line(Tone::Normal)
-                .child(format!("Approval {}", data.text("decision")))
+                .child(approval_receipt(&data.text("decision")))
                 .into_any_element();
         }
         let approval = data.text("approvalId");
@@ -290,7 +291,7 @@ impl ChatWidget for Approval {
             }
             (text, _) => text,
         };
-        let card = AttentionCard::new("approval", title(&data))
+        let card = AttentionCard::new(Variant::of_attention("approval", "approve", &data.text("action")).label(), title(&data))
             .detail(detail_text)
             .full_detail(data.shows_full_detail())
             .urgent(data.text("severity") == "urgent")

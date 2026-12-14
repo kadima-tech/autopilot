@@ -1,6 +1,7 @@
 use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard};
 use autopilot_chat::{decide_key, ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
+use autopilot_shared::needs_action::Action;
 use autopilot_shared::present::Tone;
 use autopilot_ui::markdown;
 use autopilot_ui::Button;
@@ -100,7 +101,7 @@ impl ChatWidget for Attention {
             let key = decide_key(&run, RETRY);
             let decide = ctx.actions.decide.clone();
             card.action(
-                Button::new(SharedString::from(format!("retry:{id}")), "Retry")
+                Button::new(SharedString::from(format!("retry:{id}")), Action::Retry.label())
                     .pending(ctx.write.is_pending(&key))
                     .disabled(ctx.write.busy())
                     .on_click(move |_: &ClickEvent, window, cx| decide(&run, RETRY, window, cx)),
@@ -113,7 +114,7 @@ impl ChatWidget for Attention {
         } else if action == "answer" || kind == "clarification" {
             let answer = ctx.actions.answer.clone();
             card.action(
-                Button::new(SharedString::from(format!("answer:{id}")), "Answer")
+                Button::new(SharedString::from(format!("answer:{id}")), Action::Answer.label())
                     .primary()
                     .on_click(move |_: &ClickEvent, window, cx| answer(&title, window, cx)),
             )

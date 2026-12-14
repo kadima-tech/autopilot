@@ -2066,6 +2066,7 @@ mod tests {
     #[test]
     fn brief_tab_shows_the_newest_brief_version() {
         let mut review = review(None);
+        review.versions.retain(|version| version.stage != "brief");
         review.brief = "original request".into();
         assert_eq!(review.current_brief().0, "original request");
         for n in 1..=2 {

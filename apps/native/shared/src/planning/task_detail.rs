@@ -412,7 +412,7 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
     list.extend(needs_action::of_task(task).into_iter().map(|item| Blocker {
         title: item.headline.clone(),
         needed: item.needed.clone(),
-        tone: item.variant.tone(),
+        tone: needs_action::tone(item.variant),
         needs_action: Some(item),
     }));
     if task.sync.as_ref().is_some_and(|s| s.pending) {

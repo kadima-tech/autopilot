@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use autopilot_contracts::applications::project_applications;
 use autopilot_contracts::js;
+use autopilot_contracts::needs_action::Variant;
 use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use serde_json::{json, Map, Value};
@@ -409,6 +410,11 @@ fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::Chain
     for key in ["discovery", "investigation", "externalIdentifier", "externalState"] {
         put(&mut out, key, task.get(key));
     }
+    let discovery = task.get("discovery").filter(|discovery| js::truthy(discovery.get("open")));
+    let variant = discovery.and_then(|discovery| Variant::of_discovery(text(discovery, "status"), js::truthy(discovery.get("failed"))));
+    if let Some(variant) = variant {
+        out.insert("needsAction".into(), needs_action(variant));
+    }
     put(&mut out, "worker", task.pointer("/worker/label"));
     put(&mut out, "workerBlocking", task.pointer("/worker/blocking"));
     put(&mut out, "progress", task.get("progress"));
@@ -659,6 +665,10 @@ fn compact_of(fields: Vec<(&str, Option<Value>)>) -> Value {
     compact(&Value::Object(out))
 }
 
+fn needs_action(variant: Variant) -> Value {
+    json!({ "variant": variant.key(), "label": variant.label(), "actions": variant.action_keys() })
+}
+
 fn needs_decision(workstream: &Value) -> bool {
     DECISION_WORKSTREAM_STATUSES.contains(&text(workstream, "status")) || !list(workstream.get("attentions")).is_empty()
 }
@@ -670,6 +680,7 @@ fn decision_workstream(workstream: &Value) -> Value {
         .map(|attention| {
             compact_of(vec![
                 ("kind", attention.get("kind").cloned()),
+                ("needsAction", Some(needs_action(Variant::of_attention(text(attention, "kind"), text(attention, "action"), text(attention, "approvalAction"))))),
                 ("severity", attention.get("severity").cloned()),
                 ("title", attention.get("title").cloned()),
                 ("detail", attention.get("detail").cloned()),
@@ -986,6 +997,17 @@ mod tests {
         assert_eq!(brief["recentReports"], json!(["r1"]));
         assert_eq!(brief["notes"]["inbox"], json!([{ "id": "n1", "status": "raw", "title": "Idea" }]));
         assert!(brief["board"].get("doneWithoutMergedChange").is_none());
+    }
+
+    #[test]
+    fn the_pm_reads_the_shared_needs_action_state() {
+        let blocked = json!({ "id": "w1", "status": "needs_action", "attentions": [{ "kind": "approval", "action": "approve", "approvalAction": "discovery_access", "title": "Access" }] });
+        let decision = decision_workstream(&blocked);
+        assert_eq!(decision["attentions"][0]["needsAction"], json!({ "variant": "missing_access", "label": "Missing access", "actions": ["connect_access", "retry"] }));
+        let task = json!({ "id": "t", "discovery": { "status": "options_proposed", "open": true } });
+        let context = task_context(&task, &HashMap::new());
+        assert_eq!(context["needsAction"]["variant"], json!("options"));
+        assert_eq!(context["needsAction"]["actions"], json!(["choose"]));
     }
 
     #[test]
