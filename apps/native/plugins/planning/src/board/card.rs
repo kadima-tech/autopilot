@@ -7,6 +7,7 @@ use autopilot_shared::planning::board::{
     assign_payload, assignee_title, blocked_label, design_skipped_label, ignorable, ignore_payload,
     move_status, move_status_title, step, tracker_label, BoardViewer, DropPosition, TaskMove,
 };
+use autopilot_shared::needs_action;
 use autopilot_shared::planning::discovery::card_cue;
 use autopilot_shared::present::workstream_tone;
 use autopilot_ui::images::{self, thumbnail};
@@ -110,6 +111,8 @@ impl PlanningScreen {
         column: &[&ProjectTask],
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let waiting = needs_action::with_waiting(task, &self.workstreams);
+        let task = &waiting;
         let base = theme().base;
         let id = task.id.clone();
         let status = column_status(&task.status);
@@ -540,7 +543,7 @@ impl PlanningScreen {
                 div()
                     .text_size(text::small())
                     .text_color(color(
-                        if task.progress.needs_action > 0 && task.stats.files_changed == 0 {
+                        if !needs_action::of_task(task).is_empty() && task.stats.files_changed == 0 {
                             base.amber
                         } else {
                             base.faint

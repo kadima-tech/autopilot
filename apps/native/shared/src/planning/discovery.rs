@@ -23,6 +23,9 @@ pub struct DiscoveryCue {
 }
 
 pub fn card_cue(task: &ProjectTask) -> Option<DiscoveryCue> {
+    if let Some(item) = crate::needs_action::of_task(task).first() {
+        return Some(DiscoveryCue { label: item.headline.clone(), needs_you: true });
+    }
     let discovery = discovery_of(task)?;
     (discovery.open || task.status == "in_progress").then(|| DiscoveryCue {
         label: discovery.label.clone(),

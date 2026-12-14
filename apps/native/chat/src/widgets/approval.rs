@@ -291,7 +291,7 @@ impl ChatWidget for Approval {
             }
             (text, _) => text,
         };
-        let card = AttentionCard::new(Variant::of_attention("approval", "approve", &data.text("action")).label(), title(&data))
+        let card = AttentionCard::new(variant_label(&data), title(&data))
             .detail(detail_text)
             .full_detail(data.shows_full_detail())
             .urgent(data.text("severity") == "urgent")
@@ -332,6 +332,13 @@ impl ChatWidget for Approval {
             None => card,
         }
         .into_any_element()
+    }
+}
+
+fn variant_label(data: &ChatWidgetData) -> String {
+    match data.text("variant") {
+        label if !label.is_empty() => label,
+        _ => Variant::of_attention("approval", "approve", &data.text("action"), "", "").label().to_owned(),
     }
 }
 

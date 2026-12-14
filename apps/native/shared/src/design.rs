@@ -34,6 +34,9 @@ pub struct DesignTicket {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectTask {
+    /// What its workstreams wait on, filled from the workstream list; not on the wire.
+    #[serde(skip)]
+    pub waiting: Vec<crate::needs_action::Waiting>,
     #[serde(deserialize_with = "de::string")]
     pub id: String,
     #[serde(deserialize_with = "de::string")]

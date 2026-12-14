@@ -440,6 +440,14 @@ impl Command {
         )
     }
 
+    pub fn proceed_anyway(task_id: &str) -> Self {
+        Self::new(
+            "projectTask.decideDiscovery",
+            crate::planning::discovery::accept_payload(task_id),
+            crate::planning::discovery::DECIDE_FAILED,
+        )
+    }
+
     pub fn retry_unpushed(workstream_id: &str) -> Self {
         Self::new(
             "workstream.unpushed.retry",

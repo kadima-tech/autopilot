@@ -680,7 +680,7 @@ fn decision_workstream(workstream: &Value) -> Value {
         .map(|attention| {
             compact_of(vec![
                 ("kind", attention.get("kind").cloned()),
-                ("needsAction", Some(needs_action(Variant::of_attention(text(attention, "kind"), text(attention, "action"), text(attention, "approvalAction"))))),
+                ("needsAction", Some(needs_action(Variant::of_attention(text(attention, "kind"), text(attention, "action"), text(attention, "approvalAction"), text(attention, "dedupeKey"), text(attention, "title"))))),
                 ("severity", attention.get("severity").cloned()),
                 ("title", attention.get("title").cloned()),
                 ("detail", attention.get("detail").cloned()),

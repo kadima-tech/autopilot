@@ -580,6 +580,7 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         };
+        let task = &autopilot_shared::needs_action::with_waiting(task, &self.workstreams);
         let detail = task_detail(task);
         let base = theme().base;
         let tone = |t| color(theme().tone(t));

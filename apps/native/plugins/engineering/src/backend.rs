@@ -1,6 +1,6 @@
 use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
+use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PROCEED_ANYWAY, PUSH_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::needs_action;
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
@@ -104,6 +104,7 @@ impl ChatBackend for WorkstreamBackend {
         let command = match (approval_command(target, decision), decision) {
             (Some(command), _) => command,
             (None, RETRY) => Command::retry(target),
+            (None, PROCEED_ANYWAY) => Command::proceed_anyway(target),
             (None, DISCARD_UNPUSHED) => Command::discard_unpushed(target),
             (None, PUSH_UNPUSHED) => Command::retry_unpushed(target),
             (None, other) => return Err(format!("Unknown decision {other}.")),
@@ -140,6 +141,12 @@ fn extras(ws: &Workstream) -> Extras {
             .chain(
                 ws.attentions
                     .iter()
+                    .filter(|item| needs_action::of_attention_item(item) == needs_action::Variant::ProceedAnyway)
+                    .filter_map(|_| ws.project_task_id.clone()),
+            )
+            .chain(
+                ws.attentions
+                    .iter()
                     .filter(|item| item.action == DISCARD_UNPUSHED || item.action == PUSH_UNPUSHED)
                     .map(|_| ws.id.clone()),
             )
@@ -149,19 +156,19 @@ fn extras(ws: &Workstream) -> Extras {
         } else {
             ws.attentions
                 .iter()
-                .map(|item| pinned(item, run.as_deref(), &ws.id))
+                .map(|item| pinned(item, run.as_deref(), &ws.id, ws.project_task_id.as_deref()))
                 .collect()
         },
         ..Default::default()
     }
 }
 
-fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
+fn pinned(item: &Attention, run: Option<&str>, workstream: &str, task: Option<&str>) -> ChatEntry {
     let (kind, data) = match &item.approval_id {
         Some(approval) if item.kind == "approval" => (
             WidgetKind::Approval,
             json!({
-                "approvalId": approval, "title": item.title, "detail": item.detail,
+                "approvalId": approval, "variant": needs_action::of_attention_item(item).label(), "title": item.title, "detail": item.detail,
                 "severity": item.severity, "action": item.approval_action,
                 "scope": { "rule": item.approval_rule },
             }),
@@ -169,9 +176,9 @@ fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
         _ => (
             WidgetKind::Other(ATTENTION.to_owned()),
             json!({
-                "id": item.id, "kind": item.kind, "variant": needs_action::of_attention_item(item).label(), "title": item.title, "detail": item.detail,
+                "id": item.id, "kind": item.kind, "variant": needs_action::of_attention_item(item).label(), "variantKey": needs_action::of_attention_item(item).key(), "title": item.title, "detail": item.detail,
                 "severity": item.severity, "action": item.action, "runId": run,
-                "workstreamId": workstream,
+                "workstreamId": workstream, "taskId": task,
             }),
         ),
     };

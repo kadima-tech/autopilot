@@ -1,7 +1,7 @@
 //! The one definition of "needs action": each variant, what a person can do about it, and how an
 //! attention item or a discovery state maps onto it. Every surface and the PM read this.
 
-use crate::discovery::{DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION};
+use crate::discovery::{discovery_attention, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DISCOVERY_OPEN_STATUSES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
@@ -80,6 +80,10 @@ impl Variant {
         }
     }
 
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|variant| variant.key() == key)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Variant::OpenQuestion => "Answer a question",
@@ -105,14 +109,24 @@ impl Variant {
         }
     }
 
-    /// `approval_action` is the approval's own action, empty when the item is not an approval.
-    pub fn of_attention(kind: &str, action: &str, approval_action: &str) -> Self {
+    /// Every attention the control plane derives, named by its own fields; `approval_action` is empty
+    /// when the item is not an approval.
+    pub fn of_attention(kind: &str, action: &str, approval_action: &str, dedupe_key: &str, title: &str) -> Self {
         match (approval_action, kind, action) {
-            (DISCOVERY_ACCESS_ACTION, _, _) => Variant::MissingAccess,
-            (DISCOVERY_CHOICE_ACTION, _, _) => Variant::Options,
-            (_, "approval", _) => Variant::Approval,
-            (_, "clarification", _) | (_, _, "answer") => Variant::OpenQuestion,
-            (_, "failure", _) | (_, _, "retry" | "push" | "discard") => Variant::Failed,
+            (DISCOVERY_ACCESS_ACTION, _, _) => return Variant::MissingAccess,
+            (DISCOVERY_CHOICE_ACTION, _, _) => return Variant::Options,
+            _ => {}
+        }
+        if dedupe_key.starts_with("discovery:") {
+            let status = DISCOVERY_OPEN_STATUSES
+                .iter()
+                .find(|status| discovery_attention(status).is_some_and(|(known, _)| known == title));
+            return status.and_then(|status| Self::of_discovery(status, false)).unwrap_or(Variant::OpenQuestion);
+        }
+        match (kind, action) {
+            ("approval", _) => Variant::Approval,
+            (_, "push") => Variant::MissingAccess,
+            ("failure", _) | (_, "retry" | "discard") => Variant::Failed,
             _ => Variant::OpenQuestion,
         }
     }
@@ -148,12 +162,24 @@ mod tests {
     }
 
     #[test]
-    fn a_discovery_approval_is_its_own_variant() {
-        assert_eq!(Variant::of_attention("approval", "approve", DISCOVERY_ACCESS_ACTION), Variant::MissingAccess);
-        assert_eq!(Variant::of_attention("approval", "approve", DISCOVERY_CHOICE_ACTION), Variant::Options);
-        assert_eq!(Variant::of_attention("approval", "approve", "tool"), Variant::Approval);
-        assert_eq!(Variant::of_attention("failure", "retry", ""), Variant::Failed);
-        assert_eq!(Variant::of_attention("clarification", "answer", ""), Variant::OpenQuestion);
+    fn every_attention_the_server_derives_has_its_variant() {
+        let of = |kind, action, approval, key, title| Variant::of_attention(kind, action, approval, key, title);
+        assert_eq!(of("approval", "approve", DISCOVERY_ACCESS_ACTION, "approval:a", "x"), Variant::MissingAccess);
+        assert_eq!(of("approval", "approve", DISCOVERY_CHOICE_ACTION, "approval:a", "x"), Variant::Options);
+        assert_eq!(of("approval", "approve", "tool", "approval:a", "x"), Variant::Approval);
+        assert_eq!(of("failure", "retry", "", "run-failed:r", "Run failed"), Variant::Failed);
+        assert_eq!(of("failure", "push", "", "unpushed-refused:s", "x"), Variant::MissingAccess);
+        assert_eq!(of("failure", "discard", "", "unpushed:s", "x"), Variant::Failed);
+        for (status, variant) in [
+            ("blocked", Variant::MissingAccess),
+            ("split_proposed", Variant::SplitProposed),
+            ("options_proposed", Variant::Options),
+            ("needs_human", Variant::ProceedAnyway),
+        ] {
+            let (title, _) = discovery_attention(status).unwrap();
+            assert_eq!(of("clarification", "answer", "", "discovery:t1", title), variant, "{status}");
+        }
+        assert_eq!(of("clarification", "answer", "", "pm:q", "A question"), Variant::OpenQuestion);
     }
 
     #[test]

@@ -369,7 +369,7 @@ pub fn detail_state(task: &ProjectTask) -> DetailState {
         "cancelled" => DetailState::Cancelled,
         "in_review" => DetailState::InReview,
         _ if needs_action::of_task(task).iter().any(|i| i.variant == Variant::Failed) => DetailState::Failed,
-        _ if needs_action::of_task(task).iter().any(|i| i.variant == Variant::OpenQuestion) => DetailState::NeedsAction,
+        _ if !needs_action::of_task(task).is_empty() => DetailState::NeedsAction,
         _ if is_running(task) => DetailState::Running,
         "planned" => DetailState::Queued,
         _ => DetailState::Backlog,
@@ -645,7 +645,7 @@ mod tests {
     use super::*;
     use crate::api::ChangeRequest;
     use crate::ci::CiObservation;
-    use crate::design::{TaskDesignBlock, TaskDesignSpecSummary, TaskProgress, TaskWorkstream};
+    use crate::design::{TaskDesignBlock, TaskDesignSpecSummary, TaskWorkstream};
 
     fn task(status: &str) -> ProjectTask {
         ProjectTask {
@@ -873,11 +873,10 @@ mod tests {
     #[test]
     fn a_failed_run_or_needed_action_outranks_running() {
         let mut t = task("in_progress");
-        t.progress = TaskProgress {
-            total: 1,
-            needs_action: 1,
-            running: 1,
-        };
+        t.waiting = vec![crate::needs_action::Waiting {
+            workstream_id: "w".into(),
+            item: crate::api::Attention { kind: "clarification".into(), action: "answer".into(), ..Default::default() },
+        }];
         assert_eq!(detail_state(&t), DetailState::NeedsAction);
         t.workstreams = vec![ws("failed")];
         assert_eq!(detail_state(&t), DetailState::Failed);
