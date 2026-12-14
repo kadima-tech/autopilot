@@ -92,7 +92,8 @@ impl ChatWidget for Attention {
         );
         let run = data.text("runId");
         let workstream = data.text("workstreamId");
-        let card = AttentionCard::new(kind.clone(), title.clone())
+        let label = data.text("variant");
+        let card = AttentionCard::new(if label.is_empty() { kind.clone() } else { label }, title.clone())
             .detail(data.text("detail"))
             .urgent(data.text("severity") == "urgent");
         let card = if action == RETRY && !run.is_empty() && ctx.is_open(&run) {

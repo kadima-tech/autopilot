@@ -29,6 +29,7 @@ pub mod jev_key;
 pub mod layout;
 pub mod layout_edit;
 pub mod navigation;
+pub mod needs_action;
 pub mod local_plugins;
 pub mod local_runtime;
 pub mod locale;
