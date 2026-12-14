@@ -679,8 +679,8 @@ pub fn read_chart(value: &Value) -> Result<StategraphChart, String> {
     }
     let lean = raw.kind.trim().eq_ignore_ascii_case("lean");
     let named = |why: String| format!("Chart \"{title}\": {why}");
-    let base = raw.base.as_ref().filter(|side| !side.mermaid.trim().is_empty()).map(|side| side(side, lean)).transpose().map_err(named)?;
-    let head = raw.head.as_ref().filter(|side| !side.mermaid.trim().is_empty()).map(|side| side(side, lean)).transpose().map_err(named)?;
+    let base = raw.base.as_ref().filter(|side| !side.mermaid.trim().is_empty()).map(|raw_side| side(raw_side, lean)).transpose().map_err(named)?;
+    let head = raw.head.as_ref().filter(|side| !side.mermaid.trim().is_empty()).map(|raw_side| side(raw_side, lean)).transpose().map_err(named)?;
     if base.is_none() && head.is_none() {
         return Err(named("it has neither a base nor a head chart".into()));
     }

@@ -3022,6 +3022,28 @@
       ],
       "description": "A broker-held account a runtime may read the allowance of."
     },
+    "BugPath": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PathStep"
+          }
+        },
+        "forever": {
+          "type": "string",
+          "description": "How the run repeats forever, for a liveness rule."
+        }
+      },
+      "required": [
+        "rule",
+        "steps"
+      ]
+    },
     "BugReportApp": {
       "type": "object",
       "properties": {
@@ -3787,6 +3809,26 @@
         "error"
       ]
     },
+    "ChangeLine": {
+      "type": "object",
+      "properties": {
+        "change": {
+          "$ref": "#/components/schemas/ChartChange"
+        },
+        "what": {
+          "type": "string",
+          "description": "`state` or `arrow`."
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "what",
+        "text"
+      ]
+    },
     "ChangeObserved": {
       "type": "object",
       "properties": {
@@ -3979,6 +4021,229 @@
       "required": [
         "runId",
         "title"
+      ]
+    },
+    "Chart": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/components/schemas/ChartKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChartGroup"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChartNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChartEdge"
+          }
+        },
+        "legend": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LegendEntry"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "groups",
+        "nodes",
+        "edges",
+        "legend"
+      ]
+    },
+    "ChartChange": {
+      "type": "string",
+      "enum": [
+        "same",
+        "added",
+        "changed",
+        "removed"
+      ]
+    },
+    "ChartEdge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "A node or group key."
+        },
+        "to": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/components/schemas/EdgeStyle"
+        },
+        "change": {
+          "$ref": "#/components/schemas/ChartChange"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "style",
+        "change"
+      ]
+    },
+    "ChartGroup": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/components/schemas/ChartChange"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "change"
+      ]
+    },
+    "ChartKind": {
+      "type": "string",
+      "enum": [
+        "states",
+        "lemmas",
+        "proof"
+      ]
+    },
+    "ChartNode": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Stable across base and head: the labels of its parent states and its own, joined by ` › `."
+        },
+        "label": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string",
+          "description": "The key of the parent state, region or lemma group drawn around it."
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Mermaid classes: `breaks`, `mayBreak`, `bugPath`, `repeats`, a phase color, or for Lean `target`, `sorry`, `error`, `axiom`, `native`, `doubtPath`, `closed`."
+        },
+        "start": {
+          "type": "boolean",
+          "description": "A step leads into it from the start (`[*]`)."
+        },
+        "change": {
+          "$ref": "#/components/schemas/ChartChange"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "marks",
+        "start",
+        "change"
+      ]
+    },
+    "ChartRule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "`R1`, `R2`, … in the order the model states them."
+        },
+        "name": {
+          "type": "string",
+          "description": "The TLA+ invariant or property name."
+        },
+        "sentence": {
+          "type": "string",
+          "description": "The rule in the operator's words."
+        },
+        "base": {
+          "$ref": "#/components/schemas/RuleOutcome"
+        },
+        "head": {
+          "$ref": "#/components/schemas/RuleOutcome"
+        },
+        "path": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/BugPath"
+            }
+          ],
+          "description": "The shortest way to break it at the head, else at the base."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "sentence"
+      ]
+    },
+    "ChartSide": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "string",
+          "description": "The commit or branch the chart was drawn at."
+        },
+        "chart": {
+          "$ref": "#/components/schemas/Chart"
+        },
+        "proof": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Chart"
+            }
+          ],
+          "description": "The Lean proof tree, when the theorem has tactic steps."
+        },
+        "report": {
+          "$ref": "#/components/schemas/TlcReport"
+        },
+        "reportText": {
+          "type": "string",
+          "description": "`report.md` as written, for the reader who wants all of it."
+        },
+        "mermaid": {
+          "type": "string"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "reference",
+        "chart",
+        "reportText",
+        "mermaid"
       ]
     },
     "ChatActivity": {
@@ -9763,6 +10028,14 @@
       ],
       "description": "What a worker found when it checked Docker on its computer (`capabilities.docker`)."
     },
+    "EdgeStyle": {
+      "type": "string",
+      "enum": [
+        "solid",
+        "dotted",
+        "thick"
+      ]
+    },
     "EffectiveHarnessSettings": {
       "type": "object",
       "properties": {
@@ -15287,6 +15560,21 @@
         "repoPath"
       ]
     },
+    "LegendEntry": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "mark": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "mark"
+      ]
+    },
     "LineRange": {
       "type": "object",
       "properties": {
@@ -17274,6 +17562,21 @@
         "basis",
         "confidence",
         "shorthand"
+      ]
+    },
+    "PathStep": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "description": "What happened, in the operator's words; none for the start state."
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
       ]
     },
     "PermissionAccess": {
@@ -25506,6 +25809,14 @@
         "label"
       ]
     },
+    "RuleOutcome": {
+      "type": "string",
+      "enum": [
+        "holds",
+        "breaks",
+        "not_checked"
+      ]
+    },
     "RunBilling": {
       "type": "object",
       "properties": {
@@ -28065,6 +28376,84 @@
       ],
       "description": "Start a read-only investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn."
     },
+    "StategraphChart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "modelKind": {
+          "type": "string",
+          "description": "`tla+` or `lean`."
+        },
+        "modelId": {
+          "type": "string",
+          "description": "The registered model in `verification/models.json` it draws, if any."
+        },
+        "covers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChartRule"
+          }
+        },
+        "base": {
+          "$ref": "#/components/schemas/ChartSide"
+        },
+        "head": {
+          "$ref": "#/components/schemas/ChartSide"
+        },
+        "diff": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Chart"
+            }
+          ],
+          "description": "Base and head together, each state, group and arrow marked same, added, changed or removed; none without both sides."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChangeLine"
+          }
+        },
+        "leftOut": {
+          "type": "string",
+          "description": "What the model leaves out of the real system."
+        },
+        "hidden": {
+          "type": "string",
+          "description": "Steps the view hides from the chart."
+        },
+        "command": {
+          "type": "string",
+          "description": "The command that draws it again."
+        }
+      },
+      "required": [
+        "id",
+        "repository",
+        "title",
+        "modelKind",
+        "covers",
+        "rules",
+        "changes",
+        "leftOut",
+        "hidden",
+        "command"
+      ]
+    },
     "StepState": {
       "type": "string",
       "enum": [
@@ -28916,6 +29305,46 @@
         "title"
       ],
       "description": "A ticket named by id and title."
+    },
+    "TlcReport": {
+      "type": "object",
+      "properties": {
+        "states": {
+          "type": "integer"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "overBudget": {
+          "type": "boolean",
+          "description": "TLC reached more states than the chart budget, so the chart draws only bug paths."
+        },
+        "bugs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/BugPath"
+          }
+        },
+        "holds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notChecked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "overBudget",
+        "bugs",
+        "holds",
+        "notChecked"
+      ],
+      "description": "What `report.md` says about one TLC run."
     },
     "ToolApprovalDecision": {
       "type": "string",

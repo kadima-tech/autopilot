@@ -38,6 +38,7 @@ mod routing;
 mod runtimes;
 mod settings;
 mod stages;
+mod stategraphs;
 mod stream;
 mod supervisor;
 mod terminals;
@@ -90,6 +91,7 @@ pub fn router() -> Router<AppState> {
         .merge(runtimes::routes())
         .merge(settings::routes())
         .merge(stages::routes())
+        .merge(stategraphs::routes())
         .merge(supervisor::routes())
         .merge(terminals::routes())
         .merge(tools::routes())

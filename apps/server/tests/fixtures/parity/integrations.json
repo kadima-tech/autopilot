@@ -2991,9 +2991,31 @@
                     ],
                     "title": "Formal model candidate scan",
                     "workspace": "scratch"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.stategraph",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "stategraph",
+                    "kind": "node",
+                    "output": {
+                      "file": "stategraph.json",
+                      "kind": "json-file",
+                      "maxBytes": 1048576.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated",
+                      "formal.stategraph_requested"
+                    ],
+                    "title": "Formal statechart",
+                    "workspace": "scratch"
                   }
                 ],
-                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
                 "id": "autopilot.formal-verification",
                 "manifestVersion": 1.0,
                 "name": "Formal verification",
@@ -4351,9 +4373,31 @@
                     ],
                     "title": "Formal model candidate scan",
                     "workspace": "scratch"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "formal.stategraph",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "stategraph",
+                    "kind": "node",
+                    "output": {
+                      "file": "stategraph.json",
+                      "kind": "json-file",
+                      "maxBytes": 1048576.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated",
+                      "formal.stategraph_requested"
+                    ],
+                    "title": "Formal statechart",
+                    "workspace": "scratch"
                   }
                 ],
-                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge.",
+                "description": "Checks a project's registered formal models (verification/models.json) after a run opens or updates a pull request that touches their code: runs each check, warns on failure, flags a model stale when covered code changed without it, and proposes candidates a person approves. It only warns; it never blocks a ticket or merge. Also draws statecharts.",
                 "id": "autopilot.formal-verification",
                 "manifestVersion": 1.0,
                 "name": "Formal verification",

@@ -1,0 +1,9 @@
+---
+title: "Rate limiter"
+---
+stateDiagram-v2
+  s0: Accepting requests
+  s3: Limit reached
+  [*] --> s0
+  s0 --> s3: the limit is hit
+  s3 --> s0: the minute ends

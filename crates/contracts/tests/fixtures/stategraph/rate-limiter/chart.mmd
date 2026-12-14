@@ -1,0 +1,22 @@
+---
+title: "Rate limiter"
+---
+stateDiagram-v2
+  s0: Accepting requests
+  s1: Two requests read the same count
+  s2: Too many allowed
+  s3: Limit reached
+  [*] --> s0
+  s0 --> s3: the limit is hit
+  s0 --> s1: a second request reads first
+  s1 --> s2: both requests are let through
+  s3 --> s0: the minute ends
+  classDef breaks fill:#ffecee,stroke:#e72e3b
+  class s1 bugPath
+  class s2 breaks
+  state "Legend" as legend {
+    lg0: Shortest way to break a rule
+    lg1: Breaks NeverOver
+  }
+  class lg0 bugPath
+  class lg1 breaks

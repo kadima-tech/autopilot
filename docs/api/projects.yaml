@@ -1211,6 +1211,122 @@ paths:
                   summary: Unknown note
                   value: { ok: false, error: Unknown note }
 
+  /api/projects/{id}/stategraphs:
+    get:
+      summary: List a project's statechart runs
+      description: |
+        The state graphs the Formal statechart node of the formal-verification
+        plugin drew, newest first: for each run its verdict in plain English
+        terms (`broken`, `holds` or `drawn`), its charts without their Mermaid
+        text, the rules each chart checks (holds or breaks at the base and the
+        head, with the shortest way to break them) and the states and arrows a
+        contribution adds, changes or removes. Narrow it to one workstream or
+        pull request with `workstreamId` and `number`. Open a run with
+        `GET /api/projects/{id}/stategraphs/{run}` for the charts themselves.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+        - name: workstreamId
+          in: query
+          description: Only runs of this workstream.
+          schema: { type: string }
+          example: ws_4c1413d5ee
+        - name: number
+          in: query
+          description: Only runs of this pull request.
+          schema: { type: integer }
+          example: 1011
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        projectId: { type: string }
+                        at: { type: string }
+                        state: { type: string, enum: [drawn, incomplete, failed] }
+                        verdict: { type: string, enum: [broken, holds, drawn] }
+                        summary: { type: string }
+                        source: { type: object, additionalProperties: true }
+                        charts: { type: array, items: { type: object, additionalProperties: true } }
+                        problems: { type: array, items: { type: string } }
+                        couldNotInspect: { type: array, items: { type: string } }
+                      required: [id, projectId, at, state, verdict, summary, source, charts, problems, couldNotInspect]
+                required: [runs]
+              example:
+                runs: []
+        "404":
+          description: There is no such project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown project }
+
+  /api/projects/{id}/stategraphs/{run}:
+    get:
+      summary: Get a statechart run
+      description: |
+        One run in full: each chart's base and head (Mermaid text, parsed
+        states and arrows, TLC report), the diff that marks every state and
+        arrow added, changed or removed, the rules and their bug paths, and
+        the verdict as a sentence.
+      parameters:
+        - $ref: "#/components/parameters/ProjectsProjectId"
+        - name: run
+          in: path
+          required: true
+          description: The run's id (the turn that drew it).
+          schema: { type: string }
+          example: nturn_6365f400d2
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      projectId: { type: string }
+                      state: { type: string, enum: [drawn, incomplete, failed] }
+                      summary: { type: string }
+                      source: { type: object, additionalProperties: true }
+                      at: { type: string }
+                      charts: { type: array, items: { $ref: "#/components/schemas/StategraphChart" } }
+                      problems: { type: array, items: { type: string } }
+                      couldNotInspect: { type: array, items: { type: string } }
+                    required: [id, projectId, state, summary, source, at, charts, problems, couldNotInspect]
+                  verdict: { type: string }
+                required: [run, verdict]
+              example:
+                run:
+                  id: nturn_6365f400d2
+                  projectId: proj_notes
+                  state: failed
+                  summary: The agent finished without a readable stategraph.json.
+                  source: { kind: stategraph, turnId: nturn_6365f400d2 }
+                  at: "2026-12-14T12:00:00.000Z"
+                  charts: []
+                  problems: []
+                  couldNotInspect: []
+                verdict: Every checked rule holds.
+        "404":
+          description: There is no such run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown chart run }
+
 components:
   parameters:
     ProjectsProjectId:
