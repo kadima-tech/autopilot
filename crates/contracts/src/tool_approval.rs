@@ -51,54 +51,16 @@ pub fn project_auto_approves_tools(configuration: &Value) -> bool {
 
 const SHELL_TOOLS: &[&str] = &["Bash", "bash", "shell", "Shell"];
 
-fn is_shell(tool: &str) -> bool {
+/// Tools that only read and run without asking: fetching a page and searching the web.
+pub const UNASKED_TOOLS: &[&str] = &["WebFetch", "WebSearch"];
+
+pub fn is_shell(tool: &str) -> bool {
     SHELL_TOOLS.contains(&tool)
 }
 
 /// Checks and read-only commands every coding run needs.
 pub fn default_tool_approval_rules() -> &'static [String] {
     constant_table!("DEFAULT_TOOL_APPROVAL_RULES", Vec<String>)
-}
-
-/// The git commands a review run may use: they read history or the diff, or fetch refs.
-const REVIEW_GIT_COMMANDS: &[&str] = &[
-    "status", "diff", "log", "show", "blame", "rev-parse", "ls-files", "grep", "rev-list", "merge-base", "merge-tree", "cat-file", "show-ref", "describe", "shortlog", "range-diff", "fetch",
-    "ls-remote",
-];
-/// The GitHub commands a review run may use: they only read.
-const REVIEW_GH_COMMANDS: &[&str] = &["pr view", "pr checks", "pr diff", "pr list", "issue view", "issue list", "run view", "run list", "repo view", "auth status"];
-
-/// Commands that are never a review's: it posts nothing and changes nothing through a shell.
-const REVIEW_WITHHELD_PROGRAMS: &[&str] = &["autopilot", "gh"];
-
-/// Why a review run's call was refused, said to the model; the review then reports the access as missing.
-pub const REVIEW_ACCESS_REFUSAL: &str = "A review run reads and verifies; it cannot change anything and nobody is available to approve a command. This command is not available to review runs. Do not retry it or work around it: say in your verdict which check you could not make because of it, with outcome \"blocked\".";
-
-/// Why a discovery run's call was refused, said to the model; discovery then finds the fact another read-only way or asks the platform to investigate it.
-pub const DISCOVERY_ACCESS_REFUSAL: &str = "A discovery run only reads; it cannot change anything and nobody is available to approve a command. This command is not available to discovery. Do not retry it or work around it: establish the fact another read-only way, or list it under `investigations` in discovery.json so the platform investigates it on a computer that can. Name it in `couldNotInspect` only when neither can reach it.";
-
-fn review_may_run(rule: &str) -> bool {
-    let Some(words) = rule.strip_prefix("bash:") else { return true };
-    let mut words = words.split_whitespace();
-    match words.next() {
-        Some("git") => words.next().is_some_and(|subcommand| REVIEW_GIT_COMMANDS.contains(&subcommand)),
-        Some(program) if REVIEW_WITHHELD_PROGRAMS.contains(&program) => false,
-        Some("cargo") => words.next() != Some("fmt"),
-        _ => true,
-    }
-}
-
-/// What a review run may run without asking, from the rules a project grants its runs: the
-/// checks and read-only commands, git reads and read-only GitHub commands, and nothing that writes.
-pub fn review_tool_approval_rules(rules: &[String]) -> Vec<String> {
-    let mut allowed: Vec<String> = rules.iter().filter(|rule| review_may_run(rule)).cloned().collect();
-    for command in REVIEW_GH_COMMANDS {
-        let rule = format!("bash:gh {command}");
-        if !allowed.contains(&rule) {
-            allowed.push(rule);
-        }
-    }
-    allowed
 }
 
 struct Patterns {
@@ -125,6 +87,16 @@ pub struct ShellCommand {
     pub segments: Vec<Vec<String>>,
     /// Something no rule may cover: command or process substitution, a redirect to or from a file, an unclosed quote.
     pub unsafe_: bool,
+    /// The files redirected to or from, each with the index of the segment it belongs to.
+    pub redirects: Vec<Redirect>,
+}
+
+/// A file a command's output goes to or its input comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redirect {
+    pub segment: usize,
+    pub path: String,
+    pub writes: bool,
 }
 
 /// Longest first, so `&&` is never read as two `&`.
@@ -152,6 +124,7 @@ struct ShellParser {
     heredocs: Vec<Heredoc>,
     words: Vec<String>,
     unsafe_: bool,
+    redirects: Vec<Redirect>,
 }
 
 fn word_end(c: char) -> bool {
@@ -311,6 +284,7 @@ impl ShellParser {
                 let target = self.read_target(at);
                 if target.text != "/dev/null" {
                     self.unsafe_ = true;
+                    self.redirects.push(Redirect { segment: self.segments.len(), path: target.text.clone(), writes: !matches!(op, "<") });
                 }
                 target.end
             }
@@ -324,7 +298,7 @@ impl ShellParser {
 
 /// Parse a shell command as far as a rule needs: quoted separators are text, heredoc bodies are input, `2>&1` redirects to no file.
 pub fn parse_shell(command: &str) -> ShellCommand {
-    let mut parser = ShellParser { chars: command.chars().collect(), segments: Vec::new(), heredocs: Vec::new(), words: Vec::new(), unsafe_: false };
+    let mut parser = ShellParser { chars: command.chars().collect(), segments: Vec::new(), heredocs: Vec::new(), words: Vec::new(), unsafe_: false, redirects: Vec::new() };
     let mut i = 0;
     while let Some(c) = parser.at(i) {
         if c == '\n' {
@@ -357,7 +331,7 @@ pub fn parse_shell(command: &str) -> ShellCommand {
         i = end;
     }
     parser.end_segment();
-    ShellCommand { segments: parser.segments, unsafe_: parser.unsafe_ }
+    ShellCommand { segments: parser.segments, unsafe_: parser.unsafe_, redirects: parser.redirects }
 }
 
 fn shell_rule_matches(rule: &str, words: &[String]) -> bool {
@@ -422,7 +396,7 @@ fn first_present<'a>(input: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a
 pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolApprovalSubject {
     if is_shell(tool) {
         let command = crate::js::trim(&text(input.get("command"))).to_string();
-        let ShellCommand { segments, unsafe_ } = parse_shell(&command);
+        let ShellCommand { segments, unsafe_, .. } = parse_shell(&command);
         let description = crate::js::trim(&text(input.get("description"))).to_string();
         let shown = if crate::js::length(&command) > 80 { format!("{}…", crate::js::slice(&command, 0, 77)) } else { command.clone() };
         let detail = if description.is_empty() { command.clone() } else { format!("{description}\n\n{command}") };
@@ -510,48 +484,6 @@ mod tests {
         let subject = tool_approval_subject("Bash", &input(json!({ "command": "git status && pnpm test 2>&1" })));
         assert!(tool_approval_allowed(&subject, default_tool_approval_rules()));
         assert_eq!(subject.segments, vec![vec!["git", "status"], vec!["pnpm", "test"]]);
-    }
-
-    #[test]
-    fn a_review_runs_tests_and_reads_but_never_writes_or_publishes() {
-        let rules = review_tool_approval_rules(default_tool_approval_rules());
-        let allowed = |command: &str| tool_approval_allowed(&tool_approval_subject("Bash", &input(json!({ "command": command }))), &rules);
-        for command in [
-            "cargo test -p autopilot-server",
-            "pnpm test",
-            "pnpm native:test",
-            "git log --oneline -5",
-            "git diff main...HEAD",
-            "git show HEAD",
-            "gh pr view 12 --json state",
-            "gh pr checks 12",
-            "gh run view 99 --log-failed",
-        ] {
-            assert!(allowed(command), "{command} is allowed");
-        }
-        for command in [
-            "git push origin HEAD",
-            "git commit -am x",
-            "git reset --hard",
-            "git merge origin/main",
-            "gh pr merge 12",
-            "gh pr ready 12",
-            "gh pr comment 12 -b hi",
-            "gh api -X POST repos/x/y/issues",
-            "autopilot pr open --title x",
-            "cargo fmt",
-            "curl https://example.com",
-        ] {
-            assert!(!allowed(command), "{command} is refused");
-        }
-    }
-
-    #[test]
-    fn a_rule_a_project_remembered_cannot_give_a_review_a_write() {
-        let remembered = vec!["bash:git push".to_string(), "bash:gh".to_string(), "bash:git".to_string(), "bash:make test".to_string()];
-        let rules = review_tool_approval_rules(&remembered);
-        assert!(rules.contains(&"bash:make test".to_string()));
-        assert!(!rules.iter().any(|rule| rule == "bash:git push" || rule == "bash:gh" || rule == "bash:git"));
     }
 
     #[test]

@@ -32,8 +32,8 @@ against the table in order, and the first matching entry decides:
 
 When a compound command contains both kinds, `platform` wins.
 
-All other shell commands go through the existing rules: the defaults, the
-playbook and "Always allow", or auto-approve.
+Every other shell command runs without asking unless it is one of the
+restricted operations in [What agents may run](agent-permissions.md).
 
 ## Repositories outside the project
 

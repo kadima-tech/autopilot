@@ -39,10 +39,10 @@ const DIFF_CHARS: usize = 12_000;
 
 /// What the worker must write to `verdict.json`.
 const REVIEW_VERDICT_INSTRUCTIONS: [&str; 4] = [
-    "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout (it is the pull request's head), run the project's tests and build, read git history, and check the pull request's CI with the forge's read-only commands (`gh pr view`, `gh pr checks`, `gh run view`) when it is installed. Run these without asking; they are allowed. The objective's diff may be truncated; your checkout has all of it.",
+    "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout (it is the pull request's head), run the project's tests and build, read git history, and check the pull request's CI with the forge's read-only commands (`gh pr view`, `gh pr checks`, `gh run view`) when it is installed. Commands run without asking, including test suites, process and port inspection and starting the app or a preview stack; only a short list of restricted operations is refused (installing for the whole computer, writing outside your checkout, reading stored credentials, deploying, and changing the repository or the forge). The objective's diff may be truncated; your checkout has all of it.",
     r#"Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes"|"blocked","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}."#,
     "appRunPassed is true only if you ran the application and it passed. Approve only when that is true and the change is ready.",
-    r#"Use "blocked" when you could not verify something because a command or access was refused or missing (name each one in the summary). That is not a verdict on the code: do not request changes for it. Request changes only for what you verified is wrong."#,
+    r#"Use "blocked" only when access you need is missing, such as a computer, a credential or a service you could not reach (name each one in the summary). A refused command is not that: its refusal names the rule and another route, so take that route. Do not request changes for what you could not check; request changes only for what you verified is wrong."#,
 ];
 
 /// What a review that could not verify something for want of access is told apart by.
@@ -246,16 +246,13 @@ fn blocked_on_access(record: ReviewDecisionRecord, why: &str) -> ReviewDecisionR
     }
 }
 
-/// Why a finished turn could not verify the change, when it could not: the worker said it was
-/// blocked, or it asked for changes after the control plane refused one of its commands.
+/// Why a finished turn could not verify the change, when the worker said it was blocked; a refused command alone never makes it so.
 fn access_blocked(result: &Value) -> Option<String> {
     let output = result.get("output").unwrap_or(&Value::Null);
-    let said = output.get("outcome").and_then(Value::as_str) == Some(BLOCKED_OUTCOME);
-    let refused: Vec<&str> = result.get("accessDenied").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-    let requested = output.get("outcome").and_then(Value::as_str) == Some("request_changes");
-    if !said && !(requested && !refused.is_empty()) {
+    if output.get("outcome").and_then(Value::as_str) != Some(BLOCKED_OUTCOME) {
         return None;
     }
+    let refused: Vec<&str> = result.get("accessDenied").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
     let summary = output.get("summary").and_then(Value::as_str).map(js::trim).filter(|summary| !summary.is_empty()).unwrap_or("The review did not say what it lacked.");
     let denied = if refused.is_empty() { String::new() } else { format!(" Refused: {}.", refused.join("; ")) };
     Some(format!("{summary}{denied}"))
@@ -1115,14 +1112,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_request_for_changes_after_a_refused_command_is_blocked_on_access_instead() {
+    async fn a_refused_command_alone_never_makes_a_review_blocked() {
         let fake = Fake::default();
-        let denied = json!(["Run `cargo test`"]);
-        let result = finish_denied(&fake, json!({ "outcome": "request_changes", "summary": "Tests unverified.", "comments": ["Run the tests."], "appRunPassed": false }), denied).await;
+        let denied = json!(["`sudo make install` (restricted operation elevated-privileges)"]);
+        let result = finish_denied(&fake, json!({ "outcome": "request_changes", "summary": "The parser drops quoted separators.", "comments": ["Fix the parser."], "appRunPassed": true }), denied.clone()).await;
+        assert_eq!(result["state"], "changes_requested");
+        assert!(!result["summary"].as_str().unwrap().contains("blocked on access"));
+        let fake = Fake::default();
+        let blocked = json!({ "outcome": "blocked", "summary": "The staging database was unreachable.", "comments": [], "appRunPassed": false });
+        let result = finish_denied(&fake, blocked, denied).await;
         assert_eq!(result["state"], "human_review");
-        assert!(result["summary"].as_str().unwrap().contains("Refused: Run `cargo test`"));
-        let state = fake.state();
-        assert!(state.emitted.iter().all(|emission| emission.kind != "ticket.ready") && state.comments.is_empty());
+        assert!(result["summary"].as_str().unwrap().contains("Refused: `sudo make install` (restricted operation elevated-privileges)"), "{}", result["summary"]);
     }
 
     #[tokio::test]

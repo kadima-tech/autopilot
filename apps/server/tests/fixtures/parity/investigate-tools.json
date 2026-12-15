@@ -39,7 +39,7 @@
             "user": false
           }
         ],
-        "mode": "ask",
+        "mode": "once",
         "targets": [],
         "userComputer": null
       }
@@ -1441,6 +1441,70 @@
   {
     "step": "POST /api/agent/tools/investigate/run",
     "request": {
+      "command": "ls -la /tmp && lsof -nP -iTCP:8080",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "/etc/hosts",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "sudo lsof -i :80",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot refused `sudo lsof -i :80` under the restricted operation `elevated-privileges` (Running as another user or as root): sudo, doas and su act on the whole computer with nobody there to enter a password, and what they change outlives the run. Instead: install tools without root into $AUTOPILOT_TOOLCHAIN_HOME or the workspace, or say in your summary what needs an administrator. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "~/.ssh/id_rsa",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot refused `~/.ssh/id_rsa` under the restricted operation `credential-access` (Reading stored credentials): keychains, SSH keys, cloud and registry tokens are the user's own logins; a run gets credentials only through Autopilot so the user sees and approves each one. Instead: use `autopilot credential write` for a project credential, `autopilot investigate request --kind system` for access to a live system, or name the credential the work needs. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
       "command": "ls -la /tmp",
       "target": "MyApp (dev)"
     },
@@ -1856,23 +1920,10 @@
       "command": "tail -f /var/log/system.log",
       "target": "MyApp (dev)"
     },
-    "status": 200,
+    "status": 400,
     "response": {
-      "ok": true,
-      "result": {
-        "approvalId": "<generated>",
-        "decision": "pending",
-        "message": "This needs the user's decision in Autopilot.",
-        "parts": [
-          {
-            "decision": "ask",
-            "reason": "Reads /var/log/system.log, outside the approved target",
-            "rule": null,
-            "text": "tail -f /var/log/system.log"
-          }
-        ],
-        "prefix": "Read(/var/log/**)"
-      }
+      "error": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+      "ok": false
     }
   },
   {
@@ -1981,7 +2032,7 @@
             "user": true
           }
         ],
-        "mode": "ask",
+        "mode": "once",
         "targets": [
           {
             "approvedAt": null,
@@ -2570,39 +2621,6 @@
           "status": "approved"
         },
         {
-          "action": "investigate_command",
-          "scope": {
-            "alwaysAsk": true,
-            "approveLabel": "Yes",
-            "command": "tail -f /var/log/system.log",
-            "computer": "Home Mac",
-            "computerId": "rt_home",
-            "declineLabel": "No, tell the agent what to do instead",
-            "mode": "ask",
-            "modeLabel": "Ask mode",
-            "op": "run",
-            "parts": [
-              {
-                "decision": "ask",
-                "reason": "Reads /var/log/system.log, outside the approved target",
-                "rule": null,
-                "text": "tail -f /var/log/system.log"
-              }
-            ],
-            "prefix": "Read(/var/log/**)",
-            "prefixLabel": "/var/log/**",
-            "project": "Recorded",
-            "reach": "computer",
-            "reaches": [
-              "computer",
-              "project"
-            ],
-            "target": "MyApp (dev)",
-            "targetId": "<itg>"
-          },
-          "status": "pending"
-        },
-        {
           "action": "investigate_target",
           "scope": {
             "alwaysAsk": true,
@@ -2889,7 +2907,7 @@
             "args": {
               "computer": "Control plane",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "runtimes",
               "target": "Autopilot control plane"
@@ -2909,7 +2927,7 @@
             "args": {
               "computer": "Control plane",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "checkouts",
               "target": "Autopilot control plane"
@@ -2929,7 +2947,7 @@
             "args": {
               "computer": "Control plane",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "tool-errors",
               "target": "Autopilot control plane"
@@ -2949,7 +2967,7 @@
             "args": {
               "computer": "Home Mac",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "~/Library/Logs/MyApp/today.log",
               "target": "MyApp (dev)"
@@ -2969,7 +2987,7 @@
             "args": {
               "computer": "Home Mac",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "crash.log",
               "target": "MyApp (dev)"
@@ -2978,6 +2996,86 @@
             "name": "investigate",
             "ok": false,
             "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "ls -la /tmp && lsof -nP -iTCP:8080",
+              "computer": "Home Mac",
+              "decision": "allow",
+              "mode": "once",
+              "op": "run",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Home Mac",
+              "decision": "allow",
+              "mode": "once",
+              "op": "read",
+              "path": "/etc/hosts",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "sudo lsof -i :80",
+              "computer": "Home Mac",
+              "decision": "deny",
+              "mode": "once",
+              "op": "run",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "Autopilot refused `sudo lsof -i :80` under the restricted operation `elevated-privileges` (Running as another user or as root): sudo, doas and su act on the whole computer with nobody there to enter a password, and what they change outlives the run. Instead: install tools without root into $AUTOPILOT_TOOLCHAIN_HOME or the workspace, or say in your summary what needs an administrator. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Home Mac",
+              "decision": "deny",
+              "mode": "once",
+              "op": "read",
+              "path": "~/.ssh/id_rsa",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "Autopilot refused `~/.ssh/id_rsa` under the restricted operation `credential-access` (Reading stored credentials): keychains, SSH keys, cloud and registry tokens are the user's own logins; a run gets credentials only through Autopilot so the user sees and approves each one. Instead: use `autopilot credential write` for a project credential, `autopilot investigate request --kind system` for access to a live system, or name the credential the work needs. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
             "phase": "completed",
             "runId": "run_rec"
           },
@@ -3331,47 +3429,6 @@
             },
             "severity": "normal",
             "title": "Approve one write"
-          },
-          "type": "approval.requested"
-        },
-        {
-          "actor_id": "worker",
-          "payload": {
-            "action": "investigate_command",
-            "approvalId": "<generated>",
-            "detail": "MyApp (dev) · Home Mac · Recorded · Ask mode\ntail -f /var/log/system.log\nAsk tail -f /var/log/system.log · Reads /var/log/system.log, outside the approved target",
-            "runId": "run_rec",
-            "scope": {
-              "alwaysAsk": true,
-              "approveLabel": "Yes",
-              "command": "tail -f /var/log/system.log",
-              "computer": "Home Mac",
-              "computerId": "rt_home",
-              "declineLabel": "No, tell the agent what to do instead",
-              "mode": "ask",
-              "modeLabel": "Ask mode",
-              "op": "run",
-              "parts": [
-                {
-                  "decision": "ask",
-                  "reason": "Reads /var/log/system.log, outside the approved target",
-                  "rule": null,
-                  "text": "tail -f /var/log/system.log"
-                }
-              ],
-              "prefix": "Read(/var/log/**)",
-              "prefixLabel": "/var/log/**",
-              "project": "Recorded",
-              "reach": "computer",
-              "reaches": [
-                "computer",
-                "project"
-              ],
-              "target": "MyApp (dev)",
-              "targetId": "<itg>"
-            },
-            "severity": "normal",
-            "title": "Approve a command"
           },
           "type": "approval.requested"
         },

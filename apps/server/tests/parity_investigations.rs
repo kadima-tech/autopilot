@@ -158,6 +158,12 @@ async fn tools_group(server: &Server, db: &PgPool) -> Vec<String> {
     tool(&mut check, "read", json!({ "target": "MyApp (dev)", "path": "~/Library/Logs/MyApp/today.log", "lines": "20" })).await;
     tool(&mut check, "read", json!({ "target": "myapp-dev", "path": "crash.log" })).await;
 
+    tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "ls -la /tmp && lsof -nP -iTCP:8080" })).await;
+    tool(&mut check, "read", json!({ "target": "MyApp (dev)", "path": "/etc/hosts" })).await;
+    tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "sudo lsof -i :80" })).await;
+    tool(&mut check, "read", json!({ "target": "MyApp (dev)", "path": "~/.ssh/id_rsa" })).await;
+    sql(db, "update projects set configuration = '{\"investigateMode\": \"ask\"}'::jsonb where id = 'proj_rec'").await;
+
     let asked = tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "ls -la /tmp" })).await;
     let approval = id(&asked, "approvalId");
     tool(&mut check, "run", json!({ "target": "MyApp (dev)", "command": "ls -la /tmp" })).await;
@@ -292,6 +298,7 @@ async fn live_transcript(server: &Server, db: &PgPool, worker: &mut Worker, t: &
     sql(db, "insert into investigation_rules (id, level, behavior, pattern, project_id, source, created_by) values ('irl_live', 'project', 'allow', 'Read(/etc/**)', 'proj_live', 'settings', 'local-user')").await;
     let answer = relayed(server, worker, "run", json!({ "target": "Server", "command": "cat /etc/hosts" }), json!({ "ok": false, "detail": "exit 1", "exitCode": 1 })).await;
     t.step("a command a rule allows runs and fails", answer, worker);
+    sql(db, "update projects set configuration = '{\"investigateMode\": \"ask\"}'::jsonb where id = 'proj_live'").await;
     let asked = live(server, "read", json!({ "target": "Server", "path": "http://localhost:3000/health" })).await;
     let approval = asked["body"]["result"]["approvalId"].as_str().expect("an approval").to_string();
     worker.listen(SETTLE).await;

@@ -1076,9 +1076,10 @@ breadth.
   names a node turn, so none is cancelled from a chat.
 - **What discovery reads** (`apps/server/src/plugins/discovery.rs`,
   `apps/server/src/plugins/discovery_context.rs`): a review or discovery turn carries its own
-  tool token (`node_turns::read_only_refusal`), so each call is decided from
-  the read-only rules (`review_tool_approval_rules`: `gh` reads, git reads,
-  builds and tests) and anything else is refused. A discovery turn gets every
+  tool token (`node_turns::decides_each_call`), so each call is decided by the
+  control plane: it runs builds, tests, inspection and local servers, and only
+  the restricted operations in `docs/agent-permissions.md` (for a read-only
+  run also git and `gh` writes) are refused, each naming its rule. A discovery turn gets every
   repository checked out, the first repository's forge credential in its
   harness environment for `gh`, and the project's state from the control
   plane in its objective (the playbook, the ticket and its earlier discovery,

@@ -308,14 +308,9 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
     Ok(true)
 }
 
-/// A turn of these containers asks before each tool call with its own token and may only read; the text is what a refused call tells the model.
-pub fn read_only_refusal(agent: &str) -> Option<&'static str> {
-    use autopilot_contracts::tool_approval::{DISCOVERY_ACCESS_REFUSAL, REVIEW_ACCESS_REFUSAL};
-    match agent {
-        crate::plugins::review::REVIEW_AGENT => Some(REVIEW_ACCESS_REFUSAL),
-        crate::plugins::discovery_assess::DISCOVERY_AGENT => Some(DISCOVERY_ACCESS_REFUSAL),
-        _ => None,
-    }
+/// A turn of these containers sends each tool call to the control plane with its own token.
+pub fn decides_each_call(agent: &str) -> bool {
+    agent == crate::plugins::review::REVIEW_AGENT || agent == crate::plugins::discovery_assess::DISCOVERY_AGENT
 }
 
 /// The running turn a tool token belongs to: its id, project and container.
@@ -570,8 +565,8 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
-        // Nobody answers for a turn, so the control plane decides each call from the read-only rules.
-        if read_only_refusal(&field("agent")).is_some() {
+        // Nobody answers for a turn, so the control plane decides each call and refuses what would ask.
+        if decides_each_call(&field("agent")) {
             let tool_token = crate::domain::ids::random_uuid();
             sqlx::query("update node_turns set tool_token = $2, access_denied = '[]'::jsonb where id = $1").bind(turn_id).bind(&tool_token).execute(db).await?;
             let approval_url = format!("{public_url}{}", crate::domain::tools::TOOL_APPROVAL_PATH);

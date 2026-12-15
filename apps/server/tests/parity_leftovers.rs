@@ -378,6 +378,10 @@ fn bash(command: &str) -> Value {
     json!({ "tool": "Bash", "input": { "command": command, "description": "Check" } })
 }
 
+fn mcp(tool: &str) -> Value {
+    json!({ "tool": tool, "input": { "id": "ISS-1" } })
+}
+
 const APPROVALS: (&str, &str) = (
     "approvals",
     "select workstream_id, review_id, task_id, run_id, action, scope, status, note from approvals where action = 'tool' order by requested_at, id",
@@ -425,31 +429,31 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
 
     approval(&mut check, live, bash("git status && pnpm test --run 2>&1")).await;
     approval(&mut check, live, bash("make build")).await;
-    approval(&mut check, live, bash("cargo build --release")).await;
-    let terraform = approval(&mut check, live, bash("terraform plan -out plan")).await;
-    approval(&mut check, live, bash("bazel build //app")).await;
-
-    let docker = approval(&mut check, live, bash("docker compose up -d")).await;
-    approval(&mut check, live, bash("docker compose ps")).await;
-    let docker_id = docker["result"]["approvalId"].as_str().unwrap_or_default().to_string();
-    approval_status(&mut check, live, &docker_id).await;
-    sqlx::query("update approvals set status = 'denied', note = '  not on this machine ' where id = $1").bind(&docker_id).execute(db).await.unwrap();
-    approval_status(&mut check, live, &docker_id).await;
-    approval(&mut check, live, bash("docker compose down")).await;
-    let terraform_id = terraform["result"]["approvalId"].as_str().unwrap_or_default().to_string();
-    sqlx::query("update approvals set status = 'approved', note = '' where id = $1").bind(&terraform_id).execute(db).await.unwrap();
-    approval_status(&mut check, live, &terraform_id).await;
-    approval(&mut check, live, bash("terraform plan")).await;
-    sqlx::query("update approvals set status = 'approved', note = 'auto-approved' where id = $1").bind(&terraform_id).execute(db).await.unwrap();
-    approval(&mut check, live, bash("terraform plan -destroy")).await;
-    let unsafe_call = approval(&mut check, live, bash("echo $(whoami) > out.txt")).await;
-    sqlx::query("update approvals set status = 'denied', note = null where id = $1")
-        .bind(unsafe_call["result"]["approvalId"].as_str().unwrap_or_default())
-        .execute(db)
-        .await
-        .unwrap();
-    approval_status(&mut check, live, unsafe_call["result"]["approvalId"].as_str().unwrap_or_default()).await;
+    approval(&mut check, live, bash("cargo test -p app -p app-server 2>&1 | tee /tmp/test.log")).await;
+    approval(&mut check, live, bash("lsof -nP -iTCP:3055 -sTCP:LISTEN; sed -n '1,20p' README.md")).await;
+    approval(&mut check, live, bash("PORT=3055 DATA_DIR=.data-preview/review pnpm dev > /tmp/dev.log 2>&1 &")).await;
+    approval(&mut check, live, bash("docker compose up -d && echo $(whoami) > out.txt")).await;
+    approval(&mut check, live, bash("sudo make install")).await;
+    approval(&mut check, live, bash("terraform apply")).await;
+    approval(&mut check, live, json!({ "tool": "Bash", "input": { "command": "echo hi >> ~/.zshrc" }, "workspace": "/w/app", "cwd": "/w/app" })).await;
+    approval(&mut check, live, json!({ "tool": "Bash", "input": { "command": "cp out/app /w/other/app" }, "workspace": "/w/app", "writable": ["/w/tools"] })).await;
+    approval(&mut check, live, json!({ "tool": "Bash", "input": { "command": "cp out/app /w/tools/bin/app" }, "workspace": "/w/app", "writable": ["/w/tools"] })).await;
     approval(&mut check, live, json!({ "tool": "WebFetch", "input": { "url": "https://example.test/docs", "prompt": "read" } })).await;
+
+    let issue = approval(&mut check, live, mcp("mcp__tracker__create_issue")).await;
+    approval(&mut check, live, mcp("mcp__tracker__create_issue")).await;
+    let issue_id = issue["result"]["approvalId"].as_str().unwrap_or_default().to_string();
+    approval_status(&mut check, live, &issue_id).await;
+    sqlx::query("update approvals set status = 'denied', note = '  not on this machine ' where id = $1").bind(&issue_id).execute(db).await.unwrap();
+    approval_status(&mut check, live, &issue_id).await;
+    approval(&mut check, live, mcp("mcp__tracker__create_issue")).await;
+    let read = approval(&mut check, live, mcp("mcp__tracker__get_issue")).await;
+    let read_id = read["result"]["approvalId"].as_str().unwrap_or_default().to_string();
+    sqlx::query("update approvals set status = 'approved', note = '' where id = $1").bind(&read_id).execute(db).await.unwrap();
+    approval_status(&mut check, live, &read_id).await;
+    approval(&mut check, live, mcp("mcp__tracker__get_issue")).await;
+    sqlx::query("update approvals set status = 'approved', note = 'auto-approved' where id = $1").bind(&read_id).execute(db).await.unwrap();
+    approval(&mut check, live, mcp("mcp__tracker__get_issue")).await;
     approval(&mut check, live, json!({ "tool": "Read", "input": ["not", "an", "object"] })).await;
 
     approval(&mut check, live, bash("gh pr create --title Fix --body Done")).await;
@@ -457,12 +461,15 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     run(db, &["update projects set configuration = configuration || '{\"autoApproveTools\": true}'::jsonb where id = 'proj_approve'"]).await;
     approval(&mut check, live, bash("helm install app ./chart")).await;
     approval(&mut check, live, bash("git push --force origin main")).await;
+    approval(&mut check, live, mcp("mcp__tracker__delete_issue")).await;
     run(db, &["update projects set configuration = configuration - 'autoApproveTools' where id = 'proj_approve'"]).await;
 
-    let planned = approval(&mut check, Some("tok-plan"), bash("kubectl get pods")).await;
-    approval(&mut check, Some("tok-design"), bash("kubectl get pods")).await;
+    approval(&mut check, Some("tok-plan"), bash("kubectl get pods")).await;
+    let planned = approval(&mut check, Some("tok-plan"), mcp("mcp__tracker__list_issues")).await;
+    approval(&mut check, Some("tok-design"), mcp("mcp__tracker__list_issues")).await;
     approval_status(&mut check, Some("tok-plan"), planned["result"]["approvalId"].as_str().unwrap_or_default()).await;
 
+    let docker_id = issue_id;
     approval_status(&mut check, live, "apv_missing").await;
     approval_status(&mut check, Some("tok-plan"), &docker_id).await;
     approval_status(&mut check, None, &docker_id).await;

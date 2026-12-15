@@ -32,6 +32,12 @@ struct ToolConfig {
     token: String,
     #[serde(default)]
     post_timeout_ms: Option<u64>,
+    /// The run's checkout; the control plane refuses writes outside it.
+    #[serde(default)]
+    workspace: String,
+    /// Folders outside the workspace the run may also write to.
+    #[serde(default)]
+    writable: Vec<String>,
 }
 
 struct Auth {
@@ -73,6 +79,19 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
 }
 
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
+
+/// The temporary folder (as named and resolved) and the toolchain home.
+fn writable_folders(toolchain_home: Option<&Path>) -> Vec<String> {
+    let temp = std::env::temp_dir();
+    let mut folders: Vec<String> = Vec::new();
+    for folder in [Some(temp.clone()), std::fs::canonicalize(&temp).ok(), toolchain_home.map(Path::to_path_buf)].into_iter().flatten() {
+        let folder = folder.display().to_string();
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
 
 /// Git Bash on Windows runs this too; `pwd -W` gives a `C:/…` path the Windows worker can open.
 fn wrapper(worker: &Path) -> String {
@@ -134,6 +153,8 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
         approval_timeout_ms: Some(APPROVAL_WAIT_MS),
         token: tools.token.clone(),
         post_timeout_ms: None,
+        workspace: ctx.worktree.display().to_string(),
+        writable: writable_folders(toolchain.as_ref().map(|(home, _)| home.as_path())),
     };
     let config_path = bin_dir.join(CONFIG_FILE);
     tokio::fs::write(&config_path, serde_json::to_vec_pretty(&config)?).await?;
@@ -818,7 +839,13 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
         }
         Ok::<Value, String>(data.get("result").cloned().unwrap_or_else(|| json!({})))
     };
-    let body = json!({ "tool": event.get("tool_name"), "input": event.get("tool_input").cloned().unwrap_or_else(|| json!({})) });
+    let body = json!({
+        "tool": event.get("tool_name"),
+        "input": event.get("tool_input").cloned().unwrap_or_else(|| json!({})),
+        "cwd": event.get("cwd"),
+        "workspace": config.workspace,
+        "writable": config.writable,
+    });
     let mut result = match call(crate::http::client().post(&config.approval_url).json(&body)).await {
         Ok(result) => result,
         Err(err) => return fail(err),
@@ -984,25 +1011,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_denial_passes_on_the_control_planes_missing_grant() {
+    async fn a_refusal_passes_on_the_rule_and_the_request_names_the_workspace() {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/api/agent/tools/approval", listener.local_addr().unwrap());
+        let refusal = "Autopilot refused `sudo make install` under the restricted operation `elevated-privileges`.";
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 8192];
-            let _ = stream.read(&mut buf);
-            let body = json!({ "ok": true, "result": { "decision": "deny", "message": "Missing grant: `pnpm add` for this project." } }).to_string();
+            let read = stream.read(&mut buf).unwrap_or(0);
+            let body = json!({ "ok": true, "result": { "decision": "deny", "message": refusal } }).to_string();
             let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            String::from_utf8_lossy(&buf[..read]).into_owned()
         });
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "approvalUrl": url, "token": "t" }).to_string()).unwrap();
-        let event = json!({ "tool_name": "Bash", "tool_input": { "command": "pnpm add left-pad" } }).to_string();
+        std::fs::write(dir.path().join(CONFIG_FILE), json!({ "approvalUrl": url, "token": "t", "workspace": "/w/ws", "writable": ["/w/tools"] }).to_string()).unwrap();
+        let event = json!({ "tool_name": "Bash", "tool_input": { "command": "sudo make install" }, "cwd": "/w/ws/apps" }).to_string();
         let outcome = run_tool_command(vec!["approval".into(), "hook".into()], Some(dir.path()), &mut event.as_bytes()).await;
-        server.join().unwrap();
+        let request = server.join().unwrap();
+        let sent: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!((sent["workspace"].as_str(), sent["cwd"].as_str(), sent["writable"][0].as_str()), (Some("/w/ws"), Some("/w/ws/apps"), Some("/w/tools")));
         let answer: Value = serde_json::from_str(&outcome.stdout[0]).unwrap();
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], "Missing grant: `pnpm add` for this project.");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], refusal);
     }
 
     #[tokio::test]
