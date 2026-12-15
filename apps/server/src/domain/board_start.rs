@@ -66,6 +66,14 @@ impl Outcome {
         Outcome { state: "refused", kind, error: Some(error), ..Outcome::default() }
     }
 
+    /// Why the start left nothing working the ticket; none when a worker started, waits for its approval, or discovery holds it.
+    pub fn not_started(&self) -> Option<String> {
+        if self.held || matches!(self.state, "started" | "approval") {
+            return None;
+        }
+        Some(self.error.clone().or_else(|| self.message.clone()).filter(|error| !error.is_empty()).unwrap_or_else(|| "The worker could not be started.".into()))
+    }
+
     pub fn fields(&self) -> Map<String, Value> {
         let mut fields = Map::new();
         fields.insert("started".into(), json!(self.started));
@@ -177,6 +185,15 @@ pub async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor: &str, t
     result.insert("taskId".into(), json!(task_id));
     result.extend(outcome.fields());
     Ok(Ok(Value::Object(result)))
+}
+
+/// Starts the step a finished one hands the ticket to; Err is why nothing started, which the caller surfaces.
+pub async fn start_successor(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Result<Outcome, String>> {
+    let Some(outcome) = start_ticket(reach, task_id, actor, trigger, overrides).await? else { return Ok(Err("Unknown planning task".into())) };
+    Ok(match outcome.not_started() {
+        Some(error) => Err(error),
+        None => Ok(outcome),
+    })
 }
 
 /// `None` when the ticket does not exist.
@@ -520,5 +537,22 @@ pub fn discovery_start_block(row: &Map<String, Value>) -> Option<&'static str> {
             Some("Discovery found materially different approaches and is waiting for your choice. Choose one on the ticket before starting a worker.")
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_successor_started_waits_for_approval_or_is_held_by_discovery_else_says_why_not() {
+        let started = |state: &'static str, held: bool, error: Option<&str>| Outcome { state, held, error: error.map(str::to_string), ..Outcome::default() }.not_started();
+        assert_eq!(started("started", false, None), None);
+        assert_eq!(started("approval", false, None), None);
+        assert_eq!(started("refused", true, Some("Discovery is inspecting this package.")), None);
+        assert_eq!(started("refused", false, Some("All 2 agent slots are busy.")).as_deref(), Some("All 2 agent slots are busy."));
+        let running = Outcome { state: "already_running", message: Some("This ticket already has an active worker.".into()), ..Outcome::default() };
+        assert_eq!(running.not_started().as_deref(), Some("This ticket already has an active worker."));
+        assert_eq!(started("refused", false, None).as_deref(), Some("The worker could not be started."));
     }
 }

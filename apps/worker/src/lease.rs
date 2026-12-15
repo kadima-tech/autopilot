@@ -16,7 +16,7 @@ use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_
 use autopilot_contracts::prompt_parts::{compose_prompt, ComposedPrompt, PluginToolUsage, PromptContext, PromptTask, PromptTools, PromptWorkspace};
 use autopilot_contracts::views::ReportedRunUsage;
 use autopilot_contracts::worker::Lease;
-use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, LeaseChat, LeaseContextFile, LeaseGit, LeaseGitForge, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
+use autopilot_contracts::worker_protocol::{chat_for_lease, lease_message_header, output_unusable, LeaseChat, LeaseContextFile, LeaseGit, LeaseGitForge, LeaseMessageKind, LeaseToolUrls, WorkspaceTransport};
 use autopilot_worker_kit::run::HarnessExit;
 use autopilot_worker_kit::usage_events::{merge_reported_usage, no_usage, reportable_usage};
 use autopilot_worker_kit::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, TaskAttachment};
@@ -655,17 +655,22 @@ async fn turn(
         Err(err) => Err(err.into()),
         Ok(meta) => {
             if !meta.is_file() || meta.len() as usize > output.max_bytes {
-                bail!(
+                bail!(output_unusable(&format!(
                     "The {} artifact must be a JSON file under {} MB.",
                     chat.surface.as_str(),
                     (output.max_bytes as f64 / (1024.0 * 1024.0)).round()
-                );
+                )));
             }
-            let parsed: Value = serde_json::from_slice(&tokio::fs::read(&path).await?)?;
+            let parsed = parse_output(&output.file, &tokio::fs::read(&path).await?)?;
             let key = if shared.protocol() >= 2 { "output" } else { "artifact" };
             Ok((result.summary, Some((key, parsed))))
         }
     }
+}
+
+/// A file that is not JSON is the harness's mistake to correct, not a failure of the turn's machinery.
+fn parse_output(file: &str, bytes: &[u8]) -> anyhow::Result<Value> {
+    serde_json::from_slice(bytes).map_err(|err| anyhow!(output_unusable(&format!("{file} is not valid JSON ({err})."))))
 }
 
 /// A chat that resumes its harness session keeps one directory per conversation: a harness such as Claude finds the session by its directory.
@@ -702,6 +707,14 @@ async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_malformed_output_file_names_the_file_and_the_parse_error() {
+        let error = super::parse_output("discovery.json", b"{\"summary\": \"x\",}").unwrap_err().to_string();
+        let problem = autopilot_contracts::worker_protocol::output_unusable_in(&error).unwrap();
+        assert!(problem.starts_with("discovery.json is not valid JSON (trailing comma at line 1"), "{problem}");
+        assert_eq!(super::parse_output("discovery.json", b"{\"summary\": \"x\"}").unwrap()["summary"], "x");
+    }
+
     use super::*;
     use autopilot_contracts::chat::ChatSurface;
 

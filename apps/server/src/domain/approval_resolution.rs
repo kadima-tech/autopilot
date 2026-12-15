@@ -145,6 +145,13 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         return commit_limit::resolve(reach, &approval, decision.approved, decision.note, actor_id).await;
     }
 
+    if action == crate::domain::run_completion::HANDOFF_ACTION {
+        if decision.auto_approve || decision.remember {
+            return Ok(Err("Starting the next step is approved one start at a time".into()));
+        }
+        return crate::domain::run_completion::resolve_handoff(reach, &approval, decision.approved, decision.note, actor_id).await;
+    }
+
     if is_investigate_approval_action(&action) {
         if decision.auto_approve {
             return Ok(Err("Investigation approvals always ask; auto-approve does not apply".into()));

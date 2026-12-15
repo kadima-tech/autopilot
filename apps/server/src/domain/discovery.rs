@@ -3,11 +3,12 @@ use autopilot_contracts::discovery::{
     check_discovery_record, discovery_attention, discovery_choice_brief, discovery_choice_line, discovery_message, discovery_option_card,
     discovery_option_text, discovery_record_block, discovery_record_next, discovery_request, discovery_state_label, discovery_waiting,
     fresh_discovery, recorded_discovery, ticket_is_bug, user_constraints, DiscoveryOption, DiscoveryOptionSize, DiscoveryRecordContext,
-    ProjectTaskDiscovery, ProjectTaskDiscoveryChoice, ReproductionHow, DISCOVERY_OPEN_STATUSES, DISCOVERY_RECORD_COMMAND, DISCOVERY_WAIT_COMMAND,
+    ProjectTaskDiscovery, ProjectTaskDiscoveryChoice, ReproductionHow, DISCOVERY_OPEN_STATUSES, DISCOVERY_WAITING_LABEL, DISCOVERY_RECORD_COMMAND, DISCOVERY_WAIT_COMMAND,
 };
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use sqlx::PgPool;
+use std::collections::HashMap;
 
 use crate::db::node_row;
 use crate::domain::agent_tools::{AgentRun, Refusal, ToolAnswer};
@@ -146,6 +147,44 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
         "optionCards": options.iter().enumerate().map(|(index, option)| discovery_option_card(option, index)).collect::<Vec<_>>(),
         "choiceLine": choice.as_ref().map(|(option, title, text, ..)| discovery_choice_line(option.map(js::number).as_deref(), title, text)),
     })
+}
+
+/// Ticket, workstream, its title, approval, card title and detail.
+type WaitRow = (String, String, String, Option<String>, String, Option<String>);
+
+/// By ticket: the first approval the run or investigation a discovering ticket waits on has pending.
+pub async fn discovery_waits(db: &PgPool, task_ids: &[String]) -> sqlx::Result<HashMap<String, Value>> {
+    let mut waits = HashMap::new();
+    if task_ids.is_empty() {
+        return Ok(waits);
+    }
+    let rows: Vec<WaitRow> = sqlx::query_as(
+        "select t.id, a.workstream_id, w.title, a.approval_id, a.title, a.detail
+           from project_tasks t
+           join attention_items a on a.workstream_id = t.discovery->>'workstreamId' and a.kind = 'approval'
+           join workstreams w on w.id = a.workstream_id and w.archived = false
+          where t.id = any($1) and t.discovery->>'status' = 'discovering'
+          order by a.created_at asc",
+    )
+    .bind(task_ids)
+    .fetch_all(db)
+    .await?;
+    for (task_id, workstream_id, workstream_title, approval_id, title, detail) in rows {
+        waits.entry(task_id).or_insert_with(|| {
+            json!({ "workstreamId": workstream_id, "workstreamTitle": workstream_title, "approvalId": approval_id, "title": title, "detail": detail.unwrap_or_default() })
+        });
+    }
+    Ok(waits)
+}
+
+/// A discovery waiting on an approval is shown as needing the user, with the approval it waits on, wherever the ticket is read.
+pub fn with_discovery_wait(mut view: Value, wait: Option<&Value>) -> Value {
+    if let (Some(map), Some(wait)) = (view.as_object_mut(), wait) {
+        map.insert("waitingOn".into(), wait.clone());
+        map.insert("label".into(), json!(DISCOVERY_WAITING_LABEL));
+        map.insert("open".into(), json!(true));
+    }
+    view
 }
 
 pub fn discovery_choice_brief_from_row(row: &Map<String, Value>) -> Option<String> {
@@ -469,4 +508,21 @@ pub async fn note_access_request(db: &PgPool, project_task_id: &str, workstream_
     current.updated_at = js::now_iso();
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(project_task_id).bind(current.stored()).execute(db).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_discovery_waiting_on_an_approval_needs_the_user_and_names_the_card() {
+        let row = json!({ "kind": "feature", "discovery": { "status": "discovering", "workstreamId": "ws_inv", "updatedAt": "2026-12-14T10:00:00.000Z" } });
+        let view = discovery_view_from_row(row.as_object().unwrap());
+        assert_eq!((view["label"].as_str(), view["open"].as_bool()), (Some("Discovering"), Some(false)));
+        assert_eq!(with_discovery_wait(view.clone(), None), view, "nothing pending, nothing changes");
+        let wait = json!({ "workstreamId": "ws_inv", "workstreamTitle": "Discovery: x", "approvalId": "apv_1", "title": "Set up access to staging", "detail": "" });
+        let waiting = with_discovery_wait(view, Some(&wait));
+        assert_eq!((waiting["status"].as_str(), waiting["label"].as_str(), waiting["open"].as_bool()), (Some("discovering"), Some(DISCOVERY_WAITING_LABEL), Some(true)));
+        assert_eq!(waiting["waitingOn"]["approvalId"], "apv_1");
+    }
 }

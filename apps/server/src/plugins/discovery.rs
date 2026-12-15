@@ -4,6 +4,7 @@ use anyhow::Result;
 use autopilot_contracts::discovery::{ticket_is_bug, user_constraints, DISCOVERY_ITEM_MAX};
 use autopilot_contracts::js;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
+use autopilot_contracts::worker_protocol::output_unusable_in;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
@@ -371,7 +372,7 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
 }
 
 /// A ticket that discovery could not move forward is not in progress: nothing is working it.
-async fn release_ticket(reach: &Reach<'_>, task_id: &str) -> Result<()> {
+async fn release_ticket(db: &PgPool, task_id: &str) -> Result<()> {
     let active: Vec<String> = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| status.to_string()).collect();
     let released = sqlx::query(
         "update project_tasks set status = 'planned', updated_at = now()
@@ -380,10 +381,10 @@ async fn release_ticket(reach: &Reach<'_>, task_id: &str) -> Result<()> {
     )
     .bind(task_id)
     .bind(&active)
-    .execute(reach.db)
+    .execute(db)
     .await?;
     if released.rows_affected() > 0 {
-        crate::domain::board_start::board_changed(reach).await?;
+        board_changed(db).await?;
     }
     Ok(())
 }
@@ -393,8 +394,8 @@ async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutco
     let node_id = project_node(reach.db, project_id, DISCOVERY_AGENT).await?.map(|node| node.id);
     let record = stored_record(outcome, bug, constraints, &js::now_iso());
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(reach.db).await?;
-    if matches!(outcome.verdict, "blocked" | "needs_human") {
-        release_ticket(reach, task_id).await?;
+    if outcome.verdict != "ready" {
+        release_ticket(reach.db, task_id).await?;
     }
     if let (Some(brief), "ready") = (&outcome.brief, outcome.verdict) {
         let body = json!({
@@ -421,6 +422,125 @@ async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutco
     }
     let delivery = emit(reach, run, "work.state_changed", node_id, body).await?;
     Ok(judgement(outcome.verdict, &outcome.headline, None, &delivery))
+}
+
+/// Records `outcome` in place of the ticket's discovery, keeping what the ticket said about itself, and frees the ticket.
+async fn replace_discovery(db: &PgPool, task_id: &str, outcome: &DiscoveryOutcome) -> Result<()> {
+    let stored: Option<Value> = sqlx::query_scalar("select discovery from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?.flatten();
+    let stored = object(stored.as_ref());
+    let bug = stored.as_ref().and_then(|stored| stored.get("bug")).and_then(Value::as_bool).unwrap_or(false);
+    let constraints = stored.as_ref().map(|stored| strings(&stored["constraints"])).unwrap_or_default();
+    let record = stored_record(outcome, bug, &constraints, &js::now_iso());
+    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(db).await?;
+    release_ticket(db, task_id).await?;
+    board_changed(db).await
+}
+
+async fn board_changed(db: &PgPool) -> Result<()> {
+    let mut conn = db.acquire().await?;
+    crate::stream::publish_hint(&mut conn, autopilot_contracts::stream::StreamHintKind::Board).await?;
+    Ok(())
+}
+
+/// Discovery found the ticket ready and engineering was refused: the ticket says why and offers to run again.
+pub async fn engineering_not_started(reach: &Reach<'_>, task_id: &str, error: &str) -> Result<()> {
+    let headline = format!("Discovery found this ticket ready, but engineering could not start: {} Start the ticket again when that is resolved.", js::trim(error));
+    replace_discovery(reach.db, task_id, &needs_human(&headline)).await
+}
+
+/// A discovery left this long with nothing working on it is settled by the sweep; a run or turn ending settles it at once.
+pub const STOPPED_GRACE_SECONDS: f64 = 120.0;
+const WAITING_RUN_STATUSES: &[&str] = &["pending_approval", "queued", "leased", "running", "recovering", "paused", "stalled"];
+const ACTIVE_TURN_STATUSES: &[&str] = &["queued", "leased", "running"];
+/// Characters of a run's error the ticket repeats.
+const STOPPED_ERROR_MAX: usize = 400;
+
+/// Why a run or turn that ended left no result, in words for the ticket.
+pub fn stopped_reason(what: &str, status: Option<&str>, error: Option<&str>) -> String {
+    let error = error.map(js::trim).filter(|error| !error.is_empty()).map(|error| format!(": {}", js::truncate(error, STOPPED_ERROR_MAX))).unwrap_or_default();
+    match status {
+        Some("failed") => format!("The {what} failed before discovery recorded a result{error}"),
+        Some("cancelled") => format!("The {what} was stopped before discovery recorded a result{error}"),
+        Some(_) => format!("The {what} ended without recording a discovery result{error}"),
+        None => format!("Discovery started, but no {what} was ever queued for it"),
+    }
+}
+
+/// Why the discovery recorded on `task_id` has stopped, or none while a run, turn or investigation still works it.
+async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&str>) -> Result<Option<String>> {
+    let turns: Vec<String> = ACTIVE_TURN_STATUSES.iter().map(|status| status.to_string()).collect();
+    let turn: Option<i32> = sqlx::query_scalar("select 1 from node_turns where project_task_id = $1 and agent = $2 and status = any($3) limit 1")
+        .bind(task_id)
+        .bind(DISCOVERY_AGENT)
+        .bind(&turns)
+        .fetch_optional(db)
+        .await?;
+    if turn.is_some() {
+        return Ok(None);
+    }
+    let Some(workstream_id) = workstream_id.filter(|id| !id.is_empty()) else {
+        let last: Option<(String, Option<String>)> = sqlx::query_as("select status, error from node_turns where project_task_id = $1 and agent = $2 order by created_at desc limit 1")
+            .bind(task_id)
+            .bind(DISCOVERY_AGENT)
+            .fetch_optional(db)
+            .await?;
+        return Ok(Some(match last {
+            Some((status, error)) => stopped_reason("discovery run", Some(&status), error.as_deref()),
+            None => stopped_reason("discovery run", None, None),
+        }));
+    };
+    let Some((archived, kind)) = sqlx::query_as::<_, (bool, Option<String>)>("select archived, kind from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await? else {
+        return Ok(Some(format!("The workstream discovery ran in ({workstream_id}) no longer exists")));
+    };
+    let what = if kind.as_deref() == Some("investigation") { "investigation discovery waited on" } else { "discovery run" };
+    if archived {
+        return Ok(Some(format!("The {what} ({workstream_id}) was closed before discovery recorded a result")));
+    }
+    let waiting: Vec<String> = WAITING_RUN_STATUSES.iter().map(|status| status.to_string()).collect();
+    let live: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id = $1 and status = any($2) limit 1").bind(workstream_id).bind(&waiting).fetch_optional(db).await?;
+    if live.is_some() {
+        return Ok(None);
+    }
+    let last: Option<(String, Option<String>)> =
+        sqlx::query_as("select status, error from runs where workstream_id = $1 order by created_at desc limit 1").bind(workstream_id).fetch_optional(db).await?;
+    Ok(Some(stopped_reason(&format!("{what} ({workstream_id})"), last.as_ref().map(|(status, _)| status.as_str()), last.as_ref().and_then(|(_, error)| error.as_deref()))))
+}
+
+/// A ticket reads as in discovery only while discovery is working: one whose run, turn or investigation ended without a result needs a person, with the reason. `task_id` none sweeps every ticket.
+pub async fn settle_stopped(db: &PgPool, task_id: Option<&str>, grace_seconds: f64) -> Result<Vec<String>> {
+    let open: Vec<(String, Option<String>)> = sqlx::query_as(
+        "select id, discovery->>'workstreamId' from project_tasks
+          where discovery->>'status' = 'discovering' and ($1::text is null or id = $1)
+            and coalesce(nullif(discovery->>'updatedAt', '')::timestamptz, updated_at) < now() - make_interval(secs => $2)",
+    )
+    .bind(task_id)
+    .bind(grace_seconds)
+    .fetch_all(db)
+    .await?;
+    let mut settled = Vec::new();
+    for (task_id, workstream_id) in open {
+        let Some(reason) = discovery_stopped(db, &task_id, workstream_id.as_deref()).await? else { continue };
+        let headline = format!("{reason}. Start the ticket again to re-run discovery, or proceed without it.");
+        replace_discovery(db, &task_id, &needs_human(&headline)).await?;
+        settled.push(task_id);
+    }
+    Ok(settled)
+}
+
+/// How often tickets left in discovery with nothing working on them are settled.
+const SETTLE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub fn start_settling(db: PgPool) {
+    crate::profile_scope::spawn(async move {
+        loop {
+            match settle_stopped(&db, None, STOPPED_GRACE_SECONDS).await {
+                Ok(settled) if settled.is_empty() => {}
+                Ok(settled) => println!("[server] {} ticket(s) were left in discovery with nothing running; each now says why", settled.len()),
+                Err(err) => eprintln!("[server] could not settle stopped discoveries: {err:#}"),
+            }
+            tokio::time::sleep(SETTLE_EVERY).await;
+        }
+    });
 }
 
 async fn ticket_is_bug_of(db: &PgPool, task_id: &str) -> Result<bool> {
@@ -695,6 +815,10 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
     let run = Run { project_id: &project_id, task_id: &task_id, payload: &payload, step: step.as_deref() };
     if result.get("status").and_then(Value::as_str) != Some("completed") {
         let error = result.get("error").and_then(Value::as_str).map(js::trim).filter(|error| !error.is_empty());
+        if let Some(problem) = error.and_then(output_unusable_in) {
+            let bug = ticket_is_bug_of(reach.db, &task_id).await?;
+            return reject_result(reach, &run, &objective, attempt, problem.to_string(), &Value::Null, bug).await;
+        }
         let outcome = match error.and_then(repository_unavailable_in) {
             Some((name, reason)) => repository_blocked(name, reason),
             None => needs_human(error.unwrap_or("Discovery did not finish inspecting this package.")),
@@ -781,6 +905,23 @@ impl NativePlugin for DiscoveryPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_discovery_says_what_ended_and_how() {
+        assert_eq!(stopped_reason("discovery run", Some("failed"), Some(" lease expired ")), "The discovery run failed before discovery recorded a result: lease expired");
+        assert_eq!(stopped_reason("discovery run (ws_1)", Some("completed"), None), "The discovery run (ws_1) ended without recording a discovery result");
+        assert_eq!(stopped_reason("investigation discovery waited on (ws_2)", Some("cancelled"), Some("")), "The investigation discovery waited on (ws_2) was stopped before discovery recorded a result");
+        assert_eq!(stopped_reason("discovery run", None, None), "Discovery started, but no discovery run was ever queued for it");
+        assert!(stopped_reason("discovery run", Some("failed"), Some(&"x".repeat(2000))).encode_utf16().count() < 500);
+    }
+
+    #[test]
+    fn a_refused_engineering_start_needs_a_person_and_keeps_what_the_ticket_said() {
+        let record = stored_record(&needs_human("Discovery found this ticket ready, but engineering could not start: busy."), true, &["no downtime".into()], "2026-12-14T00:00:00.000Z");
+        assert_eq!((record["status"].as_str(), record["failed"].as_bool(), record["bug"].as_bool()), (Some("needs_human"), Some(true), Some(true)));
+        assert_eq!(record["constraints"], json!(["no downtime"]));
+        assert!(record["summary"].as_str().unwrap().contains("engineering could not start: busy."));
+    }
 
     #[test]
     fn investigations_are_questions_with_where_to_look() {

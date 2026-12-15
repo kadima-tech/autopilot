@@ -1,0 +1,230 @@
+//! A run that ends by handing its ticket on starts the successor at once, and a ticket reads as in discovery only while discovery works.
+
+mod support;
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use support::git::{commit, git};
+use support::worker::{admit, fence, wait_for, with, Worker};
+use support::{start, Database, Server};
+
+fn discovering_workflow() -> Value {
+    json!({
+        "version": 1, "name": "With discovery", "entry": "planning",
+        "nodes": [
+            { "id": "planning", "title": "Planning", "plugin": "autopilot.planning", "view": "autopilot.planning/view", "agent": "autopilot.planning/pm", "order": 0, "lead": true },
+            { "id": "engineering", "title": "Engineering", "plugin": "autopilot.engineering", "view": "autopilot.engineering/view", "agent": "autopilot.engineering/agent", "order": 1 },
+            { "id": "discovery", "title": "Discovery", "plugin": "autopilot.discovery", "agent": "autopilot.discovery/agent", "order": 2 },
+        ],
+        "links": [
+            { "from": "planning", "to": "discovery", "trigger": "ticket.ready" },
+            { "from": "discovery", "to": "engineering", "trigger": "ticket.ready" },
+        ],
+    })
+}
+
+fn mirror(data_dir: &Path, name: &str) -> String {
+    let source = data_dir.join(format!("source-{name}"));
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q", "-b", "main"]);
+    commit(&source, "README.md", "hello\n", "Initial commit");
+    std::fs::create_dir_all(data_dir.join("repos")).unwrap();
+    let mirror = data_dir.join(format!("repos/repo_{name}.git"));
+    git(data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
+    mirror.display().to_string()
+}
+
+/// A ticket in the `web` repository of a project whose workflow runs discovery, with one run of it under way.
+async fn seed(db: &PgPool, data_dir: &Path, discovery: Value) {
+    let configuration = json!({ "planning": { "workerAdapter": "scripted", "autonomy": "delegate" }, "workflow": discovering_workflow() });
+    sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_ho', 'Handoff', 'handoff', $1::jsonb)").bind(configuration.to_string()).execute(db).await.unwrap();
+    let (web, app) = (mirror(data_dir, "web"), mirror(data_dir, "app"));
+    for statement in [
+        format!("insert into repos (id, project_id, name, mirror_path, default_branch, sort_order) values ('repo_web', 'proj_ho', 'web', '{web}', 'main', 0), ('repo_app', 'proj_ho', 'app', '{app}', 'main', 1)"),
+        "insert into project_tasks (id, project_id, title, objective, kind, status) values ('ptask_ho', 'proj_ho', 'Fix sign-in', 'Sign-in fails on the app.', 'feature', 'in_progress')".into(),
+        "insert into workstreams (id, project_id, repo_id, project_task_id, title, objective, branch, base_branch, repo_ready) values ('ws_web', 'proj_ho', 'repo_web', 'ptask_ho', 'Fix sign-in', 'Sign-in fails on the app.', 'feature/sign-in', 'main', true)".into(),
+        "insert into tasks (id, workstream_id, title, objective) values ('task_web', 'ws_web', 'Fix sign-in', 'Sign-in fails on the app.')".into(),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    sqlx::query("update project_tasks set discovery = $1::jsonb where id = 'ptask_ho'").bind(discovery.to_string()).execute(db).await.unwrap();
+}
+
+async fn lease_run(db: &PgPool, worker: &mut Worker, repo_switch: Option<Value>) -> Value {
+    sqlx::query("insert into runs (id, task_id, workstream_id, adapter, status, repo_switch) values ('run_web', 'task_web', 'ws_web', 'scripted', 'queued', $1::jsonb)")
+        .bind(repo_switch.map(|value| value.to_string()))
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
+    let lease = worker.until(Some("lease")).await;
+    assert_eq!(lease["runId"], "run_web", "{lease}");
+    lease
+}
+
+fn moved_to_app() -> Value {
+    json!({ "repoId": "repo_app", "repoName": "app", "fromRepoId": "repo_web", "fromRepoName": "web", "reason": "the ticket is about the app", "requestedAt": "2026-12-14T10:00:00.000Z" })
+}
+
+async fn successor(db: &PgPool) -> Option<(String, Option<String>)> {
+    sqlx::query_as("select id, repo_id from workstreams where project_task_id = 'ptask_ho' and id <> 'ws_web' order by created_at desc limit 1").fetch_optional(db).await.unwrap()
+}
+
+async fn archived(db: &PgPool, id: &str) -> bool {
+    sqlx::query_scalar("select archived from workstreams where id = $1").bind(id).fetch_one(db).await.unwrap()
+}
+
+async fn discovery_turns(db: &PgPool) -> i64 {
+    sqlx::query_scalar("select count(*) from node_turns where project_task_id = 'ptask_ho'").fetch_one(db).await.unwrap()
+}
+
+async fn record(db: &PgPool) -> Value {
+    sqlx::query_scalar::<_, Option<Value>>("select discovery from project_tasks where id = 'ptask_ho'").fetch_one(db).await.unwrap().unwrap_or(Value::Null)
+}
+
+async fn command(server: &Server, kind: &str, payload: Value) -> Value {
+    server.call("POST", "/api/commands", Some(&json!({ "type": kind, "payload": payload }))).await.1
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_moves_its_ticket_starts_it_in_the_other_repository_at_once_without_rerunning_discovery() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    let discovering = json!({ "status": "discovering", "workstreamId": "ws_web", "updatedAt": "2026-12-14T09:00:00.000Z" });
+    seed(&db, &database.data_dir(), discovering).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    let lease = lease_run(&db, &mut worker, Some(moved_to_app())).await;
+    worker.send(with(&fence(&lease), json!({ "type": "complete", "status": "completed", "summary": "I moved this ticket to the app repository." }))).await;
+    wait_for(&db, "select exists(select 1 from workstreams where project_task_id = 'ptask_ho' and id <> 'ws_web')").await;
+
+    let (next, repo) = successor(&db).await.unwrap();
+    assert_eq!(repo.as_deref(), Some("repo_app"), "the work starts in the repository the run named");
+    assert!(archived(&db, "ws_web").await, "the run that moved it is closed");
+    assert_eq!(discovery_turns(&db).await, 0, "the move is the run's verdict: the workflow's discovery does not hold the start");
+    let objective: String = sqlx::query_scalar("select objective from workstreams where id = $1").bind(&next).fetch_one(&db).await.unwrap();
+    assert!(objective.contains("This work moved here from web because: the ticket is about the app"), "{objective}");
+    assert!(record(&db).await.is_null(), "the discovery the moved run was doing is over, not left as in discovery");
+    let pending: i64 = sqlx::query_scalar("select count(*) from approvals where workstream_id = 'ws_web' and status = 'pending'").fetch_one(&db).await.unwrap();
+    assert_eq!(pending, 0, "nothing waits on the user");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_that_cannot_start_leaves_a_card_that_starts_it() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    let split = json!({ "status": "split_proposed", "summary": "Two packages.", "packages": [{ "title": "a", "risk": "r" }, { "title": "b", "risk": "r" }], "updatedAt": "2026-12-14T09:00:00.000Z" });
+    seed(&db, &database.data_dir(), split).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    let lease = lease_run(&db, &mut worker, Some(moved_to_app())).await;
+    worker.send(with(&fence(&lease), json!({ "type": "complete", "status": "completed", "summary": "Moved to app." }))).await;
+    wait_for(&db, "select exists(select 1 from approvals where workstream_id = 'ws_web' and action = 'handoff_start' and status = 'pending')").await;
+
+    assert!(successor(&db).await.is_none());
+    assert!(!archived(&db, "ws_web").await, "the workstream stays open with what to do");
+    let (title, detail): (String, String) = sqlx::query_as("select title, detail from attention_items where workstream_id = 'ws_web' and kind = 'approval'").fetch_one(&db).await.unwrap();
+    assert_eq!(title, "Start this ticket in app");
+    assert!(detail.contains("could not start: Discovery recommends splitting this ticket") && detail.contains("Approve to start it now"), "{detail}");
+    let status: String = sqlx::query_scalar("select status from workstreams where id = 'ws_web'").fetch_one(&db).await.unwrap();
+    assert_eq!(status, "needs_action", "it is a pending action wherever the workstream is shown");
+
+    let approval_id: String = sqlx::query_scalar("select id from approvals where workstream_id = 'ws_web' and action = 'handoff_start'").fetch_one(&db).await.unwrap();
+    let refused = command(&server, "approval.resolve", json!({ "approvalId": approval_id, "decision": "approved" })).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("still could not start"), "{refused}");
+    assert!(!archived(&db, "ws_web").await);
+
+    sqlx::query("update project_tasks set discovery = null where id = 'ptask_ho'").execute(&db).await.unwrap();
+    let started = command(&server, "approval.resolve", json!({ "approvalId": approval_id, "decision": "approved" })).await;
+    assert_eq!(started["ok"], true, "{started}");
+    let (_, repo) = successor(&db).await.expect("the successor started");
+    assert_eq!(repo.as_deref(), Some("repo_app"));
+    assert!(archived(&db, "ws_web").await);
+    let status: String = sqlx::query_scalar("select status from approvals where id = $1").bind(&approval_id).fetch_one(&db).await.unwrap();
+    assert_eq!(status, "approved");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_discovery_run_that_ends_without_a_result_says_so_instead_of_reading_as_in_discovery() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    let discovering = json!({ "status": "discovering", "workstreamId": "ws_web", "bug": true, "constraints": ["no downtime"], "updatedAt": "2026-12-14T09:00:00.000Z" });
+    seed(&db, &database.data_dir(), discovering).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    let lease = lease_run(&db, &mut worker, None).await;
+    worker.send(with(&fence(&lease), json!({ "type": "complete", "status": "failed", "error": "The harness exited with status 1." }))).await;
+    wait_for(&db, "select coalesce(discovery->>'status' = 'needs_human', false) from project_tasks where id = 'ptask_ho'").await;
+
+    let found = record(&db).await;
+    let summary = found["summary"].as_str().unwrap();
+    assert!(summary.starts_with("The discovery run (ws_web) failed before discovery recorded a result: The harness exited with status 1."), "{summary}");
+    assert!(summary.contains("Start the ticket again to re-run discovery"), "it offers the rerun: {summary}");
+    assert_eq!((found["failed"].as_bool(), found["bug"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(found["constraints"], json!(["no downtime"]));
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_investigation_discovery_waits_on_shows_its_approval_on_the_ticket_and_closing_it_settles_discovery() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    let discovering = json!({ "status": "discovering", "workstreamId": "ws_inv", "updatedAt": "2026-12-14T09:00:00.000Z" });
+    seed(&db, &database.data_dir(), discovering).await;
+    for statement in [
+        "insert into workstreams (id, project_id, title, objective, branch, base_branch, status, repo_ready, kind) values ('ws_inv', 'proj_ho', 'Discovery: Fix sign-in', 'Is the staging login reachable?', '', 'main', 'running', true, 'investigation')",
+        "insert into tasks (id, workstream_id, title) values ('task_inv', 'ws_inv', 'Discovery: Fix sign-in')",
+        "insert into runs (id, task_id, workstream_id, adapter, status) values ('run_inv', 'task_inv', 'ws_inv', 'scripted', 'running')",
+        "insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ('apv_access', 'ws_inv', 'task_inv', 'run_inv', 'access_propose', '{}'::jsonb, 'pending')",
+    ] {
+        sqlx::query(statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let requested = json!({ "approvalId": "apv_access", "runId": "run_inv", "action": "access_propose", "title": "Set up read access to staging", "detail": "An agent identity for staging.", "severity": "normal", "scope": {} });
+    let mut tx = db.begin().await.unwrap();
+    autopilot_server::domain::store::append_workstream(&mut tx, "ws_inv", &[("approval.requested", requested)], "worker").await.unwrap();
+    tx.commit().await.unwrap();
+
+    let tickets = autopilot_server::domain::project_tasks::list_project_task_views(&db, &["proj_ho".to_string()]).await.unwrap();
+    let discovery = &tickets.iter().find(|ticket| ticket["id"] == "ptask_ho").unwrap()["discovery"];
+    assert_eq!(discovery["label"], autopilot_contracts::discovery::DISCOVERY_WAITING_LABEL, "{discovery}");
+    assert_eq!(discovery["open"], true);
+    assert_eq!(discovery["waitingOn"]["approvalId"], "apv_access");
+    assert_eq!(discovery["waitingOn"]["title"], "Set up read access to staging");
+    assert_eq!(discovery["waitingOn"]["workstreamId"], "ws_inv");
+    assert_eq!(autopilot_server::plugins::discovery::settle_stopped(&db, Some("ptask_ho"), 0.0).await.unwrap(), Vec::<String>::new(), "it still works");
+
+    sqlx::query("update workstreams set archived = true where id = 'ws_inv'").execute(&db).await.unwrap();
+    sqlx::query("update workstreams set archived = true where id = 'ws_web'").execute(&db).await.unwrap();
+    assert_eq!(autopilot_server::plugins::discovery::settle_stopped(&db, Some("ptask_ho"), 0.0).await.unwrap(), vec!["ptask_ho".to_string()]);
+    let found = record(&db).await;
+    assert_eq!(found["status"], "needs_human");
+    assert!(found["summary"].as_str().unwrap().starts_with("The investigation discovery waited on (ws_inv) was closed before discovery recorded a result"), "{found}");
+    let status: String = sqlx::query_scalar("select status from project_tasks where id = 'ptask_ho'").fetch_one(&db).await.unwrap();
+    assert_eq!(status, "planned", "nothing works it, so it is not in progress");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}

@@ -269,3 +269,29 @@ async fn a_fact_only_a_computer_shows_is_investigated_and_discovery_runs_again_w
     db.close().await;
     database.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_output_file_that_is_not_json_is_sent_back_for_correction_instead_of_failing_discovery() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db, &["app"]).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    queue(&db).await;
+    let lease = worker.until(Some("lease")).await;
+    let error = autopilot_contracts::worker_protocol::output_unusable("discovery.json is not valid JSON (trailing comma at line 4 column 1).");
+    finish(&mut worker, &lease, json!({ "type": "complete", "status": "failed", "error": error })).await;
+
+    let again = worker.until(Some("lease")).await;
+    assert_ne!(again["runId"], lease["runId"]);
+    let objective = again["task"]["objective"].as_str().unwrap();
+    assert!(objective.contains("Attempt: 2") && objective.contains("trailing comma at line 4 column 1"), "{objective}");
+    assert_eq!(status(&db).await, "in_progress", "still being worked, not handed to a person");
+    assert!(record(&db).await.is_null(), "no verdict yet");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
