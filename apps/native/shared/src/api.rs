@@ -362,7 +362,7 @@ impl Run {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Attention {
     #[serde(deserialize_with = "de::string")]
@@ -505,6 +505,8 @@ pub struct Workstream {
     pub repo_name: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub source: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub project_task_id: Option<String>,
     #[serde(deserialize_with = "de::opt")]
     pub imported_session: Option<ImportedSession>,
     #[serde(deserialize_with = "de::string")]

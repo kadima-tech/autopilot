@@ -363,7 +363,7 @@ impl ChatWidgetData {
         };
         ApprovalLabels {
             approve: if approve.is_empty() {
-                "Approve".to_owned()
+                crate::needs_action::Action::Approve.label().to_owned()
             } else {
                 approve
             },
@@ -374,7 +374,7 @@ impl ChatWidgetData {
             {
                 decline
             } else {
-                Some(decline.unwrap_or_else(|| "Deny".to_owned()))
+                Some(decline.unwrap_or_else(|| crate::needs_action::Action::RequestChanges.label().to_owned()))
             },
         }
     }
@@ -476,6 +476,19 @@ pub fn approval_answer_decision(answer: &str) -> String {
 pub fn approval_answer(decision: &str) -> Option<&str> {
     decision.strip_prefix(ANSWER_DECISION).map(str::trim).filter(|answer| !answer.is_empty())
 }
+
+/// The one line an answered request folds into.
+pub fn approval_receipt(decision: &str) -> String {
+    let what = match (choice::chosen_option(decision), approval_answer(decision), decision) {
+        (Some(number), _, _) => format!("chose option {number}"),
+        (_, Some(answer), _) => format!("\u{201c}{answer}\u{201d}"),
+        (_, _, "deny") => "declined".to_owned(),
+        (_, _, "approve" | "always" | "auto") => "approved".to_owned(),
+        _ => decision.to_owned(),
+    };
+    format!("Answered \u{b7} {what}")
+}
+
 
 pub const APPROVAL_ANSWER_PLACEHOLDER: &str = "Answer the agent: what you gave it, or what it should know or do instead";
 
@@ -710,7 +723,7 @@ mod tests {
             plain.approval_labels(),
             ApprovalLabels {
                 approve: "Approve".into(),
-                decline: Some("Deny".into())
+                decline: Some("Request changes".into())
             }
         );
         assert!(!plain.always_asks());
@@ -762,6 +775,14 @@ mod tests {
         assert_eq!(approval_answer(&approval_answer_decision(" The MacBook is online ")), Some("The MacBook is online"));
         assert_eq!(approval_answer(&approval_answer_decision("  ")), None);
         assert_eq!(approval_answer("approve"), None);
+    }
+
+    #[test]
+    fn an_answered_request_folds_into_a_receipt() {
+        assert_eq!(approval_receipt(&choice::choose_decision(2)), "Answered \u{b7} chose option 2");
+        assert_eq!(approval_receipt(&approval_answer_decision(" use the MacBook ")), "Answered \u{b7} \u{201c}use the MacBook\u{201d}");
+        assert_eq!(approval_receipt("approve"), "Answered \u{b7} approved");
+        assert_eq!(approval_receipt("deny"), "Answered \u{b7} declined");
     }
 
     fn report(key: &str, disposition: &str) -> ChatEntry {

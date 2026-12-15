@@ -2,7 +2,7 @@ use super::data::Inbound;
 use super::AppWindow;
 use autopilot_plugin::{intents, Intent};
 use autopilot_shared::refs::{Kind, RefDirectory, Reference, LOOKUP_BATCH};
-use autopilot_ui::markdown::LinkHandler;
+use autopilot_ui::markdown::{LinkHandler, WorkstreamTarget};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, Context, Window};
 use std::cell::RefCell;
@@ -17,6 +17,7 @@ pub(super) fn link_handler(
     let workstream_target = inbound.clone();
     let wake_target = inbound.clone();
     let reference_target = inbound.clone();
+    let settings_target = inbound.clone();
     let report_target = inbound;
     LinkHandler::new(|url: &str, cx: &mut App| cx.open_url(url))
         .with_tasks(tasks, move |id: &str, _: &mut App| {
@@ -26,10 +27,13 @@ pub(super) fn link_handler(
             move |_| {
                 let _ = board_target.unbounded_send(Inbound::OpenBoard);
             },
-            move |id: &str, _| {
-                let _ = workstream_target.unbounded_send(Inbound::OpenWorkstream(id.to_owned()));
+            move |target: &WorkstreamTarget, _| {
+                let _ = workstream_target.unbounded_send(Inbound::OpenWorkstream(target.clone()));
             },
         )
+        .with_settings(move |section: &str, _| {
+            let _ = settings_target.unbounded_send(Inbound::OpenSettings(section.to_owned()));
+        })
         .with_references(
             move || {
                 let _ = wake_target.unbounded_send(Inbound::LookUpReferences);

@@ -2,6 +2,9 @@ use super::{field, read, set_text};
 use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::design::ProjectTask;
+use autopilot_kit::needs_action;
+use autopilot_shared::needs_action::{self as shared_needs_action, NeedsAction};
+use autopilot_ui::markdown::WorkstreamTarget;
 use autopilot_shared::harness::{PickerContext, PickerSpec};
 use autopilot_shared::planning::task_worker;
 use autopilot_shared::planning::board::{
@@ -578,6 +581,7 @@ impl PlanningScreen {
                 }))
                 .into_any_element();
         };
+        let task = &autopilot_shared::needs_action::with_waiting(task, &self.workstreams);
         let detail = task_detail(task);
         let base = theme().base;
         let tone = |t| color(theme().tone(t));
@@ -651,12 +655,19 @@ impl PlanningScreen {
             )
             .children(primary);
 
-        let blockers = (!detail.blockers.is_empty()).then(|| {
+        let strips: Vec<AnyElement> = detail
+            .blockers
+            .iter()
+            .filter_map(|b| b.needs_action.as_ref())
+            .enumerate()
+            .map(|(ix, item)| self.render_needs_action(ix, item, cx))
+            .collect();
+        let blockers = detail.blockers.iter().any(|b| b.needs_action.is_none()).then(|| {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .children(detail.blockers.iter().map(|b| {
+                .children(detail.blockers.iter().filter(|b| b.needs_action.is_none()).map(|b| {
                     div()
                         .flex()
                         .flex_col()
@@ -707,9 +718,24 @@ impl PlanningScreen {
             .child(div().flex().child(back))
             .child(identity)
             .child(status)
+            .children(strips)
             .children(blockers)
             .child(body)
             .into_any_element()
+    }
+
+    fn render_needs_action(&self, ix: usize, item: &NeedsAction, cx: &mut Context<Self>) -> AnyElement {
+        let open = item
+            .workstream
+            .as_deref()
+            .filter(|_| self.links.can_open_workstream())
+            .map(|id| {
+                let target = WorkstreamTarget::new(id).focus(item.attention.as_deref().map(shared_needs_action::entry_key));
+                needs_action::open_button(&ix.to_string()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.links.open_workstream_at(&target, cx)
+                }))
+            });
+        needs_action::strip(item, open)
     }
 
     fn render_brief(&self, task_id: &str, cx: &mut Context<Self>) -> gpui::Div {

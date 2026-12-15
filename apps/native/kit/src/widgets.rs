@@ -1,6 +1,9 @@
 use autopilot_chat::widgets::{builtins, detail, tone_line, AttentionCard};
 use autopilot_chat::{decide_key, ChatWidget, WidgetCx, WidgetRegistry};
 use autopilot_shared::chat::ChatEntry;
+use autopilot_plugin::intents;
+use autopilot_shared::needs_action::Action;
+use autopilot_ui::markdown::WorkstreamTarget;
 use autopilot_shared::present::Tone;
 use autopilot_ui::markdown;
 use autopilot_ui::Button;
@@ -10,6 +13,7 @@ pub const RETRY: &str = "retry";
 pub const DISCARD_UNPUSHED: &str = "discard";
 pub const PUSH_UNPUSHED: &str = "push";
 pub const ATTENTION: &str = "attention";
+pub const PROCEED_ANYWAY: &str = "proceed_anyway";
 
 pub fn workstream() -> WidgetRegistry {
     builtins().with(Change).with(Attention)
@@ -90,45 +94,110 @@ impl ChatWidget for Attention {
             data.text("action"),
             data.text("title"),
         );
-        let run = data.text("runId");
-        let workstream = data.text("workstreamId");
-        let card = AttentionCard::new(kind.clone(), title.clone())
+        let label = data.text("variant");
+        let mut card = AttentionCard::new(if label.is_empty() { kind.clone() } else { label }, title.clone())
             .detail(data.text("detail"))
             .urgent(data.text("severity") == "urgent");
-        let card = if action == RETRY && !run.is_empty() && ctx.is_open(&run) {
-            let key = decide_key(&run, RETRY);
-            let decide = ctx.actions.decide.clone();
-            card.action(
-                Button::new(SharedString::from(format!("retry:{id}")), "Retry")
-                    .pending(ctx.write.is_pending(&key))
-                    .disabled(ctx.write.busy())
-                    .on_click(move |_: &ClickEvent, window, cx| decide(&run, RETRY, window, cx)),
-            )
-        } else if action == PUSH_UNPUSHED && ctx.is_open(&workstream) {
-            card.action(workstream_decision(ctx, &id, &workstream, PUSH_UNPUSHED, "Try the push again").primary())
-                .action(workstream_decision(ctx, &id, &workstream, DISCARD_UNPUSHED, "Discard the unpushed commits"))
-        } else if action == DISCARD_UNPUSHED && ctx.is_open(&workstream) {
-            card.action(workstream_decision(ctx, &id, &workstream, DISCARD_UNPUSHED, "Discard the unpushed commits"))
-        } else if action == "answer" || kind == "clarification" {
-            let answer = ctx.actions.answer.clone();
-            card.action(
-                Button::new(SharedString::from(format!("answer:{id}")), "Answer")
-                    .primary()
-                    .on_click(move |_: &ClickEvent, window, cx| answer(&title, window, cx)),
-            )
-        } else {
-            card.action(tone_line(Tone::Faint).child(format!("{action} in web")))
+        let wait = Wait {
+            id: id.clone(),
+            run: data.text("runId"),
+            workstream: data.text("workstreamId"),
+            task: data.text("taskId"),
+            action,
+            title,
         };
+        let offers: Vec<Action> = data
+            .data
+            .get("actions")
+            .and_then(|actions| actions.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|key| key.as_str().and_then(Action::from_key))
+            .collect();
+        let mut offered = false;
+        for (ix, offer) in offers.into_iter().enumerate() {
+            if let Some(button) = wait.button(offer, ctx) {
+                card = card.action(if ix == 0 { button.primary() } else { button });
+                offered = true;
+            }
+        }
+        if !offered {
+            card = card.action(tone_line(Tone::Faint).child("Open the ticket to act on this"));
+        }
         card.into_any_element()
     }
 }
 
-fn workstream_decision(ctx: &WidgetCx, id: &str, workstream: &str, decision: &'static str, label: &'static str) -> Button {
-    let key = decide_key(workstream, decision);
+/// One pinned wait, with what each of its shared needs-action actions does in place.
+struct Wait {
+    id: String,
+    run: String,
+    workstream: String,
+    task: String,
+    /// The control plane's own action for the item (`retry`, `push`, `discard`, `answer`).
+    action: String,
+    title: String,
+}
+
+impl Wait {
+    fn button(&self, offer: Action, ctx: &WidgetCx) -> Option<Button> {
+        let id = SharedString::from(format!("{}:{}", offer.key(), self.id));
+        let links = ctx.links.clone();
+        Some(match offer {
+            Action::Answer => self.answer(id, offer, ctx),
+            Action::ConnectAccess if self.action == PUSH_UNPUSHED => {
+                if !links.can_open_settings() {
+                    return None;
+                }
+                Button::new(id, offer.label()).on_click(move |_: &ClickEvent, _, cx| links.open_settings(FORGE_SETTINGS, cx))
+            }
+            Action::ConnectAccess => self.answer(id, offer, ctx),
+            Action::Choose | Action::ReviewSplit => {
+                let task = self.task.clone();
+                if task.is_empty() || !links.can_open_task() {
+                    return None;
+                }
+                Button::new(id, offer.label()).on_click(move |_: &ClickEvent, _, cx| links.open_task(&task, cx))
+            }
+            Action::Retry if self.action == RETRY && !self.run.is_empty() && ctx.is_open(&self.run) => {
+                decision(ctx, id, &self.run, RETRY, offer)
+            }
+            Action::Retry if self.action == PUSH_UNPUSHED && ctx.is_open(&self.workstream) => {
+                decision(ctx, id, &self.workstream, PUSH_UNPUSHED, offer)
+            }
+            Action::Discard if ctx.is_open(&self.workstream) => decision(ctx, id, &self.workstream, DISCARD_UNPUSHED, offer),
+            Action::ProceedAnyway if !self.task.is_empty() && ctx.is_open(&self.task) => {
+                decision(ctx, id, &self.task, PROCEED_ANYWAY, offer)
+            }
+            Action::ViewLog => {
+                if self.workstream.is_empty() || !links.can_open_workstream() {
+                    return None;
+                }
+                let target = WorkstreamTarget::new(&self.workstream).tab(intents::WORKSTREAM_RUN_TAB);
+                Button::new(id, offer.label()).on_click(move |_: &ClickEvent, _, cx| links.open_workstream_at(&target, cx))
+            }
+            _ => return None,
+        })
+    }
+
+    /// The composer takes the answer; the run waiting on it continues with what the person wrote.
+    fn answer(&self, id: SharedString, offer: Action, ctx: &WidgetCx) -> Button {
+        let answer = ctx.actions.answer.clone();
+        let title = self.title.clone();
+        Button::new(id, offer.label()).on_click(move |_: &ClickEvent, window, cx| answer(&title, window, cx))
+    }
+}
+
+/// The Settings section where the forge connection, and so push access, is managed.
+pub const FORGE_SETTINGS: &str = "accounts";
+
+fn decision(ctx: &WidgetCx, id: SharedString, target: &str, decision: &'static str, offer: Action) -> Button {
+    let key = decide_key(target, decision);
     let decide = ctx.actions.decide.clone();
-    let workstream = workstream.to_owned();
-    Button::new(SharedString::from(format!("{decision}:{id}")), label)
+    let target = target.to_owned();
+    Button::new(id, offer.label())
         .pending(ctx.write.is_pending(&key))
         .disabled(ctx.write.busy())
-        .on_click(move |_: &ClickEvent, window, cx| decide(&workstream, decision, window, cx))
+        .on_click(move |_: &ClickEvent, window, cx| decide(&target, decision, window, cx))
 }
+

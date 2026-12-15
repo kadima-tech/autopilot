@@ -2,7 +2,8 @@ use autopilot_kit::sidebar::Row;
 use autopilot_shared::api::{Workstream, WorkstreamLink};
 use autopilot_shared::branch::{branch_state, kind_badge, link_label, BranchMarks};
 use autopilot_shared::ci;
-use autopilot_shared::present::{self, GroupKey, SidebarRow, Tone};
+use autopilot_shared::needs_action;
+use autopilot_shared::present::{self, GroupKey, SidebarRow};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, Window};
@@ -11,13 +12,10 @@ use std::rc::Rc;
 pub fn sidebar_row(key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -> String) -> Row {
     let ws = row.workstream;
     let mut state = branch_state(ws).mark();
-    if let Some(item) = row.attention {
-        state.tone = if item.severity == "urgent" { Tone::Red } else { Tone::Amber };
+    if let Some(item) = &row.needs {
+        state.tone = needs_action::tone(item.variant);
     }
-    let short = match key {
-        GroupKey::NeedsAction => ws.title.clone(),
-        _ => project(&ws.project_id),
-    };
+    let short = row.short(project);
     let ci = ci::observed_mark(ws.ci.as_ref(), present::now_seconds());
     let detail = format!("{} · CI: {} · {}", state.label, ci.label, row.sub(key, project));
     Row {

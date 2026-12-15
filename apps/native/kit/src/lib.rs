@@ -7,6 +7,7 @@ pub mod kept_desktop_panel;
 pub mod jev_key;
 pub mod marks;
 pub mod nav;
+pub mod needs_action;
 pub mod new_task;
 pub mod other_tabs;
 pub mod panel;

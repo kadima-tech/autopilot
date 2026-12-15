@@ -72,6 +72,9 @@ impl EngineeringScreen {
             if self.selected.as_deref() != Some(id.as_str()) {
                 self.select(id, cx);
             }
+            if let Some((tab, focus)) = self.pending_landing.take() {
+                self.land(tab, focus, cx);
+            }
         }
     }
 
@@ -136,11 +139,22 @@ impl EngineeringScreen {
         self.workstreams.iter().find(|ws| ws.id == id)
     }
 
-    pub(super) fn open_workstream(&mut self, id: String, cx: &mut Context<Self>) {
+    /// Open the workstream on `tab` (Activity when unset); `focus` is the key of the Activity entry, such
+    /// as the decision it asked for, to scroll to and highlight.
+    pub(super) fn open_workstream(&mut self, id: String, tab: Option<Tab>, focus: Option<String>, cx: &mut Context<Self>) {
         if self.app.loaded {
             self.select(id, cx);
+            self.land(tab, focus, cx);
         } else {
             self.pending_selection = Some(id);
+            self.pending_landing = Some((tab, focus));
+        }
+    }
+
+    fn land(&mut self, tab: Option<Tab>, focus: Option<String>, cx: &mut Context<Self>) {
+        self.set_tab(tab.unwrap_or(Tab::Activity), cx);
+        if let Some(detail) = &self.detail {
+            detail.chat.update(cx, |chat, cx| chat.focus_entry(focus, cx));
         }
     }
 

@@ -1,7 +1,8 @@
 use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
-use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
+use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PROCEED_ANYWAY, PUSH_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
+use autopilot_shared::needs_action::{self, Action, NeedsAction};
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
 use autopilot_shared::harness::RequestFields;
 use autopilot_shared::chat::{
@@ -103,6 +104,7 @@ impl ChatBackend for WorkstreamBackend {
         let command = match (approval_command(target, decision), decision) {
             (Some(command), _) => command,
             (None, RETRY) => Command::retry(target),
+            (None, PROCEED_ANYWAY) => Command::proceed_anyway(target),
             (None, DISCARD_UNPUSHED) => Command::discard_unpushed(target),
             (None, PUSH_UNPUSHED) => Command::retry_unpushed(target),
             (None, other) => return Err(format!("Unknown decision {other}.")),
@@ -124,43 +126,48 @@ impl ChatBackend for WorkstreamBackend {
 
 fn extras(ws: &Workstream) -> Extras {
     let run = ws.latest_run.as_ref().map(|run| run.id.clone());
+    let waits: Vec<(&Attention, NeedsAction)> = ws.attentions.iter().map(|item| (item, needs_action::of_attention(&ws.id, item))).collect();
+    let decisions = waits.iter().flat_map(|(item, wait)| {
+        wait.actions.iter().filter_map(|action| decision_target(*action, item, ws, run.as_deref())).chain(item.approval_id.clone())
+    });
     Extras {
         locked: ws.archived,
-        open_decisions: ws
-            .attentions
-            .iter()
-            .filter_map(|item| item.approval_id.clone())
-            .chain(
-                ws.attentions
-                    .iter()
-                    .filter(|item| item.action == RETRY)
-                    .filter_map(|_| run.clone()),
-            )
-            .chain(
-                ws.attentions
-                    .iter()
-                    .filter(|item| item.action == DISCARD_UNPUSHED || item.action == PUSH_UNPUSHED)
-                    .map(|_| ws.id.clone()),
-            )
-            .collect(),
+        open_decisions: decisions.collect(),
         pinned: if ws.archived {
             Vec::new()
         } else {
-            ws.attentions
+            waits
                 .iter()
-                .map(|item| pinned(item, run.as_deref(), &ws.id))
+                .map(|(item, wait)| pinned(item, wait, run.as_deref(), &ws.id, ws.project_task_id.as_deref()))
                 .collect()
         },
         ..Default::default()
     }
 }
 
-fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
+/// The waits pinned under a workstream's Activity timeline, and the decisions they hold open.
+pub fn pinned_waits(ws: &Workstream) -> (Vec<ChatEntry>, std::collections::HashSet<String>) {
+    let extras = extras(ws);
+    (extras.pinned, extras.open_decisions)
+}
+
+/// What a decision of this action is keyed on while it is open: the run, the ticket or the workstream.
+fn decision_target(action: Action, item: &Attention, ws: &Workstream, run: Option<&str>) -> Option<String> {
+    match action {
+        Action::Retry if item.action == RETRY => run.map(str::to_owned),
+        Action::Retry | Action::Discard => Some(ws.id.clone()),
+        Action::ProceedAnyway => ws.project_task_id.clone(),
+        _ => None,
+    }
+}
+
+fn pinned(item: &Attention, wait: &NeedsAction, run: Option<&str>, workstream: &str, task: Option<&str>) -> ChatEntry {
+    let actions: Vec<&str> = wait.actions.iter().map(|action| action.key()).collect();
     let (kind, data) = match &item.approval_id {
         Some(approval) if item.kind == "approval" => (
             WidgetKind::Approval,
             json!({
-                "approvalId": approval, "title": item.title, "detail": item.detail,
+                "approvalId": approval, "variant": wait.variant.label(), "title": item.title, "detail": item.detail,
                 "severity": item.severity, "action": item.approval_action,
                 "scope": { "rule": item.approval_rule },
             }),
@@ -168,14 +175,15 @@ fn pinned(item: &Attention, run: Option<&str>, workstream: &str) -> ChatEntry {
         _ => (
             WidgetKind::Other(ATTENTION.to_owned()),
             json!({
-                "id": item.id, "kind": item.kind, "title": item.title, "detail": item.detail,
+                "id": item.id, "kind": item.kind, "variant": wait.variant.label(), "variantKey": wait.variant.key(),
+                "actions": actions, "title": item.title, "detail": item.detail,
                 "severity": item.severity, "action": item.action, "runId": run,
-                "workstreamId": workstream,
+                "workstreamId": workstream, "taskId": task,
             }),
         ),
     };
     ChatEntry {
-        key: format!("attention:{}", item.id),
+        key: needs_action::entry_key(&item.id),
         created_at: item.created_at.clone(),
         role: ChatRole::System,
         kind: ChatEntryKind::Widget,

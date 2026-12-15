@@ -16,17 +16,45 @@ use std::ops::Range;
 use std::rc::Rc;
 
 type Open = Rc<dyn Fn(&str, &mut App)>;
+type OpenWorkstream = Rc<dyn Fn(&WorkstreamTarget, &mut App)>;
 type Navigate = Rc<dyn Fn(&mut App)>;
 type Report = Rc<dyn Fn(FailingCall, &mut App)>;
 type OpenReference = Rc<dyn Fn(Reference, &mut App)>;
 type Wake = Rc<dyn Fn()>;
+
+/// A workstream to open, optionally on one tab and with one Activity entry brought into focus.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkstreamTarget {
+    pub id: String,
+    /// The tab's layout id; Activity when unset.
+    pub tab: Option<String>,
+    /// The key of the timeline entry to scroll to and highlight.
+    pub focus: Option<String>,
+}
+
+impl WorkstreamTarget {
+    pub fn new(id: &str) -> Self {
+        Self { id: id.to_owned(), ..Default::default() }
+    }
+
+    pub fn tab(mut self, tab: &str) -> Self {
+        self.tab = Some(tab.to_owned());
+        self
+    }
+
+    pub fn focus(mut self, key: Option<String>) -> Self {
+        self.focus = key;
+        self
+    }
+}
 
 #[derive(Clone)]
 pub struct LinkHandler {
     open_url: Open,
     open_task: Option<Open>,
     open_board: Option<Navigate>,
-    open_workstream: Option<Open>,
+    open_workstream: Option<OpenWorkstream>,
+    open_settings: Option<Open>,
     report: Option<Report>,
     open_reference: Option<OpenReference>,
     wake: Option<Wake>,
@@ -43,6 +71,7 @@ impl LinkHandler {
             open_task: None,
             open_board: None,
             open_workstream: None,
+            open_settings: None,
             report: None,
             open_reference: None,
             wake: None,
@@ -63,7 +92,7 @@ impl LinkHandler {
     pub fn with_destinations(
         mut self,
         open_board: impl Fn(&mut App) + 'static,
-        open_workstream: impl Fn(&str, &mut App) + 'static,
+        open_workstream: impl Fn(&WorkstreamTarget, &mut App) + 'static,
     ) -> Self {
         self.open_board = Some(Rc::new(open_board));
         self.open_workstream = Some(Rc::new(open_workstream));
@@ -80,6 +109,22 @@ impl LinkHandler {
         self.wake = Some(Rc::new(wake));
         self.open_reference = Some(Rc::new(open));
         self
+    }
+
+    /// `open` takes a Settings section by its layout id.
+    pub fn with_settings(mut self, open: impl Fn(&str, &mut App) + 'static) -> Self {
+        self.open_settings = Some(Rc::new(open));
+        self
+    }
+
+    pub fn can_open_settings(&self) -> bool {
+        self.open_settings.is_some()
+    }
+
+    pub fn open_settings(&self, section: &str, cx: &mut App) {
+        if let Some(open) = &self.open_settings {
+            open(section, cx);
+        }
     }
 
     pub fn with_report(mut self, report: impl Fn(FailingCall, &mut App) + 'static) -> Self {
@@ -155,8 +200,12 @@ impl LinkHandler {
     }
 
     pub fn open_workstream(&self, id: &str, cx: &mut App) {
+        self.open_workstream_at(&WorkstreamTarget::new(id), cx);
+    }
+
+    pub fn open_workstream_at(&self, target: &WorkstreamTarget, cx: &mut App) {
         if let Some(open_workstream) = &self.open_workstream {
-            open_workstream(id, cx);
+            open_workstream(target, cx);
         }
     }
 

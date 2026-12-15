@@ -2,6 +2,7 @@
 
 use crate::design::{ProjectTask, TaskWorkstream};
 use crate::planning::discovery::{discovery_of, headline};
+use crate::needs_action::{self, NeedsAction, Variant};
 use crate::planning::investigation;
 use crate::planning::board::{
     blocked_label, is_running, move_status, neighbour_column, tracker_label,
@@ -52,6 +53,8 @@ pub struct Blocker {
     pub title: String,
     pub needed: String,
     pub tone: Tone,
+    /// Set when this is a shared needs-action item; the ticket draws those as the strip.
+    pub needs_action: Option<NeedsAction>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -357,20 +360,16 @@ fn primary_action(task: &ProjectTask, state: DetailState, follow_ups: &[String],
     }
 }
 
-fn any_ws<'a>(task: &'a ProjectTask, status: &str) -> Option<&'a TaskWorkstream> {
-    task.workstreams.iter().find(|ws| ws.status == status)
-}
-
 pub fn detail_state(task: &ProjectTask) -> DetailState {
-    if discovery_of(task).is_some_and(|d| d.open) || investigation::needs_you(task) {
+    if needs_action::gate(task).is_some() {
         return DetailState::NeedsAction;
     }
     match task.status.as_str() {
         "done" => DetailState::Done,
         "cancelled" => DetailState::Cancelled,
         "in_review" => DetailState::InReview,
-        _ if any_ws(task, "failed").is_some() => DetailState::Failed,
-        _ if task.progress.needs_action > 0 => DetailState::NeedsAction,
+        _ if needs_action::of_task(task).iter().any(|i| i.variant == Variant::Failed) => DetailState::Failed,
+        _ if !needs_action::of_task(task).is_empty() => DetailState::NeedsAction,
         _ if is_running(task) => DetailState::Running,
         "planned" => DetailState::Queued,
         _ => DetailState::Backlog,
@@ -395,6 +394,7 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
             title: format!("{title} · {detail}"),
             needed,
             tone: Tone::Amber,
+            needs_action: None,
         });
     }
     if let Some(gate) = task
@@ -406,51 +406,21 @@ fn blockers(task: &ProjectTask) -> Vec<Blocker> {
             title: format!("Design waiting on {}", gate.to_uppercase()),
             needed: "Approve or reject this gate in the Design tab.".into(),
             tone: Tone::Red,
+            needs_action: None,
         });
     }
-    let failed = task.workstreams.iter().filter(|ws| ws.status == "failed");
-    for ws in failed {
-        list.push(Blocker {
-            title: format!("Run failed: {}", ws.title),
-            needed: "Open the run to see why, then retry it or ask the project manager.".into(),
-            tone: Tone::Red,
-        });
-    }
-    if let Some(discovery) = discovery_of(task).filter(|d| d.open) {
-        list.push(Blocker {
-            title: discovery.label.clone(),
-            needed: match discovery.status.as_str() {
-                "blocked" => "The run waits for the access named below. Answer its request in the run: give the access, or tell the agent what to do instead. Nothing is implemented until discovery can inspect.".to_owned(),
-                "needs_human" => "Proceed anyway, or start the ticket again to re-run discovery, under Discovery recommendation. Nothing is implemented until you do.".to_owned(),
-                _ => "Decide how to proceed under Discovery recommendation. Nothing is implemented until you do.".to_owned(),
-            },
-            tone: Tone::Amber,
-        });
-    }
-    if let Some(blocked) = investigation::investigation_of(task).filter(|_| investigation::needs_you(task)) {
-        list.push(Blocker {
-            title: blocked.label.clone(),
-            needed: investigation::BLOCKED_NEEDED.to_owned(),
-            tone: Tone::Amber,
-        });
-    }
-    if task.progress.needs_action > 0 {
-        let n = task.progress.needs_action;
-        list.push(Blocker {
-            title: format!(
-                "{n} sub-task{} need{} you",
-                plural(n),
-                if n == 1 { "s" } else { "" }
-            ),
-            needed: "A worker is waiting for an answer, an approval or configuration.".into(),
-            tone: Tone::Red,
-        });
-    }
+    list.extend(needs_action::of_task(task).into_iter().map(|item| Blocker {
+        title: item.headline.clone(),
+        needed: item.needed.clone(),
+        tone: needs_action::tone(item.variant),
+        needs_action: Some(item),
+    }));
     if task.sync.as_ref().is_some_and(|s| s.pending) {
         list.push(Blocker {
             title: "Tracker sync pending".into(),
             needed: "Local changes have not reached the tracker yet.".into(),
             tone: Tone::Amber,
+            needs_action: None,
         });
     }
     list
@@ -675,7 +645,7 @@ mod tests {
     use super::*;
     use crate::api::ChangeRequest;
     use crate::ci::CiObservation;
-    use crate::design::{TaskDesignBlock, TaskDesignSpecSummary, TaskProgress, TaskWorkstream};
+    use crate::design::{TaskDesignBlock, TaskDesignSpecSummary, TaskWorkstream};
 
     fn task(status: &str) -> ProjectTask {
         ProjectTask {
@@ -903,11 +873,12 @@ mod tests {
     #[test]
     fn a_failed_run_or_needed_action_outranks_running() {
         let mut t = task("in_progress");
-        t.progress = TaskProgress {
-            total: 1,
-            needs_action: 1,
-            running: 1,
-        };
+        t.waiting = vec![crate::needs_action::Wait {
+            workstream: "w".into(),
+            kind: "clarification".into(),
+            action: "answer".into(),
+            ..Default::default()
+        }];
         assert_eq!(detail_state(&t), DetailState::NeedsAction);
         t.workstreams = vec![ws("failed")];
         assert_eq!(detail_state(&t), DetailState::Failed);
