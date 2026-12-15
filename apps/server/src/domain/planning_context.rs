@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use autopilot_contracts::applications::project_applications;
 use autopilot_contracts::js;
-use autopilot_contracts::needs_action::Variant;
+use autopilot_contracts::needs_action::{self as needs_action, NeedsAction, TaskState, Wait};
 use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use serde_json::{json, Map, Value};
@@ -394,7 +394,8 @@ fn harness_context(harness: &Value, worker_adapter: Option<&str>) -> Value {
     Value::Object(out)
 }
 
-fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::ChainWorkstream>>) -> Value {
+/// `workstreams` are the open workstream views whose attention items the ticket's waits are read from.
+fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::ChainWorkstream>>, workstreams: &[Value]) -> Value {
     let mut out = Map::new();
     for key in ["id", "title", "status", "kind", "applicationId", "needsDesign"] {
         put(&mut out, key, task.get(key));
@@ -410,10 +411,9 @@ fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::Chain
     for key in ["discovery", "investigation", "externalIdentifier", "externalState"] {
         put(&mut out, key, task.get(key));
     }
-    let discovery = task.get("discovery").filter(|discovery| js::truthy(discovery.get("open")));
-    let variant = discovery.and_then(|discovery| Variant::of_discovery(text(discovery, "status"), js::truthy(discovery.get("failed"))));
-    if let Some(variant) = variant {
-        out.insert("needsAction".into(), needs_action(variant));
+    let waits = needs_action::of_task(&TaskState::of_json(task, workstreams));
+    if !waits.is_empty() {
+        out.insert("needsAction".into(), Value::Array(waits.iter().map(NeedsAction::to_json).collect()));
     }
     put(&mut out, "worker", task.pointer("/worker/label"));
     put(&mut out, "workerBlocking", task.pointer("/worker/blocking"));
@@ -614,7 +614,7 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
         "counts".into(),
         json!({ "tasks": count_by(&tasks, "status"), "workstreams": count_by(&workstreams, "status"), "notes": count_by(&notes, "status") }),
     );
-    out.insert("tasks".into(), Value::Array(tasks.iter().take(100).map(|task| task_context(task, &chains)).collect()));
+    out.insert("tasks".into(), Value::Array(tasks.iter().take(100).map(|task| task_context(task, &chains, &workstreams)).collect()));
     out.insert("noteCount".into(), json!(notes.len()));
     let note_views: Vec<Value> = notes
         .iter()
@@ -665,10 +665,6 @@ fn compact_of(fields: Vec<(&str, Option<Value>)>) -> Value {
     compact(&Value::Object(out))
 }
 
-fn needs_action(variant: Variant) -> Value {
-    json!({ "variant": variant.key(), "label": variant.label(), "actions": variant.action_keys() })
-}
-
 fn needs_decision(workstream: &Value) -> bool {
     DECISION_WORKSTREAM_STATUSES.contains(&text(workstream, "status")) || !list(workstream.get("attentions")).is_empty()
 }
@@ -680,7 +676,7 @@ fn decision_workstream(workstream: &Value) -> Value {
         .map(|attention| {
             compact_of(vec![
                 ("kind", attention.get("kind").cloned()),
-                ("needsAction", Some(needs_action(Variant::of_attention(text(attention, "kind"), text(attention, "action"), text(attention, "approvalAction"), text(attention, "dedupeKey"), text(attention, "title"))))),
+                ("needsAction", Some(NeedsAction::of_wait(&Wait::of_json(text(workstream, "id"), attention)).to_json())),
                 ("severity", attention.get("severity").cloned()),
                 ("title", attention.get("title").cloned()),
                 ("detail", attention.get("detail").cloned()),
@@ -1003,11 +999,20 @@ mod tests {
     fn the_pm_reads_the_shared_needs_action_state() {
         let blocked = json!({ "id": "w1", "status": "needs_action", "attentions": [{ "kind": "approval", "action": "approve", "approvalAction": "discovery_access", "title": "Access" }] });
         let decision = decision_workstream(&blocked);
-        assert_eq!(decision["attentions"][0]["needsAction"], json!({ "variant": "missing_access", "label": "Missing access", "actions": ["connect_access", "retry"] }));
-        let task = json!({ "id": "t", "discovery": { "status": "options_proposed", "open": true } });
-        let context = task_context(&task, &HashMap::new());
-        assert_eq!(context["needsAction"]["variant"], json!("options"));
-        assert_eq!(context["needsAction"]["actions"], json!(["choose"]));
+        assert_eq!(decision["attentions"][0]["needsAction"]["variant"], json!("missing_access"));
+        assert_eq!(decision["attentions"][0]["needsAction"]["actions"], json!(["connect_access"]));
+        let task = json!({ "id": "t", "discovery": { "status": "options_proposed", "open": true, "label": "Needs you" },
+            "workstreams": [{ "id": "w1", "status": "needs_action" }, { "id": "w2", "status": "failed", "title": "Fix" }] });
+        let workstreams = [json!({ "id": "w1", "attentions": [{ "id": "a1", "kind": "approval", "action": "approve", "approvalAction": "discovery_choice" }] })];
+        let context = task_context(&task, &HashMap::new(), &workstreams);
+        let items = context["needsAction"].as_array().expect("the ticket's waits");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["variant"], json!("options"));
+        assert_eq!(items[0]["workstreamId"], json!("w1"));
+        assert_eq!(items[0]["attentionId"], json!("a1"));
+        assert_eq!(items[0]["actions"], json!(["choose"]));
+        assert_eq!(items[1]["variant"], json!("failed"));
+        assert_eq!(items[1]["workstreamId"], json!("w2"));
     }
 
     #[test]
@@ -1036,7 +1041,7 @@ mod tests {
             json!({ "id": "t_design", "status": "done", "title": "Design", "kind": "design" }),
             json!({ "id": "t_open", "status": "backlog", "title": "Open", "kind": "feature" }),
         ];
-        let views: Vec<Value> = tasks.iter().map(|task| task_context(task, &chains)).collect();
+        let views: Vec<Value> = tasks.iter().map(|task| task_context(task, &chains, &[])).collect();
         assert_eq!(views[0]["outcome"]["state"], "landed");
         assert_eq!(views[0]["outcome"]["mergedChange"]["number"], 5);
         assert!(views[0].get("doneWithoutMergedChange").is_none());

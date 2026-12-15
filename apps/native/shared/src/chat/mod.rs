@@ -363,7 +363,7 @@ impl ChatWidgetData {
         };
         ApprovalLabels {
             approve: if approve.is_empty() {
-                "Approve".to_owned()
+                crate::needs_action::Action::Approve.label().to_owned()
             } else {
                 approve
             },
@@ -374,7 +374,7 @@ impl ChatWidgetData {
             {
                 decline
             } else {
-                Some(decline.unwrap_or_else(|| "Deny".to_owned()))
+                Some(decline.unwrap_or_else(|| crate::needs_action::Action::RequestChanges.label().to_owned()))
             },
         }
     }
@@ -723,7 +723,7 @@ mod tests {
             plain.approval_labels(),
             ApprovalLabels {
                 approve: "Approve".into(),
-                decline: Some("Deny".into())
+                decline: Some("Request changes".into())
             }
         );
         assert!(!plain.always_asks());

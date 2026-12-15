@@ -25,9 +25,6 @@ pub fn now_line(task: &ProjectTask) -> Option<&'static str> {
     }
 }
 
-pub const BLOCKED_NEEDED: &str =
-    "Supply the access named below, then start the ticket again. The investigation runs again before any fix.";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvestigationPanel {
     pub heading: String,

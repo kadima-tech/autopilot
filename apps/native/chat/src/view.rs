@@ -80,6 +80,10 @@ pub struct ChatView<S: ChatSource> {
     answering: Option<String>,
     scroll: ScrollHandle,
     filtered_scroll: ScrollHandle,
+    pinned_scroll: ScrollHandle,
+    /// The pinned decision that was opened from elsewhere; highlighted while it waits.
+    focused: Option<String>,
+    scroll_to_focused: bool,
     shown: usize,
     arrivals: crate::arrivals::Arrivals,
     transcript: Transcript,
@@ -206,6 +210,9 @@ impl<S: ChatSource> ChatView<S> {
             answering: None,
             scroll: ScrollHandle::new(),
             filtered_scroll: ScrollHandle::new(),
+            pinned_scroll: ScrollHandle::new(),
+            focused: None,
+            scroll_to_focused: false,
             shown: 0,
             arrivals: Default::default(),
             transcript: Transcript::Full,
@@ -265,10 +272,17 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Bring the newest entry, where a pending decision is pinned, into view.
-    pub fn focus_latest(&mut self, cx: &mut Context<Self>) {
+    /// Bring the newest entry into view and, when `key` names a pinned decision, scroll to it and
+    /// highlight it until it is answered.
+    pub fn focus_entry(&mut self, key: Option<String>, cx: &mut Context<Self>) {
         self.scroll.scroll_to_bottom();
+        self.scroll_to_focused = key.is_some();
+        self.focused = key;
         cx.notify();
+    }
+
+    pub fn focused(&self) -> Option<&str> {
+        self.focused.as_deref()
     }
 
     pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
@@ -1327,10 +1341,26 @@ impl<S: ChatSource> Render for ChatView<S> {
             )
         });
         let pinned_ctx = ctx.pinned();
+        let focused_ix = self
+            .focused
+            .as_deref()
+            .and_then(|key| model.pinned.iter().position(|entry| entry.key == key));
+        if let (true, Some(ix)) = (self.scroll_to_focused, focused_ix) {
+            self.pinned_scroll.scroll_to_item(ix);
+            self.scroll_to_focused = false;
+        }
         let pinned: Vec<_> = model
             .pinned
             .iter()
-            .map(|entry| pinned_ctx.render(entry, window, cx))
+            .enumerate()
+            .map(|(ix, entry)| {
+                let card = pinned_ctx.render(entry, window, cx);
+                if Some(ix) == focused_ix {
+                    focused_card(card)
+                } else {
+                    card
+                }
+            })
             .collect();
         let bottom = if config_open {
             self.render_config(window, cx)
@@ -1380,7 +1410,7 @@ impl<S: ChatSource> Render for ChatView<S> {
             }))
             .child(timeline)
             .children(jump)
-            .when(!pinned.is_empty(), |el| el.child(pinned_stack(pinned)))
+            .when(!pinned.is_empty(), |el| el.child(pinned_stack(pinned, &self.pinned_scroll)))
             .children(tray)
             .child(bottom)
             .children(viewer)
@@ -1397,9 +1427,10 @@ const PINNED_MAX_SHARE: f32 = 0.6;
 const PINNED_STACK: &str = "chat-pinned";
 
 /// Each item takes its content's height, never a share of the stack's, so a tall approval keeps its decisions on screen.
-fn pinned_stack(pinned: Vec<AnyElement>) -> impl IntoElement {
+fn pinned_stack(pinned: Vec<AnyElement>, scroll: &ScrollHandle) -> impl IntoElement {
     div()
         .id(PINNED_STACK)
+        .track_scroll(scroll)
         .debug_selector(|| PINNED_STACK.to_owned())
         .flex_none()
         .max_h(gpui::relative(PINNED_MAX_SHARE))
@@ -1414,6 +1445,20 @@ fn pinned_stack(pinned: Vec<AnyElement>) -> impl IntoElement {
                 .into_iter()
                 .map(|item| div().flex_none().w_full().flex().child(item)),
         )
+}
+
+pub const FOCUSED_ENTRY: &str = "chat-focused-entry";
+
+/// The decision someone opened from a ticket, ringed so it is the first thing they see.
+fn focused_card(card: AnyElement) -> AnyElement {
+    div()
+        .debug_selector(|| FOCUSED_ENTRY.to_owned())
+        .w_full()
+        .rounded(px(10.))
+        .border_2()
+        .border_color(color(theme().base.accent))
+        .child(card)
+        .into_any_element()
 }
 
 pub fn chat_view<S: ChatSource>(
@@ -1694,6 +1739,34 @@ mod draft_tests {
             actions.bottom(),
             card.bottom()
         );
+    }
+
+    #[gpui::test]
+    fn an_opened_decision_is_highlighted_until_it_is_answered(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        let pin = move |ids: &[&str], cx: &mut App| {
+            let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+            source.update(cx, |source, cx| {
+                source.view.pinned = ids
+                    .iter()
+                    .map(|id| approval(id, serde_json::json!({ "approvalId": id, "title": format!("Approve {id}") })))
+                    .collect();
+                source.view.open_decisions = ids.iter().cloned().collect();
+                cx.notify();
+            });
+        };
+        cx.update(|cx| pin(&["apv_1", "apv_2"], cx));
+        let (_, window) = cx.add_window_view(|_, _| Screen(chat.clone()));
+        window.simulate_resize(gpui::size(px(1000.), px(800.)));
+        window.run_until_parked();
+        assert!(window.debug_bounds(FOCUSED_ENTRY).is_none(), "nothing is highlighted until one is opened");
+        window.update(|_, cx| chat.update(cx, |chat, cx| chat.focus_entry(Some("apv_2".into()), cx)));
+        window.run_until_parked();
+        assert!(window.debug_bounds(FOCUSED_ENTRY).is_some(), "the opened decision is ringed");
+        window.update(|_, cx| pin(&["apv_1"], cx));
+        window.run_until_parked();
+        assert!(window.debug_bounds(FOCUSED_ENTRY).is_none(), "an answered decision leaves no highlight");
     }
 
     #[gpui::test]

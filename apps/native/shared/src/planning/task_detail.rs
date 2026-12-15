@@ -873,9 +873,11 @@ mod tests {
     #[test]
     fn a_failed_run_or_needed_action_outranks_running() {
         let mut t = task("in_progress");
-        t.waiting = vec![crate::needs_action::Waiting {
-            workstream_id: "w".into(),
-            item: crate::api::Attention { kind: "clarification".into(), action: "answer".into(), ..Default::default() },
+        t.waiting = vec![crate::needs_action::Wait {
+            workstream: "w".into(),
+            kind: "clarification".into(),
+            action: "answer".into(),
+            ..Default::default()
         }];
         assert_eq!(detail_state(&t), DetailState::NeedsAction);
         t.workstreams = vec![ws("failed")];

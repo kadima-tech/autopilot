@@ -8,7 +8,7 @@ use autopilot_shared::investigate::{
     behavior_pill, decline_question, dont_ask_again_label, reach_at, reach_key, reach_options, InvestigationApproval,
     InvestigationDecision,
 };
-use autopilot_shared::needs_action::Variant;
+use autopilot_shared::needs_action::{Variant, Wait};
 use autopilot_shared::present::Tone;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{code_block, Button, Pill, Select};
@@ -338,7 +338,7 @@ impl ChatWidget for Approval {
 fn variant_label(data: &ChatWidgetData) -> String {
     match data.text("variant") {
         label if !label.is_empty() => label,
-        _ => Variant::of_attention("approval", "approve", &data.text("action"), "", "").label().to_owned(),
+        _ => Wait { kind: "approval".into(), approval_action: data.text("action"), ..Default::default() }.variant().label().to_owned(),
     }
 }
 

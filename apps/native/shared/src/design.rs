@@ -36,7 +36,7 @@ pub struct DesignTicket {
 pub struct ProjectTask {
     /// What its workstreams wait on, filled from the workstream list; not on the wire.
     #[serde(skip)]
-    pub waiting: Vec<crate::needs_action::Waiting>,
+    pub waiting: Vec<crate::needs_action::Wait>,
     #[serde(deserialize_with = "de::string")]
     pub id: String,
     #[serde(deserialize_with = "de::string")]
@@ -511,8 +511,8 @@ impl ProjectTask {
                 stats.additions,
                 stats.deletions
             )
-        } else if self.progress.needs_action > 0 {
-            format!("{} need action", self.progress.needs_action)
+        } else if let n @ 1.. = crate::needs_action::of_task(self).len() {
+            format!("{n} need action")
         } else {
             "No changes yet".to_owned()
         }
@@ -2026,6 +2026,8 @@ mod tests {
         .unwrap();
         assert_eq!(card.source_label(), "Linear · KAD-7");
         assert_eq!(card.progress_label(), "1/3 sub-tasks");
+        assert_eq!(card.stats_label(), "No changes yet");
+        card.waiting = vec![crate::needs_action::Wait { workstream: "w2".into(), kind: "clarification".into(), ..Default::default() }];
         assert_eq!(card.stats_label(), "1 need action");
         card.stats.files_changed = 2;
         card.stats.additions = 5;

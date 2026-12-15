@@ -1,4 +1,5 @@
-use crate::api::{Attention, Workstream};
+use crate::api::Workstream;
+use crate::needs_action::{self, NeedsAction};
 use crate::present::plural;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,19 +76,23 @@ impl GroupKey {
     }
 }
 
-/// A workstream with two attention items has two Needs Action rows.
-#[derive(Debug, Clone, Copy)]
+/// A workstream with two waits has two Needs Action rows, each the shared needs-action record.
+#[derive(Debug, Clone)]
 pub struct SidebarRow<'a> {
     pub workstream: &'a Workstream,
-    pub attention: Option<&'a Attention>,
+    pub needs: Option<NeedsAction>,
 }
 
 impl SidebarRow<'_> {
     pub fn title(&self) -> &str {
-        match self.attention {
-            Some(item) if item.kind == "approval" => "Approve execution",
-            Some(item) => &item.title,
-            None => &self.workstream.title,
+        &self.workstream.title
+    }
+
+    /// The project, then what the wait asks for, as the ticket strip names it.
+    pub fn short(&self, project: impl Fn(&str) -> String) -> String {
+        match &self.needs {
+            Some(item) => format!("{} \u{b7} {}", project(&self.workstream.project_id), item.variant.label()),
+            None => project(&self.workstream.project_id),
         }
     }
 }
@@ -118,8 +123,8 @@ impl SidebarRow<'_> {
                     plural(commits)
                 )
             }
-            GroupKey::NeedsAction => match self.attention {
-                Some(item) => format!("{} · {}", ws.title, crate::needs_action::of_attention_item(item).label()),
+            GroupKey::NeedsAction => match &self.needs {
+                Some(item) => item.headline.clone(),
                 None => ws.title.clone(),
             },
             GroupKey::Running => match &ws.imported_session {
@@ -170,12 +175,11 @@ pub fn sidebar_groups<'a>(
                     .iter()
                     .flat_map(|ws| {
                         if !ws.attentions.is_empty() {
-                            return ws
-                                .attentions
-                                .iter()
+                            return needs_action::of_workstream(ws)
+                                .into_iter()
                                 .map(|item| SidebarRow {
                                     workstream: ws,
-                                    attention: Some(item),
+                                    needs: Some(item),
                                 })
                                 .collect();
                         }
@@ -205,7 +209,7 @@ pub fn sidebar_groups<'a>(
 fn plain_row(workstream: &Workstream) -> SidebarRow<'_> {
     SidebarRow {
         workstream,
-        attention: None,
+        needs: None,
     }
 }
 
@@ -223,8 +227,8 @@ mod tests {
         }
     }
 
-    fn attention(id: &str, kind: &str, title: &str) -> Attention {
-        Attention {
+    fn attention(id: &str, kind: &str, title: &str) -> crate::api::Attention {
+        crate::api::Attention {
             id: id.into(),
             kind: kind.into(),
             title: title.into(),
@@ -292,11 +296,13 @@ mod tests {
         let groups = sidebar_groups(&list, &[], None);
         let needs = group(&groups, GroupKey::NeedsAction);
         assert_eq!(needs.count(), 3);
-        let titles: Vec<_> = needs.rows.iter().map(SidebarRow::title).collect();
+        let shorts: Vec<_> = needs.rows.iter().map(|row| row.short(|id| id.to_owned())).collect();
         assert_eq!(
-            titles,
-            ["Approve execution", "Which database?", "Tests failed"]
+            shorts,
+            ["p \u{b7} Approval needed", "p \u{b7} Answer a question", "p \u{b7} Failed"]
         );
+        let headlines: Vec<_> = needs.rows.iter().map(|row| row.sub(GroupKey::NeedsAction, |id| id.to_owned())).collect();
+        assert_eq!(headlines, ["Run rm -rf build?", "Which database?", "Tests failed"]);
         assert_eq!(ids(needs), ["a", "a", "b"]);
         assert!(needs.key.is_attention());
         assert_eq!(ids(group(&groups, GroupKey::Running)), ["b"]);
@@ -334,7 +340,7 @@ mod tests {
         ready.stats.commits = 1;
         let row = SidebarRow {
             workstream: &ready,
-            attention: None,
+            needs: None,
         };
         let project = |id: &str| format!("Project {id}");
         assert_eq!(
@@ -348,7 +354,7 @@ mod tests {
         done.branch = "agent/merged".into();
         let row = SidebarRow {
             workstream: &done,
-            attention: None,
+            needs: None,
         };
         assert_eq!(row.sub(GroupKey::Archived, project), "agent/merged");
     }

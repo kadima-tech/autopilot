@@ -16,8 +16,11 @@ use std::rc::Rc;
 pub const SDK_VERSION: u32 = 1;
 
 pub mod intents {
-    /// `{ "id" }`.
+    /// `{ "id", "tab"?, "focus"? }`: on the tab by its layout id (Activity when absent), with the
+    /// Activity entry keyed `focus` scrolled to and highlighted.
     pub const WORKSTREAM_OPEN: &str = "workstream.open";
+    /// The layout id of a workstream's Run tab, where its log is.
+    pub const WORKSTREAM_RUN_TAB: &str = "task";
     /// `{ "id" }`.
     pub const DESIGN_TASK_OPEN: &str = "design.task.open";
     /// `{ "id" }`.

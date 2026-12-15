@@ -374,7 +374,7 @@ mod tests {
             })
             .with_destinations(
                 move |_| board_seen.borrow_mut().push("board".to_owned()),
-                move |id, _| workstream_seen.borrow_mut().push(format!("ws:{id}")),
+                move |target: &autopilot_ui::markdown::WorkstreamTarget, _| workstream_seen.borrow_mut().push(format!("ws:{}", target.id)),
             );
         cx.update(|cx| {
             links.open_url("file:///etc/passwd", cx);

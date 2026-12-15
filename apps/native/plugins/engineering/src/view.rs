@@ -65,7 +65,7 @@ impl Tab {
     fn key(self) -> &'static str {
         match self {
             Tab::Activity => "activity",
-            Tab::Task => "task",
+            Tab::Task => autopilot_plugin::intents::WORKSTREAM_RUN_TAB,
             Tab::Stages => "stages",
             Tab::Changes => "changes",
             Tab::Memory => "memory",
@@ -108,6 +108,8 @@ pub struct EngineeringScreen {
     registry: Rc<WidgetRegistry>,
     selected: Option<String>,
     pending_selection: Option<String>,
+    /// The tab and Activity entry an open that arrived before the list loaded asked for.
+    pending_landing: Option<(Option<Tab>, Option<String>)>,
     detail: Option<Detail>,
     tab: Tab,
     focus: FocusHandle,
@@ -182,6 +184,7 @@ impl EngineeringScreen {
             registry,
             selected: None,
             pending_selection: saved.workstream_id,
+            pending_landing: None,
             detail: None,
             tab: saved
                 .tab

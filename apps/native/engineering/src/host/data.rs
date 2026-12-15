@@ -23,7 +23,8 @@ pub(super) enum Inbound {
     Host(HostRequest),
     OpenTask(String),
     OpenBoard,
-    OpenWorkstream(String),
+    OpenWorkstream(autopilot_ui::markdown::WorkstreamTarget),
+    OpenSettings(String),
     LookUpReferences,
     OpenReference(Box<autopilot_shared::refs::Reference>),
     ReportCall(Box<FailingCall>),
@@ -285,12 +286,18 @@ impl AppWindow {
             Inbound::OpenBoard => {
                 self.dispatch(Intent::new(intents::BOARD_OPEN), window, cx);
             }
-            Inbound::OpenWorkstream(id) => {
-                self.dispatch(
-                    Intent::new(intents::WORKSTREAM_OPEN).with("id", id),
-                    window,
-                    cx,
-                );
+            Inbound::OpenWorkstream(target) => {
+                let mut intent = Intent::new(intents::WORKSTREAM_OPEN).with("id", target.id);
+                if let Some(tab) = target.tab {
+                    intent = intent.with("tab", tab);
+                }
+                if let Some(focus) = target.focus {
+                    intent = intent.with("focus", focus);
+                }
+                self.dispatch(intent, window, cx);
+            }
+            Inbound::OpenSettings(section) => {
+                self.dispatch(Intent::new(intents::SETTINGS_SECTION_OPEN).with("section", section), window, cx);
             }
             Inbound::LookUpReferences => self.look_up_references(cx),
             Inbound::OpenReference(reference) => self.open_reference(&reference, window, cx),

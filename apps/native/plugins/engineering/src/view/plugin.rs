@@ -50,7 +50,9 @@ impl View for EngineeringView {
         self.0.update(cx, |screen, cx| match intent.name.as_str() {
             intents::WORKSTREAM_OPEN => {
                 if let Some(id) = intent.text("id") {
-                    screen.open_workstream(id.to_owned(), cx);
+                    let tab = intent.text("tab").and_then(|_| intent.tab(&screen.tabs(), Tab::key));
+                    let focus = intent.text("focus").map(str::to_owned);
+                    screen.open_workstream(id.to_owned(), tab, focus, cx);
                 }
                 true
             }

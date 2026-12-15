@@ -3,7 +3,8 @@ use crate::PlanningScreen;
 use autopilot_kit::screen;
 use autopilot_shared::design::ProjectTask;
 use autopilot_kit::needs_action;
-use autopilot_shared::needs_action::NeedsAction;
+use autopilot_shared::needs_action::{self as shared_needs_action, NeedsAction};
+use autopilot_ui::markdown::WorkstreamTarget;
 use autopilot_shared::harness::{PickerContext, PickerSpec};
 use autopilot_shared::planning::task_worker;
 use autopilot_shared::planning::board::{
@@ -726,11 +727,12 @@ impl PlanningScreen {
     fn render_needs_action(&self, ix: usize, item: &NeedsAction, cx: &mut Context<Self>) -> AnyElement {
         let open = item
             .workstream
-            .clone()
+            .as_deref()
             .filter(|_| self.links.can_open_workstream())
             .map(|id| {
+                let target = WorkstreamTarget::new(id).focus(item.attention.as_deref().map(shared_needs_action::entry_key));
                 needs_action::open_button(&ix.to_string()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.open_link(LinkTarget::Workstream(id.clone()), cx)
+                    this.links.open_workstream_at(&target, cx)
                 }))
             });
         needs_action::strip(item, open)
