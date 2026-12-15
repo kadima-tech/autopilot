@@ -136,9 +136,14 @@ impl EngineeringScreen {
         self.workstreams.iter().find(|ws| ws.id == id)
     }
 
+    /// Open the workstream on its Activity timeline, where the decision it asked for is the newest entry.
     pub(super) fn open_workstream(&mut self, id: String, cx: &mut Context<Self>) {
         if self.app.loaded {
             self.select(id, cx);
+            self.set_tab(Tab::Activity, cx);
+            if let Some(detail) = &self.detail {
+                detail.chat.update(cx, |chat, cx| chat.focus_latest(cx));
+            }
         } else {
             self.pending_selection = Some(id);
         }

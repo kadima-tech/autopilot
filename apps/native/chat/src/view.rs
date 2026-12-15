@@ -265,6 +265,12 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
+    /// Bring the newest entry, where a pending decision is pinned, into view.
+    pub fn focus_latest(&mut self, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
         self.scroll.scroll_to_top_of_item(0);
         cx.notify();
