@@ -20,6 +20,7 @@ autopilot-plugin = { path = "../plugin" }
 autopilot-plugin-canvas = { path = "../plugins/canvas" }
 autopilot-plugin-design = { path = "../plugins/design" }
 autopilot-plugin-engineering = { path = "../plugins/engineering" }
+autopilot-plugin-formal-verification = { path = "../plugins/formal-verification" }
 autopilot-plugin-github = { path = "../plugins/github" }
 autopilot-plugin-linear = { path = "../plugins/linear" }
 autopilot-plugin-planning = { path = "../plugins/planning" }

@@ -1,4 +1,4 @@
-use autopilot_plugin::{View, ViewContext};
+use autopilot_plugin::{Subject, View, ViewContext};
 use autopilot_shared::layout::{contribution_ref, ContributedTab, WorkspaceConfig};
 use autopilot_shared::stream::StreamMessage;
 use gpui::{AnyView, App, Window};
@@ -11,6 +11,7 @@ pub struct OtherTabs {
     plugin: &'static str,
     tabs: Vec<ContributedTab>,
     open: Option<String>,
+    subject: Subject,
     views: HashMap<String, Box<dyn View>>,
 }
 
@@ -49,6 +50,17 @@ impl OtherTabs {
         true
     }
 
+    /// The tabs follow the host's project and workstream, those already open included.
+    pub fn set_subject(&mut self, subject: Subject, cx: &mut App) {
+        if self.subject == subject {
+            return;
+        }
+        self.subject = subject;
+        for view in self.views.values() {
+            view.subject_changed(&self.subject, cx);
+        }
+    }
+
     pub fn titles(&self) -> impl Iterator<Item = String> + '_ {
         self.tabs.iter().map(|tab| tab.title.clone())
     }
@@ -80,9 +92,12 @@ impl OtherTabs {
         };
         let reference = tab.reference.clone();
         if !self.views.contains_key(&reference) {
-            let Some(view) = context
-                .registry
-                .create_tab(&reference, context.clone(), window, cx)
+            let Some(view) = context.registry.create_tab(
+                &reference,
+                context.clone().with_subject(self.subject.clone()),
+                window,
+                cx,
+            )
             else {
                 return;
             };

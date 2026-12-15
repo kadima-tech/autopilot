@@ -33,6 +33,7 @@ members = [
     "apps/native/plugins/workspace",
     "apps/native/plugins/linear",
     "apps/native/plugins/github",
+    "apps/native/plugins/formal-verification",
     "apps/native/engineering",
 ]
 

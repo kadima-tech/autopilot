@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin, NativeStorage, NativeTool, WorkflowCall};
+use super::formal_stategraph::{self, StategraphRun};
 use super::node_kit::{self, digest_id, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
 use crate::domain::formal_models::{
     already_modelled, assess, candidate_rank, parse_output, parse_registry, protocol_screen, touched, upkeep_summary, CandidateFinding, FormalOutput, ModelVerdict, Registry, DISMISSALS,
@@ -21,13 +22,16 @@ use crate::plugin_host::ToolCaller;
 
 pub const AFTER_RUN_AGENT: &str = "autopilot.formal-verification/after-run";
 pub const SCANNER_AGENT: &str = "autopilot.formal-verification/scanner";
+pub const STATEGRAPH_AGENT: &str = "autopilot.formal-verification/stategraph";
 const CHANGE_EVENTS: [&str; 2] = ["pr.opened", "pr.updated"];
 /// A workflow link or the Project Lead sends it.
 const SCAN_EVENT: &str = "formal.scan_requested";
+const STATEGRAPH_EVENT: &str = "formal.stategraph_requested";
 
 const CHECKS: &str = "checks";
 const CANDIDATES: &str = "candidates";
 const REGISTRIES: &str = "registries";
+const STATEGRAPHS: &str = "stategraphs";
 const CHECK_LIMIT: usize = 50;
 const DIFF_CHARS: usize = 16_000;
 const PATHS_SHOWN: usize = 300;
@@ -58,7 +62,7 @@ const SCANNER_INSTRUCTIONS: [&str; 4] = [
     OUTPUT,
 ];
 
-const PM_INSTRUCTIONS: &str = "Formal models. If the autopilot.formal-verification tools are offered to you, the project registers formal models in verification/models.json and a node checks them after each engineering run. Read the latest checks, drift, candidate shortlist and upkeep with autopilot.formal-verification.list.\nA check only warns: pass, warn (the check failed or a mutation stopped producing its trace) or stale (covered code changed without the model or its pin). It never holds up a ticket or a merge. Dismiss stale drift with autopilot.formal-verification.dismiss only when the user tells you the change does not affect the model, and give their reason.\nBefore delegating a ticket that changes a modelled protocol (new states, messages or fields, fence, adoption or recovery changes), put in the brief that the model is updated and passing first, then the code.\nNever build a candidate on your own. To propose one, call autopilot.formal-verification.ask, put the question to the user in your reply and stop. Only after they answer, call autopilot.formal-verification.act; a yes gives you a ticket brief to propose with planning.action, so the project's autonomy and worker-start rules still apply. Start a codebase scan with autopilot.formal-verification.scan only when the user asks for one.";
+const PM_INSTRUCTIONS: &str = "Formal models. If the autopilot.formal-verification tools are offered to you, the project registers formal models in verification/models.json and a node checks them after each engineering run. Read the latest checks, drift, candidate shortlist and upkeep with autopilot.formal-verification.list.\nA check only warns: pass, warn (the check failed or a mutation stopped producing its trace) or stale (covered code changed without the model or its pin). It never holds up a ticket or a merge. Dismiss stale drift with autopilot.formal-verification.dismiss only when the user tells you the change does not affect the model, and give their reason.\nBefore delegating a ticket that changes a modelled protocol (new states, messages or fields, fence, adoption or recovery changes), put in the brief that the model is updated and passing first, then the code.\nNever build a candidate on your own. To propose one, call autopilot.formal-verification.ask, put the question to the user in your reply and stop. Only after they answer, call autopilot.formal-verification.act; a yes gives you a ticket brief to propose with planning.action, so the project's autonomy and worker-start rules still apply. Start a codebase scan with autopilot.formal-verification.scan only when the user asks for one.\nStatecharts. When the project has the Formal statechart node, it draws the states and arrows of the code with the upstream statechart command, for the codebase as it is and for a pull request against its base (what it adds, changes or removes, and the rules it breaks). Read them with autopilot.formal-verification.graphs and say a pull request's result in plain English: the broken rule, the shortest bug path, then what changed. Start a drawing with autopilot.formal-verification.stategraph only when the user asks to explore how code behaves or what a branch changes. A rule that breaks only warns; it never holds up a ticket or a merge.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,6 +149,10 @@ impl<'a> FormalStore<'a> {
         FormalStore(NativeStorage { db, plugin_id: FORMAL_PLUGIN_ID })
     }
 
+    pub fn db(&self) -> &'a PgPool {
+        self.0.db
+    }
+
     fn pending(&self) -> PendingTurns<'a> {
         PendingTurns(NativeStorage { db: self.0.db, plugin_id: FORMAL_PLUGIN_ID })
     }
@@ -181,6 +189,49 @@ impl<'a> FormalStore<'a> {
         Ok(serde_json::from_value(self.0.get(REGISTRIES, project_id).await?).ok())
     }
 
+    pub async fn registry(&self, project_id: &str) -> Result<Option<Registry>> {
+        self.known_registry(project_id).await
+    }
+
+    /// Newest first.
+    pub async fn stategraphs(&self, project_id: &str) -> Result<Vec<StategraphRun>> {
+        let mut runs: Vec<StategraphRun> = node_kit::project_entries(&self.0, STATEGRAPHS, project_id).await?;
+        runs.sort_by(|a, b| b.at.cmp(&a.at));
+        runs.truncate(CHECK_LIMIT);
+        Ok(runs)
+    }
+
+    pub async fn stategraph(&self, project_id: &str, id: &str) -> Result<Option<StategraphRun>> {
+        Ok(serde_json::from_value(self.0.get(STATEGRAPHS, &format!("{project_id}:{id}")).await?).ok())
+    }
+
+    pub async fn put_stategraph(&self, run: &StategraphRun) -> Result<()> {
+        self.0.put(STATEGRAPHS, &format!("{}:{}", run.project_id, run.id), serde_json::to_value(run)?).await
+    }
+
+    /// A candidate already on record keeps its status and any question put to the user; one a registered model covers is dropped.
+    pub async fn add_candidates(&self, project_id: &str, findings: &[CandidateFinding], registry: Option<&Registry>, source: &FormalSource, now: &str) -> Result<()> {
+        for finding in findings.iter().filter(|finding| !registry.is_some_and(|registry| already_modelled(registry, finding))) {
+            let id = candidate_id(project_id, finding);
+            let candidate = match self.candidate(project_id, &id).await? {
+                Some(existing) => Candidate { finding: finding.clone(), updated_at: now.to_string(), ..existing },
+                None => Candidate {
+                    id,
+                    project_id: project_id.to_string(),
+                    finding: finding.clone(),
+                    status: "proposed".into(),
+                    source: source.clone(),
+                    created_at: now.to_string(),
+                    updated_at: now.to_string(),
+                    ticket_id: None,
+                    proposal: None,
+                },
+            };
+            self.put_candidate(&candidate).await?;
+        }
+        Ok(())
+    }
+
     async fn put_registry(&self, project_id: &str, registry: &Registry) -> Result<()> {
         self.0.put(REGISTRIES, project_id, serde_json::to_value(registry)?).await
     }
@@ -203,7 +254,7 @@ impl<'a> FormalStore<'a> {
         self.pending().recall(project_id, turn_id).await
     }
 
-    async fn forget_turn(&self, project_id: &str, turn_id: &str) -> Result<()> {
+    pub async fn forget_turn(&self, project_id: &str, turn_id: &str) -> Result<()> {
         self.pending().forget(project_id, turn_id).await
     }
 }
@@ -366,25 +417,7 @@ async fn record_with(store: &FormalStore<'_>, result: &Value, project_id: &str, 
     if let Some(registry) = &registry {
         store.put_registry(project_id, registry).await?;
     }
-    for finding in output.candidates.iter().filter(|finding| !registry.as_ref().is_some_and(|registry| already_modelled(registry, finding))) {
-        let id = candidate_id(project_id, finding);
-        // A candidate already on record keeps its status and any question put to the user.
-        let candidate = match store.candidate(project_id, &id).await? {
-            Some(existing) => Candidate { finding: finding.clone(), updated_at: now.to_string(), ..existing },
-            None => Candidate {
-                id,
-                project_id: project_id.to_string(),
-                finding: finding.clone(),
-                status: "proposed".into(),
-                source: source.clone(),
-                created_at: now.to_string(),
-                updated_at: now.to_string(),
-                ticket_id: None,
-                proposal: None,
-            },
-        };
-        store.put_candidate(&candidate).await?;
-    }
+    store.add_candidates(project_id, &output.candidates, registry.as_ref(), &source, now).await?;
     let state = match (output.checked, output.could_not_inspect.is_empty()) {
         (true, true) => "checked",
         (true, false) => "incomplete",
@@ -416,7 +449,12 @@ async fn describe_check(store: &FormalStore<'_>, check: &FormalCheck) -> Result<
         .find(|label| *label == "stale")
         .or_else(|| verdicts.iter().map(|verdict| verdict.status.label()).find(|label| *label == "warn"))
         .unwrap_or("pass");
+    let stategraph = match (&check.source.workstream_id, check.source.number) {
+        (None, None) => Vec::new(),
+        (workstream, number) => formal_stategraph::runs(store.db(), &check.project_id, workstream.as_deref(), number).await?,
+    };
     let described = json!({
+        "stategraph": stategraph.first().map(|run| json!({ "id": run.id, "verdict": run.verdict(), "sentence": formal_stategraph::verdict_sentence(run) })),
         "id": check.id,
         "at": check.at,
         "state": check.state,
@@ -453,12 +491,25 @@ fn describe_candidate(candidate: &Candidate) -> Value {
 }
 
 async fn opted_in(db: &PgPool, project_id: &str) -> Result<bool> {
-    Ok(project_node(db, project_id, AFTER_RUN_AGENT).await?.is_some() || project_node(db, project_id, SCANNER_AGENT).await?.is_some())
+    for agent in [AFTER_RUN_AGENT, SCANNER_AGENT, STATEGRAPH_AGENT] {
+        if project_node(db, project_id, agent).await?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-/// Scanning needs the scan node; the other tools either node.
+/// Scanning needs the scan node and drawing the stategraph node; the other tools any of the nodes.
 pub async fn formal_tool_available(db: &PgPool, tool_id: &str, project_id: &str) -> bool {
-    let answer = if tool_id == "scan" { project_node(db, project_id, SCANNER_AGENT).await.map(|node| node.is_some()) } else { opted_in(db, project_id).await };
+    let needs = match tool_id {
+        "scan" => Some(SCANNER_AGENT),
+        "stategraph" => Some(STATEGRAPH_AGENT),
+        _ => None,
+    };
+    let answer = match needs {
+        Some(agent) => project_node(db, project_id, agent).await.map(|node| node.is_some()),
+        None => opted_in(db, project_id).await,
+    };
     answer.unwrap_or(false)
 }
 
@@ -485,7 +536,23 @@ pub async fn call_formal_tool(db: &PgPool, tool: &str, input: &Value, caller: &T
             let models = store.known_registry(project_id).await?.map(|registry| {
                 registry.models.iter().map(|model| json!({ "id": model.id, "title": model.title, "covers": model.covers, "check": model.check, "pin": model.pin })).collect::<Vec<_>>()
             });
-            Ok(json!({ "models": models, "checks": checks, "candidates": candidates, "upkeep": upkeep_summary(&all_verdicts) }))
+            let stategraphs: Vec<Value> = store.stategraphs(project_id).await?.iter().take(5).map(formal_stategraph::run_summary).collect();
+            Ok(json!({ "models": models, "checks": checks, "candidates": candidates, "stategraphs": stategraphs, "upkeep": upkeep_summary(&all_verdicts) }))
+        }
+        "graphs" => formal_stategraph::graphs_tool(db, project_id, input).await,
+        "stategraph" => {
+            let Some(node) = project_node(db, project_id, STATEGRAPH_AGENT).await? else {
+                return Ok(refused("This project has not added the Formal statechart node to its workflow."));
+            };
+            let mut request = input.clone();
+            if request.get("workstreamId").is_none() {
+                request["workstreamId"] = json!(caller.workstream_id);
+            }
+            Ok(match formal_stategraph::on_request(db, project_id, &request, Some(&node)).await {
+                Ok(Ok(turn_id)) => json!({ "ok": true, "turnId": turn_id, "message": "The chart run is queued; read it with autopilot.formal-verification.graphs when it finishes." }),
+                Ok(Err(reason)) => refused(&reason),
+                Err(error) => refused(&error.to_string()),
+            })
         }
         "dismiss" => {
             let (Some(model), Some(reason)) = (arg("model"), arg("reason")) else {
@@ -571,6 +638,8 @@ impl NativePlugin for FormalVerificationPlugin {
     fn workflow(&self) -> Vec<NativeBinding> {
         let mut bindings: Vec<NativeBinding> = CHANGE_EVENTS.iter().map(|event| NativeBinding { agent: AFTER_RUN_AGENT.to_string(), event }).collect();
         bindings.push(NativeBinding { agent: SCANNER_AGENT.to_string(), event: SCAN_EVENT });
+        bindings.extend(CHANGE_EVENTS.iter().map(|event| NativeBinding { agent: STATEGRAPH_AGENT.to_string(), event }));
+        bindings.push(NativeBinding { agent: STATEGRAPH_AGENT.to_string(), event: STATEGRAPH_EVENT });
         bindings
     }
 
@@ -591,6 +660,17 @@ impl NativePlugin for FormalVerificationPlugin {
                     ),
                 });
             }
+            if call.agent == STATEGRAPH_AGENT {
+                let queued = if call.event == STATEGRAPH_EVENT {
+                    formal_stategraph::on_request(reach.db, call.project_id, call.payload, node.as_ref()).await
+                } else {
+                    formal_stategraph::on_change(reach.db, call.project_id, call.payload, node.as_ref()).await
+                };
+                return Ok(match queued {
+                    Ok(Ok(turn_id)) => json!({ "queued": true, "turnId": turn_id }),
+                    outcome => failed("the statechart", outcome.map_or_else(|error| error.to_string(), |refusal| refusal.err().unwrap_or_default())),
+                });
+            }
             Ok(match on_change(reach, call.project_id, call.payload, node.as_ref()).await {
                 Ok(Ok(Some(_))) => json!({ "queued": true }),
                 Ok(Ok(None)) => json!({ "queued": false, "reason": "no registered model concerns the change" }),
@@ -604,11 +684,15 @@ impl NativePlugin for FormalVerificationPlugin {
     }
 
     fn turns(&self) -> Vec<String> {
-        vec![AFTER_RUN_AGENT.to_string(), SCANNER_AGENT.to_string()]
+        vec![AFTER_RUN_AGENT.to_string(), SCANNER_AGENT.to_string(), STATEGRAPH_AGENT.to_string()]
     }
 
     fn turn_result<'a>(&'a self, reach: &'a Reach<'a>, result: &'a Value) -> BoxFuture<'a, Result<Value>> {
         async move {
+            if result.get("agent").and_then(Value::as_str) == Some(STATEGRAPH_AGENT) {
+                let run = formal_stategraph::record_turn(reach.db, result, &js::now_iso()).await.ok().flatten();
+                return Ok(run.map_or(Value::Null, |run| json!({ "id": run.id, "state": run.state, "verdict": run.verdict() })));
+            }
             let check = record_formal_turn(reach.db, result, &js::now_iso()).await.ok().flatten();
             Ok(check.map_or(Value::Null, |check| json!({ "id": check.id, "state": check.state })))
         }
@@ -624,6 +708,26 @@ impl NativePlugin for FormalVerificationPlugin {
                 usage: "Call it to see the state of the models. Pass status (proposed, approved, declined) to filter candidates.",
                 permission: "formal:read",
                 parameters: json!([param("status", "string", "proposed, approved or declined.", false)]),
+                roles: &["pm", "breakout"],
+                checks_availability: true,
+            },
+            NativeTool {
+                id: "graphs",
+                name: "Read statecharts",
+                description: "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+                usage: "Call it to see how code behaves or what a pull request does to it. Pass workstreamId or number (a pull request number) to narrow the runs; pass id for the full charts of one run.",
+                permission: "formal:read",
+                parameters: json!([param("id", "string", "One run's id, for its full charts.", false), param("workstreamId", "string", "Only runs of this workstream.", false), param("number", "number", "Only runs of this pull request.", false)]),
+                roles: &["engineering", "pm", "breakout"],
+                checks_availability: true,
+            },
+            NativeTool {
+                id: "stategraph",
+                name: "Draw a statechart",
+                description: "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+                usage: "Call it when the user wants to explore how a codebase behaves or what a branch changes. Optional scope narrows it, repository picks one linked repository, base and head name the branches to compare.",
+                permission: "formal:stategraph",
+                parameters: json!([param("scope", "string", "An area or path to focus on.", false), param("repository", "string", "One linked repository's name.", false), param("base", "string", "The base branch.", false), param("head", "string", "The branch to compare with its base.", false)]),
                 roles: &["pm", "breakout"],
                 checks_availability: true,
             },
@@ -733,5 +837,8 @@ mod tests {
         assert_eq!(nodes[0]["capability"], AFTER_RUN);
         assert_eq!(nodes[0]["subscribes"], json!(CHANGE_EVENTS));
         assert_eq!(nodes[1]["subscribes"], json!([SCAN_EVENT]));
+        assert_eq!(nodes[2]["id"], "stategraph");
+        assert_eq!(nodes[2]["capability"], "formal.stategraph");
+        assert_eq!(nodes[2]["subscribes"], json!([CHANGE_EVENTS[0], CHANGE_EVENTS[1], STATEGRAPH_EVENT]));
     }
 }

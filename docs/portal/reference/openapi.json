@@ -1827,6 +1827,29 @@
         ],
         "x-generated": "rust"
       },
+      "BugPath": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PathStep"
+            }
+          },
+          "forever": {
+            "type": "string",
+            "description": "How the run repeats forever, for a liveness rule."
+          }
+        },
+        "required": [
+          "rule",
+          "steps"
+        ],
+        "x-generated": "rust"
+      },
       "BugReportApp": {
         "type": "object",
         "properties": {
@@ -3680,6 +3703,27 @@
           "frames"
         ]
       },
+      "ChangeLine": {
+        "type": "object",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/ChartChange"
+          },
+          "what": {
+            "type": "string",
+            "description": "`state` or `arrow`."
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "change",
+          "what",
+          "text"
+        ],
+        "x-generated": "rust"
+      },
       "ChangeRequestReadiness": {
         "type": "string",
         "enum": [
@@ -3784,6 +3828,237 @@
           "mergeCommitSha"
         ],
         "description": "The provider's view of a change request, with a normalised mergeability.",
+        "x-generated": "rust"
+      },
+      "Chart": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ChartKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChartGroup"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChartNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChartEdge"
+            }
+          },
+          "legend": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegendEntry"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "groups",
+          "nodes",
+          "edges",
+          "legend"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartChange": {
+        "type": "string",
+        "enum": [
+          "same",
+          "added",
+          "changed",
+          "removed"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartEdge": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "A node or group key."
+          },
+          "to": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/EdgeStyle"
+          },
+          "change": {
+            "$ref": "#/components/schemas/ChartChange"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "style",
+          "change"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartGroup": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "change": {
+            "$ref": "#/components/schemas/ChartChange"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "change"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartKind": {
+        "type": "string",
+        "enum": [
+          "states",
+          "lemmas",
+          "proof"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartNode": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Stable across base and head: the labels of its parent states and its own, joined by ` › `."
+          },
+          "label": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string",
+            "description": "The key of the parent state, region or lemma group drawn around it."
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Mermaid classes: `breaks`, `mayBreak`, `bugPath`, `repeats`, a phase color, or for Lean `target`, `sorry`, `error`, `axiom`, `native`, `doubtPath`, `closed`."
+          },
+          "start": {
+            "type": "boolean",
+            "description": "A step leads into it from the start (`[*]`)."
+          },
+          "change": {
+            "$ref": "#/components/schemas/ChartChange"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "marks",
+          "start",
+          "change"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`R1`, `R2`, … in the order the model states them."
+          },
+          "name": {
+            "type": "string",
+            "description": "The TLA+ invariant or property name."
+          },
+          "sentence": {
+            "type": "string",
+            "description": "The rule in the operator's words."
+          },
+          "base": {
+            "$ref": "#/components/schemas/RuleOutcome"
+          },
+          "head": {
+            "$ref": "#/components/schemas/RuleOutcome"
+          },
+          "path": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BugPath"
+              }
+            ],
+            "description": "The shortest way to break it at the head, else at the base."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sentence"
+        ],
+        "x-generated": "rust"
+      },
+      "ChartSide": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "The commit or branch the chart was drawn at."
+          },
+          "chart": {
+            "$ref": "#/components/schemas/Chart"
+          },
+          "proof": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Chart"
+              }
+            ],
+            "description": "The Lean proof tree, when the theorem has tactic steps."
+          },
+          "report": {
+            "$ref": "#/components/schemas/TlcReport"
+          },
+          "reportText": {
+            "type": "string",
+            "description": "`report.md` as written, for the reader who wants all of it."
+          },
+          "mermaid": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "seconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "reference",
+          "chart",
+          "reportText",
+          "mermaid"
+        ],
         "x-generated": "rust"
       },
       "ChatActivity": {
@@ -8452,6 +8727,15 @@
         "description": "One work package in a split, with the risk it removes.",
         "x-generated": "rust"
       },
+      "EdgeStyle": {
+        "type": "string",
+        "enum": [
+          "solid",
+          "dotted",
+          "thick"
+        ],
+        "x-generated": "rust"
+      },
       "EffectiveToolGrant": {
         "type": "object",
         "properties": {
@@ -11807,6 +12091,22 @@
         "additionalProperties": {},
         "x-generated": "rust"
       },
+      "LegendEntry": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "mark": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "mark"
+        ],
+        "x-generated": "rust"
+      },
       "McpCallRow": {
         "type": "object",
         "description": "One authenticated tool call, as stored.",
@@ -13322,6 +13622,22 @@
         "required": [
           "ok"
         ]
+      },
+      "PathStep": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string",
+            "description": "What happened, in the operator's words; none for the start state."
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "x-generated": "rust"
       },
       "PendingChange": {
         "type": "object",
@@ -19923,6 +20239,15 @@
         ],
         "x-generated": "rust"
       },
+      "RuleOutcome": {
+        "type": "string",
+        "enum": [
+          "holds",
+          "breaks",
+          "not_checked"
+        ],
+        "x-generated": "rust"
+      },
       "RunBilling": {
         "type": "object",
         "properties": {
@@ -21794,6 +22119,85 @@
         "description": "Start a read-only investigation engineer for evidence the PM cannot get itself; its findings return to the PM's conversation as a message that starts a turn.",
         "x-generated": "rust"
       },
+      "StategraphChart": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "modelKind": {
+            "type": "string",
+            "description": "`tla+` or `lean`."
+          },
+          "modelId": {
+            "type": "string",
+            "description": "The registered model in `verification/models.json` it draws, if any."
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChartRule"
+            }
+          },
+          "base": {
+            "$ref": "#/components/schemas/ChartSide"
+          },
+          "head": {
+            "$ref": "#/components/schemas/ChartSide"
+          },
+          "diff": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Chart"
+              }
+            ],
+            "description": "Base and head together, each state, group and arrow marked same, added, changed or removed; none without both sides."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeLine"
+            }
+          },
+          "leftOut": {
+            "type": "string",
+            "description": "What the model leaves out of the real system."
+          },
+          "hidden": {
+            "type": "string",
+            "description": "Steps the view hides from the chart."
+          },
+          "command": {
+            "type": "string",
+            "description": "The command that draws it again."
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "title",
+          "modelKind",
+          "covers",
+          "rules",
+          "changes",
+          "leftOut",
+          "hidden",
+          "command"
+        ],
+        "x-generated": "rust"
+      },
       "StepEvidence": {
         "description": "What the worker established: a step it never ran is `unverified`, never reported as working.",
         "anyOf": [
@@ -22864,6 +23268,47 @@
           "title"
         ],
         "description": "A ticket named by id and title.",
+        "x-generated": "rust"
+      },
+      "TlcReport": {
+        "type": "object",
+        "properties": {
+          "states": {
+            "type": "integer"
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "overBudget": {
+            "type": "boolean",
+            "description": "TLC reached more states than the chart budget, so the chart draws only bug paths."
+          },
+          "bugs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BugPath"
+            }
+          },
+          "holds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notChecked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "overBudget",
+          "bugs",
+          "holds",
+          "notChecked"
+        ],
+        "description": "What `report.md` says about one TLC run.",
         "x-generated": "rust"
       },
       "ToolApprovalRuleSource": {
@@ -39629,6 +40074,305 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/project_services.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/stategraphs": {
+      "get": {
+        "summary": "List a project's statechart runs",
+        "description": "The state graphs the Formal statechart node of the formal-verification\nplugin drew, newest first: for each run its verdict in plain English\nterms (`broken`, `holds` or `drawn`), its charts without their Mermaid\ntext, the rules each chart checks (holds or breaks at the base and the\nhead, with the shortest way to break them) and the states and arrows a\ncontribution adds, changes or removes. Narrow it to one workstream or\npull request with `workstreamId` and `number`. Open a run with\n`GET /api/projects/{id}/stategraphs/{run}` for the charts themselves.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectsProjectId"
+          },
+          {
+            "name": "workstreamId",
+            "in": "query",
+            "description": "Only runs of this workstream.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ws_4c1413d5ee"
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "description": "Only runs of this pull request.",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 1011
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "projectId": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "drawn",
+                              "incomplete",
+                              "failed"
+                            ]
+                          },
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "broken",
+                              "holds",
+                              "drawn"
+                            ]
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "object",
+                            "additionalProperties": true
+                          },
+                          "charts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": true
+                            }
+                          },
+                          "problems": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "couldNotInspect": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "projectId",
+                          "at",
+                          "state",
+                          "verdict",
+                          "summary",
+                          "source",
+                          "charts",
+                          "problems",
+                          "couldNotInspect"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "runs"
+                  ]
+                },
+                "example": {
+                  "runs": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "There is no such project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown project"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stategraphs.rs",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/stategraphs/{run}": {
+      "get": {
+        "summary": "Get a statechart run",
+        "description": "One run in full: each chart's base and head (Mermaid text, parsed\nstates and arrows, TLC report), the diff that marks every state and\narrow added, changed or removed, the rules and their bug paths, and\nthe verdict as a sentence.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectsProjectId"
+          },
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "description": "The run's id (the turn that drew it).",
+            "schema": {
+              "type": "string"
+            },
+            "example": "nturn_6365f400d2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "drawn",
+                            "incomplete",
+                            "failed"
+                          ]
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "charts": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/StategraphChart"
+                          }
+                        },
+                        "problems": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "couldNotInspect": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "projectId",
+                        "state",
+                        "summary",
+                        "source",
+                        "at",
+                        "charts",
+                        "problems",
+                        "couldNotInspect"
+                      ]
+                    },
+                    "verdict": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "verdict"
+                  ]
+                },
+                "example": {
+                  "run": {
+                    "id": "nturn_6365f400d2",
+                    "projectId": "proj_notes",
+                    "state": "failed",
+                    "summary": "The agent finished without a readable stategraph.json.",
+                    "source": {
+                      "kind": "stategraph",
+                      "turnId": "nturn_6365f400d2"
+                    },
+                    "at": "2026-12-14T12:00:00.000Z",
+                    "charts": [],
+                    "problems": [],
+                    "couldNotInspect": []
+                  },
+                  "verdict": "Every checked rule holds."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "There is no such run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown chart run"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Projects"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stategraphs.rs",
         "security": [
           {
             "operatorToken": []

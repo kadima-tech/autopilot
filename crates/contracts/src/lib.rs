@@ -33,6 +33,7 @@ pub mod configuration;
 pub mod credential_broker;
 pub mod credential_files;
 pub mod design_review;
+pub mod stategraph;
 pub mod discovery;
 pub mod domain;
 pub mod environments;
