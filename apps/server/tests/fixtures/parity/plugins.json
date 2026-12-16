@@ -8718,8 +8718,7 @@
             "autopilot.workspace": {},
             "example.hello": {
               "server": {
-                "error": "starting example.hello: No such file or directory (os error 2)",
-                "state": "failed"
+                "state": "running"
               }
             }
           },
@@ -8741,7 +8740,9 @@
             "autopilot.tech-debt.list",
             "autopilot.tech-debt.scan",
             "autopilot.tech-debt.ask",
-            "autopilot.tech-debt.act"
+            "autopilot.tech-debt.act",
+            "example.hello.remember",
+            "example.hello.recall"
           ],
           "trackers": [
             {
@@ -9341,6 +9342,53 @@
           }
         ],
         "permission": "debt:scan"
+      },
+      {
+        "created_by": "plugin:example.hello",
+        "current_version": 1.0,
+        "description": "Reads the notes kept for this project.",
+        "grants": [
+          {
+            "by": "plugin:example.hello",
+            "role": "engineering"
+          },
+          {
+            "by": "plugin:example.hello",
+            "role": "pm"
+          }
+        ],
+        "handler": "example.hello.recall",
+        "key": "example.hello.recall",
+        "name": "Recall notes",
+        "parameters": [],
+        "permission": "notes:read"
+      },
+      {
+        "created_by": "plugin:example.hello",
+        "current_version": 1.0,
+        "description": "Keeps a short note for this project so a later run can read it.",
+        "grants": [
+          {
+            "by": "plugin:example.hello",
+            "role": "engineering"
+          },
+          {
+            "by": "plugin:example.hello",
+            "role": "pm"
+          }
+        ],
+        "handler": "example.hello.remember",
+        "key": "example.hello.remember",
+        "name": "Remember a note",
+        "parameters": [
+          {
+            "description": "The note",
+            "name": "text",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "permission": "notes:write"
       }
     ]
   },
@@ -10721,8 +10769,7 @@
             "version": "0.1.0"
           },
           "server": {
-            "error": "starting example.hello: No such file or directory (os error 2)",
-            "state": "failed"
+            "state": "running"
           }
         }
       ],
@@ -14573,6 +14620,53 @@
           }
         ],
         "permission": "debt:scan"
+      },
+      {
+        "created_by": "plugin:example.hello",
+        "current_version": 1.0,
+        "description": "Reads the notes kept for this project.",
+        "grants": [
+          {
+            "by": "plugin:example.hello",
+            "role": "engineering"
+          },
+          {
+            "by": "plugin:example.hello",
+            "role": "pm"
+          }
+        ],
+        "handler": "example.hello.recall",
+        "key": "example.hello.recall",
+        "name": "Recall notes",
+        "parameters": [],
+        "permission": "notes:read"
+      },
+      {
+        "created_by": "plugin:example.hello",
+        "current_version": 1.0,
+        "description": "Keeps a short note for this project so a later run can read it.",
+        "grants": [
+          {
+            "by": "plugin:example.hello",
+            "role": "engineering"
+          },
+          {
+            "by": "plugin:example.hello",
+            "role": "pm"
+          }
+        ],
+        "handler": "example.hello.remember",
+        "key": "example.hello.remember",
+        "name": "Remember a note",
+        "parameters": [
+          {
+            "description": "The note",
+            "name": "text",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "permission": "notes:write"
       }
     ]
   },
