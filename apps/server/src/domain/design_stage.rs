@@ -28,6 +28,8 @@ use crate::domain::worker_hub::WorkerHub;
 use crate::stream::publish_hint;
 
 pub type Row = Map<String, Value>;
+const HANDED_OFF: &str = "This design review is handed off; its pinned spec cannot change.";
+const AGENT_WORKING: &str = "A design agent is already working on this review.";
 
 #[derive(Default, Clone)]
 pub struct StageRequest {
@@ -344,10 +346,36 @@ async fn mark_design_done(conn: &mut PgConnection, task_id: Option<String>) -> s
     Ok(())
 }
 
-pub async fn has_active_turn(db: &PgPool, review_id: &str) -> sqlx::Result<bool> {
+pub async fn has_active_turn(db: impl sqlx::PgExecutor<'_>, review_id: &str) -> sqlx::Result<bool> {
     let active: Option<String> =
         sqlx::query_scalar("select id from chat_turns where review_id = $1 and status in ('queued','running')").bind(review_id).fetch_optional(db).await?;
     Ok(active.is_some())
+}
+
+/// Locks the review row to the end of the transaction; a handed-off review or one a design turn is working on refuses.
+async fn lock_open_review(conn: &mut PgConnection, review_id: &str) -> sqlx::Result<Result<(), String>> {
+    let status: Option<String> = sqlx::query_scalar("select status from design_reviews where id = $1 for update").bind(review_id).fetch_optional(&mut *conn).await?;
+    if status.as_deref() == Some("handed_off") {
+        return Ok(Err(HANDED_OFF.into()));
+    }
+    if has_active_turn(&mut *conn, review_id).await? {
+        return Ok(Err(AGENT_WORKING.into()));
+    }
+    Ok(Ok(()))
+}
+
+/// A design review resumes: in progress, its design ticket moved to `ticket_status`.
+async fn resume_review(conn: &mut PgConnection, review_id: &str, ticket_status: &str) -> sqlx::Result<()> {
+    let task: Option<Option<String>> = sqlx::query_scalar(
+        "update design_reviews set status = 'in_progress', last_error = null, updated_at = now() where id = $1 returning project_task_id",
+    )
+    .bind(review_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(task_id) = task.flatten() {
+        set_design_ticket_status(conn, &task_id, ticket_status).await?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -399,10 +427,10 @@ pub async fn run_design_stage(db: &PgPool, payload: StageRequest, execution: Exe
     };
     let attachments: Vec<Value> = prepared.iter().map(PreparedAttachment::reference).collect();
     if text(&review, "status") == "handed_off" {
-        return Ok(Err("This design review is handed off; its pinned spec cannot change.".into()));
+        return Ok(Err(HANDED_OFF.into()));
     }
     if !execution.is_artifact() && has_active_turn(db, &review_id).await? {
-        return Ok(Err("A design agent is already working on this review.".into()));
+        return Ok(Err(AGENT_WORKING.into()));
     }
     let owner: Option<Option<String>> =
         sqlx::query_scalar("select status from project_tasks where id = $1").bind(nullable(&review, "project_task_id")).fetch_optional(db).await?;
@@ -622,6 +650,9 @@ pub async fn run_design_stage(db: &PgPool, payload: StageRequest, execution: Exe
     if stage == DesignStage::Handoff {
         let pinned = pinned_spec.expect("checked above");
         let mut tx = db.begin().await?;
+        if let Err(refused) = lock_open_review(&mut tx, &review_id).await? {
+            return Ok(Err(refused));
+        }
         let spec = PinnedSpec {
             id: pinned["id"].as_str().unwrap_or_default(),
             version: pinned["version"].as_i64().unwrap_or(1),
@@ -727,10 +758,6 @@ pub async fn run_design_stage(db: &PgPool, payload: StageRequest, execution: Exe
                 sqlx::query("delete from attachments where id = any($1::text[])").bind(&ids).execute(db).await?;
             }
             return Ok(Err(format!("{err:#}")));
-        }
-        set_review_status(db, &review_id, "in_progress", None).await?;
-        if let Some(task_id) = nullable(&review, "project_task_id") {
-            set_design_ticket_status(&mut *db.acquire().await?, &task_id, "in_progress").await?;
         }
         return Ok(Ok(StageOutcome { review: review_value(db, &review_id).await?, version: None, contacted_board: true }));
     }
@@ -919,6 +946,9 @@ async fn enqueue(db: &PgPool, request: &QueuedStage<'_>) -> Result<()> {
     let turn_id = new_id("designrun");
     let notes = js::trim(request.notes);
     let mut tx = db.begin().await?;
+    if let Err(refused) = lock_open_review(&mut tx, request.review_id).await? {
+        anyhow::bail!(refused);
+    }
     sqlx::query(
         "insert into chat_turns (id, surface, chat_id, review_id, adapter, model, profile_id, data)
          values ($1, 'design', $2, $2, $3, $4, $5, $6::jsonb)",
@@ -937,6 +967,7 @@ async fn enqueue(db: &PgPool, request: &QueuedStage<'_>) -> Result<()> {
         message.insert("attachments".into(), json!(request.attachments));
         append_chat(&mut tx, ChatSurface::Design, request.review_id, Some(&turn_id), "user.message", &message, "local-user").await?;
     }
+    resume_review(&mut tx, request.review_id, "in_progress").await?;
     tx.commit().await?;
     design_changed(db).await?;
     Ok(())
@@ -957,17 +988,7 @@ pub async fn record_design_questions(conn: &mut PgConnection, turn_id: &str, rev
         .execute(&mut *conn)
         .await?;
     finish_turn(conn, turn_id, &Finish { status: "completed", error: None, summary: None, progress: Some("Waiting for your answers") }).await?;
-    let task: Option<Option<String>> = sqlx::query_scalar(
-        "update design_reviews set status = 'in_progress', last_error = null, updated_at = now() where id = $1 returning project_task_id",
-    )
-    .bind(review_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some(task_id) = task.flatten() else { return Ok(()) };
-    let kind: Option<Option<String>> = sqlx::query_scalar("select kind from project_tasks where id = $1").bind(&task_id).fetch_optional(&mut *conn).await?;
-    if kind.flatten().as_deref() == Some("design") {
-        set_design_ticket_status(conn, &task_id, "in_review").await?;
-    }
+    resume_review(conn, review_id, "in_review").await?;
     Ok(())
 }
 
@@ -1184,6 +1205,14 @@ pub struct Pin<'a> {
 /// Attaches the spec to the implementation ticket, records the handoff version, closes the review and finishes the design ticket.
 pub async fn pin_approved_spec(tx: &mut PgConnection, pin: &Pin<'_>) -> Result<Result<String, String>> {
     let review_id = text(pin.review, "id");
+    if let Err(refused) = lock_open_review(tx, &review_id).await? {
+        return Ok(Err(refused));
+    }
+    let ticket: Option<Option<String>> =
+        sqlx::query_scalar("select status from project_tasks where id = $1 for update").bind(nullable(pin.review, "project_task_id")).fetch_optional(&mut *tx).await?;
+    if ticket.flatten().as_deref() == Some("cancelled") {
+        return Ok(Err("Reopen this cancelled design ticket before handing it off.".into()));
+    }
     let spec = PinnedSpec {
         id: pin.version["id"].as_str().unwrap_or_default(),
         version: pin.version["version"].as_i64().unwrap_or(1),
