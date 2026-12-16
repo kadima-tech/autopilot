@@ -17,11 +17,117 @@
         "apps/server/src/domain/run_checkpoint.rs",
         "apps/server/src/domain/dispatch.rs"
       ],
-      "files": ["verification/leases/**"],
+      "files": [
+        "verification/leases/**",
+        "verification/tlc-check.sh"
+      ],
       "check": "verification/leases/check.sh",
       "setup": "Java 11 or later and tla2tools.jar from the TLA+ v1.8.0 release, installed in $AUTOPILOT_TOOLCHAIN_HOME as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes about 2.5 minutes on 16 cores.",
       "assumptions": "verification/leases/README.md",
       "pin": "573587e71722006fcd69fe0352d93002f9c73943"
+    },
+    {
+      "id": "engineering-approvals",
+      "title": "Engineering approvals",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/approval_resolution.rs",
+        "apps/server/src/domain/tasks.rs",
+        "apps/server/src/domain/projector.rs",
+        "apps/server/src/domain/discovery_decisions.rs",
+        "apps/server/src/domain/commit_limit.rs",
+        "apps/server/src/domain/run_completion.rs",
+        "apps/server/src/plugins/review.rs",
+        "apps/worker/kit/src/tools.rs"
+      ],
+      "files": [
+        "verification/approvals/**",
+        "verification/tlc-check.sh"
+      ],
+      "check": "verification/approvals/check.sh",
+      "setup": "Java 11 or later and tla2tools.jar, as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes a few seconds.",
+      "assumptions": "verification/approvals/README.md",
+      "pin": "3f3edac505d3fb58787a3fd726eab1e21edccf27"
+    },
+    {
+      "id": "engineering-to-product-delivery",
+      "title": "Engineering-to-product delivery",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/run_completion.rs",
+        "apps/server/src/domain/workstream_lifecycle.rs",
+        "apps/server/src/domain/integration.rs",
+        "apps/server/src/domain/change_request.rs",
+        "apps/server/src/domain/lease_fence.rs",
+        "apps/server/src/plugins/review.rs"
+      ],
+      "files": [
+        "verification/delivery/**",
+        "verification/tlc-check.sh"
+      ],
+      "check": "verification/delivery/check.sh",
+      "setup": "Java 11 or later and tla2tools.jar, as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes a few seconds.",
+      "assumptions": "verification/delivery/README.md",
+      "pin": "3f3edac505d3fb58787a3fd726eab1e21edccf27"
+    },
+    {
+      "id": "product-to-engineering-start",
+      "title": "Product-to-engineering ticket start",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/board_start.rs",
+        "apps/server/src/domain/tasks.rs",
+        "apps/server/src/domain/project_task_start.rs",
+        "apps/server/src/domain/workflow_dispatch.rs",
+        "apps/server/src/plugins/discovery.rs"
+      ],
+      "files": [
+        "verification/ticket-start/**",
+        "verification/tlc-check.sh"
+      ],
+      "check": "verification/ticket-start/check.sh",
+      "setup": "Java 11 or later and tla2tools.jar, as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes a few seconds.",
+      "assumptions": "verification/ticket-start/README.md",
+      "pin": "3f3edac505d3fb58787a3fd726eab1e21edccf27"
+    },
+    {
+      "id": "design-handoff",
+      "title": "Design-to-engineering handoff",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/design_stage.rs",
+        "apps/server/src/domain/design_agent.rs",
+        "apps/server/src/domain/design_tickets.rs",
+        "apps/server/src/domain/design_commands.rs",
+        "apps/server/src/routes/canvas.rs"
+      ],
+      "files": [
+        "verification/design-handoff/**",
+        "verification/tlc-check.sh"
+      ],
+      "check": "verification/design-handoff/check.sh",
+      "setup": "Java 11 or later and tla2tools.jar, as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes a few seconds.",
+      "assumptions": "verification/design-handoff/README.md",
+      "pin": "3f3edac505d3fb58787a3fd726eab1e21edccf27"
+    },
+    {
+      "id": "workstream-follow-ups",
+      "title": "Workstream follow-ups",
+      "kind": "tla+",
+      "covers": [
+        "apps/server/src/domain/workstream_messages.rs",
+        "apps/server/src/domain/tasks.rs",
+        "apps/server/src/domain/run_completion.rs",
+        "apps/server/src/domain/chat_engine.rs"
+      ],
+      "files": [
+        "verification/continuation/**",
+        "verification/tlc-check.sh"
+      ],
+      "check": "verification/continuation/check.sh",
+      "setup": "Java 11 or later and tla2tools.jar, as verification/leases/README.md says (JAVA and TLA2TOOLS name them). The full check takes a few seconds.",
+      "assumptions": "verification/continuation/README.md",
+      "pin": "3f3edac505d3fb58787a3fd726eab1e21edccf27"
     }
   ]
 }

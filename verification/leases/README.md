@@ -30,8 +30,9 @@ verification/leases/check.sh            # every check, about 2.5 minutes on 16 c
 verification/leases/check.sh fixed      # one check
 ```
 
-Each line says whether the check passed or which rule broke, and in how many
-steps. TLC's full output, with the counterexample, is in
+The checks are listed in [`checks`](checks), which
+[`../tlc-check.sh`](../tlc-check.sh) runs. Each line says whether the check
+passed or which rule broke, and in how many steps. TLC's full output, with the counterexample, is in
 `verification/leases/out/<check>.out` (git-ignored). TLC searches breadth
 first and stops at the first broken rule, so the trace is a shortest one.
 The traces from the pilot run are in [`traces/`](traces).
