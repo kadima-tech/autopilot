@@ -84,7 +84,7 @@ async fn an_approve_and_a_deny_at_once_settle_on_one_answer() {
     assert_eq!(state[0]["resolved"], 1, "one answer is recorded: {state} {answers:?}");
     let expected_run = if state[0]["approval"] == "approved" { "queued" } else { "cancelled" };
     assert_eq!(state[0]["run"], expected_run, "the run follows the recorded answer: {state}");
-    assert!(answers.iter().any(|answer| answer["error"] == "Approval already resolved"), "{answers:?}");
+    assert_eq!(answers.iter().filter(|answer| answer["ok"] == true).count(), 1, "the other answer is refused: {answers:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
