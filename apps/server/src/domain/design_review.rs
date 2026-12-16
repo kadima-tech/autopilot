@@ -25,6 +25,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::{node_row, stored_json};
+use crate::domain::design_stage::has_active_turn;
 use crate::domain::design_tickets::ensure_legacy_design_reviews_migrated;
 use crate::domain::ids::new_id;
 use crate::domain::model_selection::{catalog_for_adapter, catalogs_from_runtimes};
@@ -997,14 +998,6 @@ async fn review_result(db: &PgPool, review_id: &str) -> anyhow::Result<Value> {
         Some(review) => json!({ "review": review }),
         None => json!({}),
     })
-}
-
-async fn has_active_turn(db: &PgPool, review_id: &str) -> sqlx::Result<bool> {
-    Ok(sqlx::query("select id from chat_turns where review_id = $1 and status in ('queued','running')")
-        .bind(review_id)
-        .fetch_optional(db)
-        .await?
-        .is_some())
 }
 
 /// Earlier versions stay as they are.

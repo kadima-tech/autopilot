@@ -1,0 +1,13 @@
+# Design-to-engineering handoff checks: verification/tlc-check.sh reads this file (see its header).
+# `fixed` is the code after this change. Each finding-* check turns one fix off
+# and must break the rule that fix restores.
+spec=DesignHandoff
+constants=FixLockReview = TRUE; FixCancelled = TRUE
+rules=TypeOK HandedOffOnce HandoffIsFinal HandedOffTicketIsDone NoTurnAfterHandoff CancelledTicketStaysCancelled
+options=-deadlock
+fixed||all|pass
+as-is|FixLockReview = FALSE; FixCancelled = FALSE|all|any
+finding-stage-reopens-handoff|FixLockReview = FALSE|HandoffIsFinal|HandoffIsFinal
+finding-ticket-reopened-after-handoff|FixLockReview = FALSE|HandedOffTicketIsDone|HandedOffTicketIsDone
+finding-turn-after-handoff|FixLockReview = FALSE|NoTurnAfterHandoff|NoTurnAfterHandoff
+finding-cancelled-ticket-handed-off|FixCancelled = FALSE|CancelledTicketStaysCancelled|CancelledTicketStaysCancelled

@@ -1,0 +1,12 @@
+# Workstream follow-up checks: verification/tlc-check.sh reads this file (see its header).
+# `fixed` is the code after this change. Each finding-* check turns one fix off
+# and must break the rule that fix restores.
+spec=Continuation
+constants=FixQueuedStart = TRUE; FixSerial = TRUE
+rules=TypeOK OneWorkingRun AppliedOnce NoLostMessage
+options=-deadlock
+fixed||all|pass
+as-is|FixQueuedStart = FALSE; FixSerial = FALSE|all|any
+finding-two-follow-up-runs|FixQueuedStart = FALSE|OneWorkingRun|OneWorkingRun
+finding-message-applied-twice|FixQueuedStart = FALSE|AppliedOnce|AppliedOnce
+finding-message-lost-mid-start|FixSerial = FALSE|NoLostMessage|NoLostMessage

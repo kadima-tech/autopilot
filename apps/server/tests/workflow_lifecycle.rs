@@ -1,9 +1,11 @@
 mod support;
 
+use std::sync::Arc;
+
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::{start, Database, Server};
+use support::{lock_waiters, start, Database, Server};
 
 async fn run(db: &PgPool, statements: &[&str]) {
     for statement in statements {
@@ -106,4 +108,44 @@ async fn every_ticket_start_goes_through_the_projects_workflow() {
     drop(server);
     db.close().await;
     database.close().await;
+}
+
+/// `OneDiscoveryAtATime` in `verification/ticket-start`.
+#[tokio::test(flavor = "multi_thread")]
+async fn starting_a_ticket_again_while_discovery_judges_it_queues_no_second_turn() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db).await;
+
+    let start_it = json!({ "projectId": "proj_disc", "projectTaskId": "ptask_disc", "title": "Move webhooks", "adapter": "scripted" });
+    let first = command(&server, "task.create", start_it.clone()).await;
+    assert_eq!(first["startState"], "workflow", "{first}");
+    let again = command(&server, "task.create", start_it).await;
+    assert_eq!(again["startState"], "workflow", "{again}");
+    assert_eq!(discovery_turns(&db, "ptask_disc").await, 1, "the second start waits on the first discovery");
+}
+
+/// `CancelledTicketGetsNoWorker` in `verification/ticket-start`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_racing_a_cancel_starts_no_worker() {
+    let Some(database) = Database::open().await else { return };
+    let server = Arc::new(start(&database.data_dir(), &database.url).await);
+    let db = database.pool().await;
+    seed(&db).await;
+
+    let mut held = db.begin().await.unwrap();
+    sqlx::query("select id from project_tasks where id = 'ptask_plain' for update").execute(&mut *held).await.unwrap();
+    let starting = {
+        let server = server.clone();
+        let body = json!({ "type": "task.create", "payload": { "projectId": "proj_plain", "projectTaskId": "ptask_plain", "title": "Add search", "adapter": "scripted" } });
+        tokio::spawn(async move { server.call("POST", "/api/commands", Some(&body)).await })
+    };
+    lock_waiters(&db, "project_tasks", 1).await;
+    sqlx::query("update project_tasks set status = 'cancelled' where id = 'ptask_plain'").execute(&mut *held).await.unwrap();
+    held.commit().await.unwrap();
+    let answer = starting.await.unwrap();
+
+    let status: String = sqlx::query_scalar("select status from project_tasks where id = 'ptask_plain'").fetch_one(&db).await.unwrap();
+    assert_eq!((status.as_str(), workstreams(&db, "ptask_plain").await), ("cancelled", 0), "{answer:?}");
 }

@@ -10,6 +10,7 @@ use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
 
+use crate::domain::approval_resolution::{claim_decision, release_claim, ALREADY_RESOLVED};
 use crate::domain::board_start::{start_project_task, Overrides};
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
@@ -311,24 +312,23 @@ pub(crate) async fn answer_choice(
     let Some(task_id) = scope.get("projectTaskId").and_then(Value::as_str).map(str::to_string) else {
         return Ok(Err("This choice names no ticket".into()));
     };
+    let decision = if approved { "approved" } else { "denied" };
+    if !claim_decision(reach.db, &approval_id, decision, note, actor).await? {
+        return Ok(Err(ALREADY_RESOLVED.into()));
+    }
     let mut recorded = None;
     let mut chosen = None;
     if approved {
         let (discovery, message) = match choose_option(reach, &task_id, option, note, actor).await? {
             Ok(chosen) => chosen,
-            Err(error) => return Ok(Err(error)),
+            Err(error) => {
+                release_claim(reach.db, &approval_id, decision).await?;
+                return Ok(Err(error));
+            }
         };
         chosen = Some(choice_answer(&discovery, note));
         recorded = Some(json!({ "projectTaskId": task_id, "status": discovery.status, "message": message }));
     }
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(&approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor)
-        .execute(reach.db)
-        .await?;
     let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
     if let Some(note) = note {
         resolved["note"] = json!(note);

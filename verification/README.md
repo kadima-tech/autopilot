@@ -22,7 +22,19 @@ Add an entry to `models.json` (version 1):
 | `assumptions` | The file that states what the model assumes; re-checked against every change to the covered paths. |
 | `pin` | The commit the model was last confirmed against. Move it, in the same change as the code, when you confirm the model still matches. |
 
-Worker leasing ([`leases/`](leases/README.md)) is the first registration.
+| Model | What it checks |
+|---|---|
+| [`leases/`](leases/README.md) | A run's lease between the control plane and its workers. |
+| [`approvals/`](approvals/README.md) | Engineering approvals: one answer per approval, a cancelled or denied run never runs, auto-merge waits only on approvals someone can answer. |
+| [`ticket-start/`](ticket-start/README.md) | Product to engineering: a ticket start, its discovery turn and a cancel. |
+| [`design-handoff/`](design-handoff/README.md) | Design to engineering: a design review's approval and handoff against a stage run and a cancel. |
+| [`continuation/`](continuation/README.md) | Engineering follow-ups: messages to a workstream start one run at a time, each message once. |
+| [`delivery/`](delivery/README.md) | Engineering to product: from a run's end to its pull request merged and its ticket Done. |
+
+Each model directory holds the spec, a `checks` file and a `check.sh` that
+hands both to [`tlc-check.sh`](tlc-check.sh), which writes TLC's
+configuration, runs it and prints the lines below. Its header describes the
+`checks` format.
 
 ## What a run reports
 

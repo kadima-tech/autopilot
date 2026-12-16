@@ -1,0 +1,23 @@
+# Worker lease checks: verification/tlc-check.sh reads this file (see its header).
+# Today's code keys the worker's turns by lease (FixKeyByLease, #931) and
+# finishes a taken completion in recover (FixRecoverFinished, #930).
+# The finding-stale/adopt checks put the worker back as it was before #931.
+# The mutations run on the "fixed" model, so the rule they break is theirs alone.
+# M3b is a documented miss (see README): it must keep passing until the model
+# can see the guard, and a change in that is drift too.
+spec=WorkerLease
+constants=Workers = {w1, w2}; MaxRecoveries = 2; MaxWorkerRestarts = 1; MaxServerRestarts = 1; MaxDisconnects = 1; Mutation = "none"; FixKeyByLease = TRUE; FixRecoverFinished = TRUE
+rules=TypeOK OneActiveLease StaleWritesRejected CompletedRunNotRerun PlatformNeverEndsARun NoWorkLost HeldLeaseIsRunning
+constraint=Bounded
+fixed||all|pass
+as-is|FixRecoverFinished = FALSE|all|CompletedRunNotRerun
+finding-rerun-after-restart|FixRecoverFinished = FALSE|all|CompletedRunNotRerun
+finding-stale-cancels-new-turn|FixKeyByLease = FALSE|PlatformNeverEndsARun|PlatformNeverEndsARun
+finding-adopt-by-run-id|FixKeyByLease = FALSE|HeldLeaseIsRunning|HeldLeaseIsRunning
+M1_disconnect_expires|Mutation = "M1_disconnect_expires"|all|PlatformNeverEndsARun
+M2_adopt_any|Mutation = "M2_adopt_any"|all|HeldLeaseIsRunning
+M3_complete_two_steps|Mutation = "M3_complete_two_steps"|all|HeldLeaseIsRunning
+M3_complete_two_steps-rerun|Mutation = "M3_complete_two_steps"|CompletedRunNotRerun|CompletedRunNotRerun
+M3b_expire_no_held_guard|Mutation = "M3b_expire_no_held_guard"|all|pass
+M4_shutdown_cancels|Mutation = "M4_shutdown_cancels"|all|NoWorkLost
+S_fence_ignores_epoch|Mutation = "S_fence_ignores_epoch"|all|StaleWritesRejected

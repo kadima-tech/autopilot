@@ -656,11 +656,7 @@ async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &
     if archived {
         anyhow::bail!("This workstream is archived; restore it before asking its worker.");
     }
-    let busy: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id=$1 and status in ('queued','leased','running','recovering','pending_approval') limit 1")
-        .bind(&workstream)
-        .fetch_optional(db)
-        .await?;
-    if busy.is_some() {
+    if crate::domain::tasks::working_run(db, &workstream).await?.is_some() {
         return Ok(None);
     }
     let question: String = exchange.try_get("question")?;

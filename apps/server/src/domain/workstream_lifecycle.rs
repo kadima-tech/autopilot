@@ -198,7 +198,7 @@ pub async fn open_change(reach: &Reach<'_>, workstream_id: &str, payload: OpenCh
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
     if let Some(url) = ws.get("pr_url").filter(|url| js::truthy(Some(url))) {
-        return Ok(Err(format!("A change request is already open: {}", js::to_string(Some(url)).unwrap_or_default())));
+        return Ok(Err(already_open(&js::to_string(Some(url)).unwrap_or_default())));
     }
     let Some(repo_id) = present(&ws, "repo_id") else { return Ok(Err("No repository linked to this workstream".into())) };
     let Some(repo) = row(db, "repos", repo_id).await? else { return Ok(Err("Unknown repository".into())) };
@@ -213,6 +213,17 @@ pub async fn open_change(reach: &Reach<'_>, workstream_id: &str, payload: OpenCh
     let requested = requested_change(db, &text(&latest, "id")).await?.map(|(requested, _)| requested).unwrap_or_default();
     let change = RequestedChange { title: payload.title.or(requested.title), body: payload.body.or(requested.body), draft: payload.draft.or(requested.draft) };
     open_change_for(reach, &ws, &latest, change, payload.provider.as_deref(), actor_id).await
+}
+
+const ALREADY_OPEN: &str = "A change request is already open: ";
+
+fn already_open(url: &str) -> String {
+    format!("{ALREADY_OPEN}{url}")
+}
+
+async fn workstream_done(db: &PgPool, workstream_id: &str) -> sqlx::Result<bool> {
+    let status: Option<Option<String>> = sqlx::query_scalar("select status from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await?;
+    Ok(status.flatten().as_deref() == Some("done"))
 }
 
 /// Checks the branch, pushes it and opens the change request, then tells the board and the workflow.
@@ -284,13 +295,20 @@ pub async fn open_change_for(
     let draft = with_ticket(db, reach.host, draft, ws, slug.as_deref()).await?;
     let repo_ref = json!({ "slug": slug.clone().map_or_else(|| repo.get("name").cloned().unwrap_or(Value::Null), Value::String), "remoteUrl": remote_url });
     let request = json!({ "repo": repo_ref, "head": branch, "base": ws.get("base_branch"), "title": draft.title, "body": draft.body, "draft": draft.draft });
+    let workstream_id = text(ws, "id");
+    let mut opening = db.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 1))").bind(&workstream_id).execute(&mut *opening).await?;
+    let opened_meanwhile: Option<Option<String>> = sqlx::query_scalar("select pr_url from workstreams where id = $1").bind(&workstream_id).fetch_optional(&mut *opening).await?;
+    if let Some(url) = opened_meanwhile.flatten().filter(|url| !url.is_empty()) {
+        return Ok(Err(already_open(&url)));
+    }
     let change = match reach.host.forge_call(&forge.id, "createChangeRequest", json!([request])).await {
         Ok(change) => change,
         Err(error) => return Ok(Err(error.message)),
     };
-    let workstream_id = text(ws, "id");
     let opened = json!({ "provider": change["provider"], "number": change["number"], "url": change["url"], "head": branch, "base": ws.get("base_branch") });
     append(db, &workstream_id, &[("change.opened", opened)], actor_id).await?;
+    opening.commit().await?;
     if advance_project_task_for_delivery(db, present(ws, "project_task_id"), "in_review").await? {
         board_changed(db).await?;
     }
@@ -326,6 +344,9 @@ async fn publish_change_event(
     let remote_url = text(repo, "remote_url");
     let branch = text(ws, "branch");
     let project_id = text(ws, "project_id");
+    if workstream_done(reach.db, &text(ws, "id")).await? {
+        return Ok(());
+    }
     let delivered = async {
         let provider = provider_of(reach.host, ws, repo, None);
         let paths = changed_paths(reach.host, &provider, &remote_url, number, base.unwrap_or("main"), &branch).await;
@@ -377,6 +398,9 @@ pub async fn record_change_failure(db: &PgPool, run_id: &str, workstream_id: &st
 /// Opens the pull request when a run finishes, or pushes to the open one.
 pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, diffstat: Option<DiffStat>) -> anyhow::Result<()> {
     let db = reach.db;
+    if present(ws, "status") == Some("done") {
+        return Ok(());
+    }
     let Some(repo_id) = present(ws, "repo_id") else { return Ok(()) };
     let Some(repo) = row(db, "repos", repo_id).await? else { return Ok(()) };
     let Some(remote_url) = present(&repo, "remote_url").map(str::to_string) else { return Ok(()) };
@@ -413,6 +437,7 @@ pub async fn auto_open_change(reach: &Reach<'_>, run: &Row, ws: &Row, diffstat: 
     let automatic = requested.is_none();
     match open_change_for(reach, ws, run, requested.unwrap_or_default(), None, "worker").await? {
         Ok(_) => Ok(()),
+        Err(error) if error.starts_with(ALREADY_OPEN) => Ok(()),
         Err(error) => Ok(record_change_failure(db, &run_id, &workstream_id, &error, automatic).await?),
     }
 }

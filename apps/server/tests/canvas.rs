@@ -3,7 +3,7 @@ mod support;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::{start, Database};
+use support::{start, Database, Server};
 
 const APPROVED_CLOSED: &str = "A proposal on this ticket is already approved and handed to engineering.";
 
@@ -20,6 +20,52 @@ fn app_ops() -> Value {
         { "op": "frame.add", "id": "signin", "room": "app", "name": "Sign in", "action": "Continue" },
         { "op": "frame.add", "id": "detail", "room": "app", "name": "Inbox" },
     ])
+}
+
+/// A feature ticket with its design ticket and review in project p1.
+const DESIGN_TICKET: &[&str] = &[
+    "insert into projects (id, name, slug) values ('p1', 'One', 'one')",
+    "insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'Ticket detail v2', 'feature', 'backlog')",
+    "insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog', 'task_f')",
+    "insert into design_reviews (id, project_id, project_task_id, design_for_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', 'task_f', '{}', 'Ticket detail', 'b', 'annotated-spec')",
+    "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch, sort_order) values ('repo_p1', 'p1', 'web', '/mirrors/p1.git', 'https://github.com/acme/p1.git', 'main', 0)",
+];
+
+fn canvas_workflow() -> Value {
+    json!({
+        "version": 1, "name": "Mine", "entry": "planning",
+        "nodes": [
+            { "id": "planning", "title": "Planning", "plugin": "autopilot.planning", "view": "autopilot.planning/view", "agent": "autopilot.planning/pm", "order": 0, "lead": true },
+            { "id": "engineering", "title": "Engineering", "plugin": "autopilot.engineering", "view": "autopilot.engineering/view", "agent": "autopilot.engineering/agent", "order": 1 },
+            { "id": "canvas", "title": "Canvas", "plugin": "autopilot.canvas", "view": "autopilot.canvas/view", "agent": "autopilot.canvas/agent", "order": 2 },
+        ],
+        "links": [{ "from": "planning", "to": "engineering", "trigger": "ticket.ready" }, { "from": "planning", "to": "canvas", "trigger": "design.requested" }],
+    })
+}
+
+async fn configure(db: &PgPool, workflow: &Value) {
+    let configuration = json!({ "workflow": workflow, "planning": { "workerAdapter": "scripted", "autonomy": "delegate" } });
+    sqlx::query("update projects set configuration = $1::jsonb where id = 'p1'").bind(configuration.to_string()).execute(db).await.unwrap();
+}
+
+async fn canvas_post(server: &Server, action: &str, body: Value) -> (u16, Value) {
+    server.call("POST", &format!("/api/canvas/p1/tickets/task_d/{action}"), Some(&body)).await
+}
+
+/// The design ticket with a chosen proposal, in a workflow that carries `design.approved` to Engineering.
+async fn approvable(server: &Server, db: &PgPool) {
+    run(db, DESIGN_TICKET).await;
+    canvas_post(server, "pickup", json!({})).await;
+    let round = json!({ "ops": [{ "op": "room.add", "id": "round_1", "title": "Round 1" }, { "op": "frame.add", "id": "r1p1", "room": "round_1", "name": "Split", "kind": "html", "html": "<h1>Split</h1>" }] });
+    canvas_post(server, "ops", round).await;
+    canvas_post(server, "choose", json!({ "frame": "r1p1" })).await;
+    let mut workflow = canvas_workflow();
+    workflow["links"].as_array_mut().unwrap().push(json!({ "from": "canvas", "to": "engineering", "trigger": "design.approved" }));
+    configure(db, &workflow).await;
+}
+
+async fn handoffs(db: &PgPool) -> i64 {
+    sqlx::query_scalar("select count(*) from design_versions where review_id = 'dr1' and stage = 'handoff'").fetch_one(db).await.unwrap()
 }
 
 fn ids(list: &Value) -> Vec<&str> {
@@ -152,18 +198,8 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
-    run(
-        &db,
-        &[
-            "insert into projects (id, name, slug) values ('p1', 'One', 'one')",
-            "insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'Ticket detail v2', 'feature', 'backlog')",
-            "insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog', 'task_f')",
-            "insert into design_reviews (id, project_id, project_task_id, design_for_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', 'task_f', '{}', 'Ticket detail', 'b', 'annotated-spec')",
-            "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch, sort_order) values ('repo_p1', 'p1', 'web', '/mirrors/p1.git', 'https://github.com/acme/p1.git', 'main', 0)",
-        ],
-    )
-    .await;
-    let post = async |action: &str, body: Value| server.call("POST", &format!("/api/canvas/p1/tickets/task_d/{action}"), Some(&body)).await;
+    run(&db, DESIGN_TICKET).await;
+    let post = async |action: &str, body: Value| canvas_post(&server, action, body).await;
     post("pickup", json!({})).await;
     let round = json!({ "ops": [{ "op": "room.add", "id": "round_1", "title": "Round 1" }, { "op": "frame.add", "id": "r1p1", "room": "round_1", "name": "Split", "kind": "html", "html": "<h1>Split</h1>" }] });
     post("ops", round).await;
@@ -172,20 +208,8 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
     assert!(unchosen["error"].as_str().unwrap().contains("Choose a proposal before approving it"));
     post("choose", json!({ "frame": "r1p1" })).await;
 
-    let mut workflow = json!({
-        "version": 1, "name": "Mine", "entry": "planning",
-        "nodes": [
-            { "id": "planning", "title": "Planning", "plugin": "autopilot.planning", "view": "autopilot.planning/view", "agent": "autopilot.planning/pm", "order": 0, "lead": true },
-            { "id": "engineering", "title": "Engineering", "plugin": "autopilot.engineering", "view": "autopilot.engineering/view", "agent": "autopilot.engineering/agent", "order": 1 },
-            { "id": "canvas", "title": "Canvas", "plugin": "autopilot.canvas", "view": "autopilot.canvas/view", "agent": "autopilot.canvas/agent", "order": 2 },
-        ],
-        "links": [{ "from": "planning", "to": "engineering", "trigger": "ticket.ready" }, { "from": "planning", "to": "canvas", "trigger": "design.requested" }],
-    });
-    let configure = async |workflow: &Value| {
-        let configuration = json!({ "workflow": workflow, "planning": { "workerAdapter": "scripted", "autonomy": "delegate" } });
-        sqlx::query("update projects set configuration = $1::jsonb where id = 'p1'").bind(configuration.to_string()).execute(&db).await.unwrap();
-    };
-    configure(&workflow).await;
+    let mut workflow = canvas_workflow();
+    configure(&db, &workflow).await;
     let (status, refused) = post("approve", json!({})).await;
     assert_eq!(status, 400, "{refused}");
     assert!(refused["error"].as_str().unwrap().contains("Canvas node in this project's workflow is not connected to Engineering"), "{refused}");
@@ -195,7 +219,7 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
     assert_eq!((waiting["ticket"]["chosen"].clone(), waiting["ticket"]["approved"].clone()), (json!("r1p1"), Value::Null));
 
     workflow["links"].as_array_mut().unwrap().push(json!({ "from": "canvas", "to": "engineering", "trigger": "design.approved" }));
-    configure(&workflow).await;
+    configure(&db, &workflow).await;
     let (status, approved) = post("approve", json!({})).await;
     assert_eq!(status, 200, "{approved}");
     assert_eq!(approved["ticket"]["approved"], "r1p1");
@@ -219,4 +243,19 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
     drop(server);
     db.close().await;
     database.close().await;
+}
+
+/// `CancelledTicketStaysCancelled` in `verification/design-handoff`.
+#[tokio::test(flavor = "multi_thread")]
+async fn approving_a_cancelled_design_ticket_leaves_it_cancelled() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    approvable(&server, &db).await;
+    run(&db, &["update project_tasks set status = 'cancelled' where id = 'task_d'"]).await;
+
+    let answer = canvas_post(&server, "approve", json!({})).await;
+
+    let ticket: String = sqlx::query_scalar("select status from project_tasks where id = 'task_d'").fetch_one(&db).await.unwrap();
+    assert_eq!((ticket.as_str(), handoffs(&db).await), ("cancelled", 0), "{answer:?}");
 }

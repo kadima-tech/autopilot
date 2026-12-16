@@ -21,6 +21,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::jev_routing::{choose_model_with_jev, load_jev_credential, JevChoice, JevChoiceInput};
 use crate::domain::model_selection::validate_model_choice;
+use crate::domain::projector::lock_workstream;
 use crate::domain::routing::{resolve_policy_route, PolicyRoute};
 use crate::domain::run_checkpoint::read_run_checkpoint;
 use crate::domain::slug::slugify;
@@ -31,6 +32,8 @@ use crate::stream;
 
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
 const MAX_AUTO_CONTINUES: i64 = 3;
+
+const CANCELLED_TICKET: &str = "Reopen this cancelled planning task before starting a worker";
 
 #[derive(Default)]
 pub struct RoutingContext {
@@ -319,7 +322,7 @@ async fn create_workstream_task_as_owner(
             return Ok(Err("Design tickets run the design loop and never start a worker. Use Start design on the ticket.".into()));
         }
         if text(&ticket, "status") == "cancelled" {
-            return Ok(Err("Reopen this cancelled planning task before starting a worker".into()));
+            return Ok(Err(CANCELLED_TICKET.into()));
         }
         if text(&ticket, "project_id") != project_id {
             return Ok(Err("The planning task belongs to a different project".into()));
@@ -534,6 +537,12 @@ async fn create_workstream_task_as_owner(
     record.insert("confidence".into(), json!(confidence));
 
     let mut tx = db.begin().await?;
+    if let Some(ticket_id) = &project_task_id {
+        let status: Option<Option<String>> = sqlx::query_scalar("select status from project_tasks where id = $1 for update").bind(ticket_id).fetch_optional(&mut *tx).await?;
+        if status.flatten().as_deref() == Some("cancelled") {
+            return Ok(Err(CANCELLED_TICKET.into()));
+        }
+    }
     let (provider, external_id) = match &link {
         Some((_, external_id, provider)) => (Some(provider.clone()), external_id.clone()),
         None => (None, None),
@@ -685,6 +694,19 @@ async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> 
     Ok(closed.into_iter().map(|run_id| ("run.cancelled", json!({ "runId": run_id, "reason": SUPERSEDED_PAUSE_REASON }))).collect())
 }
 
+/// Run statuses a follow-up waits behind.
+pub(crate) const WORKING_RUN_STATUSES: &[&str] = &["pending_approval", "queued", "leased", "running", "recovering"];
+const RUN_WORKING: &str = "A run is already working in this workstream; the message applies when it ends.";
+
+/// The workstream's run that is working or about to.
+pub(crate) async fn working_run(db: impl sqlx::PgExecutor<'_>, workstream_id: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("select id from runs where workstream_id = $1 and status = any($2) order by created_at desc limit 1")
+        .bind(workstream_id)
+        .bind(WORKING_RUN_STATUSES)
+        .fetch_optional(db)
+        .await
+}
+
 /// `startContinuation`: a follow-up run in an existing workstream for `text`,
 /// keeping the previous run's harness and account while the project still
 /// allows it (the ticket's own choice wins), and the previous task's gate.
@@ -793,6 +815,10 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
     let run_id = new_id("run");
 
     let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, workstream_id).await?;
+    if working_run(&mut *tx, workstream_id).await?.is_some() {
+        return Ok(Err(RUN_WORKING.into()));
+    }
     let task_routing = json!({
         "adapter": adapter, "model": model, "policy": policy_name, "reasons": reasons, "mode": routing.mode, "routedBy": routing.routed_by,
         "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
@@ -878,7 +904,7 @@ async fn retry_task_as_owner(db: &PgPool, run_id: &str, actor_id: &str) -> anyho
         drop(conn);
         if parked {
             let mut tx = db.begin().await?;
-            crate::domain::projector::lock_workstream(&mut tx, &workstream_id).await?;
+            lock_workstream(&mut tx, &workstream_id).await?;
             let reopened: Option<String> = sqlx::query_scalar(
                 "update runs set runtime_id = null, error = null, waiting = null, finished_at = null where id = $1 and status = 'stalled' returning id",
             )

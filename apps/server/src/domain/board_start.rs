@@ -198,11 +198,13 @@ pub async fn start_successor(reach: &Reach<'_>, task_id: &str, actor: &str, trig
 
 /// `None` when the ticket does not exist.
 pub async fn start_ticket(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Option<Outcome>> {
-    let status: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
+    let mut tx = reach.db.begin().await?;
+    let status: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1 for update").bind(task_id).fetch_optional(&mut *tx).await?;
     let Some(previous) = status else { return Ok(None) };
     if previous != "in_progress" && previous != "cancelled" {
-        sqlx::query("update project_tasks set status = 'in_progress', updated_at = now() where id = $1").bind(task_id).execute(reach.db).await?;
+        sqlx::query("update project_tasks set status = 'in_progress', updated_at = now() where id = $1").bind(task_id).execute(&mut *tx).await?;
     }
+    tx.commit().await?;
     let outcome = auto_start(reach, task_id, actor, trigger, Some(&previous), overrides).await?;
     board_changed(reach).await?;
     Ok(Some(outcome))

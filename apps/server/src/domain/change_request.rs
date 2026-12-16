@@ -153,22 +153,18 @@ pub async fn with_ticket(db: &PgPool, host: &PluginHost, change: ChangeDraft, ws
 /// Only on a real delivery event; true when it moved.
 pub async fn advance_project_task_for_delivery(db: &PgPool, task_id: Option<&str>, next: &str) -> sqlx::Result<bool> {
     let Some(task_id) = task_id.filter(|id| !id.is_empty()) else { return Ok(false) };
-    let current: Option<Option<String>> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?;
-    let Some(current) = current else { return Ok(false) };
-    let current = current.unwrap_or_default();
     let allowed: &[&str] = if next == "done" { &["backlog", "planned", "in_progress", "in_review"] } else { &["backlog", "planned", "in_progress"] };
-    if current == next || current == "cancelled" || !allowed.contains(&current.as_str()) {
-        return Ok(false);
-    }
-    sqlx::query(
+    let moved: Option<String> = sqlx::query_scalar(
         "update project_tasks set status = $2, sort_order = (select coalesce(max(sort_order), -1) + 1 from project_tasks where status = $2), updated_at = now()
-          where id = $1",
+          where id = $1 and status = any($3) and status <> $2
+          returning id",
     )
     .bind(task_id)
     .bind(next)
-    .execute(db)
+    .bind(allowed)
+    .fetch_optional(db)
     .await?;
-    Ok(true)
+    Ok(moved.is_some())
 }
 
 #[cfg(test)]

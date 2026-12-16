@@ -18,6 +18,7 @@ use crate::db::stored_json;
 use crate::domain::agent_tools::run_is_live;
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
+use crate::domain::projector::lock_workstream;
 use crate::domain::tool_approvals::{append_approval_events, Conversation, AUTO_APPROVED_NOTE, PLANNING_SURFACES};
 use crate::domain::workstream_lifecycle::{append, row, Row};
 use crate::domain::{access_grants, commit_limit, credential_files, discovery_decisions, investigations};
@@ -57,15 +58,43 @@ fn conversation_of(approval: &Row) -> Option<Conversation> {
     approval_chat(approval).or_else(|| present(approval, "review_id").map(|id| Conversation::Review(id.into())))
 }
 
-async fn set_decision(db: &PgPool, approval_id: &str, decision: &str, note: Option<&str>, actor_id: &str) -> sqlx::Result<()> {
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
+/// Takes a pending approval for one answer; false when another answer took it first.
+pub(crate) async fn claim_decision(db: impl sqlx::PgExecutor<'_>, approval_id: &str, decision: &str, note: Option<&str>, actor_id: &str) -> sqlx::Result<bool> {
+    let claimed: Option<String> = sqlx::query_scalar(
+        "update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1 and status = 'pending' returning id",
+    )
+    .bind(approval_id)
+    .bind(decision)
+    .bind(note)
+    .bind(actor_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(claimed.is_some())
+}
+
+/// Gives back a claim whose answer could not be carried out, so the card asks again.
+pub(crate) async fn release_claim(db: impl sqlx::PgExecutor<'_>, approval_id: &str, decision: &str) -> sqlx::Result<()> {
+    sqlx::query("update approvals set status = 'pending', note = null, resolved_at = null, resolved_by = null where id = $1 and status = $2")
         .bind(approval_id)
         .bind(decision)
-        .bind(note)
-        .bind(actor_id)
         .execute(db)
         .await?;
     Ok(())
+}
+
+pub(crate) const ALREADY_RESOLVED: &str = "Approval already resolved";
+
+/// Pending approvals on the workstream that [`resolve`] would still take: a tool call whose run ended, or an execution whose run stopped waiting, can no longer be answered.
+pub async fn waiting_on_a_person(db: &PgPool, workstream_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "select count(*) from approvals a left join runs r on r.id = a.run_id
+          where a.workstream_id = $1 and a.status = 'pending'
+            and not (a.action = 'tool' and coalesce(r.status, '') not in ('leased', 'running'))
+            and not (a.action = 'execute' and coalesce(r.status, '') not in ('pending_approval', 'queued'))",
+    )
+    .bind(workstream_id)
+    .fetch_one(db)
+    .await
 }
 
 async fn run_status(db: &PgPool, run_id: Option<&str>) -> sqlx::Result<Option<String>> {
@@ -119,7 +148,7 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
     let db = reach.db;
     let Some(approval) = row(db, "approvals", approval_id).await? else { return Ok(Err("Unknown approval".into())) };
     if approval.get("status").and_then(Value::as_str) != Some("pending") {
-        return Ok(Err("Approval already resolved".into()));
+        return Ok(Err(ALREADY_RESOLVED.into()));
     }
     let action = approval.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
 
@@ -156,11 +185,16 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         if decision.auto_approve {
             return Ok(Err("Investigation approvals always ask; auto-approve does not apply".into()));
         }
+        if !claim_decision(db, approval_id, decision.word(), decision.note, actor_id).await? {
+            return Ok(Err(ALREADY_RESOLVED.into()));
+        }
         let rule = match investigations::resolve_approval(db, &approval, decision.approved, actor_id, decision.reach, decision.remember).await? {
             Ok(rule) => rule,
-            Err(error) => return Ok(Err(error)),
+            Err(error) => {
+                release_claim(db, approval_id, decision.word()).await?;
+                return Ok(Err(error));
+            }
         };
-        set_decision(db, approval_id, decision.word(), decision.note, actor_id).await?;
         let mut payload = json!({ "approvalId": approval_id, "decision": decision.word() });
         if let Some(note) = decision.note.filter(|note| !note.is_empty()) {
             payload["note"] = json!(note);
@@ -203,16 +237,6 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
     if decision.remember && decision.approved && rule.is_none() {
         return Ok(Err("This approval cannot be remembered".into()));
     }
-    if let Some(rule) = &rule {
-        if let Some(project_id) = approval_project_id(db, &approval).await? {
-            sqlx::query("insert into tool_approval_rules (project_id, rule, created_by) values ($1, $2, $3) on conflict (project_id, rule) do nothing")
-                .bind(&project_id)
-                .bind(rule)
-                .bind(actor_id)
-                .execute(db)
-                .await?;
-        }
-    }
 
     let access_action = ACCESS_APPROVAL_ACTIONS.contains(&action.as_str());
     if access_action {
@@ -221,10 +245,22 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         }
     }
 
+    let rule_project = match &rule {
+        Some(_) => approval_project_id(db, &approval).await?,
+        None => None,
+    };
+    let conversation = conversation_of(&approval);
     // Only an execution approval owns a run; any other records its decision alone.
     let gates_run = action == "execute";
+    let mut tx = db.begin().await?;
+    if let Some(Conversation::Workstream(workstream_id)) = &conversation {
+        lock_workstream(&mut tx, workstream_id).await?;
+    }
     let run = match (gates_run, run_id) {
-        (true, Some(run_id)) => row(db, "runs", run_id).await?,
+        (true, Some(run_id)) => {
+            let run: Option<Value> = sqlx::query_scalar("select to_jsonb(t) from runs t where id = $1").bind(run_id).fetch_optional(&mut *tx).await?;
+            run.and_then(|run| run.as_object().cloned())
+        }
         _ => None,
     };
     if gates_run {
@@ -233,8 +269,17 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
             return Ok(Err("The run is no longer waiting for approval".into()));
         }
     }
-
-    set_decision(db, approval_id, decision.word(), decision.note, actor_id).await?;
+    if !claim_decision(&mut *tx, approval_id, decision.word(), decision.note, actor_id).await? {
+        return Ok(Err(ALREADY_RESOLVED.into()));
+    }
+    if let (Some(rule), Some(project_id)) = (&rule, &rule_project) {
+        sqlx::query("insert into tool_approval_rules (project_id, rule, created_by) values ($1, $2, $3) on conflict (project_id, rule) do nothing")
+            .bind(project_id)
+            .bind(rule)
+            .bind(actor_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let mut resolved = json!({ "approvalId": approval_id, "decision": decision.word() });
     if let Some(note) = decision.note {
         resolved["note"] = json!(note);
@@ -259,15 +304,14 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
             ));
             queued = true;
         } else {
-            sqlx::query("update runs set finished_at = now() where id = $1").bind(run_id).execute(db).await?;
+            sqlx::query("update runs set finished_at = now() where id = $1").bind(run_id).execute(&mut *tx).await?;
             events.push(("run.cancelled", json!({ "runId": approval.get("run_id"), "reason": "approval denied" })));
         }
     }
-    if let Some(conversation) = conversation_of(&approval) {
-        let mut tx = db.begin().await?;
-        append_approval_events(&mut tx, &conversation, run_id, &events, actor_id).await?;
-        tx.commit().await?;
+    if let Some(conversation) = &conversation {
+        append_approval_events(&mut tx, conversation, run_id, &events, actor_id).await?;
     }
+    tx.commit().await?;
     if queued {
         if let Some(hub) = reach.hub {
             hub.wake();
@@ -290,7 +334,9 @@ async fn answer_discovery_access(reach: &Reach<'_>, approval: &Row, decision: &D
     let approval_id = present(approval, "id").unwrap_or_default();
     let workstream_id = present(approval, "workstream_id").unwrap_or("null").to_string();
     let answer = decision.note.map(js::trim).filter(|note| !note.is_empty());
-    set_decision(db, approval_id, decision.word(), answer, actor_id).await?;
+    if !claim_decision(db, approval_id, decision.word(), answer, actor_id).await? {
+        return Ok(Err(ALREADY_RESOLVED.into()));
+    }
     let mut resolved = json!({ "approvalId": approval_id, "decision": decision.word() });
     if let Some(answer) = answer {
         resolved["note"] = json!(answer);

@@ -1,0 +1,14 @@
+# Engineering-to-product delivery checks: verification/tlc-check.sh reads this file (see its header).
+# `fixed` is the code after this change. Each finding-* check turns one fix off
+# and must break the rule that fix restores.
+spec=Delivery
+constants=FixAdvance = TRUE; FixRecordOnce = TRUE; FixDoneFirst = TRUE; FixOpenOnce = TRUE; FixFreshPublish = TRUE
+rules=TypeOK MergeRecordedOnce DoneTicketStaysDone OnePullRequest NoChangeEventAfterMerge MergedTicketIsDone
+options=-deadlock
+fixed||all|pass
+as-is|FixAdvance = FALSE; FixRecordOnce = FALSE; FixDoneFirst = FALSE; FixOpenOnce = FALSE; FixFreshPublish = FALSE|all|any
+finding-ticket-done-then-in-review|FixAdvance = FALSE|DoneTicketStaysDone|DoneTicketStaysDone
+finding-merge-recorded-twice|FixRecordOnce = FALSE|MergeRecordedOnce|MergeRecordedOnce
+finding-restart-leaves-ticket-in-review|FixDoneFirst = FALSE|MergedTicketIsDone|MergedTicketIsDone
+finding-two-pull-requests|FixOpenOnce = FALSE|OnePullRequest|OnePullRequest
+finding-pr-updated-after-merge|FixFreshPublish = FALSE|NoChangeEventAfterMerge|NoChangeEventAfterMerge

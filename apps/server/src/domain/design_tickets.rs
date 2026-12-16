@@ -194,12 +194,13 @@ pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor:
     Ok(Ok(json!({ "taskId": input.task_id })))
 }
 
-/// Last in that column.
+/// Last in that column; a cancelled design ticket keeps its status.
 pub async fn set_design_ticket_status(conn: &mut sqlx::PgConnection, task_id: &str, status: &str) -> sqlx::Result<()> {
     let Some(task) = sqlx::query("select kind, status from project_tasks where id = $1").bind(task_id).fetch_optional(&mut *conn).await? else {
         return Ok(());
     };
-    if task.try_get::<Option<String>, _>("kind")?.as_deref() != Some("design") || task.try_get::<Option<String>, _>("status")?.as_deref() == Some(status) {
+    let current = task.try_get::<Option<String>, _>("status")?;
+    if task.try_get::<Option<String>, _>("kind")?.as_deref() != Some("design") || matches!(current.as_deref(), Some(now) if now == status || now == "cancelled") {
         return Ok(());
     }
     let sort_order = next_order(&mut *conn, status).await?;
