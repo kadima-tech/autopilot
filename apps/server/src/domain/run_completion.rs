@@ -411,53 +411,15 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         }
     }
 
-    apply_queued_messages(db, &run).await?;
+    if let Some(Err(error)) = crate::domain::workstream_messages::start_queued_messages(db, &workstream_id, "user", "work").await? {
+        eprintln!("[server] the messages queued during run {run_id} could not start the next turn: {error}");
+    }
     if let Some(task_id) = ws.as_ref().and_then(|ws| ws.get("project_task_id")).and_then(Value::as_str).filter(|id| !id.is_empty()) {
         if let Err(err) = crate::plugins::discovery::settle_stopped(db, Some(task_id), 0.0).await {
             eprintln!("[server] could not settle the discovery of {task_id} after run {run_id}: {err:#}");
         }
     }
     let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
-    Ok(())
-}
-
-/// Messages recorded after the run began become the next turn.
-async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
-    let since: Option<i64> = sqlx::query_scalar("select min(seq)::bigint from events where run_id = $1").bind(run.get("id").and_then(Value::as_str)).fetch_one(db).await?;
-    let Some(since) = since.filter(|seq| *seq > 0) else { return Ok(()) };
-    let workstream_id = text(run, "workstream_id");
-    let pending: Vec<Value> =
-        sqlx::query_scalar("select payload from events where workstream_id = $1 and type = 'user.message' and seq >= $2 order by seq asc").bind(&workstream_id).bind(since).fetch_all(db).await?;
-    let mut texts = Vec::new();
-    let mut attachments: Vec<(String, Value)> = Vec::new();
-    for payload in pending.iter().map(stored_json) {
-        let text = js::trim(&js::to_string(payload.get("text").filter(|text| !text.is_null())).unwrap_or_default()).to_string();
-        if !text.is_empty() {
-            texts.push(text);
-        }
-        for attachment in payload.get("attachments").and_then(Value::as_array).into_iter().flatten() {
-            let Some(id) = attachment.get("id").filter(|id| js::truthy(Some(id))).and_then(|id| js::to_string(Some(id))) else { continue };
-            let field = |key: &str, fallback: &str| js::to_string(attachment.get(key).filter(|value| !value.is_null())).unwrap_or_else(|| fallback.into());
-            let reference = json!({
-                "id": id,
-                "name": field("name", "image"),
-                "mimeType": field("mimeType", "image/png"),
-                "size": js::to_number(attachment.get("size").filter(|size| !size.is_null()).or(Some(&json!(0)))),
-            });
-            match attachments.iter_mut().find(|(seen, _)| *seen == id) {
-                Some(entry) => entry.1 = reference,
-                None => attachments.push((id, reference)),
-            }
-        }
-    }
-    let text = texts.join("\n\n");
-    if text.is_empty() && attachments.is_empty() {
-        return Ok(());
-    }
-    let attachments: Vec<Value> = attachments.into_iter().map(|(_, reference)| reference).collect();
-    if let Err(error) = crate::domain::tasks::start_continuation(db, &workstream_id, &text, "user", &attachments, "work").await? {
-        eprintln!("[server] the messages queued during run {} could not start the next turn: {error}", lifecycle::text(run, "id"));
-    }
     Ok(())
 }
 

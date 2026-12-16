@@ -4,14 +4,13 @@ use autopilot_contracts::stream::cancel_run as stream_cancel_run;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
-use crate::domain::attachments::{insert_attachment, prepare_attachments, ImageInput};
+use crate::db::stored_json;
+use crate::domain::attachments::{insert_attachment, prepare_attachments, ImageInput, PreparedAttachment};
 use crate::domain::projector::lock_workstream;
 use crate::domain::store::append_workstream;
-use crate::domain::tasks::start_continuation;
+use crate::domain::tasks::{start_continuation, WORKING_RUN_STATUSES};
 use crate::domain::worker_hub::WorkerHub;
 use crate::stream;
-
-const ACTIVE: &[&str] = &["pending_approval", "queued", "leased", "running"];
 
 fn image_inputs(attachments: &[Value]) -> Vec<ImageInput> {
     let text = |value: &Value, key: &str| match value.get(key) {
@@ -50,15 +49,34 @@ pub async fn message_workstream(
         return Ok(Err("Message text or an image is required".into()));
     }
     let refs: Vec<Value> = prepared.iter().map(|attachment| attachment.reference()).collect();
+    let message = Message { text: &text, prepared: &prepared, refs: &refs, actor_id, interrupt, mode, annotation };
+    let serial = hold_starts(db, workstream_id).await?;
+    let answer = record_and_start(hub, workstream_id, &message).await;
+    serial.commit().await?;
+    answer
+}
+
+struct Message<'a> {
+    text: &'a str,
+    prepared: &'a [PreparedAttachment],
+    refs: &'a [Value],
+    actor_id: &'a str,
+    interrupt: bool,
+    mode: &'a str,
+    annotation: &'a Map<String, Value>,
+}
+
+async fn record_and_start(hub: &WorkerHub, workstream_id: &str, message: &Message<'_>) -> Result<Result<Value, String>> {
+    let db = hub.db();
+    let Message { text, prepared, refs, actor_id, interrupt, mode, annotation } = *message;
+    let data_dir = &hub.run_context().data_dir;
     let latest: Option<(String, String)> = sqlx::query_as("select id, status from runs where workstream_id = $1 order by created_at desc limit 1")
         .bind(workstream_id)
         .fetch_optional(db)
         .await?;
-    let active = latest.as_ref().filter(|(_, status)| ACTIVE.contains(&status.as_str())).map(|(id, _)| id.clone());
-
-    let data_dir = &hub.run_context().data_dir;
     let mut tx = db.begin().await?;
-    for attachment in &prepared {
+    let active = latest.as_ref().filter(|(_, status)| WORKING_RUN_STATUSES.contains(&status.as_str())).map(|(id, _)| id.clone());
+    for attachment in prepared {
         insert_attachment(&mut tx, data_dir, attachment, workstream_id, None, None).await?;
     }
     let mut payload = annotation.clone();
@@ -74,24 +92,91 @@ pub async fn message_workstream(
 
     if let Some(run_id) = active {
         if !interrupt {
-            return Ok(Ok(json!({
-                "queued": true,
-                "workstreamId": workstream_id,
-                "attachmentCount": refs.len(),
-                "note": "Recorded — applies when the current turn ends.",
-            })));
+            return Ok(Ok(queued(workstream_id, refs.len())));
         }
         stop_for_steering(db, workstream_id, &run_id, actor_id).await?;
         return Ok(Ok(json!({ "interrupted": true, "workstreamId": workstream_id, "runId": run_id, "attachmentCount": refs.len() })));
     }
 
-    let started = start_continuation(db, workstream_id, &text, actor_id, &refs, mode).await?;
+    let started = match latest {
+        None => Some(start_continuation(db, workstream_id, text, actor_id, refs, mode).await?),
+        Some(_) => start_queued_held(db, workstream_id, actor_id, mode).await?,
+    };
     hub.wake();
+    let Some(started) = started else { return Ok(Ok(queued(workstream_id, refs.len()))) };
     Ok(started.map(|mut result| {
         result["attachments"] = json!(refs);
         result["queued"] = json!(false);
         result
     }))
+}
+
+fn queued(workstream_id: &str, attachment_count: usize) -> Value {
+    json!({
+        "queued": true,
+        "workstreamId": workstream_id,
+        "attachmentCount": attachment_count,
+        "note": "Recorded — applies when the current turn ends.",
+    })
+}
+
+/// Held while a message is recorded and its run started, and while a finished run starts the next one,
+/// so no message is recorded between a start reading the queued messages and inserting their run.
+async fn hold_starts(db: &PgPool, workstream_id: &str) -> Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut serial = db.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 2))").bind(workstream_id).execute(&mut *serial).await?;
+    Ok(serial)
+}
+
+/// The messages recorded since the workstream's latest run began start one follow-up run, unless a run is working.
+pub(crate) async fn start_queued_messages(db: &PgPool, workstream_id: &str, actor_id: &str, mode: &str) -> Result<Option<Result<Value, String>>> {
+    let serial = hold_starts(db, workstream_id).await?;
+    let started = start_queued_held(db, workstream_id, actor_id, mode).await;
+    serial.commit().await?;
+    started
+}
+
+async fn start_queued_held(db: &PgPool, workstream_id: &str, actor_id: &str, mode: &str) -> Result<Option<Result<Value, String>>> {
+    let latest: Option<(String, String)> = sqlx::query_as("select id, status from runs where workstream_id = $1 order by created_at desc limit 1")
+        .bind(workstream_id)
+        .fetch_optional(db)
+        .await?;
+    let Some((run_id, status)) = latest else { return Ok(None) };
+    if WORKING_RUN_STATUSES.contains(&status.as_str()) {
+        return Ok(None);
+    }
+    let since: Option<i64> = sqlx::query_scalar("select min(seq)::bigint from events where run_id = $1").bind(&run_id).fetch_one(db).await?;
+    let Some(since) = since.filter(|seq| *seq > 0) else { return Ok(None) };
+    let pending: Vec<Value> =
+        sqlx::query_scalar("select payload from events where workstream_id = $1 and type = 'user.message' and seq >= $2 order by seq asc").bind(workstream_id).bind(since).fetch_all(db).await?;
+    let mut texts = Vec::new();
+    let mut attachments: Vec<(String, Value)> = Vec::new();
+    for payload in pending.iter().map(stored_json) {
+        let text = js::trim(&js::to_string(payload.get("text").filter(|text| !text.is_null())).unwrap_or_default()).to_string();
+        if !text.is_empty() {
+            texts.push(text);
+        }
+        for attachment in payload.get("attachments").and_then(Value::as_array).into_iter().flatten() {
+            let Some(id) = attachment.get("id").filter(|id| js::truthy(Some(id))).and_then(|id| js::to_string(Some(id))) else { continue };
+            let field = |key: &str, fallback: &str| js::to_string(attachment.get(key).filter(|value| !value.is_null())).unwrap_or_else(|| fallback.into());
+            let reference = json!({
+                "id": id,
+                "name": field("name", "image"),
+                "mimeType": field("mimeType", "image/png"),
+                "size": js::to_number(attachment.get("size").filter(|size| !size.is_null()).or(Some(&json!(0)))),
+            });
+            match attachments.iter_mut().find(|(seen, _)| *seen == id) {
+                Some(entry) => entry.1 = reference,
+                None => attachments.push((id, reference)),
+            }
+        }
+    }
+    let text = texts.join("\n\n");
+    if text.is_empty() && attachments.is_empty() {
+        return Ok(None);
+    }
+    let attachments: Vec<Value> = attachments.into_iter().map(|(_, reference)| reference).collect();
+    Ok(Some(start_continuation(db, workstream_id, &text, actor_id, &attachments, mode).await?))
 }
 
 /// The `run_steering_interrupts` row is the flag; the completion records the cancellation, so only the stop request is recorded here.
