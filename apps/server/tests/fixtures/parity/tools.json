@@ -800,6 +800,105 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_stategraph",
+              "toolKey": "autopilot.formal-verification.stategraph",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_stategraph",
+              "toolKey": "autopilot.formal-verification.stategraph",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_stategraph",
+          "key": "autopilot.formal-verification.stategraph",
+          "name": "Draw a statechart",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "One linked repository's name.",
+              "name": "repository",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The base branch.",
+              "name": "base",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The branch to compare with its base.",
+              "name": "head",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:stategraph",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+              "name": "Draw a statechart",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "One linked repository's name.",
+                  "name": "repository",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The base branch.",
+                  "name": "base",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The branch to compare with its base.",
+                  "name": "head",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:stategraph",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
           "executable": true,
           "grants": [
@@ -1744,6 +1843,104 @@
               "name": "Read project context",
               "parameters": [],
               "permission": "planning:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_graphs",
+          "key": "autopilot.formal-verification.graphs",
+          "name": "Read statecharts",
+          "parameters": [
+            {
+              "description": "One run's id, for its full charts.",
+              "name": "id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Only runs of this workstream.",
+              "name": "workstreamId",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Only runs of this pull request.",
+              "name": "number",
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "permission": "formal:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+              "name": "Read statecharts",
+              "parameters": [
+                {
+                  "description": "One run's id, for its full charts.",
+                  "name": "id",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Only runs of this workstream.",
+                  "name": "workstreamId",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Only runs of this pull request.",
+                  "name": "number",
+                  "required": false,
+                  "type": "number"
+                }
+              ],
+              "permission": "formal:read",
               "secretRef": null,
               "version": 1.0
             }
@@ -3664,6 +3861,105 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_stategraph",
+              "toolKey": "autopilot.formal-verification.stategraph",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_stategraph",
+              "toolKey": "autopilot.formal-verification.stategraph",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_stategraph",
+          "key": "autopilot.formal-verification.stategraph",
+          "name": "Draw a statechart",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "One linked repository's name.",
+              "name": "repository",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The base branch.",
+              "name": "base",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The branch to compare with its base.",
+              "name": "head",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:stategraph",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+              "name": "Draw a statechart",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "One linked repository's name.",
+                  "name": "repository",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The base branch.",
+                  "name": "base",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The branch to compare with its base.",
+                  "name": "head",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:stategraph",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
           "executable": true,
           "grants": [
@@ -4608,6 +4904,104 @@
               "name": "Read project context",
               "parameters": [],
               "permission": "planning:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_graphs",
+          "key": "autopilot.formal-verification.graphs",
+          "name": "Read statecharts",
+          "parameters": [
+            {
+              "description": "One run's id, for its full charts.",
+              "name": "id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Only runs of this workstream.",
+              "name": "workstreamId",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Only runs of this pull request.",
+              "name": "number",
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "permission": "formal:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+              "name": "Read statecharts",
+              "parameters": [
+                {
+                  "description": "One run's id, for its full charts.",
+                  "name": "id",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Only runs of this workstream.",
+                  "name": "workstreamId",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Only runs of this pull request.",
+                  "name": "number",
+                  "required": false,
+                  "type": "number"
+                }
+              ],
+              "permission": "formal:read",
               "secretRef": null,
               "version": 1.0
             }
@@ -5884,6 +6278,19 @@
           "version": 1.0
         },
         {
+          "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.graphs",
+          "key": "autopilot.formal-verification.graphs",
+          "name": "Read statecharts",
+          "permission": "formal:read",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_graphs",
+          "version": 1.0
+        },
+        {
           "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
           "grantId": "<generated>",
           "handler": "autopilot.formal-verification.list",
@@ -5907,6 +6314,19 @@
           "scopeKind": "role",
           "secretRef": null,
           "toolId": "tool_autopilot_formal_verification_scan",
+          "version": 1.0
+        },
+        {
+          "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.stategraph",
+          "key": "autopilot.formal-verification.stategraph",
+          "name": "Draw a statechart",
+          "permission": "formal:stategraph",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_stategraph",
           "version": 1.0
         },
         {
@@ -6639,6 +7059,19 @@
           "version": 1.0
         },
         {
+          "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.graphs",
+          "key": "autopilot.formal-verification.graphs",
+          "name": "Read statecharts",
+          "permission": "formal:read",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_graphs",
+          "version": 1.0
+        },
+        {
           "description": "Read the project's registered formal models, the latest after-run checks (pass, warn or stale per model, with drift and broken assumptions), the ranked shortlist of candidates for new models and the upkeep time per model against the one-hour budget.",
           "grantId": "<generated>",
           "handler": "autopilot.formal-verification.list",
@@ -6662,6 +7095,19 @@
           "scopeKind": "role",
           "secretRef": null,
           "toolId": "tool_autopilot_formal_verification_scan",
+          "version": 1.0
+        },
+        {
+          "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+          "grantId": "<generated>",
+          "handler": "autopilot.formal-verification.stategraph",
+          "key": "autopilot.formal-verification.stategraph",
+          "name": "Draw a statechart",
+          "permission": "formal:stategraph",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_formal_verification_stategraph",
           "version": 1.0
         },
         {
@@ -7762,6 +8208,105 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_stategraph",
+              "toolKey": "autopilot.formal-verification.stategraph",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_stategraph",
+              "toolKey": "autopilot.formal-verification.stategraph",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_stategraph",
+          "key": "autopilot.formal-verification.stategraph",
+          "name": "Draw a statechart",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "One linked repository's name.",
+              "name": "repository",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The base branch.",
+              "name": "base",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The branch to compare with its base.",
+              "name": "head",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "formal:stategraph",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a Formal statechart run that reads the project's repositories, models how the code moves between states and draws it. With base and head it compares a branch with its base. It reads and reports; it changes nothing.",
+              "name": "Draw a statechart",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "One linked repository's name.",
+                  "name": "repository",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The base branch.",
+                  "name": "base",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The branch to compare with its base.",
+                  "name": "head",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "formal:stategraph",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
           "executable": true,
           "grants": [
@@ -8706,6 +9251,104 @@
               "name": "Read project context",
               "parameters": [],
               "permission": "planning:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_formal_verification_graphs",
+              "toolKey": "autopilot.formal-verification.graphs",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_formal_verification_graphs",
+          "key": "autopilot.formal-verification.graphs",
+          "name": "Read statecharts",
+          "parameters": [
+            {
+              "description": "One run's id, for its full charts.",
+              "name": "id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Only runs of this workstream.",
+              "name": "workstreamId",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Only runs of this pull request.",
+              "name": "number",
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "permission": "formal:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the state graphs the project's Formal statechart node drew: for each chart its states, arrows, rules (holds or breaks, with the shortest bug path) and, for a change, what it adds, changes or removes against its base. Pass id for one run in full.",
+              "name": "Read statecharts",
+              "parameters": [
+                {
+                  "description": "One run's id, for its full charts.",
+                  "name": "id",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Only runs of this workstream.",
+                  "name": "workstreamId",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Only runs of this pull request.",
+                  "name": "number",
+                  "required": false,
+                  "type": "number"
+                }
+              ],
+              "permission": "formal:read",
               "secretRef": null,
               "version": 1.0
             }

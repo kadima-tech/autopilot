@@ -59,6 +59,9 @@ test("project routes answer as documented", async (t) => {
   assert.deepEqual(services.body.services, []);
   assert.equal((await api.call("get", "/api/projects/{id}/services", { params: unknown })).status, 404);
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: unknown })).status, 404);
+  assert.equal((await api.call("get", "/api/projects/{id}/stategraphs", { params: project, query: { workstreamId: "ws_missing" } })).status, 200);
+  assert.equal((await api.call("get", "/api/projects/{id}/stategraphs", { params: unknown })).status, 404);
+  assert.equal((await api.call("get", "/api/projects/{id}/stategraphs/{run}", { params: { ...project, run: "nturn_missing" } })).status, 404);
 
   const workflow = await api.call("get", "/api/projects/{id}/workflow", { params: project });
   assert.equal(workflow.body.source, "default");

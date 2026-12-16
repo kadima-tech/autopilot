@@ -200,7 +200,7 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/desktop/{op}", { params: { op: "reboot" }, token, body: {} })).status, 400);
   assert.equal((await api.call("post", "/api/agent/tools/forge-access", { token })).status, 409, "the seeded repository is a local path with no forge credential");
 
-  const asked = await api.call("post", "/api/agent/tools/approval", { token, body: { tool: "WebFetch", input: { url: "https://example.com/spec" } } });
+  const asked = await api.call("post", "/api/agent/tools/approval", { token, body: { tool: "mcp__tracker__create_issue", input: { title: "Spec the export" } } });
   assert.equal(asked.status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/approval", { token, body: { input: {} } })).status, 400);
   assert.equal((await api.call("get", "/api/agent/tools/approval/{id}", { params: { id: asked.body.result.approvalId }, token })).status, 200);

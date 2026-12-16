@@ -19,17 +19,17 @@
       "projects": [
         {
           "id": "proj_notes",
-          "mode": "ask",
+          "mode": "once",
           "name": "Notes API"
         },
         {
           "id": "proj_other",
-          "mode": "ask",
+          "mode": "once",
           "name": "Other"
         },
         {
           "id": "proj_usage",
-          "mode": "ask",
+          "mode": "once",
           "name": "Usage"
         }
       ],
@@ -470,12 +470,12 @@
         },
         {
           "id": "proj_other",
-          "mode": "ask",
+          "mode": "once",
           "name": "Other"
         },
         {
           "id": "proj_usage",
-          "mode": "ask",
+          "mode": "once",
           "name": "Usage"
         }
       ],

@@ -29269,7 +29269,7 @@
     "/api/agent/tools/approval": {
       "post": {
         "summary": "Ask whether a harness may run a tool call",
-        "description": "A harness's hook (`autopilot approval hook`) asks before a tool call (a\nshell command, a fetch), with an engineering run's token or a PM,\nbreakout, canvas or design turn's. Calls the project's policy covers, and\nevery call in a project that auto-approves, are allowed at once. A GitHub\noperation the platform performs itself is denied with the platform's way\nto do it. Anything else becomes a pending `tool` approval the user\ndecides in the app; the hook polls `GET /api/agent/tools/approval/{id}`.\nA rule is decided once per run: a call whose rule is waiting shares that\napproval, and one the user decided is answered again without a new card.\n",
+        "description": "A harness's hook (`autopilot approval hook`) asks before a tool call (a\nshell command, an MCP tool), with an engineering run's token or a PM,\nbreakout, canvas or design turn's. A shell command runs unless it is a\nrestricted operation (`docs/agent-permissions.md`), which is denied with\nthe rule, the reason and another route; a GitHub operation the platform\nperforms itself is denied with the platform's way to do it. `WebFetch`\nand `WebSearch` run without asking. Other calls the project's policy\ncovers, and every call in a project that auto-approves, are allowed at\nonce. Anything else becomes a pending `tool` approval the user decides in\nthe app; the hook polls `GET /api/agent/tools/approval/{id}`.\nA rule is decided once per run: a call whose rule is waiting shares that\napproval, and one the user decided is answered again without a new card.\n",
         "security": [
           {
             "leaseToken": []
@@ -29285,7 +29285,7 @@
                   "tool": {
                     "type": "string",
                     "maxLength": 120,
-                    "description": "The harness's tool name (`Bash`, `WebFetch`, …)."
+                    "description": "The harness's tool name (`Bash`, `mcp__tracker__create_issue`, …)."
                   },
                   "input": {
                     "type": "object",
@@ -29300,9 +29300,9 @@
                 ]
               },
               "example": {
-                "tool": "WebFetch",
+                "tool": "mcp__tracker__create_issue",
                 "input": {
-                  "url": "https://example.com/spec"
+                  "title": "Spec the export"
                 }
               }
             }
@@ -40257,6 +40257,8 @@
         "responses": {
           "200": {
             "description": "The run.",
+            "x-unverified": true,
+            "x-unverified-reason": "Needs a statechart run, which only a worker running the stategraph turn records.",
             "content": {
               "application/json": {
                 "schema": {

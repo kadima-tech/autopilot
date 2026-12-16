@@ -568,12 +568,15 @@ paths:
       summary: Ask whether a harness may run a tool call
       description: |
         A harness's hook (`autopilot approval hook`) asks before a tool call (a
-        shell command, a fetch), with an engineering run's token or a PM,
-        breakout, canvas or design turn's. Calls the project's policy covers, and
-        every call in a project that auto-approves, are allowed at once. A GitHub
-        operation the platform performs itself is denied with the platform's way
-        to do it. Anything else becomes a pending `tool` approval the user
-        decides in the app; the hook polls `GET /api/agent/tools/approval/{id}`.
+        shell command, an MCP tool), with an engineering run's token or a PM,
+        breakout, canvas or design turn's. A shell command runs unless it is a
+        restricted operation (`docs/agent-permissions.md`), which is denied with
+        the rule, the reason and another route; a GitHub operation the platform
+        performs itself is denied with the platform's way to do it. `WebFetch`
+        and `WebSearch` run without asking. Other calls the project's policy
+        covers, and every call in a project that auto-approves, are allowed at
+        once. Anything else becomes a pending `tool` approval the user decides in
+        the app; the hook polls `GET /api/agent/tools/approval/{id}`.
         A rule is decided once per run: a call whose rule is waiting shares that
         approval, and one the user decided is answered again without a new card.
       security:
@@ -585,11 +588,11 @@ paths:
             schema:
               type: object
               properties:
-                tool: { type: string, maxLength: 120, description: "The harness's tool name (`Bash`, `WebFetch`, …)." }
+                tool: { type: string, maxLength: 120, description: "The harness's tool name (`Bash`, `mcp__tracker__create_issue`, …)." }
                 input: { type: object, description: "The tool call's input; for a shell tool, `command` (and `description`)." }
                 token: { type: string }
               required: [tool]
-            example: { tool: WebFetch, input: { url: "https://example.com/spec" } }
+            example: { tool: mcp__tracker__create_issue, input: { title: "Spec the export" } }
       responses:
         "200":
           description: Allowed, denied with a reason the agent reads, or pending with the approval to poll.
