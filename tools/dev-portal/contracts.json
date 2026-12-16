@@ -24843,6 +24843,39 @@
       ],
       "description": "How the agent observed the failure."
     },
+    "RestrictedOperation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable name the refusal quotes."
+        },
+        "label": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        },
+        "instead": {
+          "type": "string"
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Commands this rule refuses, as the documentation and tests show them."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "why",
+        "instead",
+        "examples"
+      ],
+      "description": "One operation agents may not perform, why, and what to do instead."
+    },
     "ReviewAutomated": {
       "type": "object",
       "properties": {

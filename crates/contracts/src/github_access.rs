@@ -42,7 +42,7 @@ pub fn github_intercepts() -> &'static [GithubIntercept] {
     constant_table!("GITHUB_INTERCEPTS", Vec<GithubIntercept>)
 }
 
-const WRAPPERS: &[&str] = &["env", "command", "exec", "nohup", "nice", "sudo", "timeout", "xargs", "stdbuf", "time"];
+pub(crate) const WRAPPERS: &[&str] = &["env", "command", "exec", "nohup", "nice", "sudo", "timeout", "xargs", "stdbuf", "time"];
 const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash"];
 const GIT_VALUE_OPTIONS: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"];
 const GH_API_VALUE_OPTIONS: &[&str] =
@@ -143,6 +143,21 @@ fn commands_of(words: &[String], depth: usize) -> Vec<ReadCommand> {
     let mut out = vec![program.to_string()];
     out.extend(args.iter().cloned());
     vec![ReadCommand { words: out, repo: None }]
+}
+
+/// The commands one shell segment runs once wrappers (`env`, `timeout`, `sh -c`, …) are unwrapped.
+pub(crate) fn expanded_commands(segment: &[String]) -> Vec<Vec<String>> {
+    commands_of(segment, 0).into_iter().map(|command| command.words).collect()
+}
+
+/// Whether an unwrapped `gh` command only reads.
+pub(crate) fn gh_only_reads(words: &[String]) -> bool {
+    let group = words.get(1).map(String::as_str).unwrap_or_default();
+    if group == "api" {
+        return matches!(gh_api_request(&words[2..]).0.as_str(), "GET" | "QUERY");
+    }
+    let verb = words.get(2).map(String::as_str).unwrap_or_default();
+    GH_READS.contains(&group) || GH_READS.contains(&verb) || (group == "auth" && verb == "status") || group.is_empty() || group.starts_with('-')
 }
 
 /// Every command a shell command runs; with a substitution, also each `gh`/`git` run of words in it.

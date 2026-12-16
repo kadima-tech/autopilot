@@ -228,7 +228,7 @@ async fn open_change(State(state): State<AppState>, headers: HeaderMap, JsonBody
 
 async fn approval(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let body = object(body);
-    answer(tool_approvals::request_tool_approval(&state.db, &run_token(&headers, &body), body.get("tool"), body.get("input")).await)
+    answer(tool_approvals::request_tool_approval(&state.db, &run_token(&headers, &body), body.get("tool"), body.get("input"), &body).await)
 }
 
 async fn approval_status(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {

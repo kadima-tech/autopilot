@@ -39,7 +39,7 @@
               "user": false
             }
           ],
-          "mode": "ask",
+          "mode": "once",
           "targets": [],
           "userComputer": null
         }
@@ -637,7 +637,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "/var/log/app/today.log",
               "target": "Server"
@@ -659,7 +659,7 @@
               "command": "cat /etc/hosts",
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "run",
               "target": "Server"
             },
@@ -741,7 +741,7 @@
               "command": "uname -a",
               "computer": "Parity worker",
               "decision": "deny",
-              "mode": "ask",
+              "mode": "once",
               "op": "run",
               "target": "Server"
             },
@@ -761,7 +761,7 @@
               "command": "uname -a",
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "run",
               "target": "Server"
             },
@@ -803,7 +803,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "watch read",
               "path": "/var/log/app/today.log",
               "target": "Server"
@@ -845,7 +845,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "watch read",
               "path": "/var/log/app/other.log",
               "target": "Server"
@@ -887,7 +887,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "watch read",
               "path": "/var/log/app/third.log",
               "target": "Server"
@@ -929,7 +929,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "watch read",
               "path": "/var/log/app/fourth.log",
               "target": "Server"
@@ -971,7 +971,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "watch read",
               "path": "/var/log/app/fifth.log",
               "target": "Server"
@@ -991,7 +991,7 @@
             "args": {
               "computer": "Parity worker",
               "decision": "allow",
-              "mode": "ask",
+              "mode": "once",
               "op": "read",
               "path": "/var/log/app/today.log",
               "target": "Server"

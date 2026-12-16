@@ -208,13 +208,22 @@ async fn a_discovery_turn_reads_github_and_the_control_plane_and_writes_nothing(
     let lease = worker.until(Some("lease")).await;
     let token = lease["tools"]["token"].as_str().expect("a discovery turn asks before each tool call with its own token");
     assert!(lease["tools"]["approvalUrl"].as_str().unwrap().ends_with("/api/agent/tools/approval"));
-    for read in ["gh run list --branch trunk", "gh pr view 12 --json state", "gh issue list", "git log --oneline -5", "cargo test -p app"] {
-        assert_eq!(approve(&server, token, read).await["decision"], "allow", "{read} reads");
+    for read in [
+        "gh run list --branch trunk",
+        "gh pr view 12 --json state",
+        "gh issue list",
+        "git log --oneline -5",
+        "cargo test -p app -p app-server 2>&1 | tee /tmp/test.log",
+        "lsof -nP -iTCP:3055 -sTCP:LISTEN",
+        "sed -n '1,40p' README.md",
+        "PORT=3055 DATA_DIR=.data-preview/discovery pnpm dev > /tmp/dev.log 2>&1 &",
+    ] {
+        assert_eq!(approve(&server, token, read).await["decision"], "allow", "{read} runs");
     }
-    for write in ["gh pr comment 12 -b hi", "gh issue close 3", "cargo fmt"] {
+    for write in ["gh pr comment 12 -b hi", "gh issue close 3", "git commit -am x"] {
         let refused = approve(&server, token, write).await;
         assert_eq!(refused["decision"], "deny", "{write} writes");
-        assert!(refused["message"].as_str().unwrap().contains("`investigations`"), "discovery is told how to go on: {refused}");
+        assert!(refused["message"].as_str().unwrap().contains("restricted operation `read-only-run-writes`"), "the refusal names its rule: {refused}");
     }
     assert_eq!(approve(&server, token, &format!("git {} origin HEAD", "push")).await["decision"], "deny", "the platform pushes");
 

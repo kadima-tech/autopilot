@@ -2143,12 +2143,14 @@
     "vercel": "vercel"
   },
   "INVESTIGATION_MODES": [
+    "once",
     "ask",
     "acceptReads",
     "bypass"
   ],
   "INVESTIGATION_MODE_KEY": "investigateMode",
   "INVESTIGATION_MODE_LABELS": {
+    "once": "Ask once mode",
     "ask": "Ask mode",
     "acceptReads": "Accept reads mode",
     "bypass": "Bypass mode"

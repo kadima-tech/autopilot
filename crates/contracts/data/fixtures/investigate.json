@@ -454,7 +454,7 @@
         ],
         "cwd": "~/Library/Logs/MyApp",
         "hook": null,
-        "subject": "git status; rm -rf ~/x"
+        "subject": "git status; appctl reset"
       },
       "expected": {
         "decision": "ask",
@@ -466,13 +466,13 @@
             "rule": "Run(git status)"
           },
           {
-            "text": "rm -rf ~/x",
+            "text": "appctl reset",
             "decision": "ask",
             "reason": "Not covered by a rule",
             "rule": null
           }
         ],
-        "prefix": "Run(rm:*)",
+        "prefix": "Run(appctl reset:*)",
         "write": false
       }
     },

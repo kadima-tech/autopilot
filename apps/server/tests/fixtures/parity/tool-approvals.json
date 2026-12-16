@@ -121,7 +121,7 @@
     "step": "POST /api/agent/tools/approval as tok-approve",
     "request": {
       "input": {
-        "command": "cargo build --release",
+        "command": "cargo test -p app -p app-server 2>&1 | tee /tmp/test.log",
         "description": "Check"
       },
       "tool": "Bash"
@@ -138,10 +138,177 @@
     "step": "POST /api/agent/tools/approval as tok-approve",
     "request": {
       "input": {
-        "command": "terraform plan -out plan",
+        "command": "lsof -nP -iTCP:3055 -sTCP:LISTEN; sed -n '1,20p' README.md",
         "description": "Check"
       },
       "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "PORT=3055 DATA_DIR=.data-preview/review pnpm dev > /tmp/dev.log 2>&1 &",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "docker compose up -d && echo $(whoami) > out.txt",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "sudo make install",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot refused `sudo make install` under the restricted operation `elevated-privileges` (Running as another user or as root): sudo, doas and su act on the whole computer with nobody there to enter a password, and what they change outlives the run. Instead: install tools without root into $AUTOPILOT_TOOLCHAIN_HOME or the workspace, or say in your summary what needs an administrator. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
+        "rule": "elevated-privileges"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "terraform apply",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot refused `terraform apply` under the restricted operation `production-change` (Changing a live system or publishing): a deploy, a cloud or cluster change and a package publish reach people outside the run; the user approves each one. Instead: change code and configuration in the workspace and say in your summary what needs deploying, or request a write through an approved grant with `autopilot investigate`. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
+        "rule": "production-change"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "cwd": "/w/app",
+      "input": {
+        "command": "echo hi >> ~/.zshrc"
+      },
+      "tool": "Bash",
+      "workspace": "/w/app"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot refused `echo hi > ~/.zshrc` under the restricted operation `write-outside-workspace` (Writing or deleting files outside the workspace): files outside the run's checkout, the temporary folder and $AUTOPILOT_TOOLCHAIN_HOME belong to the user or to other runs, and nothing reviews or reverts a change there. Instead: write inside the workspace or under the temporary folder ($TMPDIR, /tmp). Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
+        "rule": "write-outside-workspace"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "cp out/app /w/other/app"
+      },
+      "tool": "Bash",
+      "workspace": "/w/app",
+      "writable": [
+        "/w/tools"
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot refused `cp out/app /w/other/app` under the restricted operation `write-outside-workspace` (Writing or deleting files outside the workspace): files outside the run's checkout, the temporary folder and $AUTOPILOT_TOOLCHAIN_HOME belong to the user or to other runs, and nothing reviews or reverts a change there. Instead: write inside the workspace or under the temporary folder ($TMPDIR, /tmp). Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
+        "rule": "write-outside-workspace"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "cp out/app /w/tools/bin/app"
+      },
+      "tool": "Bash",
+      "workspace": "/w/app",
+      "writable": [
+        "/w/tools"
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "prompt": "read",
+        "url": "https://example.test/docs"
+      },
+      "tool": "WebFetch"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "id": "ISS-1"
+      },
+      "tool": "mcp__tracker__create_issue"
     },
     "status": 200,
     "response": {
@@ -156,46 +323,9 @@
     "step": "POST /api/agent/tools/approval as tok-approve",
     "request": {
       "input": {
-        "command": "bazel build //app",
-        "description": "Check"
+        "id": "ISS-1"
       },
-      "tool": "Bash"
-    },
-    "status": 200,
-    "response": {
-      "ok": true,
-      "result": {
-        "approvalId": "<generated>",
-        "decision": "pending"
-      }
-    }
-  },
-  {
-    "step": "POST /api/agent/tools/approval as tok-approve",
-    "request": {
-      "input": {
-        "command": "docker compose up -d",
-        "description": "Check"
-      },
-      "tool": "Bash"
-    },
-    "status": 200,
-    "response": {
-      "ok": true,
-      "result": {
-        "approvalId": "<generated>",
-        "decision": "pending"
-      }
-    }
-  },
-  {
-    "step": "POST /api/agent/tools/approval as tok-approve",
-    "request": {
-      "input": {
-        "command": "docker compose ps",
-        "description": "Check"
-      },
-      "tool": "Bash"
+      "tool": "mcp__tracker__create_issue"
     },
     "status": 200,
     "response": {
@@ -225,7 +355,7 @@
       "ok": true,
       "result": {
         "decision": "deny",
-        "message": "The user denied this in Autopilot. Their note: not on this machine Missing grant: `docker compose` for this project. To allow it, choose \"Always allow docker compose\" on its approval in the run's activity; every later run of this project then has it. Do not retry it in this run; find another way or say what still needs to run.",
+        "message": "The user denied this in Autopilot. Their note: not on this machine Missing grant: `mcp__tracker__create_issue` for this project. To allow it, choose \"Always allow mcp__tracker__create_issue\" on its approval in the run's activity; every later run of this project then has it. Do not retry it in this run; find another way or say what still needs to run.",
         "note": "  not on this machine "
       }
     }
@@ -234,17 +364,33 @@
     "step": "POST /api/agent/tools/approval as tok-approve",
     "request": {
       "input": {
-        "command": "docker compose down",
-        "description": "Check"
+        "id": "ISS-1"
       },
-      "tool": "Bash"
+      "tool": "mcp__tracker__create_issue"
     },
     "status": 200,
     "response": {
       "ok": true,
       "result": {
         "decision": "deny",
-        "message": "Already denied earlier in this run; Autopilot did not ask again. Their note: not on this machine Missing grant: `docker compose` for this project. To allow it, choose \"Always allow docker compose\" on its approval in the run's activity; every later run of this project then has it. Do not retry it in this run; find another way or say what still needs to run."
+        "message": "Already denied earlier in this run; Autopilot did not ask again. Their note: not on this machine Missing grant: `mcp__tracker__create_issue` for this project. To allow it, choose \"Always allow mcp__tracker__create_issue\" on its approval in the run's activity; every later run of this project then has it. Do not retry it in this run; find another way or say what still needs to run."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "id": "ISS-1"
+      },
+      "tool": "mcp__tracker__get_issue"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
       }
     }
   },
@@ -264,10 +410,9 @@
     "step": "POST /api/agent/tools/approval as tok-approve",
     "request": {
       "input": {
-        "command": "terraform plan",
-        "description": "Check"
+        "id": "ISS-1"
       },
-      "tool": "Bash"
+      "tool": "mcp__tracker__get_issue"
     },
     "status": 200,
     "response": {
@@ -281,58 +426,9 @@
     "step": "POST /api/agent/tools/approval as tok-approve",
     "request": {
       "input": {
-        "command": "terraform plan -destroy",
-        "description": "Check"
+        "id": "ISS-1"
       },
-      "tool": "Bash"
-    },
-    "status": 200,
-    "response": {
-      "ok": true,
-      "result": {
-        "approvalId": "<generated>",
-        "decision": "pending"
-      }
-    }
-  },
-  {
-    "step": "POST /api/agent/tools/approval as tok-approve",
-    "request": {
-      "input": {
-        "command": "echo $(whoami) > out.txt",
-        "description": "Check"
-      },
-      "tool": "Bash"
-    },
-    "status": 200,
-    "response": {
-      "ok": true,
-      "result": {
-        "approvalId": "<generated>",
-        "decision": "pending"
-      }
-    }
-  },
-  {
-    "step": "GET /api/agent/tools/approval/<generated> as tok-approve",
-    "request": null,
-    "status": 200,
-    "response": {
-      "ok": true,
-      "result": {
-        "decision": "deny",
-        "message": "The user denied this in Autopilot. Missing grant: this exact command; no rule can cover it, so only a one-off approval in the run's activity allows it. Do not retry it in this run; find another way or say what still needs to run."
-      }
-    }
-  },
-  {
-    "step": "POST /api/agent/tools/approval as tok-approve",
-    "request": {
-      "input": {
-        "prompt": "read",
-        "url": "https://example.test/docs"
-      },
-      "tool": "WebFetch"
+      "tool": "mcp__tracker__get_issue"
     },
     "status": 200,
     "response": {
@@ -411,7 +507,9 @@
     "response": {
       "ok": true,
       "result": {
-        "decision": "allow"
+        "decision": "deny",
+        "message": "Autopilot refused `helm install app ./chart` under the restricted operation `production-change` (Changing a live system or publishing): a deploy, a cloud or cluster change and a package publish reach people outside the run; the user approves each one. Instead: change code and configuration in the workspace and say in your summary what needs deploying, or request a write through an approved grant with `autopilot investigate`. Only this operation is restricted; everything else, including builds, tests, inspection and local servers, runs without asking, so continue another way.",
+        "rule": "production-change"
       }
     }
   },
@@ -434,6 +532,22 @@
     }
   },
   {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "id": "ISS-1"
+      },
+      "tool": "mcp__tracker__delete_issue"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
     "step": "POST /api/agent/tools/approval as tok-plan",
     "request": {
       "input": {
@@ -441,6 +555,22 @@
         "description": "Check"
       },
       "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-plan",
+    "request": {
+      "input": {
+        "id": "ISS-1"
+      },
+      "tool": "mcp__tracker__list_issues"
     },
     "status": 200,
     "response": {
@@ -455,10 +585,9 @@
     "step": "POST /api/agent/tools/approval as tok-design",
     "request": {
       "input": {
-        "command": "kubectl get pods",
-        "description": "Check"
+        "id": "ISS-1"
       },
-      "tool": "Bash"
+      "tool": "mcp__tracker__list_issues"
     },
     "status": 200,
     "response": {
@@ -981,16 +1110,31 @@
       "approvals": [
         {
           "action": "tool",
+          "note": "  not on this machine ",
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "id": "ISS-1"
+            },
+            "rule": "tool:mcp__tracker__create_issue",
+            "tool": "mcp__tracker__create_issue"
+          },
+          "status": "denied",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
           "note": "auto-approved",
           "review_id": null,
           "run_id": "run_approve",
           "scope": {
             "input": {
-              "command": "terraform plan -out plan",
-              "description": "Check"
+              "id": "ISS-1"
             },
-            "rule": "bash:terraform plan",
-            "tool": "Bash"
+            "rule": "tool:mcp__tracker__get_issue",
+            "tool": "mcp__tracker__get_issue"
           },
           "status": "approved",
           "task_id": "task_approve",
@@ -1003,79 +1147,10 @@
           "run_id": "run_approve",
           "scope": {
             "input": {
-              "command": "bazel build //app",
-              "description": "Check"
+              "id": "ISS-1"
             },
-            "rule": "bash:bazel build",
-            "tool": "Bash"
-          },
-          "status": "pending",
-          "task_id": "task_approve",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "action": "tool",
-          "note": "  not on this machine ",
-          "review_id": null,
-          "run_id": "run_approve",
-          "scope": {
-            "input": {
-              "command": "docker compose up -d",
-              "description": "Check"
-            },
-            "rule": "bash:docker compose",
-            "tool": "Bash"
-          },
-          "status": "denied",
-          "task_id": "task_approve",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "action": "tool",
-          "note": null,
-          "review_id": null,
-          "run_id": "run_approve",
-          "scope": {
-            "input": {
-              "command": "terraform plan -destroy",
-              "description": "Check"
-            },
-            "rule": "bash:terraform plan",
-            "tool": "Bash"
-          },
-          "status": "pending",
-          "task_id": "task_approve",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "action": "tool",
-          "note": null,
-          "review_id": null,
-          "run_id": "run_approve",
-          "scope": {
-            "input": {
-              "command": "echo $(whoami) > out.txt",
-              "description": "Check"
-            },
-            "rule": null,
-            "tool": "Bash"
-          },
-          "status": "denied",
-          "task_id": "task_approve",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "action": "tool",
-          "note": null,
-          "review_id": null,
-          "run_id": "run_approve",
-          "scope": {
-            "input": {
-              "prompt": "read",
-              "url": "https://example.test/docs"
-            },
-            "rule": "tool:WebFetch",
-            "tool": "WebFetch"
+            "rule": "tool:mcp__tracker__get_issue",
+            "tool": "mcp__tracker__get_issue"
           },
           "status": "pending",
           "task_id": "task_approve",
@@ -1126,11 +1201,10 @@
               "surface": "planning"
             },
             "input": {
-              "command": "kubectl get pods",
-              "description": "Check"
+              "id": "ISS-1"
             },
-            "rule": "bash:kubectl get",
-            "tool": "Bash"
+            "rule": "tool:mcp__tracker__list_issues",
+            "tool": "mcp__tracker__list_issues"
           },
           "status": "pending",
           "task_id": null,
@@ -1143,11 +1217,10 @@
           "run_id": "turn_design",
           "scope": {
             "input": {
-              "command": "kubectl get pods",
-              "description": "Check"
+              "id": "ISS-1"
             },
-            "rule": "bash:kubectl get",
-            "tool": "Bash"
+            "rule": "tool:mcp__tracker__list_issues",
+            "tool": "mcp__tracker__list_issues"
           },
           "status": "pending",
           "task_id": null,
@@ -1162,18 +1235,17 @@
           "payload": {
             "action": "tool",
             "approvalId": "<generated>",
-            "detail": "Check\n\nterraform plan -out plan\n\nApprove allows `terraform plan` for the rest of this run. Always allow keeps it for every run of this project.",
+            "detail": "{\n  \"id\": \"ISS-1\"\n}\n\nApprove allows `mcp__tracker__create_issue` for the rest of this run. Always allow keeps it for every run of this project.",
             "runId": "run_approve",
             "scope": {
               "input": {
-                "command": "terraform plan -out plan",
-                "description": "Check"
+                "id": "ISS-1"
               },
-              "rule": "bash:terraform plan",
-              "tool": "Bash"
+              "rule": "tool:mcp__tracker__create_issue",
+              "tool": "mcp__tracker__create_issue"
             },
             "severity": "normal",
-            "title": "Run `terraform plan -out plan`"
+            "title": "Use mcp__tracker__create_issue"
           },
           "run_id": "run_approve",
           "turn_id": "run_approve",
@@ -1187,18 +1259,17 @@
           "payload": {
             "action": "tool",
             "approvalId": "<generated>",
-            "detail": "Check\n\nbazel build //app\n\nApprove allows `bazel build` for the rest of this run. Always allow keeps it for every run of this project.",
+            "detail": "{\n  \"id\": \"ISS-1\"\n}\n\nApprove allows `mcp__tracker__get_issue` for the rest of this run. Always allow keeps it for every run of this project.",
             "runId": "run_approve",
             "scope": {
               "input": {
-                "command": "bazel build //app",
-                "description": "Check"
+                "id": "ISS-1"
               },
-              "rule": "bash:bazel build",
-              "tool": "Bash"
+              "rule": "tool:mcp__tracker__get_issue",
+              "tool": "mcp__tracker__get_issue"
             },
             "severity": "normal",
-            "title": "Run `bazel build //app`"
+            "title": "Use mcp__tracker__get_issue"
           },
           "run_id": "run_approve",
           "turn_id": "run_approve",
@@ -1212,93 +1283,17 @@
           "payload": {
             "action": "tool",
             "approvalId": "<generated>",
-            "detail": "Check\n\ndocker compose up -d\n\nApprove allows `docker compose` for the rest of this run. Always allow keeps it for every run of this project.",
+            "detail": "{\n  \"id\": \"ISS-1\"\n}\n\nApprove allows `mcp__tracker__get_issue` for the rest of this run. Always allow keeps it for every run of this project.",
             "runId": "run_approve",
             "scope": {
               "input": {
-                "command": "docker compose up -d",
-                "description": "Check"
+                "id": "ISS-1"
               },
-              "rule": "bash:docker compose",
-              "tool": "Bash"
+              "rule": "tool:mcp__tracker__get_issue",
+              "tool": "mcp__tracker__get_issue"
             },
             "severity": "normal",
-            "title": "Run `docker compose up -d`"
-          },
-          "run_id": "run_approve",
-          "turn_id": "run_approve",
-          "type": "approval.requested",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "actor_id": "worker",
-          "chat_id": "ws_approve",
-          "chat_surface": "workstream",
-          "payload": {
-            "action": "tool",
-            "approvalId": "<generated>",
-            "detail": "Check\n\nterraform plan -destroy\n\nApprove allows `terraform plan` for the rest of this run. Always allow keeps it for every run of this project.",
-            "runId": "run_approve",
-            "scope": {
-              "input": {
-                "command": "terraform plan -destroy",
-                "description": "Check"
-              },
-              "rule": "bash:terraform plan",
-              "tool": "Bash"
-            },
-            "severity": "normal",
-            "title": "Run `terraform plan -destroy`"
-          },
-          "run_id": "run_approve",
-          "turn_id": "run_approve",
-          "type": "approval.requested",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "actor_id": "worker",
-          "chat_id": "ws_approve",
-          "chat_surface": "workstream",
-          "payload": {
-            "action": "tool",
-            "approvalId": "<generated>",
-            "detail": "Check\n\necho $(whoami) > out.txt\n\nNo rule can cover this command (it uses substitution, a file redirect or several programs), so approving allows this one call.",
-            "runId": "run_approve",
-            "scope": {
-              "input": {
-                "command": "echo $(whoami) > out.txt",
-                "description": "Check"
-              },
-              "rule": null,
-              "tool": "Bash"
-            },
-            "severity": "normal",
-            "title": "Run `echo $(whoami) > out.txt`"
-          },
-          "run_id": "run_approve",
-          "turn_id": "run_approve",
-          "type": "approval.requested",
-          "workstream_id": "ws_approve"
-        },
-        {
-          "actor_id": "worker",
-          "chat_id": "ws_approve",
-          "chat_surface": "workstream",
-          "payload": {
-            "action": "tool",
-            "approvalId": "<generated>",
-            "detail": "{\n  \"url\": \"https://example.test/docs\",\n  \"prompt\": \"read\"\n}\n\nApprove allows `WebFetch` for the rest of this run. Always allow keeps it for every run of this project.",
-            "runId": "run_approve",
-            "scope": {
-              "input": {
-                "prompt": "read",
-                "url": "https://example.test/docs"
-              },
-              "rule": "tool:WebFetch",
-              "tool": "WebFetch"
-            },
-            "severity": "normal",
-            "title": "Use WebFetch on https://example.test/docs"
+            "title": "Use mcp__tracker__get_issue"
           },
           "run_id": "run_approve",
           "turn_id": "run_approve",
@@ -1361,18 +1356,17 @@
           "payload": {
             "action": "tool",
             "approvalId": "<generated>",
-            "detail": "Check\n\nkubectl get pods\n\nApprove allows `kubectl get` for the rest of this run. Always allow keeps it for every run of this project.",
+            "detail": "{\n  \"id\": \"ISS-1\"\n}\n\nApprove allows `mcp__tracker__list_issues` for the rest of this run. Always allow keeps it for every run of this project.",
             "runId": "turn_plan",
             "scope": {
               "input": {
-                "command": "kubectl get pods",
-                "description": "Check"
+                "id": "ISS-1"
               },
-              "rule": "bash:kubectl get",
-              "tool": "Bash"
+              "rule": "tool:mcp__tracker__list_issues",
+              "tool": "mcp__tracker__list_issues"
             },
             "severity": "normal",
-            "title": "Run `kubectl get pods`"
+            "title": "Use mcp__tracker__list_issues"
           },
           "run_id": null,
           "turn_id": "turn_plan",
@@ -1386,18 +1380,17 @@
           "payload": {
             "action": "tool",
             "approvalId": "<generated>",
-            "detail": "Check\n\nkubectl get pods\n\nApprove allows `kubectl get` for the rest of this run. Always allow keeps it for every run of this project.",
+            "detail": "{\n  \"id\": \"ISS-1\"\n}\n\nApprove allows `mcp__tracker__list_issues` for the rest of this run. Always allow keeps it for every run of this project.",
             "runId": "turn_design",
             "scope": {
               "input": {
-                "command": "kubectl get pods",
-                "description": "Check"
+                "id": "ISS-1"
               },
-              "rule": "bash:kubectl get",
-              "tool": "Bash"
+              "rule": "tool:mcp__tracker__list_issues",
+              "tool": "mcp__tracker__list_issues"
             },
             "severity": "normal",
-            "title": "Run `kubectl get pods`"
+            "title": "Use mcp__tracker__list_issues"
           },
           "run_id": null,
           "turn_id": "turn_design",

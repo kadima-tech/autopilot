@@ -3,7 +3,8 @@
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use crate::tool_approval::{default_tool_approval_rules, review_tool_approval_rules, tool_approval_allowed, tool_approval_subject};
+use crate::restricted_operations::{shell_restriction, shell_writes_files, RunRole, RunScope};
+use crate::tool_approval::tool_approval_subject;
 use crate::view;
 use crate::views::WorkstreamKind;
 
@@ -89,7 +90,7 @@ impl PermissionArea {
         match self {
             PermissionArea::Repositories => "Read: fetch the forge credential to clone and fetch. Write: open a pull request, switch repository.",
             PermissionArea::Memory => "Read: project memory placed in the run's brief. Write: propose a memory.",
-            PermissionArea::Tools => "The shared tool library and the agent's own tool calls. A call that only reads (a read-only command, a check) reads; any other writes.",
+            PermissionArea::Tools => "The shared tool library and the agent's own tool calls. A shell command a read-only run may make (a check, a build, inspection) reads; any other call writes.",
             PermissionArea::Environments => "Read: environments through a retained grant. Write: propose access or request a write.",
             PermissionArea::Investigation => "Read: list targets, read files and logs, watch. Write: request access, run commands, record notes.",
             PermissionArea::Credentials => "Write: ask for a project credential in a file.",
@@ -217,13 +218,14 @@ pub fn route_requirement(path: &str, body: &Value) -> Option<(PermissionArea, Pe
     }
 }
 
-/// An agent's own tool call reads when the read-only rules a review is held to cover it, and writes otherwise.
+/// An agent's own shell command reads when a read-only run may make it and it names no file it writes; any other call writes.
 pub fn approval_access(body: &Value) -> PermissionAccess {
     let tool = body.get("tool").and_then(Value::as_str).map(str::trim).unwrap_or_default();
     let input = body.get("input").and_then(Value::as_object).cloned().unwrap_or_default();
     let subject = tool_approval_subject(tool, &input);
-    let reads = review_tool_approval_rules(default_tool_approval_rules());
-    if tool_approval_allowed(&subject, &reads) {
+    let command = input.get("command").and_then(Value::as_str).unwrap_or_default();
+    let scope = RunScope { role: RunRole::ReadOnly, ..RunScope::default() };
+    if !subject.segments.is_empty() && subject.intercept.is_none() && shell_restriction(command, &scope).is_none() && !shell_writes_files(command) {
         PermissionAccess::Read
     } else {
         PermissionAccess::Write
@@ -336,6 +338,8 @@ mod tests {
     fn an_agents_own_tool_call_reads_or_writes_by_the_read_only_rules() {
         let call = |tool: &str, input: Value| json!({ "tool": tool, "input": input });
         assert_eq!(route_requirement("/api/agent/tools/approval", &call("Bash", json!({ "command": "git status" }))), Some((PermissionArea::Tools, PermissionAccess::Read)));
+        assert_eq!(route_requirement("/api/agent/tools/approval", &call("Bash", json!({ "command": "cargo test -p a 2>&1 | tee /tmp/t.log" }))), Some((PermissionArea::Tools, PermissionAccess::Read)));
+        assert_eq!(route_requirement("/api/agent/tools/approval", &call("Bash", json!({ "command": "git commit -am x" }))), Some((PermissionArea::Tools, PermissionAccess::Write)));
         assert_eq!(route_requirement("/api/agent/tools/approval", &call("Bash", json!({ "command": "rm -rf build" }))), Some((PermissionArea::Tools, PermissionAccess::Write)));
         assert_eq!(route_requirement("/api/agent/tools/approval", &call("Edit", json!({ "file_path": "a.rs" }))), Some((PermissionArea::Tools, PermissionAccess::Write)));
     }

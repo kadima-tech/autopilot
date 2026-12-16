@@ -913,12 +913,15 @@ impl Investigate<'_> {
         let (check, mode) = self.decide(run, target, op, subject, command).await?;
         if check.decision == InvestigationBehavior::Deny {
             let why = check.parts.iter().find(|part| part.decision == InvestigationBehavior::Deny);
-            let message = format!(
-                "Denied: {} ({}{}). No approval can allow it; the user changes the rule in Settings › Access if it should run.",
-                why.map_or(subject, |part| part.text.as_str()),
-                why.map_or("a deny rule", |part| part.reason.as_str()),
-                why.and_then(|part| part.rule.as_ref()).map(|rule| format!(" {rule}")).unwrap_or_default(),
-            );
+            let message = match why.filter(|part| part.restricted) {
+                Some(restricted) => restricted.reason.clone(),
+                None => format!(
+                    "Denied: {} ({}{}). No approval can allow it; the user changes the rule in Settings › Access if it should run.",
+                    why.map_or(subject, |part| part.text.as_str()),
+                    why.map_or("a deny rule", |part| part.reason.as_str()),
+                    why.and_then(|part| part.rule.as_ref()).map(|rule| format!(" {rule}")).unwrap_or_default(),
+                ),
+            };
             record(self.db, self.hub, &RunIds::of(run), target, op_name, subject, mode, InvestigationBehavior::Deny, Outcome { ok: false, output: message.clone(), exit_code: None }).await?;
             return Ok(Gate::Stop(Ok(json!({ "decision": "deny", "message": message }))));
         }

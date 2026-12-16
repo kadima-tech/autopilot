@@ -77,6 +77,7 @@ pub mod workstream_attention;
 pub mod workstream_permissions;
 pub mod workstream_presentation;
 pub mod tool_approval;
+pub mod restricted_operations;
 pub mod tools;
 pub mod vault_settings;
 pub mod views;

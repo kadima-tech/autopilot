@@ -332,7 +332,7 @@ impl Render for InvestigatePanel {
             .bg(color(base.panel))
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("Investigation"))
             .child(hint_text(
-                "What agents may look at: your computers and apps, live systems through a grant, the control plane, and your logins. Reads inside an approved target never ask; other commands follow these rules, and a write to a live system always asks. Deny beats ask, and ask beats allow.",
+                "What agents may look at: your computers and apps, live systems through a grant, the control plane, and your logins. Approving a target once covers the commands and reads on it (Ask once mode); restricted operations are refused, other modes and these rules can ask, and a write to a live system always asks. Deny beats ask, and ask beats allow.",
             ));
         if !self.loaded {
             return panel.child(EmptyNote::new("Reading investigation access…"));

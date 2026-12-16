@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::constant_table;
+use crate::restricted_operations::{credential_path, restricted_operation, restriction_message, target_restriction, Restriction, CREDENTIAL_ACCESS};
 use crate::tool_approval::parse_shell;
 
 /// The approval actions investigation adds to `approvals.action`. Never decided by auto-approve.
@@ -132,21 +133,24 @@ pub fn investigation_behavior_labels() -> BTreeMap<&'static str, &'static str> {
     INVESTIGATION_BEHAVIORS.iter().map(|behavior| (behavior.as_str(), behavior.label())).collect()
 }
 
-/// The project-wide default for commands no rule decides. Bypass is never the default.
+/// The project-wide default for commands no rule decides. The default asks once, when the target is requested;
+/// the approval covers the commands and reads on it. Bypass is never the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum InvestigationMode {
     #[default]
+    Once,
     Ask,
     AcceptReads,
     Bypass,
 }
 
-pub const INVESTIGATION_MODES: &[InvestigationMode] = &[InvestigationMode::Ask, InvestigationMode::AcceptReads, InvestigationMode::Bypass];
+pub const INVESTIGATION_MODES: &[InvestigationMode] = &[InvestigationMode::Once, InvestigationMode::Ask, InvestigationMode::AcceptReads, InvestigationMode::Bypass];
 
 impl InvestigationMode {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Once => "once",
             Self::Ask => "ask",
             Self::AcceptReads => "acceptReads",
             Self::Bypass => "bypass",
@@ -155,6 +159,7 @@ impl InvestigationMode {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Once => "Ask once mode",
             Self::Ask => "Ask mode",
             Self::AcceptReads => "Accept reads mode",
             Self::Bypass => "Bypass mode",
@@ -773,6 +778,9 @@ pub struct InvestigationPart {
     /// The part writes to a live system: it always asks, and nothing remembers it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub write: bool,
+    /// The part is a restricted operation (`docs/agent-permissions.md`): no rule or approval allows it, and `reason` is the refusal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -812,16 +820,26 @@ pub fn investigation_command_prefix(words: &[String]) -> String {
 }
 
 fn part(text: &str, decision: InvestigationBehavior, reason: impl Into<String>, rule: Option<String>) -> InvestigationPart {
-    InvestigationPart { text: text.to_owned(), decision, reason: reason.into(), rule, write: false }
+    InvestigationPart { text: text.to_owned(), decision, reason: reason.into(), rule, write: false, restricted: false }
 }
 
 fn write_part(text: &str, reason: impl Into<String>) -> InvestigationPart {
     InvestigationPart { write: true, ..part(text, InvestigationBehavior::Ask, reason, None) }
 }
 
+fn restricted_part(restriction: &Restriction) -> InvestigationPart {
+    InvestigationPart { restricted: true, ..part(&restriction.part, InvestigationBehavior::Deny, restriction_message(restriction), Some(restriction.rule.id.clone())) }
+}
+
+/// The reason a read or command covered only by the approved target gives.
+pub const COVERED_BY_TARGET_REASON: &str = "Covered by the approved target";
+
 fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
     use InvestigationBehavior::*;
     let url = url_host(raw).is_some();
+    if !url && credential_path(raw) {
+        return restricted_part(&Restriction { rule: restricted_operation(CREDENTIAL_ACCESS), part: raw.to_owned() });
+    }
     let path = if url { raw.trim().to_owned() } else { normalize_investigation_path(raw, input.cwd.as_deref()) };
     let rule = deciding_rule(&input.rules, |parsed| {
         if url {
@@ -844,6 +862,9 @@ fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
     }
     if input.mode == InvestigationMode::AcceptReads {
         return part(raw, Allow, InvestigationMode::AcceptReads.label(), None);
+    }
+    if input.mode == InvestigationMode::Once {
+        return part(raw, Allow, COVERED_BY_TARGET_REASON, None);
     }
     part(raw, Ask, if url { "Not covered by a rule" } else { "Outside the approved target" }, None)
 }
@@ -905,6 +926,7 @@ fn check_command(input: &InvestigationCheckInput, words: &[String]) -> Investiga
             None => part(&text, Allow, if files.is_empty() { "Read-only command" } else { "Read-only command inside the target" }, None),
             Some(outside) => part(&text, Ask, format!("Reads {}, outside the approved target", outside.text), None),
         },
+        None if input.mode == InvestigationMode::Once => part(&text, Allow, COVERED_BY_TARGET_REASON, None),
         None => part(&text, Ask, "Not covered by a rule", None),
     }
 }
@@ -927,6 +949,9 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
         });
         return InvestigationCheck { decision: checked.decision, parts: vec![checked], prefix, write: false };
     }
+    if let Some(restriction) = target_restriction(&input.subject) {
+        return InvestigationCheck { decision: Deny, parts: vec![restricted_part(&restriction)], prefix: None, write: false };
+    }
     let parsed = parse_shell(&input.subject);
     if parsed.segments.is_empty() {
         return InvestigationCheck { decision: Ask, parts: vec![part(input.subject.trim(), Ask, "Nothing to run", None)], prefix: None, write: false };
@@ -936,7 +961,7 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
     if parsed.unsafe_ && !parts.iter().any(|part| part.decision == Deny) {
         if reaches_live {
             parts.push(write_part(input.subject.trim(), format!("{LIVE_WRITE_REASON} (uses substitution or a file redirect)")));
-        } else if input.mode != InvestigationMode::Bypass {
+        } else if !matches!(input.mode, InvestigationMode::Bypass | InvestigationMode::Once) {
             parts.push(part(input.subject.trim(), Ask, "Uses substitution or a file redirect", None));
         }
     }
@@ -1175,7 +1200,8 @@ mod tests {
 
     #[test]
     fn modes_hooks_and_lines() {
-        assert_eq!(project_investigation_mode(&json!({})), InvestigationMode::Ask);
+        assert_eq!(project_investigation_mode(&json!({})), InvestigationMode::Once);
+        assert_eq!(project_investigation_mode(&json!({ "investigateMode": "ask" })), InvestigationMode::Ask);
         assert_eq!(project_investigation_mode(&json!({ "investigateMode": "acceptReads" })), InvestigationMode::AcceptReads);
         assert_eq!(investigation_hook_decision(Some(2)), InvestigationBehavior::Deny);
         assert_eq!(investigation_rule_line(InvestigationRuleLevel::User, Some("rt_1")), "User rule · This computer");
@@ -1200,6 +1226,36 @@ mod tests {
     }
 
     #[test]
+    fn the_default_mode_asks_once_for_the_target_and_runs_what_it_implies() {
+        let once = json!({ "mode": "once" });
+        for command in ["appctl restart --soft", "cat /etc/hosts", "lsof -nP -iTCP:3001 | head", "ps aux > /tmp/ps.txt", "tail -n 50 ~/Library/Logs/Other/x.log"] {
+            let checked = run(command, once.clone());
+            assert_eq!(checked["decision"], "allow", "{command}: {checked}");
+        }
+        let read = serde_json::to_value(check_investigation(&serde_json::from_value(json!({ "op": "read", "subject": "/var/log/system.log", "rules": [], "mode": "once", "scope": [] })).unwrap())).unwrap();
+        assert_eq!(read["decision"], "allow", "{read}");
+        let denied = run("appctl restart", json!({ "mode": "once", "rules": [{ "behavior": "deny", "pattern": "Run(appctl:*)" }] }));
+        assert_eq!(denied["decision"], "deny", "a deny rule still wins");
+        let asked = run("appctl restart", json!({ "mode": "once", "rules": [{ "behavior": "ask", "pattern": "Run(appctl:*)" }] }));
+        assert_eq!(asked["decision"], "ask", "an ask rule still asks");
+        assert_eq!(live("kubectl delete pod web-1", once.clone())["decision"], "ask", "a live write still asks each time");
+        assert_eq!(run("aws s3 ls", once.clone())["decision"], "allow", "a login's first use is the server's to ask");
+    }
+
+    #[test]
+    fn a_restricted_operation_is_refused_in_every_mode_and_names_its_rule() {
+        for mode in ["once", "ask", "acceptReads", "bypass"] {
+            let refused = run("sudo lsof -i :80", json!({ "mode": mode, "rules": [allow("Run(sudo:*)")] }));
+            assert_eq!(refused["decision"], "deny", "{mode}: {refused}");
+            assert_eq!(refused["parts"][0]["rule"], "elevated-privileges");
+            assert_eq!(refused["parts"][0]["restricted"], true);
+            assert!(refused["parts"][0]["reason"].as_str().unwrap().contains("restricted operation `elevated-privileges`"), "{refused}");
+        }
+        let key = serde_json::to_value(check_investigation(&serde_json::from_value(json!({ "op": "read", "subject": "~/.ssh/id_rsa", "rules": [], "mode": "bypass", "scope": [] })).unwrap())).unwrap();
+        assert_eq!((key["decision"].as_str(), key["parts"][0]["rule"].as_str()), (Some("deny"), Some("credential-access")));
+    }
+
+    #[test]
     fn a_dont_ask_again_rule_covers_its_prefix_and_nothing_longer() {
         let first = run("appctl restart --soft", json!({}));
         assert_eq!(first["decision"], "ask");
@@ -1216,13 +1272,14 @@ mod tests {
         let parts: Vec<&Value> = check["parts"].as_array().unwrap().iter().map(|part| &part["decision"]).collect();
         assert_eq!(parts, [&json!("allow"), &json!("ask")]);
         assert_eq!(check["prefix"], "Run(appctl restart:*)");
-        assert_eq!(run("git status; rm -rf ~", json!({ "rules": [allow("Run(git status)")] }))["decision"], "ask");
+        assert_eq!(run("git status; appctl reset", json!({ "rules": [allow("Run(git status)")] }))["decision"], "ask");
+        assert_eq!(run("git status; rm -rf ~", json!({ "rules": [allow("Run(git status)")] }))["decision"], "deny", "a restricted second command is refused");
     }
 
     #[test]
-    fn modes_ask_by_default_and_a_hook_decides_like_a_pre_tool_use_hook() {
+    fn modes_ask_once_by_default_and_a_hook_decides_like_a_pre_tool_use_hook() {
         assert_eq!(project_investigation_mode(&json!({ "investigateMode": "bypass" })), InvestigationMode::Bypass);
-        assert_eq!(project_investigation_mode(&json!({ "investigateMode": "everything" })), InvestigationMode::Ask);
+        assert_eq!(project_investigation_mode(&json!({ "investigateMode": "everything" })), InvestigationMode::Once);
         assert_eq!(run("cat /etc/hosts", json!({}))["decision"], "ask");
         assert_eq!(run("cat /etc/hosts", json!({ "mode": "acceptReads" }))["decision"], "allow");
         assert_eq!(investigation_hook_decision(Some(0)), InvestigationBehavior::Allow);
