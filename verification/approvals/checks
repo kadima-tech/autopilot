@@ -1,0 +1,13 @@
+# Engineering approval checks: verification/tlc-check.sh reads this file (see its header).
+# `fixed` is the code after this change. Each finding-* check turns one fix off
+# and must break the rule that fix restores.
+spec=Approvals
+constants=FixExecuteAtomic = TRUE; FixToolClaim = TRUE; FixMergeGate = TRUE
+options=-deadlock
+rules=TypeOK DecidedOnce DeniedRunNeverRuns ToolRunsOnlyIfApproved MergeWaitsOnlyOnAnswerable
+fixed||all|pass
+as-is|FixExecuteAtomic = FALSE; FixToolClaim = FALSE; FixMergeGate = FALSE|all|any
+finding-denied-run-queued|FixExecuteAtomic = FALSE|DeniedRunNeverRuns|DeniedRunNeverRuns
+finding-execute-decided-twice|FixExecuteAtomic = FALSE|DecidedOnce|DecidedOnce
+finding-tool-runs-then-denied|FixToolClaim = FALSE|ToolRunsOnlyIfApproved|ToolRunsOnlyIfApproved
+finding-merge-waits-on-orphan|FixMergeGate = FALSE|MergeWaitsOnlyOnAnswerable|MergeWaitsOnlyOnAnswerable

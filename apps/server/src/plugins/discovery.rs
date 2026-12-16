@@ -442,8 +442,11 @@ async fn board_changed(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Discovery found the ticket ready and engineering was refused: the ticket says why and offers to run again.
+/// Discovery found the ticket ready and engineering was refused: the ticket says why and offers to run again. A ticket with work under way keeps its record.
 pub async fn engineering_not_started(reach: &Reach<'_>, task_id: &str, error: &str) -> Result<()> {
+    if crate::domain::project_task_start::active_project_task_work(reach.db, task_id).await?.is_some() {
+        return Ok(());
+    }
     let headline = format!("Discovery found this ticket ready, but engineering could not start: {} Start the ticket again when that is resolved.", js::trim(error));
     replace_discovery(reach.db, task_id, &needs_human(&headline)).await
 }
@@ -466,8 +469,7 @@ pub fn stopped_reason(what: &str, status: Option<&str>, error: Option<&str>) -> 
     }
 }
 
-/// Why the discovery recorded on `task_id` has stopped, or none while a run, turn or investigation still works it.
-async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&str>) -> Result<Option<String>> {
+async fn discovery_turn_active(db: &PgPool, task_id: &str) -> Result<bool> {
     let turns: Vec<String> = ACTIVE_TURN_STATUSES.iter().map(|status| status.to_string()).collect();
     let turn: Option<i32> = sqlx::query_scalar("select 1 from node_turns where project_task_id = $1 and agent = $2 and status = any($3) limit 1")
         .bind(task_id)
@@ -475,7 +477,12 @@ async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&st
         .bind(&turns)
         .fetch_optional(db)
         .await?;
-    if turn.is_some() {
+    Ok(turn.is_some())
+}
+
+/// Why the discovery recorded on `task_id` has stopped, or none while a run, turn or investigation still works it.
+async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&str>) -> Result<Option<String>> {
+    if discovery_turn_active(db, task_id).await? {
         return Ok(None);
     }
     let Some(workstream_id) = workstream_id.filter(|id| !id.is_empty()) else {
@@ -748,6 +755,9 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
     };
     if task_id.is_empty() {
         return refuse("ticket.ready did not name a package.".into()).await;
+    }
+    if discovery_turn_active(reach.db, &task_id).await? {
+        return Ok(json!({ "pending": true, "headline": PENDING }));
     }
     let harness = match crate::domain::task_worker::node_turn_harness(reach.db, project_id, target.as_ref(), "Discovery").await? {
         Ok(harness) => harness,

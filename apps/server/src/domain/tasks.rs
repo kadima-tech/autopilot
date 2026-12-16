@@ -32,6 +32,8 @@ use crate::stream;
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
 const MAX_AUTO_CONTINUES: i64 = 3;
 
+const CANCELLED_TICKET: &str = "Reopen this cancelled planning task before starting a worker";
+
 #[derive(Default)]
 pub struct RoutingContext {
     pub project_id: String,
@@ -319,7 +321,7 @@ async fn create_workstream_task_as_owner(
             return Ok(Err("Design tickets run the design loop and never start a worker. Use Start design on the ticket.".into()));
         }
         if text(&ticket, "status") == "cancelled" {
-            return Ok(Err("Reopen this cancelled planning task before starting a worker".into()));
+            return Ok(Err(CANCELLED_TICKET.into()));
         }
         if text(&ticket, "project_id") != project_id {
             return Ok(Err("The planning task belongs to a different project".into()));
@@ -534,6 +536,12 @@ async fn create_workstream_task_as_owner(
     record.insert("confidence".into(), json!(confidence));
 
     let mut tx = db.begin().await?;
+    if let Some(ticket_id) = &project_task_id {
+        let status: Option<Option<String>> = sqlx::query_scalar("select status from project_tasks where id = $1 for update").bind(ticket_id).fetch_optional(&mut *tx).await?;
+        if status.flatten().as_deref() == Some("cancelled") {
+            return Ok(Err(CANCELLED_TICKET.into()));
+        }
+    }
     let (provider, external_id) = match &link {
         Some((_, external_id, provider)) => (Some(provider.clone()), external_id.clone()),
         None => (None, None),

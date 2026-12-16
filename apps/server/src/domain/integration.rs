@@ -10,7 +10,9 @@ use serde_json::{json, Map, Value};
 use crate::domain::change_request::advance_project_task_for_delivery;
 use crate::domain::change_sync::read_change;
 use crate::domain::hosted_commands::{Core, Reach};
+use crate::domain::projector::lock_workstream;
 use crate::domain::providers::parse_repo_slug;
+use crate::domain::store::append_workstream;
 use crate::domain::repo_manager::{has_ref, is_ancestor, mirror_path, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
 use crate::domain::workstream_lifecycle::{append, detect, engineering_node_id, provider_of, record_change_failure, release_checkouts, row, text, Row};
@@ -360,16 +362,31 @@ async fn record_merged_change(reach: &Reach<'_>, ws: &Row, change: Option<&Value
     record_integrated(reach, ws, sha, actor_id).await
 }
 
-/// The workstream is done, its ticket Done, its checkouts gone.
+/// The ticket Done, then the workstream done, its checkouts gone. Whoever records the merge first announces it.
 async fn record_integrated(reach: &Reach<'_>, ws: &Row, sha: &str, actor_id: &str) -> Result<()> {
     let workstream_id = text(ws, "id");
-    append(reach.db, &workstream_id, &[("workstream.integrated", json!({ "branch": ws.get("base_branch"), "sha": sha }))], actor_id).await?;
     if advance_project_task_for_delivery(reach.db, present(ws, "project_task_id"), "done").await? {
         let mut conn = reach.db.acquire().await?;
         stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
     }
+    if !claim_integration(reach.db, &workstream_id, &json!({ "branch": ws.get("base_branch"), "sha": sha }), actor_id).await? {
+        return Ok(());
+    }
     publish_merged_event(reach, ws, sha).await?;
     release_checkouts(reach, ws).await
+}
+
+/// `workstream.integrated` once: false when the workstream is already `done`.
+async fn claim_integration(db: &sqlx::PgPool, workstream_id: &str, payload: &Value, actor_id: &str) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    lock_workstream(&mut tx, workstream_id).await?;
+    let status: Option<Option<String>> = sqlx::query_scalar("select status from workstreams where id = $1").bind(workstream_id).fetch_optional(&mut *tx).await?;
+    if status.flatten().as_deref() == Some("done") {
+        return Ok(false);
+    }
+    append_workstream(&mut tx, workstream_id, &[("workstream.integrated", payload.clone())], actor_id).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// A delivery problem is recorded, never undoing the merge.

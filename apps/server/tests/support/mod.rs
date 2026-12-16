@@ -194,3 +194,20 @@ pub async fn seed(db: &sqlx::PgPool, statements: &[&str]) {
         sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
 }
+
+/// Waits until `count` other sessions are blocked on a lock whose query contains `query`, so a test can order two requests at a row lock it holds.
+pub async fn lock_waiters(db: &sqlx::PgPool, query: &str, count: i64) {
+    let pattern = format!("%{query}%");
+    for _ in 0..400 {
+        let waiting: i64 = sqlx::query_scalar("select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query like $1 and pid <> pg_backend_pid()")
+            .bind(&pattern)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("{count} sessions never waited on a lock for {query}");
+}

@@ -1,0 +1,13 @@
+# Product-to-engineering ticket start checks: verification/tlc-check.sh reads this file (see its header).
+# `fixed` is the code after this change. Each finding-* check turns one fix off
+# and must break the rule that fix restores.
+spec=TicketStart
+constants=FixStatusMove = TRUE; FixCreateCheck = TRUE; FixOneDiscovery = TRUE; FixKeepVerdict = TRUE
+rules=TypeOK CancelledTicketGetsNoWorker OneWorker OneDiscoveryAtATime DiscoveryAgreesWithWork
+options=-deadlock
+fixed||all|pass
+as-is|FixStatusMove = FALSE; FixCreateCheck = FALSE; FixOneDiscovery = FALSE; FixKeepVerdict = FALSE|all|any
+finding-start-overwrites-cancel|FixStatusMove = FALSE|CancelledTicketGetsNoWorker|CancelledTicketGetsNoWorker
+finding-cancel-before-insert|FixCreateCheck = FALSE|CancelledTicketGetsNoWorker|CancelledTicketGetsNoWorker
+finding-second-discovery-turn|FixOneDiscovery = FALSE|OneDiscoveryAtATime|OneDiscoveryAtATime
+finding-needs-human-while-running|FixOneDiscovery = FALSE; FixKeepVerdict = FALSE|DiscoveryAgreesWithWork|DiscoveryAgreesWithWork

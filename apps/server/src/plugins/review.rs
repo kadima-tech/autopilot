@@ -791,11 +791,7 @@ impl ReviewPorts for Live<'_> {
     fn integrate<'a>(&'a self, workstream_id: &'a str) -> BoxFuture<'a, Result<Option<String>, String>> {
         async move {
             // A choice the project still waits on (a design or pull request checkpoint) is not the review's to skip.
-            let waiting: i64 = sqlx::query_scalar("select count(*) from approvals where workstream_id = $1 and status = 'pending'")
-                .bind(workstream_id)
-                .fetch_one(self.reach.db)
-                .await
-                .map_err(|error| error.to_string())?;
+            let waiting = crate::domain::approval_resolution::waiting_on_a_person(self.reach.db, workstream_id).await.map_err(|error| error.to_string())?;
             if waiting > 0 {
                 return Err(format!("{waiting} approval{} on this workstream {} still waiting for a person.", if waiting == 1 { "" } else { "s" }, if waiting == 1 { "is" } else { "are" }));
             }

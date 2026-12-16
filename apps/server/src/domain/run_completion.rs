@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::db::stored_json;
+use crate::domain::approval_resolution::{claim_decision, release_claim, ALREADY_RESOLVED};
 use crate::domain::agent_tools::{publish_run_image, ImageInput};
 use crate::domain::app_settings::effective_configuration;
 use crate::domain::board_start::{start_successor, Outcome, Overrides};
@@ -554,22 +555,21 @@ pub async fn resolve_handoff(reach: &Reach<'_>, approval: &Row, approved: bool, 
     let (approval_id, workstream_id) = (text(approval, "id"), text(approval, "workstream_id"));
     let scope = stored_json(approval.get("scope").unwrap_or(&Value::Null));
     let handoff = Handoff::from_scope(&scope);
-    if approved {
-        let Some(handoff) = &handoff else { return Ok(Err("This card does not say what to start.".into())) };
+    if approved && handoff.is_none() {
+        return Ok(Err("This card does not say what to start.".into()));
+    }
+    let decision = if approved { "approved" } else { "denied" };
+    if !claim_decision(db, &approval_id, decision, note, actor_id).await? {
+        return Ok(Err(ALREADY_RESOLVED.into()));
+    }
+    if let (true, Some(handoff)) = (approved, &handoff) {
         lifecycle::archive(reach, &workstream_id, actor_id, &handoff.closed, None).await?.ok();
         if let Err(error) = start_successor(reach, &handoff.task_id, actor_id, &handoff.trigger, handoff.overrides()).await? {
             lifecycle::restore(db, &workstream_id, actor_id).await?;
+            release_claim(db, &approval_id, decision).await?;
             return Ok(Err(format!("{} still could not start: {error}", handoff.title)));
         }
     }
-    let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(&approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
     let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
     if let Some(note) = note.filter(|note| !note.is_empty()) {
         resolved["note"] = json!(note);

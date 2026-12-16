@@ -6,6 +6,7 @@ use autopilot_contracts::js;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use crate::domain::approval_resolution::{claim_decision, ALREADY_RESOLVED};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::workstream_lifecycle::{append, Row};
@@ -66,13 +67,9 @@ pub async fn resolve(reach: &Reach<'_>, approval: &Row, approved: bool, note: Op
     let Some(approval_id) = text(approval, "id") else { return Ok(Err("Unknown approval".into())) };
     let Some(workstream_id) = text(approval, "workstream_id") else { return Ok(Err("Unknown workstream".into())) };
     let decision = if approved { "approved" } else { "denied" };
-    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
-        .bind(approval_id)
-        .bind(decision)
-        .bind(note)
-        .bind(actor_id)
-        .execute(db)
-        .await?;
+    if !claim_decision(db, approval_id, decision, note, actor_id).await? {
+        return Ok(Err(ALREADY_RESOLVED.into()));
+    }
     let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
     if let Some(note) = note.filter(|note| !note.is_empty()) {
         resolved["note"] = json!(note);
