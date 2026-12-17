@@ -29,7 +29,7 @@ const LOG: &str = "log";
 const PENDING: &str = "pending";
 const PATHS: &str = "paths";
 const LOG_LIMIT: usize = 100;
-const DIFF_CHARS: usize = 12_000;
+const DIFF_UTF16_UNITS: usize = 12_000;
 
 const REVIEW_VERDICT_INSTRUCTIONS: [&str; 4] = [
     "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout (it is the pull request's head), run the project's tests and build, read git history, and check the pull request's CI with the forge's read-only commands (`gh pr view`, `gh pr checks`, `gh run view`) when it is installed. Commands run without asking, including test suites, process and port inspection and starting the app or a preview stack; only a short list of restricted operations is refused (installing for the whole computer, writing outside your checkout, reading stored credentials, deploying, and changing the repository or the forge). The objective's diff may be truncated; your checkout has all of it.",
@@ -206,7 +206,7 @@ fn ticket_text(payload: &Value, linked: Option<String>) -> String {
 async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, project_id: &str, payload: &Value) -> Result<PreparedTurn, String> {
     let (diff, _) = ports.read(project_id, payload).await?;
     let linked = ports.ticket(project_id, payload).await.map_err(|error| error.to_string())?;
-    let diff = if diff.encode_utf16().count() > DIFF_CHARS { format!("{}\n…(diff truncated)", js::truncate(&diff, DIFF_CHARS)) } else { diff };
+    let diff = if diff.encode_utf16().count() > DIFF_UTF16_UNITS { format!("{}\n…(diff truncated)", js::truncate(&diff, DIFF_UTF16_UNITS)) } else { diff };
     let diff = if diff.is_empty() { "(empty diff)".to_string() } else { diff };
     Ok(PreparedTurn {
         title: format!("Review {}", record.package_id),
@@ -276,7 +276,7 @@ async fn plan_round(ports: &impl ReviewPorts, workstream: Option<&str>, key: &st
         &format!(
             "Automatic review round {round} of {max}: the reviewer requested changes on this branch's pull request.\n\n{body}\n\nAddress every comment, push to the same branch so the pull request updates and is reviewed again, and do not merge."
         ),
-        crate::domain::ci_responder::OBJECTIVE_CHARS,
+        crate::domain::ci_responder::OBJECTIVE_UTF16_UNITS,
     );
     Ok(Some(ReviewRound { workstream: workstream.to_string(), key: key.to_string(), round, max, message }))
 }

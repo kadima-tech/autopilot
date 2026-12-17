@@ -46,7 +46,7 @@ use crate::domain::run_task_snapshot::{capture_run_task_snapshot, ticket_brief_p
 use crate::domain::store::append_workstream;
 use crate::domain::agent_threads::QUESTION_RUN_MODE;
 use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, TOOL_APPROVAL_PATH};
-use crate::domain::workstream_transcript::{workstream_transcript, TRANSCRIPT_CHARS};
+use crate::domain::workstream_transcript::{workstream_transcript, TRANSCRIPT_UTF16_UNITS};
 use crate::domain::virtual_desktop::desktop_prompt;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_brief::run_kickoff_brief;
@@ -390,7 +390,7 @@ fn question_chat(chat: LeaseChat) -> LeaseChat {
 }
 
 async fn question_transcript(db: &PgPool, workstream_id: &str) -> sqlx::Result<String> {
-    let transcript = workstream_transcript(db, workstream_id, TRANSCRIPT_CHARS).await?;
+    let transcript = workstream_transcript(db, workstream_id, TRANSCRIPT_UTF16_UNITS).await?;
     Ok(if transcript.is_empty() {
         "\n\n## This workstream's conversation\n\nNothing was said in it yet.".to_string()
     } else {

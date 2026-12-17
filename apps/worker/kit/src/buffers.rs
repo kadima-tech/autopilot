@@ -1,5 +1,5 @@
-pub const MAX_STDERR_CHARS: usize = 64 * 1024;
-pub const MAX_STDOUT_LINE_CHARS: usize = 4 * 1024 * 1024;
+pub const MAX_STDERR_BYTES: usize = 64 * 1024;
+pub const MAX_STDOUT_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 const TRUNCATED_PREFIX: &str = "… [earlier output truncated] …\n";
 
@@ -24,7 +24,7 @@ pub struct LineBuffer {
 
 impl LineBuffer {
     pub fn new() -> Self {
-        Self { pending: Vec::new(), max: MAX_STDOUT_LINE_CHARS }
+        Self { pending: Vec::new(), max: MAX_STDOUT_LINE_BYTES }
     }
 
     pub fn with_max(max: usize) -> Self {

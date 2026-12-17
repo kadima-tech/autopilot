@@ -6,8 +6,8 @@ use crate::domain::hosted_commands::Reach;
 
 pub const CI_FAILED_EVENT: &str = "ci.failed";
 pub const BRANCH_ATTEMPTS: f64 = 2.0;
-pub(crate) const LOG_CHARS: usize = 4_000;
-pub(crate) const OBJECTIVE_CHARS: usize = 16_000;
+pub(crate) const LOG_UTF16_UNITS: usize = 4_000;
+pub(crate) const OBJECTIVE_UTF16_UNITS: usize = 16_000;
 
 pub fn redact_secrets(value: &str) -> String {
     autopilot_contracts::redaction::redact_secrets(value, &[])
@@ -37,7 +37,7 @@ pub(crate) fn failure_sections(failing: &[Value]) -> (String, String) {
         .iter()
         .filter(|run| field(run, "log").is_some())
         .take(3)
-        .map(|run| format!("### {}\n{}", name(run), clip(&redact_secrets(&field(run, "log").unwrap_or_default()), LOG_CHARS)))
+        .map(|run| format!("### {}\n{}", name(run), clip(&redact_secrets(&field(run, "log").unwrap_or_default()), LOG_UTF16_UNITS)))
         .collect::<Vec<_>>()
         .join("\n\n");
     (runs, logs)
@@ -59,7 +59,7 @@ pub fn branch_fix_message(branch: &str, sha: &str, runs: &[Value], attempt: f64,
         if logs.is_empty() { String::new() } else { format!("\nLogs:\n{logs}") },
     ];
     let text = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
-    clip(&redact_secrets(&text), OBJECTIVE_CHARS)
+    clip(&redact_secrets(&text), OBJECTIVE_UTF16_UNITS)
 }
 
 pub async fn handle_branch_failed(reach: &Reach<'_>, payload: &Value) -> Result<Value> {

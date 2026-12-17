@@ -18,7 +18,7 @@ use crate::domain::terminals::{CreateTerminalOptions, Subscription, TerminalMess
 use crate::http::{json_response, ok, ApiResult, JsonBody};
 use crate::state::AppState;
 
-const MAX_INPUT_CHARS: usize = 64_000;
+const MAX_INPUT_UTF16_UNITS: usize = 64_000;
 const PING: Duration = Duration::from_secs(20);
 
 fn not_found() -> Response {
@@ -179,7 +179,7 @@ async fn input(State(state): State<AppState>, Path(id): Path<String>, JsonBody(b
     if data.is_empty() {
         return json_response(StatusCode::BAD_REQUEST, &json!({ "error": "data is required" }));
     }
-    if js::length(data) > MAX_INPUT_CHARS {
+    if js::length(data) > MAX_INPUT_UTF16_UNITS {
         return json_response(StatusCode::BAD_REQUEST, &json!({ "error": "input is too large" }));
     }
     if !state.terminals.write(&id, data) {

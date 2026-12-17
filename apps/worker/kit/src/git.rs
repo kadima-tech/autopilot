@@ -62,7 +62,7 @@ pub async fn git_streaming<S: AsRef<str>>(
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                crate::buffers::append_tail(&mut stderr, &text, crate::buffers::MAX_STDERR_CHARS);
+                crate::buffers::append_tail(&mut stderr, &text, crate::buffers::MAX_STDERR_BYTES);
                 on_stderr(&text);
             }
         }

@@ -14,7 +14,7 @@ const DOCS: &str = "canvas";
 const HISTORY: &str = "history";
 const VERSIONS: &str = "version";
 const TICKETS: &str = "ticket";
-const PART_CHARS: usize = 60_000;
+const PART_UTF16_UNITS: usize = 60_000;
 
 pub const STALE_MESSAGE: &str = "The canvas changed. Refresh the proposal before applying.";
 pub const RESET_TITLE: &str = "Reset the proposals to start over";
@@ -126,9 +126,9 @@ impl CanvasStore<'_> {
         let before = parts_of(&self.backend.get(collection, key).await?).unwrap_or(0);
         let json = value.to_string();
         let units: Vec<u16> = json.encode_utf16().collect();
-        let parts = if units.len() > PART_CHARS { units.len().div_ceil(PART_CHARS) } else { 0 };
+        let parts = if units.len() > PART_UTF16_UNITS { units.len().div_ceil(PART_UTF16_UNITS) } else { 0 };
         for index in 0..parts {
-            let piece = String::from_utf16_lossy(&units[index * PART_CHARS..((index + 1) * PART_CHARS).min(units.len())]);
+            let piece = String::from_utf16_lossy(&units[index * PART_UTF16_UNITS..((index + 1) * PART_UTF16_UNITS).min(units.len())]);
             self.backend.put(collection, &format!("{key}.part{index}"), Value::String(piece)).await?;
         }
         self.backend.put(collection, key, if parts > 0 { json!({ "parts": parts }) } else { value }).await?;

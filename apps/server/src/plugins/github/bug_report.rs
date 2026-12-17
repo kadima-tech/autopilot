@@ -17,7 +17,7 @@ use crate::auth::encode_uri_component;
 
 pub const SYMPTOM_PREFIX: &str = "sym_";
 /// GitHub rejects issue bodies longer than 65,536 characters.
-const MAX_BODY_CHARS: usize = 65_000;
+const MAX_BODY_UTF16_UNITS: usize = 65_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BugReportOptions {
@@ -329,14 +329,14 @@ pub fn build_body(description: &str, context: &Value, screenshot_url: Option<&st
     let footer = "---\n_Filed from the Autopilot app bug reporter._";
     let head = parts.join("\n\n");
     let mut raw = js::stringify_pretty(context);
-    let room = MAX_BODY_CHARS.saturating_sub(utf16_len(&head) + utf16_len(footer) + 200);
+    let room = MAX_BODY_UTF16_UNITS.saturating_sub(utf16_len(&head) + utf16_len(footer) + 200);
     if utf16_len(&raw) > room {
         raw = format!("{}\n… (truncated)", js::slice(&raw, 0, room));
     }
     let raw_block = format!("<details><summary>Raw context (JSON)</summary>\n\n{}\n\n</details>", fenced(&raw, "json"));
     let body = [head, raw_block, footer.to_string()].join("\n\n");
-    if utf16_len(&body) > MAX_BODY_CHARS {
-        return format!("{}\n\n…\n\n{footer}", js::slice(&body, 0, MAX_BODY_CHARS - utf16_len(footer) - 20));
+    if utf16_len(&body) > MAX_BODY_UTF16_UNITS {
+        return format!("{}\n\n…\n\n{footer}", js::slice(&body, 0, MAX_BODY_UTF16_UNITS - utf16_len(footer) - 20));
     }
     body
 }

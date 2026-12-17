@@ -12,7 +12,7 @@ use crate::domain::ids::new_id;
 use crate::domain::projects::stored_configuration;
 
 const INSTALL_KEY: &str = "jev:apiKey";
-const MAX_KEY_CHARS: usize = 512;
+const MAX_KEY_UTF16_UNITS: usize = 512;
 
 const DEFAULT_JEV_ENDPOINT: &str = "https://thejevai.com/v1/systemone";
 const DEFAULT_JEV_MODEL: &str = "typesafe/jev-1.14";
@@ -89,7 +89,7 @@ pub struct JevCredential {
 }
 
 fn clean(value: Option<&Value>) -> String {
-    value.and_then(Value::as_str).map(|text| js::truncate(js::trim(text), MAX_KEY_CHARS)).unwrap_or_default()
+    value.and_then(Value::as_str).map(|text| js::truncate(js::trim(text), MAX_KEY_UTF16_UNITS)).unwrap_or_default()
 }
 
 fn key_from_config(value: Option<Value>) -> String {
@@ -159,8 +159,8 @@ pub async fn install_jev_view(db: &PgPool) -> InstallJevView {
 }
 
 const JEV_MAX_CANDIDATES: usize = 60;
-const MAX_PROMPT_CHARS: usize = 6_000;
-const MAX_TEXT_CHARS: usize = 400;
+const MAX_PROMPT_UTF16_UNITS: usize = 6_000;
+const MAX_TEXT_UTF16_UNITS: usize = 400;
 const HARNESS_DEFAULT: &str = "; using the harness default.";
 const INVALID_DECISION: &str = "Jev returned an invalid decision";
 const TASK_KINDS: [&str; 7] = ["implementation", "debugging", "review", "refactor", "documentation", "investigation", "other"];
@@ -285,19 +285,19 @@ pub async fn choose_model_with_jev(input: &JevChoiceInput<'_>) -> JevChoice {
         .iter()
         .map(|(id, label, description)| {
             let label = clip(label, 160);
-            let description = description.as_deref().map(|text| clip(text, MAX_TEXT_CHARS)).unwrap_or_default();
+            let description = description.as_deref().map(|text| clip(text, MAX_TEXT_UTF16_UNITS)).unwrap_or_default();
             (id.clone(), json!(if description.is_empty() { label } else { format!("{label} — {description}") }))
         })
         .collect();
-    let prompt = [input.prompt, input.objective, input.title].iter().map(|text| clip(text, MAX_PROMPT_CHARS)).find(|text| !text.is_empty()).unwrap_or_default();
+    let prompt = [input.prompt, input.objective, input.title].iter().map(|text| clip(text, MAX_PROMPT_UTF16_UNITS)).find(|text| !text.is_empty()).unwrap_or_default();
     let state = json!({
         "prompt": prompt,
-        "task": { "title": clip(input.title, MAX_TEXT_CHARS), "objective": clip(input.objective, MAX_PROMPT_CHARS), "risk": clip(input.risk, 40) },
+        "task": { "title": clip(input.title, MAX_TEXT_UTF16_UNITS), "objective": clip(input.objective, MAX_PROMPT_UTF16_UNITS), "risk": clip(input.risk, 40) },
         "harness": { "adapter": clip(input.adapter, 80), "name": clip(if input.harness_name.is_empty() { input.adapter } else { input.harness_name }, 120) },
         "candidates": candidates.iter().map(|(id, label, description)| {
             let mut candidate = json!({ "id": id, "label": label });
             if let Some(description) = description {
-                candidate["description"] = json!(clip(description, MAX_TEXT_CHARS));
+                candidate["description"] = json!(clip(description, MAX_TEXT_UTF16_UNITS));
             }
             candidate
         }).collect::<Vec<_>>(),
@@ -369,12 +369,12 @@ fn jev_voice_request(query: &str, state: &Map<String, Value>, options: &[JevVoic
     let unique: Vec<&JevVoiceOption> = options.iter().filter(|option| !option.key.is_empty() && seen.insert(option.key.clone())).collect();
     let mut kept: Vec<&JevVoiceOption> = unique.iter().copied().take(JEV_MAX_CANDIDATES - 1).collect();
     let mut state = state.clone();
-    state.insert("query".into(), json!(clip(query, MAX_PROMPT_CHARS)));
+    state.insert("query".into(), json!(clip(query, MAX_PROMPT_UTF16_UNITS)));
     let state = Value::Object(state);
     let escalate = JevVoiceOption { key: JEV_VOICE_ESCALATE.into(), description: "Needs reasoning, a longer answer, or none of these fits.".into() };
     let build = |kept: &[&JevVoiceOption]| {
         let criteria: Map<String, Value> =
-            kept.iter().copied().chain(std::iter::once(&escalate)).map(|option| (option.key.clone(), json!(clip(&option.description, MAX_TEXT_CHARS)))).collect();
+            kept.iter().copied().chain(std::iter::once(&escalate)).map(|option| (option.key.clone(), json!(clip(&option.description, MAX_TEXT_UTF16_UNITS)))).collect();
         json!({ "intent": { "type": "choice", "instructions": VOICE_INSTRUCTIONS, "criteria": criteria } })
     };
     let size = |kept: &[&JevVoiceOption]| js::stringify(&json!({ "model": DEFAULT_JEV_MODEL, "state": state, "questions": build(kept) })).len();

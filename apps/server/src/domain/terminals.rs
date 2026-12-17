@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, Notify};
 use crate::domain::ids::random_uuid;
 
 /// Recent output kept for reconnects, in UTF-16 units.
-pub const MAX_BUFFER_CHARS: usize = 200_000;
+pub const MAX_BUFFER_UTF16_UNITS: usize = 200_000;
 const DEFAULT_COLS: i64 = 100;
 const DEFAULT_ROWS: i64 = 30;
 
@@ -102,7 +102,7 @@ impl Terminal {
         let state = &mut *guard;
         state.buffer.push_str(data);
         state.buffer_units += js::length(data);
-        trim_front(&mut state.buffer, &mut state.buffer_units, MAX_BUFFER_CHARS);
+        trim_front(&mut state.buffer, &mut state.buffer_units, MAX_BUFFER_UTF16_UNITS);
         state.updated_at = js::now_iso();
         Self::emit(state, TerminalMessage::Output { data: data.to_string() });
     }

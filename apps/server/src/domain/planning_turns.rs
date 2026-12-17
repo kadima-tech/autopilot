@@ -46,7 +46,7 @@ const AGENT_REPLY_NOTE: &str = "This turn has no new user message: an agent you 
 const RECOVERED: &str = "The runtime connection was interrupted by a platform restart. Send a follow-up to continue.";
 const EXPIRED: &str = "PM runtime stopped heartbeating. Send a follow-up to continue.";
 const PM_SESSION_MAX_TURNS: i64 = 10;
-const PM_SESSION_MAX_CHARS: i64 = 240_000;
+const PM_SESSION_MAX_UTF16_UNITS: i64 = 240_000;
 const FRESH_TURN_MESSAGES: usize = 10;
 const CANVAS_TRANSCRIPT_MESSAGES: i64 = 40;
 const LATEST_MESSAGE_LIMIT: usize = 30000;
@@ -336,7 +336,7 @@ fn plan_session(previous: Option<&Row>, adapter: &str, runtime_id: &str, profile
     if turn >= PM_SESSION_MAX_TURNS {
         return SessionPlan::Fresh { reason: format!("compacted after {turn} turns") };
     }
-    if number(&state, "chars") >= PM_SESSION_MAX_CHARS {
+    if number(&state, "chars") >= PM_SESSION_MAX_UTF16_UNITS {
         return fresh("compacted: the session grew past its budget");
     }
     SessionPlan::Resume {

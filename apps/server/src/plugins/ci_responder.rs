@@ -13,7 +13,7 @@ use sha2::Sha256;
 use sqlx::Row;
 
 use super::native::{plugin_enabled, NativeBinding, NativePlugin, NativeStorage, WorkflowCall};
-use crate::domain::ci_responder::{clip, failure_sections, redact_secrets, BRANCH_ATTEMPTS, CI_FAILED_EVENT, LOG_CHARS, OBJECTIVE_CHARS};
+use crate::domain::ci_responder::{clip, failure_sections, redact_secrets, BRANCH_ATTEMPTS, CI_FAILED_EVENT, LOG_UTF16_UNITS, OBJECTIVE_UTF16_UNITS};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::providers::parse_repo_slug;
 use crate::domain::workflow_dispatch::{builtin_agent, deliver_workflow_event, open_engineering, WorkflowEvent};
@@ -98,7 +98,7 @@ pub fn logs_from_detail(detail: &Value) -> Option<String> {
         .take(3)
         .map(|job| {
             let name = job.get("name").and_then(Value::as_str).unwrap_or_default();
-            format!("{name}\n{}", clip(&redact_secrets(job.get("log").and_then(Value::as_str).unwrap_or_default()), LOG_CHARS))
+            format!("{name}\n{}", clip(&redact_secrets(job.get("log").and_then(Value::as_str).unwrap_or_default()), LOG_UTF16_UNITS))
         })
         .collect();
     (!jobs.is_empty()).then(|| jobs.join("\n\n"))
@@ -271,7 +271,7 @@ pub fn fix_brief(input: &BriefInput<'_>) -> (String, String) {
         if logs.is_empty() { String::new() } else { format!("\nLogs:\n{logs}") },
     ];
     let objective = redact_secrets(&parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n"));
-    (title_clip(title), clip(&objective, OBJECTIVE_CHARS))
+    (title_clip(title), clip(&objective, OBJECTIVE_UTF16_UNITS))
 }
 
 pub fn branch_escalation_brief(title: &str, branch: &str, sha: &str, workstream_id: &str, attempts: u32, runs: &[Value]) -> (String, String) {
@@ -290,7 +290,7 @@ pub fn branch_escalation_brief(title: &str, branch: &str, sha: &str, workstream_
         ]
         .join("\n"),
     );
-    (title_clip(format!("Needs you: {title} CI is still red ({})", short(sha))), clip(&objective, OBJECTIVE_CHARS))
+    (title_clip(format!("Needs you: {title} CI is still red ({})", short(sha))), clip(&objective, OBJECTIVE_UTF16_UNITS))
 }
 
 #[derive(Debug, Clone, PartialEq)]
