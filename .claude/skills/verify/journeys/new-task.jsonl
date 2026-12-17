@@ -1,0 +1,12 @@
+# New task: open with cmd-n on Engineering, type a title, submit with cmd-enter (plain enter does not submit), read the workstream back.
+{"wait": 3000}
+{"show": "engineering"}
+{"wait": 1500}
+{"keys": "cmd-n"}
+{"wait": 1000}
+{"text": "Verify task: add a health endpoint"}
+{"capture": "new-task.typed.png"}
+{"keys": "cmd-enter"}
+{"wait": 3000}
+{"capture": "new-task.created.png"}
+{"api": ["GET", "/api/snapshot"], "save": "new-task.snapshot.json"}

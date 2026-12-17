@@ -1,0 +1,10 @@
+# Search palette: open with cmd-k, find the seeded project, open it.
+{"wait": 3000}
+{"keys": "cmd-k"}
+{"wait": 800}
+{"text": "Notes API"}
+{"wait": 800}
+{"capture": "palette.results.png"}
+{"keys": "enter"}
+{"wait": 2500}
+{"capture": "palette.opened.png"}
