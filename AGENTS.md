@@ -84,6 +84,23 @@ These are enforced:
 - `scripts/check-comments.mjs`: history, ticket numbers, TODO/FIXME/XXX/HACK,
   commented-out code, and plain `//` comments longer than one line.
 
+## Architecture checks
+
+`scripts/check-architecture.mjs` (`pnpm lint:architecture`, run in CI) reads
+the workspace with `cargo metadata` and fails when:
+
+- a crate lacks `[lints] workspace = true`;
+- a crate is not in a layer of its `LAYERS` table: a new crate is added there
+  before it can merge;
+- a crate depends on a workspace crate outside the layers its layer may use.
+  `contracts` uses only its derive macro; `plugin-sdk` uses no workspace
+  crate; the server, the worker crates and the native crates use `contracts`
+  and `platform` but never each other; worker harnesses and native plugins do
+  not depend on their siblings.
+
+An edge that must break a rule for now goes in `EXCEPTIONS` with its reason,
+is printed on every run, and fails once the edge is gone.
+
 ## Platform before user
 
 Before an error, a prompt or a screen asks the user to configure, choose or
