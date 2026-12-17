@@ -1,5 +1,3 @@
-//! A project that never saved a workflow reads the default; a saved one lists only its own nodes.
-
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 pub use autopilot_contracts::project_workflow::{
     default_project_workflow, ProjectWorkflow, ProjectWorkflowNode, ProjectWorkflowSource, ProjectWorkflowView,

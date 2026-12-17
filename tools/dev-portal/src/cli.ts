@@ -1,4 +1,3 @@
-/** `pnpm docs:generate` writes the portal; `pnpm docs:check` fails when it is stale or a check finds a problem. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { generate, staleFiles } from "./generate";
@@ -7,7 +6,6 @@ import { abs } from "./repo";
 
 const mode = process.argv[2];
 if (mode === "area") {
-  // `cli.ts area <id>`: the reference's problems in docs/api/<id>.yaml alone, without writing anything.
   const { bundleOpenApi } = await import("./openapi");
   const area = process.argv[3];
   const problems = bundleOpenApi().problems.filter((problem) => problem.file === `docs/api/${area}.yaml` || (problem.file === "docs/api" && !/is not documented/.test(problem.message)));

@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Drives the canvas with AUTOPILOT_CANVAS_BENCH=1 (apps/native/plugins/canvas/src/bench.rs); needs no input, so it runs with the screen locked.
-//
-//   node scripts/canvas-bench.mjs <api url> <project id> [path to autopilot-engineering]
-
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +10,6 @@ if (!api || !project) {
   process.exit(2);
 }
 
-// In the saved state, so the window opens on the Canvas before the control plane answers.
 const workspace = await (await fetch(`${api}/api/workspace`)).json();
 if (!workspace.layout?.views?.some((view) => view.contribution === "autopilot.canvas/view")) {
   console.error("the workspace layout has no Canvas view; add autopilot.canvas/view to it first");

@@ -1,5 +1,3 @@
-//! The read models the API serves, with which delivery state owns a ticket and a project's harness policy.
-
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
@@ -264,14 +262,11 @@ pub enum WorkstreamKind {
     Discovery,
     Review,
     Debt,
-    /// A release the user started: checks, then the project's release runbook.
     Release,
-    /// An agent turn the platform started that names no other step, such as a formal verification scan.
     Background,
 }
 
 impl WorkstreamKind {
-    /// The kind a node container's capability gives its step workstream; `None` for a capability that is not a step.
     pub fn from_capability(capability: &str) -> Option<Self> {
         match capability {
             "discovery" => Some(WorkstreamKind::Discovery),
@@ -281,17 +276,14 @@ impl WorkstreamKind {
         }
     }
 
-    /// The kind of the step workstream a node turn is listed in: its capability's step, else `background`.
     pub fn of_node_turn(capability: Option<&str>) -> Self {
         capability.and_then(WorkstreamKind::from_capability).unwrap_or(WorkstreamKind::Background)
     }
 
-    /// The stored kind, `work` for anything unknown (an older or newer writer).
     pub fn from_stored(value: Option<&str>) -> Self {
         value.and_then(WorkstreamKind::from_wire).unwrap_or_default()
     }
 
-    /// The step's name, one wording for every place that marks it.
     pub const fn label(self) -> &'static str {
         match self {
             WorkstreamKind::Work => "Engineering",
@@ -304,7 +296,6 @@ impl WorkstreamKind {
         }
     }
 
-    /// Whether the workstream never commits to its branch nor opens a change request of its own.
     pub const fn read_only(self) -> bool {
         !matches!(self, WorkstreamKind::Work)
     }
@@ -755,10 +746,8 @@ pub struct ProjectTaskSummary {
     pub design_spec_summary: Option<ProjectTaskDesignSpecSummary>,
 }
 
-/// `platform`, or the id of the tracker that owns delivery-state changes.
 pub type DeliverySource = String;
 
-/// The trackers in effect, by id, with the name each is shown under ("Linear", "GitHub Issues").
 pub type TrackerLabels = IndexMap<String, String>;
 
 #[view]
@@ -951,7 +940,6 @@ fn platform(provider: Option<String>, reason: String, needs_reauthorization: boo
     }
 }
 
-/// Which delivery state wins right now; only a task linked to a working tracker in effect hands status to it.
 pub fn project_task_delivery(external_source: Option<&str>, integrations: &[ProjectIntegrationView], trackers: &TrackerLabels) -> ProjectTaskDelivery {
     let label = |provider: &str| trackers.get(provider).cloned().unwrap_or_else(|| provider.to_string());
     let source = external_source.filter(|source| !source.is_empty());
@@ -1044,7 +1032,6 @@ fn first_present<'a>(config: &'a Map<String, Value>, keys: &[&str]) -> Option<&'
     keys.iter().find_map(|key| config.get(*key).filter(|value| !value.is_null()))
 }
 
-/// Only string values survive; a malformed entry is ignored.
 fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
     if let Some(Value::Object(map)) = value {
@@ -1060,7 +1047,6 @@ fn string_map(value: Option<&Value>) -> IndexMap<String, String> {
     out
 }
 
-/// Read the harness policy from a project's configuration, accepting older hand-edited keys.
 pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
     let empty = Map::new();
     let config = configuration.as_object().unwrap_or(&empty);
@@ -1081,20 +1067,14 @@ pub fn project_harness_policy(configuration: &Value) -> ProjectHarnessPolicy {
     }
 }
 
-/// `scripted` is the platform's own test double and is always allowed.
 pub fn project_allows_harness(policy: &ProjectHarnessPolicy, adapter: &str) -> bool {
     adapter == "scripted" || policy.allowed_harnesses.as_ref().is_none_or(|allowed| allowed.iter().any(|a| a == adapter))
 }
 
-/// The imported account (profile id) this project pins for an adapter.
 pub fn project_harness_account<'a>(policy: &'a ProjectHarnessPolicy, adapter: &str) -> Option<&'a str> {
     policy.harness_accounts.get(adapter).map(String::as_str)
 }
 
-/// The model this project pins for an adapter; [`HARNESS_DEFAULT_MODEL`] for
-/// the explicit harness-default choice.
-///
-/// [`HARNESS_DEFAULT_MODEL`]: crate::harness::HARNESS_DEFAULT_MODEL
 pub fn project_harness_model(policy: &ProjectHarnessPolicy, adapter: &str) -> Option<String> {
     normalize_harness_model(policy.harness_models.get(adapter).map(String::as_str), Some(adapter))
 }

@@ -12,7 +12,6 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::worker_hub::{ExecAnswer, ExecRequest, WORKSPACE_EXEC_TIMEOUT_MS};
 
-/// Or why the playbook has none.
 fn verify_command(playbook: &HashMap<&'static str, String>, action: &str) -> Result<String, String> {
     let (field, doing) = match action {
         "test" => ("test", "run the tests"),
@@ -28,7 +27,6 @@ fn verify_command(playbook: &HashMap<&'static str, String>, action: &str) -> Res
         .ok_or_else(|| format!("This project's playbook has no command to {doing}. Add `{field}` to the project's playbook."))
 }
 
-/// A missing answer after preparing a checkout is an error; otherwise it ran in a checkout the computer already had.
 fn verify_state_of(answer: &ExecAnswer, prepared: bool) -> &'static str {
     match answer.checkout.as_deref() {
         Some("existing") => "existing",
@@ -123,7 +121,6 @@ async fn run_step(
         .await?;
     let writer = activity.clone();
     let progress = Arc::new(move |detail: String| {
-        // The last line names the prepared commit; the command runs after it.
         let state = if detail.starts_with("Prepared ") { "running" } else { "preparing" };
         writer.update(ActivityPatch { state: Some(state), runtime_name: None, detail: Some(detail) });
     });
@@ -148,7 +145,6 @@ async fn run_step(
     keep_result(reach, input, run, answer, state, runtime).await
 }
 
-/// A capture's screenshot is kept as the latest run's published image.
 async fn keep_result(reach: &Reach<'_>, input: &WorkstreamVerify, run: Option<(String, String)>, answer: ExecAnswer, state: &str, runtime: (&str, &str)) -> anyhow::Result<Value> {
     let mut image_url = Value::Null;
     let mut image_error: Option<String> = None;

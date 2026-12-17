@@ -1,5 +1,3 @@
-//! Computers: Settings groups a machine's keys by machine id, falling back to the short host name for older clients.
-
 use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
@@ -57,18 +55,15 @@ pub struct PlatformLimit {
     pub reason: String,
 }
 
-/// Rust's OS names that differ from `process.platform` (`macos`, `windows`).
 pub fn platform_aliases() -> &'static BTreeMap<String, String> {
     crate::constant_table!("PLATFORM_ALIASES", BTreeMap<String, String>)
 }
 
-/// `process.platform` for an OS name in either spelling; the key of the platform tables.
 pub fn process_platform(os: &str) -> String {
     let value = os.trim();
     platform_aliases().get(value).cloned().unwrap_or_else(|| value.to_owned())
 }
 
-/// `process.arch` for this build: Node's name for `std::env::consts::ARCH`.
 pub fn process_arch() -> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "x64",
@@ -77,17 +72,14 @@ pub fn process_arch() -> &'static str {
     }
 }
 
-/// What Settings calls each `process.platform` a computer reports.
 pub fn os_labels() -> &'static BTreeMap<String, String> {
     crate::constant_table!("OS_LABELS", BTreeMap<String, String>)
 }
 
-/// Keyed by `process.platform`.
 pub fn platform_limit_table() -> &'static BTreeMap<String, Vec<PlatformLimit>> {
     crate::constant_table!("PLATFORM_LIMITS", BTreeMap<String, Vec<PlatformLimit>>)
 }
 
-/// `Windows` for `win32`; an unknown platform is shown as reported.
 pub fn os_label(os: Option<&str>) -> Option<String> {
     let value = process_platform(os.unwrap_or_default());
     if value.is_empty() {
@@ -96,12 +88,10 @@ pub fn os_label(os: Option<&str>) -> Option<String> {
     Some(os_labels().get(&value).cloned().unwrap_or(value))
 }
 
-/// The limits of a `process.platform`; none for an unknown or absent one.
 pub fn platform_limits(os: Option<&str>) -> Vec<PlatformLimit> {
     platform_limit_table().get(&process_platform(os.unwrap_or_default())).cloned().unwrap_or_default()
 }
 
-/// The reason one feature does not work on `os`, when it does not.
 pub fn platform_limit_reason(os: &str, id: &str) -> Option<String> {
     platform_limit_table().get(&process_platform(os)).and_then(|limits| limits.iter().find(|limit| limit.id == id)).map(|limit| limit.reason.clone())
 }
@@ -130,10 +120,8 @@ pub struct RuntimeHarnessSummary {
     pub sign_in: Option<Vec<InstallableHarnessRef>>,
 }
 
-/// Version prefix so the derivation can change without colliding with old ids.
 const MACHINE_ID_DOMAIN: &str = "autopilot-machine-v1:";
 
-/// `mach_` + 20 hex digits of SHA-256 over the raw OS id (`IOPlatformUUID`, `MachineGuid`, `/etc/machine-id`), which never leaves the machine.
 pub fn machine_id_from_raw(raw: &str) -> Option<String> {
     let normalized = raw.trim().to_lowercase();
     if normalized.is_empty() {
@@ -144,7 +132,6 @@ pub fn machine_id_from_raw(raw: &str) -> Option<String> {
     Some(format!("mach_{}", &hex[..20]))
 }
 
-/// `Sams-MacBook-Pro-2.home` and `sams-macbook-pro-2.local` are one host.
 pub fn short_host_name(host: Option<&str>) -> Option<String> {
     let value = host.unwrap_or_default().trim().to_lowercase();
     if value.is_empty() || value == "localhost" {
@@ -153,7 +140,6 @@ pub fn short_host_name(host: Option<&str>) -> Option<String> {
     value.split('.').next().filter(|part| !part.is_empty()).map(str::to_string)
 }
 
-/// Names a worker or app chose for itself rather than a person.
 fn generated_name(name: &str, key: &VaultDeviceView) -> bool {
     let value = name.trim();
     value.is_empty() || value == key.id || value == "This device" || value.to_lowercase().starts_with("runtime-")
@@ -178,7 +164,6 @@ fn summary_state(keys: &[VaultDeviceView]) -> ClientDeviceApprovalState {
     ClientDeviceApprovalState::Removed
 }
 
-/// A key without a machine id joins one with the same short host name; workers first, then by name.
 pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap<String, RuntimeHarnessSummary>) -> Vec<ComputerView> {
     let mut machine_by_host = BTreeMap::new();
     for key in keys {
@@ -186,7 +171,6 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
             machine_by_host.insert(host, format!("machine:{machine}"));
         }
     }
-    // Insertion order matters: groups keep the order their first key appeared.
     let mut groups: Vec<(String, Vec<VaultDeviceView>)> = Vec::new();
     for key in keys {
         let mut id = computer_key(key);
@@ -215,7 +199,6 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
                 .or_else(|| Some(members[0].name.clone()).filter(|name| !name.is_empty()))
                 .unwrap_or_else(|| id.clone());
             let describe = members.iter().find(|key| key.os.as_deref().is_some_and(|os| !os.is_empty())).unwrap_or(&members[0]);
-            // A removed or rejected worker key takes no work, so it offers nothing.
             let working: Vec<_> = runtimes
                 .iter()
                 .filter(|key| matches!(key.approval_state, ClientDeviceApprovalState::Approved | ClientDeviceApprovalState::Pending))
@@ -278,12 +261,9 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
     computers
 }
 
-/// How many agents a computer runs at once when nothing says otherwise.
 pub const DEFAULT_AGENTS_PER_COMPUTER: i64 = 4;
-/// The most a computer may be set to run at once.
 pub const MAX_AGENTS_PER_COMPUTER: i64 = 64;
 
-/// The app's limit, else the worker's ask, else the deployment default, else [`DEFAULT_AGENTS_PER_COMPUTER`].
 pub fn agents_per_computer(setting: Option<&serde_json::Value>, capabilities: Option<&serde_json::Value>, deployment_default: Option<&serde_json::Value>) -> i64 {
     let whole = |value: Option<&serde_json::Value>| {
         let value = value.filter(|value| !value.is_null() && value.as_str() != Some(""))?;
@@ -317,7 +297,6 @@ mod tests {
 
     #[test]
     fn machine_ids_match_the_contract_vector() {
-        // Same vector as `machine_id_from_raw` in apps/native/shared/src/machine.rs.
         let raw = "6F1C2A5E-0B9D-4C8E-9F3A-2D7E1B4C5A60";
         assert_eq!(machine_id_from_raw(raw).as_deref(), Some("mach_822afc3128d4558f09f2"));
         assert_eq!(machine_id_from_raw(&format!(" {}\n", raw.to_lowercase())).as_deref(), Some("mach_822afc3128d4558f09f2"));
@@ -348,7 +327,6 @@ mod tests {
         assert_eq!(agents_per_computer(Some(&json!(0)), None, None), DEFAULT_AGENTS_PER_COMPUTER);
     }
 
-    /// A vault key with defaults, overridden by `overrides`.
     fn key(overrides: serde_json::Value) -> VaultDeviceView {
         let mut value = serde_json::json!({
             "kind": "runtime", "id": "rt_x", "name": "x", "host": null, "os": "darwin", "arch": "arm64",

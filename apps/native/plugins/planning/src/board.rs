@@ -32,7 +32,6 @@ use std::collections::HashMap;
 
 const COLUMN_WIDTH: f32 = 250.;
 
-/// `settled` counts reads started when the server accepted the move; any later read includes it.
 struct PendingMove {
     id: u64,
     mv: TaskMove,

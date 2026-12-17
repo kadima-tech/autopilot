@@ -5,12 +5,9 @@ use crate::plugin_host::process::CallError;
 
 pub const BRANCH_RUNS: usize = 20;
 pub const COMMIT_RUNS_PAGE: usize = 100;
-/// Pages read for one commit before giving up.
 pub const COMMIT_RUNS_PAGES: usize = 10;
-/// Jobs of one run whose logs are read.
 pub const RUN_LOG_JOBS: usize = 30;
 
-/// `failure` is `no_connection`, `denied` or `refused`.
 pub fn ci_error(failure: &str, message: impl Into<String>) -> CallError {
     CallError { message: message.into(), name: Some("CiError".into()), state: Some(failure.into()) }
 }
@@ -23,7 +20,6 @@ pub fn ci_failure_for_status(status: u16) -> &'static str {
     }
 }
 
-/// 410 expired, 401/403 not permitted, anything else absent.
 pub fn log_state_for_status(status: u16) -> &'static str {
     match status {
         410 => "expired",
@@ -40,7 +36,6 @@ pub fn is_final(status: &str) -> bool {
     status != "running" && status != "pending"
 }
 
-/// Any failure fails it, then running, then pending.
 pub fn rollup_status(checks: &[Value]) -> &'static str {
     let has = |status: &str| checks.iter().any(|check| status_of(check) == status);
     if has("failed") {
@@ -67,7 +62,6 @@ pub fn seconds_between(start: Option<&str>, end: Option<&str>) -> Option<f64> {
     (to >= from).then(|| ((to - from) / 1000.0).round())
 }
 
-/// A finished run from start to end, a running one from start to `now_ms`.
 pub fn run_seconds(status: &str, start: Option<&str>, end: Option<&str>, now_ms: f64) -> Option<f64> {
     let start = start.filter(|at| !at.is_empty())?;
     if status == "running" {
@@ -76,7 +70,6 @@ pub fn run_seconds(status: &str, start: Option<&str>, end: Option<&str>, now_ms:
     seconds_between(Some(start), end)
 }
 
-/// Each run once (the first list that has it wins), newest first, at most `limit`.
 pub fn merge_runs(lists: Vec<Vec<Value>>, limit: Option<usize>) -> Vec<Value> {
     let mut seen: Vec<Value> = Vec::new();
     for run in lists.into_iter().flatten() {

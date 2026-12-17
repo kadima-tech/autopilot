@@ -1,5 +1,3 @@
-//! The OAuth credential is stored once per GitHub host (refresh tokens rotate on use); a project's own `token` wins over it.
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::js;
@@ -22,7 +20,6 @@ pub const EXPIRED: &str = "The GitHub authorization has expired. Reconnect GitHu
 
 pub const CREDENTIAL_FIELDS: &[&str] = &["token", "tokenSource", "oauthLogin", "oauthScopes", "oauthConnectedAt", "oauthExpiresAt", "oauthRefreshToken", "oauthRefreshTokenExpiresAt"];
 
-/// Set on a config only in memory, when the token came from the shared account. Never persisted.
 pub const SHARED_CREDENTIAL_MARKER: &str = "sharedCredential";
 
 #[derive(Debug, Clone, Default)]
@@ -39,7 +36,6 @@ impl Env {
         Env(pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())
     }
 
-    /// The variable, trimmed; empty when unset.
     pub fn get(&self, name: &str) -> &str {
         self.0.iter().find(|(key, _)| key == name).map_or("", |(_, value)| js::trim(value))
     }
@@ -49,7 +45,6 @@ impl Env {
     }
 }
 
-/// A string, trimmed; anything else is empty.
 pub fn text(value: Option<&Value>) -> String {
     value.and_then(Value::as_str).map(|text| js::trim(text).to_string()).unwrap_or_default()
 }
@@ -58,12 +53,10 @@ fn optional(value: Option<&Value>) -> Option<String> {
     Some(text(value)).filter(|text| !text.is_empty())
 }
 
-/// A config as an object; JSON text is parsed.
 pub fn config_object(value: &Value) -> Map<String, Value> {
     stored_object(Some(value.clone()))
 }
 
-/// Normalized for comparison.
 pub fn api_base_of(raw: &Map<String, Value>) -> String {
     host_of(&text(raw.get("apiBaseUrl")))
 }
@@ -81,12 +74,10 @@ fn pick_credential(raw: &Map<String, Value>) -> Map<String, Value> {
     CREDENTIAL_FIELDS.iter().filter_map(|field| Some((field.to_string(), raw.get(*field)?.clone()))).collect()
 }
 
-/// Also drops the shared-credential marker.
 pub fn without_credential(raw: &Map<String, Value>) -> Map<String, Value> {
     raw.iter().filter(|(key, _)| !CREDENTIAL_FIELDS.contains(&key.as_str()) && key.as_str() != SHARED_CREDENTIAL_MARKER).map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
-/// The project's own token wins; the shared account's credential is marked as shared.
 pub fn with_account(raw: &Map<String, Value>, account: Option<&Map<String, Value>>) -> Map<String, Value> {
     let Some(account) = account.filter(|_| !has_own_token(raw)) else { return raw.clone() };
     let mut merged = raw.clone();
@@ -117,7 +108,6 @@ async fn write_account(db: &PgPool, api_base_url: &str, credential: &Map<String,
     Ok(())
 }
 
-/// Adopts the newest working OAuth credential saved on a project row as the account.
 async fn adopt_project_credential(db: &PgPool, api_base_url: &str) -> Result<Option<Map<String, Value>>, GithubError> {
     let rows = sqlx::query("select id, config, status from project_integrations where provider = 'github'").fetch_all(db).await.map_err(failed)?;
     let mut candidates: Vec<(String, Map<String, Value>)> = Vec::new();
@@ -128,7 +118,6 @@ async fn adopt_project_credential(db: &PgPool, api_base_url: &str) -> Result<Opt
             candidates.push((row.try_get("id").map_err(failed)?, config));
         }
     }
-    // Newest connection first; the sort is stable, so ties keep the table's order.
     candidates.sort_by_key(|(_, config)| std::cmp::Reverse(text(config.get("oauthConnectedAt"))));
     let Some((id, config)) = candidates.into_iter().next() else { return Ok(None) };
     let credential = pick_credential(&config);
@@ -150,7 +139,6 @@ pub async fn load_account(db: &PgPool, api_base_url: &str) -> Result<Option<Map<
     }
 }
 
-/// Projects waiting for a reconnect through the account become healthy again.
 pub async fn save_account(db: &PgPool, api_base_url: &str, credential: &Map<String, Value>) -> Result<(), GithubError> {
     let host = host_of(api_base_url);
     write_account(db, &host, credential).await?;
@@ -186,7 +174,6 @@ pub async fn patch_account(db: &PgPool, api_base_url: &str, patch: &Map<String, 
 pub struct OAuthSettings {
     pub client_id: String,
     pub scope: String,
-    /// The web host that serves the OAuth endpoints (not api.github.com).
     pub base_url: String,
 }
 
@@ -206,7 +193,6 @@ fn scope_list(value: &str) -> Vec<String> {
     value.split(|c: char| c.is_whitespace() || c == ',').map(str::trim).filter(|scope| !scope.is_empty()).map(str::to_string).collect()
 }
 
-/// `GITHUB_OAUTH_SCOPE`, or the default.
 pub fn requested_scopes(env: &Env) -> Vec<String> {
     let configured = env.get("GITHUB_OAUTH_SCOPE");
     scope_list(if configured.is_empty() { DEFAULT_OAUTH_SCOPE } else { configured })
@@ -238,7 +224,6 @@ fn scope_covers(granted: &str, requested: &str) -> bool {
     rank(&granted_level) > rank(&requested_level) && rank(&requested_level) > 0
 }
 
-/// Empty when nothing was recorded (a pasted token).
 pub fn missing_scopes(granted: &[String], env: &Env) -> Vec<String> {
     if granted.is_empty() {
         return Vec::new();
@@ -297,7 +282,6 @@ fn label_list(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-/// `parseGithubRepository`: `acme/web`, or `owner` + `repo` separately.
 pub fn parse_repository(raw: &Map<String, Value>) -> (String, String) {
     let repository = text(raw.get("repository"));
     let split: Vec<&str> = if repository.contains('/') { repository.split('/').collect() } else { Vec::new() };
@@ -355,7 +339,6 @@ pub fn refresh_token_usable(config: &GithubConfig, now_ms: f64) -> bool {
     }
 }
 
-/// Persisted so a restart shows it instead of retrying a dead token.
 pub async fn mark_needs_reauthorization(db: &PgPool, integration_id: &str, message: &str) -> Result<(), GithubError> {
     let safe = redact_secrets(message);
     let payload = json!({ "state": "error", "message": safe, "auth": "needs_reauth", "authMessage": safe });
@@ -380,7 +363,6 @@ pub fn scopes_from(value: Option<&Value>) -> Vec<String> {
     text(value).split_whitespace().map(str::to_string).collect()
 }
 
-/// A rejected refresh token is an authorization error.
 pub async fn refresh_access_token(config: &GithubConfig, http: &dyn Http, env: &Env, now_ms: f64) -> Result<Refreshed, GithubError> {
     let Some(refresh_token) = config.refresh_token.as_deref() else {
         return Err(GithubError::auth("The GitHub authorization expired and cannot be renewed. Reconnect GitHub to authorize this project again."));
@@ -420,7 +402,6 @@ pub async fn with_shared_credential(db: &PgPool, raw: &Map<String, Value>) -> Re
     Ok((with_account(raw, account.as_ref()), account))
 }
 
-/// An expired token is renewed and persisted when it can be, else the connection becomes `needs_reauth`.
 pub async fn resolve_credential(db: &PgPool, integration: Option<&Connection>, http: &dyn Http, env: &Env, now_ms: f64) -> Result<GithubConfig, GithubError> {
     let raw = integration.map(|row| config_object(&row.config)).unwrap_or_default();
     let api_base_url = api_base_of(&raw);
@@ -440,7 +421,6 @@ pub async fn resolve_credential(db: &PgPool, integration: Option<&Connection>, h
     }
     let refreshed = match refresh_access_token(&config, http, env, now_ms).await {
         Ok(refreshed) => refreshed,
-        // The stored token is already unusable, so a renewal failure must not leave the connection looking healthy.
         Err(err) if err.auth => return mark(err.message).await,
         Err(err) => return mark(format!("GitHub could not renew the authorization: {} Reconnect GitHub to authorize this project again.", redact_secrets(&err.message))).await,
     };
@@ -454,7 +434,6 @@ pub async fn resolve_credential(db: &PgPool, integration: Option<&Connection>, h
     .as_object()
     .cloned()
     .unwrap_or_default();
-    // Persist the renewal where the credential lives: refresh tokens rotate, so a stale copy would be rejected next time.
     if account.is_some() {
         patch_account(db, &api_base_url, &patch).await?;
     }

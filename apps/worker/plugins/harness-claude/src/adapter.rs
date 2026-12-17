@@ -53,7 +53,6 @@ impl Stream {
 
 pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("claude", "claude");
-    // A stored interactive preset is ignored rather than stalling the run.
     let configured = setting(ctx, "permissionMode");
     let permission_mode = if openshell_enabled(ctx) {
         "bypassPermissions".to_owned()
@@ -64,7 +63,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let allowed = list_setting(ctx, "allowedTools");
     let disallowed = list_setting(ctx, "disallowedTools");
 
-    // Claude takes the rules as a real system prompt, so the task message carries only the task.
     let mut args: Vec<String> = vec!["-p".into(), ctx.prompt.task.clone()];
     if let Some(session) = ctx.resume_session_id.as_ref() {
         args.extend(["--resume".into(), session.clone()]);
@@ -91,7 +89,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     }
     args.extend(extra_args(ctx));
 
-    // A profile uses the sign-in of the directory it was imported from, not the ambient login.
     let using_vault = vault_credential(ctx);
     let ambient = ambient_config_dir();
     let profile_source = ctx.profile_source().map(|source| config_dir(Path::new(source)));
@@ -119,7 +116,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let settings_file = home.join("autopilot-approvals.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
-    // Leased afresh every turn, so a grant reaches the next turn of the same session.
     if let Some(mcp) = ctx.mcp.as_ref() {
         args.extend(mcp.claude_args(&home).await?);
         ctx.progress(mcp.summary());
@@ -512,7 +508,6 @@ mod tests {
     use autopilot_worker_kit::testing::{context_with, Recorded};
     use serde_json::json;
 
-    /// Spends tokens: `cargo test -p autopilot-worker-harness-claude -- --ignored`
     #[tokio::test]
     #[ignore]
     async fn a_live_run_commits_what_claude_wrote() {
@@ -575,7 +570,6 @@ rl.on("line", (line) => {
         dir
     }
 
-    /// Spends tokens: `cargo test -p autopilot-worker-harness-claude -- --ignored granted_mcp`
     #[tokio::test]
     #[ignore]
     async fn a_live_run_sees_the_granted_mcp_servers_tools() {

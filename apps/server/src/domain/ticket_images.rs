@@ -1,5 +1,3 @@
-//! A tracker says which URLs it will send its credential to; every other URL is skipped.
-
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -51,7 +49,6 @@ fn name_for(url: &url::Url, alt: &str) -> String {
     }
 }
 
-/// Http(s) images only, in order, without duplicates.
 pub fn ticket_image_references(markdown: &str) -> Vec<TicketImageReference> {
     let mut found: Vec<(usize, String, String)> = MARKDOWN_IMAGE
         .captures_iter(markdown)
@@ -75,7 +72,6 @@ pub fn ticket_image_references(markdown: &str) -> Vec<TicketImageReference> {
     references
 }
 
-/// SVG is excluded, as for user attachments, because it can carry script.
 pub fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
     let at = |range: std::ops::Range<usize>| bytes.get(range).unwrap_or_default();
     if at(0..8) == [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] {
@@ -93,7 +89,6 @@ pub fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// A broken link must not stop the work from starting; the type comes from the bytes, not the response header.
 async fn download(request: ImageRequest, name: String) -> Option<Value> {
     let mut builder = crate::http::client().get(&request.url).timeout(Duration::from_secs(15));
     for (header, value) in &request.headers {

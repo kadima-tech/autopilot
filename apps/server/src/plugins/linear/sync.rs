@@ -1,5 +1,3 @@
-//! The sync only writes `project_tasks`, so a Linear status moves a card but never starts an agent.
-
 use anyhow::{anyhow, bail, Result};
 use autopilot_contracts::js;
 use futures_util::future::join3;
@@ -151,7 +149,6 @@ pub(super) async fn sync_integration_capped(
                     summary.imported += 1;
                     continue;
                 }
-                // A concurrent sync may have inserted the same issue: read it once instead of failing the pass.
                 Err(err) => {
                     let raced = task_row(db, "select * from project_tasks where project_id = $1 and external_source = 'linear' and external_id = $2", &[&owner, &issue.id]).await?;
                     match raced {
@@ -246,7 +243,6 @@ async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig,
     Ok(())
 }
 
-/// One broken connection never stops another.
 pub async fn sync_project(db: &PgPool, graphql: &dyn Graphql, project_id: &str, integration_id: Option<&str>, env_key: Option<&str>) -> Result<Value> {
     tracker_sync::sync_project(db, PROVIDER, project_id, integration_id, |id| async move { sync_integration(db, graphql, &id, Some(project_id), env_key).await }, failure).await
 }
@@ -255,7 +251,6 @@ pub async fn sync_all(db: &PgPool, graphql: &dyn Graphql, env_key: Option<&str>)
     tracker_sync::sync_all(db, PROVIDER, |id, project_id| async move { sync_integration(db, graphql, &id, Some(&project_id), env_key).await }, failure).await
 }
 
-/// A failed claim is reported so the start can refuse.
 pub async fn claim(db: &PgPool, graphql: &dyn Graphql, task_id: &str, env_key: Option<&str>) -> Result<Value> {
     let Some(task) = task_row(db, "select * from project_tasks where id = $1", &[task_id]).await? else {
         return Ok(claim_result(false, false, false, None, None, Some("Unknown planning task".into())));

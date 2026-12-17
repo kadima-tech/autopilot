@@ -1012,7 +1012,6 @@ fn player(kind: Player, title: &str, url: Option<&str>, poster: Option<&str>, su
     }
 }
 
-/// A root `Card` is the surface's frame itself, not a second border inside it.
 fn framed(root: &Node) -> &Node {
     match &root.kind {
         Kind::Card(child) if !root.accessibility.hidden => child,
@@ -1109,7 +1108,6 @@ mod tests {
         cx.update(|cx| store.sync([Entry { key: "a", text: &text }], cx));
         let links = LinkHandler::new(|_, _| {});
         let (view, cx) = cx.add_window_view(|_, _| SurfaceView::new("s1", store.clone(), reply, links));
-        // Registered as `A2uiStore::view` does, so the button press updates this view from inside its own update.
         store.0.borrow_mut().views.insert("s1".to_owned(), view.clone());
         view.update_in(cx, |view, window, cx| {
             let _ = view.render(window, cx);

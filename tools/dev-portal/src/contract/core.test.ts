@@ -1,10 +1,8 @@
-// The API runs with the operator token required, so the worker route's 401 can be seen.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract, type CallOptions } from "./harness";
 
 const TOKEN = "contract-test-operator-token-0123456789";
-// A 1×1 PNG.
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 test("core routes answer as documented", async (t) => {
@@ -24,7 +22,6 @@ test("core routes answer as documented", async (t) => {
   assert.equal((await command("projectNote.create", {})).status, 400);
   assert.equal((await call("post", "/api/commands", { body: "{" })).body.statusCode, 400);
 
-  // Idempotency: the second request with the key gets the first answer back.
   const key = { "x-idempotency-key": "contract-core-1" };
   const first = await command("projectNote.create", { projectId: "proj_notes", title: "Pinning", body: "Pin notes to the top." }, key);
   const again = await command("projectNote.create", { projectId: "proj_notes", title: "Other" }, key);
@@ -55,7 +52,6 @@ test("core routes answer as documented", async (t) => {
   assert.equal((await call("get", "/api/stream", { headers: { "last-event-id": "1" }, stream: true })).status, 200);
   assert.equal((await call("get", "/api/workspace")).status, 200);
 
-  // The worker's socket: a plain GET is not served, and without the token it is refused first.
   assert.equal((await call("get", "/api/worker")).status, 404);
   assert.equal((await api.call("get", "/api/worker")).status, 401);
 

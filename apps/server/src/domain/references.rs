@@ -1,30 +1,23 @@
-//! Tasks are not here: the app reads the whole board and names them from that.
-
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
 
-/// The most ids one request may name.
 pub const MAX_IDS: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reference {
     pub id: String,
-    /// `workstream`, `run`, `action` or `note`.
     pub kind: &'static str,
     pub project_id: String,
-    /// The workstream's or note's title; for a run, its workstream's.
     pub title: String,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workstream_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<String>,
-    /// A run's place in its workstream, from 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<i64>,
-    /// A planning action's input, which names what it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<Value>,
 }
@@ -43,7 +36,6 @@ fn with_prefix(ids: &[String], prefix: &str) -> Vec<String> {
     ids.iter().filter(|id| id.starts_with(prefix)).cloned().collect()
 }
 
-/// In the order asked; ids that name nothing, or a kind this does not name, are left out.
 pub async fn resolve(db: &PgPool, ids: &[String]) -> sqlx::Result<Vec<Reference>> {
     let mut found: Vec<Reference> = Vec::new();
 

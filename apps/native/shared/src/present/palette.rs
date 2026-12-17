@@ -13,7 +13,6 @@ pub enum PaletteTarget {
     NewTask,
     CaptureNote,
     ResetPanels,
-    /// By contribution reference.
     Command(String),
     Project(String),
     Workstream {
@@ -26,7 +25,6 @@ pub enum PaletteTarget {
 pub struct PaletteItem {
     pub id: String,
     pub label: String,
-    /// The type column: Action, Project, View, Workstream or a command's group.
     pub kind: String,
     pub target: PaletteTarget,
 }
@@ -38,7 +36,6 @@ pub struct PaletteCommand {
     pub group: Option<String>,
 }
 
-/// A command this build has no code for (`has_code`) is not offered.
 pub fn palette_commands(
     config: &WorkspaceConfig,
     has_code: impl Fn(&str) -> bool,

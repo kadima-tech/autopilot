@@ -10,7 +10,6 @@ const EXAMPLES: usize = 3;
 const DETAIL_LINES: usize = 40;
 const REPLY_LIMIT: usize = 4000;
 
-/// `["options", 0, "annotations"]` reads as `options[0].annotations`.
 fn issue_path(path: &[PathSegment]) -> String {
     let mut out = String::new();
     for part in path {
@@ -44,7 +43,6 @@ static EXPECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"expected (\w+)"
 static BOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[<>]=?(\d+)").expect("pattern"));
 static INVALID_INPUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^Invalid input:?\s*").expect("pattern"));
 
-/// Read back from the issue's message.
 fn issue_values(message: &str) -> Vec<String> {
     let Some((_, listed)) = message.split_once("expected ") else { return Vec::new() };
     let listed = listed.strip_prefix("one of ").unwrap_or(listed);
@@ -111,7 +109,6 @@ pub fn artifact_validation_message(issues: &[Issue]) -> String {
     format!("{summary}\n\n{}", details.iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))
 }
 
-/// No output file with a final reply is one free-text question; an invalid questions file is refused like an artifact.
 pub fn parse_harness_questions(raw: Option<&Value>, reply: Option<&str>) -> Result<Option<Vec<Value>>, String> {
     let raw = raw.filter(|raw| !raw.is_null());
     let Some(raw) = raw else {
@@ -144,7 +141,6 @@ pub fn parse_harness_questions(raw: Option<&Value>, reply: Option<&str>) -> Resu
     ))
 }
 
-/// The platform attaches these after validation.
 const PLATFORM_KEYS: [&str; 2] = ["grounding", "currentState"];
 
 fn note_text(value: &Value) -> String {
@@ -155,7 +151,6 @@ fn note_text(value: &Value) -> String {
     }
 }
 
-/// `{ spec: "…", acceptance: ["…"] }` or `["…"]` become `{ id, target, note }` entries.
 fn normalize_annotations(value: &Value) -> Value {
     match value {
         Value::Object(map) => Value::Array(map.iter().map(|(key, note)| json!({ "id": key, "target": key, "note": note_text(note) })).collect()),
@@ -208,7 +203,6 @@ fn normalize_entry(entry: &Value, extra: impl Fn(&mut Map<String, Value>)) -> Va
     Value::Object(out)
 }
 
-/// Only unambiguous shape slips are repaired; missing content is never invented.
 fn normalize_harness_artifact(raw: &Value) -> Value {
     let Value::Object(map) = raw else { return raw.clone() };
     let kept: Map<String, Value> = map.iter().filter(|(key, _)| !PLATFORM_KEYS.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect();

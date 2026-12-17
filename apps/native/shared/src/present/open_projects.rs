@@ -1,9 +1,6 @@
-//! Navigation state only: opening or closing a tab never writes to a project or starts or stops work.
-
 use crate::api::{Project, Workstream};
 use crate::present::plural;
 
-/// A tab in one of these statuses must not disappear silently.
 const IN_FLIGHT: [&str; 5] = [
     "queued",
     "running",
@@ -38,7 +35,6 @@ impl OpenProjects {
         self.ids.iter().any(|open| open == id)
     }
 
-    /// `true` when the set changed.
     pub fn open(&mut self, id: impl Into<String>) -> bool {
         let id = id.into();
         if self.contains(&id) {
@@ -48,14 +44,12 @@ impl OpenProjects {
         true
     }
 
-    /// `true` when it was open.
     pub fn close(&mut self, id: &str) -> bool {
         let before = self.ids.len();
         self.ids.retain(|open| open != id);
         self.ids.len() != before
     }
 
-    /// `true` when the set changed.
     pub fn retain_known(&mut self, projects: &[Project]) -> bool {
         let before = self.ids.len();
         self.ids
@@ -70,7 +64,6 @@ impl OpenProjects {
             .collect()
     }
 
-    /// `query` matches the same way as the project filter.
     pub fn switcher<'a>(&self, projects: &'a [Project], query: &str) -> Vec<SwitcherItem<'a>> {
         super::projects::filter_projects(
             projects,
@@ -102,7 +95,6 @@ pub enum CloseGuard {
         workstreams: usize,
         workspaces: usize,
     },
-    /// Marked active without a reason in the snapshot, which is still enough to warn.
     Unknown,
 }
 
@@ -158,7 +150,6 @@ pub fn close_guard(project: &Project, workstreams: &[Workstream]) -> CloseGuard 
             workspaces,
         }
     } else if project.active {
-        // The server marks the project active (often an open Conductor workspace) without a count.
         CloseGuard::Unknown
     } else {
         CloseGuard::Clear

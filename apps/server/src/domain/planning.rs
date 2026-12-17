@@ -1,5 +1,3 @@
-//! The rest of the planning service is `planning_turns`, `planning_tools`, `planning_actions`, `planning_refinement` and `planning_projects`.
-
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::chat::{chat_entries_from_events, ChatSurface, CHAT_AGENT_STREAM_TYPES, PlanningProjection, PlanningProjectionContext, INTENT_ACTIVITY_TYPES};
@@ -23,7 +21,6 @@ pub(crate) const SUPERSEDED_BY_NEWER: &str = "Replaced by a newer worker-start p
 pub(crate) const ALREADY_STARTED: &str = "This ticket already has an active worker, so this proposal can no longer start one.";
 pub(crate) const STALE_PROPOSAL: &str = "This task changed after the proposal. Ask the PM to refresh its plan before applying it.";
 
-/// The agent stream the PM workspace's history never shows.
 fn planning_stream_only_types() -> Vec<&'static str> {
     CHAT_AGENT_STREAM_TYPES.iter().copied().filter(|kind| *kind != "agent.message").collect()
 }
@@ -36,7 +33,6 @@ pub(crate) fn active_workstream_sql() -> String {
     ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| format!("'{status}'")).collect::<Vec<_>>().join(",")
 }
 
-/// An unknown kind reads as the PM's.
 pub fn conversation_kind(kind: Option<&str>) -> PlanningConversationKind {
     match kind {
         Some("mcp") => PlanningConversationKind::Mcp,
@@ -73,7 +69,6 @@ pub async fn conversation(db: &PgPool, id: &str) -> sqlx::Result<Option<Conversa
 }
 
 
-/// Guarded by `status='pending'`, so two readers reconciling the same proposal record one event.
 pub(crate) async fn supersede_action(db: &PgPool, id: &str, reason: &str, superseded_by: Option<&str>) -> anyhow::Result<bool> {
     let result = json!({ "ok": false, "error": reason, "supersededBy": superseded_by });
     let Some(action) = sqlx::query(
@@ -105,7 +100,6 @@ pub(crate) async fn supersede_action(db: &PgPool, id: &str, reason: &str, supers
     Ok(true)
 }
 
-/// Proposals whose task moved after they were made.
 async fn supersede_stale_delegates(db: &PgPool, project_id: &str) -> anyhow::Result<()> {
     let ids: Vec<String> = sqlx::query_scalar(
         "select a.id from planning_actions a join planning_conversations c on c.id=a.conversation_id
@@ -122,7 +116,6 @@ async fn supersede_stale_delegates(db: &PgPool, project_id: &str) -> anyhow::Res
     Ok(())
 }
 
-/// A ticket with an active worker makes all its proposals dead; of the rest only the newest per ticket stays.
 pub async fn reconcile_delegations(db: &PgPool, project_id: &str) -> anyhow::Result<()> {
     supersede_stale_delegates(db, project_id).await?;
     let pending = sqlx::query(
@@ -177,7 +170,6 @@ pub async fn reconcile_delegations(db: &PgPool, project_id: &str) -> anyhow::Res
 }
 
 
-/// An action the contract no longer reads is left out rather than failing the whole page.
 fn action_view(row: &PgRow, conversation_id: &str) -> anyhow::Result<Option<PlanningAction>> {
     let id: String = row.try_get("id")?;
     let stored = stored_json(&row.try_get::<Value, _>("action")?);
@@ -257,7 +249,6 @@ pub async fn breakout_for_conversation(db: &PgPool, conversation_id: &str) -> an
     Ok(breakouts(db, "conversation_id", conversation_id).await?.into_iter().next())
 }
 
-/// Newest activity first.
 pub(crate) async fn breakouts(db: &PgPool, column: &'static str, value: &str) -> anyhow::Result<Vec<PlanningBreakout>> {
     sqlx::query(&format!(
         "select b.*, p.title as parent_title,
@@ -276,7 +267,6 @@ pub(crate) async fn breakouts(db: &PgPool, column: &'static str, value: &str) ->
     .collect()
 }
 
-/// What a page shows beside the transcript: the cards `detail` and the chat both read.
 struct Cards {
     actions: Vec<PlanningAction>,
     refinements: Vec<NoteRefinementSession>,
@@ -302,7 +292,6 @@ async fn cards(db: &PgPool, c: &Conversation) -> anyhow::Result<Cards> {
             }))
         })
         .transpose()?;
-    // Breakouts render from the link rows, so they survive pagination.
     let kind = conversation_kind(c.kind.as_deref());
     let breakout = match kind {
         PlanningConversationKind::Breakout => breakouts(db, "conversation_id", &c.id).await?.into_iter().next(),
@@ -326,7 +315,6 @@ pub(crate) async fn plan(db: &PgPool, project_id: &str) -> sqlx::Result<Value> {
     }))
 }
 
-/// No raw agent stream, and one `agent.message` per turn (the latest).
 async fn transcript(db: &PgPool, surface: ChatSurface, id: &str, before: Option<i64>, limit: i64) -> sqlx::Result<Vec<PgRow>> {
     sqlx::query(
         "select e.seq, e.turn_id, e.type, e.payload, e.actor_id, e.created_at from events e
@@ -346,7 +334,6 @@ async fn transcript(db: &PgPool, surface: ChatSurface, id: &str, before: Option<
     .await
 }
 
-/// Reconciles the project's delegations first; `None` when the conversation does not exist.
 pub async fn detail(db: &PgPool, id: &str, before: Option<i64>) -> anyhow::Result<Option<Value>> {
     let Some(c) = conversation(db, id).await? else { return Ok(None) };
     reconcile_delegations(db, &c.project_id).await?;
@@ -392,7 +379,6 @@ pub async fn detail(db: &PgPool, id: &str, before: Option<i64>) -> anyhow::Resul
     })))
 }
 
-/// The page is read before the delegations are reconciled, so what this read supersedes shows in the cards now and in the transcript from the next read.
 pub async fn chat_entries(db: &PgPool, surface: ChatSurface, c: &Conversation, before: Option<i64>, limit: i64) -> anyhow::Result<(Value, bool)> {
     let (rows, has_older) = store::read_chat(db, surface, &c.id, before, limit, INTENT_ACTIVITY_TYPES).await?;
     reconcile_delegations(db, &c.project_id).await?;

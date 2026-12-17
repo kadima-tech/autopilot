@@ -1,5 +1,3 @@
-//! A project's stored workflow (`configuration.workflow`); the contract and its one rule (exactly one Project Lead) are `autopilot_contracts::project_workflow`.
-
 use autopilot_contracts::project_workflow::{
     project_workflow, ProjectWorkflow, ProjectWorkflowSource, ProjectWorkflowView, PROJECT_WORKFLOW_KEY,
 };
@@ -14,7 +12,6 @@ pub async fn load_project_workflow(db: &PgPool, project_id: &str) -> sqlx::Resul
     Ok(configuration.map(|configuration| project_workflow(&configuration)))
 }
 
-/// Leaves the rest of the configuration untouched; `None` when there is no such project.
 pub async fn save_project_workflow(
     db: &PgPool,
     project_id: &str,
@@ -36,7 +33,6 @@ pub async fn save_project_workflow(
     .bind(&document)
     .fetch_optional(&mut *tx)
     .await?;
-    // Open clients re-read projects, as after any other project change.
     if saved.is_some() {
         crate::stream::publish_hint(&mut tx, autopilot_contracts::stream::StreamHintKind::Projects).await?;
     }

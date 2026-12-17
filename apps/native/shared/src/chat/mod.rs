@@ -1,5 +1,3 @@
-//! Every reader is lenient: an unknown widget kind or role still parses, so a newer server never blanks an older client.
-
 pub mod a2ui;
 pub mod activity;
 pub mod choice;
@@ -189,7 +187,6 @@ pub struct ComposerPlaceholder {
     pub locked: String,
 }
 
-/// Enter sends, Shift+Enter inserts a newline and Cmd+Enter sends now (interrupting).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ComposerSpec {
@@ -212,7 +209,6 @@ pub struct ChatOutputSpec {
     pub max_bytes: i64,
 }
 
-/// Tools and system-prompt parts are granted server-side; carried here for display.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatSpec {
@@ -240,20 +236,16 @@ pub struct ChatSpec {
 pub struct ChatTurnState {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
-    /// `queued`, `running`, `completed`, `failed`, `cancelled` or
-    /// `pending_approval`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::string")]
     pub adapter: String,
     #[serde(deserialize_with = "de::string")]
     pub model: String,
-    /// The imported account the turn ran under; `None` for the ambient config.
     #[serde(deserialize_with = "de::opt_string")]
     pub profile_id: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub error: Option<String>,
-    /// Why a queued turn has not started, when the control plane knows.
     #[serde(deserialize_with = "de::opt_string")]
     pub waiting: Option<String>,
 }
@@ -292,10 +284,8 @@ pub enum ChatEntryKind {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChatActivity {
-    /// The latest action while live, the summary once finished.
     #[serde(deserialize_with = "de::string")]
     pub label: String,
-    /// Actions in the burst; a streamed reasoning chain counts once.
     #[serde(deserialize_with = "de::number")]
     pub events: i64,
     #[serde(deserialize_with = "de::string")]
@@ -418,7 +408,6 @@ pub struct ChatEntry {
     pub created_at: String,
     pub role: ChatRole,
     pub kind: ChatEntryKind,
-    /// The stored event type this entry came from, when it came from one.
     #[serde(
         deserialize_with = "de::opt_string",
         skip_serializing_if = "Option::is_none"
@@ -435,11 +424,8 @@ pub struct ChatEntry {
     pub activity: Option<Box<ChatActivity>>,
     #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
     pub widget: Option<ChatWidgetData>,
-    /// A user message that waited behind a running turn: queued or steered.
     #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
-    /// The agent that wrote a user-role message (the Head of Product or a
-    /// PM), by name; absent on the user's own messages.
     #[serde(
         deserialize_with = "de::opt_string",
         skip_serializing_if = "Option::is_none"
@@ -477,7 +463,6 @@ pub fn approval_answer(decision: &str) -> Option<&str> {
     decision.strip_prefix(ANSWER_DECISION).map(str::trim).filter(|answer| !answer.is_empty())
 }
 
-/// The one line an answered request folds into.
 pub fn approval_receipt(decision: &str) -> String {
     let what = match (choice::chosen_option(decision), approval_answer(decision), decision) {
         (Some(number), _, _) => format!("chose option {number}"),
@@ -489,13 +474,11 @@ pub fn approval_receipt(decision: &str) -> String {
     format!("Answered \u{b7} {what}")
 }
 
-
 pub const APPROVAL_ANSWER_PLACEHOLDER: &str = "Answer the agent: what you gave it, or what it should know or do instead";
 
 const ANSWER_QUESTION: &str = "approval-answer:";
 const ANSWER_DECISION: &str = "answer:";
 
-/// A tool approval is open only while the turn that asked is `running`.
 pub fn open_approvals(entries: &[ChatEntry], turn: Option<&ChatTurnState>) -> Vec<ChatEntry> {
     let waiting = |entry: &ChatEntry| {
         entry.widget_data().text("action") != "tool"
@@ -522,7 +505,6 @@ pub fn approval_ids(approvals: &[ChatEntry]) -> HashSet<String> {
     approvals.iter().map(|entry| entry.widget_data().text("approvalId")).collect()
 }
 
-/// Pinned approvals carry only a tool approval's rule; the rest of the scope comes from the transcript, and pinned fields win.
 pub fn fill_pinned_scopes(pinned: &[ChatEntry], entries: &[ChatEntry]) -> Vec<ChatEntry> {
     pinned
         .iter()
@@ -601,13 +583,10 @@ pub struct ChatView {
     #[serde(deserialize_with = "de::vec")]
     pub entries: Vec<ChatEntry>,
     pub has_older: bool,
-    /// Messages accepted but not yet delivered, in delivery order.
     #[serde(deserialize_with = "de::vec")]
     pub pending: Vec<PendingMessage>,
-    /// `None` is the surface's default routing.
     #[serde(deserialize_with = "de::opt")]
     pub harness: Option<ChatHarnessChoice>,
-    /// A workstream chat: the workstream version the page holds at least.
     #[serde(deserialize_with = "de::opt")]
     pub version: Option<i64>,
 }

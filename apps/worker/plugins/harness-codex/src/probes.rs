@@ -155,7 +155,6 @@ pub async fn credential_usage(credential: &autopilot_worker_kit::harness::UsageC
     }
 }
 
-/// The ChatGPT and OpenAI endpoints are fallbacks to the CLI's own catalog.
 pub async fn models(harness: &DetectedHarness, config_path: Option<&Path>, probe: &dyn ModelProbe) -> HarnessModelCatalog {
     let binary = harness_binary("codex", harness.path.as_deref().unwrap_or("codex"));
     let env = autopilot_worker_kit::harness::harness_config_env(&crate::Codex, config_path);

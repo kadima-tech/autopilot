@@ -28,14 +28,12 @@ pub fn plugins(extra: &[Box<dyn Plugin>]) -> (Registry, Vec<KeyBinding>) {
     (registry, bindings)
 }
 
-/// A layout change calls this again, so a shortcut the layout no longer assigns stops working.
 fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
     use super::{FocusList, ShowActivity, ShowChanges};
     use crate::{CloseWindow, OpenPreferences, Quit};
 
     cx.clear_key_bindings();
     autopilot_ui::init(cx);
-    // Plain keys navigate only while neither the composer nor a terminal is focused: a shell types them.
     let terminal = autopilot_kit::terminal_panel::CONTEXT;
     let desktop = autopilot_kit::kept_desktop_panel::CONTEXT;
     let list = format!("{KEY_CONTEXT} && !TextInput && !{terminal} && !{desktop}");
@@ -140,7 +138,6 @@ impl AppWindow {
         }
     }
 
-    /// Nothing happens when it is the one on show, which is every reconnect.
     pub(super) fn set_config(
         &mut self,
         config: WorkspaceConfig,
@@ -250,7 +247,6 @@ impl AppWindow {
         );
     }
 
-    /// A view the layout places in Preferences opens that window instead.
     pub(super) fn show_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.nav_entry(id, cx) else {
             return;
@@ -295,7 +291,6 @@ impl AppWindow {
         self.preferences = crate::preferences::open(self.preferences.take(), element, capture, size, cx);
     }
 
-    /// `false` when the view does not handle it.
     pub(super) fn tell_active(
         &mut self,
         intent: Intent,
@@ -310,7 +305,6 @@ impl AppWindow {
         if let Some(scope) = intent.scope.clone() {
             self.set_scope(scope, cx);
         }
-        // An intent a node could handle but this project left out opens nothing; an empty workflow uses the layout.
         let routed = {
             let config = self.config(cx);
             let project = self.app(cx).scope.project_id().map(str::to_owned);
@@ -385,7 +379,6 @@ impl AppWindow {
             HostRequest::Voice(command) => {
                 self.voice.update(cx, |voice, cx| voice.apply(command, cx))
             }
-            // A request a later SDK added, from a plugin built against it.
             _ => {}
         }
     }

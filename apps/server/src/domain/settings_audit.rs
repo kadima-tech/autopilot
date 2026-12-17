@@ -1,11 +1,8 @@
-//! Rows are only ever appended.
-
 use autopilot_contracts::js;
 use serde_json::Value;
 
 use crate::domain::ids::new_id;
 
-/// The local operator: the API has no user accounts.
 pub const SETTINGS_ACTOR: &str = "local-user";
 
 pub struct AuditInput<'a> {
@@ -17,9 +14,6 @@ pub struct AuditInput<'a> {
     pub detail: Value,
 }
 
-/// Append one entry, in the caller's transaction. It belongs to the profile
-/// that owns its subject (a credential, a subscription account, an access
-/// grant), else to the acting profile.
 pub async fn record(db: impl sqlx::PgExecutor<'_>, input: AuditInput<'_>) -> sqlx::Result<()> {
     sqlx::query(
         "insert into settings_audit (id, action, subject_kind, subject_id, subject_label, actor_id, detail, owner_profile_id)

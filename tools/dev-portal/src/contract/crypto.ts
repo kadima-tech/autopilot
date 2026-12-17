@@ -1,8 +1,3 @@
-/**
- * The native app's side of the harness-credential vault, as a client of the
- * API does it, for the contract tests. The algorithms are those of
- * `crates/contracts/src/harness_credentials.rs` and `runtime_identity.rs`.
- */
 import { createHash, hkdfSync, randomBytes } from "node:crypto";
 import sodium from "libsodium-wrappers";
 
@@ -20,7 +15,6 @@ export async function createVaultKey(): Promise<string> {
   return encode(randomBytes(KEY_BYTES));
 }
 
-/** `VRK-` and 32 random bytes in groups of eight uppercase hex characters. */
 export async function createRecoveryKey(): Promise<string> {
   return `VRK-${(randomBytes(KEY_BYTES).toString("hex").toUpperCase().match(/.{8}/g) ?? []).join("-")}`;
 }
@@ -57,7 +51,6 @@ export async function wrapVaultKeyForRecovery(vaultKey: string, recoveryKey: str
   return { v: 1, alg: "hkdf-sha256+xchacha20poly1305-ietf", salt: encode(salt), nonce: encode(nonce), ciphertext: encode(ciphertext) };
 }
 
-/** `rtfp-` and the first ten bytes of SHA-256 over the domain, a NUL and the raw key, in groups of four hex characters. */
 export function runtimeFingerprint(publicKey: string): string {
   const digest = createHash("sha256").update("autopilot.runtime-key.v1").update("\0").update(x25519(publicKey)).digest();
   return `rtfp-${(digest.subarray(0, 10).toString("hex").toUpperCase().match(/.{4}/g) ?? []).join("-")}`;

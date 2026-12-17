@@ -5,12 +5,10 @@ use sqlx::{PgPool, Row};
 
 use crate::plugins::builtin_server_plugins;
 
-/// The client plugins the contracts declare and the server plugins in the repository's `plugins/`.
 fn builtin_manifests() -> impl Iterator<Item = &'static PluginManifest> {
     builtin_plugins().iter().chain(builtin_server_plugins().iter().map(|plugin| &plugin.manifest))
 }
 
-/// Built-in plugins come from the build itself; their row holds only whether they are on.
 pub async fn list_plugins(db: &PgPool) -> sqlx::Result<Vec<InstalledPlugin>> {
     let rows = sqlx::query("select id, manifest, enabled from plugins order by installed_at, id").fetch_all(db).await?;
     let stored: Vec<(String, Value, bool)> = rows
@@ -55,7 +53,6 @@ pub async fn load_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
     Ok(WorkspaceConfig { plugins, layout, resolved, revision: row.map_or(0, |(_, revision)| i64::from(revision)) })
 }
 
-/// Server-half health and provisions as the last reload published.
 pub async fn served_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
     let mut workspace = load_workspace(db).await?;
     let mut published = crate::plugins::plugins_in_effect(db).await?.plugins;
@@ -68,7 +65,6 @@ pub async fn served_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
     Ok(workspace)
 }
 
-/// `Some(None)` stores "follow the default".
 async fn bump(db: &PgPool, layout: Option<Option<&Layout>>) -> anyhow::Result<()> {
     let mut tx = db.begin().await?;
     bump_in(&mut tx, layout).await?;
@@ -98,7 +94,6 @@ async fn bump_in(tx: &mut sqlx::PgConnection, layout: Option<Option<&Layout>>) -
     Ok(())
 }
 
-/// A stale `revision` is refused, so two windows cannot overwrite each other unseen.
 pub async fn save_layout(db: &PgPool, layout: &Layout, revision: Option<i64>) -> anyhow::Result<Result<WorkspaceConfig, String>> {
     let current = load_workspace(db).await?;
     if revision.is_some_and(|revision| revision != current.revision) {
@@ -108,7 +103,6 @@ pub async fn save_layout(db: &PgPool, layout: &Layout, revision: Option<i64>) ->
     Ok(Ok(load_workspace(db).await?))
 }
 
-/// So a later default is followed again.
 pub async fn reset_layout(db: &PgPool) -> anyhow::Result<WorkspaceConfig> {
     bump(db, Some(None)).await?;
     Ok(load_workspace(db).await?)
@@ -118,7 +112,6 @@ fn is_builtin(id: &str) -> bool {
     builtin_manifests().any(|manifest| manifest.id == id)
 }
 
-/// The caller reloads the plugins and then tells open clients.
 pub async fn install_plugin(db: &PgPool, manifest: &PluginManifest) -> anyhow::Result<Result<WorkspaceConfig, String>> {
     if is_builtin(&manifest.id) {
         return Ok(Err(format!("\"{}\" is a built-in plugin", manifest.id)));
@@ -169,7 +162,6 @@ pub async fn set_plugin_enabled(db: &PgPool, plugin_id: &str, enabled: bool) -> 
     Ok(Ok(load_workspace(db).await?))
 }
 
-/// A built-in plugin can only be disabled.
 pub async fn uninstall_plugin(db: &PgPool, plugin_id: &str) -> anyhow::Result<Result<WorkspaceConfig, String>> {
     if is_builtin(plugin_id) {
         return Ok(Err(format!("\"{plugin_id}\" is built in. It can be disabled, not uninstalled.")));

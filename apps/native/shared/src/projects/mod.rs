@@ -48,7 +48,6 @@ impl Stage {
         Stage::ALL.into_iter().find(|stage| stage.key() == value)
     }
 
-    /// Anything unknown reads as active, the stage `project.create` defaults to.
     pub fn of(project: &Project) -> Stage {
         Stage::parse(&project.stage).unwrap_or(Stage::Active)
     }
@@ -147,7 +146,6 @@ pub fn haystack(project: &Project) -> String {
     parts.join(" ").to_lowercase()
 }
 
-/// A `None` stage is All.
 pub fn filter_portfolio<'a>(
     projects: &'a [Project],
     query: &str,
@@ -368,7 +366,6 @@ pub fn default_branches(project: &Project) -> Vec<&str> {
     branches
 }
 
-/// (pill status, label).
 pub fn linear_status(project: &Project) -> (&'static str, &'static str) {
     match project.integration("linear") {
         None => ("backlog", "Not connected"),
@@ -378,7 +375,6 @@ pub fn linear_status(project: &Project) -> (&'static str, &'static str) {
     }
 }
 
-/// (pill status, label).
 pub fn github_status(project: &Project) -> (&'static str, &'static str) {
     let Some(github) = project.integration("github") else {
         return ("backlog", "Not connected");

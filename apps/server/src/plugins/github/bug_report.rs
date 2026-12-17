@@ -77,7 +77,6 @@ fn code(value: Option<&str>) -> String {
     format!("`{}`", text.replace('`', "'").replace('|', "\\|"))
 }
 
-/// A fence one backtick longer than any run inside the content, so the block can't be closed early.
 fn fenced(content: &str, lang: &str) -> String {
     static TICKS: LazyLock<Regex> = LazyLock::new(|| Regex::new("`+").unwrap());
     let longest = TICKS.find_iter(content).map(|run| run.as_str().len()).max().unwrap_or(0);
@@ -130,7 +129,6 @@ fn normalize_error(error: &str) -> String {
     js::slice(js::trim(&SPACE.replace_all(&numbered, " ")), 0, 500)
 }
 
-/// Two reports of the same failure get the same key.
 pub fn symptom(call: &Value) -> String {
     let parts = [str_at(call, "/callerKind").unwrap_or_default().to_string(), js::trim(str_at(call, "/toolId").unwrap_or_default()).to_string(), normalize_error(str_at(call, "/error").unwrap_or_default())];
     let hash = Sha256::digest(parts.join("\n").as_bytes());
@@ -231,7 +229,6 @@ pub fn build_body(description: &str, context: &Value, screenshot_url: Option<&st
     if let Some(url) = screenshot_url.filter(|url| !url.is_empty()) {
         parts.push("### Screenshot".into());
         parts.push(format!("![Screenshot of the reported screen]({url})"));
-        // The store's read key is how work started from this issue downloads it.
         parts.push("_Stored privately in the Autopilot bug report store; opening it needs the store's read key._".into());
     }
 
@@ -393,7 +390,6 @@ impl Client<'_> {
         warnings.push(format!("{what}: {reason}"));
     }
 
-    /// A lookup that fails leaves the number only, with a warning.
     pub async fn earlier_attempts(&self, named: &[i64], symptom: Option<&str>, warnings: &mut Vec<String>) -> Vec<EarlierAttempt> {
         let repo_path = self.repo_path();
         let mut numbers: Vec<i64> = named.to_vec();
@@ -439,7 +435,6 @@ impl Client<'_> {
         attempts
     }
 
-    /// False when the label is missing and cannot be created.
     async fn ensure_bug_label(&self) -> bool {
         match self.request(&format!("{}/labels/{BUG_REPORT_LABEL}", self.repo_path()), "GET", None).await {
             Ok(_) => return true,
@@ -456,7 +451,6 @@ pub struct BugReportDeps<'a> {
     pub repository: String,
     pub api_base_url: Option<String>,
     pub dry_run: bool,
-    /// Without a URL a report is filed without its screenshot.
     pub store: BugReportStore,
     pub now_iso: String,
 }
@@ -473,7 +467,6 @@ fn invalid_input(path: &[PathSegment], message: &str) -> BugReportError {
     BugReportError::Input(format!("Invalid bug report — {at}{message}"))
 }
 
-/// `token` is only awaited when GitHub is called.
 pub async fn file(raw: &Value, deps: &BugReportDeps<'_>, token: impl std::future::Future<Output = Option<String>>) -> Result<Value, BugReportError> {
     let input = BugReportRequest::schema().parse(raw).map_err(|err| match err.issues.first() {
         Some(issue) => invalid_input(&issue.path, &issue.message),
@@ -490,7 +483,6 @@ pub async fn file(raw: &Value, deps: &BugReportDeps<'_>, token: impl std::future
     let mut warnings: Vec<String> = Vec::new();
 
     if deps.dry_run {
-        // No GitHub calls: the reports the user named are linked by number alone.
         let earlier: Vec<EarlierAttempt> = named.iter().map(|number| EarlierAttempt::bare(*number)).collect();
         let body = build_body(&description, &context, screenshot.as_ref().map(|_| "https://example.invalid/dry-run-screenshot.png"), &earlier);
         return Ok(json!({ "ok": true, "dryRun": true, "issue": null, "screenshotUrl": null, "warnings": warnings, "earlier": earlier.iter().map(EarlierAttempt::json).collect::<Vec<_>>(), "body": body }));
@@ -530,7 +522,6 @@ pub async fn file(raw: &Value, deps: &BugReportDeps<'_>, token: impl std::future
     };
     let created = match create(labelled).await {
         Ok(created) => created,
-        // Without push access GitHub can reject labels on create; the report matters more than the label.
         Err(err) if labelled && err.message.to_lowercase().contains("label") => {
             warnings.push(label_warning);
             create(false).await?

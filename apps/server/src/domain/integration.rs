@@ -22,7 +22,6 @@ pub enum IntegrationAction {
     LocalFastForward,
     MergePr,
     SyncThenMergePr,
-    /// The forge already merged it: advance the mirror instead of merging again.
     SyncMergedPr,
     Refuse,
 }
@@ -47,7 +46,6 @@ pub struct IntegrationInput<'a> {
     pub draft: bool,
     pub local_base_sha: Option<&'a str>,
     pub remote_base_sha: Option<&'a str>,
-    /// False for a forge workspace: there is no mirror to read or sync.
     pub mirror: bool,
 }
 
@@ -60,7 +58,6 @@ fn decided(action: IntegrationAction, reason: impl Into<String>) -> IntegrationD
     IntegrationDecision { action, reason: reason.into() }
 }
 
-/// Never claim a merge the provider did not perform.
 pub fn decide_integration(input: &IntegrationInput<'_>) -> IntegrationDecision {
     use IntegrationAction::*;
     if input.has_change_request && !input.change_requests {
@@ -111,7 +108,6 @@ fn mirrors<'a>(reach: &'a Reach<'a>) -> Mirrors<'a> {
     Mirrors { db: reach.db, data_dir: reach.data_dir, hub: reach.hub, network_timeout_ms: GIT_NETWORK_TIMEOUT_MS }
 }
 
-/// Tests shorten it.
 fn settle_delay() -> Duration {
     let configured = std::env::var("AUTOPILOT_CHANGE_SETTLE_MS").ok().and_then(|value| value.trim().parse::<u64>().ok());
     Duration::from_millis(configured.unwrap_or(1000))
@@ -290,7 +286,6 @@ pub async fn integrate(reach: &Reach<'_>, workstream_id: &str, actor_id: &str) -
     Ok(Ok(json!({ "branch": ws.get("base_branch"), "sha": target_after, "mergedSha": merged_sha, "action": action.as_str() })))
 }
 
-/// The mirror's base advances by compare-and-swap.
 pub async fn reconcile_merged_change(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, change: Option<&Value>) -> Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
@@ -341,7 +336,6 @@ pub async fn reconcile_merged_change(reach: &Reach<'_>, workstream_id: &str, act
     Ok(Ok(json!({ "branch": ws.get("base_branch"), "sha": fetched, "action": "sync-merged-pr" })))
 }
 
-/// The forge's merged verdict is cached before the workstream shows as done.
 async fn record_merged_change(reach: &Reach<'_>, ws: &Row, change: Option<&Value>, sha: &str, actor_id: &str, merge_commit_sha: Option<Value>) -> Result<()> {
     if let Some(Value::Object(change)) = change {
         let mut status: Map<String, Value> = change.clone();
@@ -360,7 +354,6 @@ async fn record_merged_change(reach: &Reach<'_>, ws: &Row, change: Option<&Value
     record_integrated(reach, ws, sha, actor_id).await
 }
 
-/// The workstream is done, its ticket Done, its checkouts gone.
 async fn record_integrated(reach: &Reach<'_>, ws: &Row, sha: &str, actor_id: &str) -> Result<()> {
     let workstream_id = text(ws, "id");
     append(reach.db, &workstream_id, &[("workstream.integrated", json!({ "branch": ws.get("base_branch"), "sha": sha }))], actor_id).await?;
@@ -372,7 +365,6 @@ async fn record_integrated(reach: &Reach<'_>, ws: &Row, sha: &str, actor_id: &st
     release_checkouts(reach, ws).await
 }
 
-/// A delivery problem is recorded, never undoing the merge.
 async fn publish_merged_event(reach: &Reach<'_>, ws: &Row, sha: &str) -> Result<()> {
     let workstream_id = text(ws, "id");
     let project_id = text(ws, "project_id");
@@ -440,7 +432,6 @@ fn report(reported: &mut HashMap<String, String>, workstream_id: &str, error: St
 async fn sync_all(core: &Core, reported: &mut HashMap<String, String>) -> Result<()> {
     let reach = core.reach();
     let ids: Vec<String> = sqlx::query_scalar(
-        // A merged change archives its workstream at once but is synced here until it is integrated.
         "select id from workstreams
           where (pr_url is not null or pr_number is not null) and status <> 'done'
             and (archived = false or coalesce(pr_status->>'merged', 'false') = 'true')

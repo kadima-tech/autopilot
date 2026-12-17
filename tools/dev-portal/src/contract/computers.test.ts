@@ -5,7 +5,6 @@ import { contract } from "./harness";
 
 test("computers, harnesses and accounts routes answer as documented", async (t) => {
   const api = await contract(t, ["computers"]);
-  // Commands set state up. They are sent raw: what they answer is the core area's to document, not this one's.
 
   const runtimes = await api.call("get", "/api/runtimes");
   assert.equal(runtimes.status, 200);

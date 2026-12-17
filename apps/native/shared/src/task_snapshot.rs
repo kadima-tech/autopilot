@@ -1,5 +1,3 @@
-//! This module never reads the live ticket in place of a missing snapshot.
-
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::de;
 use crate::images::AttachmentRef;
@@ -34,14 +32,12 @@ pub struct SnapshotAttachment {
     pub mime_type: String,
     #[serde(deserialize_with = "de::number")]
     pub size: i64,
-    /// False when the bytes could not be read at run start. Absent on older captures.
     pub readable: Option<bool>,
     #[serde(deserialize_with = "de::opt_string")]
     pub reason: Option<String>,
 }
 
 impl SnapshotAttachment {
-    /// Absent means readable.
     pub fn is_readable(&self) -> bool {
         self.readable.unwrap_or(true)
     }
@@ -56,7 +52,6 @@ pub struct TaskSnapshot {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub description: String,
-    /// `feature` or `design`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -161,7 +156,6 @@ pub struct RunContextToolGrant {
     pub permission: String,
     #[serde(deserialize_with = "de::number")]
     pub version: i64,
-    /// `role` or `project`.
     #[serde(deserialize_with = "de::string")]
     pub scope: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -182,10 +176,8 @@ pub struct RunContextWithheldTool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextApprovalRule {
-    /// `bash:<words>` or `tool:<Name>`.
     #[serde(deserialize_with = "de::string")]
     pub rule: String,
-    /// `default`, `playbook` or `project`.
     #[serde(deserialize_with = "de::string")]
     pub source: String,
 }
@@ -208,7 +200,6 @@ pub struct ApprovalRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalSummary {
     pub auto_approve: bool,
-    /// Built-in rules are only counted, not listed.
     pub listed: Vec<ApprovalRow>,
     pub built_in: usize,
     pub meta: String,
@@ -252,12 +243,10 @@ pub struct RunContextTools {
     pub granted: Vec<RunContextToolGrant>,
     #[serde(deserialize_with = "de::vec")]
     pub withheld: Vec<RunContextWithheldTool>,
-    /// Absent on runs captured before the approval policy was recorded.
     #[serde(deserialize_with = "de::opt")]
     pub approvals: Option<RunContextApprovals>,
 }
 
-/// Never carries an account token or key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextBilling {
@@ -269,7 +258,6 @@ pub struct RunContextBilling {
     pub source: String,
 }
 
-/// The vault credential the lease carried, by presence and scope only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextHarnessCredential {
@@ -283,7 +271,6 @@ pub struct RunContextHarnessCredential {
     pub profile_id: Option<String>,
 }
 
-/// A subscription broker capability, by presence only; never its token.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunContextBroker {
@@ -436,13 +423,10 @@ pub struct WorkstreamTaskSnapshot {
     pub current: Option<SnapshotLink>,
     #[serde(deserialize_with = "de::flag")]
     pub changed: bool,
-    /// What the run was given; absent for a run that predates context capture.
     #[serde(deserialize_with = "de::opt")]
     pub context: Option<RunContextSnapshot>,
-    /// `captured`, `pending`, `missing` or `none`, from the server.
     #[serde(deserialize_with = "de::string")]
     pub context_state: String,
-    /// Set when a design-gated ticket's design was missing, unpinned or unreadable.
     #[serde(deserialize_with = "de::opt_string")]
     pub design_missing: Option<String>,
 }
@@ -451,7 +435,6 @@ pub struct WorkstreamTaskSnapshot {
 pub enum Absent {
     NoTicket,
     NotStarted,
-    /// The run started before snapshots were recorded.
     Missing,
 }
 
@@ -473,7 +456,6 @@ impl Absent {
 pub enum ContextAbsent {
     NoRun,
     Pending,
-    /// The run started before context snapshots were recorded.
     Missing,
     DesignMissing,
 }
@@ -495,7 +477,6 @@ impl ContextAbsent {
     }
 }
 
-/// A run that has not been leased yet has no snapshot by design.
 fn not_started(status: Option<&str>) -> bool {
     matches!(status, Some("queued" | "pending_approval"))
 }
@@ -510,7 +491,6 @@ impl WorkstreamTaskSnapshot {
         }
     }
 
-    /// Never falls back to the live project, ticket or settings.
     pub fn context_shown(&self) -> Result<&RunContextSnapshot, ContextAbsent> {
         if let Some(context) = &self.context {
             return Ok(context);
@@ -557,7 +537,6 @@ impl TaskSnapshot {
         self.kind == "design"
     }
 
-    /// Strips the `<!-- design-spec:… -->` marker a tracker round trip keeps.
     pub fn visible_description(&self) -> String {
         self.description
             .lines()
@@ -635,7 +614,6 @@ impl TaskSnapshot {
 }
 
 impl RunContextSnapshot {
-    /// An unreadable reference is listed separately instead of opening a broken viewer.
     pub fn images(&self) -> Vec<AttachmentRef> {
         self.attachments
             .iter()

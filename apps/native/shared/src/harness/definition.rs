@@ -1,5 +1,3 @@
-//! The app keeps no per-harness table of its own, so a new harness needs no Rust change.
-
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -20,7 +18,6 @@ pub struct HarnessDefinition {
 }
 
 impl HarnessDefinition {
-    /// "Codex" where the full name is "Codex CLI".
     pub fn short_name(&self) -> &str {
         self.short_name.as_deref().unwrap_or(&self.name)
     }
@@ -52,9 +49,7 @@ pub struct CredentialMethod {
     pub label: String,
     #[serde(default)]
     pub description: String,
-    /// `subscription` or `credits`.
     pub billing: String,
-    /// `vault` or `broker`.
     pub storage: String,
     #[serde(default)]
     pub kind: Option<String>,
@@ -72,7 +67,6 @@ pub struct CredentialMethod {
     pub sign_in: Option<SignInSpec>,
 }
 
-/// How the vendor CLI produces the credential in a private throwaway home.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignInSpec {
@@ -86,7 +80,6 @@ pub struct SignInSpec {
     pub output_pattern: Option<String>,
     #[serde(default)]
     pub terminal: bool,
-    /// A device-code sign-in: where the CLI's output names the approval page.
     #[serde(default)]
     pub verification_url_pattern: Option<String>,
 }

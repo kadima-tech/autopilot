@@ -1,5 +1,3 @@
-//! The bytes live in a content-addressed store under `DATA_DIR/attachments`.
-
 use std::path::{Path, PathBuf};
 
 use autopilot_contracts::attachments::{MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES};
@@ -28,7 +26,6 @@ pub struct ImageInput {
 }
 
 impl PreparedAttachment {
-    /// What the event log may carry.
     pub fn reference(&self) -> Value {
         json!({ "id": self.id, "name": self.name, "mimeType": self.mime_type, "size": self.size })
     }
@@ -38,7 +35,6 @@ impl PreparedAttachment {
     }
 }
 
-/// At most `MAX_ATTACHMENTS` and `MAX_ATTACHMENT_TOTAL_BYTES` in all.
 pub fn prepare_attachments(inputs: &[ImageInput]) -> Result<Vec<PreparedAttachment>, String> {
     if inputs.len() > MAX_ATTACHMENTS {
         return Err(format!("At most {MAX_ATTACHMENTS} images can be attached"));
@@ -61,7 +57,6 @@ fn base64_size(data: &str) -> usize {
     (data.len() * 3 / 4).saturating_sub(padding)
 }
 
-/// A ticket's images after the user's own, within the count and total size, skipping one already attached under its name.
 pub fn with_ticket_images(attachments: &[PreparedAttachment], images: &[ImageInput]) -> Vec<ImageInput> {
     let mut merged: Vec<ImageInput> = attachments.iter().map(PreparedAttachment::input).collect();
     let key = |image: &ImageInput| format!("{}\n{}", image.name, image.data);
@@ -96,7 +91,6 @@ fn is_base64(data: &str) -> bool {
     data.len() - letters.len() <= 2 && !letters.is_empty() && letters.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
 }
 
-/// A data URL is accepted.
 pub fn prepare_attachment(name: &str, mime_type: &str, data: &str, index: usize) -> Result<PreparedAttachment, String> {
     let name = Some(js::truncate(js::trim(name), 200)).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("image-{}", index + 1));
     let mime_type = js::trim(mime_type).to_lowercase();
@@ -130,7 +124,6 @@ pub fn attachment_url(id: &str) -> String {
     format!("/api/attachments/{}", crate::auth::encode_uri_component(id))
 }
 
-/// An image a run publishes has no `task_id`: a retry's lease reads the task's attachments as input, and an output must not come back as one.
 pub async fn insert_attachment(
     tx: &mut PgConnection,
     data_dir: &Path,
@@ -142,7 +135,6 @@ pub async fn insert_attachment(
     insert_scoped(tx, data_dir, attachment, Some(workstream_id), task_id, run_id).await
 }
 
-/// The event log's `user.message` names it, and the turn's lease reads it from there.
 pub async fn insert_chat_attachment(tx: &mut PgConnection, data_dir: &Path, attachment: &PreparedAttachment) -> anyhow::Result<()> {
     insert_scoped(tx, data_dir, attachment, None, None, None).await
 }
@@ -188,12 +180,10 @@ pub struct StoredAttachment {
     pub bytes: Vec<u8>,
 }
 
-/// A two-character fan-out keeps directories small.
 pub fn blob_path(data_dir: &Path, sha256: &str) -> PathBuf {
     data_dir.join("attachments").join(sha256.chars().take(2).collect::<String>()).join(sha256)
 }
 
-/// URL-safe letters are accepted, anything outside the alphabet is skipped and decoding stops at padding.
 fn decode_base64_leniently(text: &str) -> Vec<u8> {
     let mut letters: String = text
         .chars()
@@ -217,7 +207,6 @@ fn decode_base64_leniently(text: &str) -> Vec<u8> {
     engine.decode(letters).unwrap_or_default()
 }
 
-/// Rows from before the store still carry base64 in `data`.
 pub async fn read_attachment(db: &PgPool, data_dir: &Path, id: &str) -> sqlx::Result<Option<StoredAttachment>> {
     let Some(row) = sqlx::query("select name, mime_type, storage, sha256, data from attachments where id = $1").bind(id).fetch_optional(db).await? else {
         return Ok(None);
@@ -232,7 +221,6 @@ pub async fn read_attachment(db: &PgPool, data_dir: &Path, id: &str) -> sqlx::Re
     Ok((!bytes.is_empty()).then_some(StoredAttachment { name, mime_type, bytes }))
 }
 
-/// Including bytes that can no longer be read.
 pub async fn attachment_metadata(db: &PgPool, ids: &[String]) -> sqlx::Result<Vec<Value>> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -250,7 +238,6 @@ pub async fn attachment_metadata(db: &PgPool, ids: &[String]) -> sqlx::Result<Ve
         .collect()
 }
 
-/// The workstream's earlier tasks' first (oldest first, within `MAX_ATTACHMENT_TOTAL_BYTES`), then its own task's.
 pub async fn run_input_attachment_ids(db: &PgPool, task_id: &str) -> sqlx::Result<Vec<String>> {
     let rows = sqlx::query(
         "select a.id, a.task_id, a.size
@@ -306,7 +293,6 @@ pub async fn attachment_refs_for_turn(db: &PgPool, surface: &str, chat_id: &str,
     })
 }
 
-/// Oldest first, each once.
 pub async fn attachment_refs_before_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
     let rows: Vec<Option<Value>> = sqlx::query_scalar(
         "select payload->'attachments' from events
@@ -341,7 +327,6 @@ pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface:
     attachment_payloads(db, data_dir, &ids).await
 }
 
-/// An unreadable one is left out.
 pub async fn attachment_payloads(db: &PgPool, data_dir: &Path, ids: &[String]) -> sqlx::Result<Vec<Value>> {
     let mut payloads = Vec::new();
     for id in ids {

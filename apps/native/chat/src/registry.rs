@@ -44,7 +44,6 @@ pub struct ChatActions {
     pub toggle: KeyAction,
     pub answer: KeyAction,
     pub open_images: OpenImages,
-    /// Only an explicit click calls this; a new request never changes the input.
     pub begin_config: BeginConfig,
     pub reply: Reply,
     pub a2ui: A2uiStore,

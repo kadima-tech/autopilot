@@ -19,12 +19,9 @@ const FLOW_TTL_MS: f64 = 10.0 * 60.0 * 1000.0;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const CLIENT_NAME: &str = "Autopilot";
 const ERROR_MAX: usize = 300;
-/// A token this close to expiry is renewed before a run is given it.
 pub const RENEW_MARGIN_MS: f64 = 5.0 * 60.0 * 1000.0;
-/// Token-endpoint errors that mean the grant is gone and only a new sign-in helps.
 const REAUTHORIZE_ERRORS: [&str; 4] = ["invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope"];
 
-/// The stored tokens and registration are removed, and the server waits for a sign-in.
 pub async fn forget_mcp_oauth(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<()> {
     sqlx::query("delete from project_mcp_oauth_flows where mcp_id = $1 and project_id = $2")
         .bind(mcp_id)
@@ -34,7 +31,6 @@ pub async fn forget_mcp_oauth(tx: &mut PgConnection, project_id: &str, mcp_id: &
     needs_sign_in(tx, project_id, mcp_id, None).await
 }
 
-/// The server needs a new sign-in: its tokens are gone and the tab says why.
 async fn needs_sign_in(tx: &mut PgConnection, project_id: &str, mcp_id: &str, error: Option<&str>) -> sqlx::Result<()> {
     delete_project_value(tx, project_id, &project_mcp_oauth_key(mcp_id)).await?;
     sqlx::query(
@@ -68,7 +64,6 @@ fn random_bytes(len: usize) -> Vec<u8> {
     bytes
 }
 
-/// A PKCE verifier and its S256 challenge.
 fn pkce_pair() -> (String, String) {
     let verifier = base64url(&random_bytes(32));
     let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
@@ -81,7 +76,6 @@ struct Challenge {
     scope: Option<String>,
 }
 
-/// The `resource_metadata` and `scope` a 401's `WWW-Authenticate: Bearer …` names.
 fn bearer_challenge(header: Option<&str>) -> Challenge {
     static BEARER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^\s*bearer\b").unwrap());
     static PARAM: std::sync::LazyLock<regex::Regex> =
@@ -117,7 +111,6 @@ fn well_known_urls(url: &str, suffix: &str) -> Result<Vec<String>> {
     Ok(urls)
 }
 
-/// The server's canonical URL as a `resource`: no fragment, and no lone trailing slash.
 fn canonical_resource(url: &str) -> Result<String> {
     let mut parsed = Url::parse(url).with_context(|| format!("Invalid URL: {url}"))?;
     parsed.set_fragment(None);
@@ -126,7 +119,6 @@ fn canonical_resource(url: &str) -> Result<String> {
     Ok(if parsed.path() == "/" && no_search { text.strip_suffix('/').unwrap_or(&text).to_string() } else { text })
 }
 
-/// A JSON object body, or `None`.
 async fn read_json(response: reqwest::Response) -> Option<Map<String, Value>> {
     let text = response.text().await.ok()?;
     match serde_json::from_str(&text).ok()? {
@@ -135,7 +127,6 @@ async fn read_json(response: reqwest::Response) -> Option<Map<String, Value>> {
     }
 }
 
-/// The first of `urls` that answers 200 with a JSON object.
 async fn first_json(urls: &[String]) -> Option<Map<String, Value>> {
     for url in urls {
         let answer = crate::http::client().get(url).header("accept", "application/json").timeout(REQUEST_TIMEOUT).send().await;
@@ -158,7 +149,6 @@ fn strings(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
-/// What discovery found: the authorization server's endpoints and what to ask it for.
 #[derive(Debug, Clone, PartialEq)]
 struct Discovery {
     issuer: String,
@@ -169,7 +159,6 @@ struct Discovery {
     scope: Option<String>,
 }
 
-/// Refuses an authorization server that says it does not do PKCE with S256.
 async fn discover(server_url: &str) -> Result<Result<Discovery, String>> {
     let probe = crate::http::client()
         .post(server_url)
@@ -236,7 +225,6 @@ async fn discover(server_url: &str) -> Result<Result<Discovery, String>> {
     }))
 }
 
-/// The user's client id, the one registered before for this redirect, or a new dynamic registration.
 async fn oauth_client(
     discovery: &Discovery,
     redirect_uri: &str,
@@ -344,14 +332,12 @@ fn authorization_url(client: &Map<String, Value>, state: &str, challenge: &str) 
     Ok(url.to_string())
 }
 
-/// Why a token request gave no tokens, and whether only a new sign-in helps.
 #[derive(Debug, PartialEq)]
 struct TokenRefusal {
     error: String,
     reauthorize: bool,
 }
 
-/// A renewal that names no new refresh token keeps `previous_refresh`.
 async fn token_request(client: &Map<String, Value>, params: &[(&str, &str)], previous_refresh: Option<&str>) -> Result<Map<String, Value>, TokenRefusal> {
     let client_id = field(client, "clientId");
     let secret = client.get("clientSecret").and_then(Value::as_str).filter(|secret| !secret.is_empty());
@@ -409,7 +395,6 @@ async fn refresh_tokens(record: &Map<String, Value>) -> Result<Map<String, Value
     token_request(&client, &[("grant_type", "refresh_token"), ("refresh_token", refresh)], Some(refresh)).await
 }
 
-/// The stored tokens and client registration, when they are complete.
 async fn load_record(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let value = load_project_value(tx, project_id, &project_mcp_oauth_key(mcp_id)).await?;
     let record = value.and_then(|value| serde_json::from_str::<Value>(&value).ok()).and_then(|record| match record {
@@ -419,7 +404,6 @@ async fn load_record(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> s
     Ok(record.filter(|record| js::truthy(record.get("client")) && record.get("accessToken").is_some_and(Value::is_string)))
 }
 
-/// A new sign-in also clears the last run's report, which was about the old one; a renewal keeps it.
 async fn save_record(tx: &mut PgConnection, project_id: &str, mcp_id: &str, record: &Map<String, Value>, signed_in: bool) -> sqlx::Result<()> {
     store_project_value(tx, project_id, &project_mcp_oauth_key(mcp_id), &Value::Object(record.clone()).to_string(), "oauth").await?;
     let expires_at = record.get("expiresAt").and_then(Value::as_f64).map(|ms| js::iso_from_ms(ms.trunc()));
@@ -439,16 +423,11 @@ async fn save_record(tx: &mut PgConnection, project_id: &str, mcp_id: &str, reco
     Ok(())
 }
 
-/// What a run start gets for one OAuth server.
 #[derive(Debug, PartialEq)]
 pub enum McpAccessToken {
-    /// The stored token, still good.
     Current(String),
-    /// A token renewed just now.
     Renewed(String),
-    /// No sign-in, or the server refused to renew it: the server now needs a new one.
     SignInNeeded,
-    /// The authorization server could not renew an expired token now; the next try may.
     Unrenewed,
 }
 
@@ -460,13 +439,11 @@ impl McpAccessToken {
         }
     }
 
-    /// Whether finding it changed what the MCPs tab shows.
     pub fn changed(&self) -> bool {
         matches!(self, McpAccessToken::Renewed(_) | McpAccessToken::SignInNeeded)
     }
 }
 
-/// A refused renewal marks the server as needing a sign-in; an unreachable authorization server leaves the tokens.
 pub async fn mcp_access_token(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<McpAccessToken> {
     let Some(record) = load_record(tx, project_id, mcp_id).await? else { return Ok(McpAccessToken::SignInNeeded) };
     let token = record.get("accessToken").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -484,13 +461,11 @@ pub async fn mcp_access_token(tx: &mut PgConnection, project_id: &str, mcp_id: &
             needs_sign_in(tx, project_id, mcp_id, Some(&format!("The sign-in could not be renewed: {} Sign in again.", refused.error))).await?;
             Ok(McpAccessToken::SignInNeeded)
         }
-        // Still valid for a little while: use it rather than leave the server out.
         Err(_) if expires_at > js::now_ms() => Ok(McpAccessToken::Current(token)),
         Err(_) => Ok(McpAccessToken::Unrenewed),
     }
 }
 
-/// Answers whether any server's state changed.
 pub async fn renew_mcp_oauth_tokens(db: &PgPool) -> sqlx::Result<bool> {
     let due: Vec<(String, String)> = sqlx::query_as(
         "select id, project_id from project_mcp_servers
@@ -508,7 +483,6 @@ pub async fn renew_mcp_oauth_tokens(db: &PgPool) -> sqlx::Result<bool> {
     Ok(changed)
 }
 
-/// Every minute; tells the clients when a server's state changed.
 pub fn start_renewing(db: PgPool) {
     const EVERY: Duration = Duration::from_secs(60);
     crate::profile_scope::spawn(async move {
@@ -529,7 +503,6 @@ pub fn start_renewing(db: PgPool) {
     });
 }
 
-/// The redirect URI for a server reached at `api_url`, or `None` for an address that is not http(s).
 fn callback_url(api_url: &str) -> Option<String> {
     let parsed = Url::parse(js::trim(api_url)).ok()?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
@@ -544,7 +517,6 @@ fn loopback_host(hostname: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
-/// Whether providers accept `uri` as a redirect: https, or http on a loopback host.
 fn accepted_redirect(uri: &str) -> bool {
     let Ok(parsed) = Url::parse(uri) else { return false };
     if !parsed.username().is_empty() || parsed.password().is_some_and(|p| !p.is_empty()) || parsed.fragment().is_some_and(|f| !f.is_empty()) {
@@ -553,7 +525,6 @@ fn accepted_redirect(uri: &str) -> bool {
     parsed.scheme() == "https" || (parsed.scheme() == "http" && parsed.host_str().is_some_and(loopback_host))
 }
 
-/// The client's loopback listener when it has one, else this server's callback when providers accept it.
 fn oauth_redirect(api_url: &str, redirect_uri: Option<&str>) -> Result<String, String> {
     if let Some(loopback) = redirect_uri.map(js::trim).filter(|uri| !uri.is_empty()) {
         return if accepted_redirect(loopback) {
@@ -577,14 +548,12 @@ async fn record_error(db: &PgPool, mcp_id: &str, error: &str) -> sqlx::Result<()
     Ok(())
 }
 
-/// The client a server registered before, so a new sign-in can reuse it.
 async fn load_client(db: &PgPool, project_id: &str, mcp_id: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let mut conn = db.acquire().await?;
     let value = load_project_value(&mut conn, project_id, &project_mcp_oauth_key(mcp_id)).await?;
     Ok(value.and_then(|value| serde_json::from_str::<Value>(&value).ok()).and_then(|record| record.get("client")?.as_object().cloned()))
 }
 
-/// The answer is the URL the browser opens; a redirect providers would refuse is refused first.
 pub async fn start(db: &PgPool, project_id: &str, mcp_id: &str, api_url: &str, redirect_uri: Option<&str>) -> Result<Result<String, String>> {
     let row = sqlx::query("select * from project_mcp_servers where id = $1 and project_id = $2").bind(mcp_id).bind(project_id).fetch_optional(db).await?;
     let Some(row) = row else { return Ok(Err("Unknown MCP server".into())) };
@@ -634,7 +603,6 @@ pub async fn start(db: &PgPool, project_id: &str, mcp_id: &str, api_url: &str, r
     Ok(Ok(authorization_url(&client, &state, &challenge)?))
 }
 
-/// What the browser brought back to the callback.
 #[derive(Debug, Default)]
 pub struct CallbackQuery {
     pub state: Option<String>,
@@ -643,7 +611,6 @@ pub struct CallbackQuery {
     pub error_description: Option<String>,
 }
 
-/// The flow is removed before its code is exchanged, so a replayed callback finds nothing.
 pub async fn finish(db: &PgPool, query: &CallbackQuery) -> Result<Result<String, String>> {
     let Some(state) = query.state.as_deref().map(js::trim).filter(|state| !state.is_empty()) else {
         return Ok(Err("This sign-in link is incomplete. Start the sign-in again from the MCPs tab.".into()));
@@ -699,7 +666,6 @@ fn escape_html(value: &str) -> String {
     out
 }
 
-/// The page the browser shows after the callback.
 pub fn callback_page(result: &Result<String, String>) -> String {
     let (heading, body) = match result {
         Ok(name) => (format!("{name} is connected"), "You can close this tab and return to Autopilot.".to_string()),

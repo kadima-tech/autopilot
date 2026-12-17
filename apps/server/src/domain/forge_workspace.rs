@@ -1,5 +1,3 @@
-//! A workstream whose branch lives on the forge.
-
 use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_env};
 use autopilot_contracts::harness_credentials::SealedBoxEnvelope;
@@ -10,7 +8,6 @@ use sqlx::PgPool;
 use crate::domain::agent_tools::{active_run_for_token, text_field};
 use crate::plugin_host::PluginHost;
 
-/// Where a worker asks, with its lease's run token, for its repository's forge credential as it is now.
 pub const FORGE_ACCESS_PATH: &str = "/api/agent/tools/forge-access";
 
 pub const MIRROR: &str = "mirror";
@@ -18,7 +15,6 @@ pub const FORGE: &str = "forge";
 
 const LOCAL_LABEL: &str = "Local mirror";
 
-/// Sealed to the leased runtime's key, or why there is none.
 pub async fn forge_access_for_run(db: &PgPool, host: &PluginHost, token: &str) -> anyhow::Result<Result<SealedBoxEnvelope, String>> {
     let active = match active_run_for_token(db, token, "This run already finished; its token no longer renews a forge credential").await? {
         Ok(active) => active,
@@ -49,24 +45,19 @@ pub async fn forge_access_for_run(db: &PgPool, host: &PluginHost, token: &str) -
     }))
 }
 
-/// `None` while no runtime has claimed it.
 pub fn fixed_workspace_mode(workspace_mode: Option<&str>, repo_ready: Option<bool>) -> Option<&'static str> {
     match workspace_mode {
         Some("forge") => Some(FORGE),
         Some("mirror") => Some(MIRROR),
-        // Prepared with no mode recorded: the branch is in the mirror and nowhere else.
         _ => (repo_ready == Some(true)).then_some(MIRROR),
     }
 }
 
 pub struct WorkspaceClaimInput {
     pub fixed: Option<&'static str>,
-    /// `git` or `shared`.
     pub git_transport: bool,
     pub forge_workspace: bool,
-    /// The repository's remote belongs to a registered forge.
     pub forge_provider: bool,
-    /// That forge has a git credential which can be sealed to this runtime.
     pub forge_credential: bool,
 }
 
@@ -76,7 +67,6 @@ pub enum WorkspaceClaim {
     Skip(&'static str),
 }
 
-/// The mode a runtime takes a workstream in, or the mode that keeps it from taking it.
 pub fn decide_workspace_claim(input: &WorkspaceClaimInput) -> WorkspaceClaim {
     let pushes_to_forge = input.git_transport && input.forge_workspace;
     let eligible = pushes_to_forge && input.forge_provider && input.forge_credential;
@@ -99,7 +89,6 @@ pub fn decide_workspace_claim(input: &WorkspaceClaimInput) -> WorkspaceClaim {
     }
 }
 
-/// Commits of a workstream that exist only in one runtime's checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnpushedWork {
     pub runtime_id: String,
@@ -107,7 +96,6 @@ pub struct UnpushedWork {
     pub refused: Option<String>,
 }
 
-/// `None` when the remote has everything.
 pub fn unpushed_work_of(runtime_id: Option<&str>, sha: Option<&str>, refused: Option<&str>) -> Option<UnpushedWork> {
     let runtime_id = runtime_id.filter(|value| !value.is_empty())?;
     let sha = sha.filter(|value| !value.is_empty())?;
@@ -119,7 +107,6 @@ pub fn unpushed_refused_wait_reason(computer: &str, kind: &str) -> String {
     format!("Waiting for the push to be retried: the forge refused this workstream's commits on {computer}. {fix}")
 }
 
-/// True for `take`, false for `wait`.
 pub fn decide_unpushed_claim(holder: Option<&str>, runtime_id: &str) -> bool {
     holder.is_none_or(|holder| holder == runtime_id)
 }
@@ -136,15 +123,12 @@ pub fn unpushed_wait_reason(computer: &str, online: bool) -> String {
 
 pub struct FinishedRunReport<'a> {
     pub runtime_id: Option<&'a str>,
-    /// `completed`, `failed` or `cancelled`.
     pub status: &'a str,
     pub head_sha: Option<&'a str>,
     pub unpushed_head: Option<&'a str>,
-    /// The worker's `pushRefused` (`{ kind, retryable }`), if any.
     pub push_refused: Option<&'a Value>,
 }
 
-/// Who holds unpushed commits after a run ended.
 pub fn unpushed_after_run(current: Option<UnpushedWork>, run: &FinishedRunReport<'_>) -> Option<UnpushedWork> {
     let unpushed_head = run.unpushed_head.filter(|head| !head.is_empty());
     let runtime_id = run.runtime_id.filter(|id| !id.is_empty());
@@ -178,7 +162,6 @@ fn js_truthy(value: &Value) -> bool {
     }
 }
 
-/// Why a queued run stays queued when no connected runtime can take its workstream's mode.
 pub fn workspace_wait_reason(mode: &str) -> &'static str {
     if mode == MIRROR {
         "This workstream's branch exists only on the control plane, from before work was pushed straight to the forge. The connected computers work from the forge and cannot continue it. Start the ticket again as a new workstream."
@@ -187,7 +170,6 @@ pub fn workspace_wait_reason(mode: &str) -> &'static str {
     }
 }
 
-/// Why nothing runs in a forge workstream's checkout on the control plane.
 pub fn forge_terminal_message(runtime_name: Option<&str>) -> String {
     let place = match runtime_name {
         Some(name) if !name.is_empty() => format!("on {name}, the computer that last ran it"),

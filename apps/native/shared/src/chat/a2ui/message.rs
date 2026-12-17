@@ -1,5 +1,3 @@
-//! Components are validated separately against the catalog, so one bad component does not drop the rest of its message.
-
 use super::catalog::{check_call, check_kind, Kind, Violation, BASIC_CATALOG_ID};
 use super::data::escape;
 use super::functions::Moment;
@@ -42,7 +40,6 @@ pub struct CreateSurface {
 }
 
 impl Message {
-    /// The error path is a JSON Pointer into the message.
     pub fn parse(value: &Value) -> Result<Self, Violation> {
         let map = value
             .as_object()
@@ -162,7 +159,6 @@ fn surface_id(map: &Map<String, Value>, kind: &str) -> Result<String, Violation>
     }
 }
 
-/// Not yet validated against the catalog.
 fn components(value: Option<&Value>, kind: &str, required: bool) -> Result<Vec<Value>, Violation> {
     match value {
         None if !required => Ok(Vec::new()),

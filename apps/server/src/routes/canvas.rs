@@ -1,5 +1,3 @@
-//! A stale pending change is a 409 so the app can offer a refresh.
-
 use autopilot_contracts::canvas::{app_frames, handoff_blocked, proposal_key, proposal_spec, room_stamp, rounds_of, ticket_canvas_key, ticket_views, CanvasDoc, CanvasVersion, APPROVED_CLOSED};
 use autopilot_contracts::canvas_design::design_tokens;
 use autopilot_contracts::stream::StreamHintKind;
@@ -110,7 +108,6 @@ async fn ticket(db: &PgPool, project_id: &str, ticket_id: &str) -> Result<Ticket
     row.as_ref().map(TicketRow::from_row).ok_or_else(|| failed("Design ticket not found"))
 }
 
-/// Rooms as the app shows them: each with its stamp ("App", or the direction's letter).
 fn stamped(doc: &CanvasDoc) -> Value {
     let mut value = serde_json::to_value(doc).unwrap_or(Value::Null);
     let rooms: Vec<Value> = doc
@@ -126,7 +123,6 @@ fn stamped(doc: &CanvasDoc) -> Value {
     value
 }
 
-/// A version as the app compares it: stamped, HTML and image bodies left out (the kind says what was there).
 fn compact(version: CanvasVersion) -> Value {
     let frames = version.frames.into_iter().map(|frame| autopilot_contracts::canvas::CanvasFrame { html: String::new(), image: String::new(), ..frame }).collect();
     let doc = CanvasDoc { project_id: String::new(), revision: version.revision, rooms: version.rooms, frames, pending: None, updated_at: String::new() };
@@ -144,7 +140,6 @@ struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    /// Only the canvas-kind conversation counts, not one the agent once ran in under another kind.
     async fn links(&self, project_id: &str) -> Outcome {
         let id: Option<String> = sqlx::query_scalar("select id from planning_conversations where project_id=$1 and kind='canvas' and design_task_id is null")
             .bind(project_id)
@@ -191,7 +186,6 @@ impl Canvas<'_> {
         Ok(Value::Array(listed))
     }
 
-    /// The canvas agent's conversation for the project, or a design ticket's (`fresh` replaces it).
     async fn open(&self, project_id: &str, body: Value) -> Result<String, StoreError> {
         let opened = planning_projects::open_canvas(self.db, project_id, &body).await.map_err(|error| refused(format!("{error:#}")))?;
         opened["id"].as_str().filter(|id| !id.is_empty()).map(str::to_string).ok_or_else(|| refused("The agent's conversation could not be opened."))
@@ -250,7 +244,6 @@ async fn ticket_canvas(State(state): State<AppState>, Path((project_id, ticket_i
     .await
 }
 
-/// Picking it up again keeps its canvas and conversation and may change the view.
 async fn pickup(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     serve(state, request, async |c, body| {
         project(c.db, &project_id).await?;
@@ -271,7 +264,6 @@ async fn pickup(State(state): State<AppState>, Path((project_id, ticket_id)): Pa
     .await
 }
 
-/// A running turn is stopped; the brief, the view and every other canvas are kept.
 async fn reset(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     let hub = state.hub.clone();
     serve(state, request, async |c, _| {
@@ -295,7 +287,6 @@ async fn reset(State(state): State<AppState>, Path((project_id, ticket_id)): Pat
     .await
 }
 
-/// The user's edits on a ticket's isolated canvas: the same operations, which never reach the app.
 async fn ticket_ops(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     serve(state, request, async |c, body| {
         ticket(c.db, &project_id, &ticket_id).await?;
@@ -310,7 +301,6 @@ async fn ticket_ops(State(state): State<AppState>, Path((project_id, ticket_id))
     .await
 }
 
-/// Choose a proposal on a ticket's isolated canvas (or clear the choice); approving it is the next step.
 async fn choose(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     serve(state, request, async |c, body| {
         ticket(c.db, &project_id, &ticket_id).await?;
@@ -331,7 +321,6 @@ async fn choose(State(state): State<AppState>, Path((project_id, ticket_id)): Pa
     .await
 }
 
-/// Refused, with nothing written, when the workflow carries no approved design from the Canvas node to engineering or the design gate refuses.
 async fn approve(State(state): State<AppState>, Path((project_id, ticket_id)): Path<(String, String)>, request: Request) -> Response {
     let host = state.plugin_host.clone();
     serve(state, request, async |c, _| {
@@ -362,7 +351,6 @@ async fn approve(State(state): State<AppState>, Path((project_id, ticket_id)): P
         let note = format!("Approved {label} ({name}) on the design ticket's canvas.");
         crate::domain::design_stage::approve_design_proposal(c.db, &ticket_id, &spec, &note, "local-user").await?.map_err(refused)?;
         c.store.set_link(&key, LinkChange { approved: Some(Some(unit.key.clone())), ..LinkChange::default() }).await?;
-        // The approval goes along the workflow from the Canvas node: the implementation ticket starts.
         let review_id: Option<String> = sqlx::query_scalar("select id from design_reviews where project_task_id = $1 order by updated_at desc limit 1")
             .bind(&ticket_id)
             .fetch_optional(c.db)
@@ -433,7 +421,6 @@ async fn pending(State(state): State<AppState>, Path((project_id, decision)): Pa
     .await
 }
 
-/// Opened the first time and reused after; its messages go through the chat routes.
 async fn agent(State(state): State<AppState>, Path(project_id): Path<String>, request: Request) -> Response {
     serve(state, request, async |c, _| {
         let found = project(c.db, &project_id).await?;

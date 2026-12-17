@@ -5,7 +5,6 @@ use sqlx::PgPool;
 
 use crate::domain::discovery::{as_list, js_text, truthy_text};
 
-/// Null when the ticket has none.
 pub fn investigation_from_row(row: &Map<String, Value>) -> Value {
     if js_text(row.get("kind")).as_str() == "design" {
         return Value::Null;
@@ -31,15 +30,12 @@ pub fn investigation_from_row(row: &Map<String, Value>) -> Value {
 const CLAIMED_FIXED: &[&str] = &["in_review", "done"];
 const EARLIER_MAX: usize = 10;
 pub const INVESTIGATION_NOTE_COMMAND: &str = "autopilot investigate note";
-/// What a start says when the ticket's first run is an investigation.
 pub const INVESTIGATION_START_NOTE: &str =
     "This ticket repeats a failure an earlier ticket claimed to fix, so its first run investigates why the earlier fixes didn't hold before any code changes.";
-/// Discovery states that mean engineering work on the ticket is already under way.
 const ENGINEERING_UNDER_WAY: &[&str] = &["proceed", "risk_accepted", "split_recorded"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvestigationRun {
-    /// `investigate` (this run is the investigation), `brief` (it starts from the note) or `none`.
     pub kind: &'static str,
     pub prompt: String,
 }
@@ -85,7 +81,6 @@ async fn ticket_row(db: &PgPool, sql: &str, project_task_id: &str) -> sqlx::Resu
     Ok(sqlx::query(sql).bind(project_task_id).fetch_optional(db).await?.as_ref().map(crate::db::node_row))
 }
 
-/// In words (`#N Title`), or `None` when it is not a repeat report.
 pub async fn repeat_report_earlier(db: &PgPool, task: &Map<String, Value>) -> sqlx::Result<Option<Vec<String>>> {
     if js_text(task.get("kind")).as_str() == "design" {
         return Ok(None);
@@ -137,7 +132,6 @@ pub async fn repeat_report_earlier(db: &PgPool, task: &Map<String, Value>) -> sq
     Ok((!earlier.is_empty()).then_some(earlier))
 }
 
-/// `None` when the ticket's next run is not an investigation.
 pub async fn investigation_due(db: &PgPool, task: &Map<String, Value>) -> sqlx::Result<Option<Vec<String>>> {
     if js_text(task.get("kind")).as_str() == "design" {
         return Ok(None);
@@ -159,7 +153,6 @@ pub async fn investigation_due(db: &PgPool, task: &Map<String, Value>) -> sqlx::
     Ok(earlier.filter(|earlier| !earlier.is_empty()))
 }
 
-/// Called when the lease is granted; marks the ticket `investigating` when this run is the investigation.
 pub async fn prepare_investigation_run(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str) -> sqlx::Result<InvestigationRun> {
     let none = InvestigationRun { kind: "none", prompt: String::new() };
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(none) };
@@ -186,7 +179,6 @@ pub async fn prepare_investigation_run(db: &PgPool, project_task_id: Option<&str
     Ok(InvestigationRun { kind: "investigate", prompt: investigation_prompt(&earlier) })
 }
 
-/// Whether the investigation is recorded, so the engineering run starts once its run has ended.
 pub async fn investigation_hands_off(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str) -> sqlx::Result<bool> {
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(false) };
     let Some(task) = ticket_row(db, "select kind, investigation from project_tasks where id = $1", project_task_id).await? else { return Ok(false) };
@@ -252,7 +244,6 @@ fn parse_investigation_note(raw: &Map<String, Value>) -> Result<InvestigationNot
     Ok(InvestigationNote { why, evidence, missing_access })
 }
 
-/// Whether this run made an investigate call that looked at the target (a read, a command or a watch).
 async fn investigated_in_run(db: &PgPool, workstream_id: &str, run_id: &str) -> sqlx::Result<bool> {
     let found: Option<i32> = sqlx::query_scalar(
         "select 1 from events
@@ -267,14 +258,12 @@ async fn investigated_in_run(db: &PgPool, workstream_id: &str, run_id: &str) -> 
     Ok(found.is_some())
 }
 
-/// A recorded note: the ticket's investigation, its account for the conversation, and what the agent does next.
 pub struct RecordedNote {
     pub status: String,
     pub message: String,
     pub next: String,
 }
 
-/// Refused on any other run, before it has looked with `investigate`, without saying why earlier fixes failed, and once recorded.
 pub async fn record_investigation_note(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str, run_id: &str, raw: &Map<String, Value>) -> sqlx::Result<Result<RecordedNote, String>> {
     let task = match project_task_id.filter(|id| !id.is_empty()) {
         Some(id) => ticket_row(db, "select * from project_tasks where id = $1", id).await?,

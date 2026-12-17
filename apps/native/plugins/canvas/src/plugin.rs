@@ -104,7 +104,6 @@ impl View for CanvasView {
     }
 
     fn handle(&self, intent: &Intent, _: &mut Window, cx: &mut App) -> bool {
-        // The host has already scoped the window to the intent's project.
         screen::act(&self.screen, &self.workspace, cx, sync, |_, cx| {
             cx.notify();
             intent.name == CANVAS_OPEN

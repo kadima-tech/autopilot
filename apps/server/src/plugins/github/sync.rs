@@ -1,5 +1,3 @@
-//! A remote close or assignment moves a card but never starts an agent.
-
 use anyhow::{anyhow, bail, Result};
 use autopilot_contracts::js;
 use serde_json::{json, Value};
@@ -13,7 +11,6 @@ use crate::domain::tracker_sync::{self, claim_result, decide, first_connection, 
 const PAGE_SIZE: usize = 100;
 const REMOTE_KEYS: [&str; 5] = ["title", "description", "state", "stateReason", "assigneeId"];
 
-/// GitHub assigns by login, so the login is the id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct User {
     pub login: String,
@@ -127,7 +124,6 @@ impl Issue {
     }
 }
 
-/// A closed issue marked not planned is Cancelled, not Done; an open one lands in Planned.
 pub fn status_for_issue(closed: bool, state_reason: Option<&str>) -> &'static str {
     match (closed, state_reason) {
         (false, _) => "planned",
@@ -172,7 +168,6 @@ impl Client<'_> {
         Ok(User::from(&node))
     }
 
-    /// Newest first, up to `max`; whether the cap stopped the read.
     pub async fn issues(&self, max: usize) -> Result<(Vec<Issue>, bool), GithubError> {
         let mut issues = Vec::new();
         for page in 1.. {
@@ -187,7 +182,6 @@ impl Client<'_> {
             if list.len() < PAGE_SIZE {
                 break;
             }
-            // A full page that exactly filled the cap may have a next page: report the cap.
             if issues.len() >= max {
                 return Ok((issues, true));
             }
@@ -305,7 +299,6 @@ pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integrati
                         summary.imported += 1;
                         continue;
                     }
-                    // A concurrent sync may have inserted the same issue: read it once instead of failing the pass.
                     Err(err) => match task_row(db, "select * from project_tasks where project_id = $1 and external_source = 'github' and external_id = $2", &[&owner_project, &issue.id]).await? {
                         Some(task) => task,
                         None => {
@@ -400,7 +393,6 @@ pub async fn sync_integration(db: &PgPool, http: &dyn Http, env: &Env, integrati
     Ok(summary.json(PROVIDER, integration_id, &owner_project))
 }
 
-/// Secret-free, and a reconnect case when GitHub refused the credential.
 fn failure(err: &anyhow::Error) -> Failure {
     let needs_reauth = err.downcast_ref::<GithubError>().is_some_and(|err| err.auth);
     Failure { message: redact_secrets(&format!("{err:#}")), needs_reauth }
@@ -414,7 +406,6 @@ pub async fn sync_all(db: &PgPool, http: &dyn Http, env: &Env) -> Result<Value> 
     tracker_sync::sync_all(db, PROVIDER, |id, project_id| async move { sync_integration(db, http, env, &id, Some(&project_id), None).await }, failure).await
 }
 
-/// A failed claim is reported so the start can refuse.
 pub async fn claim(db: &PgPool, http: &dyn Http, env: &Env, task_id: &str) -> Result<Value> {
     let Some(task) = task_row(db, "select * from project_tasks where id = $1", &[task_id]).await? else {
         return Ok(claim_result(false, false, false, None, None, Some("Unknown planning task".into())));

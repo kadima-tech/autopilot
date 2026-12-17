@@ -10,7 +10,6 @@ fn read<T: DeserializeOwned + Default>(state: Option<&Value>) -> T {
         .unwrap_or_default()
 }
 
-/// A view this does not know is named and nothing more.
 pub fn current(screen: &str, project_id: Option<&str>, state: Option<&Value>) -> VoiceView {
     let mut view = VoiceView {
         screen: screen.to_owned(),
@@ -44,7 +43,6 @@ pub fn current(screen: &str, project_id: Option<&str>, state: Option<&Value>) ->
     view
 }
 
-/// `None` for a reason this build does not know.
 pub fn route_note(route: &VoiceRoute) -> Option<String> {
     let (reason, detail) = route.reason.split_once(':').unwrap_or((&route.reason, ""));
     let detail = detail.replace('_', " ");

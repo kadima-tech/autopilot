@@ -1,5 +1,3 @@
-//! Nothing outside this module writes a colour literal.
-
 use autopilot_shared::present::Tone;
 use autopilot_shared::theme::{self as tokens, PillColors, Tokens, DARK};
 use gpui::{px, rgb, rgba, Pixels, Rgba};
@@ -60,11 +58,8 @@ pub struct Theme {
     pub code: CodeColors,
     pub diff: DiffColors,
     pub hover_border: u32,
-    /// RGBA (see [`translucent`]).
     pub backdrop: u32,
-    /// RGBA.
     pub drop_target: u32,
-    /// RGBA.
     pub image_backdrop: u32,
     pub image_stage: u32,
 }
@@ -153,7 +148,6 @@ pub fn color(hex: u32) -> Rgba {
     rgb(hex)
 }
 
-/// `0xRRGGBBAA`.
 pub fn translucent(hex: u32) -> Rgba {
     rgba(hex)
 }

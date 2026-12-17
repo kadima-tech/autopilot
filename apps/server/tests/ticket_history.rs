@@ -118,7 +118,6 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_in_review_then_la
     database.close().await;
 }
 
-/// The migration links a continuation older than the link from the objective the fork wrote.
 #[tokio::test(flavor = "multi_thread")]
 async fn continuations_from_before_the_link_are_backfilled() {
     let Some(database) = Database::open().await else { return };
@@ -142,7 +141,6 @@ async fn continuations_from_before_the_link_are_backfilled() {
     database.close().await;
 }
 
-/// An archived workstream's whole conversation, older than one page, is reachable by paging back.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_archived_conversation_pages_back_to_its_first_message() {
     let Some(database) = Database::open().await else { return };

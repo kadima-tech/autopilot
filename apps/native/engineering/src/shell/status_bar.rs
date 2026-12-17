@@ -19,7 +19,6 @@ pub struct HarnessSegment {
     pub compact: String,
     pub meters: Vec<AllowanceMeter>,
     pub allowance_tone: Tone,
-    /// The age of a reading that could not be refreshed (`read 12m ago`).
     pub stale: Option<String>,
 }
 
@@ -79,7 +78,6 @@ impl VoiceSegment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Connection {
     Connecting,
-    /// Painted from what the last session read, this old, while the control plane answers.
     Cached(String),
     Live,
     Reconnecting(String),

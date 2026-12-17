@@ -11,7 +11,6 @@ use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context};
 use std::time::Duration;
 
-/// The server reuses a provider's reading for a minute, so a shorter period reads nothing new.
 pub(super) const REFRESH: Duration = Duration::from_secs(60);
 
 #[derive(Default)]

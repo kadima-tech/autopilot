@@ -280,7 +280,6 @@ fn row(clock: &str, body: AnyElement) -> AnyElement {
                 .text_color(color(theme().base.faint))
                 .child(clock.to_owned()),
         )
-        // Clipped so a panel laid out taller than its row never paints behind later entries; popovers are deferred and not clipped.
         .child(div().flex_1().min_w_0().overflow_hidden().child(body))
         .into_any_element()
 }

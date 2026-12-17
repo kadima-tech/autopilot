@@ -1,11 +1,7 @@
-//! Tool and activity events are left out.
-
 use sqlx::PgPool;
 
-/// In characters.
 pub const TRANSCRIPT_CHARS: usize = 24_000;
 
-/// Clipped to `max_chars` (at least 1000), keeping its start and end.
 pub async fn workstream_transcript(db: &PgPool, workstream_id: &str, max_chars: usize) -> sqlx::Result<String> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "select type, payload->>'text' as text from events

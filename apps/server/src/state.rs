@@ -14,7 +14,6 @@ use crate::stream::StreamHub;
 pub struct AppState {
     pub config: Arc<Config>,
     pub db: PgPool,
-    /// Projects whose memory index is being rebuilt, so one runs at a time.
     pub memory_rebuilds: Arc<Mutex<HashSet<String>>>,
     pub hub: Arc<WorkerHub>,
     pub stream: Arc<StreamHub>,
@@ -24,7 +23,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Send connected workers a fresh vault after a vault or account write committed.
     pub async fn push_vault(&self) {
         self.hub.push_vault().await;
     }

@@ -37,12 +37,10 @@ const RECENT_CHANGES: usize = 5;
 const MAX_RECORDED_NOTE: usize = 1_000;
 const FIELDS: &[&str] = &[
     "toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture", "captureFallback", "captureSurface", "captureRoute", "rules",
-    // The release runbook: read only into a release run's brief, never into the playbook prompt.
     "release",
 ];
 const MAX_FIELD: usize = 20_000;
 
-/// Trimmed and capped; a blank entry is absent.
 pub fn project_playbook(configuration: &Value) -> HashMap<&'static str, String> {
     let parsed;
     let value = match configuration {
@@ -78,7 +76,6 @@ pub struct RecordedEntry {
     pub replaced: bool,
 }
 
-/// An object, or JSON text of one; anything else is empty.
 fn as_object(value: Option<&Value>) -> Map<String, Value> {
     match value {
         Some(Value::Object(map)) => map.clone(),
@@ -107,7 +104,6 @@ static SECRET_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\b[A-Za-z0-9_]*(?:secret|token|passw(?:or)?d|api[_-]?key|credential|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*["']?([A-Za-z0-9+/=_.\-]{12,})"#).expect("secret assignment pattern")
 });
 
-/// What a credential value looks like in `text`, or `None`: the playbook is read by every run and shown in settings.
 pub fn secret_problem(text: &str) -> Option<String> {
     let found = SECRET_PATTERNS
         .iter()
@@ -163,7 +159,6 @@ fn entry_text(playbook: &Map<String, Value>, field: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The configuration with one command entry an agent worked out, or why it is refused.
 pub fn record_playbook_entry(configuration: Option<&Value>, input: &Map<String, Value>, source: &RecordSource) -> Result<RecordedEntry, String> {
     let field = js::trim(&js::to_string(input.get("field")).unwrap_or_default()).to_string();
     if !PLAYBOOK_COMMAND_FIELDS.contains(&field.as_str()) {
@@ -250,7 +245,6 @@ fn pm_entries(entries: &Map<String, Value>) -> Result<Vec<(&'static str, String)
     Ok(out)
 }
 
-/// The entries the user wrote by hand that these would replace; an entry an agent or the PM recorded is not one.
 pub fn pm_overwrites(
     configuration: Option<&Value>,
     entries: &Map<String, Value>,
@@ -268,7 +262,6 @@ pub fn pm_overwrites(
         .collect())
 }
 
-/// The first changed playbook text in a user's save that looks like a credential.
 pub fn changed_secret_problem(previous: &Value, next: &Map<String, Value>) -> Option<String> {
     let before = as_object(as_object(Some(previous)).get(PLAYBOOK_KEY));
     let after = as_object(next.get(PLAYBOOK_KEY));
@@ -281,7 +274,6 @@ pub fn changed_secret_problem(previous: &Value, next: &Map<String, Value>) -> Op
     })
 }
 
-/// Saves the given entries, marked as the PM's. `approved` names the hand-written entries the user agreed to replace.
 pub fn apply_pm_update(
     configuration: Option<&Value>,
     entries: &Map<String, Value>,
@@ -344,7 +336,6 @@ pub fn apply_pm_update(
     })
 }
 
-/// What the PM reads about the playbook: the text of each entry, whether it exists, whether the project moved on since it was last worked out, and what changed lately.
 pub fn playbook_state(configuration: &Value, repositories: &[String]) -> Value {
     let root = as_object(Some(configuration));
     let playbook = as_object(root.get(PLAYBOOK_KEY));
@@ -422,7 +413,6 @@ pub fn playbook_state(configuration: &Value, repositories: &[String]) -> Value {
 const MISSING_INSTRUCTION: &str = "This project has no playbook. Before other planning work, work it out: read the repositories yourself, or start a read-only investigation (planning action start_investigation) to find the stack, how to run, build, test and screenshot it, the conventions, how secrets are handled, and cost and legal rules. Then save it with planning action save_playbook (entries toolchains, setup, run, runFake, runReal, build, test, capture, rules; only what you verified). Never put a credential value in it: name the variable or credential store entry instead.";
 const STALE_INSTRUCTION: &str = "The project changed since its playbook was written. Refresh the entries this affects with planning action save_playbook, then tell the user what changed. Entries the user wrote by hand are not replaced without their approval.";
 
-/// Prompt order.
 pub const LABELS: &[(&str, &str)] = &[
     ("toolchains", "Toolchains"),
     ("setup", "Install dependencies"),
@@ -438,7 +428,6 @@ pub const LABELS: &[(&str, &str)] = &[
     ("rules", "Rules for agents"),
 ];
 
-/// An operator's save keeps an agent's mark on each entry whose text it did not change.
 pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<String, Value> {
     let mut out = next;
     let before_root = as_object(Some(previous));
@@ -488,7 +477,6 @@ pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<
     out
 }
 
-/// By field, each `{ by: "agent", runId, workstreamId, at, note? }`.
 pub fn playbook_records(configuration: &Value) -> Map<String, Value> {
     let root = as_object(Some(configuration));
     let raw = as_object(as_object(root.get(PLAYBOOK_KEY)).get(RECORDED_KEY));
@@ -522,7 +510,6 @@ pub fn playbook_records(configuration: &Value) -> Map<String, Value> {
     out
 }
 
-/// Empty when the project has none.
 pub fn playbook_prompt(playbook: &HashMap<&'static str, String>, records: &Map<String, Value>) -> String {
     let lines: Vec<String> = LABELS
         .iter()
@@ -542,7 +529,6 @@ pub fn playbook_prompt(playbook: &HashMap<&'static str, String>, records: &Map<S
     }
 }
 
-/// Names the entries the project still lacks.
 pub fn playbook_record_prompt(playbook: &HashMap<&'static str, String>) -> String {
     let missing: Vec<&str> = ["run", "test", "capture"].into_iter().filter(|field| !playbook.contains_key(field)).collect();
     let state = if missing.is_empty() {

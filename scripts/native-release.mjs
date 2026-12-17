@@ -1,6 +1,3 @@
-//   node scripts/native-release.mjs --build 42 --commit <sha> [--out target/native-release]
-//
-// The GitHub plugin's app-releases.ts reads the JSON after DEV_BUILD_MARKER in the notes.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -26,7 +23,6 @@ function run(command, args, env = process.env) {
 const build = option("build");
 if (!/^[1-9]\d*$/.test(build)) throw new Error(`--build must be a positive whole number, not ${build}`);
 const commit = option("commit");
-// The version moves forward with the build number, so every main build is newer.
 const version = option("version", `0.1.${build}`);
 const out = path.resolve(root, option("out", "target/native-release"));
 const identity = { version, build, commit };

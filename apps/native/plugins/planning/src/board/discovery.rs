@@ -15,7 +15,6 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString};
 
-/// The server's limit on packages in a split.
 const PACKAGE_LABELS: [&str; 8] = [
     "Package 1",
     "Package 2",

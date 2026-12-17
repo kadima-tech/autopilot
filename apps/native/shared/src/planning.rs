@@ -26,7 +26,6 @@ pub struct PlanningConversation {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
-    /// `pm`, `breakout`, `mcp` or `canvas` (the design canvas's agent); absent means `pm`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
 }
@@ -81,7 +80,6 @@ pub struct PlanningBreakout {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub problem: String,
-    /// `open`, `closed` or `returned`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -107,7 +105,6 @@ pub enum BreakoutState {
 }
 
 impl BreakoutState {
-    /// An unknown status reads as open, so the conversation stays reachable.
     pub fn parse(status: &str) -> Self {
         match status {
             "closed" => Self::Closed,
@@ -202,11 +199,9 @@ pub fn breakout_filter_count(
     filter_breakouts(breakouts, query, filter).len()
 }
 
-/// `GET /api/projects/:id/planning`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningOverview {
-    /// Newest first, as the server orders them.
     #[serde(deserialize_with = "de::vec")]
     pub conversations: Vec<PlanningConversation>,
     #[serde(deserialize_with = "de::vec")]
@@ -214,7 +209,6 @@ pub struct PlanningOverview {
     pub settings: Value,
     #[serde(deserialize_with = "de::opt")]
     pub plan: Option<PlanningPlan>,
-    /// The PM's initiatives, for the In flight panel: open ones first.
     #[serde(deserialize_with = "de::vec")]
     pub initiatives: Vec<crate::initiatives::Initiative>,
 }
@@ -265,7 +259,6 @@ pub enum PlanningTab {
     Plan,
     Memory,
     Mcps,
-    /// Shells in each repository's main-branch checkout.
     Terminal,
 }
 
@@ -314,7 +307,6 @@ impl PlanningTab {
         }
     }
 
-    /// The value kept in the `--state` file.
     pub fn key(self) -> &'static str {
         match self {
             PlanningTab::Conversation => "conversation",
@@ -330,7 +322,6 @@ impl PlanningTab {
         }
     }
 
-    /// A hidden tab's saved key restores as Conversation, not a blank pane.
     pub fn parse(key: Option<&str>) -> Self {
         Self::PRIMARY
             .into_iter()
@@ -383,7 +374,6 @@ pub struct PlanningEvent {
     pub created_at: String,
 }
 
-/// `action` is its input.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningAction {
@@ -396,7 +386,6 @@ pub struct PlanningAction {
     pub status: String,
 }
 
-/// `GET /api/planning/conversations/:id`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningDetail {
@@ -414,7 +403,6 @@ pub struct HistoryEntry {
     pub description: String,
 }
 
-/// `None` for events the History tab leaves out; `tasks` are `(id, title)`.
 pub fn history_entry(
     event: &PlanningEvent,
     actions: &[PlanningAction],
@@ -546,7 +534,6 @@ pub struct ProjectNote {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub excerpt: String,
-    /// `raw`, `shaping`, `promoted`, `archived` or `dismissed`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]
@@ -566,7 +553,6 @@ pub struct ProjectNoteBody {
     pub body: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-    /// The optimistic-concurrency token an edit sends back.
     pub revision: i64,
 }
 
@@ -611,7 +597,6 @@ impl ProjectNote {
         }
     }
 
-    /// Archived and dismissed notes stay out of the count and the default list.
     pub fn is_open(&self) -> bool {
         !matches!(self.status.as_str(), "archived" | "dismissed")
     }
@@ -690,10 +675,8 @@ impl NoteFilter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteBulk {
     pub refine: Vec<String>,
-    /// `None` when there is nothing worth a bulk Refine button.
     pub refine_label: Option<String>,
     pub archive: Vec<String>,
-    /// `None` when nothing selected can be archived.
     pub archive_label: Option<String>,
     pub selected: usize,
 }
@@ -750,7 +733,6 @@ pub fn split_note_text(text: &str) -> (String, String) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteListing<'a> {
     pub notes: Vec<&'a ProjectNote>,
-    /// In [`NoteFilter::ALL`] order: how many notes match the search.
     pub counts: [usize; 4],
     pub empty: &'static str,
 }
@@ -785,7 +767,6 @@ pub fn note_listing<'a>(
     }
 }
 
-/// Opening the tab always reads, since a held list may predate a write made elsewhere.
 pub fn list_should_reload(
     showing: bool,
     has_project: bool,
@@ -983,7 +964,6 @@ pub fn pending_proposals(session: &Value) -> Vec<String> {
         .collect()
 }
 
-/// `action` is the proposal's ledger action (`{ action: { kind: "refine_note", … } }`).
 pub fn draft_parts(action: &Value) -> Vec<(&'static str, String)> {
     let input = &action["action"];
     let design = match text_at(input, "designDecision").as_str() {
@@ -1249,7 +1229,6 @@ fn conversation_path(id: &str) -> String {
     format!("/api/planning/conversations/{}", encode(id))
 }
 
-/// The request id makes a retried send idempotent.
 pub fn message_body(
     text: &str,
     request_id: &str,
@@ -1341,7 +1320,6 @@ impl ApiClient {
         decode_breakout(value)
     }
 
-    /// An inline session is moved, not duplicated.
     pub fn planning_open_refinement(
         &self,
         conversation_id: &str,
@@ -1359,7 +1337,6 @@ impl ApiClient {
         decode_breakout(value)
     }
 
-    /// Archived and dismissed notes included.
     pub fn project_notes(&self, project_id: &str) -> ApiResult<Vec<ProjectNote>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]

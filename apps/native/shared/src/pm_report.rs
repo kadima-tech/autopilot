@@ -1,5 +1,3 @@
-//! The server writes every sentence of a report; this module only lays out the lines.
-
 use crate::de::text_at;
 use crate::images::image_outputs;
 use crate::visual_evidence::{RunVisuals, VisualEvidenceView};
@@ -36,7 +34,6 @@ impl PmReportView {
         }
     }
 
-    /// Must match the contract's `pmReportText`.
     pub fn line(&self) -> String {
         format!("{}: {}", self.title, self.happened)
     }
@@ -64,7 +61,6 @@ fn sentence(prefix: &str, items: Vec<String>) -> String {
     }
 }
 
-/// Accepts `{ report }` widget data or the raw payload.
 pub fn pm_report(data: &Value) -> PmReportView {
     let report = if data.get("report").is_some() {
         &data["report"]

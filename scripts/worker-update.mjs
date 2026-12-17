@@ -1,9 +1,6 @@
-// The worker watches AUTOPILOT_WORKER_UPDATE_FILE and exits with UPDATE_EXIT_CODE once idle; the supervisor fast-forwards, rebuilds and restarts it.
-
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 
-/** Mirrors `self_update::UPDATE_EXIT_CODE` in apps/worker. */
 export const UPDATE_EXIT_CODE = 75;
 export const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -17,7 +14,6 @@ export function headCommit(root) {
   return head.ok ? head.out : "";
 }
 
-/** `{ update: sha }`, `{ note }` when it cannot follow, or `{}` when current. */
 export function checkForUpdate(root) {
   const branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (!branch.ok) return { note: "The worker's checkout is not a git repository, so it cannot update itself." };
@@ -36,13 +32,11 @@ export function checkForUpdate(root) {
   return { update: latest };
 }
 
-/** Fast-forward to main; a note when it did not. */
 export function pullMain(root) {
   const pulled = git(root, ["merge", "--ff-only", "--quiet", "origin/main"]);
   return pulled.ok ? null : `Could not fast-forward to main: ${pulled.err.split("\n").pop()}`;
 }
 
-/** Go back to `commit` after a build of the new one failed. */
 export function resetTo(root, commit) {
   git(root, ["reset", "--quiet", "--hard", commit]);
 }

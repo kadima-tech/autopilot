@@ -1,5 +1,3 @@
-//! A2UI rides inside chat text as fenced blocks: `a2ui` for messages, `a2ui-metadata` for the renderer's data model.
-
 use super::catalog::BASIC_CATALOG_ID;
 use super::message::{Message, VERSION};
 use serde_json::{json, Value};
@@ -66,7 +64,6 @@ fn scan(text: &str) -> Vec<Scanned> {
     out
 }
 
-/// An open block yields only its complete lines, so a streaming surface renders as it arrives.
 pub fn items(body: &str, closed: bool) -> Vec<Item> {
     if closed {
         match serde_json::from_str::<Value>(body.trim()) {
@@ -79,7 +76,6 @@ pub fn items(body: &str, closed: bool) -> Vec<Item> {
     let complete = if closed {
         body
     } else {
-        // The last line may be half written.
         body.rfind('\n').map_or("", |at| &body[..=at])
     };
     complete
@@ -97,15 +93,14 @@ pub fn items(body: &str, closed: bool) -> Vec<Item> {
 pub fn parts(text: &str) -> Vec<Part> {
     scan(text)
         .into_iter()
-        .filter_map(|piece| match piece {
-            Scanned::Text(text) => Some(Part::Markdown(text)),
-            Scanned::Fence(f) if f.info == FENCE => Some(Part::Block(Block {
+        .map(|piece| match piece {
+            Scanned::Text(text) => Part::Markdown(text),
+            Scanned::Fence(f) if f.info == FENCE => Part::Block(Block {
                 items: items(&f.body, f.closed),
                 body: f.body,
                 closed: f.closed,
-            })),
-            // Metadata has no meaning in an agent's message; keep it readable.
-            Scanned::Fence(f) => Some(Part::Markdown(format!("```json\n{}```\n", f.body))),
+            }),
+            Scanned::Fence(f) => Part::Markdown(format!("```json\n{}```\n", f.body)),
         })
         .collect()
 }
@@ -269,14 +264,13 @@ mod tests {
         let bad = r#"{"version":"1.0","carousel":{}}"#;
         let pieces = layout(&format!("x\n```a2ui\n{bad}\n```\n"));
         assert!(matches!(&pieces[1], Piece::Unrendered(body) if body.contains("carousel")));
-        // While it streams, an unreadable partial block is not shown as an error.
         assert_eq!(layout("x\n```a2ui\n{\"version\":\"1.0\",\"carou"), vec![Piece::Markdown("x\n".into())]);
     }
 
     #[test]
     fn outbound_text_round_trips_and_reads_well_in_the_transcript() {
         let action = json!({"version": "1.0", "action": {"name": "go", "userMessage": "Chose Friday", "surfaceId": "s", "sourceComponentId": "b", "timestamp": "2026-01-01T00:00:00Z", "context": {}}});
-        let text = outbound("", &[action.clone()], Some(&data_model_metadata(serde_json::Map::new())));
+        let text = outbound("", std::slice::from_ref(&action), Some(&data_model_metadata(serde_json::Map::new())));
         assert!(text.contains("```a2ui\n[{") && text.contains("```a2ui-metadata\n"));
         assert_eq!(visible_user_text(&text).as_deref(), Some("Chose Friday"));
         assert_eq!(answered_surfaces(&text), vec![("s".to_owned(), "Chose Friday".to_owned())]);

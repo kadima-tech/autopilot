@@ -98,7 +98,6 @@ fn has_code(shared: &Shared, kind: &str, reference: &str) -> bool {
     match kind {
         KIND_VIEW => registry.has_view(reference),
         KIND_COMMAND => registry.command(reference).is_some(),
-        // A widget set only adds to a chat; without it nothing is missing.
         _ => true,
     }
 }

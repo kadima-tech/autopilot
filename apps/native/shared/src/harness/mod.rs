@@ -19,34 +19,28 @@ pub use selection::{
 
 use crate::api::Harness;
 
-/// The explicit "use the harness's configured model".
 pub use autopilot_contracts::harness::HARNESS_DEFAULT_MODEL;
-/// The deterministic test double; always allowed and never takes a model.
 pub const SCRIPTED: &str = "scripted";
 
 pub fn is_harness_default_model(value: &str) -> bool {
     autopilot_contracts::harness::is_harness_default_model(Some(value))
 }
 
-/// An empty value is "not chosen", which differs from the harness default.
 pub fn normalize_model(value: &str, adapter: &str) -> Option<String> {
     autopilot_contracts::harness::normalize_harness_model(Some(value), Some(adapter))
 }
 
-/// The default sentinel names its harness.
 pub fn qualified_model(adapter: &str, value: &str) -> String {
     autopilot_contracts::harness::qualified_harness_model(adapter, Some(value))
 }
 
 pub const CONTROL_PLANE_OUTDATED: &str = "This control plane is older than the app and does not say which accounts are set up, so none can be offered. Update the control plane, then reopen this.";
 
-/// It lists profiles but states the account kind of none of them.
 pub fn accounts_unreported(harnesses: &[Harness]) -> bool {
     let mut profiles = harnesses.iter().flat_map(|h| h.profiles.iter()).peekable();
     profiles.peek().is_some() && profiles.all(|profile| profile.account.is_none())
 }
 
-/// A harness that is installed but has no account is not offered anywhere.
 pub fn ready_harnesses(harnesses: &[Harness]) -> Vec<&Harness> {
     let mut seen: Vec<&str> = Vec::new();
     harnesses
@@ -132,7 +126,6 @@ mod tests {
             ..Default::default()
         };
         let list = [
-            // Installed and healthy, but with no account there is nothing to run it on.
             Harness {
                 profiles: Vec::new(),
                 ..harness(Some("grok"), "Grok", "ready")

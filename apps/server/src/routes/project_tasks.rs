@@ -11,7 +11,6 @@ use crate::domain::project_tasks::{get_project_task_view, list_project_task_view
 use crate::http::{error, ok, ApiResult};
 use crate::state::AppState;
 
-/// The projects a board is scoped to, each once, in the order given.
 fn scope(params: &HashMap<String, String>) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     let named = params.get("projectId").filter(|id| !id.is_empty()).cloned();

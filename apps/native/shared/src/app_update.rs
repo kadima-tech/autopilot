@@ -1,5 +1,3 @@
-//! Runs execute on workers the app never starts or stops, so an active run never holds an app update back.
-
 use crate::api::{ApiClient, ApiResult};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -21,13 +19,10 @@ pub const LATER: &str = "Not Now";
 pub const DONE: &str = "OK";
 pub const KEPT: &str = "Nothing was changed; this build keeps running.";
 
-/// The first automatic check waits for the window to settle, then repeats.
 pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// A whole build on a slow line.
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// A local compile has no build number and is never offered an update over itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildInfo {
     pub version: String,
@@ -36,7 +31,6 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
-    /// From what `scripts/native-release.mjs` compiles in.
     pub fn from_env(version: Option<&str>, build: Option<&str>, commit: Option<&str>) -> Self {
         let clean = |value: Option<&str>| value.map(str::trim).unwrap_or_default().to_owned();
         Self {
@@ -50,7 +44,6 @@ impl BuildInfo {
         self.build > 0
     }
 
-    /// "0.1.42+42", or `local` for a local compile.
     pub fn report_version(&self, local: &str) -> String {
         if self.is_published() {
             format!("{}+{}", self.version, self.build)
@@ -183,7 +176,6 @@ pub fn should_prompt(check: &Check, dismissed: Option<u64>) -> bool {
     matches!(check, Check::Available { release, .. } if Some(release.build) != dismissed)
 }
 
-/// The `.app` the running executable is in (`…/X.app/Contents/MacOS/bin`).
 pub fn bundle_of(executable: &Path) -> Option<PathBuf> {
     let macos = executable.parent()?;
     let contents = macos.parent()?;
@@ -194,7 +186,6 @@ pub fn bundle_of(executable: &Path) -> Option<PathBuf> {
     is_bundle.then(|| app.to_path_buf())
 }
 
-/// Hex SHA-256 of what passes through, so a download is checked as it lands.
 struct Hashing<W> {
     inner: W,
     hasher: Sha256,
@@ -311,7 +302,6 @@ fn sibling(app: &Path, suffix: &str) -> PathBuf {
     app.with_file_name(format!(".{name}.{suffix}"))
 }
 
-/// `staged` must be on the same volume; `current` is always one whole bundle.
 pub fn swap_bundle(current: &Path, staged: &Path) -> Result<(), String> {
     let backup = sibling(current, "previous");
     let _ = fs::remove_dir_all(&backup);
@@ -332,7 +322,6 @@ pub fn swap_bundle(current: &Path, staged: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Every failure leaves `current` as it was and removes what was staged.
 pub fn install(
     client: &ApiClient,
     release: &Release,
@@ -378,12 +367,10 @@ pub fn install(
     result
 }
 
-/// The new build opens only once this one has saved its state and exited.
 pub fn relaunch_script() -> &'static str {
     "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; shift; exec \"$@\""
 }
 
-/// Development harness for `--open-updates STATE`.
 pub fn preview(state: &str) -> Option<(BuildInfo, Result<Check, String>)> {
     let current = BuildInfo {
         version: "0.1.42".into(),

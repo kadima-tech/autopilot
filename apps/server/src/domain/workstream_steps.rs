@@ -1,5 +1,3 @@
-//! Every step of the work (engineering, an investigation, each node turn) is a workstream; `workstream_links` records the hand-offs.
-
 use anyhow::Result;
 use autopilot_contracts::stream::workstream_pointer;
 use autopilot_contracts::views::{WorkstreamKind, WorkstreamLinkRelation};
@@ -14,7 +12,6 @@ use crate::stream::publish;
 
 const ACTOR: &str = "workflow";
 
-/// Once per relation; tells clients that both ends changed.
 pub async fn link(tx: &mut PgConnection, from: &str, to: &str, relation: WorkstreamLinkRelation) -> Result<()> {
     if from == to {
         return Ok(());
@@ -77,7 +74,6 @@ fn status_message(kind: WorkstreamKind, status: &str, title: &str, detail: Optio
     }
 }
 
-/// A failure here never stops the turn: it is logged and the turn runs as it always has.
 pub async fn open_step(db: &PgPool, turn_id: &str) {
     if let Err(err) = try_open_step(db, turn_id).await {
         eprintln!("[server] could not list node turn {turn_id} as a workstream: {err:#}");
@@ -123,7 +119,6 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     .await?;
     sqlx::query("update node_turns set step_workstream_id = $2 where id = $1").bind(turn_id).bind(&id).execute(&mut *tx).await?;
     let message = status_message(kind, "queued", &title, None);
-    // From here on its agent events are kept on this workstream (`node_turns::on_event`).
     append_workstream(&mut tx, &id, &[("step.status", json!({ "turnId": turn_id, "status": "queued", "message": message, "recordsTurns": true }))], ACTOR).await?;
     if let Some(work) = &judged {
         link(&mut tx, work, &id, WorkstreamLinkRelation::Next).await?;
@@ -146,7 +141,6 @@ async fn try_open_step(db: &PgPool, turn_id: &str) -> Result<Option<String>> {
     Ok(Some(id))
 }
 
-/// Nothing for a turn without a step workstream; never fails the turn.
 pub async fn step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option<&str>) {
     if let Err(err) = try_step_moved(db, turn_id, status, detail).await {
         eprintln!("[server] could not record node turn {turn_id} on its workstream: {err:#}");
@@ -168,7 +162,6 @@ async fn try_step_moved(db: &PgPool, turn_id: &str, status: &str, detail: Option
     Ok(())
 }
 
-/// Skipped when that discovery already handed control to earlier engineering (a fork links itself as `continue`).
 pub async fn link_engineering_start(tx: &mut PgConnection, ticket: &str, workstream_id: &str) -> Result<()> {
     let discovery: Option<String> = sqlx::query_scalar(
         "select w.id from node_turns n join workstreams w on w.id = n.step_workstream_id

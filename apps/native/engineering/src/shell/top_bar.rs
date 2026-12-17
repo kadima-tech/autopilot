@@ -17,7 +17,6 @@ pub struct TopBarActions {
 
 #[derive(IntoElement)]
 pub struct TopBar {
-    /// Label and route id.
     views: Vec<(SharedString, String)>,
     active: Option<usize>,
     actions: TopBarActions,
@@ -70,7 +69,6 @@ impl RenderOnce for TopBar {
             .flex_none()
             .flex()
             .items_end()
-            // Room for the traffic lights of the transparent titlebar.
             .pl(px(88.))
             .pr(px(20.))
             .gap(px(16.))

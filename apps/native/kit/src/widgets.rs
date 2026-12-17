@@ -128,13 +128,11 @@ impl ChatWidget for Attention {
     }
 }
 
-/// One pinned wait, with what each of its shared needs-action actions does in place.
 struct Wait {
     id: String,
     run: String,
     workstream: String,
     task: String,
-    /// The control plane's own action for the item (`retry`, `push`, `discard`, `answer`).
     action: String,
     title: String,
 }
@@ -180,7 +178,6 @@ impl Wait {
         })
     }
 
-    /// The composer takes the answer; the run waiting on it continues with what the person wrote.
     fn answer(&self, id: SharedString, offer: Action, ctx: &WidgetCx) -> Button {
         let answer = ctx.actions.answer.clone();
         let title = self.title.clone();
@@ -188,7 +185,6 @@ impl Wait {
     }
 }
 
-/// The Settings section where the forge connection, and so push access, is managed.
 pub const FORGE_SETTINGS: &str = "accounts";
 
 fn decision(ctx: &WidgetCx, id: SharedString, target: &str, decision: &'static str, offer: Action) -> Button {
@@ -200,4 +196,3 @@ fn decision(ctx: &WidgetCx, id: SharedString, target: &str, decision: &'static s
         .disabled(ctx.write.busy())
         .on_click(move |_: &ClickEvent, window, cx| decide(&target, decision, window, cx))
 }
-

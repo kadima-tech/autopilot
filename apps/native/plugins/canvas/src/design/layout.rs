@@ -1,5 +1,3 @@
-//! Figma-style auto-layout; text wraps at the width given, so the same layout draws at any zoom.
-
 use super::{Align, Face, Justify, Kind, Layout, Node, Size, Tokens};
 use autopilot_shared::viewport::Rect;
 
@@ -8,7 +6,6 @@ pub trait Measure {
     fn width(&mut self, text: &str, face: Face) -> f64;
 }
 
-/// The app's window.
 pub const SCREEN: (f64, f64) = (autopilot_shared::canvas_design::DESIGN_WIDTH, autopilot_shared::canvas_design::DESIGN_HEIGHT);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +14,6 @@ pub struct Line {
     pub width: f64,
 }
 
-/// Relative to its parent's top-left corner; children in the element's order (a hidden one is empty).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Boxed {
     pub x: f64,
@@ -40,7 +36,6 @@ pub fn layout(root: &Node, tokens: &Tokens, measure: &mut dyn Measure) -> Boxed 
     let width = fixed(root.width).unwrap_or(SCREEN.0);
     let height = match root.height {
         Size::Fixed(n) => Some(n),
-        // A screen that hugs is as tall as its content, like a scrolling page.
         Size::Hug => None,
         _ => Some(SCREEN.1),
     };
@@ -54,7 +49,6 @@ struct Arrange<'a> {
 }
 
 impl Arrange<'_> {
-    /// `given` is the parent's size on each axis (a fill or a stretch); `cap` is the width text wraps at when nothing gives one.
     fn node(&mut self, node: &Node, given: (Option<f64>, Option<f64>), cap: Option<f64>) -> Boxed {
         if node.hidden {
             return Boxed {
@@ -148,7 +142,6 @@ impl Arrange<'_> {
         };
         let main_of = |child: &Node| if row { child.width } else { child.height };
         let cross_of = |child: &Node| if row { child.height } else { child.width };
-        // In a column aligned to the start, a child with no width fills it.
         let fills_cross = |child: &Node| match cross_of(child) {
             Size::Fill => true,
             Size::Auto => {
@@ -187,7 +180,6 @@ impl Arrange<'_> {
             .collect();
         let fill_main = |child: &Node| inner_main.is_some() && main_of(child) == Size::Fill;
 
-        // Children that do not fill along the axis first; then the fills share what is left.
         for &i in &visible {
             let child = &node.children[i];
             if fill_main(child) {
@@ -242,7 +234,6 @@ impl Arrange<'_> {
             ((h - pad_y).max(0.), (w - pad_x).max(0.))
         };
 
-        // A box that hugs across: children that fill across stretch to it.
         if inner_cross.is_none() {
             for &i in &visible {
                 let child = &node.children[i];
@@ -289,7 +280,6 @@ impl Arrange<'_> {
     }
 }
 
-/// A word longer than `width` keeps its own line; without a width, each paragraph is one line.
 pub fn wrap(text: &str, face: Face, width: Option<f64>, measure: &mut dyn Measure) -> Vec<Line> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
@@ -402,7 +392,6 @@ pub enum Moved {
     Reorder { parent: String, index: usize },
 }
 
-/// A column's or row's child drops where its centre lands; nothing for the root or a drag that changes nothing.
 pub fn plan_move(root: &Node, laid: &Boxed, id: &str, delta: (f64, f64)) -> Option<Moved> {
     let mut plan = None;
     visit(root, laid, &mut |v| {
@@ -454,7 +443,6 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Every character is half the font size wide.
     pub struct Mono;
     impl Measure for Mono {
         fn width(&mut self, text: &str, face: Face) -> f64 {
@@ -517,7 +505,6 @@ pub(crate) mod tests {
                 { "type": "box", "width": "fill", "height": 10 }
             ]
         }));
-        // 280 inside, 40 fixed and two gaps of 10 leave 220 for the two fills.
         assert_eq!(at(&laid.children[1]), (60., 10., 110., 30.));
         assert_eq!(at(&laid.children[2]), (180., 10., 110., 10.));
         assert_eq!(laid.h, 50., "the row hugs its tallest child");

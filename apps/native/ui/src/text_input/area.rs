@@ -106,7 +106,6 @@ impl AreaLayout {
             );
             let mut heights = vec![line_height * HEADING_SCALE; lines.len()];
             if hard.len() > 1 {
-                // The `\n` after the heading belongs to neither part.
                 let (_, rest_runs) = split_runs(&rest_runs, 1);
                 let rest =
                     Self::shape_lines(&text[first + 1..], &rest_runs, font_size, width, window);

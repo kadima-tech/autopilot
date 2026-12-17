@@ -1,9 +1,6 @@
-//! What a workstream's derived attention says about commits one computer holds unpushed.
-
 use crate::domain::PushRefusalKind;
 use crate::js;
 
-/// What has to change before a refused push can succeed.
 pub fn push_refusal_fix(kind: PushRefusalKind) -> &'static str {
     match kind {
         PushRefusalKind::WorkflowScope => "The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again.",
@@ -17,7 +14,6 @@ fn short_sha(sha: &str) -> String {
     js::slice(sha, 0, 7)
 }
 
-/// The attention for commits the forge refused: `(title, detail)`.
 pub fn unpushed_refused_attention(computer: &str, sha: &str, kind: PushRefusalKind) -> (String, String) {
     (
         format!("The forge refused the push from {computer}"),
@@ -29,7 +25,6 @@ pub fn unpushed_refused_attention(computer: &str, sha: &str, kind: PushRefusalKi
     )
 }
 
-/// What the user is told about commits one computer holds unpushed, with the way out when it will not come back.
 pub fn unpushed_attention_detail(computer: &str, sha: &str) -> String {
     format!(
         "{computer} holds commits of this workstream that never reached the forge ({}). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work.",

@@ -1,8 +1,3 @@
-//! The project's services panel (Repositories tab): the services its
-//! committed compose file declares and their state on the computers that run
-//! them. The read model and its rules are `autopilot_contracts::project_services`;
-//! this is only the wording.
-
 use crate::api::ApiClient;
 use crate::present::Tone;
 pub use autopilot_contracts::project_services::{ProjectServiceView, ProjectServicesView, ServiceComputerView, ServiceState};
@@ -21,7 +16,6 @@ pub const NO_FILE: &str = "No compose file on the default branch (compose.yaml o
 
 pub const LOAD_FAILED: &str = "Could not read the project's services.";
 
-/// Read the project's services.
 pub fn load(client: &ApiClient, project_id: &str) -> Result<ProjectServicesView, String> {
     client.get_json::<ProjectServicesView>(&format!("/api/projects/{project_id}/services")).map_err(|error| error.panel_message("the services"))
 }
@@ -46,7 +40,6 @@ pub fn state_tone(state: ServiceState) -> Tone {
     }
 }
 
-/// How the service is run: shared with an assignment per workstream, or a container per workstream.
 pub fn sharing(service: &ProjectServiceView) -> Option<String> {
     if !service.managed {
         return None;
@@ -67,7 +60,6 @@ pub fn sharing(service: &ProjectServiceView) -> Option<String> {
     })
 }
 
-/// The short facts beside the name: image, the variable a run gets, where it runs.
 pub fn facts(service: &ProjectServiceView) -> Vec<String> {
     let mut facts = Vec::new();
     if let Some(image) = &service.image {
@@ -82,7 +74,6 @@ pub fn facts(service: &ProjectServiceView) -> Vec<String> {
     facts
 }
 
-/// The line under the list: which file, and how many services Autopilot runs.
 pub fn summary(view: &ProjectServicesView) -> Option<String> {
     let file = view.file.as_deref()?;
     let managed = view.services.iter().filter(|service| service.managed).count();
@@ -99,7 +90,6 @@ pub const COMPUTERS_TITLE: &str = "Computers";
 pub const COMPUTERS_INTRO: &str = "These services run in Docker on the computer that takes the workstream. A computer \
      without working Docker is not given this project's workstreams until its worker reports Docker working again.";
 
-/// The computers to show: only a project whose services Autopilot runs needs Docker.
 pub fn computers(view: &ProjectServicesView) -> &[ServiceComputerView] {
     if view.declares_services() {
         &view.computers
@@ -124,7 +114,6 @@ pub fn computer_tone(computer: &ServiceComputerView) -> Tone {
     }
 }
 
-/// Beside the name: whether it is connected now.
 pub fn computer_presence(computer: &ServiceComputerView) -> &'static str {
     if computer.online {
         "online"

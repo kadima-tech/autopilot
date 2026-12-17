@@ -1,5 +1,3 @@
-//! Definitions and grants never return a secret value, only a ref and a boolean.
-
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};

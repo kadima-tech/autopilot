@@ -1,7 +1,6 @@
 use autopilot_contracts::voice::{VoiceMessage, VoiceOrigin, VoiceRoute, VoiceTarget, VoiceVia, VoiceView};
 use serde_json::Value;
 
-/// `view` lets the server tell what "this" and "the board" mean.
 pub fn message_body(
     text: &str,
     request_key: &str,
@@ -21,18 +20,13 @@ pub fn message_body(
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceEvent {
-    /// `agent.message` with `final: true`.
     Reply { text: String, via: Option<VoiceVia> },
-    /// `ui.focus`; a target of a kind this build does not know is not read.
     Focus(VoiceTarget),
-    /// `turn.status` saying the turn ended badly.
     TurnFailed(String),
-    /// `voice.route`; arrives before the agent starts.
     Route(VoiceRoute),
 }
 
 impl VoiceEvent {
-    /// Partial agent messages, the user's own message and anything unknown are `None`.
     pub fn read(event: &Value) -> Option<Self> {
         let payload = event.get("payload")?;
         match event.get("type")?.as_str()? {

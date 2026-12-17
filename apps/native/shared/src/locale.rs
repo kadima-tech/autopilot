@@ -1,5 +1,3 @@
-//! Until the host calls [`set`], and in tests, [`current`] is en-US in UTC.
-
 use std::sync::{Arc, RwLock};
 
 /// The UTC offset, in seconds, of the time zone at a Unix time in seconds.
@@ -7,13 +5,10 @@ pub type OffsetAt = Arc<dyn Fn(i64) -> i32 + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Locale {
-    /// A BCP 47 tag, such as `en-US` or `nl-NL`.
     pub id: String,
     pub decimal: String,
     pub group: String,
-    /// `true` puts the currency symbol before the number.
     pub currency_first: bool,
-    /// Whether a (no-break) space separates the symbol from the number.
     pub currency_spaced: bool,
     pub months: [String; 12],
     pub short_months: [String; 12],
@@ -23,7 +18,6 @@ pub struct Locale {
     pub pm: String,
     /// The day a calendar week starts on: 0 for Sunday, 1 for Monday.
     pub first_weekday: usize,
-    /// The time zone's name, such as `Europe/Amsterdam`.
     pub zone: String,
     pub offset_at: OffsetAt,
 }
@@ -107,7 +101,6 @@ impl Locale {
         self
     }
 
-    /// `decimals` forces the fraction digits; without it, up to `max_fraction` with trailing zeros dropped.
     pub fn number(
         &self,
         value: f64,
@@ -150,7 +143,6 @@ impl Locale {
         let sign = if negative { "-" } else { "" };
         let (symbol, spaced) = match currency_symbol(code) {
             Some(symbol) => (symbol, self.currency_spaced),
-            // A bare code always stands apart from the digits.
             None => (code, true),
         };
         let gap = if spaced { "\u{a0}" } else { "" };
@@ -205,7 +197,6 @@ pub fn set(locale: Locale) {
     }
 }
 
-/// The locale formatting uses: the one [`set`] last, else en-US in UTC.
 pub fn current() -> Arc<Locale> {
     CURRENT
         .read()

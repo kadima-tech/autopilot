@@ -1,5 +1,3 @@
-//! Credential values arrive sealed to this runtime's key and live only in memory, the child's environment and a private config file.
-
 use autopilot_contracts::harness_credentials::open_sealed_value;
 use autopilot_contracts::project_mcps::{LeaseMcp, ProjectMcpTransport};
 use serde_json::{json, Map, Value};
@@ -10,7 +8,6 @@ pub const UNREACHABLE: &str = "Server not reachable";
 #[derive(Clone)]
 pub struct RunMcpServer {
     pub id: String,
-    /// Unique and `[a-z0-9_-]`.
     pub key: String,
     pub name: String,
     pub transport: ProjectMcpTransport,
@@ -27,11 +24,9 @@ impl std::fmt::Debug for RunMcpServer {
     }
 }
 
-/// Authoritative: the harness sees these and no others.
 #[derive(Debug, Clone, Default)]
 pub struct RunMcp {
     pub servers: Vec<RunMcpServer>,
-    /// Left out because their credentials could not be opened here.
     pub skipped: Vec<String>,
 }
 
@@ -56,7 +51,6 @@ fn key_of(name: &str, taken: &[String]) -> String {
 }
 
 impl RunMcp {
-    /// A server whose credentials cannot be opened is left out, never started without them.
     pub fn open(lease: &LeaseMcp, secret_key: &str) -> Self {
         let secrets: HashMap<String, String> = lease
             .secrets
@@ -106,7 +100,6 @@ impl RunMcp {
         line
     }
 
-    /// An HTTP server sends its first credential as a bearer token.
     pub fn claude_config(&self) -> Value {
         let mut servers = Map::new();
         for server in &self.servers {
@@ -128,7 +121,6 @@ impl RunMcp {
         json!({ "mcpServers": servers })
     }
 
-    /// The config goes in a file only the user can read, so no credential value is on the command line.
     pub async fn claude_args(&self, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
         let file = dir.join("autopilot-mcp.json");
         let mut options = tokio::fs::OpenOptions::new();
@@ -146,7 +138,6 @@ impl RunMcp {
         Ok(vec!["--mcp-config".into(), file.display().to_string(), "--strict-mcp-config".into()])
     }
 
-    /// No value goes on the command line; each credential is forwarded from the environment by name.
     pub fn codex_args(&self) -> Vec<String> {
         let toml = |value: &str| serde_json::to_string(value).unwrap_or_default();
         let list = |values: &[String]| format!("[{}]", values.iter().map(|value| toml(value)).collect::<Vec<_>>().join(","));
@@ -173,7 +164,6 @@ impl RunMcp {
         args
     }
 
-    /// A later server naming the same variable gets the earlier one's value.
     pub fn codex_env(&self) -> Vec<(String, String)> {
         let mut env: Vec<(String, String)> = Vec::new();
         for (name, value) in self.servers.iter().flat_map(|server| server.env.iter()) {
@@ -184,7 +174,6 @@ impl RunMcp {
         env
     }
 
-    /// A server still connecting is not reported.
     pub fn claude_report(&self, listed: &Value) -> Option<Value> {
         let statuses: HashMap<&str, &str> = listed
             .as_array()?

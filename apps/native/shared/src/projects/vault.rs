@@ -1,5 +1,3 @@
-//! Plaintext is read and encrypted here and never leaves this module.
-
 use crate::present::relative_time;
 use autopilot_contracts::project_vault::{
     encrypt_project_vault_file, project_vault_path_error, ProjectVaultFileRef, ProjectVaultFileView,
@@ -25,7 +23,6 @@ fn mode_of(_: &std::fs::Metadata) -> u32 {
     0o600
 }
 
-/// Encrypted under the vault key for this project, repository and path; the payload is ciphertext and metadata only.
 pub fn save_payload(
     vault_key: &str,
     project_id: &str,
@@ -90,7 +87,6 @@ pub fn link_checkout_payload(project_id: &str, repo_id: &str, path: &str, machin
     })
 }
 
-/// `Checkout on Sam's MacBook Pro`, for a repository's row.
 pub fn local_sources_line(sources: &[RepositoryLocalSource]) -> Option<String> {
     let names: Vec<&str> = sources
         .iter()
@@ -110,7 +106,6 @@ pub fn checkout_here<'a>(
         .find(|source| source.repo_id == repo_id && source.machine_id == machine_id)
 }
 
-/// `web · 1.2 KB · from Sam's MacBook Pro · updated 2h ago`.
 pub fn file_line(file: &ProjectVaultFileView, now: i64) -> String {
     format!(
         "{} · {} · from {} · updated {}",
@@ -164,7 +159,6 @@ mod tests {
         assert_eq!(payload["mode"], 0o640);
         let sha256 = payload["sha256"].as_str().unwrap();
         assert!(sha256.len() == 64 && sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        // Nothing but ciphertext and metadata travels.
         let sent = payload.to_string();
         assert!(!sent.contains("sk-live"));
         let keys: Vec<&str> = payload.as_object().unwrap().keys().map(String::as_str).collect();

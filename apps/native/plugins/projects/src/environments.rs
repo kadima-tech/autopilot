@@ -22,7 +22,6 @@ use gpui::{
 use serde_json::Value;
 
 impl ProjectsScreen {
-    /// One request in flight; a refresh asked for meanwhile runs once after it lands.
     pub(super) fn load_environments(&mut self, cx: &mut Context<Self>) {
         let Some(project_id) = self.open.clone() else {
             return;
@@ -561,9 +560,7 @@ pub(super) struct EnvironmentDialog {
     confirm: Entity<TextInput>,
     kind: String,
     provider: String,
-    /// The application's repository id; empty for none.
     repository_id: String,
-    /// One of `READ_FROM`; empty when no release flow is set.
     read_from: String,
     status: WriteStatus,
     _inputs: Vec<Subscription>,

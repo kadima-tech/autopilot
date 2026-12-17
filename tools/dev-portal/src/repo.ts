@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
-/** Folders that hold no source of ours. */
 const IGNORED_DIRS = new Set([
   "node_modules",
   "target",
@@ -29,7 +28,6 @@ export function readJson<T = unknown>(relative: string): T {
   return JSON.parse(read(relative)) as T;
 }
 
-/** Files the generator is about to write: checks treat them as present before they are on disk. */
 const pending = new Set<string>();
 
 export function setPendingFiles(files: Iterable<string>): void {
@@ -41,7 +39,6 @@ export function exists(relative: string): boolean {
   return pending.has(relative) || existsOnDisk(relative);
 }
 
-/** Whether the file is on disk now, whatever the generator is about to write. */
 export function existsOnDisk(relative: string): boolean {
   return existsSync(abs(relative));
 }
@@ -50,7 +47,6 @@ export function isDirectory(relative: string): boolean {
   return exists(relative) && statSync(abs(relative)).isDirectory();
 }
 
-/** Every file under `dir` (repository-relative, `/`-separated) whose name passes `accept`. */
 export function walk(dir: string, accept: (file: string) => boolean = () => true): string[] {
   const found: string[] = [];
   const visit = (relative: string) => {
@@ -74,7 +70,6 @@ export function folders(dir: string): string[] {
     .sort();
 }
 
-/** Test code and test scaffolding: not part of what the product serves. */
 export function isTestFile(file: string): boolean {
   return /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)(test-support|testing|test-setup)\.ts$/.test(file) || /\.fixture\.ts$/.test(file);
 }

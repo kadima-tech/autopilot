@@ -10,7 +10,6 @@ pub use autopilot_contracts::vault_settings::{
     VaultRotationRecipientRef, VaultRotationView, VaultSettingsView,
 };
 
-/// Built from the definition the API serves, never from a table in the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialSpec {
     pub harness_id: String,
@@ -48,7 +47,6 @@ impl CredentialSpec {
 
 pub const AGENT_LIMITS: [i64; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 
-/// "Follow the default" first, plus the current setting when it is not one of [`AGENT_LIMITS`].
 pub fn agent_limit_choices(
     setting: Option<i64>,
     effective: i64,
@@ -62,7 +60,6 @@ pub fn agent_limit_choices(
     let labels = values
         .iter()
         .map(|value| match value {
-            // Without a setting the effective limit is the default in force.
             None if setting.is_none() && effective > 0 => format!("Default ({effective})"),
             None => "Default".to_owned(),
             Some(limit) => limit.to_string(),
@@ -84,7 +81,6 @@ pub fn pasted_secret(value: &str) -> String {
 pub struct CredentialToRotate {
     pub id: String,
     pub ciphertext: CredentialCiphertext,
-    /// [`CREDENTIAL_AAD`] for a credential or broker account, `project_vault_aad` for a vault file.
     pub aad: String,
 }
 
@@ -138,7 +134,6 @@ pub struct RotationRecipient {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRotation {
-    /// The new key; the caller persists it only after the command succeeds.
     pub vault_key: String,
     pub recovery_wrap: RecoveryWrap,
     pub recipients: Vec<VaultRecipient>,
@@ -148,7 +143,6 @@ pub struct PreparedRotation {
     pub access_grants: Vec<RotatedCredential>,
 }
 
-/// No plaintext or key leaves this function.
 pub fn prepare_vault_rotation(
     old_vault_key: &str,
     recovery_key: &str,

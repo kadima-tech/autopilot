@@ -11,7 +11,6 @@ use support::{start, Database, Server};
 const WORDS: &[&str] = &["The ", "shared ", "rule ", "is ", "in ", "place."];
 const ANSWER: &str = "The shared rule is in place.";
 
-/// What the Grok adapter emits for one answer streamed a word at a time.
 fn streamed(words: &[&str]) -> Vec<Value> {
     let mut text = String::new();
     let mut events: Vec<Value> = words
@@ -91,7 +90,6 @@ async fn a_streamed_workstream_message_is_one_row_and_full_messages_stay_their_o
     assert_eq!(texts(&settled), [ANSWER]);
     assert_eq!(settled[0].0, live[0].0, "the row keeps its key as it grows, so it updates in place");
 
-    // Codex and Claude Code send whole messages: each is its own row, even when one starts like the last.
     queue_run(&db, "run_codex").await;
     let fenced = fence(&worker.until(Some("lease")).await);
     for text in ["Done", "Done, and pushed."] {

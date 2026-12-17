@@ -68,7 +68,6 @@ pub fn codex_args(options: &CodexArgs<'_>) -> Vec<String> {
     if options.resume_session_id.is_none() {
         args.extend(["-C".into(), options.worktree.to_owned(), "-s".into(), options.sandbox.to_owned()]);
     }
-    // Autopilot's approval gate has already decided this run may execute.
     args.extend(["-c".into(), "approval_policy=\"never\"".into()]);
     args.extend(sandbox_config(options.sandbox, options.writable_roots));
     if options.resume_session_id.is_some() {
@@ -92,7 +91,6 @@ pub fn codex_args(options: &CodexArgs<'_>) -> Vec<String> {
 pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("codex", "codex");
     let prompt = ctx.prompt.combined.clone();
-    // OpenShell is the boundary, so Codex's own sandbox is redundant there.
     let sandbox = match (openshell_enabled(ctx), setting(ctx, "sandbox")) {
         (true, _) => "danger-full-access".to_owned(),
         (false, Some(sandbox)) => sandbox,
@@ -109,7 +107,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let images = ctx.attachment_paths();
     let worktree = ctx.worktree.display().to_string();
 
-    // A broker run must never see a machine login.
     let using_vault = !using_broker && vault_credential(ctx);
     let ambient = autopilot_worker_kit::env::raw_var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".codex"));
     let credential_source = match ctx.profile_source().map(PathBuf::from) {
@@ -130,7 +127,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     };
     let tool_env = agent_tool_env(ctx).await?;
     let writable_roots = writable_roots_for(&tool_env, &writable_git_dirs(&ctx.worktree).await);
-    // Leased afresh every turn, so a grant reaches the next turn of the same session.
     let mcp_config = ctx.mcp.as_ref().map(|mcp| mcp.codex_args()).unwrap_or_default();
     if let Some(mcp) = ctx.mcp.as_ref() {
         ctx.progress(mcp.summary());
@@ -146,7 +142,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         extra: &extra,
         prompt: &prompt,
     });
-    // A settings-only profile supplies an empty directory; the login still comes from the machine.
     let codex_home = profile_env.get("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let linked = if using_vault || using_broker { Vec::new() } else { link_into(&codex_home, &credentials).await? };
     if !linked.is_empty() {
@@ -158,7 +153,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         }
     }
     if using_broker {
-        // A machine login would refresh the lineage locally; an ambient API key would silently switch the run to credits.
         remove_path(&codex_home.join("auth.json")).await;
         let label = ctx.billing.as_ref().map(|billing| billing.label.clone()).unwrap_or_default();
         ctx.progress(format!("Billing: {label}. Codex runs through the app-server chatgptAuthTokens mode; no local auth.json is read."));

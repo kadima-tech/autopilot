@@ -1,5 +1,3 @@
-//! "Active" is the server's flag or in-flight work; the UI never invents another definition.
-
 use crate::api::{Project, Workstream};
 
 const IN_FLIGHT: [&str; 5] = [
@@ -12,7 +10,6 @@ const IN_FLIGHT: [&str; 5] = [
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectFilters {
-    /// Empty means every organisation; several may be selected.
     pub organizations: Vec<String>,
     pub active_only: bool,
     pub query: String,
@@ -33,7 +30,6 @@ impl ProjectScope {
         }
     }
 
-    /// A project whose tab was filtered away falls back to All Work.
     pub fn resolve(self, visible: &[&Project]) -> ProjectScope {
         match &self {
             ProjectScope::Project(id) if !visible.iter().any(|p| &p.id == id) => ProjectScope::All,
@@ -48,7 +44,6 @@ pub fn filter_projects<'a>(
     workstreams: &[Workstream],
 ) -> Vec<&'a Project> {
     let query = filters.query.trim().to_lowercase();
-    // An organisation that disappeared from the catalog must not silently hide every tab.
     let org_filter_active = filters
         .organizations
         .iter()
@@ -119,7 +114,6 @@ pub fn organizations(projects: &[Project]) -> Vec<(String, usize)> {
             None => counts.push((org.to_owned(), 1)),
         }
     }
-    // Case folds before code points.
     counts.sort_by(|a, b| {
         a.0.to_lowercase()
             .cmp(&b.0.to_lowercase())

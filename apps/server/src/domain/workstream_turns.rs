@@ -1,5 +1,3 @@
-//! A completion is fenced here (the lease ends before the pushed ref is read); `run_completion.rs` finishes it.
-
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -33,7 +31,6 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
     let payload = Value::Object(payload);
     autopilot_contracts::events::parse_event(&kind, Some(&payload)).map_err(|err| anyhow::anyhow!("{err}"))?;
     if kind == "run.started" {
-        // The exact base the worker fetched, not the head it expected to start from.
         let base_sha = reported_payload.get("baseSha").and_then(Value::as_str).map(str::trim).unwrap_or_default();
         if BASE_SHA.is_match(base_sha) {
             sqlx::query("update runs set base_sha = $2 where id = $1 and status in ('leased','running')")
@@ -55,14 +52,12 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
         }
     }
     let mut tx = db.begin().await?;
-    // Through the chat's one writer, so a streamed message grows in its row.
     let fields = payload.as_object().cloned().unwrap_or_default();
     let seq = append_chat(&mut tx, ChatSurface::Workstream, &lease.workstream_id, Some(&lease.run_id), &kind, &fields, "worker").await?;
     tx.commit().await?;
     let mut conn = db.acquire().await?;
     observe_checkpoint_event(&mut conn, &lease.run_id, &kind, &payload, Some(seq)).await?;
     if kind == "session.started" {
-        // Harness state the next run on this workstream needs before it starts.
         let session_id = match reported_payload.get("sessionId") {
             None | Some(Value::Null) => String::new(),
             Some(Value::String(text)) => text.clone(),
@@ -81,7 +76,6 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
     Ok(())
 }
 
-/// Answers why the work was not taken, if it was not.
 pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_sha: Option<&str>) -> Option<String> {
     let repo_id = git.get("repoId").and_then(Value::as_str).unwrap_or_default();
     let push_ref = git.get("pushRef").and_then(Value::as_str).unwrap_or_default();

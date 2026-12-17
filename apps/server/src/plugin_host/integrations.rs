@@ -17,7 +17,6 @@ async fn hints(db: &PgPool, kinds: &[StreamHintKind]) -> Result<()> {
     Ok(())
 }
 
-/// Checked before it is stored, so a malformed setting is a save error rather than a failed sync later.
 pub async fn save(host: &PluginHost, input: &ProjectIntegrationSave) -> Result<Value> {
     let db = &host.db;
     let trackers = crate::plugins::plugins_in_effect(db).await?.trackers;

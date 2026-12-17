@@ -84,7 +84,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/planning/conversations/{id}/actions/{action}", post(decide_action))
 }
 
-/// A chat refusal keeps its status; otherwise 404 when it says not found, 401 when it names a token, else 400.
 fn failure(err: anyhow::Error) -> Response {
     let status = match err.downcast_ref::<ChatError>() {
         Some(chat) if chat.status != StatusCode::BAD_REQUEST => chat.status,

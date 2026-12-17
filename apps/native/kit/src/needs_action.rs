@@ -3,7 +3,6 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::Button;
 use gpui::{div, prelude::*, px, AnyElement, FontWeight};
 
-/// The shared needs-action record, drawn once; `open` is the button that opens the workstream that asked.
 pub fn strip(item: &NeedsAction, open: Option<Button>) -> AnyElement {
     let base = theme().base;
     let tone = color(theme().tone(needs_action::tone(item.variant)));

@@ -18,7 +18,6 @@ async fn list(State(state): State<AppState>, Path(project_id): Path<String>) -> 
     Ok(ok(&view))
 }
 
-/// Public: the single-use `state` it carries is the proof.
 async fn oauth_callback(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
     let take = |key: &str| query.get(key).cloned();
     let callback = CallbackQuery { state: take("state"), code: take("code"), error: take("error"), error_description: take("error_description") };

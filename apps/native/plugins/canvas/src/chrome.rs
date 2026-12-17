@@ -37,7 +37,6 @@ impl CanvasScreen {
 impl Render for CanvasScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
-        // The view may shrink below its content so the composer and the host's status bar stay inside the window.
         let root = div()
             .flex_1()
             .min_h_0()

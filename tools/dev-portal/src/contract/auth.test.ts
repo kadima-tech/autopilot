@@ -1,4 +1,3 @@
-/** The reference adds the 401 to each operator route (`x-from-code`); this test holds all of them to it. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolve } from "../openapi";

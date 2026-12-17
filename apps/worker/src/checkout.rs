@@ -1,5 +1,3 @@
-//! The credential is held in memory for the fetch only, and nothing runs unless the checkout holds exactly the recorded branch tip.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,7 +9,6 @@ use autopilot_worker_kit::git::git;
 use crate::forge_access::ForgeCredential;
 use crate::workspace::{lease_forge, plural, prepare_git_worktree, GitTransport};
 
-/// In the words the reviewer sees.
 #[derive(Debug, PartialEq)]
 pub struct CheckoutRefusal {
     pub state: ExecCheckout,
@@ -40,7 +37,6 @@ fn source_of(git: &LeaseGit) -> &'static str {
     }
 }
 
-/// A refused forge credential is named as such; anything else is an error.
 fn classify(err: &anyhow::Error) -> CheckoutRefusal {
     let text = format!("{err:#}");
     if text.contains("forge refused") {
@@ -76,7 +72,6 @@ pub async fn prepare(
     if matches!(checkout.git, LeaseGit::Forge(_)) && access.is_none() {
         return Err(refuse(ExecCheckout::CredentialUnavailable, "The control plane sent no forge credential for this checkout."));
     }
-    // Never renewed: the credential is good for this lease only.
     let credential = ForgeCredential::leased(access);
     let branch = branch_of(&checkout.git).to_owned();
     on_progress(&format!("Preparing a checkout of {branch} from {}", source_of(&checkout.git)));
@@ -170,7 +165,6 @@ mod tests {
         }
     }
 
-    /// Returns the new tip.
     async fn push_from_elsewhere(root: &Path, remote: &Path, file: &str) -> String {
         let elsewhere = root.join("elsewhere");
         if !elsewhere.exists() {
@@ -192,7 +186,6 @@ mod tests {
         let config = transport(root.path());
         let refused = prepare(&config, "ws_1", &forge_checkout("https://example.invalid/r.git", Some("abc".into()), None), "", &|_| {}).await.unwrap_err();
         assert_eq!(refused.state, ExecCheckout::CredentialUnavailable);
-        // Sealed to another computer's key: this one cannot open it.
         let other = crate::identity::load_or_create_runtime_identity("other", &MemoryStore::new()).unwrap();
         let mine = crate::identity::load_or_create_runtime_identity("mine", &MemoryStore::new()).unwrap();
         let sealed = seal_forge_git_access(&ForgeGitAccess { env: Default::default(), config: Vec::new() }, &other.public_key).ok();
@@ -218,10 +211,8 @@ mod tests {
         let lines = progress.lock().unwrap().clone();
         assert!(lines.first().is_some_and(|line| line.starts_with("Preparing a checkout of agent/w from the forge")), "{lines:?}");
         assert!(lines.last().is_some_and(|line| line.starts_with("Prepared agent/w at")), "{lines:?}");
-        // No credential is left in the checkout's configuration.
         assert!(git(&path, &["config", "--list"]).await.unwrap().lines().all(|line| !line.contains("fresh")));
 
-        // What the forge has now is not the work under review, so nothing runs.
         push_from_elsewhere(root.path(), &remote, "later.txt").await;
         let refused = prepare(&config, "ws_1", &checkout, &identity.secret_key, &|_| {}).await.unwrap_err();
         assert_eq!(refused.state, ExecCheckout::Stale, "{refused:?}");

@@ -1,5 +1,3 @@
-//! User actions recorded as `signals` rows, delivered once, in order, to the workstream types they touch ([`reaction`]) and to subscribed plugin containers.
-
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -23,7 +21,6 @@ pub enum SignalKind {
 impl SignalKind {
     pub const ALL: [SignalKind; 4] = [SignalKind::PrMerged, SignalKind::PrClosed, SignalKind::TicketMoved, SignalKind::DesignApproved];
 
-    /// The name a plugin subscribes to.
     pub const fn as_str(self) -> &'static str {
         match self {
             SignalKind::PrMerged => "signal.pr.merged",
@@ -41,28 +38,23 @@ impl SignalKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Subject,
-    /// A step workstream whose node turn judges the subject, such as its review.
     Attached,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
-    /// Archive unless a run is live, commits are unpushed or someone restored it after it finished.
     Archive,
-    /// Cancel its turn, which archives it.
     Cancel,
     Continue,
     Ignore,
 }
 
-/// Anything not named here is ignored, so a signal never stops work its type does not claim.
 pub fn reaction(kind: WorkstreamKind, role: Role, signal: SignalKind) -> Reaction {
     use Reaction::*;
     use SignalKind::*;
     match (kind, role, signal) {
         (WorkstreamKind::Work | WorkstreamKind::Investigation, Role::Subject, PrMerged | PrClosed) => Archive,
         (WorkstreamKind::Review, Role::Attached, PrMerged | PrClosed) => Cancel,
-        // Tech debt is found after a merge: the merge is what it works on.
         (WorkstreamKind::Debt, Role::Attached, PrMerged) => Continue,
         _ => Ignore,
     }
@@ -82,7 +74,6 @@ fn wake() -> &'static Notify {
     WAKE.get_or_init(Notify::new)
 }
 
-/// Delivered once `tx` commits; the project defaults to the workstream's or the ticket's.
 pub async fn record(tx: &mut PgConnection, signal: &Signal) -> sqlx::Result<i64> {
     let seq: i64 = sqlx::query_scalar(
         "insert into signals (kind, project_id, workstream_id, task_id, payload, actor_id)
@@ -103,13 +94,11 @@ pub async fn record(tx: &mut PgConnection, signal: &Signal) -> sqlx::Result<i64>
     Ok(seq)
 }
 
-/// For an action already committed.
 pub async fn record_now(db: &PgPool, signal: &Signal) -> sqlx::Result<i64> {
     let mut conn = db.acquire().await?;
     record(&mut conn, signal).await
 }
 
-/// Merged or closed, once, on the reading that first says so.
 pub fn change_signal(before: Option<&Value>, after: Option<&Value>) -> Option<SignalKind> {
     let state = |reading: Option<&Value>| -> (bool, bool) {
         let Some(reading) = reading else { return (false, false) };
@@ -144,7 +133,6 @@ pub struct Delivery {
     pub plugins: Vec<String>,
 }
 
-/// Each signal is marked delivered even when a subscriber failed, so one bad handler cannot hold the rest back.
 pub async fn deliver_pending(reach: &Reach<'_>) -> Result<Vec<Delivery>> {
     let mut done = Vec::new();
     loop {
@@ -159,7 +147,6 @@ pub async fn deliver_pending(reach: &Reach<'_>) -> Result<Vec<Delivery>> {
             }
             let Some(kind) = SignalKind::from_wire(&kind) else { continue };
             let signal = Signal { kind, project_id, workstream_id, task_id, payload, actor_id };
-            // Delivered acting as the profile whose work it is about, so what it starts uses that profile's configuration.
             let about = signal.workstream_id.clone().or_else(|| signal.project_id.clone()).unwrap_or_default();
             match crate::profile_scope::for_owner(reach.db, &about, deliver(reach, &signal)).await.map_err(anyhow::Error::from).and_then(|delivered| delivered) {
                 Ok(delivery) => done.push(delivery),
@@ -204,7 +191,6 @@ async fn react(reach: &Reach<'_>, subject: &str, signal: SignalKind) -> Result<D
     Ok(delivery)
 }
 
-/// One-off boot cleanup after `store::archive_finished_workstreams`: merged work whose review step still waits reacts as a merge signal would have made it; plugins are not told.
 pub async fn settle_merged_before_signals(reach: &Reach<'_>) -> Result<Vec<String>> {
     let subjects: Vec<String> = sqlx::query_scalar(
         "select distinct n.workstream_id from node_turns n
@@ -250,7 +236,6 @@ async fn touched(db: &PgPool, subject: &str) -> sqlx::Result<Vec<(String, Workst
     Ok(found)
 }
 
-/// A failing handler is logged; the others still run.
 async fn deliver_to_plugins(reach: &Reach<'_>, project_id: &str, signal: &Signal) -> Vec<String> {
     let event = signal.kind.as_str();
     let agents = reach.host.subscribed_agents(event);
@@ -296,7 +281,6 @@ fn dispatch_interval() -> Duration {
     Duration::from_millis(ms)
 }
 
-/// Also polls on a timer for signals a crash or another process left behind.
 pub fn start_dispatch(core: Core) {
     crate::profile_scope::spawn(async move {
         loop {
@@ -329,7 +313,6 @@ mod tests {
                 }
             }
         }
-        // A review is cancelled only for the work it judges, never as the subject.
         assert_eq!(reaction(WorkstreamKind::Review, Role::Subject, SignalKind::PrMerged), Reaction::Ignore);
         assert_eq!(reaction(WorkstreamKind::Debt, Role::Attached, SignalKind::PrClosed), Reaction::Ignore);
     }

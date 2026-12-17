@@ -71,7 +71,6 @@ pub fn shown() -> Vec<ShownPreview> {
     frame::shown()
 }
 
-/// `html` is loaded as is, so it must carry its own content policy.
 pub struct WebPreview {
     id: ElementId,
     html: SharedString,
@@ -253,7 +252,6 @@ mod frame {
         static SCHEDULED: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Every prepaint of a draw comes before its paints, so the first prepaint after a paint starts a new frame.
     pub fn prepaint() {
         if PAINTED.replace(false) {
             LOG.with_borrow_mut(Vec::clear);
@@ -436,7 +434,6 @@ mod native {
     }
 
     define_class!(
-        /// Gives Escape back to GPUI so the viewer closes even with focus inside the page.
         #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "AutopilotPreviewWebView"]
@@ -459,7 +456,6 @@ mod native {
         }
     );
 
-    /// Clips the web view, held at full bounds, so a scrolled-off part is cut rather than squeezed.
     pub struct View {
         container: Retained<NSView>,
         web: Retained<PreviewWebView>,

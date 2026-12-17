@@ -122,7 +122,6 @@ async fn left(db: &PgPool) -> Value {
     }))
 }
 
-/// No worker takes a queued turn here; the next command finds the review idle, as after a cancelled turn.
 async fn cancel_queued(db: &PgPool) {
     exec(db, "update chat_turns set status = 'cancelled', error = 'Stopped by user', finished_at = now() where status = 'queued'").await;
 }

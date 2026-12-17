@@ -1,5 +1,3 @@
-//! Raw HTML is kept as text; fenced code, a code span merely containing an id, and existing links stay literal.
-
 use crate::refs;
 use pulldown_cmark::{
     Alignment as CmarkAlignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
@@ -13,7 +11,6 @@ pub struct Span {
     pub strike: bool,
     pub code: bool,
     pub link: Option<String>,
-    /// The raw id, which the renderer resolves.
     pub reference: Option<String>,
 }
 
@@ -141,7 +138,6 @@ impl Builder {
         });
     }
 
-    /// Kept even when empty, so columns stay aligned across rows.
     fn finish_cell(&mut self) {
         let spans = match self.inline.take() {
             Some((_, spans)) => trim_spans(spans),
@@ -183,7 +179,6 @@ fn trim_spans(mut spans: Vec<Span>) -> Vec<Span> {
     split_references(spans)
 }
 
-/// Runs on merged spans so an id emitted in pieces is found whole; a code span of only ids reads as prose.
 fn split_references(spans: Vec<Span>) -> Vec<Span> {
     let mut out = Vec::with_capacity(spans.len());
     for mut span in spans {
@@ -391,7 +386,6 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     }
 }
 
-/// Only web links are opened from agent text; anything else stays inert.
 pub fn is_openable(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://")

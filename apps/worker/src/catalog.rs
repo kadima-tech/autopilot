@@ -1,5 +1,3 @@
-//! A harness's models change with its CLI release and plan, so they are discovered live; a failed refresh keeps the last good list, marked stale.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -76,7 +74,6 @@ pub async fn discover_model_catalog(harness: &DetectedHarness, config_path: Opti
     catalog
 }
 
-/// Most likely first; `None` is the ambient config.
 fn config_paths_for(harness_id: &str, instances: &[HarnessInstance]) -> Vec<Option<String>> {
     let mut paths: Vec<Option<String>> = Vec::new();
     for instance in instances.iter().filter(|instance| instance.harness_id == harness_id) {
@@ -90,7 +87,6 @@ fn config_paths_for(harness_id: &str, instances: &[HarnessInstance]) -> Vec<Opti
     paths
 }
 
-/// A cached list (an account once signed in) is only a fallback behind a live one.
 async fn catalog_for_instances(harness: &DetectedHarness, paths: &[Option<String>], force: bool, model_probe: &dyn ModelProbe) -> HarnessModelCatalog {
     let rank = |catalog: &HarnessModelCatalog| (if catalog.status == HarnessModelStatus::Ok { 2 } else { 0 }) + usize::from(!catalog.models.is_empty());
     let mut fallback: Option<HarnessModelCatalog> = None;
@@ -106,7 +102,6 @@ async fn catalog_for_instances(harness: &DetectedHarness, paths: &[Option<String
     fallback.unwrap_or_else(|| empty_harness_model_catalog(Some(&format!("No model list was reported for {}.", harness.name)), None))
 }
 
-/// With `only`, the other harnesses keep what they had.
 pub async fn attach_model_catalogs(
     harnesses: Vec<DetectedHarness>,
     instances: &[HarnessInstance],

@@ -14,7 +14,6 @@ use autopilot_shared::bug_report::FailingCall;
 use gpui::{App, Context, Window};
 use std::time::Duration;
 
-/// Runtimes and harnesses change rarely and have no stream message of their own.
 const MACHINES_POLL: Duration = Duration::from_secs(30);
 
 pub(super) enum Inbound {
@@ -55,7 +54,6 @@ impl AppWindow {
     }
 
     pub(super) fn load_snapshot(&mut self, cx: &mut Context<Self>) {
-        // Paint the cached state before the network answers; the fresh snapshot replaces it.
         if !self.app(cx).loaded {
             if let Some((cached, age)) = self.client.cached_snapshot() {
                 self.apply_snapshot(cached, cx);
@@ -73,7 +71,6 @@ impl AppWindow {
                 }
                 Err(error) => {
                     this.connection = Connection::Offline(error.to_string());
-                    // Retry: the shell can launch the view before the API is up.
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_secs(2)).await;
                         let _ = this.update(cx, |this, cx| this.load_snapshot(cx));
@@ -84,13 +81,11 @@ impl AppWindow {
         );
     }
 
-    /// A failed read keeps the layout on show; the next `workspace` hint or reconnect reads it again.
     pub(super) fn load_workspace(&mut self, cx: &mut Context<Self>) {
         self.fetch(
             cx,
             |client| client.workspace(),
             |this, result, _| {
-                // On the host's turn: a changed layout may need a view created, which takes the window.
                 if let Ok(config) = result {
                     let _ = this
                         .inbound
@@ -143,7 +138,6 @@ impl AppWindow {
             self.connection = Connection::Connecting;
         }
         self.cursor = self.cursor.max(snapshot.cursor);
-        // A project selected from an older state file opens here so the scope always has a tab.
         let mut changed = self.open.retain_known(&snapshot.projects);
         let mut scope = self.app(cx).scope.clone();
         if let Some(id) = scope.project_id().map(str::to_owned) {
@@ -189,7 +183,6 @@ impl AppWindow {
         }
     }
 
-    /// A view not created this session keeps what it saved last.
     fn current_state(&self, cx: &App) -> ViewState {
         let app = self.app(cx);
         let mut views = self.saved.views.clone();
@@ -250,7 +243,6 @@ impl AppWindow {
                         StreamMessage::Other(kind) if kind == "board" => self.load_tasks(cx),
                         StreamMessage::Other(kind) if kind == "runtime" => self.load_machines(cx),
                         StreamMessage::Other(kind) if kind == "workspace" => {
-                            // Which harnesses are offered follows the plugins in effect.
                             self.load_machines(cx);
                             self.load_workspace(cx)
                         }

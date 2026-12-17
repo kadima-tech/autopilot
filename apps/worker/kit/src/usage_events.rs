@@ -30,7 +30,6 @@ pub fn reported_usage_from_event(value: &Value) -> Option<ReportedRunUsage> {
     };
 
     let mut input = first(&["input_tokens", "inputTokens", "prompt_tokens", "promptTokens"]);
-    // Cache writes and reads both count as consumed input.
     for cache in [
         first(&["cache_creation_input_tokens", "cacheCreationInputTokens"]),
         first(&["cache_read_input_tokens", "cacheReadInputTokens"]),
@@ -62,7 +61,6 @@ fn flat<T: Clone>(value: &Option<Option<T>>) -> Option<T> {
     value.clone().flatten()
 }
 
-/// Never turns a null into a zero.
 pub fn merge_reported_usage(current: &ReportedRunUsage, next: &ReportedRunUsage) -> ReportedRunUsage {
     let pick = |before: &Option<Option<f64>>, after: &Option<Option<f64>>| Some(flat(after).or(flat(before)));
     let detail = flat(&next.detail).map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()).or_else(|| flat(&current.detail));

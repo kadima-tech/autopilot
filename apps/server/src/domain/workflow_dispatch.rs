@@ -35,7 +35,6 @@ impl WorkflowEvent {
 pub struct Delivered {
     pub deliveries: Vec<Value>,
     pub results: Vec<Value>,
-    /// Set when no workstream timeline could take the record yet (a ticket not started).
     pub unplaced: Option<Value>,
 }
 
@@ -62,12 +61,10 @@ async fn configuration(db: &mut PgConnection, project_id: &str) -> sqlx::Result<
     Ok(found.unwrap_or(Value::Null))
 }
 
-/// Built-in handlers write in `conn`; plugin handlers run out of process and see only committed rows.
 pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgConnection>, event: &'a WorkflowEvent) -> BoxFuture<'a, Result<Delivered>> {
     deliver(reach, conn, event, None)
 }
 
-/// Records the delivery on `timeline` when the payload names no workstream; what the nodes receive is unchanged.
 pub fn deliver_workflow_event_on<'a>(reach: &'a Reach<'a>, event: &'a WorkflowEvent, timeline: Option<&'a str>) -> BoxFuture<'a, Result<Delivered>> {
     deliver(reach, None, event, timeline)
 }
@@ -85,7 +82,6 @@ fn deliver<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgConnection>, event: 
         let mut delivered = Delivered { deliveries: Vec::new(), results: Vec::new(), unplaced: None };
         let sent_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("select clock_timestamp()").fetch_one(&mut *conn).await?;
         let handled = handle_deliveries(reach, conn, event, &routed, &mut delivered).await;
-        // Recorded whatever the handlers answered: the event was sent and reached these nodes.
         let record = delivery_record(&view.workflow, event, &routed);
         let placed = match timeline_of(conn, &event.project_id, &event.payload, sent_at).await {
             Ok(None) => timeline_given(conn, &event.project_id, timeline.or_else(|| opened_by(&delivered.results))).await,
@@ -161,7 +157,6 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
-/// `fallback`: no link carries the event, so the router handed it to the Project Lead.
 fn delivery_message(event: &str, from: Option<&str>, reached: &[&str], fallback: bool) -> String {
     let from = from.map(|title| format!(" from {title}")).unwrap_or_default();
     if reached.is_empty() {
@@ -180,7 +175,6 @@ fn delivery_record(workflow: &ProjectWorkflow, event: &WorkflowEvent, routed: &[
         .or_else(|| event.source_node_id.as_deref().and_then(|id| workflow.nodes.iter().find(|node| node.id == id)));
     let reached: Vec<&WorkflowDelivery<'_>> = routed.iter().collect();
     let titles: Vec<&str> = reached.iter().map(|delivery| delivery.to.title.as_str()).collect();
-    // Every delivery of a linked event leaves the link's other end; the Project Lead's fallback leaves none.
     let fallback = !routed.is_empty() && routed.iter().all(|delivery| delivery.from.is_none());
     let message = delivery_message(&event.kind, from.map(|node| node.title.as_str()), &titles, fallback);
     let mut record = json!({
@@ -194,7 +188,6 @@ fn delivery_record(workflow: &ProjectWorkflow, event: &WorkflowEvent, routed: &[
     record
 }
 
-/// Only a workstream the delivery itself opened counts, so an earlier run's timeline never takes a later event.
 async fn timeline_of(conn: &mut PgConnection, project_id: &str, payload: &Value, sent_at: chrono::DateTime<chrono::Utc>) -> sqlx::Result<Option<String>> {
     if let Some(id) = payload_text(payload, "workstreamId") {
         return timeline_given(conn, project_id, Some(id)).await;
@@ -243,7 +236,6 @@ pub async fn links_to_capability(db: &sqlx::PgPool, project_id: &str, event: &st
     Ok(workflow_links_to(&view.workflow, event, Some(source_node_id), capability))
 }
 
-/// An event no link carries goes to the entry with no `from`, which does not count as a link.
 pub fn workflow_links_to(workflow: &ProjectWorkflow, event: &str, source_node_id: Option<&str>, capability: &str) -> bool {
     workflow_carries(workflow, event, source_node_id, Some(capability))
 }
@@ -255,9 +247,7 @@ pub fn workflow_carries(workflow: &ProjectWorkflow, event: &str, source_node_id:
         .any(|delivery| delivery.from.is_some() && capability.is_none_or(|capability| delivery.capability.as_deref() == Some(capability)))
 }
 
-/// `pr.opened` when the project drew only the opening line out of Engineering, so a fix reaches the review again.
 pub fn change_update_event(workflow: &ProjectWorkflow, source_node_id: Option<&str>) -> &'static str {
-    // With no Engineering node found, any line carrying the event counts, as delivery does.
     let carried = |event: &str| route_workflow_event(workflow, event, source_node_id).iter().any(|delivery| delivery.from.is_some());
     if !carried("pr.updated") && carried("pr.opened") {
         "pr.opened"
@@ -273,7 +263,6 @@ pub async fn project_change_update_event(db: &sqlx::PgPool, project_id: &str, so
     Ok(change_update_event(&view.workflow, source_node_id))
 }
 
-/// True means the project has its own node for that step, so the built-in fallback stays off.
 pub fn entry_reaches(configuration: &Value, event: &str, capability: &str) -> bool {
     workflow_links_to(&project_workflow(configuration).workflow, event, None, capability)
 }
@@ -288,7 +277,6 @@ pub fn own_nodes<'a>(workflow: &'a ProjectWorkflow, event: &str, capabilities: &
         .collect()
 }
 
-/// `None` when the project has no such node, so the platform's built-in step runs.
 pub async fn offer_to_own_nodes(reach: &Reach<'_>, project_id: &str, event: &str, payload: &Value, capabilities: &[&str]) -> Result<Option<Vec<Value>>> {
     crate::plugins::refresh_harness_registry(reach.db).await?;
     let mut conn = reach.db.acquire().await?;
@@ -307,7 +295,6 @@ pub async fn offer_to_own_nodes(reach: &Reach<'_>, project_id: &str, event: &str
     Ok(Some(answers))
 }
 
-/// Work sent back via `returnTo` arrives as a message, so the same engineer picks it up on the same branch.
 async fn engineering_state_changed(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
     let Some(back) = payload.get(RETURN_TO).filter(|back| back.is_object()) else { return Ok(Value::Null) };
     let (Some(workstream_id), Some(message)) = (payload_text(back, "workstreamId"), payload_text(back, "message")) else {
@@ -326,7 +313,6 @@ async fn engineering_state_changed(reach: &Reach<'_>, payload: &Value) -> Result
     })
 }
 
-/// Not offered at the entry again: the user's link from Design or Canvas already carried it here.
 async fn engineering_design_approved(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
     let Some(task_id) = payload_text(payload, "taskId") else { return Ok(Value::Null) };
     let overrides = Overrides { from_workflow: true, ..Overrides::default() };
@@ -338,7 +324,6 @@ async fn engineering_design_approved(reach: &Reach<'_>, payload: &Value) -> Resu
 }
 const CI_RESPONDER_ACTOR: &str = "ci-responder";
 
-/// Board starts need this server to hold the workers' sockets.
 fn board_starts_here(reach: &Reach<'_>) -> bool {
     reach.hub.is_some()
 }
@@ -351,7 +336,6 @@ fn payload_text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
     payload.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
 }
 
-/// A red default branch (`start: "immediate"`) starts an engineer without waiting on the project's autonomy.
 async fn engineering_ticket_ready(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
     if payload.get("fromDiscovery") == Some(&Value::Bool(true)) {
         let Some(task_id) = payload_text(payload, "taskId") else { return Ok(Value::Null) };
@@ -440,7 +424,6 @@ fn packages_of(value: Option<&Value>) -> Vec<DiscoveryPackage> {
         .collect()
 }
 
-/// A blocked verdict asks the user for what its blockers name; a split creates the packages and starts none.
 async fn planning_state_changed(reach: &Reach<'_>, project_id: &str, payload: &Value) -> Result<Value> {
     let Some(task_id) = payload.get("taskId").and_then(Value::as_str) else { return Ok(Value::Null) };
     match payload.get("verdict").and_then(Value::as_str) {
@@ -578,7 +561,6 @@ mod tests {
         workflow
     }
 
-    /// One test, because the plugin containers are process-wide.
     #[test]
     fn the_links_a_user_draws_decide_where_tickets_reviews_and_designs_go() {
         let contribution = |manifest: &str| {

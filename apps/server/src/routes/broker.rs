@@ -45,7 +45,6 @@ async fn connect(State(state): State<AppState>, JsonBody(body): JsonBody) -> Api
     saved(&state, &input).await
 }
 
-/// A reconnect keeps the same row; the id is the stable identity.
 async fn reconnect(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> ApiResult {
     let input = credential_broker::reconnect_input(&state.db, &id, &body).await?.ok_or_else(|| ApiError::not_found(UNKNOWN))?;
     saved(&state, &input).await
@@ -68,7 +67,6 @@ async fn billing_evidence(State(state): State<AppState>, Path(id): Path<String>)
     changed(credential_broker::record_billing_evidence(&state.db, &id).await?)
 }
 
-/// Public: the capability minted for one lease is the authority, since a harness's helper has no operator session.
 async fn mint(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let header = headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default();
     let token = match header.strip_prefix("Bearer ") {

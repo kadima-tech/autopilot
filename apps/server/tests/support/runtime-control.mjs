@@ -7,7 +7,6 @@ const runtimeFingerprint = (publicKey) => {
   return `rtfp-${hex.match(/.{4}/g).join("-")}`;
 };
 
-// `revocation` waits to be disconnected as removed; `vault` waits for a vault push.
 const [base, token, expect = "revocation"] = process.argv.slice(2);
 const { publicKey: key } = generateKeyPairSync("x25519");
 const publicKey = `x25519:${key.export({ format: "jwk" }).x}`;

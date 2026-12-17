@@ -1,5 +1,3 @@
-//! The git calls block, so callers run them off the UI thread.
-
 pub use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::git_access::{forge_git_access_env, repository_name_from_remote};
 use std::fmt;
@@ -187,7 +185,6 @@ fn read(dir: &Path, args: &[&str]) -> Result<GitOutput, CheckoutError> {
     run_git(dir, args, &[], READ_TIMEOUT)
 }
 
-/// A read that may legitimately have no answer (no origin, detached HEAD).
 fn answer(dir: &Path, args: &[&str]) -> Result<Option<String>, CheckoutError> {
     let output = read(dir, args)?;
     Ok(output.success.then(|| output.text()).filter(|text| !text.is_empty()))
@@ -201,12 +198,9 @@ pub enum Unpushed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
-    /// The top of the working tree, which may be above the folder chosen.
     pub root: PathBuf,
     pub name: String,
-    /// `origin`'s URL exactly as configured (SSH or HTTPS).
     pub origin: Option<String>,
-    /// `origin`'s HEAD, else the branch checked out, else `main`.
     pub default_branch: String,
     pub has_commits: bool,
     pub unpushed: Option<Unpushed>,
@@ -269,7 +263,6 @@ fn unpushed(root: &Path, branch: &str) -> Result<Option<Unpushed>, CheckoutError
     Ok((count > 0).then_some(Unpushed::Commits(count)))
 }
 
-/// `github.com/acme/web-app` for SSH or HTTPS remotes; other shapes as written.
 pub fn remote_label(remote: &str) -> String {
     let trimmed = remote.trim().trim_end_matches('/');
     let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
@@ -321,7 +314,6 @@ pub fn summary(checkout: &Checkout, config_files: Option<usize>) -> String {
     parts.join(" · ")
 }
 
-/// A failed push changes nothing in the checkout.
 pub fn push_branches(
     root: &Path,
     remote_url: &str,
@@ -367,7 +359,6 @@ pub fn push_failed_message(remote_url: &str, detail: &str) -> String {
 pub(crate) mod testing {
     use super::*;
 
-    /// A fresh directory under the system temp dir, removed on drop.
     pub struct TempDir(pub PathBuf);
 
     impl TempDir {
@@ -507,7 +498,6 @@ mod tests {
         assert_eq!(summary(&checkout, Some(1)), "github.com/acme/widgets · trunk · 1 local config file found");
         assert_eq!(unpushed_note(&checkout), None);
 
-        // Another branch is checked out: origin's HEAD still names the default.
         git(work.path(), &["checkout", "--quiet", "-b", "feature"]);
         assert_eq!(inspect(work.path()).unwrap().default_branch, "trunk");
         git(work.path(), &["checkout", "--quiet", "trunk"]);

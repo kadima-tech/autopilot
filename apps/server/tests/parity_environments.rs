@@ -139,7 +139,6 @@ fn github_answer(repo: &Path, target: &str) -> (u16, String) {
     }
 }
 
-/// The stub, and every request it was sent since the last look except the credential probe.
 async fn github_stub(repo: std::path::PathBuf) -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -224,7 +223,6 @@ async fn seed(db: &sqlx::PgPool) {
         "insert into project_tasks (id, project_id, title, status) values
            ('ptask_feature', 'proj_env', 'Faster checkout', 'in_progress'),
            ('ptask_shipped', 'proj_env', 'Old thing', 'done')",
-        // `backlog`: the CI watch and the change poller read no workstream between the steps.
         "insert into workstreams (id, project_id, project_task_id, repo_id, title, branch, status, pr_status, updated_at) values
            ('ws_old', 'proj_env', 'ptask_shipped', 'repo_app', 'Old', 'old', 'backlog',
              '{\"merged\": true, \"mergeCommitSha\": \"deadbeef00000000000000000000000000000000\"}'::jsonb, '2026-01-02T08:00:00Z'),
@@ -261,7 +259,6 @@ async fn run(check: &mut Check<'_>, kind: &str, payload: Value) -> Value {
     step(check, "POST", "/api/commands", Some(command(kind, payload))).await
 }
 
-/// The forge reads since the last look, counted and sorted: the plugin reads in parallel.
 fn reads(check: &mut Check<'_>, seen: &Arc<Mutex<Vec<String>>>, label: &str) {
     let mut reads: Vec<String> = std::mem::take(&mut *seen.lock().unwrap());
     reads.sort();

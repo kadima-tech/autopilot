@@ -7,10 +7,8 @@ const root = path.resolve(import.meta.dirname, "..");
 
 export const BUNDLE_ID = "tech.kadima.autopilot.native";
 export const BUNDLE_EXECUTABLE = "autopilot-engineering";
-/** The worker a published app ships beside its executable and starts as this computer's runtime. */
 export const BUNDLE_WORKER = "autopilot-worker";
 
-/** What a local build says it is: no build number, so it is never offered an update. */
 export const LOCAL_BUILD = { version: "0.1.0", build: "0", commit: "" };
 
 function escapeXml(value) {
@@ -45,7 +43,6 @@ function sign(target) {
   if (signed.status !== 0) throw new Error(`could not sign ${target}`);
 }
 
-/** Signs ad hoc; `worker` ships beside the executable and the app starts it as this computer's runtime. */
 export function bundleApp(binary, { identity = LOCAL_BUILD, app = path.join(path.dirname(binary), "Autopilot.app"), worker = null } = {}) {
   const macos = path.join(app, "Contents/MacOS");
   const resources = path.join(app, "Contents/Resources");
@@ -60,7 +57,6 @@ export function bundleApp(binary, { identity = LOCAL_BUILD, app = path.join(path
     // A nested program is signed before the bundle around it.
     sign(shipped);
   } else {
-    // A development bundle runs under `pnpm native`, which starts the worker itself.
     fs.rmSync(shipped, { force: true });
   }
   sign(app);

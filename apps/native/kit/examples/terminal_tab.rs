@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example terminal_tab [-- --capture out.png] [--width 1180] [--capture-hidden]
-
 use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::terminal::{Screen, TerminalInfo, TerminalScope};

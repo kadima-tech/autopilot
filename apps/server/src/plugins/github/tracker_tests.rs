@@ -81,7 +81,6 @@ fn the_auth_reads_the_token_its_expiry_and_the_stored_reconnect_marker() {
     let renewable = config(json!({ "token": "t", "oauthExpiresAt": "2026-01-01T11:00:00.000Z", "oauthRefreshToken": "r" }));
     assert_eq!(map_auth(&renewable, &Map::new(), now).state, ProjectIntegrationAuthState::Connected, "a refresh token renews it before the next request");
 
-    // When the auth changes with nothing written: the expiry less the skew, or the refresh token's own expiry.
     assert_eq!(auth_changes_at(&expired), Some(autopilot_contracts::js::parse_date_ms("2026-01-01T10:59:00.000Z").unwrap()));
     assert_eq!(auth_changes_at(&renewable), None, "a refresh token without an expiry renews forever");
     let bounded = config(json!({ "token": "t", "oauthExpiresAt": "2026-01-01T11:00:00.000Z", "oauthRefreshToken": "r", "oauthRefreshTokenExpiresAt": "2026-06-01T00:00:00.000Z" }));
@@ -102,6 +101,5 @@ fn an_issues_images_are_requested_through_github_with_the_token_and_only_from_gi
     assert!(image_request("https://private-user-images.githubusercontent.com/1/a.png?jwt=x", "ghp_test", api).unwrap().headers.is_empty());
     assert!(image_request("https://evil.example/github.com/acme/web/blob/a/b.png", "ghp_test", api).is_none());
     assert!(image_request("https://github.com/acme/web/issues/1", "ghp_test", api).is_none());
-    // GitHub Enterprise: the web host goes with its API base.
     assert_eq!(image_request("https://ghe.acme.dev/acme/web/blob/abc/a.png?raw=true", "t", "https://ghe.acme.dev/api/v3").unwrap().url, "https://ghe.acme.dev/api/v3/repos/acme/web/contents/a.png?ref=abc");
 }

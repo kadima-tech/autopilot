@@ -1,5 +1,3 @@
-//! Linux desktops: one image under Docker (`container`) or Apple's `container` (`microvm`, a VM per run); the runtime is the user's install, never bundled.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,16 +10,13 @@ use sha2::{Digest, Sha256};
 
 use super::{guest, prepare, rfb, NAME_PREFIX};
 
-/// Read-only.
 pub const GUEST_SHARE: &str = "/workspace";
 
-/// A sweep finds desktops by this label.
 const LABEL: &str = "dev.autopilot.desktop";
 
 pub const CPUS: &str = "2";
 pub const MEMORY: &str = "4g";
 
-/// Where `open` leaves the script that opens the app again after a restart.
 pub const REOPEN_FILE: &str = "$HOME/.autopilot-reopen";
 
 const VNC_PORT: u16 = 5900;
@@ -32,7 +27,6 @@ const START_SCRIPT: &str = include_str!("linux-image/start-desktop");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     Docker,
-    /// Apple's `container` (<https://github.com/apple/container>).
     AppleContainer,
 }
 
@@ -67,7 +61,6 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Does not check that the engine runs (for sweeps).
     pub fn installed(engine: Engine) -> Option<Self> {
         if engine == Engine::AppleContainer && !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return None;
@@ -75,7 +68,6 @@ impl Runtime {
         which_all(engine.program(), &[]).into_iter().next().map(|bin| Runtime { engine, bin })
     }
 
-    /// `Err` says what the user must do first.
     pub async fn find(engine: Engine) -> Result<Self, String> {
         if engine == Engine::AppleContainer && !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return Err(format!(
@@ -106,7 +98,6 @@ impl Runtime {
         Ok(runtime)
     }
 
-    /// The engine's CLI.
     pub(crate) fn bin(&self) -> &std::path::Path {
         &self.bin
     }
@@ -119,7 +110,6 @@ impl Runtime {
         self.cli(&["image", "inspect", tag], Duration::from_secs(30)).await.ok()
     }
 
-    /// Builds the built-in image or pulls a project's own, in the background, once.
     pub fn start_prepare(&self, image: &str) {
         let (runtime, image) = (self.clone(), image.to_owned());
         prepare::start(&self.prepare_key(&image), move |progress| async move {
@@ -147,7 +137,6 @@ impl Runtime {
         format!("{}:{}", self.engine.program(), image_tag(image))
     }
 
-    /// `None` when nothing runs or failed.
     pub fn prepare_status(&self, image: &str) -> Option<Result<String, String>> {
         prepare::status(&self.prepare_key(image))
     }
@@ -156,7 +145,6 @@ impl Runtime {
         prepare::forget_failed(&self.prepare_key(image))
     }
 
-    /// Starts in the background with the checkout shared read-only.
     pub async fn run(&self, name: &str, image: &str, password: &str, share: Option<&Path>) -> Result<()> {
         let tag = image_tag(image);
         let label = format!("{LABEL}=1");
@@ -167,7 +155,6 @@ impl Runtime {
             args.extend(["--mount", mount]);
         }
         if self.engine == Engine::Docker {
-            // The screen only on this computer's loopback; a name for the host inside it.
             args.extend(["--publish", "127.0.0.1::5900", "--shm-size", "1g", "--add-host", "host.docker.internal:host-gateway", "--hostname", "autopilot-desktop"]);
         }
         args.push(&tag);
@@ -178,7 +165,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Also returns this computer's address as seen from inside the desktop.
     pub async fn endpoint(&self, name: &str, password: &str) -> Result<(rfb::Endpoint, String)> {
         match self.engine {
             Engine::Docker => {
@@ -229,7 +215,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// An engine that stopped it starts it again and reopens the app the agent last opened.
     pub async fn resume(&self, name: &str) -> Result<()> {
         let verb = match self.engine {
             Engine::Docker => "unpause",
@@ -246,12 +231,10 @@ impl Runtime {
         self.engine == Engine::AppleContainer
     }
 
-    /// Runs as the desktop's user.
     pub async fn exec(&self, name: &str, script: &str, timeout: Duration) -> CommandOutput {
         self.cli(&["exec", name, "sh", "-c", script], timeout).await
     }
 
-    /// Whatever is already gone is fine.
     pub async fn destroy(&self, name: &str) {
         let _ = self.cli(&["rm", "--force", name], Duration::from_secs(60)).await;
     }
@@ -268,7 +251,6 @@ impl Runtime {
     }
 }
 
-/// The built-in image is tagged by its recipe, so a changed recipe builds anew.
 pub fn image_tag(image: &str) -> String {
     if image != VIRTUAL_DESKTOP_LINUX_IMAGE {
         return image.to_owned();
@@ -292,7 +274,6 @@ pub fn screen_password() -> String {
     digest.iter().take(4).map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The first `host:port` that `docker port` prints.
 pub fn parse_published(text: &str) -> Option<(String, u16)> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let (host, port) = line.rsplit_once(':')?;
@@ -320,7 +301,6 @@ pub fn inspect_running(text: &str) -> bool {
     entry.pointer("/State/Running").and_then(Value::as_bool) == Some(true) || entry.get("status").and_then(Value::as_str) == Some("running")
 }
 
-/// Detached, from the file's own folder; a macOS app bundle cannot run here, and says so.
 pub fn open_script(path: &str, args: &[String]) -> String {
     let target = guest::quote(path);
     let mut command = format!("setsid nohup {target}");

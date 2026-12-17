@@ -62,7 +62,6 @@ fn offline_models(catalog: HarnessModelCatalog) -> HarnessModelCatalog {
     }
 }
 
-/// The catalogue is the spine, so an uninstalled harness is still listed; several runtimes can run the same account.
 pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let runtimes = runtimes::list(db).await?;
@@ -243,7 +242,6 @@ fn finite_number(raw: Option<f64>) -> Value {
     raw.filter(|number| number.is_finite()).map_or(Value::Null, json_number)
 }
 
-/// Null for a run from before usage tracking.
 fn run_usage(row: &PgRow, prefix: &str) -> sqlx::Result<Value> {
     let column = |name: &str| format!("{prefix}{name}");
     let Some(source) = row.try_get::<Option<String>, _>(column("usage_source").as_str())? else { return Ok(Value::Null) };
@@ -341,7 +339,6 @@ async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result
     Ok(grouped)
 }
 
-/// Absent or unparsable is `{}`.
 pub fn parse_json(value: Option<Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
@@ -350,7 +347,6 @@ pub fn parse_json(value: Option<Value>) -> Value {
     }
 }
 
-/// A falsy or unparsable value is `None`.
 fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
     match stored_json(&value.filter(truthy)?) {
         Value::Object(map) => Some(map),
@@ -474,7 +470,6 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>, links: (Vec<Value>, Vec<
         "previous": links.0,
         "next": links.1,
     });
-    // Only another step says so; absent means `work`.
     if kind != WorkstreamKind::Work {
         view["kind"] = json!(kind.as_str());
     }
@@ -507,7 +502,6 @@ pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &
     workstream_views(db, rows).await
 }
 
-/// Never shows another profile's workstreams.
 pub async fn list_workstream_views(db: &PgPool, archived: bool, owner: &str) -> sqlx::Result<Vec<Value>> {
     let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.archived = $1 and w.owner_profile_id = $2 order by w.updated_at desc"))
         .bind(archived)
@@ -517,7 +511,6 @@ pub async fn list_workstream_views(db: &PgPool, archived: bool, owner: &str) -> 
     workstream_views(db, rows).await
 }
 
-/// Every project when `project_ids` is empty.
 pub async fn list_project_views(db: &PgPool, project_ids: &[String], owner: Option<&str>) -> anyhow::Result<Vec<ProjectView>> {
     let harness_defaults = app_settings::load_app_settings(db).await?.harness_defaults;
     let active = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| format!("'{status}'")).collect::<Vec<_>>().join(",");

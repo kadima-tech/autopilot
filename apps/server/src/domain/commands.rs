@@ -38,7 +38,6 @@ fn answer(outcome: Result<Value, String>) -> Value {
     }
 }
 
-/// A refusal keeps only its message.
 fn chat_answer(outcome: Result<Value, chat::ChatError>) -> Value {
     answer(outcome.map_err(|error| error.message))
 }
@@ -50,7 +49,6 @@ async fn commit_projects<T>(mut tx: Transaction<'_, Postgres>, outcome: &Result<
     tx.commit().await
 }
 
-/// One event per write, so an open card and its transcript fold the latest state.
 async fn publish_configuration_update(tx: &mut PgConnection, request: &ConfigurationRequestView) -> anyhow::Result<()> {
     let payload: Map<String, Value> = serde_json::from_value(json!({
         "requestId": request.id,
@@ -76,12 +74,10 @@ async fn run_workstream(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<Opt
     sqlx::query_scalar("select workstream_id from runs where id = $1").bind(run_id).fetch_optional(tx).await
 }
 
-/// The worker hub hears the stream's `cancel-run` and tells the worker holding the lease to stop.
 pub async fn cancel_run_command(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Value> {
     Ok(if cancel_run(db, run_id, actor_id, "cancelled by user").await? { json!({ "ok": true }) } else { refused("Unknown run") })
 }
 
-/// False for an unknown run.
 pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str) -> anyhow::Result<bool> {
     let mut tx = db.begin().await?;
     let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(false) };
@@ -107,7 +103,6 @@ pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) 
     Ok(json!({ "ok": true }))
 }
 
-/// `board_start::run_command` dispatches the rest first; the voice agent's stop records `voice` as `actor_id`.
 pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> anyhow::Result<Value> {
     Ok(match command {
         CommandInput::AppSettingsUpdate(input) => match app_settings::save_app_settings(db, input).await? {
@@ -135,7 +130,6 @@ pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> any
         CommandInput::ProjectNoteRestore(input) => {
             answer(project_notes::step(db, &input.project_id, &input.note_id, input.expected_revision, Step::Restore).await?)
         }
-        // Answered without a `result` wrapper.
         CommandInput::ProjectNoteTransfer(input) => match project_notes::transfer(db, input, SETTINGS_ACTOR).await? {
             Ok(moved) => moved,
             Err(error) => refused(error),

@@ -206,7 +206,6 @@ async fn approving_the_chosen_proposal_pins_it_for_engineering_once_the_workflow
     let review: String = sqlx::query_scalar("select status from design_reviews where id='dr1'").fetch_one(&db).await.unwrap();
     let ticket: String = sqlx::query_scalar("select status from project_tasks where id='task_d'").fetch_one(&db).await.unwrap();
     assert_eq!((review.as_str(), ticket.as_str()), ("handed_off", "done"));
-    // The approval went along the Canvas → Engineering link as design.approved, which started the implementation ticket.
     let (status, last): (String, Value) = sqlx::query_as("select status, sync_state->'lastStart' from project_tasks where id='task_f'").fetch_one(&db).await.unwrap();
     assert_eq!((status.as_str(), last["trigger"].as_str(), last["state"].as_str()), ("in_progress", Some("design_approved"), Some("started")), "{last}");
     let started: i64 = sqlx::query_scalar("select count(*) from workstreams where project_task_id='task_f'").fetch_one(&db).await.unwrap();

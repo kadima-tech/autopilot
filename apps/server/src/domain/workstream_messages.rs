@@ -24,7 +24,6 @@ fn image_inputs(attachments: &[Value]) -> Vec<ImageInput> {
         .collect()
 }
 
-/// Queues the message behind the active run, stops that run for it (`interrupt`), or starts the follow-up run.
 #[allow(clippy::too_many_arguments)]
 pub async fn message_workstream(
     hub: &WorkerHub,
@@ -94,7 +93,6 @@ pub async fn message_workstream(
     }))
 }
 
-/// The `run_steering_interrupts` row is the flag; the completion records the cancellation, so only the stop request is recorded here.
 pub async fn stop_for_steering(db: &PgPool, workstream_id: &str, run_id: &str, actor_id: &str) -> Result<()> {
     sqlx::query("insert into run_steering_interrupts (run_id) values ($1) on conflict do nothing").bind(run_id).execute(db).await?;
     let mut tx = db.begin().await?;

@@ -1,10 +1,7 @@
-//! The server keeps and clears the `playbook.recorded` marks agents leave.
-
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
-    /// The key under `configuration.playbook`.
     pub field: &'static str,
     pub label: &'static str,
     pub hint: &'static str,
@@ -91,7 +88,6 @@ pub fn recorded(configuration: &Map<String, Value>, field: &str) -> Option<Recor
     })
 }
 
-/// `when` is the time as the screen words it.
 pub fn recorded_line(recorded: &Recorded, when: &str) -> String {
     let who = if recorded.by_pm {
         "the project manager"
@@ -105,7 +101,6 @@ pub fn recorded_line(recorded: &Recorded, when: &str) -> String {
     }
 }
 
-/// Newest first; `when` words a time the way the screen does.
 pub fn recent_changes(
     configuration: &Map<String, Value>,
     limit: usize,
@@ -163,7 +158,6 @@ pub fn clip(text: &str) -> String {
     }
 }
 
-/// `drafts` pairs with [`ENTRIES`].
 pub fn dirty(configuration: &Map<String, Value>, drafts: &[String]) -> bool {
     ENTRIES
         .iter()
@@ -181,7 +175,6 @@ pub fn problem(drafts: &[String]) -> Option<&'static str> {
         .then_some("The screenshot command must contain {out}, the PNG it writes.")
 }
 
-/// The agent marks are sent back as they are; the server decides which survive.
 pub fn save_payload(project_id: &str, configuration: &Map<String, Value>, drafts: &[String]) -> Value {
     let mut configuration = configuration.clone();
     let mut playbook = playbook(&configuration).cloned().unwrap_or_default();

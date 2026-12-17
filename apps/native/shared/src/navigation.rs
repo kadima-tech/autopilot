@@ -8,11 +8,9 @@ pub const ALL_PROJECTS: &str = "All Projects";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NavView {
-    /// `entry.id` is its route id.
     pub entry: LayoutView,
     pub title: String,
     pub node: Option<String>,
-    /// The Project Lead's sub-view (Planning).
     pub lead: bool,
 }
 
@@ -31,7 +29,6 @@ fn entry_for(config: &WorkspaceConfig, contribution: &str) -> LayoutView {
         .unwrap_or_else(|| LayoutView::main(contribution, contribution))
 }
 
-/// A plugin the configuration does not list is not known to be off.
 fn disabled(config: &WorkspaceConfig, plugin: &str) -> bool {
     config
         .plugins
@@ -66,12 +63,10 @@ fn opened_view<'a>(config: &WorkspaceConfig, node: &'a ProjectWorkflowNode) -> O
     Some(view)
 }
 
-/// A node whose plugin is switched off is left out, and nothing is added in its place.
 pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Vec<NavView> {
     let mut views: Vec<NavView> = Vec::new();
     let lead_id = workflow.entry.as_deref().or_else(|| workflow.lead().map(|node| node.id.as_str()));
     for node in workflow.ordered_nodes() {
-        // A container with no screen, such as review, is a step and not a tab.
         let Some(view) = opened_view(config, node) else {
             continue;
         };
@@ -121,7 +116,6 @@ pub fn start_view<'a>(views: &'a [NavView], remembered: Option<&str>) -> Option<
         .or_else(|| views.first())
 }
 
-/// By route id or workflow node id, so `--screen canvas` finds the Canvas sub-view the layout does not list.
 pub fn find<'a>(views: &'a [NavView], id: &str) -> Option<&'a NavView> {
     views
         .iter()
@@ -129,7 +123,6 @@ pub fn find<'a>(views: &'a [NavView], id: &str) -> Option<&'a NavView> {
         .or_else(|| views.iter().find(|view| view.node.as_deref() == Some(id)))
 }
 
-/// A view the workflow did not list is not added.
 pub fn toggle(views: Vec<NavView>, active: Option<NavView>) -> (Vec<NavView>, Option<usize>) {
     let selected = active.as_ref().and_then(|active| views.iter().position(|view| view.id() == active.id()));
     (views, selected)
@@ -166,7 +159,6 @@ pub fn is_node_intent(config: &WorkspaceConfig, intent: &str) -> bool {
     })
 }
 
-/// A project not read yet has the default.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectWorkflows {
     read: HashMap<String, ProjectWorkflow>,
@@ -181,7 +173,6 @@ impl ProjectWorkflows {
         self.read.contains_key(project)
     }
 
-    /// `true` when the project's sub-views may have changed.
     pub fn set(&mut self, project: &str, workflow: ProjectWorkflow) -> bool {
         let changed = self.get(project) != &workflow;
         self.read.insert(project.to_owned(), workflow);
@@ -235,7 +226,6 @@ mod tests {
     fn the_default_workflow_reaches_planning_engineering_design_and_canvas() {
         let config = WorkspaceConfig::default();
         let views = project_views(default_project_workflow(), &config);
-        // Canvas is off the default layout and opens by its contribution.
         assert_eq!(ids(&views), ["planning", "engineering", "design", "autopilot.canvas/view", "workflow"]);
         let titles: Vec<&str> = views.iter().map(|view| view.title.as_str()).collect();
         assert_eq!(titles, ["Planning", "Engineering", "Design", "Canvas", "Workflow"]);
@@ -250,7 +240,6 @@ mod tests {
             node("planning", 0, true),
             { "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 4, "lead": false },
         ]));
-        // Review has no view, so it is not a tab. The workflow editor still is.
         assert_eq!(ids(&project_views(&with_review, &config)), ["planning", "workflow"]);
     }
 

@@ -21,7 +21,6 @@ pub fn window_options(flags: &CaptureFlags, options: WindowOptions) -> WindowOpt
     }
 }
 
-/// Exits with status 0 after writing a PNG, 1 without, when the request asks.
 pub fn capture_after(request: CaptureRequest, window: &mut Window, cx: &mut App) {
     let CaptureRequest { path, delay, exit } = request;
     window

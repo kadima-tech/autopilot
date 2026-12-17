@@ -1,5 +1,3 @@
-//! Tracker sync through the plugin host: one project's connections on request, and every enabled connection on a timer.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +12,6 @@ pub struct ProjectSync {
     pub project_id: String,
     pub integrations: Vec<Value>,
     pub errors: Vec<String>,
-    /// Whether a tracker asked for the board to be refreshed while it ran.
     pub notified: bool,
 }
 
@@ -22,7 +19,6 @@ fn strings(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).into_iter().flatten().map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string)).collect()
 }
 
-/// A connection whose tracker is not in effect is reported, not skipped silently.
 pub async fn sync_project(db: &PgPool, host: &PluginHost, project_id: &str, integration_id: Option<&str>) -> Result<ProjectSync> {
     let rows = match integration_id {
         Some(id) => {
@@ -76,7 +72,6 @@ pub async fn sync_project(db: &PgPool, host: &PluginHost, project_id: &str, inte
     Ok(result)
 }
 
-/// Each tracker runs on its own so one's outage cannot stop another; the board is refreshed once, after all have run.
 pub async fn sync_all(db: &PgPool, host: &PluginHost) -> Result<Vec<String>> {
     let trackers = crate::plugins::plugins_in_effect(db).await?.trackers;
     let mut integrations = 0.0;
@@ -96,7 +91,6 @@ pub async fn sync_all(db: &PgPool, host: &PluginHost) -> Result<Vec<String>> {
     Ok(errors)
 }
 
-/// `AUTOPILOT_TRACKER_SYNC_MS` (or the older `AUTOPILOT_LINEAR_SYNC_MS`), 15 s by default; zero or a non-number turns the poll off.
 pub fn poll_interval(read: impl Fn(&str) -> Option<String>) -> Option<Duration> {
     let raw = read("AUTOPILOT_TRACKER_SYNC_MS").or_else(|| read("AUTOPILOT_LINEAR_SYNC_MS"));
     let ms = match raw {
@@ -106,7 +100,6 @@ pub fn poll_interval(read: impl Fn(&str) -> Option<String>) -> Option<Duration> 
     (ms.is_finite() && ms > 0.0).then(|| Duration::from_secs_f64(ms / 1000.0))
 }
 
-/// Poll every enabled tracker connection until the host is dropped.
 pub fn start_polling(db: PgPool, host: &Arc<PluginHost>, every: Duration) {
     let host = Arc::downgrade(host);
     crate::profile_scope::spawn(async move {

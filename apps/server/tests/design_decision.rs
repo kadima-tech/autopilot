@@ -9,7 +9,6 @@ use support::{seed, start_with, Database, Server};
 
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
 
-/// A project whose board starts workers without asking, and a ticket marked Needs design with no design.
 async fn seed_gated_ticket(db: &PgPool) {
     seed(db, &[
         "insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",

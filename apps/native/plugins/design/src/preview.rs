@@ -23,7 +23,6 @@ gpui::actions!(
 
 const CONTEXT: &str = "DesignOverlay";
 
-/// A context below the window's, so the overlay's Escape wins.
 pub(super) fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("escape", CloseOverlay, Some(CONTEXT)),

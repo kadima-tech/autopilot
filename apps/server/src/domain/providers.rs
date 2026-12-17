@@ -9,7 +9,6 @@ use crate::domain::worker_hub::WorkerHub;
 
 pub const LOCAL_PROVIDER: &str = "local";
 
-/// Keeps the port, as `URL#host` does.
 pub fn remote_host(remote_url: Option<&str>) -> Option<String> {
     static SSH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^@]+@([^:]+):").unwrap());
     let remote_url = remote_url.filter(|url| !url.is_empty())?;
@@ -37,7 +36,6 @@ pub fn parse_repo_slug(remote_url: Option<&str>) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-/// Hunks without the file header.
 pub struct ComparedFile<'a> {
     pub path: &'a str,
     pub previous_path: Option<&'a str>,
@@ -45,7 +43,6 @@ pub struct ComparedFile<'a> {
     pub hunks: &'a str,
 }
 
-/// Forges return a comparison as per-file hunks.
 pub fn unified_patch(files: &[ComparedFile<'_>]) -> String {
     files
         .iter()
@@ -61,7 +58,6 @@ pub fn unified_patch(files: &[ComparedFile<'_>]) -> String {
         .join("\n")
 }
 
-/// Keeps the slashes of `ws/name`.
 pub fn ref_path(reference: &str) -> String {
     reference.split('/').map(crate::auth::encode_uri_component).collect::<Vec<_>>().join("/")
 }
@@ -72,7 +68,6 @@ pub struct ToolOutput {
     pub stderr: String,
 }
 
-/// Never fails: a command that could not start or ran out of time is `ok: false` with why in `stderr`.
 pub async fn exec_tool(command: &str, args: &[&str], timeout: std::time::Duration, env: &[(String, String)]) -> ToolOutput {
     let mut child = tokio::process::Command::new(command);
     child.args(args).envs(env.iter().map(|(name, value)| (name, value))).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).kill_on_drop(true);
@@ -99,7 +94,6 @@ pub async fn push_branch(repo_path: &str, branch: &str, remote_url: &str, target
     Err(format!("git push failed: {}", lines[lines.len().saturating_sub(3)..].join(" ")))
 }
 
-/// An explicit choice of a provider in effect wins; otherwise the first forge whose host matches, else the local fallback.
 pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, explicit: Option<&str>) -> String {
     if let Some(explicit) = explicit.filter(|id| !id.is_empty()) {
         if explicit == LOCAL_PROVIDER || forges.iter().any(|forge| forge.id == explicit) {
@@ -116,7 +110,6 @@ pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, e
         .map_or_else(|| LOCAL_PROVIDER.to_string(), |forge| forge.id.clone())
 }
 
-/// A forge's credential comes from its plugin for each operation and is never stored.
 pub async fn forge_git_env(db: &PgPool, hub: Option<&WorkerHub>, remote_url: &str) -> Result<Vec<(String, String)>, WriteError> {
     let forges = crate::plugins::plugins_in_effect(db).await.map_err(|err| WriteError::Failed(err.to_string()))?.forges;
     if provider_for_remote(&forges, Some(remote_url), None) == LOCAL_PROVIDER {

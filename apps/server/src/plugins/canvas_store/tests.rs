@@ -2,7 +2,6 @@ use super::*;
 use autopilot_contracts::canvas::ticket_canvas_key;
 use std::sync::Mutex as StdMutex;
 
-/// Refuses a value over 256 KB, as the host does.
 #[derive(Default)]
 pub struct MemoryBackend {
     pub values: StdMutex<HashMap<String, Value>>,
@@ -69,7 +68,6 @@ fn refused_with(outcome: StoreResult<impl Sized>, wanted: &str) {
     }
 }
 
-/// A screen of `rows` list items, about 100 bytes each.
 fn big_screen(rows: usize) -> Value {
     let lists = rows.div_ceil(400);
     let children: Vec<Value> = (0..lists)

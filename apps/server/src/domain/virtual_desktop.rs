@@ -1,5 +1,3 @@
-//! The control plane only relays: the worker the run is on owns the virtual machine.
-
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, project_virtual_desktop, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_OPS};
 use base64::Engine;
@@ -12,7 +10,6 @@ use crate::domain::worker_hub::{DesktopRequest, WorkerHub};
 
 const MINUTE: u64 = 60_000;
 
-/// How long each operation may take on the worker.
 fn op_timeout(op: &str, body: &Map<String, Value>) -> u64 {
     match op {
         "start" => 15 * MINUTE,
@@ -26,7 +23,6 @@ fn op_timeout(op: &str, body: &Map<String, Value>) -> u64 {
     }
 }
 
-/// The arguments an operation takes; anything else is dropped before it reaches the worker.
 fn op_args(op: &str) -> &'static [&'static str] {
     match op {
         "click" => &["x", "y", "button", "double"],
@@ -56,7 +52,6 @@ pub async fn desktop_tool(db: &PgPool, hub: &WorkerHub, caller: DesktopCaller<'_
     let configuration: Option<Value> =
         sqlx::query_scalar("select configuration from projects where id = $1").bind(caller.project_id).fetch_optional(db).await?.flatten();
     let setting = project_setting(db, configuration).await?;
-    // Turning it off applies at once; the worker still deletes a running desktop when the run ends.
     if !setting.enabled && op != "stop" && op != "status" {
         return Ok(Err(Refusal::new("The virtual desktop is turned off for this project. The user turns it on in the project's settings.")));
     }
@@ -109,7 +104,6 @@ impl ViewerRequest {
         }
     }
 
-    /// Opening a suspended machine is the slow one.
     fn timeout_ms(self) -> u64 {
         match self {
             ViewerRequest::State => 20_000,
@@ -126,7 +120,6 @@ pub enum ViewerAnswer {
     Refused { status: u16, error: String },
 }
 
-/// As the viewer sends them.
 fn viewer_events(body: &Map<String, Value>) -> Option<Vec<Value>> {
     let events = body.get("events")?.as_array()?;
     if events.is_empty() || events.len() > 200 {
@@ -138,7 +131,6 @@ fn viewer_events(body: &Map<String, Value>) -> Option<Vec<Value>> {
     events.iter().all(known).then(|| events.clone())
 }
 
-/// The worker holds the screen's address and password; the client only talks to this authenticated API.
 pub async fn workstream_desktop(db: &PgPool, hub: &WorkerHub, workstream_id: &str, request: ViewerRequest, body: &Map<String, Value>) -> sqlx::Result<ViewerAnswer> {
     let row = sqlx::query(
         "select p.configuration,
@@ -202,7 +194,6 @@ pub async fn workstream_desktop(db: &PgPool, hub: &WorkerHub, workstream_id: &st
     }
 }
 
-/// Lenient about padding, whitespace and the URL-safe alphabet.
 fn decode_base64(text: &str) -> Vec<u8> {
     let cleaned: String = text
         .chars()
@@ -221,7 +212,6 @@ fn decode_base64(text: &str) -> Vec<u8> {
     base64::engine::GeneralPurpose::new(&base64::alphabet::STANDARD, config).decode(usable).unwrap_or_default()
 }
 
-/// `(what, use, share, open, keys, limit)` as the run brief names them.
 fn kind_brief(kind: DesktopKind) -> (&'static str, &'static str, &'static str, &'static str, &'static str, String) {
     const LINUX_USE: &str = "Use it to launch, see and click through GUI apps (Linux builds, browsers, Electron or cross-platform apps)";
     match kind {

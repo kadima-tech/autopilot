@@ -1,5 +1,3 @@
-//! Accounts: what Settings → Accounts lists and Add account creates.
-
 use crate::credential_broker::BillingMode;
 use crate::view;
 
@@ -25,7 +23,6 @@ pub struct AccountState {
     pub status: AccountStatus,
 }
 
-/// Only a credential stored through its harness and in working order is offered for a run; a local config is not.
 pub fn is_configured_account(account: Option<&AccountState>) -> bool {
     account.is_some_and(|account| account.kind != AccountKind::Local && account.status == AccountStatus::Ready)
 }

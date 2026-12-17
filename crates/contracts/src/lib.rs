@@ -1,6 +1,3 @@
-//! The wire contract: the schemas, read models and shared rules the server,
-//! the worker, the native app and the docs portal agree on.
-
 // `#[contract]` expands to `::autopilot_contracts::...` paths, which must also resolve here.
 extern crate self as autopilot_contracts;
 

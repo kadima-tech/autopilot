@@ -63,7 +63,6 @@ const DEFAULT_HOSTS: [&str; 32] = [
 ];
 
 const SANDBOX_WORKDIR: &str = "/sandbox/workspace";
-/// Outside the uploaded worktree so it is never synced back or committed.
 const SANDBOX_HOME: &str = "/tmp/autopilot-home";
 
 struct State {
@@ -99,7 +98,6 @@ fn first_line(text: &str) -> Option<String> {
     crate::models::clean_lines(text).into_iter().next().map(|line| autopilot_contracts::js::truncate(&line, 300))
 }
 
-/// A CLI with no gateway cannot create a sandbox, so it is reported `broken`.
 pub async fn detect_openshell(force: bool) -> DetectedSandbox {
     if !force {
         if let Some((at, sandbox)) = state().cache.clone() {
@@ -378,7 +376,6 @@ fn sync_entry(src: &Path, dest: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     if source.is_file() {
-        // Replace rather than write through: the destination could be a link to a host file outside the worktree.
         remove(dest);
         std::fs::copy(src, dest)?;
         set_mode(dest, mode_of(&source));
@@ -582,7 +579,6 @@ pub async fn run_harness_in_openshell(
                 ["sandbox", "download", &name, SANDBOX_WORKDIR, &download.display().to_string()].iter().map(|s| (*s).to_owned()).collect();
             run_cli(&download_args, TRANSFER_TIMEOUT, false, &[]).await?;
             let downloaded = locate_downloaded_workspace(&download);
-            // A partial transfer must not be mirrored over the host worktree.
             if !downloaded.join(".git").is_dir() {
                 bail!("OpenShell download did not contain the workspace repository; refusing to mirror it back");
             }
@@ -637,7 +633,6 @@ fn tempdir(prefix: &str) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// A sandbox left behind keeps a container and its credentials around indefinitely.
 pub fn reap_sandboxes() {
     let names = std::mem::take(&mut state().active);
     for name in names {

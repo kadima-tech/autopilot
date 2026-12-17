@@ -1,5 +1,3 @@
-//! Only the rotation read returns ciphertext, which the native app opens locally.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -22,7 +20,6 @@ async fn settings(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&vault::settings(&state.db).await?))
 }
 
-/// No key or plaintext comes here: the native app re-encrypts and sends the result back as one command.
 async fn rotation(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&vault::rotation(&state.db).await?))
 }

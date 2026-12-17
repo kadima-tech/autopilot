@@ -13,7 +13,6 @@ fn field(view: &Value, key: &str) -> Value {
     view.get(key).cloned().unwrap_or(Value::Null)
 }
 
-/// `None` for an unknown workstream; `run_id` is the run asking, left out of `previousRun`.
 pub async fn load_workstream_state(db: &PgPool, workstream_id: &str, run_id: &str) -> sqlx::Result<Option<Value>> {
     let Some(view) = load_workstream_view(db, workstream_id).await? else { return Ok(None) };
     let row = sqlx::query(
@@ -159,7 +158,6 @@ pub fn workstream_state_lines(state: &Value) -> Vec<String> {
 const STATUS_TOOL_LINE: &str =
     "Check before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).";
 
-/// A first run has no state to report.
 pub fn workstream_brief(state: &Value, status_tool: bool) -> String {
     if !state["previousRun"].is_object() {
         return if status_tool { format!("\n\n{STATUS_TOOL_LINE}") } else { String::new() };

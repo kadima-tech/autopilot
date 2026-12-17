@@ -1,6 +1,4 @@
 #!/bin/sh
-# Start the desktop: a virtual X screen, a window manager, and a VNC server
-# for it. The worker reads the screen and sends input over VNC only.
 set -eu
 : "${VNC_PASSWORD:?the worker sets VNC_PASSWORD}"
 # A kept desktop that stopped and started again finds the old screen's lock behind.

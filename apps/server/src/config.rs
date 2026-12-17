@@ -9,12 +9,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub port: u16,
     pub host: String,
-    /// A real Postgres. Unset means the embedded PGlite in the data directory.
     pub database_url: Option<String>,
     pub auth: AuthConfig,
-    /// The URL runs and tools reach this control plane on.
     pub public_url: String,
-    /// `AUTOPILOT_PLUGIN_RUNNER`, default `autopilot-plugin-runner` beside this server.
     pub plugin_runner: PathBuf,
 }
 
@@ -24,7 +21,6 @@ pub fn default_plugin_runner() -> PathBuf {
 }
 
 impl Config {
-    /// Loopback when this server listens on every interface.
     pub fn local_url(&self) -> String {
         let host = match self.host.as_str() {
             "0.0.0.0" | "::" | "[::]" => "127.0.0.1",

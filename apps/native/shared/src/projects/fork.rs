@@ -79,7 +79,6 @@ impl ForkDraft {
         )
     }
 
-    /// "Same as this run" sends neither adapter nor profile; a `""` profile is the ambient config.
     pub fn payload(&self, ctx: &PickerContext) -> Result<Value, String> {
         let fields = self.selection.request(ctx)?;
         let mut payload = Map::new();
@@ -124,7 +123,6 @@ mod tests {
                 },
                 ..Default::default()
             }],
-            // The machine's own sign-in: a candidate, never an option.
             found: vec![HarnessInstance {
                 account: Some("me@example.com".into()),
                 ..Default::default()
@@ -258,7 +256,6 @@ mod tests {
                 "model": "claude/default",
             })
         );
-        // A harness named without an account is not a choice any more.
         let refused = with_ctx(&draft.clone(), &ws, &fleet, |ctx| {
             draft
                 .selection

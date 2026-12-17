@@ -85,14 +85,12 @@ impl CanvasScreen {
             ..ticket.clone()
         });
         let title = ticket.title.clone();
-        // Keeps the application canvas's view for the way back.
         let app_view = match self.ticket.take() {
             Some(open) => open.app_view,
             None => (self.viewport, self.fitted),
         };
         self.fitted = false;
         self.drag = None;
-        // The isolated board is smaller (header and banner): fit to its own bounds once painted.
         self.bounds.set(None);
         self.ticket = Some(OpenTicket {
             id: id.clone(),
@@ -213,7 +211,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// Never reaches the application canvas.
     pub(super) fn move_on_ticket(
         &mut self,
         ops: Vec<serde_json::Value>,
@@ -268,7 +265,6 @@ impl CanvasScreen {
         );
     }
 
-    /// The server pins it as the design ticket's spec on its feature ticket; on refusal the reason stays with a retry and the choice is kept.
     fn approve(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(open)) = (self.project.clone(), self.ticket.as_mut()) else {
             return;
@@ -310,7 +306,6 @@ impl CanvasScreen {
         cx.notify();
     }
 
-    /// The server stops the sub-agent, gives it a fresh conversation and empties the isolated canvas.
     fn reset_ticket(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(open)) = (self.project.clone(), self.ticket.as_mut()) else {
             return;
@@ -484,7 +479,6 @@ impl CanvasScreen {
         list
     }
 
-    /// The board lends the page out while it draws, so it passes the tickets.
     pub(super) fn render_view_label(
         here: &[&Ticket],
         frame: &str,
@@ -670,7 +664,6 @@ impl CanvasScreen {
         zoom: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Canvas chrome: it stays legible rather than growing with the screens.
         let chrome = zoom.clamp(0.6, 1.25);
         let id = frame.to_owned();
         let choose_id = id.clone();

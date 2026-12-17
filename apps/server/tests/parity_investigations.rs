@@ -25,7 +25,6 @@ fn scrub(value: &Value) -> Value {
 }
 
 async fn seed(db: &PgPool) {
-    // Pin `rt_local`'s platform so a recording made on any machine matches.
     wait_for(db, "select count(*) = 1 from runtimes where id = 'rt_local'").await;
     sqlx::query("update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'").execute(db).await.unwrap();
     for statement in [
@@ -267,7 +266,6 @@ async fn watch_output(server: &Server, watch: &str, since: u64, until_stopped: b
     for _ in 0..100 {
         let answer = live(server, "output", json!({ "watchId": watch, "since": since })).await;
         if !until_stopped || answer["body"]["result"]["state"] == "stopped" {
-            // A stopped watch records its call just after; the next step must not overtake it.
             tokio::time::sleep(SETTLE).await;
             return answer;
         }

@@ -1,7 +1,3 @@
-//! The one definition of "needs action": each variant, what a person can do about it, and every wait of a
-//! ticket or workstream as one record. The ticket, Engineering, the board, the sidebar and the PM read this;
-//! none derives the state itself.
-
 use serde_json::{json, Value};
 
 use crate::discovery::{discovery_attention, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DISCOVERY_OPEN_STATUSES};
@@ -119,8 +115,6 @@ impl Variant {
         }
     }
 
-    /// Everything a person may do about this variant, primary first; [`NeedsAction::actions`] is the
-    /// subset one wait offers.
     pub fn actions(self) -> &'static [Action] {
         match self {
             Variant::OpenQuestion => &[Action::Answer],
@@ -133,7 +127,6 @@ impl Variant {
         }
     }
 
-    /// The variant an open discovery state asks for; `failed` is a discovery that could not run.
     pub fn of_discovery(status: &str, failed: bool) -> Option<Self> {
         Some(match (status, failed) {
             ("blocked", _) => Variant::MissingAccess,
@@ -146,14 +139,12 @@ impl Variant {
     }
 }
 
-/// One attention item a workstream holds, as the control plane derived it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wait {
     pub workstream: String,
     pub id: String,
     pub kind: String,
     pub action: String,
-    /// Empty when the item is not an approval.
     pub approval_action: String,
     pub dedupe_key: String,
     pub title: String,
@@ -180,7 +171,6 @@ impl Wait {
             || matches!(self.approval_action.as_str(), DISCOVERY_ACCESS_ACTION | DISCOVERY_CHOICE_ACTION)
     }
 
-    /// The open discovery state a discovery clarification stands for, read from the title the server gave it.
     fn discovery_status(&self) -> Option<&'static str> {
         if !self.dedupe_key.starts_with("discovery:") {
             return None;
@@ -209,7 +199,6 @@ impl Wait {
     }
 }
 
-/// An open discovery on a ticket.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiscoveryWait {
     pub status: String,
@@ -217,7 +206,6 @@ pub struct DiscoveryWait {
     pub label: String,
 }
 
-/// A workstream of a ticket.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskRun {
     pub id: String,
@@ -226,20 +214,15 @@ pub struct TaskRun {
     pub updated_at: String,
 }
 
-/// What a ticket's needs-action list is read from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskState {
-    /// Only while discovery is open.
     pub discovery: Option<DiscoveryWait>,
-    /// The label of an investigation that cannot reach where the failure happens.
     pub investigation_blocked: Option<String>,
     pub workstreams: Vec<TaskRun>,
-    /// Every attention item of the ticket's open workstreams.
     pub waits: Vec<Wait>,
 }
 
 impl TaskState {
-    /// From a project task view and the workstream views that hold its attention items.
     pub fn of_json(task: &Value, workstreams: &[Value]) -> Self {
         let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
         let design = text(task, "kind") == "design";
@@ -283,20 +266,14 @@ impl TaskState {
     }
 }
 
-/// What a person has to do about one wait.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NeedsAction {
     pub variant: Variant,
     pub headline: String,
-    /// What the person has to do, in a sentence.
     pub needed: String,
-    /// The workstream that asked, when there is one to open.
     pub workstream: Option<String>,
-    /// The attention entry in that workstream's Activity, when one exists.
     pub attention: Option<String>,
-    /// Discovery and investigation hold the ticket back; nothing is implemented.
     pub gates_work: bool,
-    /// What this wait offers, from [`Variant::actions`], primary first.
     pub actions: Vec<Action>,
 }
 
@@ -313,7 +290,6 @@ fn discovery_needed(status: &str, failed: bool) -> &'static str {
     }
 }
 
-/// Which of the variant's actions this wait can take.
 fn offered(variant: Variant, wait: Option<&Wait>, discovery: bool) -> Vec<Action> {
     let action = wait.map_or("", |wait| wait.action.as_str());
     variant
@@ -359,8 +335,6 @@ impl NeedsAction {
     }
 }
 
-/// Everything that waits on a person for this ticket, one item per wait, gates first. A discovery item
-/// points at the run that asked; nothing is listed twice.
 pub fn of_task(task: &TaskState) -> Vec<NeedsAction> {
     let newest = || task.workstreams.iter().max_by(|a, b| a.updated_at.cmp(&b.updated_at)).map(|ws| ws.id.clone());
     let mut list = Vec::new();
@@ -416,12 +390,10 @@ pub fn of_task(task: &TaskState) -> Vec<NeedsAction> {
     list
 }
 
-/// The state that holds the ticket back, if any.
 pub fn gate(task: &TaskState) -> Option<NeedsAction> {
     of_task(task).into_iter().find(|item| item.gates_work)
 }
 
-/// Every wait of one workstream, as the sidebar and Activity list them.
 pub fn of_workstream(workstream: &str, attentions: &[Value]) -> Vec<NeedsAction> {
     attentions.iter().map(|attention| NeedsAction::of_wait(&Wait::of_json(workstream, attention))).collect()
 }

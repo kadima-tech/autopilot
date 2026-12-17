@@ -16,16 +16,13 @@ use std::rc::Rc;
 
 pub const CONTEXT: &str = "Terminal";
 
-/// Bound in the terminal's context so these keys reach the shell instead of the app.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("escape", NoAction {}, Some(CONTEXT))]
 }
 
 const FONT_SIZE: f32 = 12.;
 const LINE_HEIGHT: f32 = 16.;
-/// Inner padding on each side, border included.
 const PADDING: f32 = 7.;
-/// (cols, rows) before the panel has been drawn.
 const FIRST_GRID: (u16, u16) = (100, 30);
 
 struct Session {
@@ -44,7 +41,6 @@ pub struct TerminalPanel {
     scopes: Vec<(TerminalScope, String)>,
     scope: usize,
     sessions: Vec<Session>,
-    /// The first of the scope's sessions when unset.
     active: Option<String>,
     listed: HashSet<TerminalScope>,
     opening: bool,
@@ -259,7 +255,6 @@ impl TerminalPanel {
         };
         match update {
             TerminalUpdate::Snapshot { data, info } => {
-                // A reconnect replays the scrollback onto a fresh screen.
                 let (cols, rows) = session.screen.size();
                 session.screen = Screen::new(cols, rows);
                 session.screen.feed(&data);
@@ -319,7 +314,6 @@ impl TerminalPanel {
                     }
                 }
             } else if keystroke.key == "c" {
-                // There is no selection to copy yet; copy what the screen shows.
                 let shown = self.sessions[ix].screen.text();
                 cx.write_to_clipboard(ClipboardItem::new_string(shown));
                 cx.stop_propagation();
@@ -559,7 +553,6 @@ fn paint(paint: Paint, default: u32) -> Hsla {
     }
 }
 
-/// One text line per row keeps the monospace grid aligned.
 fn row(runs: &[Run]) -> AnyElement {
     let base = theme().base;
     let mut line = String::new();

@@ -212,7 +212,6 @@ impl NewTaskDialog {
         cx.notify();
     }
 
-    /// Enter in the objective inserts a newline instead of submitting.
     fn objective_enter(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         if self.objective.read(cx).is_composing() {
             return;

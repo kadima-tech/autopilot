@@ -1,5 +1,3 @@
-//! A library so a build can add plugins: `scripts/plugins.mjs` generates a binary that calls [`run`] with the installed plugins.
-
 mod bug_report;
 mod capture;
 mod control;
@@ -74,9 +72,7 @@ fn parse_args() -> Result<Options, String> {
             "--open-new-task" => open_new_task = true,
             "--open-task" => open_task = Some(value("--open-task")?),
             "--open-settings" => open_settings = Some(value("--open-settings")?),
-            // `check` checks for real; any other state shows a fixed one.
             "--open-updates" => open_updates = Some(value("--open-updates")?),
-            // `none`, or a failed call as JSON.
             "--open-bug-report" => {
                 let call = value("--open-bug-report")?;
                 open_bug_report = Some(match call.as_str() {
@@ -103,13 +99,11 @@ fn parse_args() -> Result<Options, String> {
             }
             "--tab" => show_changes = Some(value("--tab")? == "changes"),
             "--state" => state = Some(PathBuf::from(value("--state")?)),
-            // A layout view id; an unknown one opens the default.
             "--screen" => screen = Some(ViewId::new(value("--screen")?)),
             "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // Dropped from the environment so a spawned helper does not inherit the operator token.
     let token = std::env::var(API_TOKEN_ENV).ok();
     std::env::remove_var(API_TOKEN_ENV);
     Ok(Options {
@@ -262,7 +256,6 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 let _ = window.update(cx, |view, _, cx| view.toggle_voice(cx));
             }
             if open_new_task {
-                // Opens after the first load: the dialog lists the projects the window has read.
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                     let _ = window.update(cx, |view, window, cx| view.open_new_task(window, cx));
@@ -277,7 +270,6 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 .detach();
             }
             if let Some(call) = open_bug_report {
-                // Opens after the machines are read: the report names this computer's runtime.
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                     let _ = window.update(cx, |view, window, cx| view.report_bug(call, window, cx));
@@ -316,7 +308,6 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
             .detach();
 
             if control {
-                // The view may have restored another screen from its state file.
                 let screen = window
                     .read_with(cx, |view, _| view.screen())
                     .unwrap_or_else(|_| ViewId::engineering());

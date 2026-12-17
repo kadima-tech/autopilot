@@ -1,5 +1,3 @@
-//! Embedded PGlite is native PostgreSQL 17 in `pgdata-native`; the WebAssembly install's PostgreSQL 18 `pgdata` is never written.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -35,7 +33,6 @@ pub fn has_unmoved_wasm_data(data_dir: &Path) -> bool {
     data_dir.join(WASM_DIR).join("PG_VERSION").is_file() && !native_dir(data_dir).join("PG_VERSION").is_file()
 }
 
-/// The pid is checked to still be a postgres before it is stopped, since pids get reused.
 async fn stop_orphan_postmaster(dir: &Path) {
     let Ok(contents) = std::fs::read_to_string(dir.join("postmaster.pid")) else { return };
     let Some(pid) = contents.lines().next().and_then(|line| line.trim().parse::<i32>().ok()) else { return };
@@ -60,18 +57,14 @@ async fn stop_orphan_postmaster(dir: &Path) {
     eprintln!("[server] the old database process (pid {pid}) did not stop; starting may fail");
 }
 
-/// The caller holds the data-directory lock.
 async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     stop_orphan_postmaster(dir).await;
     crate::pglite_runtime::repair();
     let mut options = MultiProcessOptions {
-        // Its own pool serves only the crate's direct API, which nothing here uses.
         max_connections: 1,
-        // Room for this server's pool, the plugin host's connections and a few tools at once.
         extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
         ..MultiProcessOptions::default()
     };
-    // Skip damaged pages after an unclean shutdown instead of refusing every query.
     if std::env::var("AUTOPILOT_DB_RECOVERY").as_deref() == Ok("1") {
         eprintln!("[db] recovery mode: damaged pages will be zeroed");
         options.start_params =
@@ -136,7 +129,6 @@ impl Database {
     }
 }
 
-/// Indexes go last: one may name a column only a migration adds.
 pub async fn apply_schema(pool: &PgPool) -> Result<()> {
     use autopilot_contracts::database::{migrations, split_schema, SCHEMA};
     let (tables, indexes) = split_schema(SCHEMA);
@@ -231,7 +223,6 @@ pub fn stored_object(value: Option<serde_json::Value>) -> serde_json::Map<String
     }
 }
 
-/// Postgres' text form of a binary `numeric`.
 fn numeric_text(bytes: &[u8]) -> Option<String> {
     let word = |at: usize| bytes.get(at..at + 2).map(|pair| i16::from_be_bytes([pair[0], pair[1]]));
     let (count, weight, sign, scale) = (word(0)? as usize, word(2)? as i64, word(4)? as u16, word(6)? as usize);
@@ -261,7 +252,6 @@ fn numeric_text(bytes: &[u8]) -> Option<String> {
     Some(text)
 }
 
-/// `bigint` and `numeric` as strings, `json` parsed, timestamps as ISO strings.
 pub fn node_row(row: &sqlx::postgres::PgRow) -> serde_json::Map<String, serde_json::Value> {
     use serde_json::{json, Value};
     use sqlx::{Column, Row, TypeInfo, ValueRef};

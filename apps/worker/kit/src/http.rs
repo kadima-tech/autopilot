@@ -5,14 +5,12 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FetchJsonResult {
-    /// 0 when no response arrived.
     pub status: u16,
     pub body: Value,
     pub retry_after: Option<String>,
     pub error: Option<String>,
 }
 
-/// Uses the OS trust store.
 pub fn client() -> &'static reqwest::Client {
     static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
         reqwest::Client::builder().user_agent(concat!("autopilot-worker/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default()
@@ -20,7 +18,6 @@ pub fn client() -> &'static reqwest::Client {
     &CLIENT
 }
 
-/// Never fails; `sanitize_network_errors` hides transport messages, which can echo request details.
 pub async fn fetch_json(url: &str, headers: &[(String, String)], timeout: Duration, sanitize_network_errors: bool) -> FetchJsonResult {
     let mut request = client().get(url).timeout(timeout);
     for (name, value) in headers {

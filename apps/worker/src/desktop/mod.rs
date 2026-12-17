@@ -1,5 +1,3 @@
-//! A run's virtual desktop (`desktop.exec`); a desktop that cannot start fails and says why, never falling back to the user's screen.
-
 mod guest;
 mod kept;
 pub(crate) mod linux;
@@ -24,16 +22,12 @@ use tokio::process::Child;
 use linux::Runtime;
 use tart::Tart;
 
-/// How much of a guest command's output goes back to the agent.
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
-/// How long a macOS desktop may take to boot and sign in.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(240);
 
-/// How long a Linux desktop's screen may take to come up.
 const LINUX_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Every desktop a worker starts, of any kind, is named `autopilot-desktop-<run>`.
 pub const NAME_PREFIX: &str = "autopilot-desktop-";
 
 pub fn desktop_name(run_id: &str) -> String {
@@ -54,9 +48,7 @@ struct Desktop {
 }
 
 enum Guest {
-    /// `process` is `tart run`, killed with the desktop.
     Mac { ip: String, process: Box<Child> },
-    /// `host` is this computer's address as seen from inside the desktop.
     Linux { runtime: Runtime, host: String },
 }
 
@@ -68,7 +60,6 @@ impl Desktop {
         }
     }
 
-    /// `Some(reason)` when the desktop stopped on its own.
     async fn gone(&mut self) -> Option<String> {
         match &mut self.guest {
             Guest::Mac { process, .. } => process.try_wait().ok().flatten().map(|status| status.to_string()),
@@ -76,7 +67,6 @@ impl Desktop {
         }
     }
 
-    /// Runs as the desktop's user.
     async fn run_script(&self, script: &str, timeout: Duration) -> Result<CommandOutput> {
         match &self.guest {
             Guest::Mac { ip, .. } => {
@@ -97,9 +87,7 @@ impl Desktop {
 
 #[derive(Default)]
 struct RunEntry {
-    /// Shared into the desktop read-only.
     worktree: Option<PathBuf>,
-    /// Its desktop is kept for it when the run ends.
     workstream: Option<String>,
     desktop: Option<Desktop>,
 }
@@ -123,7 +111,6 @@ pub async fn register_run(run_id: &str, workstream_id: &str, worktree: &Path) {
     kept::reopen(workstream_id);
 }
 
-/// A Linux desktop is suspended and kept for the user to try the work in; any other is stopped and deleted.
 pub async fn release_run(run_id: &str) -> Option<String> {
     let entry = runs().lock().unwrap_or_else(|p| p.into_inner()).remove(run_id)?;
     let mut run = entry.lock().await;
@@ -212,7 +199,6 @@ fn done(detail: impl Into<String>) -> Done {
     Done { output: detail.clone(), detail, ..Default::default() }
 }
 
-/// A control plane from before kinds sends none and meant macOS.
 fn request_kind(request: &DesktopExec) -> Result<DesktopKind> {
     if request.kind.is_empty() {
         return Ok(DesktopKind::MacOs);
@@ -325,7 +311,6 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
 }
 
 async fn start(run: &mut RunEntry, run_id: &str, kind: DesktopKind, image: &str) -> Result<Done> {
-    // A fresh desktop replaces what an earlier run of the workstream left kept.
     if let Some(workstream) = run.workstream.clone() {
         kept::delete(&[workstream]).await;
     }
@@ -373,7 +358,6 @@ fn share_root(kind: DesktopKind) -> String {
     }
 }
 
-/// A failure is reported once and then forgotten, so the next start tries again.
 fn preparing(status: Option<Result<String, String>>, start: impl FnOnce(), forget: impl FnOnce()) -> Result<String, String> {
     match status {
         None => {
@@ -405,7 +389,6 @@ async fn start_linux(name: &str, kind: DesktopKind, image: &str, worktree: Optio
         let size = if image == VIRTUAL_DESKTOP_LINUX_IMAGE { "a one-off build of about 1 GB, a few minutes; " } else { "" };
         still_preparing(&tag, size, progress)?;
     }
-    // A desktop with this name can only be an earlier attempt of this run.
     runtime.destroy(name).await;
     let password = linux::screen_password();
     let booted = async {
@@ -443,7 +426,6 @@ async fn start_mac(name: &str, image: &str, worktree: Option<&Path>) -> Result<D
     if running.len() >= MACOS_GUEST_LIMIT {
         bail!(tart::limit_refusal(MACOS_GUEST_LIMIT, &running.join(", ")));
     }
-    // A machine with this name can only be an earlier attempt of this run.
     tart.destroy(name).await;
     tart.clone_image(image, name).await?;
     match boot_mac(&tart, name, image, worktree).await {
@@ -481,7 +463,6 @@ async fn boot_mac(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>)
     let vnc = tokio::select! {
         at = endpoint.recv() => at,
         status = process.wait() => {
-            // Give the readers a moment to collect what it printed.
             tokio::time::sleep(Duration::from_millis(200)).await;
             let said = printed.lock().unwrap_or_else(|p| p.into_inner()).clone();
             if let Some(limit) = tart::limit_message(&said, MACOS_GUEST_LIMIT) {
@@ -690,7 +671,6 @@ mod tests {
         assert_eq!(desktop_name("run/../x"), "autopilot-desktop-run----x");
     }
 
-    /// `AUTOPILOT_DESKTOP_LIVE=<dir with an executable named app>`, `AUTOPILOT_DESKTOP_KIND` (macos default, container, microvm); run with `--ignored`.
     #[tokio::test]
     #[ignore]
     async fn live_desktop() {
@@ -716,7 +696,6 @@ mod tests {
             std::fs::write(&path, base64::engine::general_purpose::STANDARD.decode(data).unwrap()).unwrap();
             eprintln!("wrote {}", path.display());
         };
-        // The first start prepares the image in the background; ask again until it is there.
         let begun = Instant::now();
         let started = loop {
             let started = handle(&call("start", json!({}), 600_000)).await;
@@ -748,7 +727,6 @@ mod tests {
             shot(&handle(&call("screenshot", json!({}), 120_000)).await, "desktop-live-2.png");
         }
         if let Ok(text) = std::env::var("AUTOPILOT_DESKTOP_TYPE") {
-            // e.g. `open -a TextEdit` so the text lands somewhere visible.
             if let Ok(command) = std::env::var("AUTOPILOT_DESKTOP_TYPE_INTO") {
                 assert!(handle(&call("exec", json!({ "command": command }), 60_000)).await.ok);
                 tokio::time::sleep(Duration::from_secs(5)).await;
@@ -773,7 +751,6 @@ mod tests {
         assert!(!left.contains(&name), "the desktop is deleted");
     }
 
-    /// Needs both macOS guest slots taken; run with `--ignored`.
     #[tokio::test]
     #[ignore]
     async fn live_guest_limit() {

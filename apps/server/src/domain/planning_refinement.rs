@@ -16,7 +16,6 @@ use crate::domain::tool_input::{self, Fields};
 
 const DRAFT_FIELDS: [&str; 7] = ["title", "outcome", "boundaries", "acceptanceCriteria", "status", "designDecision", "designReason"];
 
-/// The same content in the same session is the same draft.
 fn refine_request_key(action: &Map<String, Value>) -> String {
     let digest = Sha256::digest(js::stringify(&Value::Object(action.clone())).as_bytes());
     format!("refine:{}", digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
@@ -30,7 +29,6 @@ async fn breakout_for(db: &PgPool, conversation_id: &str) -> Result<Option<Plann
     planning::breakout_for_conversation(db, conversation_id).await
 }
 
-/// Never from another breakout.
 pub async fn open_breakout(p: &Planning<'_>, parent_id: &str, input: &Value) -> Result<PlanningBreakout> {
     let db = p.db();
     let parent = conversation(db, parent_id).await?;
@@ -65,7 +63,6 @@ pub async fn open_breakout(p: &Planning<'_>, parent_id: &str, input: &Value) -> 
     breakout(db, &breakout_id).await?.ok_or_else(|| thrown("Could not open the breakout."))
 }
 
-/// Nothing is applied.
 pub async fn return_breakout(p: &Planning<'_>, breakout_id: &str, input: &Value) -> Result<PlanningBreakout> {
     let db = p.db();
     let row: Option<(String, String, String, String, String)> =
@@ -114,7 +111,6 @@ pub async fn return_breakout(p: &Planning<'_>, breakout_id: &str, input: &Value)
     breakout(db, breakout_id).await?.ok_or_else(|| thrown("Breakout not found"))
 }
 
-/// Refused when none can be refined.
 async fn refinement_notes(db: &PgPool, project_id: &str, scope: Option<&[String]>) -> Result<Vec<autopilot_contracts::views::ProjectNoteView>> {
     let notes = refinement::scope_notes_for_refinement(db, project_id, scope).await?.map_err(thrown)?;
     if notes.is_empty() {
@@ -144,7 +140,6 @@ fn session_notes(session: &NoteRefinementSession) -> Value {
     )
 }
 
-/// Named after the first note.
 async fn create_working_session(p: &Planning<'_>, parent: &Conversation, notes: &[(String, String, String, bool)]) -> Result<Value> {
     let db = p.db();
     let title = format!(
@@ -171,7 +166,6 @@ async fn create_working_session(p: &Planning<'_>, parent: &Conversation, notes: 
     Ok(json!({ "breakout": opened, "session": current }))
 }
 
-/// Moves one inline session and its drafts to a breakout under its PM thread.
 async fn hand_off(p: &Planning<'_>, parent: &Conversation, session_id: &str) -> Result<Value> {
     let db = p.db();
     let project_id = &parent.project_id;
@@ -248,7 +242,6 @@ async fn open_working_session(p: &Planning<'_>, parent: &Conversation, open: &Op
     hand_off(p, parent, &open.id).await
 }
 
-/// Or opens the one that already holds these notes.
 pub async fn start_refinement_session(p: &Planning<'_>, parent_id: &str, input: &Value) -> Result<Value> {
     let mut fields = Fields::new(Some(input).filter(|input| !input.is_null()));
     let note_ids = note_id_list(&mut fields, "noteIds", 50)?;
@@ -341,7 +334,6 @@ fn draft_from_value(value: Option<&Value>, path: &str, fields: &mut Fields<'_>) 
     }
 }
 
-/// Pending, in this session, not mid-approval.
 async fn pending_draft(db: &PgPool, c: &Conversation, session_id: &str, action_id: &str) -> Result<Map<String, Value>> {
     let row: Option<(String, Value)> = sqlx::query_as("select status, action from planning_actions where id=$1 and conversation_id=$2").bind(action_id).bind(&c.id).fetch_optional(db).await?;
     let Some((status, action)) = row else { return Err(thrown("That draft is not part of this refinement session.")) };
@@ -356,7 +348,6 @@ async fn pending_draft(db: &PgPool, c: &Conversation, session_id: &str, action_i
     Ok(serde_json::to_value(parsed)?.as_object().cloned().unwrap_or_default())
 }
 
-/// The session as it is now.
 async fn draft_result(db: &PgPool, project_id: &str, c: &Conversation, session_id: &str, mut result: Map<String, Value>) -> Result<Value> {
     refinement::refresh_refinement_session_state(db, session_id).await?;
     changed(db, project_id, &c.id).await?;
@@ -365,7 +356,6 @@ async fn draft_result(db: &PgPool, project_id: &str, c: &Conversation, session_i
     Ok(json!({ "ok": true, "result": result }))
 }
 
-/// Only a draft for a new ticket can be split or merged.
 fn draft_from(before: &Map<String, Value>, draft: &Map<String, Value>) -> Result<Map<String, Value>> {
     if before.get("intent").and_then(Value::as_str) != Some("create") {
         return Err(thrown("Only a draft for a new ticket can be split or merged; an update targets one linked ticket."));
@@ -377,7 +367,6 @@ fn draft_from(before: &Map<String, Value>, draft: &Map<String, Value>) -> Result
     Ok(proposal)
 }
 
-/// One pending refine_note proposal per draft; validates the whole set first.
 async fn propose_refinement(db: &PgPool, t: &Turn, c: &Conversation, session: &NoteRefinementSession, proposals: &[Map<String, Value>]) -> Result<Value> {
     let project_id = &t.project_id;
     let mut prepared = Vec::new();
@@ -476,7 +465,6 @@ fn ids_of(answer: &Value) -> Vec<String> {
     answer.pointer("/result/actionIds").and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
-/// Each through the same path as a single card.
 pub async fn decide_refinement(p: &Planning<'_>, conversation_id: &str, session_id: &str, approve: bool, action_ids: Option<&[String]>) -> Result<Value> {
     let db = p.db();
     let c = conversation(db, conversation_id).await?;

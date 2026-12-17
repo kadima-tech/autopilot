@@ -1,4 +1,3 @@
-// These routes take a run's or chat turn's own token, which the control plane hands only to an approved worker with a lease, so this test is that worker.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -18,7 +17,6 @@ import {
 import { contract } from "./harness";
 import { connectWorker } from "./worker";
 
-/** An 8x8 RGB gradient: a real image, not the blank frame the image tool refuses. */
 function gradientPng(): string {
   const chunk = (type: string, data: Buffer) => {
     const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
@@ -46,7 +44,6 @@ function gradientPng(): string {
   ]).toString("base64");
 }
 
-/** A git repository with one commit, to give the project a second repository. */
 function tempRepository(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), "autopilot-agent-repo-"));
   const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost" };
@@ -58,7 +55,6 @@ function tempRepository(): string {
 }
 
 test("agent endpoints answer as documented", async (t) => {
-  // The subscription account's vendor token endpoint: it issues an access token until told to refuse.
   let refuseRefresh = false;
   const vendor = createServer((req, res) => {
     req.resume();
@@ -124,7 +120,6 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, body: {}, token: "not-a-voice-token" })).status, 401);
   assert.equal((await api.call("post", "/api/broker/mint", { body: { token: "not-a-capability" } })).status, 401);
 
-  // A second repository first, so the engineering run may switch to it.
   await api.run("project.addRepository", { projectId: "proj_notes", name: "billing", sourcePath: secondRepo });
 
   const worker = await connectWorker(t, api, {
@@ -145,8 +140,6 @@ test("agent endpoints answer as documented", async (t) => {
     tokenEndpoint,
   } });
 
-  // An engineering run on a ticket (so discovery applies), a PM turn and a voice turn.
-  // The project tests apps in a virtual desktop (opt-in), so the run gets the desktop tool.
   await api.run("project.update", { projectId: "proj_notes", configuration: { virtualDesktop: { enabled: true } } });
   const ticket = await api.run("projectTask.create", { projectId: "proj_notes", title: "Add note tags" });
   const ticketId: string = ticket.taskId;
@@ -262,13 +255,11 @@ test("agent endpoints answer as documented", async (t) => {
   assert.equal((await api.call("post", "/api/agent/tools/release", { token: releaseToken, body: check })).status, 200);
   assert.equal((await api.call("post", "/api/agent/tools/release", { token: releaseToken, body: { input: { kind: "outcome", state: "released" } } })).status, 400, "an outcome names what happened");
 
-  // A plugin tool: granted to the PM, not to an engineering run.
   assert.equal((await api.call("post", "/api/agent/tools/call/{key}", { params: { key: searchTool }, token, body: { input: { query: "billing" } } })).status, 403);
   assert.equal((await api.call("post", "/api/agent/tools/call/{key}", { params: { key: searchTool }, token: pmToken, body: { input: { query: "billing" } } })).status, 200);
 
   assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: { tool: "context", input: { query: "tags" } } })).status, 200);
   assert.equal((await api.call("post", "/api/planning/tools", { token: pmToken, body: { tool: "context", input: { owner: "me" } } })).status, 400);
-  // A harness hook on a chat turn asks with the turn's token.
   assert.equal((await api.call("post", "/api/agent/tools/approval", { token: pmToken, body: { tool: "Bash", input: { command: "gh pr create --fill" } } })).status, 200);
 
   assert.equal((await api.call("post", "/api/voice/tools/{key}", { params: { key: "status" }, token: voiceToken, body: {} })).status, 200);

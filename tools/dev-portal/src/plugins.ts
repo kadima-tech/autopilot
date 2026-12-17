@@ -1,7 +1,3 @@
-/**
- * The plugin references: the manifest format (the contracts in
- * `crates/contracts/src/workspace.rs`) and the plugins in this repository.
- */
 import { CONTRACTS_SOURCE, component, contracts } from "./contracts";
 import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
@@ -22,13 +18,11 @@ export interface PluginManifest {
 }
 
 export interface PluginFolder {
-  /** The folder, such as `plugins/linear`. */
   folder: string;
   file: string;
   manifest: PluginManifest;
 }
 
-/** Every plugin manifest in the repository: the built-in plugins and the examples. Invalid ones are problems. */
 export function readPluginFolders(problems: Problem[] = []): PluginFolder[] {
   const found: PluginFolder[] = [];
   const candidates = [

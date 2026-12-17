@@ -100,7 +100,6 @@ async fn forge_answers_as_recorded() {
             ("GH_TOKEN", ""),
             ("GITHUB_OAUTH_CLIENT_ID", ""),
             ("GITHUB_CLIENT_ID", ""),
-            // No poller may read a forge between the steps.
             ("AUTOPILOT_CHANGE_SYNC_MS", "0"),
             ("CI_RESPONDER_POLL_MS", "0"),
         ],
@@ -154,7 +153,6 @@ async fn tool(check: &mut Check<'_>, key: &str, token: Option<&str>, body: Optio
     check.observe(&format!("POST {path} as {}", token.unwrap_or("nobody")), body, (status, answer));
 }
 
-/// A CI reading is recorded after the answer; the next step must not race it.
 async fn recorded() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 }
@@ -172,7 +170,6 @@ async fn seed(db: &sqlx::PgPool) {
            ('repo_hub', 'proj_forge', 'hub', '/tmp/hub', 'https://github.com/acme/hub.git', 'main', 1, now() - interval '3 minutes'),
            ('repo_local', 'proj_forge', 'local', '/tmp/local', null, 'trunk', 2, now() - interval '2 minutes'),
            ('repo_denied', 'proj_forge', 'denied', '/tmp/denied', 'git@gitlab.example.test:acme/denied.git', 'main', 3, now() - interval '1 minute')",
-        // `backlog`: the CI watch reads no workstream between the steps.
         "insert into workstreams (id, project_id, title, branch, repo_id, status, pr_number, pr_url, head_sha) values
            ('ws_lab', 'proj_forge', 'Lab', 'feature', 'repo_lab', 'backlog', 7, null, 'old999'),
            ('ws_gone', 'proj_forge', 'Gone', 'gone', 'repo_lab', 'backlog', 8, null, null),
@@ -204,7 +201,6 @@ async fn seed(db: &sqlx::PgPool) {
 async fn tools(server: &Server, db: &sqlx::PgPool, hello: &Path) -> Vec<String> {
     let mut check = Check::new(server, TOOLS);
     let install = command("plugin.install", json!({ "source": { "kind": "path", "path": hello.display().to_string() } }));
-    // Only the outcome is held: the workspace it answers with is `parity_plugins.rs`'s to check.
     let (status, answer) = check.server.call("POST", "/api/commands", Some(&install)).await;
     check.observe("installing Hello", None, (status, json!({ "ok": answer["ok"] })));
     for (lease, role) in [("lease_pinned", "engineering"), ("turn_pm", "pm")] {

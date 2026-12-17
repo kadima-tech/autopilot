@@ -1,5 +1,3 @@
-//! The server owns the wording and the rules; nothing here starts, splits or implements.
-
 use crate::design::{DiscoveryPackage, ProjectTask, TaskDiscovery};
 use serde_json::{json, Value};
 
@@ -55,7 +53,6 @@ pub fn options_line(discovery: &TaskDiscovery) -> String {
     format!("{found} Implementation waits for your choice: choose an approach, or write your own.")
 }
 
-/// `number` `None` means the user's own approach in `text`.
 pub fn choose_payload(task_id: &str, number: Option<u32>, text: &str) -> Result<Value, &'static str> {
     let text = text.trim();
     let mut payload = json!({ "taskId": task_id });

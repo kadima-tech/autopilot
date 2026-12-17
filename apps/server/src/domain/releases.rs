@@ -1,5 +1,3 @@
-//! The release agent: the user's press is the decision to release, and the agent holds only the project's grants, never the user's own logins.
-
 use anyhow::Result;
 use autopilot_contracts::commands::{CommandInput, TaskCreate};
 use autopilot_contracts::domain::Risk;
@@ -26,7 +24,6 @@ use crate::stream;
 
 pub const COMMANDS: &[&str] = &["release.start"];
 
-/// The playbook entry that holds the release runbook.
 pub const RUNBOOK_FIELD: &str = "release";
 pub const REPORT_TOOL: &str = "release.report";
 
@@ -129,12 +126,10 @@ Do not commit to this branch or open a pull request: a release changes nothing i
     )
 }
 
-/// A release that is still running, or why one cannot start.
 async fn running_release(db: &PgPool, project_id: &str) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar("select id from environment_releases where project_id = $1 and status = 'running' limit 1").bind(project_id).fetch_optional(db).await
 }
 
-/// A running release whose agent has no run left that could report fails, saying so.
 pub async fn settle_abandoned(db: &PgPool, project_id: &str) -> sqlx::Result<()> {
     sqlx::query(
         "update environment_releases r
@@ -152,7 +147,6 @@ pub async fn settle_abandoned(db: &PgPool, project_id: &str) -> sqlx::Result<()>
     Ok(())
 }
 
-/// What one start names: who pressed, what they confirmed and the candidate they saw.
 pub struct StartInput<'a> {
     pub project_id: &'a str,
     pub environment_id: Option<&'a str>,
@@ -162,7 +156,6 @@ pub struct StartInput<'a> {
     pub commit: Option<&'a str>,
 }
 
-/// Records the release with the status read before it.
 pub async fn start(reach: &Reach<'_>, input: &StartInput<'_>) -> Result<Result<ReleaseView, String>> {
     let db = reach.db;
     let Some(runbook) = runbook(db, input.project_id).await? else { return Ok(Err(NO_RUNBOOK.into())) };
@@ -184,7 +177,6 @@ pub async fn start(reach: &Reach<'_>, input: &StartInput<'_>) -> Result<Result<R
         adapter: None,
         model: None,
         profile_id: None,
-        // The press is the approval: a second gate would ask the same question again.
         requires_approval: Some(false),
         attachments: Vec::new(),
         project_task_id: None,
@@ -308,7 +300,6 @@ fn stored_steps(value: Option<Value>) -> Vec<ReleaseStep> {
     }
 }
 
-/// The failed checks of a blocked release, as the ledger's blockers.
 fn blockers_from(steps: &[ReleaseStep], detail: &str) -> Vec<EnvironmentBlocker> {
     let failed: Vec<EnvironmentBlocker> = steps
         .iter()
@@ -327,7 +318,6 @@ fn blockers_from(steps: &[ReleaseStep], detail: &str) -> Vec<EnvironmentBlocker>
     }
 }
 
-/// One check, step or the outcome, on the release this run carries out.
 pub async fn report(db: &PgPool, host: &PluginHost, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
     let run = match tool_run(db, token, "The run has already finished; it cannot report on the release", Some(REPORT_TOOL)).await? {
         Ok(run) => run,
@@ -361,7 +351,6 @@ pub async fn report(db: &PgPool, host: &PluginHost, token: &str, body: &Map<Stri
             (line.clone(), json!({ "releaseId": release_id, "message": format!("Recorded on the release: {line}") }))
         }
         Report::Outcome { status, detail, version, step } => {
-            // The status after is read fresh, not from the reading the release started with.
             environments::forget_readings(&environment_id);
             let ledger = environments::ledger(db, host, &run.project_id).await?;
             if let Some(environment) = ledger.environments.iter().find(|env| env.id == environment_id) {

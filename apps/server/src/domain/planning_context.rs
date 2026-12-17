@@ -16,9 +16,7 @@ use crate::domain::task_worker::planning_settings_from;
 use crate::domain::ticket_history::{self, ChainState, TicketChain};
 use crate::domain::{initiatives, memory, planning, project_mcps, project_tasks, views};
 
-/// How much of a worker's last reply the PM reads.
 const WORKSTREAM_REPLY_EXCERPT: usize = 4000;
-/// A reading not confirmed for this long is stale.
 const REPOSITORY_STALE_AFTER_MS: f64 = 5.0 * 60_000.0;
 const DECISION_WORKSTREAM_STATUSES: &[&str] = &["needs_action", "failed"];
 const CLOSED_TASK_STATUSES: &[&str] = &["done", "cancelled"];
@@ -31,7 +29,6 @@ pub const TURN_BRIEF_HINT: &str = "This is the turn brief: what needs a decision
 
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 
-/// A domain refusal keeps its message; anything else is the platform's fault.
 pub struct ContextError(pub String);
 
 fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
@@ -52,7 +49,6 @@ fn count_key(value: Option<&Value>) -> String {
     js::to_string(value).unwrap_or_else(|| "unknown".into())
 }
 
-/// For the history the brief does not list.
 pub fn count_by(items: &[Value], field: &str) -> Value {
     let mut counts = Map::new();
     for item in items {
@@ -73,7 +69,6 @@ fn reading_freshness(checked_at: Option<String>, attempted_at: Option<String>, e
     })
 }
 
-/// By workstream id.
 pub async fn repository_freshness(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, Map<String, Value>>> {
     let mut result: HashMap<String, Map<String, Value>> = HashMap::new();
     if workstream_ids.is_empty() {
@@ -113,7 +108,6 @@ fn freshness_summary(tracked: &[&Value], trackers: Vec<Value>) -> Value {
     json!({ "oldestCheckedAt": oldest, "staleAfterSeconds": REPOSITORY_STALE_AFTER_MS / 1000.0, "stale": stale, "trackers": trackers })
 }
 
-/// The open workstreams' readings summarised and when each tracker connection last synced.
 async fn project_repository_sync(db: &PgPool, project_id: &str, workstreams: &[Value]) -> sqlx::Result<Value> {
     let trackers = sqlx::query(
         "select provider, name, last_synced_at from project_integrations
@@ -136,7 +130,6 @@ async fn project_repository_sync(db: &PgPool, project_id: &str, workstreams: &[V
     Ok(freshness_summary(&open, trackers))
 }
 
-/// As the forge last reported them; null without a branch or link.
 fn pm_repository(workstream: &Value, freshness: Option<&Map<String, Value>>) -> Value {
     let branch = workstream.get("branch").and_then(Value::as_str).unwrap_or_default();
     let present = |key: &str| workstream.get(key).is_some_and(|value| !value.is_null());
@@ -197,7 +190,6 @@ fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&
     put(&mut out, "projectTaskId", workstream.get("projectTaskId"));
     put(&mut out, "title", workstream.get("title"));
     put(&mut out, "status", workstream.get("status"));
-    // Only a read-only step says so (investigation, discovery, review, debt, background): no change request of its own, finished once it reported.
     put(&mut out, "kind", workstream.get("kind"));
     put(&mut out, "attentions", workstream.get("attentions"));
     out.insert("repository".into(), pm_repository(workstream, freshness));
@@ -221,7 +213,6 @@ fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&
     Value::Object(out)
 }
 
-/// By workstream id.
 pub(crate) async fn latest_workstream_replies(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, String>> {
     if workstream_ids.is_empty() {
         return Ok(HashMap::new());
@@ -244,7 +235,6 @@ pub(crate) async fn latest_workstream_replies(db: &PgPool, workstream_ids: &[Str
     Ok(replies)
 }
 
-/// Each open initiative whole enough to reason about; signed-off ones only counted.
 fn initiatives_for_context(initiatives: &[Value]) -> Value {
     let open: Vec<&Value> = initiatives.iter().filter(|initiative| text(initiative, "status") != "signed_off").collect();
     let views: Vec<Value> = open
@@ -317,7 +307,6 @@ async fn pm_applications(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<Valu
         .collect())
 }
 
-/// Presence of each credential, never a value.
 async fn pm_mcps(db: &PgPool, project_id: &str) -> Result<Map<String, Value>> {
     let mut conn = db.acquire().await?;
     let Some(view) = project_mcps::list_project_mcps(&mut conn, project_id).await? else { return Ok(Map::new()) };
@@ -394,7 +383,6 @@ fn harness_context(harness: &Value, worker_adapter: Option<&str>) -> Value {
     Value::Object(out)
 }
 
-/// `workstreams` are the open workstream views whose attention items the ticket's waits are read from.
 fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::ChainWorkstream>>, workstreams: &[Value]) -> Value {
     let mut out = Map::new();
     for key in ["id", "title", "status", "kind", "applicationId", "needsDesign"] {
@@ -430,7 +418,6 @@ fn task_context(task: &Value, chains: &HashMap<String, Vec<ticket_history::Chain
     Value::Object(out)
 }
 
-/// A design ticket and a ticket whose chain only reported findings land no change, so they are not flagged.
 fn done_without_merged_change(task: &Value, outcome: &Value) -> Option<String> {
     let state = text(outcome, "state");
     let lands_nothing = text(task, "kind") == "design" || state == ChainState::Reported.as_str();
@@ -439,7 +426,6 @@ fn done_without_merged_change(task: &Value, outcome: &Value) -> Option<String> {
     })
 }
 
-/// A domain refusal keeps its message; a fault is reported as a retry.
 pub async fn context(db: &PgPool, project_id: &str, selected_memory: Option<&Value>) -> Result<std::result::Result<Value, ContextError>> {
     match read_context(db, project_id, selected_memory).await {
         Ok(Some(context)) => Ok(Ok(context)),
@@ -639,7 +625,6 @@ async fn read_context(db: &PgPool, project_id: &str, selected_memory: Option<&Va
     Ok(Some(Value::Object(out)))
 }
 
-/// Drop empty fields so a compact index stays compact.
 fn compact(row: &Value) -> Value {
     let Some(map) = row.as_object() else { return row.clone() };
     Value::Object(
@@ -732,7 +717,6 @@ fn harness_account(account: &Value) -> Value {
     ])
 }
 
-/// Open tickets, and the closed ones whose landing is in doubt.
 fn board(tasks: &[Value], counts: Value) -> Value {
     let mut out = json!({
         "counts": counts,
@@ -757,7 +741,6 @@ fn board(tasks: &[Value], counts: Value) -> Value {
     out
 }
 
-/// Settled history is only counted.
 pub fn turn_brief(context: &Value) -> Value {
     let tasks = list(context.get("tasks"));
     let workstreams = list(context.get("workstreams"));
@@ -864,11 +847,9 @@ pub fn turn_brief(context: &Value) -> Value {
     ])
 }
 
-/// Follows the hint naming the context tool.
 pub fn brief_lines(context: &Value) -> [String; 2] {
     [TURN_BRIEF_HINT.to_string(), js::stringify_pretty(&turn_brief(context))]
 }
-/// Archived workstreams too, with every run, its harness and error, the latest reply and the change request.
 pub async fn ticket_history_view(db: &PgPool, task_id: &str) -> Result<Value> {
     let chains = ticket_history::load_chains(db, &[task_id.to_string()]).await?;
     let chain = chains.get(task_id).map(Vec::as_slice).unwrap_or_default();
@@ -881,7 +862,6 @@ const WORKSTREAM_CONVERSATION_TYPES: [&str; 4] = ["user.message", "agent.message
 const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
 pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
 
-/// Archived ones too; `before` (an `earlierBefore` it returned) pages back through older messages until `hasEarlier` is false.
 pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str, before: Option<i64>) -> Result<std::result::Result<Value, String>> {
     let row: Option<(String, bool)> = sqlx::query_as("select id,archived from workstreams where id=$1 and project_id=$2").bind(id).bind(project_id).fetch_optional(db).await?;
     let Some((workstream_id, archived)) = row else { return Ok(Err(WORKSTREAM_NOT_IN_PROJECT.into())) };
@@ -918,7 +898,6 @@ pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str, be
             workstream["liveSuccessor"] = json!(successor);
         }
     }
-    // The ticket's chain: this workstream's latest run is not the ticket's outcome.
     if let Some(task_id) = view.get("projectTaskId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
         let chains = ticket_history::load_chains(db, &[task_id.to_string()]).await?;
         if let Some(chain) = chains.get(task_id).filter(|chain| chain.len() > 1) {

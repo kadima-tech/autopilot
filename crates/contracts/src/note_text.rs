@@ -1,5 +1,3 @@
-//! The text rules of a project note: its one-line excerpt and generated title, measured in UTF-16 units.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -8,9 +6,7 @@ use serde_json::Value;
 use crate::domain::PROJECT_NOTE_EXCERPT_LENGTH;
 use crate::js;
 
-/// What a note with no title and no readable text is called.
 pub const UNTITLED_NOTE: &str = "Untitled note";
-/// A generated title stays short enough to scan in a list.
 pub const GENERATED_NOTE_TITLE_LENGTH: usize = 80;
 
 struct Markdown {
@@ -43,7 +39,6 @@ fn markdown() -> &'static Markdown {
     })
 }
 
-/// Strip Markdown markers line by line; line breaks are kept.
 fn plain_markdown(text: &str) -> String {
     let md = markdown();
     let text = md.fences.replace_all(text, " ");
@@ -66,7 +61,6 @@ fn head(text: &str, end: usize) -> String {
     String::from_utf16(&units[..keep]).expect("no pair is split")
 }
 
-/// `text.replace(/\s+/g, " ")` with ECMAScript whitespace.
 fn collapse_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_run = false;
@@ -88,7 +82,6 @@ fn trim_end(text: &str) -> &str {
     text.trim_end_matches(js::is_whitespace)
 }
 
-/// Cut one line to `max` characters, at a word boundary when one is near.
 fn clip(line: &str, max: usize) -> String {
     if js::length(line) <= max {
         return line.to_string();
@@ -103,7 +96,6 @@ fn clip(line: &str, max: usize) -> String {
     format!("{kept}…")
 }
 
-/// One readable line of at most `max` characters, without shipping the body.
 pub fn project_note_excerpt(body: &str, max: Option<usize>) -> String {
     let max = max.unwrap_or(PROJECT_NOTE_EXCERPT_LENGTH);
     let plain = collapse_whitespace(&plain_markdown(body));
@@ -114,7 +106,6 @@ pub fn project_note_excerpt(body: &str, max: Option<usize>) -> String {
     format!("{}…", trim_end(&head(plain, max.saturating_sub(1))))
 }
 
-/// The title given, else one generated from the body's first readable line.
 pub fn project_note_title(title: Option<&Value>, body: Option<&Value>) -> String {
     let given = js::to_string(title).unwrap_or_default();
     let given = js::trim(&given);

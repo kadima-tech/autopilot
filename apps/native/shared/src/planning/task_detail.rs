@@ -1,5 +1,3 @@
-//! Reads only what the board and the ticket carry; it starts, merges and approves nothing.
-
 use crate::design::{ProjectTask, TaskWorkstream};
 use crate::planning::discovery::{discovery_of, headline};
 use crate::needs_action::{self, NeedsAction, Variant};
@@ -53,7 +51,6 @@ pub struct Blocker {
     pub title: String,
     pub needed: String,
     pub tone: Tone,
-    /// Set when this is a shared needs-action item; the ticket draws those as the strip.
     pub needs_action: Option<NeedsAction>,
 }
 
@@ -77,7 +74,6 @@ pub struct RunLine {
 pub struct PullRequestLine {
     pub label: String,
     pub url: Option<String>,
-    /// "Checks · Passed"; "Checks unavailable" when CI was never read.
     pub checks: String,
     pub checks_tone: Tone,
     pub checks_word: Option<String>,
@@ -93,16 +89,13 @@ pub enum LinkTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedWork {
     pub title: String,
-    /// "Approved · pinned v1", or the workstream's status in words.
     pub status: String,
     pub tone: Tone,
-    /// `None` is shown as "No PR yet": a workstream with no pull request.
     pub pull_request: Option<PullRequestLine>,
     pub is_workstream: bool,
     pub open: Option<LinkTarget>,
 }
 
-/// Newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityLine {
     pub age: String,
@@ -115,7 +108,6 @@ pub enum PrimaryAction {
     SaveFollowUp,
 }
 
-/// The ticket's phase decides its one primary result; the title never does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultKind {
     Discovery,
@@ -136,7 +128,6 @@ pub struct ResultSection {
     pub kind: ResultKind,
     pub summary: Option<String>,
     pub status: Option<(String, Tone)>,
-    /// "2 files · +5 −0"; for a finished ticket with none, says so.
     pub changes: Option<(String, Tone)>,
     pub pull_request: Option<PullRequestLine>,
     pub screenshots: Vec<AttachmentRef>,
@@ -150,19 +141,16 @@ pub struct TaskDetail {
     pub meta: Vec<String>,
     pub state: DetailState,
     pub status_line: String,
-    /// `None` once the ticket is closed.
     pub next: Option<String>,
     pub note: Option<String>,
     pub primary: Option<PrimaryAction>,
     pub blockers: Vec<Blocker>,
     pub result: ResultSection,
-    /// Newest first, without repeats; never blockers.
     pub follow_ups: Vec<String>,
     pub linked: Vec<LinkedWork>,
     pub activity: Vec<ActivityLine>,
     pub memory_link: bool,
     pub actions: Vec<DetailAction>,
-    /// Newest first; the view folds all but the first few.
     pub runs: Vec<RunLine>,
 }
 
@@ -176,7 +164,6 @@ pub fn rail_beside(window_width: f32) -> bool {
 
 pub const BRIEF_FOLD_CHARS: usize = 1600;
 
-/// Strips platform comments such as a pinned spec's `<!-- design-spec:… -->`.
 pub fn brief_text(objective: &str) -> Option<String> {
     let mut out = String::with_capacity(objective.len());
     let mut rest = objective;
@@ -303,7 +290,6 @@ fn linked_work(task: &ProjectTask, now: i64) -> Vec<LinkedWork> {
 
 fn activity(task: &ProjectTask, now: i64) -> Vec<ActivityLine> {
     let mut rows: Vec<&TaskWorkstream> = task.workstreams.iter().filter(|ws| !ws.updated_at.is_empty()).collect();
-    // ISO-8601 timestamps order as text.
     rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     rows.into_iter()
         .take(ACTIVITY_SHOWN)
@@ -550,7 +536,6 @@ fn meta(task: &ProjectTask) -> Vec<String> {
     out
 }
 
-/// Both go to the project manager only when the user sends them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FollowUpKind {
     Save,

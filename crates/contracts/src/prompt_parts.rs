@@ -1,5 +1,3 @@
-//! Prompt parts and their fixed layout; the texts come from the generated constants.
-
 use crate::constants;
 use crate::design_review::DesignHandoffReference;
 use crate::pr_skill::{compose_agent_prompt, design_handoff_section, AgentPromptInput};
@@ -48,7 +46,6 @@ pub enum PromptPartId {
     UiA2ui,
 }
 
-/// Relative to the worktree; `.autopilot/` is scratch the platform never commits.
 pub const COMMIT_MESSAGE_FILE: &str = ".autopilot/commit-message";
 
 pub fn autopilot_rules() -> &'static str {
@@ -101,12 +98,10 @@ pub fn voice_rules() -> &'static str {
     constants::text("VOICE_RULES")
 }
 
-/// How an agent draws A2UI in a conversation the native chat renders.
 pub fn a2ui_prompt() -> &'static str {
     constants::text("A2UI_PROMPT")
 }
 
-/// Static prompt text by part; `design.handoff` is rendered from the pinned design and `context.file` has no text.
 pub fn prompt_part(part: PromptPartId) -> Option<&'static str> {
     constants::value("PROMPT_PARTS").get(part.as_str()).and_then(serde_json::Value::as_str)
 }
@@ -133,7 +128,6 @@ pub struct PromptWorkspace<'a> {
     pub workstream_branch: Option<&'a str>,
 }
 
-/// A tool a plugin provides that this run was granted, with what the agent is told about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginToolUsage<'a> {
     pub id: &'a str,
@@ -144,14 +138,11 @@ pub struct PluginToolUsage<'a> {
 pub struct PromptContext<'a> {
     pub task: Option<PromptTask<'a>>,
     pub tools: Option<PromptTools<'a>>,
-    /// Tools plugins provide that this run was granted.
     pub plugin_tools: &'a [PluginToolUsage<'a>],
-    /// What plugins add to this agent's instructions.
     pub plugin_instructions: &'a [String],
     pub workspace: Option<PromptWorkspace<'a>>,
 }
 
-/// What a run is told about its granted plugin tools; empty when it has none.
 pub fn plugin_tools_prompt(tools: &[PluginToolUsage]) -> String {
     if tools.is_empty() {
         return String::new();
@@ -171,15 +162,12 @@ pub struct ComposedPrompt {
     pub combined: String,
 }
 
-/// Parts select what is included; the layout is fixed per role and a tool part needs the run to have that tool.
 pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPrompt {
     use PromptPartId as P;
     let has = |part: PromptPartId| parts.contains(&part);
-    // A2UI is a capability of the conversation, so it travels with the rules.
     let with_a2ui = |rules: String| if has(P::UiA2ui) { format!("{rules}\n\n{}", a2ui_prompt()) } else { rules };
     let title = ctx.task.as_ref().and_then(|task| task.title);
     let objective = ctx.task.as_ref().and_then(|task| task.objective);
-    // Plugins' instructions come before their tools, so a tool list reads as what they refer to.
     let plugins = ctx
         .plugin_instructions
         .iter()
@@ -267,7 +255,6 @@ pub fn compose_prompt(parts: &[PromptPartId], ctx: &PromptContext) -> ComposedPr
             design,
         }),
     ];
-    // After the portable PR contract, so it is the last word on this run's narrower git permission.
     if conflict_fix {
         combined.extend([String::new(), conflict_fix_rules().to_string()]);
     }
@@ -314,7 +301,6 @@ mod tests {
         for stack in ["headless browser", "simulator's or emulator's", "render-to-image", "virtual framebuffer"] {
             assert!(prompt.contains(stack), "{stack}");
         }
-        // The platform prompt serves every project: nothing of this repository's own capture belongs in it.
         for own in ["--capture", "pnpm native", "cargo ", "GPUI", "autopilot-ui", "Metal"] {
             assert!(!prompt.contains(own), "{own}");
         }
@@ -326,7 +312,6 @@ mod tests {
             let chat = lease_chat(surface, &LeaseChatOptions::default());
             assert!(chat.prompt_parts.contains(&PromptPartId::UiA2ui), "{surface:?}");
             let prompt = composed(&chat.prompt_parts);
-            // Claude reads `system`; single-channel harnesses read `combined`.
             assert!(prompt.system.ends_with(a2ui_prompt()), "{surface:?} system");
             assert!(prompt.combined.contains(a2ui_prompt()), "{surface:?} combined");
             assert!(!prompt.task.contains(a2ui_prompt()), "{surface:?} task does not repeat it");

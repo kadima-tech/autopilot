@@ -1,5 +1,3 @@
-//! A harness that never prints a newline could otherwise grow one string until the worker runs out of memory.
-
 pub const MAX_STDERR_CHARS: usize = 64 * 1024;
 pub const MAX_STDOUT_LINE_CHARS: usize = 4 * 1024 * 1024;
 
@@ -18,7 +16,6 @@ pub fn append_tail(current: &mut String, chunk: &str, max: usize) {
     *current = format!("{TRUNCATED_PREFIX}{}", &current[start..]);
 }
 
-/// A pathologically long line is emitted once, truncated, instead of being held forever.
 #[derive(Default)]
 pub struct LineBuffer {
     pending: Vec<u8>,

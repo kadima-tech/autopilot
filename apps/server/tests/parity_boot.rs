@@ -89,7 +89,6 @@ async fn a_fresh_server_boots_seeded_and_answers_an_unknown_route_as_fastify_did
     worker.hello("inc_alone").await;
     let ok = worker.until(Some("hello.ok")).await;
     assert_eq!(ok["heartbeatMs"], json!(5000));
-    // This server writes its own workspace probe, so a worker can still show it shares the disk.
     let probe = ok["workspaceProbe"].as_str().unwrap_or_else(|| panic!("a workspace probe in {ok}"));
     assert_eq!(std::path::Path::new(probe), data_dir.join("install-id"));
 
@@ -112,7 +111,6 @@ async fn seeded() -> Value {
         "projects": one("select id, name, slug from projects").await,
         "repos": one("select id, project_id, name, mirror_path, remote_url, default_branch from repos").await,
         "runtimes": one("select id, name, host, os, arch, capabilities, status, token from runtimes").await,
-        // The commit's subject and tree: its id carries the time it was made.
         "mirror": log,
     });
     let base = server.base.clone();

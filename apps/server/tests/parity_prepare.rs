@@ -11,7 +11,6 @@ use support::git::{commit, git};
 use support::worker::{admit, wait_for, Transcript, Worker, SETTLE};
 use support::{start, Database};
 
-/// A failed clone's partial directory is named for a random id.
 static PARTIAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.partial-[0-9a-f-]{36}").unwrap());
 
 fn scrub(value: Value) -> Value {

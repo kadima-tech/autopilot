@@ -1,5 +1,3 @@
-//! A capture's state is its row, so routing a stopped control plane left pending resumes at boot.
-
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
 
@@ -18,7 +16,6 @@ use crate::domain::note_routing::{load_route_projects, route_note};
 use crate::domain::project_notes::{self, known};
 use crate::stream;
 
-/// The tray never reads an unbounded log.
 pub const MAX_NOTE_CAPTURES: i64 = 30;
 
 const CAPTURE_SELECT: &str = "select c.id, c.title, c.body, c.status, c.project_id, p.name as project_name, c.project_note_id,
@@ -27,7 +24,6 @@ const CAPTURE_SELECT: &str = "select c.id, c.title, c.body, c.status, c.project_
   from note_captures c
   left join projects p on p.id = c.project_id";
 
-/// From the stored columns a capture and a note share.
 pub fn routing_info(basis: Option<&str>, confidence: Option<&str>, shorthand: Option<String>) -> Option<NoteRoutingInfo> {
     known::<NoteRoutingBasis>(basis).map(|basis| NoteRoutingInfo {
         basis,
@@ -36,7 +32,6 @@ pub fn routing_info(basis: Option<&str>, confidence: Option<&str>, shorthand: Op
     })
 }
 
-/// The stored candidates, leniently: rows without a project are dropped.
 fn candidates(value: Option<Value>) -> Vec<NoteRouteCandidate> {
     let parsed = match value {
         Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
@@ -85,7 +80,6 @@ fn view(row: &PgRow) -> sqlx::Result<NoteCaptureView> {
     })
 }
 
-/// Newest first.
 pub async fn list(db: &PgPool, owner: &str) -> sqlx::Result<Vec<NoteCaptureView>> {
     sqlx::query(&format!("{CAPTURE_SELECT} where c.owner_profile_id = $2 order by c.created_at desc, c.id asc limit $1"))
         .bind(MAX_NOTE_CAPTURES)
@@ -101,7 +95,6 @@ pub async fn get(db: &PgPool, id: &str) -> sqlx::Result<Option<NoteCaptureView>>
     sqlx::query(&format!("{CAPTURE_SELECT} where c.id = $1")).bind(id).fetch_optional(db).await?.as_ref().map(view).transpose()
 }
 
-/// The tray stops calling attention to a capture.
 pub async fn acknowledge(db: &PgPool, id: &str) -> sqlx::Result<Option<NoteCaptureView>> {
     sqlx::query("update note_captures set acknowledged_at = now(), updated_at = now() where id = $1").bind(id).execute(db).await?;
     get(db, id).await
@@ -124,7 +117,6 @@ fn candidates_json(candidates: &[NoteRouteCandidate]) -> Value {
     )
 }
 
-/// In the transaction that changed it.
 async fn announce(tx: &mut PgConnection, id: &str) -> sqlx::Result<()> {
     stream::publish(tx, &note_capture_pointer(id)).await
 }
@@ -133,7 +125,6 @@ fn captured(capture: NoteCaptureView) -> anyhow::Result<Value> {
     Ok(json!({ "ok": true, "capture": serde_json::to_value(capture)? }))
 }
 
-/// Accepts now and routes in the background.
 pub async fn capture(db: &PgPool, title: &str, body: &str, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let title = js::trim(title);
     if title.is_empty() && js::trim(body).is_empty() {
@@ -162,7 +153,6 @@ pub async fn capture(db: &PgPool, title: &str, body: &str, actor_id: &str) -> an
     Ok(Ok(captured(capture)?))
 }
 
-/// A second request for one is dropped.
 static ROUTING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 fn schedule(db: &PgPool, id: &str) {
@@ -178,7 +168,6 @@ pub async fn recover(db: &PgPool) -> sqlx::Result<usize> {
     Ok(pending.len())
 }
 
-/// Safe to run twice, here or in another process: filing wins.
 async fn process(db: &PgPool, id: &str) {
     if !ROUTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id.to_string()) {
         return;
@@ -236,14 +225,12 @@ async fn route(db: &PgPool, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Records the decision on both the capture and the note.
 async fn file(db: &PgPool, id: &str, project_id: &str, decision: &Decision, actor_id: Option<&str>) -> anyhow::Result<Option<NoteCaptureView>> {
     let mut tx = db.begin().await?;
     let capture: Option<Value> = sqlx::query_scalar("select to_jsonb(c) from note_captures c where id = $1 for update").bind(id).fetch_optional(&mut *tx).await?;
     let Some(capture) = capture else { anyhow::bail!("Unknown note capture") };
     let already = capture.get("status").and_then(Value::as_str) == Some("filed") && capture.get("project_note_id").is_some_and(|note| js::truthy(Some(note)));
     if !already {
-        // Only a project of the capture's own profile.
         let exists: Option<String> = sqlx::query_scalar(
             "select p.id from projects p join note_captures c on c.owner_profile_id = p.owner_profile_id where p.id = $1 and c.id = $2",
         )
@@ -314,7 +301,6 @@ pub async fn resolve(db: &PgPool, id: &str, project_id: &str, actor_id: &str) ->
     })
 }
 
-/// Its content was kept.
 pub async fn retry(db: &PgPool, id: &str) -> anyhow::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let updated = sqlx::query("update note_captures set status = 'pending', error = null, reason = null, updated_at = now() where id = $1 and status in ('failed','needs_project')")

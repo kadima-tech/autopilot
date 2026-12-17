@@ -6,7 +6,6 @@ use serde::Deserialize;
 pub const TITLE: &str = "Branch CI";
 pub const PROJECT_TITLE: &str = "Default-branch CI";
 pub const SOURCE_TITLE: &str = "Repository CI source";
-/// A read older than this is shown with its age, never as current.
 pub const STALE_AFTER_SECONDS: i64 = 5 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,7 +65,6 @@ impl CheckStatus {
         }
     }
 
-    /// The provider's conclusion replaces the label when it says more ("Timed out" rather than "Failed").
     pub fn mark(self, conclusion: Option<&str>) -> StateMark {
         let label = conclusion
             .filter(|word| {
@@ -81,7 +79,6 @@ impl CheckStatus {
     }
 }
 
-/// A provider's conclusion word as a label: `timed_out` → "Timed out".
 pub fn conclusion_label(word: &str) -> String {
     let spaced = word.replace(['_', '-'], " ");
     let mut chars = spaced.chars();
@@ -91,7 +88,6 @@ pub fn conclusion_label(word: &str) -> String {
     }
 }
 
-/// `31s`, `2m 41s`, `1h 02m`.
 pub fn duration(seconds: i64) -> String {
     let seconds = seconds.max(0);
     if seconds < 60 {
@@ -104,7 +100,6 @@ pub fn duration(seconds: i64) -> String {
     format!("{}h {:02}m", minutes / 60, minutes % 60)
 }
 
-/// "2m 46s · Nov 20 · 02:19" / "18s elapsed · …": how long and when.
 fn timing(status: CheckStatus, seconds: Option<f64>, started_at: Option<&str>) -> String {
     let took = seconds.map(|s| {
         let took = duration(s as i64);
@@ -163,7 +158,6 @@ impl CiScope {
         short_sha(&self.sha)
     }
 
-    /// "3 checks · 1 failed · Nov 20 · 02:12": what ran on the head commit and when it started.
     pub fn summary(&self) -> String {
         let failed = self
             .checks
@@ -229,7 +223,6 @@ impl CiRun {
         short_sha(&self.sha)
     }
 
-    /// "branch" / "change request": what started it.
     pub fn origin(&self) -> &'static str {
         if self.trigger == "change" {
             "change request"
@@ -307,7 +300,6 @@ impl CiJob {
             .position(|step| step.status() == CheckStatus::Failed)
     }
 
-    /// "Tests · Run suite": the job, and the step that failed it when one did.
     pub fn heading(&self) -> String {
         match self.failing_step() {
             Some(ix) => format!("{} · {}", self.name, self.steps[ix].name),
@@ -315,7 +307,6 @@ impl CiJob {
         }
     }
 
-    /// "Failed · 02:19:02": its state and when it started.
     pub fn when(&self) -> String {
         let at = self
             .started_at
@@ -362,7 +353,6 @@ pub struct LogLine {
     pub failing: bool,
 }
 
-/// A longer log shows its end and says so.
 pub const LOG_LINES: usize = 600;
 
 /// A leading ISO timestamp (GitHub stamps each line) reads as local time.
@@ -441,7 +431,6 @@ pub struct BranchCiView {
     #[serde(deserialize_with = "de::string")]
     pub branch: String,
     pub change: Option<i64>,
-    /// Every run of these commits is in `runs`.
     pub commits: Vec<String>,
     pub runs: Vec<CiRun>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -449,7 +438,6 @@ pub struct BranchCiView {
 }
 
 impl BranchCiView {
-    /// A read that does not must go to the server, which reads the provider when it lacks it too.
     pub fn covers(&self, sha: &str) -> bool {
         self.commits.iter().any(|commit| commit == sha)
     }
@@ -461,7 +449,6 @@ pub fn is_stale(verified_at: Option<&str>, now: i64) -> bool {
         .is_some_and(|at| now - at > STALE_AFTER_SECONDS)
 }
 
-/// `stale` adds the read's age, so an old result is never presented as live.
 pub fn mark(
     state: &str,
     status: Option<CheckStatus>,
@@ -530,7 +517,6 @@ pub struct ProjectCi {
     pub repositories: Vec<DefaultBranchCi>,
 }
 
-/// Results are marked stale when the last refresh failed or the read is old.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Display {
     Loading,
@@ -596,7 +582,6 @@ pub fn display(
     }
 }
 
-/// "Cached results · Last refreshed 43 minutes ago. Run states may have changed."
 pub fn stale_note(verified_at: Option<&str>, now: i64) -> String {
     match verified_at
         .map(|at| present::age_words(at, now))
@@ -609,7 +594,6 @@ pub fn stale_note(verified_at: Option<&str>, now: i64) -> String {
     }
 }
 
-/// "Read 02:21": when the provider last answered.
 pub fn freshness(verified_at: Option<&str>) -> String {
     match verified_at.map(present::clock).filter(|at| !at.is_empty()) {
         Some(at) => format!("Read {at}"),
@@ -617,7 +601,6 @@ pub fn freshness(verified_at: Option<&str>) -> String {
     }
 }
 
-/// A finished run does not change, so it is kept; a running one is always read again.
 #[derive(Debug, Default)]
 pub struct HeldRuns {
     held: std::collections::HashMap<String, CiRunDetail>,
@@ -634,7 +617,6 @@ impl HeldRuns {
         }
     }
 
-    /// A re-run keeps its id, so one running again drops what was held of it.
     pub fn observe(&mut self, runs: &[CiRun]) {
         for run in runs.iter().filter(|run| !run.status().is_final()) {
             self.held.remove(&run.id);
@@ -650,7 +632,7 @@ impl HeldRuns {
 mod tests {
     use super::*;
 
-    const NOW: i64 = 1_795_660_000; // 2026-11-20T…
+    const NOW: i64 = 1_795_660_000;
 
     fn iso(seconds_ago: i64) -> String {
         crate::bug_report::iso_from_millis((NOW - seconds_ago) * 1000)
@@ -896,7 +878,6 @@ mod tests {
             ..ok(vec![])
         };
         assert!(view.covers("c0ffee1"));
-        // A commit seen only in the branch's history may be cut off by its window.
         assert!(!view.covers("aaa"));
         assert!(!view.covers("d00d"));
     }

@@ -1,5 +1,3 @@
-/* Offline explorer for the structure graph and the hotspot graph.
-   The page sets window.MODEL and document.body.dataset.view. */
 (function () {
   const MODEL = window.MODEL;
   const VIEW = document.body.dataset.view || "hotspots";
@@ -290,7 +288,6 @@
     const nodeH = 34;
     const gap = 5;
     const colW = 158;
-    // The breadcrumb sits over the top of the stage, so the titles start below it.
     const top = 64;
     const nodes = [];
     const headers = [];
@@ -1267,7 +1264,6 @@
     }
   }
 
-  // scoreSum is used while sorting units before the helper exists as a method.
   for (const unit of MODEL.units || []) {
     unit.scoreSum = () => unitScore(unit);
   }

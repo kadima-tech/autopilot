@@ -1,5 +1,3 @@
-//! Every edit works on the saved layout, never the resolved one, so a view kept for a disabled plugin survives.
-
 use crate::layout::{
     contribution_ref, Layout, LayoutView, PluginManifest, WorkspaceConfig, KIND_COMMAND, KIND_VIEW,
     KIND_WIDGETS, PALETTE_SLOT, PLACEMENT_MAIN,
@@ -10,7 +8,6 @@ use std::collections::BTreeSet;
 pub struct ViewChoice {
     pub reference: String,
     pub title: String,
-    /// Tells two views with the same title apart.
     pub plugin: String,
 }
 
@@ -24,7 +21,6 @@ impl ViewChoice {
     }
 }
 
-/// Kinds the client does not render are not asked about.
 pub fn missing_here(manifest: &PluginManifest, has: impl Fn(&str, &str) -> bool) -> bool {
     manifest
         .contributes
@@ -38,7 +34,6 @@ pub fn missing_here(manifest: &PluginManifest, has: impl Fn(&str, &str) -> bool)
         })
 }
 
-/// A view's own tabs are part of the view, so `tab` is asked about only for other plugins'.
 const CLIENT_KINDS: [&str; 3] = [KIND_VIEW, KIND_COMMAND, KIND_WIDGETS];
 
 pub fn view_choices(config: &WorkspaceConfig) -> Vec<ViewChoice> {
@@ -66,7 +61,6 @@ pub struct SlotEntry {
     pub reference: String,
     pub title: String,
     pub shown: bool,
-    /// Hiding it would leave the slot's own view without a tab.
     pub required: bool,
 }
 
@@ -97,7 +91,6 @@ fn slot_label(config: &WorkspaceConfig, slot: &str) -> String {
     }
 }
 
-/// A slot whose owner's tabs are all unlisted shows every one of them, ahead of what other plugins add.
 fn shown_entries(
     config: &WorkspaceConfig,
     slot: &str,
@@ -202,7 +195,6 @@ fn shown_in(choices: &SlotChoices) -> Vec<String> {
         .collect()
 }
 
-/// The slot's list is written out in full, so what was shown by default stays shown.
 pub fn set_slot_entry(layout: &mut Layout, choices: &SlotChoices, reference: &str, shown: bool) {
     let mut entries = shown_in(choices);
     entries.retain(|entry| entry != reference);
@@ -212,7 +204,6 @@ pub fn set_slot_entry(layout: &mut Layout, choices: &SlotChoices, reference: &st
     layout.slots.insert(choices.slot.clone(), entries);
 }
 
-/// Move a shown entry one place earlier (`-1`) or later (`1`).
 pub fn move_slot_entry(layout: &mut Layout, choices: &SlotChoices, reference: &str, delta: isize) {
     let mut entries = shown_in(choices);
     let Some(from) = entries.iter().position(|entry| entry == reference) else {
@@ -238,7 +229,6 @@ fn main_positions(layout: &Layout) -> Vec<usize> {
         .collect()
 }
 
-/// One place earlier (`-1`) or later (`1`) among the main-window views.
 pub fn move_view(layout: &mut Layout, id: &str, delta: isize) {
     let main = main_positions(layout);
     let Some(at) = main.iter().position(|ix| layout.views[*ix].id == id) else {
@@ -253,13 +243,11 @@ pub fn move_view(layout: &mut Layout, id: &str, delta: isize) {
     layout.views.swap(main[at], main[to]);
 }
 
-/// The main window keeps at least one.
 pub fn can_remove_view(layout: &Layout, id: &str) -> bool {
     let main = main_positions(layout);
     main.len() > 1 && main.iter().any(|ix| layout.views[*ix].id == id)
 }
 
-/// Its intents go to another view that handles them; the default moves on if this was it.
 pub fn remove_view(layout: &mut Layout, id: &str) {
     if !can_remove_view(layout, id) {
         return;
@@ -273,7 +261,6 @@ pub fn remove_view(layout: &mut Layout, id: &str) {
     }
 }
 
-/// Its id, place and shortcut stay, so links and the saved view still land there.
 pub fn set_view_contribution(layout: &mut Layout, id: &str, reference: &str) {
     if let Some(view) = layout.views.iter_mut().find(|view| view.id == id) {
         view.contribution = reference.to_owned();
@@ -289,7 +276,6 @@ pub fn set_default_view(layout: &mut Layout, id: &str) {
     }
 }
 
-/// The id is the contribution's plugin, shortened and made unique; unclaimed intents it handles are routed to it.
 pub fn add_view(layout: &mut Layout, config: &WorkspaceConfig, reference: &str) -> Option<String> {
     let (_, contribution) = config.contribution(reference)?;
     if contribution.kind != KIND_VIEW {

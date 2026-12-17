@@ -2,26 +2,20 @@ use super::{normalize_model, SCRIPTED};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// `allowed` is `None` until the project narrows the fleet; an explicit list, even empty, is enforced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessPolicy {
     pub allowed: Option<Vec<String>>,
     pub default_harness: Option<String>,
     pub accounts: BTreeMap<String, String>,
     pub models: BTreeMap<String, String>,
-    /// Routing is on unless the project explicitly turned it off.
     pub auto_route_models: bool,
-    /// On unless the project turned it off.
     pub harness_fallback: bool,
-    /// Off unless explicitly on.
     pub auto_approve_tools: bool,
-    /// `subscription`, `credits` or `None` when the project has not chosen.
     pub billing_mode: Option<String>,
 }
 
 pub use autopilot_contracts::tool_approval::AUTO_APPROVE_TOOLS_KEY;
 
-/// Off then on.
 pub const TOOL_APPROVAL_LABELS: [&str; 2] = ["Ask before tools", "Auto-approve tools"];
 pub const TOOL_APPROVAL_HINT: &str =
     "Whether agents in this project run tool calls without asking you first";
@@ -33,7 +27,6 @@ impl Default for HarnessPolicy {
 }
 
 impl HarnessPolicy {
-    /// Older and alternate keys are read too, so a save migrates them.
     pub fn read(configuration: &Map<String, Value>) -> Self {
         let configuration = Value::Object(configuration.clone());
         let policy = autopilot_contracts::views::project_harness_policy(&configuration);
@@ -54,7 +47,6 @@ impl HarnessPolicy {
         }
     }
 
-    /// The scripted adapter is always allowed.
     pub fn allows_harness(&self, adapter: &str) -> bool {
         adapter == SCRIPTED
             || self

@@ -441,7 +441,6 @@ impl ProjectsScreen {
         editor
     }
 
-    /// The Services panel for `project`, created once per opened project.
     fn services_for(&mut self, project: &Project, cx: &mut Context<Self>) -> Entity<ServicesPanel> {
         if let Some((id, panel)) = &self.services {
             if *id == project.id {

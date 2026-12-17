@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Adds rooms to the project's canvas: run it against a preview stack (`PORT=… DATA_DIR=.data-preview/… pnpm dev`), never real data.
-//
-//   node scripts/canvas-seed.mjs http://127.0.0.1:3471 proj_…
-
 const [api, project] = process.argv.slice(2);
 if (!api || !project) {
   console.error("usage: node scripts/canvas-seed.mjs <api url> <project id>");

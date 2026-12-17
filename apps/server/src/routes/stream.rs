@@ -1,5 +1,3 @@
-//! The cursor is the later of `?cursor=` and `Last-Event-ID`; a comment every 20 s keeps the connection alive.
-
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
@@ -64,7 +62,6 @@ async fn ping(out: mpsc::Sender<Bytes>) {
     }
 }
 
-/// A failure skips the rest of both.
 async fn replay(db: &PgPool, cursor: &mut f64, out: &mpsc::Sender<Bytes>, profile: &str) -> Result<(), ()> {
     if cursor.fract() != 0.0 || !cursor.is_finite() || cursor.abs() > i64::MAX as f64 {
         return Ok(());
@@ -103,7 +100,6 @@ async fn serve(db: PgPool, mut messages: broadcast::Receiver<Outgoing>, mut curs
         };
         let replaying = pending > 0;
         pending = pending.saturating_sub(1);
-        // A lagging stream is closed, so its client reconnects and replays what it missed.
         let Ok(Outgoing::Message { seq, data, audience }) = next else { return };
         if let Some(seq) = seq {
             if replaying && seq as f64 <= cursor {

@@ -97,7 +97,6 @@ fn edit_body(call: &ToolCall, edit: ToolEdit, entry: &ChatEntry, ctx: &WidgetCx)
     let parsed = parse_patch(edit.diff);
     let shown = parsed.lines.len().min(DIFF_ROWS);
     let more = parsed.lines.len() - shown;
-    // The id scopes the rows' own ids, which repeat from one diff to the next.
     let diff = code_frame()
         .id(element_id(&entry.key, "diff"))
         .children((0..shown).map(|ix| diff_row(&parsed, ix)))

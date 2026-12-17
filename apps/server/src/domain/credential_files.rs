@@ -1,5 +1,3 @@
-//! The value is never in a tool answer, an event, an approval, an audit entry or a log line.
-
 use anyhow::Result;
 use autopilot_contracts::credential_files::{
     credential_file_approval_detail, credential_file_path_error, credential_file_written_note, credential_name_error, CredentialFileRequest,
@@ -17,14 +15,12 @@ use crate::domain::configuration::{load_configuration_value, stored_credential_n
 use crate::domain::settings_audit::{self, AuditInput};
 use crate::domain::worker_hub::{self, WorkerHub};
 
-/// Who the audit names when the run's own request fails before a person decided.
 const RUN_ACTOR: &str = "agent";
 
 fn input_text(input: &Map<String, Value>, key: &str) -> String {
     js::trim(&js_string(input.get(key))).to_string()
 }
 
-/// A pending request for the same credential and file is answered again rather than asked twice.
 pub async fn request(db: &PgPool, run: &AgentRun, input: &Map<String, Value>) -> Result<ToolAnswer> {
     let name = input_text(input, "name");
     let path = input_text(input, "path");
@@ -97,7 +93,6 @@ struct Approval {
     scope: Map<String, Value>,
 }
 
-/// Locked for the rest of `tx` when `lock`.
 async fn approval(tx: &mut PgConnection, run: &AgentRun, approval_id: &str, lock: bool) -> sqlx::Result<Option<Approval>> {
     let sql = format!(
         "select status, note, resolved_by, scope from approvals where id = $1 and run_id = $2 and action = $3{}",
@@ -179,7 +174,6 @@ async fn audit(db: &PgPool, action: &str, approval_id: &str, actor: &str, scope:
     .await
 }
 
-/// The approval is spent before the value is read for sending, so a failure never leaves it usable for a second attempt.
 pub async fn write(db: &PgPool, hub: &WorkerHub, run: &AgentRun, approval_id: &str) -> Result<ToolAnswer> {
     let mut tx = db.begin().await?;
     let Some(mut approval) = approval(&mut tx, run, approval_id, true).await? else {
@@ -194,7 +188,6 @@ pub async fn write(db: &PgPool, hub: &WorkerHub, run: &AgentRun, approval_id: &s
     let credential = js_string(approval.scope.get("credential"));
     let path = js_string(approval.scope.get("path"));
     let approved_by = approval.resolved_by.clone().unwrap_or_default();
-    // The approval names the computer the run was on; a run that moved asks again.
     let runtime_id = run.runtime_id.clone().unwrap_or_default();
     if runtime_id.is_empty() || js_string(approval.scope.get("runtimeId")) != runtime_id {
         return Ok(Err(Refusal::new("This run is no longer on the computer the approval named; ask again")));
@@ -238,7 +231,6 @@ pub async fn write(db: &PgPool, hub: &WorkerHub, run: &AgentRun, approval_id: &s
     })))
 }
 
-/// Writing waits for the run to ask, so an approval for a run that already ended writes nothing.
 pub async fn resolve(db: &PgPool, approval: &Map<String, Value>, approved: bool, actor_id: &str) -> Result<()> {
     if approved {
         return Ok(());
@@ -260,8 +252,6 @@ pub async fn resolve(db: &PgPool, approval: &Map<String, Value>, approved: bool,
     Ok(())
 }
 
-/// Always part of the brief, so a run knows whether the vault capability exists, which names it covers and how to ask, instead of guessing it has no access.
-/// Names only: a value never appears in a brief.
 pub fn credential_file_prompt(held: bool, names: &[String]) -> String {
     let stored = if names.is_empty() {
         "No credential is stored for this project yet. If the work needs one, say which name it needs and ask the user to store it in the project's credential store (Settings, Credentials); then request it as below.".to_string()

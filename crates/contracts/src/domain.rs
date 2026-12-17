@@ -1,5 +1,3 @@
-//! The core domain vocabulary: statuses, kinds, stages, their labels and the board's ordering rule.
-
 use crate::{contract, view};
 
 #[contract]
@@ -12,10 +10,8 @@ pub enum Risk {
 
 #[contract]
 pub enum WorkstreamStatus {
-    /// Conductor's backlog state: the branch exists, nothing has been changed yet.
     Backlog,
     Queued,
-    /// Retired status from older imports; the projector normalises it to `running`.
     InProgress,
     Running,
     NeedsAction,
@@ -37,7 +33,6 @@ pub enum ProjectTaskStatus {
     Cancelled,
 }
 
-/// Board columns, in the order they are rendered.
 pub const PROJECT_TASK_STATUSES: &[ProjectTaskStatus] = ProjectTaskStatus::ALL;
 
 /// The two statuses a ticket may be created in.
@@ -89,10 +84,8 @@ impl ProjectNoteStatus {
     }
 }
 
-/// The title and body limits shared by the editor, the commands and promotion.
 pub const MAX_PROJECT_NOTE_TITLE: usize = 300;
 pub const MAX_PROJECT_NOTE_BODY: usize = 30_000;
-/// The list never carries a whole body; this is the plain-text excerpt bound.
 pub const PROJECT_NOTE_EXCERPT_LENGTH: usize = 220;
 
 /// The lifecycle of a globally captured note.
@@ -191,7 +184,6 @@ pub enum ProjectStage {
     Archived,
 }
 
-/// Portfolio order: early ideas first, dormant projects last.
 pub const PROJECT_STAGES: &[ProjectStage] = ProjectStage::ALL;
 
 impl ProjectStage {
@@ -207,7 +199,6 @@ impl ProjectStage {
     }
 }
 
-/// Move one id inside a complete ordered list, before or after a neighbour.
 pub fn reorder_project_task_ids(task_ids: &[String], moving_id: &str, before_id: Option<&str>, after_id: Option<&str>) -> Vec<String> {
     let mut rest: Vec<String> = task_ids.iter().filter(|id| *id != moving_id).cloned().collect();
     let mut index = rest.len();
@@ -224,7 +215,6 @@ pub fn reorder_project_task_ids(task_ids: &[String], moving_id: &str, before_id:
     rest
 }
 
-/// A tracker plugin's registered id (`linear`, `github`, …).
 pub type ProjectIntegrationProvider = String;
 
 pub fn project_integration_provider_schema() -> crate::schema::Schema {
@@ -263,7 +253,6 @@ pub enum RunStatus {
     Cancelled,
     Stalled,
     Paused,
-    /// An interruption was recorded and the same run will be leased again.
     Recovering,
 }
 

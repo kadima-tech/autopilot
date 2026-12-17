@@ -1,5 +1,3 @@
-//! The running commit is read once at start from the checkout it runs in, else `AUTOPILOT_COMMIT` (set at image build time).
-
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -19,7 +17,6 @@ struct Updater {
     branch: String,
     started_at: String,
     sha: Mutex<String>,
-    /// Two clients (or a poll and a button press) share one attempt, so the restart request is one write.
     applying: Mutex<Option<Shared<BoxFuture<'static, Applied>>>>,
 }
 
@@ -31,7 +28,6 @@ struct GitError {
 }
 
 impl GitError {
-    /// The last three lines of stderr, else the message.
     fn describe(&self) -> String {
         let stderr = self.stderr.trim();
         if stderr.is_empty() {
@@ -58,7 +54,6 @@ async fn git(args: &[&str], cwd: &Path) -> Result<String, GitError> {
     run("git", args, cwd).await
 }
 
-/// The commit a container image was built from, when it says.
 fn image_commit() -> Option<String> {
     fn usable(sha: &str) -> Option<String> {
         let sha = sha.trim();
@@ -67,7 +62,6 @@ fn image_commit() -> Option<String> {
     std::env::var("AUTOPILOT_COMMIT").ok().and_then(|sha| usable(&sha)).or_else(|| option_env!("AUTOPILOT_COMMIT").and_then(usable))
 }
 
-/// Called once at start.
 pub async fn init(data_dir: &Path) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let root = git(&["rev-parse", "--show-toplevel"], &cwd).await.map(PathBuf::from).unwrap_or(cwd);
@@ -87,23 +81,19 @@ fn current_sha() -> String {
     updater().sha.lock().expect("the version is not poisoned").clone()
 }
 
-/// `GET /api/version`.
 pub fn snapshot() -> AppVersion {
     let updater = updater();
     AppVersion { sha: current_sha(), branch: updater.branch.clone(), started_at: updater.started_at.clone() }
 }
 
-/// Chat turns queued, leased, running or recovering: work an update must not happen underneath.
 pub async fn count_active_runs(db: &PgPool) -> sqlx::Result<i64> {
     sqlx::query_scalar("select count(*)::int8 from chat_turns_all where status in ('queued','leased','running','recovering')").fetch_one(db).await
 }
 
-/// `None` when the update may go ahead.
 pub fn active_run_refusal(count: i64) -> Option<String> {
     (count > 0).then(|| format!("A run is active ({count} queued, leased, or running). Wait for it to finish or cancel it before updating."))
 }
 
-/// `git log --format=%H%x00%cI%x00%s`, one record per line.
 fn parse_commit_log(output: &str) -> Vec<Value> {
     output
         .split('\n')
@@ -119,8 +109,6 @@ fn parse_commit_log(output: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Behind means on a different commit with remote commits the local HEAD lacks;
-/// a preview ahead of `origin/main` stays quiet instead of offering a downgrade.
 fn compare_updates(current: &str, remote: &str, mut commits: Vec<Value>) -> Value {
     let (current, remote) = (current.trim(), remote.trim());
     commits.truncate(MAX_UPDATE_COMMITS);
@@ -155,7 +143,6 @@ async fn check() -> Value {
 
 type Applied = Result<Value, String>;
 
-/// Never underneath active work.
 pub async fn apply_app_update(db: &PgPool) -> anyhow::Result<Applied> {
     if let Some(refusal) = active_run_refusal(count_active_runs(db).await?) {
         return Ok(Err(refusal));
@@ -215,7 +202,6 @@ async fn lockfile_changed(root: &Path, before: &str, after: &str) -> bool {
     changed.split('\n').any(|line| line.trim() == "pnpm-lock.yaml")
 }
 
-/// Applying here keeps the decision where active runs are visible, so an update never fires as a side effect of a run finishing.
 pub async fn poll(db: &PgPool) -> anyhow::Result<Value> {
     let auto_update = load_app_settings(db).await?.auto_update;
     let mut active_runs = count_active_runs(db).await?;
@@ -228,7 +214,6 @@ pub async fn poll(db: &PgPool) -> anyhow::Result<Value> {
             Ok(_) => applied = true,
             Err(error) => {
                 auto_update_error = Some(error);
-                // A run can be queued between the count and the command's own guard.
                 active_runs = count_active_runs(db).await?;
             }
         }

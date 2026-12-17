@@ -22,8 +22,6 @@ use crate::domain::design_tickets::next_order;
 use crate::domain::{project_tasks, projects};
 use crate::stream;
 
-/// The origin join is project-matched: a corrupted pointer that crossed
-/// projects must not render as a live origin.
 const NOTE_SELECT: &str = "select n.id, n.project_id, n.title, n.body, n.status, n.promoted_task_id,
        n.promoted_at, n.archived_at, n.archived_from, n.dismissed_at, n.dismissed_reason, n.dismissed_from,
        n.revision, n.created_by, n.updated_by, n.captured_via, n.route_basis,
@@ -96,7 +94,6 @@ fn task_status(value: Option<&str>) -> ProjectTaskStatus {
     known(value).unwrap_or(ProjectTaskStatus::Backlog)
 }
 
-/// An unknown stored status reads as `raw`.
 fn note_status(value: &str) -> ProjectNoteStatus {
     known(Some(value)).unwrap_or(ProjectNoteStatus::Raw)
 }
@@ -105,7 +102,6 @@ fn restore_state(value: Option<&str>) -> Option<NoteRestoreState> {
     known(value)
 }
 
-/// Its link, else the legacy pointer on the note.
 pub async fn project_task_origin_note(db: &PgPool, task_id: &str, project_id: &str) -> sqlx::Result<Option<ProjectTaskOriginNote>> {
     let linked = sqlx::query(
         "select n.id, n.title, n.status
@@ -137,7 +133,6 @@ pub async fn project_task_origin_note(db: &PgPool, task_id: &str, project_id: &s
     .transpose()
 }
 
-/// Grouped by note, in the order produced.
 pub async fn ticket_links(db: &PgPool, project_id: &str, note_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<ProjectNoteTicketLink>>> {
     let mut grouped: HashMap<String, Vec<ProjectNoteTicketLink>> = HashMap::new();
     if note_ids.is_empty() {
@@ -165,7 +160,6 @@ pub async fn ticket_links(db: &PgPool, project_id: &str, note_ids: &[String]) ->
 }
 
 fn summary(row: &NoteRow, links: Vec<ProjectNoteTicketLink>) -> ProjectNoteSummary {
-    // The link table is authoritative; the pointer covers rows written before the backfill.
     let promoted_task = links.first().cloned().or_else(|| {
         row.promoted_task_id.as_ref().map(|id| ProjectNoteTicketLink {
             id: id.clone(),
@@ -208,15 +202,12 @@ fn view(row: &NoteRow, links: Vec<ProjectNoteTicketLink>, transfers: Vec<Project
 
 #[derive(Default)]
 pub struct NoteFilter {
-    /// Without it, every status the flags allow.
     pub status: Option<ProjectNoteStatus>,
-    /// Case-insensitive title or body search.
     pub query: String,
     pub include_archived: bool,
     pub include_dismissed: bool,
 }
 
-/// Archived and dismissed notes are hidden unless asked for or filtered by status.
 pub async fn list(db: &PgPool, project_id: &str, filter: &NoteFilter) -> sqlx::Result<Vec<ProjectNoteSummary>> {
     let query = filter.query.trim();
     let rows = sqlx::query(&format!(
@@ -243,7 +234,6 @@ pub async fn list(db: &PgPool, project_id: &str, filter: &NoteFilter) -> sqlx::R
     Ok(rows.iter().map(|row| summary(row, links.remove(&row.id).unwrap_or_default())).collect())
 }
 
-/// Newest last.
 async fn transfers(db: &PgPool, note_id: &str) -> sqlx::Result<Vec<ProjectNoteTransfer>> {
     let rows = sqlx::query(
         "select t.id, t.from_project_id, fp.name as from_project_name, t.to_project_id, tp.name as to_project_name,
@@ -273,12 +263,10 @@ async fn transfers(db: &PgPool, note_id: &str) -> sqlx::Result<Vec<ProjectNoteTr
         .collect()
 }
 
-/// An id from another project is a miss.
 pub async fn detail(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Result<Option<ProjectNoteView>> {
     view_of(db, project_id, note_id, true).await
 }
 
-/// With `with_moves` false its `transfers` are left empty, as a lifecycle command answers.
 pub(crate) async fn view_of(db: &PgPool, project_id: &str, note_id: &str, with_moves: bool) -> sqlx::Result<Option<ProjectNoteView>> {
     let row = sqlx::query(&format!("{NOTE_SELECT} where n.project_id = $1 and n.id = $2"))
         .bind(project_id)
@@ -307,7 +295,6 @@ fn lifecycle_refusal(status: &str) -> String {
     .to_string()
 }
 
-/// Measured in UTF-16 units.
 fn too_long(title: &str, body: &str) -> Option<String> {
     if title.encode_utf16().count() > MAX_PROJECT_NOTE_TITLE {
         return Some(format!("A note title can be at most {MAX_PROJECT_NOTE_TITLE} characters."));
@@ -329,7 +316,6 @@ async fn changed(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Result<V
     Ok(json!({ "noteId": note_id, "projectId": project_id, "note": note }))
 }
 
-/// Titled from its body when it has no title.
 pub async fn create(db: &PgPool, input: &ProjectNoteCreate) -> sqlx::Result<Result<Value, String>> {
     if !projects::exists(db, &input.project_id).await? {
         return Ok(Err("Unknown project".into()));
@@ -354,7 +340,6 @@ pub async fn create(db: &PgPool, input: &ProjectNoteCreate) -> sqlx::Result<Resu
     Ok(Ok(changed(db, &input.project_id, &note_id).await?))
 }
 
-/// A note a plugin files on its own. The same `origin_key` files it once; true when it was new.
 pub async fn file_system_note(db: &PgPool, project_id: &str, origin_key: &str, via: &str, title: &str, body: &str) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
     let inserted: Option<String> = sqlx::query_scalar(
@@ -378,7 +363,6 @@ pub async fn file_system_note(db: &PgPool, project_id: &str, origin_key: &str, v
     Ok(inserted.is_some())
 }
 
-/// Rewrites a note a plugin filed; `close` archives it out of the inbox when it is still raw or shaping.
 pub async fn update_system_note(db: &PgPool, project_id: &str, origin_key: &str, title: &str, body: &str, close: bool) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
     let updated = sqlx::query(
@@ -409,7 +393,6 @@ pub enum Step<'a> {
     Restore,
 }
 
-/// The row lock and the revision guard stop two windows from silently overwriting each other.
 pub async fn step(db: &PgPool, project_id: &str, note_id: &str, expected_revision: Option<i64>, step: Step<'_>) -> sqlx::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let Some(note) = sqlx::query(
@@ -518,7 +501,6 @@ pub async fn step(db: &PgPool, project_id: &str, note_id: &str, expected_revisio
             .execute(&mut *tx)
             .await?;
             if done.rows_affected() > 0 && status == "dismissed" {
-                // The refinement session offers the note again.
                 sqlx::query(
                     "update note_refinement_items set state = 'proposed', reason = '', updated_at = now()
                       where note_id = $1 and state = 'dismissed'",
@@ -540,7 +522,6 @@ pub async fn step(db: &PgPool, project_id: &str, note_id: &str, expected_revisio
 
 const MOVE_CONFLICT: &str = "This note changed in another window. Reload it before moving it.";
 
-/// The revision advances and a capture pointing at the note follows it; a promoted note stays, since its ticket belongs to this project.
 pub async fn transfer(db: &PgPool, input: &ProjectNoteTransferInput, actor: &str) -> sqlx::Result<Result<Value, String>> {
     if input.project_id == input.target_project_id {
         return Ok(Err("The note is already in that project.".into()));
@@ -607,7 +588,6 @@ pub async fn transfer(db: &PgPool, input: &ProjectNoteTransferInput, actor: &str
         .await?;
     announce(&mut tx, &input.project_id).await?;
     announce(&mut tx, &input.target_project_id).await?;
-    // The capture tray points at this note too; its destination moved.
     stream::publish_hint(&mut tx, StreamHintKind::NoteCaptures).await?;
     tx.commit().await?;
     let Some(view) = view_of(db, &input.target_project_id, &input.note_id, true).await? else {
@@ -616,7 +596,6 @@ pub async fn transfer(db: &PgPool, input: &ProjectNoteTransferInput, actor: &str
     Ok(Ok(json!({ "ok": true, "note": view, "fromProjectId": input.project_id, "targetProjectId": input.target_project_id })))
 }
 
-/// The note is archived pointing at the new ticket.
 pub async fn promote(db: &PgPool, input: &ProjectNotePromote) -> anyhow::Result<Result<Value, String>> {
     let (project_id, note_id) = (&input.project_id, &input.note_id);
     let mut tx = db.begin().await?;

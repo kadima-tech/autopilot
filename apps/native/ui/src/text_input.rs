@@ -1,5 +1,3 @@
-//! GPUI 0.2.2 ships no text input, so this adapts its `examples/input.rs`.
-
 mod area;
 
 pub use area::hard_lines;
@@ -80,7 +78,6 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 pub enum InputEvent {
-    /// `now` is ⌘Enter.
     Submit { now: bool },
 }
 
@@ -166,7 +163,6 @@ impl TextInput {
         self
     }
 
-    /// One `*` per byte, so layout offsets still map onto the content.
     pub fn secret(mut self) -> Self {
         self.secret = true;
         self

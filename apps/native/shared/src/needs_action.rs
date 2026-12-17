@@ -1,6 +1,3 @@
-//! The client side of the one needs-action definition in `autopilot_contracts::needs_action`: it only hands
-//! the shared derivation what this app already loaded, and picks each variant's tone.
-
 use crate::api::{Attention, Workstream};
 use crate::design::ProjectTask;
 use crate::planning::discovery::discovery_of;
@@ -17,7 +14,6 @@ pub fn tone(variant: Variant) -> Tone {
     }
 }
 
-/// The key of a wait's entry in its workstream's Activity timeline.
 pub fn entry_key(attention_id: &str) -> String {
     format!("attention:{attention_id}")
 }
@@ -39,12 +35,10 @@ pub fn of_attention(workstream: &str, item: &Attention) -> NeedsAction {
     NeedsAction::of_wait(&wait(workstream, item))
 }
 
-/// Every wait of one workstream, in its order.
 pub fn of_workstream(ws: &Workstream) -> Vec<NeedsAction> {
     ws.attentions.iter().map(|item| of_attention(&ws.id, item)).collect()
 }
 
-/// The task with what its workstreams wait on, read from the workstream list.
 pub fn with_waiting(task: &ProjectTask, workstreams: &[Workstream]) -> ProjectTask {
     let mut task = task.clone();
     task.waiting = workstreams
@@ -79,12 +73,10 @@ fn state(task: &ProjectTask) -> TaskState {
     }
 }
 
-/// Everything that waits on a person for this ticket, one item per wait, gates first.
 pub fn of_task(task: &ProjectTask) -> Vec<NeedsAction> {
     autopilot_contracts::needs_action::of_task(&state(task))
 }
 
-/// The state that holds the ticket back, if any.
 pub fn gate(task: &ProjectTask) -> Option<NeedsAction> {
     autopilot_contracts::needs_action::gate(&state(task))
 }

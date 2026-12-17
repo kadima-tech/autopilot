@@ -6,7 +6,6 @@ use super::client::{Graphql, LinearClient};
 use super::{LinearConfig, LINEAR_PLUGIN_ID};
 use crate::plugins::native::{param, plugin_log, NativeTool};
 
-/// Larger answers are refused with a hint, so one query cannot flood an agent's context.
 pub const TOOL_RESULT_MAX: usize = 100_000;
 
 const READ_USAGE: &str = r#"autopilot tool autopilot.linear.read '{"query":"query($id: String!) { issue(id: $id) { identifier title description state { name } comments { nodes { body user { name } } } } }","variables":{"id":"ENG-12"}}' — runs a GraphQL query against Linear's API with the project's connection and returns {data}. An issue id may be its identifier (ENG-12). Mutations are refused here."#;
@@ -52,7 +51,6 @@ pub fn declared() -> Vec<NativeTool> {
     ]
 }
 
-/// Only the top level counts, so a field or argument called `mutation` is not one.
 pub fn operation_types(document: &str) -> Vec<&'static str> {
     let chars: Vec<char> = document.chars().collect();
     let starts = |at: usize, text: &str| text.chars().enumerate().all(|(offset, ch)| chars.get(at + offset) == Some(&ch));
@@ -92,7 +90,6 @@ pub fn operation_types(document: &str) -> Vec<&'static str> {
             continue;
         }
         if matches!(ch, '{' | '(' | '[') {
-            // A selection set opened at the top level with no keyword is a query.
             if depth == 0 && ch == '{' && start_of_definition {
                 add("query");
             }

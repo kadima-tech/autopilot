@@ -65,7 +65,6 @@ pub fn clean_lines(text: &str) -> Vec<String> {
     strip_ansi(text).split('\n').map(|line| line.trim_end_matches('\r').trim().to_owned()).filter(|line| !line.is_empty()).collect()
 }
 
-/// Headers and blanks are not ids.
 pub fn model_id(value: Option<&Value>) -> Option<String> {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(available models|default model|models|name|id)[:.]?$").unwrap());
     let raw = value?.as_str()?.trim();
@@ -76,7 +75,6 @@ pub fn model_id(value: Option<&Value>) -> Option<String> {
     Some(id.to_owned())
 }
 
-/// At most one quote off each end.
 fn strip_one_quote(raw: &str) -> &str {
     let start = raw.strip_prefix(['"', '\'']).unwrap_or(raw);
     start.strip_suffix(['"', '\'']).unwrap_or(start)
@@ -148,7 +146,6 @@ pub fn parse_provider_models(payload: &Value) -> Vec<HarnessModel> {
             continue;
         }
         let Some(entry) = row.as_object() else { continue };
-        // A disabled Claude option or a model hidden from Codex's own picker is not offered.
         let disabled_reason = entry.get("disabled_reason").and_then(Value::as_str).is_some_and(|reason| !reason.trim().is_empty());
         let hidden = entry.get("visibility").and_then(Value::as_str).is_some_and(|v| v.to_lowercase() == "hide");
         if entry.get("disabled") == Some(&Value::Bool(true)) || disabled_reason || hidden {
@@ -170,7 +167,6 @@ pub fn parse_provider_models(payload: &Value) -> Vec<HarnessModel> {
     dedupe(models)
 }
 
-/// Anything token-shaped is redacted.
 pub fn sanitize_detail(text: &str, fallback: &str) -> String {
     static JWT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{8,}\b").unwrap());
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(sk|pk|api|key|token|secret)[-_][A-Za-z0-9_-]{8,}\b").unwrap());

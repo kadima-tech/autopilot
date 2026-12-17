@@ -28,7 +28,6 @@ pub struct Group {
     pub open: bool,
     pub rows: Rc<Vec<Row>>,
     pub selected: Option<usize>,
-    /// Index of this group's first row among all navigable rows.
     pub offset: usize,
     pub loading: bool,
 }
@@ -41,7 +40,6 @@ type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct Sidebar {
     pub groups: Vec<Group>,
     pub on_toggle: OnToggle,
-    /// Called with the row's index among all navigable rows.
     pub on_select: OnSelect,
     pub on_new_task: OnPress,
 }

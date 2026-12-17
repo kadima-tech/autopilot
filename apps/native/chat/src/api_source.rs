@@ -17,7 +17,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const PAGE: u32 = 200;
-/// Stream hints can be missed across a reconnect, so a running turn is also polled.
 const RUNNING_POLL: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,14 +24,12 @@ pub struct SendRequest {
     pub text: String,
     pub attachments: Vec<Attachment>,
     pub mode: SendMode,
-    /// Stable across retries of the same draft, so the server can dedupe.
     pub request_key: String,
     pub harness: RequestFields,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Extras {
-    /// A feature's authorized scope. Changing it drops cached older pages.
     pub scope_key: Option<String>,
     pub locked: bool,
     pub pinned: Vec<ChatEntry>,
@@ -41,7 +38,6 @@ pub struct Extras {
     pub error: Option<String>,
 }
 
-/// Every method but `local` runs on a background thread.
 pub trait ChatBackend: Send + Sync + 'static {
     fn chat(&self) -> ChatRef;
 
@@ -100,7 +96,6 @@ pub struct ChatIntent {
     pub decision: String,
 }
 
-/// Only compared within one app process; the server keeps its own idempotency key.
 fn draft_fingerprint(text: &str, attachments: &[Attachment]) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -146,7 +141,6 @@ impl RequestKeys {
 pub struct Pages {
     older: Vec<ChatEntry>,
     latest: Vec<ChatEntry>,
-    /// Not the oldest retained entry: a refresh can leave a newer hole, which is filled first.
     paging_before: Option<i64>,
     older_has_more: Option<bool>,
     latest_has_more: bool,
@@ -183,7 +177,6 @@ impl Pages {
     pub fn push_older(&mut self, mut entries: Vec<ChatEntry>, has_older: bool) {
         let page_oldest = entries.iter().filter_map(|entry| entry.seq).min();
         entries.append(&mut self.older);
-        // A gap page can land between two loaded pages, so the older side is sorted, not prepended.
         entries.sort_by_key(|entry| entry.seq.unwrap_or(i64::MAX));
         let mut seen = HashSet::new();
         entries.retain(|entry| seen.insert(entry.key.clone()));
@@ -226,13 +219,10 @@ pub struct ApiChatSource {
     keys: RequestKeys,
     spec: PickerSpec,
     selection: HarnessSelection,
-    /// An explicit choice (the user's or the control plane's) is in effect; otherwise the picker shows the project default.
     touched: bool,
     chosen: Option<ChatHarnessChoice>,
-    /// Picks in flight; until they land, a fetched view does not replace the picker.
     saving: usize,
     unsaved: bool,
-    /// Bumped on every pick and save, so a view fetched before either never reverts the picker.
     choice_epoch: u64,
     choice_error: Option<String>,
     fetching: bool,
@@ -311,7 +301,6 @@ impl ApiChatSource {
         }
     }
 
-    /// Calls while a fetch runs collapse into one more fetch after it.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.fetching {
             self.stale = true;
@@ -342,7 +331,6 @@ impl ApiChatSource {
         .detach();
     }
 
-    /// `epoch` is the choice epoch when the fetch started.
     fn apply_latest(
         &mut self,
         result: ApiResult<(ChatView, Extras)>,
@@ -391,7 +379,6 @@ impl ApiChatSource {
         cx.notify();
     }
 
-    /// Never follows the last turn, which may have run before the choice changed.
     fn sync_choice(&mut self, cx: &App) {
         if self.backend.fixed_harness().is_some() {
             let Some(turn) = self.view.turn.clone() else {
@@ -417,7 +404,6 @@ impl ApiChatSource {
             self.selection = HarnessSelection::default();
             return;
         };
-        // A send before the harness list arrives names no harness; the control plane applies this same choice.
         self.touched = true;
         if let Some(selection) = self.with_context(cx, |ctx| {
             HarnessSelection::from_run(

@@ -1,5 +1,3 @@
-//! One JSON message a line on fd `NODE_CHANNEL_FD`, as `plugin_host/process.rs` speaks it.
-
 use std::collections::HashMap;
 use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicU64, Ordering};

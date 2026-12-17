@@ -1,5 +1,3 @@
-//! A pure state machine: the platform layer reports events and carries out the returned [`Action`]s.
-
 pub mod command;
 pub mod models;
 pub mod say;
@@ -23,15 +21,11 @@ use std::sync::OnceLock;
 
 pub const WAKE_PHRASE: &str = "Hey Autopilot";
 pub const CHAT_ID: &str = "voice";
-/// Milliseconds on whatever clock the platform layer reads.
 pub type Millis = u64;
-/// Listening without speech, after the wake phrase and after a reply.
 pub const LISTEN_WINDOW: Millis = 15_000;
 pub const REPLY_TIMEOUT: Millis = 120_000;
-/// A failed or cancelled turn has no final message of its own.
 pub const FAILED_LINE: &str = "Sorry, I could not finish that.";
 
-/// Why one exchange produced no text; the mode stays on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     PermissionDenied,
@@ -69,7 +63,6 @@ impl Failure {
     }
 }
 
-/// Never taken without the user pressing its button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remedy {
     UseOfflineModel,
@@ -152,9 +145,7 @@ impl From<Failure> for Unavailable {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Thinking {
-    /// `resume` is the listening deadline to return to when no words are heard.
     Transcribing { id: u64, resume: Millis },
-    /// `interjection` is something said meanwhile, checked for "stop".
     Sent {
         since: Millis,
         interjection: Option<u64>,
@@ -167,10 +158,8 @@ pub enum State {
     Off,
     Unavailable(Unavailable),
     Waiting,
-    /// `speaking` holds the deadline off while the user is mid-sentence.
     Listening { deadline: Millis, speaking: bool },
     Thinking(Thinking),
-    /// Capture is paused so the app does not hear itself.
     Speaking { id: u64 },
 }
 
@@ -207,24 +196,19 @@ impl State {
     }
 }
 
-/// Carried out by the platform layer in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// Download the models, then report `models_ready` or `download_failed`.
     FetchModels,
     StartWake,
     StopWake,
-    /// After the wake phrase the buffer starts early: the phrase is recognised after it ends.
     StartCapture { after_wake: bool },
     StopCapture,
-    /// Hand what was buffered to speech to text; answer with `transcribed`.
     Transcribe { id: u64 },
     Send {
         text: String,
         about: Option<VoiceTarget>,
     },
     StopTurn,
-    /// Read `text` aloud; answer with `speech_finished(id)`.
     Speak { id: u64, text: String },
     StopSpeaking,
     Navigate(VoiceTarget),
@@ -239,9 +223,7 @@ struct Prompt {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Voice {
     state: State,
-    /// System questions waiting for the current exchange to end.
     queue: VecDeque<Prompt>,
-    /// What the system's question was about; sent with the user's answer.
     about: Option<VoiceTarget>,
     next_id: u64,
     pub heard: Option<String>,
@@ -291,7 +273,6 @@ impl Voice {
         }
     }
 
-    /// Never downloads at launch: that only follows the user turning the mode on.
     pub fn restore(&mut self, models_present: bool) -> Vec<Action> {
         if models_present {
             self.turn_on(true)
@@ -492,7 +473,6 @@ impl Voice {
         actions
     }
 
-    /// Outside an exchange the message is a replay and is not spoken.
     pub fn reply(&mut self, text: &str, via: Option<VoiceVia>, now: Millis) -> Vec<Action> {
         let expected = matches!(
             self.state,
@@ -507,7 +487,6 @@ impl Voice {
         }
         self.route = None;
         self.dismiss_problem();
-        // The server's answer to "yeah, gotcha": nothing to say, and no follow-up to wait for.
         if text.trim().is_empty() {
             let mut actions = vec![Action::StopCapture];
             actions.extend(self.idle());
@@ -555,7 +534,6 @@ impl Voice {
         }
     }
 
-    /// Followed only during an exchange, so a replayed event never moves the app.
     pub fn focus(&self, target: VoiceTarget) -> Vec<Action> {
         if self.state.in_exchange() {
             vec![Action::Navigate(target)]
@@ -571,7 +549,6 @@ impl Voice {
         self.follow_up(now)
     }
 
-    /// Never interrupts: during an exchange the prompt is queued.
     pub fn prompt(&mut self, question: &str, target: VoiceTarget) -> Vec<Action> {
         let prompt = Prompt {
             question: question.trim().to_owned(),
@@ -607,7 +584,6 @@ impl Voice {
         }
     }
 
-    /// Call a few times a second while the mode is on.
     pub fn tick(&mut self, now: Millis) -> Vec<Action> {
         match self.state {
             State::Listening {
@@ -644,7 +620,6 @@ pub fn is_stop(transcript: &str) -> bool {
     )
 }
 
-/// Capture starts before the wake phrase is recognised, so its tail can be on the clip.
 pub fn strip_wake_phrase(transcript: &str) -> String {
     let mut rest = transcript.trim();
     for _ in 0..3 {
@@ -675,7 +650,6 @@ fn patterns() -> &'static [(Regex, &'static str)] {
                 r"(?i)\b(?:token|secret|password|api[_-]?key)\s*[:=]\s*\S+",
                 "a redacted value",
             ),
-            // Internal ids: a short prefix, `_`, then an opaque suffix.
             p(r"\b[a-z]{2,12}_[a-z0-9]*\d[a-z0-9_]{5,}\b", ""),
             p(r"\b[0-9a-f]{7,40}\b", ""),
             p(r"\b[A-Za-z0-9+/_=-]{28,}\b", "a redacted value"),
@@ -709,7 +683,6 @@ pub fn speakable(reply: &str) -> Option<String> {
     (text.chars().any(char::is_alphanumeric)).then_some(text)
 }
 
-/// A reply is final only once no turn is running.
 pub fn latest_reply(entries: &[ChatEntry], turn_running: bool) -> Option<(&str, &str)> {
     if turn_running {
         return None;

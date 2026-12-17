@@ -1,5 +1,3 @@
-//! Runs one leased chat turn; everything that differs between surfaces comes from the lease's `chat`, never from branching on the surface.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -33,7 +31,6 @@ use crate::workspace::{
     rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, GitPushReport, PreparedGitWorktree, PushRefused,
 };
 
-/// Every path is redacted.
 struct LeaseSink {
     shared: Arc<Shared>,
     surface: String,
@@ -42,12 +39,10 @@ struct LeaseSink {
     epoch: i64,
     redactor: Mutex<Redactor>,
     usage: Mutex<ReportedRunUsage>,
-    /// Messages lost to a disconnect since the last one that was sent.
     dropped: AtomicU64,
     last_event: Mutex<(Instant, String)>,
 }
 
-/// How long a run may go without an event from its harness before the log says so.
 const QUIET_LOG_AFTER: Duration = Duration::from_secs(5 * 60);
 
 impl LeaseSink {
@@ -127,7 +122,6 @@ fn tool_urls(lease: &Lease) -> Option<LeaseToolUrls> {
     })
 }
 
-/// `None` means the forge fetch is tried without a credential (a public repository).
 fn open_forge_access(forge: Option<&LeaseGitForge>, secret_key: &str, sink: &LeaseSink) -> Option<ForgeGitAccess> {
     let envelope = forge?.access.as_ref()?;
     match open_forge_git_access(envelope, secret_key) {
@@ -139,7 +133,6 @@ fn open_forge_access(forge: Option<&LeaseGitForge>, secret_key: &str, sink: &Lea
     }
 }
 
-/// Tool text is included only for tools the run was granted.
 fn compose_run_prompt(chat: &LeaseChat, task: &Task, worktree: &str, branch: &str, base_branch: &str, workstream_branch: &str) -> ComposedPrompt {
     let granted = |id: &str| chat.tool_grants.iter().find(|grant| grant.id == id).map(|grant| grant.url.as_str());
     let plugin_tools: Vec<PluginToolUsage> =
@@ -167,7 +160,6 @@ async fn run_adapter(adapter: &str, ctx: &AdapterContext) -> anyhow::Result<Adap
 
 type HarnessFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<AdapterResult>> + Send + 'a>>;
 
-/// A test stands in for the harness.
 trait TurnHarness: Send + Sync {
     fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a>;
 }
@@ -193,7 +185,6 @@ fn forge_renewal(lease: &Lease, forge: Option<&LeaseGitForge>, control_base: &st
     Some(ForgeAccessRenewal { url, token, secret_key: secret_key.to_owned() })
 }
 
-/// A canvas turn works in a checkout to see the product, and a review in the one it reviews; neither commits or pushes.
 fn read_only_checkout(lease: &Lease) -> bool {
     lease.read_only == Some(true) || matches!(lease.purpose, Some(autopilot_contracts::worker_protocol::LeasePurpose::Canvas))
 }
@@ -239,12 +230,10 @@ fn vault_key(shared: &Shared) -> Result<String, Option<String>> {
 }
 
 enum Failure {
-    /// The error's own type says when it was the harness CLI that failed.
     Turn(anyhow::Error),
     Push(anyhow::Error),
 }
 
-/// Only the harness CLI's own failure can mean it refused the run's credential; a platform step keeps its own text.
 fn turn_failure_message(err: &anyhow::Error, adapter: &str, credential: Option<&RunCredential>) -> String {
     match (err.downcast_ref::<HarnessExit>(), credential) {
         (Some(exit), Some(credential)) if looks_like_credential_rejection(&exit.detail) => credential_rejected_message(adapter, &credential.env_var, &exit.detail),
@@ -273,7 +262,6 @@ pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: Cancellat
     run_lease_with(shared, lease, cancel, &harness).await
 }
 
-/// A test can stand in for the harness.
 async fn run_lease_with(
     shared: Arc<Shared>,
     lease: Lease,
@@ -293,7 +281,6 @@ async fn run_lease_with(
         last_event: Mutex::new((Instant::now(), "none yet".to_owned())),
     });
     sink.log(&format!("started {} (lease epoch {}, {})", lease.run_id, lease.epoch, lease.adapter));
-    // The mint capability can spend the account's lineage, so it is redacted like a credential.
     if let Some(broker) = lease.broker.as_ref() {
         sink.redact(&broker.token);
     }
@@ -314,17 +301,14 @@ async fn run_lease_with(
 
     let mut git = TurnState { prepared: None, credential: ForgeCredential::leased(None), harness_credential: None };
     let turned = turn(&shared, &lease, &chat, &sink, &cancel, &mut git, harness).await;
-    // The agent is done: nothing more is written into its checkout on its behalf.
     shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).remove(&lease.lease_id);
     let outcome = match turned {
         Ok(done) => push(&lease, &git, None).await.map(|report| (done, report)).map_err(Failure::Push),
         Err(err) => Err(Failure::Turn(err)),
     };
-    // The desktop is suspended and kept for the workstream (or deleted) however the run ended.
     if let Some(note) = crate::desktop::release_run(&lease.run_id).await {
         sink.log(&note);
     }
-    // The run no longer holds the project's services; one nothing holds stops once idle.
     crate::services::release_run(&lease.run_id).await;
     let usage = || reportable_usage(&sink.usage.lock().unwrap_or_else(|p| p.into_inner()), started.elapsed().as_millis() as f64);
     let redactor = sink.redactor();
@@ -347,7 +331,6 @@ async fn run_lease_with(
                 ),
                 Failure::Turn(err) => {
                     let mut message = turn_failure_message(&err, &lease.adapter, git.harness_credential.as_ref());
-                    // The next run may land on another computer, so everything the turn left reaches the branch.
                     let keep = format!("Interrupted: {}", lease.task.title);
                     let report = match push(&lease, &git, Some(&keep)).await {
                         Ok(report) => report,
@@ -368,7 +351,6 @@ async fn run_lease_with(
                 }
             };
             if shared.is_stopping() {
-                // Not a cancellation: the control plane resumes the run, from the branch just pushed.
                 sink.log(&format!("stopped {} as the worker shuts down; its work is on the branch", lease.run_id));
                 heartbeat.abort();
                 return;
@@ -395,7 +377,6 @@ async fn turn(
     if lease.adapter != "scripted" && crate::registry::harness(&lease.adapter).is_none() {
         bail!("unsupported adapter: {}", lease.adapter);
     }
-    // A credential that cannot be opened fails the run, never falls back to a login.
     if let Some(sealed) = lease.credential.as_ref().and_then(Option::as_ref) {
         let key = vault_key(shared).map_err(|error| {
             anyhow!(error.unwrap_or_else(|| "credential unavailable: this runtime has no wrapped vault key. Approve it and rewrap the vault.".into()))
@@ -405,7 +386,6 @@ async fn turn(
         git_state.harness_credential = Some(credential);
     }
 
-    // A server whose credentials cannot be opened is left out, never started without them; every value is redacted.
     let mcp = lease.mcp.as_ref().map(|leased| autopilot_worker_kit::mcp::RunMcp::open(leased, &shared.identity.secret_key));
     if let Some(mcp) = mcp.as_ref() {
         for secret in mcp.secrets() {
@@ -480,7 +460,6 @@ async fn turn(
         tools = rebase_tools(&config.control_base, tools);
         grants = rebase_tool_grants(&config.control_base, grants);
     } else if chat.workspace != ChatWorkspace::Scratch && !worktree.as_os_str().is_empty() {
-        // The agent fetches itself and the token must not be in a config file; opening it here also proves it before the harness starts.
         let forge = lease.workspace.forge.as_ref();
         let access = open_forge_access(forge, &shared.identity.secret_key, sink);
         if forge.is_some_and(|forge| forge.access.is_some()) && access.is_none() {
@@ -531,7 +510,6 @@ async fn turn(
     let redacting = sink.clone();
     let checkout = crate::state::RunCheckout { run_id: lease.run_id.clone(), worktree: worktree.clone(), redact: Arc::new(move |secret| redacting.redact(secret)) };
     shared.checkouts.lock().unwrap_or_else(|p| p.into_inner()).insert(lease.lease_id.clone(), checkout);
-    // Recorded before the harness starts so review can name the exact commit this run fetched.
     sink.emit(
         "run.started",
         json!({
@@ -553,7 +531,6 @@ async fn turn(
         sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
     }
 
-    // The project's services (its compose file), with this workstream's own assignment in each.
     let services = match (chat.workspace, lease.project_id.as_deref().filter(|id| !id.is_empty())) {
         (workspace, Some(project_id)) if workspace != ChatWorkspace::Scratch => {
             let noting = |message: &str| sink.emit("run.progress", json!({ "message": message }).as_object().cloned().unwrap_or_default());
@@ -597,7 +574,6 @@ async fn turn(
         task.objective = format!("{note}\n\n{}", task.objective);
     }
     if let Some(context) = chat.context_file.as_ref() {
-        // The last place before a harness sees the snapshot, so long lines are wrapped here too.
         let path = worktree.join(&context.file);
         write_private(&path, &wrap_planning_context(&task.objective, PLANNING_CONTEXT_MAX_LINE_LENGTH)).await?;
         task.objective = context_file_objective(context, &path, lease.task.message.as_deref(), &images);
@@ -641,7 +617,6 @@ async fn turn(
         sink: sink.clone(),
         cancel: cancel.clone(),
     };
-    // A message an earlier turn left would describe that turn's change.
     if !ctx.read_only_checkout {
         autopilot_worker_kit::git::clear_commit_message(&ctx.worktree).await;
     }
@@ -650,7 +625,6 @@ async fn turn(
     let Some(output) = chat.output.as_ref() else { return Ok((result.summary, None)) };
     let path = worktree.join(&output.file);
     match tokio::fs::symlink_metadata(&path).await {
-        // No output file: the harness stopped to say something; its own words only, never the adapter's fallback.
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok((result.reply.unwrap_or_default(), None)),
         Err(err) => Err(err.into()),
         Ok(meta) => {
@@ -668,12 +642,10 @@ async fn turn(
     }
 }
 
-/// A file that is not JSON is the harness's mistake to correct, not a failure of the turn's machinery.
 fn parse_output(file: &str, bytes: &[u8]) -> anyhow::Result<Value> {
     serde_json::from_slice(bytes).map_err(|err| anyhow!(output_unusable(&format!("{file} is not valid JSON ({err})."))))
 }
 
-/// A chat that resumes its harness session keeps one directory per conversation: a harness such as Claude finds the session by its directory.
 fn scratch_turn<'a>(chat: &LeaseChat, run_id: &'a str) -> &'a str {
     if chat.session == Some(ChatSession::HarnessResume) {
         "session"
@@ -689,7 +661,6 @@ fn unpushed_work_note(count: usize, branch: &str) -> String {
     )
 }
 
-/// A resumed session answers without reopening the file, so the new message and images go inline.
 fn context_file_objective(context: &LeaseContextFile, path: &Path, message: Option<&str>, images: &str) -> String {
     let read = context.objective.replace("{path}", &path.display().to_string());
     [read.as_str(), message.unwrap_or_default().trim(), images.trim()].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
@@ -751,11 +722,9 @@ mod tests {
         );
         assert_eq!(turn_failure_message(&exit(said), "claude", None), format!("claude exited with 1: {said}"), "a run on the machine's own sign-in has no credential to rotate");
 
-        // What an agent wrote or a tool printed is not the harness refusing its credential.
         for said in ["The endpoint returns 401 until the sign-in page sets a cookie", "error_during_execution", "HTTP 403: unauthorized, authentication failed"] {
             assert_eq!(turn_failure_message(&exit(said), "claude", Some(&credential)), format!("claude exited with 1: {said}"));
         }
-        // A platform step's failure keeps its own text whatever it says.
         for step in [
             "Could not fetch main from https://github.com/o/r.git: fatal: Authentication failed for 'https://github.com/o/r.git'",
             "Invalid API key in the attachment manifest",
@@ -775,9 +744,7 @@ mod tests {
         let told = context_file_objective(context, path, Some(said), "");
         assert!(told.starts_with(&format!("Read {} for the breakout problem", path.display())), "{told}");
         assert!(told.ends_with(said), "the agent is given what the user said, not only told to read a file: {told}");
-        // Two turns with different messages are no longer the same prompt.
         assert_ne!(told, context_file_objective(context, path, Some("[{\"type\":\"user.message\",\"text\":\"Roadmapping\"}]"), ""));
-        // An older control plane sends no message: the prompt is the file instruction alone.
         assert_eq!(context_file_objective(context, path, None, ""), context.objective.replace("{path}", &path.display().to_string()));
         assert_eq!(context_file_objective(context, path, Some("  \n"), ""), context_file_objective(context, path, None, ""));
     }
@@ -912,7 +879,6 @@ mod tests {
         }
     }
 
-    /// A resumed PM session answers the inline message without reopening its brief, so attached images must be in the prompt itself.
     #[tokio::test]
     async fn a_pm_turn_names_the_attached_images_in_its_prompt() {
         use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
@@ -943,7 +909,6 @@ mod tests {
         assert!(prompt.contains("I mean these tickets"), "{prompt}");
     }
 
-    /// The prompt must name the context file and carry the user's message, or the agent answers that it was sent nothing.
     #[tokio::test]
     async fn a_head_of_product_turn_is_told_where_its_portfolio_is_and_what_was_asked() {
         use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};

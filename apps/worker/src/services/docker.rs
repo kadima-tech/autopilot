@@ -1,8 +1,3 @@
-//! The Docker commands a project service needs: its network, its container
-//! (started from what the compose file declares), where Docker published its
-//! port, and SQL run in it. Values that may be secret reach `docker` through
-//! its own environment (`-e NAME` with no value), never its arguments.
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -13,10 +8,8 @@ use indexmap::IndexMap;
 use super::engine::{volume_name, LABEL};
 use crate::desktop::linux::{inspect_running, last_line, parse_published, Engine as ContainerEngine, Runtime};
 
-/// How long a container may take to answer after it starts (a first start initialises its database).
 pub const READY_LIMIT: Duration = Duration::from_secs(120);
 
-/// A command and its environment, run in a container until it succeeds.
 pub type ReadyCheck<'a> = (&'a [String], &'a [(&'a str, &'a str)]);
 
 #[derive(Clone)]
@@ -24,11 +17,9 @@ pub struct Docker {
     bin: PathBuf,
 }
 
-/// What to start a container from.
 pub struct ContainerSpec<'a> {
     pub name: &'a str,
     pub network: &'a str,
-    /// The name other services on the network reach it by.
     pub alias: Option<&'a str>,
     pub project_id: &'a str,
     pub workstream: Option<&'a str>,
@@ -37,13 +28,11 @@ pub struct ContainerSpec<'a> {
 }
 
 impl Docker {
-    /// Docker, running, or why it cannot run a service here.
     pub async fn find() -> Result<Docker, String> {
         let runtime = Runtime::find(ContainerEngine::Docker).await.map_err(|error| error.replace("cannot start a Linux container desktop", "cannot run the project's services"))?;
         Ok(Docker { bin: runtime.bin().to_path_buf() })
     }
 
-    /// Docker when it is installed, without asking whether it runs (for the sweep).
     pub fn installed() -> Option<Docker> {
         Runtime::installed(ContainerEngine::Docker).map(|runtime| Docker { bin: runtime.bin().to_path_buf() })
     }
@@ -57,7 +46,6 @@ impl Docker {
         self.run(&args, Vec::new(), None, Duration::from_secs(60)).await
     }
 
-    /// The project's own network; services on it reach each other by name and nothing else's.
     pub async fn ensure_network(&self, network: &str, project_id: &str) -> Result<(), String> {
         if self.cli(&["network", "inspect", network]).await.ok() {
             return Ok(());
@@ -71,13 +59,11 @@ impl Docker {
         }
     }
 
-    /// Whether the container exists, and whether it runs.
     pub async fn state(&self, name: &str) -> Option<bool> {
         let out = self.cli(&["container", "inspect", name]).await;
         out.ok().then(|| inspect_running(&out.stdout))
     }
 
-    /// Start the container: an existing one again (its data is kept), else a new one.
     pub async fn start(&self, spec: &ContainerSpec<'_>) -> Result<(), String> {
         match self.state(spec.name).await {
             Some(true) => return Ok(()),
@@ -98,7 +84,6 @@ impl Docker {
         }
     }
 
-    /// The image, pulled when this computer does not have it yet.
     pub async fn ensure_image(&self, image: &str) -> Result<(), String> {
         if self.cli(&["image", "inspect", image]).await.ok() {
             return Ok(());
@@ -111,7 +96,6 @@ impl Docker {
         }
     }
 
-    /// The engine's version, or why it does not answer.
     pub async fn server_version(&self) -> Result<String, String> {
         let out = self.run(&["info".to_owned(), "--format".to_owned(), "{{.ServerVersion}}".to_owned()], Vec::new(), None, Duration::from_secs(20)).await;
         if out.ok() {
@@ -121,7 +105,6 @@ impl Docker {
         }
     }
 
-    /// Start a throwaway container that is removed when it stops.
     pub async fn run_throwaway(&self, name: &str, publish: &str, image: &str, command: &[&str]) -> Result<(), String> {
         let mut args: Vec<&str> = vec!["run", "-d", "--rm", "--name", name, "--label", LABEL, "--publish", publish, image];
         args.extend(command);
@@ -133,13 +116,11 @@ impl Docker {
         }
     }
 
-    /// Where Docker published the container's `port` on this computer.
     pub async fn published(&self, name: &str, port: u16) -> Option<(String, u16)> {
         let out = self.cli(&["port", name, &format!("{port}/tcp")]).await;
         out.ok().then(|| parse_published(&out.stdout)).flatten()
     }
 
-    /// Run a command in the container, with `env` given by name and `stdin` fed to it.
     pub async fn exec(&self, name: &str, command: &[String], env: &[(&str, &str)], stdin: Option<&[u8]>) -> CommandOutput {
         let mut args = vec!["exec".to_owned()];
         if stdin.is_some() {
@@ -154,7 +135,6 @@ impl Docker {
         self.run(&args, env, stdin, Duration::from_secs(60)).await
     }
 
-    /// Poll `ready` (a command in the container) until it succeeds, the container stops, or the limit passes.
     pub async fn wait_ready(&self, name: &str, ready: Option<ReadyCheck<'_>>) -> Result<(), String> {
         let started = Instant::now();
         loop {
@@ -184,7 +164,6 @@ impl Docker {
         self.cli(&["stop", "--time", "10", name]).await.ok()
     }
 
-    /// Remove the container (and its anonymous volumes).
     pub async fn remove(&self, name: &str) {
         self.cli(&["rm", "-f", "-v", name]).await;
     }
@@ -193,12 +172,10 @@ impl Docker {
         self.cli(&["volume", "rm", "-f", volume]).await;
     }
 
-    /// Start a container that exists but stopped.
     pub async fn start_existing(&self, name: &str) -> bool {
         self.cli(&["start", name]).await.ok()
     }
 
-    /// The running containers Autopilot started for project services.
     pub async fn running_services(&self) -> Vec<String> {
         let filter = format!("label={LABEL}");
         let out = self.cli(&["ps", "--filter", &filter, "--format", "{{.Names}}"]).await;
@@ -206,8 +183,6 @@ impl Docker {
     }
 }
 
-/// `docker run` for a service, and the environment that carries its values.
-/// Ports are published on this computer's loopback only, at a port Docker picks.
 pub fn run_args(spec: &ContainerSpec<'_>) -> (Vec<String>, Vec<(String, String)>) {
     let service = spec.service;
     let mut args: Vec<String> = vec!["run".into(), "-d".into(), "--name".into(), spec.name.into(), "--network".into(), spec.network.into()];
@@ -251,7 +226,6 @@ impl Docker {
     }
 }
 
-/// How a project id appears in its containers' names.
 #[cfg(test)]
 pub fn tests_project_part(project_id: &str) -> String {
     super::engine::docker_part(project_id)

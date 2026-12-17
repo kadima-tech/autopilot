@@ -7,23 +7,19 @@ use std::time::{Duration, Instant};
 
 use crate::api::ApiClient;
 
-/// Stable so a provider without dynamic registration can be given the address once.
 pub const MCP_OAUTH_LOOPBACK_PORT: u16 = 47311;
 pub const MCP_OAUTH_LOOPBACK_PATH: &str = "/mcp-oauth/callback";
 const API_CALLBACK_PATH: &str = "/api/mcp-oauth/callback";
-/// As long as the API keeps a started sign-in.
 const WAIT: Duration = Duration::from_secs(10 * 60);
 const POLL: Duration = Duration::from_millis(100);
 const REQUEST_MAX: usize = 16 * 1024;
 
-/// Bumped by every sign-in, so an older listener steps aside for the newest.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn loopback_redirect_uri(port: u16) -> String {
     format!("http://localhost:{port}{MCP_OAUTH_LOOPBACK_PATH}")
 }
 
-/// `None` for any other request, such as the browser asking for a favicon.
 pub fn callback_query(request_line: &str) -> Option<&str> {
     let mut parts = request_line.split_whitespace();
     if parts.next()? != "GET" {
@@ -49,7 +45,6 @@ pub fn listen_problem(error: &io::Error) -> String {
     )
 }
 
-/// Opened before the sign-in starts so its address can be given to the provider.
 pub struct OAuthRelay {
     listeners: Vec<TcpListener>,
     port: u16,
@@ -98,7 +93,6 @@ impl OAuthRelay {
             .ok();
     }
 
-    /// Returns whether the callback came.
     pub fn serve(self, client: &ApiClient, wait: Duration) -> bool {
         let deadline = Instant::now() + wait;
         while Instant::now() < deadline && GENERATION.load(Ordering::SeqCst) == self.generation {
@@ -119,7 +113,6 @@ impl OAuthRelay {
     }
 }
 
-/// Returns whether it was the callback.
 fn answer(mut stream: TcpStream, client: &ApiClient) -> bool {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -189,7 +182,6 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// The listeners share the port and the generation, so their tests take turns.
     static TURN: Mutex<()> = Mutex::new(());
 
     #[test]

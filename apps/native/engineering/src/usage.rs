@@ -59,7 +59,6 @@ impl UsagePanel {
         }
     }
 
-    /// The data arrives from the workspace, not a fetch of its own.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         cx.notify();
     }

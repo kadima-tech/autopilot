@@ -1,5 +1,3 @@
-//! Design review flow v1: it never changes ticket status; completing a review only creates the implementation ticket.
-
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
@@ -31,7 +29,6 @@ impl DesignStage {
         DesignStage::ALL.iter().position(|stage| *stage == self).unwrap_or(0)
     }
 
-    /// The studio's phase for this stage: Discovery, Designs or Handoff.
     pub fn phase(self) -> DesignPhase {
         match self {
             DesignStage::Handoff => DesignPhase::Handoff,
@@ -40,7 +37,6 @@ impl DesignStage {
         }
     }
 
-    /// The gate this stage ends with, if any.
     pub fn gate(self) -> Option<DesignGate> {
         design_gates().iter().find(|gate| gate.stage == self).map(|gate| gate.id)
     }
@@ -97,12 +93,10 @@ impl DesignIntent {
     }
 }
 
-/// How many directions one iteration asks for.
 pub const DESIGN_DEFAULT_COUNT: i64 = 4;
 pub const DESIGN_MIN_COUNT: i64 = 1;
 pub const DESIGN_MAX_COUNT: i64 = 8;
 
-/// A number as given, anything else through `parseInt`.
 fn design_count_input(value: &Value) -> f64 {
     match value {
         Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
@@ -482,7 +476,6 @@ pub struct DesignGateDefinition {
     pub decision: String,
 }
 
-/// Exactly three human gates; handoff has no additional gate.
 pub fn design_gates() -> &'static [DesignGateDefinition] {
     constant_table!("DESIGN_GATES", Vec<DesignGateDefinition>)
 }
@@ -737,7 +730,6 @@ pub struct DesignQuestionsOutput {
     pub questions: Vec<DesignQuestion>,
 }
 
-/// The questions as readable Markdown, for the transcript and older clients.
 pub fn design_questions_text(questions: &[DesignQuestion]) -> String {
     questions
         .iter()
@@ -822,13 +814,11 @@ pub fn design_skill_packs() -> &'static [DesignSkillPack] {
     constant_table!("DESIGN_SKILL_PACKS", Vec<DesignSkillPack>)
 }
 
-/// The reference pack metadata for a registered id.
 pub fn design_skill_pack(id: Option<&str>) -> Option<&'static DesignSkillPack> {
     let id = id.filter(|id| !id.is_empty())?;
     design_skill_packs().iter().find(|pack| pack.id == id)
 }
 
-/// The built-in prompt for each stage; the fallback for any stage a pack omits.
 pub fn design_stage_prompt(stage: DesignStage) -> &'static str {
     constants::value("DESIGN_STAGE_PROMPTS")[stage.as_str()].as_str().expect("every stage has a prompt")
 }

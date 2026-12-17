@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example kept_desktop_tab [-- --state running|suspended] [--width 1180] [--capture out.png] [--capture-hidden]
-
 use autopilot_kit::kept_desktop_panel::KeptDesktopPanel;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::kept_desktop::{KeptState, KeptView};

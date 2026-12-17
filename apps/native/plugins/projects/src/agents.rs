@@ -1,5 +1,3 @@
-//! A created or rotated token's secret is shown once and kept only in memory.
-
 use super::{columns, empty, panel, prose, ProjectsScreen, WriteStatus};
 use autopilot_kit::screen;
 use autopilot_shared::api::{ApiClient, Project};

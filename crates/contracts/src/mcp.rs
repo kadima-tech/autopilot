@@ -1,5 +1,3 @@
-//! The narrow capability surface an external MCP client can be granted.
-
 use serde_json::{Map, Value};
 
 use crate::{contract, view};
@@ -16,14 +14,12 @@ pub enum McpScope {
     NoteRead,
     #[contract(rename = "work:propose")]
     WorkPropose,
-    /// Reaches beyond the project it is granted on, so never a default.
     #[contract(rename = "project:create")]
     ProjectCreate,
 }
 
 pub const MCP_SCOPES: &[&str] = McpScope::WIRE;
 
-/// The tools an external MCP client is offered, with their input schemas, annotations and required scopes.
 pub fn mcp_tools() -> &'static serde_json::Value {
     crate::constants::value("MCP_TOOLS")
 }
@@ -41,7 +37,6 @@ impl McpScope {
     }
 }
 
-/// Every scope but `project:create`, which a person turns on for one client on purpose.
 pub const MCP_DEFAULT_SCOPES: &[McpScope] =
     &[McpScope::ProjectRead, McpScope::TicketRead, McpScope::NoteCreate, McpScope::NoteRead, McpScope::WorkPropose];
 
@@ -118,7 +113,6 @@ pub fn is_mcp_scope(value: &str) -> bool {
     McpScope::from_wire(value).is_some()
 }
 
-/// Keep grant order stable so a UI and a test compare the same array.
 pub fn normalize_mcp_scopes(values: &[String]) -> Vec<McpScope> {
     McpScope::ALL.iter().copied().filter(|scope| values.iter().any(|value| value == scope.as_str())).collect()
 }

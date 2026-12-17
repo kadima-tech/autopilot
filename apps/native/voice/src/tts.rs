@@ -3,11 +3,9 @@ use std::io::Write;
 use std::process::{Child, Command, Stdio};
 
 pub trait TextToSpeech {
-    /// `None` where there is no voice to read it.
     fn speak(&self, text: &str) -> Option<Box<dyn Utterance>>;
 }
 
-/// A reply being read aloud. Dropping it stops it.
 pub trait Utterance {
     fn finished(&mut self) -> bool;
     fn stop(&mut self);

@@ -23,7 +23,6 @@ use crate::stream;
 
 const FILE_COLUMNS: &str = "f.id, f.repo_id, r.name as repo_name, f.rel_path, f.size, f.sha256, f.mode, f.source_machine, f.created_at, f.updated_at";
 
-/// Its worker's name, else its app's.
 async fn computer_names(db: &PgPool) -> sqlx::Result<HashMap<String, String>> {
     let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "select machine_id, name, host from (
@@ -109,7 +108,6 @@ pub async fn local_sources_by_repo(db: &PgPool, repo_ids: &[String]) -> sqlx::Re
     Ok(out)
 }
 
-/// Replaces that computer's earlier path.
 pub async fn save_local_source(conn: &mut PgConnection, repo_id: &str, checkout: &LocalCheckoutInput) -> sqlx::Result<()> {
     sqlx::query(
         "insert into repo_local_sources (repo_id, machine_id, path) values ($1,$2,$3)
@@ -123,7 +121,6 @@ pub async fn save_local_source(conn: &mut PgConnection, repo_id: &str, checkout:
     Ok(())
 }
 
-/// A folder on some computer's disk rather than a git remote.
 pub fn is_local_path(value: Option<&str>) -> bool {
     let text = js::trim(value.unwrap_or_default());
     if text.is_empty() {
@@ -140,7 +137,6 @@ pub fn is_local_path(value: Option<&str>) -> bool {
     (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')) || text.starts_with("\\\\")
 }
 
-/// `path` as the control plane's own filesystem resolves it.
 fn on_this_disk(value: &str) -> std::path::PathBuf {
     let text = js::trim(value);
     if text.to_ascii_lowercase().starts_with("file://") {
@@ -153,7 +149,6 @@ fn on_this_disk(value: &str) -> std::path::PathBuf {
     std::env::current_dir().map(|cwd| cwd.join(text)).unwrap_or_else(|_| text.into())
 }
 
-/// `None` when this computer has it.
 pub fn local_path_refusal(value: &str) -> Option<String> {
     if on_this_disk(value).exists() {
         return None;
@@ -178,7 +173,6 @@ pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -
     Ok(Ok(json!({ "projectId": input.project_id, "repoId": input.repo_id, "project": project })))
 }
 
-/// `None` when the app recorded no checkout for that computer.
 pub async fn local_seed_for(db: &PgPool, runtime_id: &str, repo_id: &str) -> sqlx::Result<Option<String>> {
     let path: Option<Option<String>> = sqlx::query_scalar(
         "select s.path from repo_local_sources s
@@ -192,7 +186,6 @@ pub async fn local_seed_for(db: &PgPool, runtime_id: &str, repo_id: &str) -> sql
     Ok(path.flatten().filter(|path| !path.is_empty()))
 }
 
-/// Each naming the project it was encrypted under.
 pub async fn lease_project_files(db: &PgPool, repo_id: &str) -> sqlx::Result<Vec<Value>> {
     let rows: Vec<(String, String, String, Option<i32>, String, Value)> = sqlx::query_as(
         "select project_id, repo_id, rel_path, mode, sha256, ciphertext
@@ -210,7 +203,6 @@ pub async fn lease_project_files(db: &PgPool, repo_id: &str) -> sqlx::Result<Vec
         .collect())
 }
 
-/// For the one client action that re-encrypts the vault.
 pub async fn rotation_project_files(db: &PgPool) -> sqlx::Result<Vec<VaultRotationProjectFile>> {
     let rows: Vec<(String, String, String, String, Value)> =
         sqlx::query_as("select id, project_id, repo_id, rel_path, ciphertext from project_vault_files order by id").fetch_all(db).await?;
@@ -231,7 +223,6 @@ async fn file_by_id(db: &PgPool, id: &str) -> sqlx::Result<Option<ProjectVaultFi
     Ok(Some(file_view(&row, &computer_names(db).await?)?))
 }
 
-/// Replaces the file at that path.
 pub async fn save_vault_file(db: &PgPool, input: &ProjectVaultFileSave) -> anyhow::Result<Result<ProjectVaultFileView, String>> {
     if let Some(error) = project_vault_path_error(&input.path) {
         return Ok(Err(error.into()));

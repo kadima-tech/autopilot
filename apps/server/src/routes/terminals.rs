@@ -1,5 +1,3 @@
-//! Every terminal lives in this process.
-
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -57,7 +55,6 @@ async fn checkout(state: &AppState, scope: &TerminalScope) -> Result<String, Box
             .map_err(failed)?;
             let Some(row) = row else { return Err(Box::new(not_found())) };
             let text = |column: &str| row.try_get::<Option<String>, _>(column).ok().flatten().filter(|value| !value.is_empty());
-            // A workstream that ran on another computer, or whose checkout was released, has no checkout here.
             if let (Some(repo_id), Some(stored)) = (text("repo_id"), text("mirror_path")) {
                 let (branch, remote_url) = (text("branch").unwrap_or_default(), text("remote_url"));
                 let base_branch = text("base_branch").or_else(|| text("default_branch")).unwrap_or_else(|| "main".into());
@@ -129,7 +126,6 @@ fn frame(value: &impl serde::Serialize) -> Bytes {
     Bytes::from(format!("data: {}\n\n", serde_json::to_string(value).unwrap_or_default()))
 }
 
-/// A terminal that already exited replays its exit and closes at once.
 async fn output(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(Subscription { terminal, data, messages }) = state.terminals.subscribe(&id) else {
         return Response::builder()

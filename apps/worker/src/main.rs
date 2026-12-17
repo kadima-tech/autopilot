@@ -1,12 +1,3 @@
-//! The Autopilot worker.
-//!
-//! ```text
-//! autopilot-worker                         connect to CONTROL_URL and take leases
-//! autopilot-worker harnesses [--json]      what this machine has, as the worker sees it
-//! autopilot-worker tool …                  the `autopilot` command a run's harness calls
-//! autopilot-worker harness-helper <id> …   a command a harness CLI runs back into the worker
-//! ```
-
 mod attachments;
 mod catalog;
 mod checkout;
@@ -90,7 +81,6 @@ async fn harness_helper(args: &[String]) -> i32 {
     }
 }
 
-/// The same probes the worker runs, without a control plane.
 async fn harnesses(as_json: bool) -> i32 {
     if let Err(err) = registry::load() {
         eprintln!("autopilot-worker: {err:#}");
@@ -117,20 +107,16 @@ async fn harnesses(as_json: bool) -> i32 {
     0
 }
 
-/// How long a shutdown waits for stopped runs to push what they have.
 const SHUTDOWN_PUSH_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
-/// Past it the process exits anyway: a step that hangs must not keep a worker alive.
 const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
 
 async fn shut_down(shared: &Arc<state::Shared>, code: i32) {
     if !shared.begin_stopping() {
-        // Another stop is already running and ends the process.
         return std::future::pending().await;
     }
     exit_by_deadline(SHUTDOWN_DEADLINE, code, release(shared)).await;
 }
 
-/// The deadline is kept on its own thread so a step that blocks the async runtime cannot hold it off.
 async fn exit_by_deadline(deadline: std::time::Duration, code: i32, steps: impl std::future::Future<Output = ()>) -> ! {
     std::thread::spawn(move || {
         std::thread::sleep(deadline);
@@ -141,12 +127,10 @@ async fn exit_by_deadline(deadline: std::time::Duration, code: i32, steps: impl 
     std::process::exit(code);
 }
 
-/// `begin_stopping` has already closed the connection, so no new lease arrives.
 async fn release(shared: &Arc<state::Shared>) {
     for run in shared.active.lock().unwrap_or_else(|p| p.into_inner()).values() {
         run.cancel.cancel();
     }
-    // Each stopped run pushes before it leaves `active`, so it resumes from the branch elsewhere.
     let pushed = tokio::time::timeout(SHUTDOWN_PUSH_LIMIT, async {
         while shared.active_count() > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -161,11 +145,9 @@ async fn release(shared: &Arc<state::Shared>) {
     for name in desktop::sweep().await {
         shared.log(&format!("deleted the virtual desktop {name} as the worker stops"));
     }
-    // A project's services hold memory for runs that are gone; their data stays for the next.
     for name in services::sweep().await {
         shared.log(&format!("stopped the project service {name} as the worker stops"));
     }
-    // A sandbox left behind keeps a container and its credentials around.
     autopilot_worker_kit::openshell::reap_sandboxes();
     let workspace = shared.workspace.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(workspace) = workspace {
@@ -173,7 +155,6 @@ async fn release(shared: &Arc<state::Shared>) {
     }
 }
 
-/// Set by a supervisor holding this worker's stdin (as `scripts/dev.mjs` does): EOF means it has gone.
 const EXIT_WITH_PARENT_ENV: &str = "AUTOPILOT_WORKER_EXIT_WITH_PARENT";
 
 async fn parent_gone(mut input: impl tokio::io::AsyncRead + Unpin) {
@@ -182,7 +163,6 @@ async fn parent_gone(mut input: impl tokio::io::AsyncRead + Unpin) {
     while matches!(input.read(&mut buffer).await, Ok(read) if read > 0) {}
 }
 
-/// Ctrl-C, or SIGTERM from a supervisor (Docker, launchd, systemd).
 async fn stop_signal() {
     #[cfg(unix)]
     {
@@ -215,7 +195,6 @@ async fn serve() -> i32 {
         Ok(()) => log(&format!("logging to {}", log_path.display())),
         Err(err) => log(&format!("could not open {}: {err}; logging to stdout only", log_path.display())),
     }
-    // Held until the process exits, which is how `shut_down` ends.
     let _instance = match instance_lock::acquire(&config.data_dir) {
         Ok(lock) => lock,
         Err(err) => {
@@ -280,17 +259,14 @@ async fn serve() -> i32 {
     });
     let sweeping = shared.clone();
     tokio::spawn(async move {
-        // A worker that crashed left its runs' desktops behind; no run owns them now.
         for name in desktop::sweep().await {
             sweeping.log(&format!("deleted the virtual desktop {name}, left by an earlier worker"));
         }
-        // No run holds a project's service yet, so one an earlier worker left running is stopped.
         for name in services::sweep().await {
             sweeping.log(&format!("stopped the project service {name}, left running by an earlier worker"));
         }
     });
     control::run(shared).await;
-    // The connection closes only once the worker is stopping; `shut_down` ends the process.
     std::future::pending().await
 }
 
@@ -320,9 +296,7 @@ mod tests {
     fn a_stuck_shutdown_still_exits_by_its_deadline() {
         const TEST: &str = "tests::a_stuck_shutdown_still_exits_by_its_deadline";
         match role().as_deref() {
-            // A step that never finishes.
             Some("pending") => runtime().block_on(exit_by_deadline(Duration::from_millis(300), 7, std::future::pending())),
-            // A step that blocks the only runtime thread, so no timer on it could fire.
             Some("blocking") => runtime().block_on(exit_by_deadline(Duration::from_millis(300), 7, async { std::thread::sleep(Duration::from_secs(600)) })),
             _ => {
                 for stuck in ["pending", "blocking"] {
@@ -356,7 +330,6 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), gone).await.expect("not gone after the parent closed the pipe");
     }
 
-    /// A supervisor holding the worker's stdin is SIGKILLed (as a launchd kickstart can); the worker must not survive it.
     #[cfg(unix)]
     #[test]
     fn a_worker_exits_when_its_parent_is_killed() {
@@ -369,7 +342,6 @@ mod tests {
             Some("supervisor") => {
                 let worker = this_test_again(TEST, "worker").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
                 println!("worker pid {}", worker.id());
-                // Hold the pipe until killed.
                 std::thread::sleep(Duration::from_secs(600));
                 std::process::exit(0);
             }

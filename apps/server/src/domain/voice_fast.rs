@@ -1,5 +1,3 @@
-//! Nothing here writes: `voice.rs` carries out the chosen action and records the turn.
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -30,7 +28,6 @@ fn starts(word: &str, prefix: &str) -> bool {
     js::length(prefix) > 3 && word.starts_with(prefix)
 }
 
-/// 0 to 1: a tracker identifier said in any form is exact, else the share of the reference's words in the title.
 pub fn voice_match_score(query: &str, identifier: Option<&str>, title: &str) -> f64 {
     let identifier = compact(identifier.unwrap_or_default());
     if !identifier.is_empty() && compact(query).contains(&identifier) {
@@ -52,7 +49,6 @@ pub fn voice_match_score(query: &str, identifier: Option<&str>, title: &str) -> 
 
 const SMALL_WORDS: [&str; 17] = ["the", "and", "for", "from", "with", "that", "this", "into", "a", "an", "of", "to", "in", "on", "as", "is", "it"];
 
-/// 0 to 0.9.
 fn mention_score(utterance: &[String], title: &str) -> f64 {
     let named: Vec<String> = words(title).into_iter().filter(|word| !SMALL_WORDS.contains(&word.as_str())).collect();
     if named.is_empty() {
@@ -62,7 +58,6 @@ fn mention_score(utterance: &[String], title: &str) -> f64 {
     hits as f64 / named.len() as f64 * 0.9
 }
 
-/// Lower-cased, without punctuation or filler.
 fn voice_utterance(text: &str) -> String {
     let lowered = text.to_lowercase().replace("thank you", " ");
     words(&lowered).into_iter().filter(|word| !VOICE_FILLER.contains(&word.as_str())).collect::<Vec<_>>().join(" ")
@@ -71,7 +66,6 @@ fn voice_utterance(text: &str) -> String {
 const VOICE_YES: [&str; 8] = ["yes", "yeah", "yep", "do it", "go ahead", "confirm", "approve", "sure"];
 const VOICE_NO: [&str; 8] = ["no", "nope", "dont", "do not", "cancel that", "stop", "never mind", "nevermind"];
 
-/// "yes" or "no" when the whole utterance is one of the listed answers.
 pub fn voice_confirmation_reply(text: &str) -> Option<&'static str> {
     let said = voice_utterance(text);
     if VOICE_YES.contains(&said.as_str()) {
@@ -83,7 +77,6 @@ pub fn voice_confirmation_reply(text: &str) -> Option<&'static str> {
     }
 }
 
-/// A project, ticket or workstream the user may be talking about.
 #[derive(Clone)]
 pub struct VoiceItem {
     pub kind: &'static str,
@@ -102,7 +95,6 @@ pub struct VoiceCandidate {
     pub score: f64,
 }
 
-/// What a fast tier does. A changing tool is always called without a confirmation key, so it only asks.
 #[derive(Clone)]
 pub enum VoiceAction {
     Show { target: Value, reason: String },
@@ -112,7 +104,6 @@ pub enum VoiceAction {
     Tool { tool: &'static str, input: Value },
 }
 
-/// What a message is answered from. The lists are read once, and only when a tier needs them.
 pub struct VoiceScene<'a> {
     db: &'a PgPool,
     pub text: String,
@@ -152,9 +143,7 @@ impl<'a> VoiceScene<'a> {
 
 const ITEM_LIMIT: i64 = 5000;
 
-/// A ticket row: id, project, title, external identifier, status.
 type TaskRow = (String, String, Option<String>, Option<String>, Option<String>);
-/// A workstream row: id, project, title, status, whether a run is live.
 type WorkstreamRow = (String, String, Option<String>, Option<String>, bool);
 
 async fn load_voice_items(db: &PgPool, projects: &[(String, String)]) -> Result<Vec<VoiceItem>> {
@@ -204,7 +193,6 @@ async fn load_voice_items(db: &PgPool, projects: &[(String, String)]) -> Result<
 
 const CANDIDATE_LIMIT: usize = 8;
 
-/// Best first.
 pub fn voice_candidates(text: &str, items: &[VoiceItem]) -> Vec<VoiceCandidate> {
     let said = words(text);
     let mut candidates: Vec<VoiceCandidate> = items
@@ -233,7 +221,6 @@ fn item_name(item: &VoiceItem) -> String {
     }
 }
 
-/// The project a bare "the board" means: the one on screen, else the only one.
 fn current_project(scene: &VoiceScene<'_>) -> Option<String> {
     if let Some(shown) = scene.view_field("projectId").filter(|shown| scene.projects.iter().any(|(id, _)| id == shown)) {
         return Some(shown.to_string());
@@ -259,7 +246,6 @@ fn target_key(target: &Value) -> String {
     TARGET_KEYS.iter().filter_map(|key| target.get(*key).and_then(Value::as_str).filter(|text| !text.is_empty())).collect::<Vec<_>>().join(":")
 }
 
-/// Without its closing full stop, so it reads inside another.
 fn bare(sentence: &str) -> &str {
     sentence.trim_end_matches(|c: char| c == '.' || js::is_whitespace(c))
 }
@@ -332,7 +318,6 @@ impl VoiceOptions {
     }
 }
 
-/// Most relevant first; a chosen key becomes an action only through `actions`, so Jev cannot name something not offered.
 pub fn voice_options(scene: &VoiceScene<'_>, items: &[VoiceItem], pending: &[PendingItem], overview: &Value, screens: &[VoiceScreen]) -> VoiceOptions {
     let mut out = VoiceOptions { options: Vec::new(), actions: HashMap::new(), state: Map::new(), candidates: Vec::new() };
     let candidates = voice_candidates(&scene.text, items);
@@ -341,7 +326,6 @@ pub fn voice_options(scene: &VoiceScene<'_>, items: &[VoiceItem], pending: &[Pen
     let views: Vec<&VoiceScreen> = screens.iter().filter(|screen| screen.placement == ViewPlacement::Main).collect();
     let shown = views.iter().copied().find(|screen| Some(screen.id.as_str()) == scene.view_field("screen"));
 
-    // First, so the cut to Jev's option limit never drops a view.
     for screen in &views {
         let names = synonyms(&screen.id);
         let also = if names.is_empty() { String::new() } else { format!(" (also called {})", names.join(", ")) };
@@ -438,7 +422,6 @@ fn two_places(score: f64) -> f64 {
     format!("{score:.2}").parse().unwrap_or(score)
 }
 
-/// As the agent is told about them when a fast tier hands the message on.
 pub fn voice_hint(candidates: &[VoiceCandidate]) -> Vec<Value> {
     candidates
         .iter()
@@ -451,7 +434,6 @@ pub fn voice_hint(candidates: &[VoiceCandidate]) -> Vec<Value> {
         .collect()
 }
 
-/// How many things wait, then the newest few.
 pub fn spoken_pending(items: &[PendingItem]) -> String {
     if items.is_empty() {
         return voice_sentence("pending-none", &[]);

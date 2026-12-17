@@ -20,7 +20,6 @@ async fn overview(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&supervisor::overview(&state.db).await?))
 }
 
-/// An unexpected failure may follow a PM accepting the instruction, so it is a 500 asking for a retry with the same key, never a 4xx that releases it.
 fn delivery_failure(err: &anyhow::Error) -> Response {
     match err.downcast_ref::<ChatError>() {
         Some(refusal) => json_response(refusal.status, &json!({ "error": refusal.message })),
@@ -109,7 +108,6 @@ async fn stop_voice(State(state): State<AppState>) -> Response {
     stop(state, VOICE_CHAT_ID).await
 }
 
-/// Authorised by a running voice or Head of Product turn's token alone.
 async fn voice_tool(State(state): State<AppState>, Path(key): Path<String>, request: Request) -> Response {
     let hub = state.hub.clone();
     let auth = request.headers().get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();

@@ -97,7 +97,6 @@ fn forge_report(reported: &Value) -> ForgeReport {
     }
 }
 
-/// Finite and non-negative, else none.
 fn amount(value: Option<&Value>) -> Option<f64> {
     let value = value.filter(|value| !value.is_null())?;
     let parsed = js::to_number(Some(value));
@@ -420,7 +419,6 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     Ok(())
 }
 
-/// Messages recorded after the run began become the next turn.
 async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     let since: Option<i64> = sqlx::query_scalar("select min(seq)::bigint from events where run_id = $1").bind(run.get("id").and_then(Value::as_str)).fetch_one(db).await?;
     let Some(since) = since.filter(|seq| *seq > 0) else { return Ok(()) };
@@ -460,21 +458,16 @@ async fn apply_queued_messages(db: &PgPool, run: &Row) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Approving it starts the successor a finished run could not start; the finished workstream closes once it has.
 pub const HANDOFF_ACTION: &str = "handoff_start";
 
-/// The step a finished run hands its ticket to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Handoff {
     pub task_id: String,
     pub trigger: String,
     pub repo_id: Option<String>,
     pub objective: Option<String>,
-    /// The finished run already judged the ticket, so the workflow's discovery does not hold the start.
     pub judged: bool,
-    /// Why the finished workstream is closed.
     pub closed: String,
-    /// The card's heading when the start must be retried.
     pub title: String,
 }
 
@@ -512,12 +505,10 @@ impl Handoff {
     }
 }
 
-/// The card's detail: what could not start, why, and what approving does.
 pub fn handoff_detail(handoff: &Handoff, error: &str) -> String {
     format!("{} could not start: {} Approve to start it now; this workstream closes once it has.", handoff.title, js::trim(error))
 }
 
-/// Closes the finished workstream and starts its successor at once under the project's autonomy and worker limit; when the start cannot happen the workstream stays open with a card that starts it.
 async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str, handoff: &Handoff) -> anyhow::Result<Result<Outcome, String>> {
     let db = reach.db;
     lifecycle::archive(reach, workstream_id, actor, &handoff.closed, None).await?.ok();
@@ -548,7 +539,6 @@ async fn hand_off(reach: &Reach<'_>, run: &Row, workstream_id: &str, actor: &str
     Ok(started)
 }
 
-/// Approving starts the successor again: the workstream closes once it starts, and stays open with the card when it still cannot.
 pub async fn resolve_handoff(reach: &Reach<'_>, approval: &Row, approved: bool, note: Option<&str>, actor_id: &str) -> anyhow::Result<Result<(), String>> {
     let db = reach.db;
     let (approval_id, workstream_id) = (text(approval, "id"), text(approval, "workstream_id"));
@@ -587,7 +577,6 @@ async fn apply_repo_switch(reach: &Reach<'_>, run: &Row, ws: &Row, request: &Rep
     let started: Result<Option<String>, String> = match ws.get("project_task_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
         Some(task_id) => {
             let objective: Option<Option<String>> = sqlx::query_scalar("select objective from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?;
-            // The switch is this run's verdict on the ticket: the discovery it was running is over.
             sqlx::query("update project_tasks set discovery = null where id = $1 and discovery->>'status' = 'discovering' and discovery->>'workstreamId' = $2")
                 .bind(task_id)
                 .bind(&workstream_id)

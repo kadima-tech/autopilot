@@ -37,7 +37,6 @@ fn names_here(binary: &str) -> Vec<String> {
     executable_names(binary, cfg!(windows), std::env::var("PATHEXT").ok().as_deref())
 }
 
-/// A stale npm shim can shadow a working install, so every one is listed, then locations a GUI-launched PATH misses.
 pub fn which_all(binary: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
     if binary.contains(std::path::MAIN_SEPARATOR) || binary.contains('/') {
         let path = PathBuf::from(binary);
@@ -51,7 +50,6 @@ pub fn which_all(binary: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
     }
     dirs.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin"), home_dir().join(".local/bin")]);
     if cfg!(windows) {
-        // Missing from PATH when the worker started before npm was installed.
         if let Some(appdata) = std::env::var_os("APPDATA") {
             dirs.push(PathBuf::from(appdata).join("npm"));
         }
@@ -83,7 +81,6 @@ fn verified() -> &'static RwLock<HashMap<String, String>> {
     &VERIFIED
 }
 
-/// Adapters must not resolve through PATH again: a broken install there can shadow the one that answered `--version`.
 pub fn record_verified_binaries(harnesses: &[DetectedHarness]) {
     let mut map = verified().write().unwrap_or_else(|poisoned| poisoned.into_inner());
     map.clear();

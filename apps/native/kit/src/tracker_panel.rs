@@ -386,7 +386,6 @@ impl GenericTrackerPanel {
         }
     }
 
-    /// Re-read only when the connection appears, goes or is replaced, so a background sync never wipes typing.
     fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         self.project = project;
         let current = row(self).map(|row| row.id.clone());

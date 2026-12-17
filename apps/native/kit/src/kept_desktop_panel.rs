@@ -37,10 +37,8 @@ pub struct KeptDesktopPanel {
     status: WriteStatus,
     switching: bool,
     picture: Option<Picture>,
-    /// Pictures replaced by newer ones, released the next time the panel draws.
     retired: Vec<Arc<Image>>,
     focus: FocusHandle,
-    /// Left, top, width, height in window units.
     bounds: Rc<Cell<(f32, f32, f32, f32)>>,
     last_drawn: Instant,
     streaming: bool,
@@ -235,7 +233,6 @@ impl KeptDesktopPanel {
         .detach();
     }
 
-    /// Pointer moves queued behind each other collapse to the newest.
     fn send(&mut self, event: Value, cx: &mut Context<Self>) {
         if self.fixture || self.view.state != KeptState::Running {
             return;

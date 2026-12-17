@@ -59,7 +59,6 @@ impl ChatViewModel {
 pub trait ChatSource: Sized + 'static {
     fn view(&self) -> &ChatViewModel;
 
-    /// Display only; the harness, tools and prompt parts are applied server-side.
     fn spec(&self) -> Option<&ChatSpec> {
         None
     }
@@ -114,7 +113,6 @@ pub trait ChatSource: Sized + 'static {
 
     fn decide(&mut self, target: &str, decision: &str, cx: &mut Context<Self>) -> Task<Outcome>;
 
-    /// The value goes straight to the control plane, never into the transcript or the model context.
     fn save_config(
         &mut self,
         _request_id: &str,

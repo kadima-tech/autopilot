@@ -23,7 +23,6 @@ fn system_reduced_motion() -> bool {
     false
 }
 
-/// An element not drawn for a frame fades in again when it returns.
 pub fn fade_in<E>(element: E, id: impl Into<ElementId>) -> gpui::AnyElement
 where
     E: IntoElement + Styled + 'static,

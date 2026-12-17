@@ -1,5 +1,3 @@
-//! A forge token can expire while the agent works, so later commands ask the control plane for a fresh one, sealed to this runtime's key.
-
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -7,7 +5,6 @@ use autopilot_contracts::git_access::{open_forge_git_access, ForgeGitAccess};
 use autopilot_contracts::harness_credentials::SealedBoxEnvelope;
 use serde_json::{json, Value};
 
-/// The control plane renews only in a token's last minute and caches its answer for half of that.
 pub const FORGE_ACCESS_MAX_AGE: Duration = Duration::from_secs(30);
 
 const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
@@ -16,7 +13,6 @@ const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct ForgeAccessRenewal {
     pub url: String,
     pub token: String,
-    /// Opens the sealed answer.
     pub secret_key: String,
 }
 
@@ -34,12 +30,10 @@ pub struct ForgeCredential {
 }
 
 impl ForgeCredential {
-    /// Never renewed.
     pub fn leased(access: Option<ForgeGitAccess>) -> Self {
         Self::renewable(access, None, Box::new(|_| {}))
     }
 
-    /// `on_secret` is told every credential value before it is used, so the run can redact it.
     pub fn renewable(access: Option<ForgeGitAccess>, renewal: Option<ForgeAccessRenewal>, on_secret: Box<dyn Fn(&str) + Send + Sync>) -> Self {
         let credential = Self { held: Mutex::new((None, Instant::now())), renewal, max_age: FORGE_ACCESS_MAX_AGE, on_secret };
         credential.hold(access);
@@ -64,7 +58,6 @@ impl ForgeCredential {
         (held.0.clone(), held.1.elapsed())
     }
 
-    /// A renewal that fails leaves the held one in use, and the forge's own answer decides.
     pub async fn current(&self) -> Option<ForgeGitAccess> {
         let (access, age) = self.held();
         if age <= self.max_age {
@@ -80,7 +73,6 @@ impl ForgeCredential {
         let Some(renewal) = self.renewal.as_ref() else { return Renewed::Unsupported };
         let response = match autopilot_worker_kit::http::client().post(&renewal.url).bearer_auth(&renewal.token).json(&json!({})).timeout(RENEW_TIMEOUT).send().await {
             Ok(response) => response,
-            // A transport error can echo the request, which carries the run token.
             Err(err) => {
                 return Renewed::Refused(if err.is_timeout() { "the control plane did not answer in time".into() } else { "the control plane could not be reached".into() })
             }
@@ -119,7 +111,6 @@ pub mod testing {
         ForgeGitAccess { env: [(name.to_owned(), value.to_owned())].into_iter().collect(), config: Vec::new() }
     }
 
-    /// Counts the requests and keeps the last one.
     pub struct FakeControlPlane {
         pub url: String,
         pub requests: Arc<AtomicUsize>,

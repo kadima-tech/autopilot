@@ -1,9 +1,5 @@
-//! JavaScript semantics the wire rules are defined in: UTF-16 lengths,
-//! ECMAScript whitespace and `parseInt`.
-
 pub use crate::schema::{js_is_whitespace as is_whitespace, js_length as length, js_number as number, js_trim as trim, json_number as number_value};
 
-/// `Number.parseInt(text, 10)`; NaN when there are no digits.
 pub fn parse_int(text: &str) -> f64 {
     let rest = trim(text);
     let (sign, digits) = match rest.as_bytes().first() {
@@ -35,12 +31,10 @@ pub fn truncate(text: &str, max: usize) -> String {
     }
 }
 
-/// `a.localeCompare(b)` for ASCII-heavy names: case-insensitive first, then lower case before upper.
 pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
 }
 
-/// JavaScript truthiness of a JSON value (`null`, `false`, `0`, `""` are falsy).
 pub fn truthy(value: Option<&serde_json::Value>) -> bool {
     use serde_json::Value;
     match value {
@@ -52,7 +46,6 @@ pub fn truthy(value: Option<&serde_json::Value>) -> bool {
     }
 }
 
-/// `String(value)`; `None` for `undefined`/`null`.
 pub fn to_string(value: Option<&serde_json::Value>) -> Option<String> {
     use serde_json::Value;
     match value {
@@ -67,7 +60,6 @@ pub fn to_string(value: Option<&serde_json::Value>) -> Option<String> {
     }
 }
 
-/// `Number(value)` for a JSON value; `None` is `undefined` (NaN).
 pub fn to_number(value: Option<&serde_json::Value>) -> f64 {
     use serde_json::Value;
     match value {
@@ -89,7 +81,6 @@ pub fn to_number(value: Option<&serde_json::Value>) -> f64 {
     }
 }
 
-/// `Date.parse` for ISO-8601 in epoch milliseconds; a date-time without an offset is read as UTC.
 pub fn parse_date_ms(text: &str) -> Option<f64> {
     let text = text.trim();
     let bytes = text.as_bytes();
@@ -148,7 +139,6 @@ pub fn parse_date_ms(text: &str) -> Option<f64> {
             return None;
         }
     }
-    // Days from the civil date (Howard Hinnant's algorithm).
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -160,14 +150,12 @@ pub fn parse_date_ms(text: &str) -> Option<f64> {
     Some(seconds as f64 * 1000.0 + millis.floor())
 }
 
-/// `new Date(ms).toISOString()`: `2026-11-16T09:30:00.123Z`.
 pub fn iso_from_ms(ms: f64) -> String {
     let total = ms.floor() as i64;
     let millis = total.rem_euclid(1000);
     let seconds = total.div_euclid(1000);
     let days = seconds.div_euclid(86_400);
     let secs = seconds.rem_euclid(86_400);
-    // Civil date from days (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -185,17 +173,14 @@ pub fn iso_from_ms(ms: f64) -> String {
     )
 }
 
-/// `new Date().toISOString()`.
 pub fn now_iso() -> String {
     iso_from_ms(now_ms())
 }
 
-/// Milliseconds since the epoch, like `Date.now()`.
 pub fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
-/// JavaScript has one number type: a whole float prints without its `.0`.
 fn as_javascript(value: &serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
     match value {
@@ -211,12 +196,10 @@ fn as_javascript(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// `JSON.stringify(value)`.
 pub fn stringify(value: &serde_json::Value) -> String {
     serde_json::to_string(&as_javascript(value)).unwrap_or_default()
 }
 
-/// `JSON.stringify(value, null, 2)`.
 pub fn stringify_pretty(value: &serde_json::Value) -> String {
     serde_json::to_string_pretty(&as_javascript(value)).unwrap_or_default()
 }

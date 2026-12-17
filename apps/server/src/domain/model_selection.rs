@@ -70,7 +70,6 @@ pub fn safe_model_catalog(value: &Value, detail: Option<&str>) -> HarnessModelCa
         .filter(|text| !text.is_empty())
         .map(str::to_string);
     let stale = row.get("stale") == Some(&Value::Bool(true));
-    // A successful probe with no models is surfaced as unavailable so the UI offers a retry.
     if status == HarnessModelStatus::Ok && models.is_empty() {
         return HarnessModelCatalog {
             status: HarnessModelStatus::Unavailable,
@@ -112,7 +111,6 @@ fn rank(catalog: &HarnessModelCatalog) -> u8 {
     }
 }
 
-/// The better-ranked report's status, with every model either report lists.
 fn merge_reports(current: &HarnessModelCatalog, next: HarnessModelCatalog) -> HarnessModelCatalog {
     let (mut merged, other) = if rank(&next) > rank(current) { (next, current.clone()) } else { (current.clone(), next) };
     for model in other.models {
@@ -123,7 +121,6 @@ fn merge_reports(current: &HarnessModelCatalog, next: HarnessModelCatalog) -> Ha
     merged
 }
 
-/// Per adapter, every model any runtime reports, under the best-ranked runtime's status.
 pub fn catalogs_from_runtimes(capabilities: &[Value]) -> IndexMap<String, HarnessModelCatalog> {
     let mut by_adapter: IndexMap<String, HarnessModelCatalog> = IndexMap::new();
     for reported in capabilities {
@@ -158,7 +155,6 @@ pub fn catalogs_from_runtimes(capabilities: &[Value]) -> IndexMap<String, Harnes
     by_adapter
 }
 
-/// Missing is an explicit unavailable state.
 pub fn catalog_for_adapter(catalogs: &IndexMap<String, HarnessModelCatalog>, adapter: &str) -> HarnessModelCatalog {
     catalogs.get(adapter).cloned().unwrap_or_else(|| {
         empty_harness_model_catalog(Some(&format!("No live model list has been reported for \"{adapter}\".")), None)
@@ -175,7 +171,6 @@ fn find_model<'a>(catalog: &'a HarnessModelCatalog, normalized: &str) -> Option<
     exact.or(if by_label.len() == 1 { Some(by_label[0]) } else { None })
 }
 
-/// False only when the runtime lists models for the adapter and the run's model is not one of them.
 pub fn runtime_offers_model(capabilities: &Value, adapter: &str, model: Option<&str>) -> bool {
     let Some(normalized) = normalize_harness_model(model, Some(adapter)) else { return true };
     if normalized == HARNESS_DEFAULT_MODEL {
@@ -186,10 +181,8 @@ pub fn runtime_offers_model(capabilities: &Value, adapter: &str, model: Option<&
     catalogs.get(adapter).is_none_or(|catalog| !lists_models(catalog) || find_model(catalog, &normalized).or_else(|| find_model(catalog, stored)).is_some())
 }
 
-/// `<adapter>/<model>`, or `None` when nothing was chosen and the caller decides on a default.
 pub type ModelValidation = Result<Option<String>, String>;
 
-/// An explicit default is always accepted; an unavailable list accepts the model unverified.
 pub fn validate_model_choice(adapter: &str, requested: Option<&str>, catalog: &HarnessModelCatalog) -> ModelValidation {
     let Some(normalized) = normalize_harness_model(requested, Some(adapter)) else { return Ok(None) };
     let qualified = |id: &str| if id.starts_with(&format!("{adapter}/")) { id.to_string() } else { format!("{adapter}/{id}") };
@@ -207,7 +200,6 @@ pub fn validate_model_choice(adapter: &str, requested: Option<&str>, catalog: &H
     Ok(Some(qualified(&normalized)))
 }
 
-/// A refresh that came back empty keeps the last list, marked stale.
 pub fn merge_model_catalog_with_last_known(previous: &Value, next: &Value) -> Value {
     let models = |catalog: &Value| catalog.get("models").and_then(Value::as_array).map(Vec::len);
     if previous.is_null() || models(previous) == Some(0) {

@@ -3,7 +3,6 @@ use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, Row};
 
-/// Null when there is none.
 pub fn design_skip_from_row(row: &Map<String, Value>) -> Value {
     let Some(at) = row.get("design_skipped_at").filter(|at| !at.is_null()) else { return Value::Null };
     let text = |key: &str| js::to_string(row.get(key)).unwrap_or_default();
@@ -26,8 +25,6 @@ impl DesignBlock {
     }
 }
 
-/// Only an existing, non-cancelled design ticket blocks, until its review is
-/// approved, handed off or pins a spec, or the feature carries the spec or a skip.
 pub async fn design_block(db: &mut PgConnection, task: &sqlx::postgres::PgRow) -> sqlx::Result<Option<DesignBlock>> {
     let kind: Option<String> = task.try_get("kind")?;
     if kind.as_deref().unwrap_or("feature") == "design" {
@@ -80,7 +77,6 @@ pub async fn blocked_by_design(db: &mut PgConnection, task: &sqlx::postgres::PgR
     Ok(design_block(db, task).await?.is_some())
 }
 
-/// An active one, or one whose execution approval is pending, so two quick drops cannot both start a worker.
 pub struct ActiveWork {
     pub workstream_id: String,
     pub awaiting_approval: bool,
@@ -111,7 +107,6 @@ pub struct Computer {
     pub active: i64,
 }
 
-/// With no computer connected nothing is refused: the work queues until one connects.
 pub fn agent_capacity_refusal(computers: &[Computer], queued: i64) -> Option<String> {
     if computers.is_empty() {
         return None;
@@ -132,7 +127,6 @@ pub fn agent_capacity_refusal(computers: &[Computer], queued: i64) -> Option<Str
     ))
 }
 
-/// Delegate may start a worker directly; Review and Board park it as an approval.
 pub fn board_start_requires_approval(autonomy: &str) -> bool {
     autonomy != "delegate"
 }

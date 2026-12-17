@@ -1,5 +1,3 @@
-//! An approved operation is posted again with the approval, which is good for that one call.
-
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -70,7 +68,6 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
         match key {
             "log" => logs.push(json!(value)),
             "evidence" => evidence.push(json!(value)),
-            // "<owner>: <what they do>"; without an owner the step is the user's.
             "step" => steps.push(match value.split_once(':') {
                 Some((owner, step)) if !owner.trim().is_empty() && !step.trim().is_empty() => json!({ "owner": owner.trim(), "text": step.trim() }),
                 _ => json!({ "owner": "You", "text": value.trim() }),

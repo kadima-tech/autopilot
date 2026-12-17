@@ -1,5 +1,3 @@
-//! GPUI 0.2 lays text out but does not select it.
-
 use gpui::{
     prelude::*, App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, FocusHandle, Hitbox,
     HitboxBehavior, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
@@ -99,7 +97,6 @@ impl TranscriptSelection {
         selected_slice(&message, range.start, range.end)
     }
 
-    /// `message` must be the same flat text the renderer laid out.
     pub fn select(
         &self,
         message_id: &str,
@@ -296,7 +293,6 @@ impl Element for SelectableText {
         cx: &mut App,
     ) {
         let view = window.current_view();
-        // The link cursor below is pushed later, so it wins over a link.
         window.set_cursor_style(text_cursor(false), hitbox);
         let dragging = {
             let state = self.selection.0.borrow();

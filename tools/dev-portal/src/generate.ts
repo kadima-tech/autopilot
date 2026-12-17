@@ -59,7 +59,6 @@ export function generate(): Generation {
     }
   }
 
-  // Every generated page is a portal page, and nothing else lives in the reference folder.
   const listed = new Set(pages.map((page) => page.file ?? page.openapi));
   for (const file of files.keys()) {
     if (file.startsWith(REFERENCE_DIR) && !listed.has(file)) {
@@ -73,7 +72,6 @@ export function generate(): Generation {
     }
   }
 
-  // What each page says about the code, checked on the content it is about to have.
   for (const page of pages) {
     if (!page.file || !exists(page.file)) continue;
     const markdown = contents(page.file);
@@ -82,7 +80,6 @@ export function generate(): Generation {
   return { files, problems };
 }
 
-/** Generated files whose content on disk differs from what the generator produces. */
 export function staleFiles(generation: Generation): string[] {
   return [...generation.files].filter(([file, content]) => !existsOnDisk(file) || read(file) !== content).map(([file]) => file);
 }

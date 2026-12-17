@@ -1,11 +1,8 @@
-//! A playbook entry an agent recorded grants nothing until an operator changes it, so a run can never grant itself a command.
-
 use autopilot_contracts::js;
 use autopilot_contracts::tool_approval::{command_approval_rules, default_tool_approval_rules, project_auto_approves_tools};
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
-/// Playbook entries that are commands a run executes; `toolchains` is prose.
 const DECLARED_COMMAND_FIELDS: &[&str] = &["run", "runFake", "runReal", "build", "test", "capture", "captureFallback"];
 const RECORDABLE_FIELDS: &[&str] = &["toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture"];
 const MAX_FIELD: usize = 20_000;
@@ -13,12 +10,10 @@ const MAX_FIELD: usize = 20_000;
 pub struct ToolApprovalPolicy {
     pub auto_approve: bool,
     pub rules: Vec<String>,
-    /// Where each rule came from (`default`, `playbook`, `project`), in `rules` order.
     pub sources: Vec<&'static str>,
 }
 
 impl ToolApprovalPolicy {
-    /// As the run context snapshot stores it.
     pub fn to_value(&self) -> Value {
         json!({
             "autoApprove": self.auto_approve,
@@ -38,7 +33,6 @@ fn as_object(value: Option<&Value>) -> Map<String, Value> {
     }
 }
 
-/// Whether an agent's mark on `field` is one `playbook_records` keeps.
 fn recorded_by_agent(recorded: &Map<String, Value>, field: &str) -> bool {
     let record = as_object(recorded.get(field));
     RECORDABLE_FIELDS.contains(&field)
@@ -64,7 +58,6 @@ fn playbook_approval_rules(configuration: &Value) -> Vec<String> {
     rules
 }
 
-/// Defaults first, each once.
 pub async fn tool_approval_policy(db: &PgPool, project_id: &str, configuration: &Value) -> sqlx::Result<ToolApprovalPolicy> {
     let remembered: Vec<String> =
         sqlx::query_scalar("select rule from tool_approval_rules where project_id = $1 order by created_at asc, rule asc").bind(project_id).fetch_all(db).await?;

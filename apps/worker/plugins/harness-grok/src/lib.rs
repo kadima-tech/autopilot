@@ -51,14 +51,12 @@ impl WorkerHarness for Grok {
     }
 }
 
-/// Worded for Settings, not Grok's own `grok login --device-code` advice, which would need a terminal here.
 pub const NOT_SIGNED_IN: &str = "Grok Build is not signed in on this computer. Sign it in from Settings → Computers (an xAI API key or a SuperGrok sign-in, added once for every computer), then retry.";
 
 pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-grok", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(Grok)] }
 }
 
-/// The default marker stays presentation metadata.
 pub fn parse_grok_models(text: &str) -> Vec<HarnessModel> {
     let lines = clean_lines(text);
     let default_id = lines.iter().find_map(|line| default_model_line(line).filter(|id| !id.is_empty()));
@@ -99,7 +97,6 @@ impl Stream {
     }
 }
 
-/// Headless runs cannot answer prompts and Autopilot's gate has already decided.
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("grok", "grok");
     let model = harness_model(ctx, "grok");
@@ -156,7 +153,6 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         }
     }
     if using_broker {
-        // A stale login from an earlier credits run must not shadow the broker.
         remove_path(&grok_home.join("auth.json")).await;
         let label = ctx.billing.as_ref().map(|billing| billing.label.clone()).unwrap_or_default();
         ctx.progress(format!("Billing: {label}. Grok mints through the credential broker; no local login is read."));
@@ -168,7 +164,6 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         ("NO_COLOR", "1".into()),
     ]);
     if using_broker {
-        // An ambient API key would silently switch the run to credits.
         env.remove("XAI_API_KEY");
         env.remove("GROK_CODE_XAI_API_KEY");
         let base = ctx.control_base.as_deref().unwrap_or_default().trim_end_matches('/');

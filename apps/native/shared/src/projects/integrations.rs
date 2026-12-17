@@ -239,7 +239,6 @@ impl LinearDraft {
         }
     }
 
-    /// A blank key keeps the saved one.
     pub fn save_payload(
         &self,
         project_id: &str,
@@ -301,7 +300,6 @@ pub fn linear_key_placeholder(integration: Option<&ProjectIntegration>) -> &'sta
 pub struct GithubDraft {
     pub repository: String,
     pub assignee_login: String,
-    /// Comma-separated, as the field shows it.
     pub exclude_labels: String,
     pub toggles: SyncToggles,
 }
@@ -404,11 +402,9 @@ pub struct GithubAccount {
     pub token_source: Option<String>,
     pub oauth_login: Option<String>,
     pub scopes: Vec<String>,
-    /// Granted before Autopilot requested them; reconnecting adds them.
     pub missing_scopes: Vec<String>,
     pub needs_reauth: bool,
     pub auth_message: Option<String>,
-    /// The install's GitHub account, shared by every project, rather than one saved on this connection.
     pub shared: bool,
 }
 
@@ -443,7 +439,6 @@ impl GithubAccount {
         }
     }
 
-    /// From `GET /api/integrations/github/oauth/status`, for a project with no connection of its own yet.
     pub fn shared(status: &Value) -> Option<Self> {
         let account = status.get("account")?.as_object()?;
         Some(Self {
@@ -537,7 +532,6 @@ fn scope_purpose(scope: &str) -> Option<&'static str> {
     }
 }
 
-/// A JSON array as strings; non-string entries keep their JSON text.
 fn string_list(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)

@@ -1,5 +1,3 @@
-//! [`DetailTab`] keys are stable so layouts and state files from before the grouping still open the same content.
-
 use super::DetailTab;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,7 +49,6 @@ impl Area {
     }
 }
 
-/// General is on every project whatever the layout lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectPage {
     Tab(DetailTab),
@@ -206,11 +203,8 @@ impl SettingsGroup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Project,
-    /// This project, overriding the account-wide defaults in Preferences.
     OverridesAccount,
-    /// This project's own choices over connections the account shares.
     ProjectWithAccount,
-    /// Platform-wide; shown here, changed nowhere in the project.
     Platform,
 }
 
@@ -240,7 +234,6 @@ impl Scope {
     }
 }
 
-/// Settings is not an area: it is the Planning view's Settings tab.
 pub fn areas(tabs: &[DetailTab]) -> Vec<Area> {
     [Area::Overview, Area::Design]
         .into_iter()
@@ -253,7 +246,6 @@ pub fn areas(tabs: &[DetailTab]) -> Vec<Area> {
         .collect()
 }
 
-/// General first; within a group the layout's order is kept.
 pub fn settings_pages(tabs: &[DetailTab]) -> Vec<(SettingsGroup, Vec<ProjectPage>)> {
     let pages: Vec<ProjectPage> = std::iter::once(ProjectPage::General)
         .chain(tabs.iter().copied().map(ProjectPage::Tab))
@@ -282,7 +274,6 @@ pub fn area_page(area: Area, current: ProjectPage, tabs: &[DetailTab]) -> Projec
         Area::Design => DetailTab::Design.into(),
         Area::Settings => ProjectPage::General,
     };
-    // A tab the layout does not list gives way to Overview, always present.
     if is_listed(first, tabs) {
         first
     } else {

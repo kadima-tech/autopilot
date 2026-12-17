@@ -30,7 +30,6 @@ pub async fn record_sandbox(db: &PgPool, runtime_id: &str, sandbox: &Value) -> s
     save(db, runtime_id, caps).await
 }
 
-/// Keeps a last usable list.
 pub async fn record_model_catalogs(db: &PgPool, runtime_id: &str, catalogs: &Map<String, Value>) -> sqlx::Result<()> {
     let mut caps = capabilities(db, runtime_id).await?;
     let harnesses: Vec<Value> = caps
@@ -51,7 +50,6 @@ pub async fn record_model_catalogs(db: &PgPool, runtime_id: &str, catalogs: &Map
     save(db, runtime_id, caps).await
 }
 
-/// Never their values.
 pub async fn record_credential_readiness(db: &PgPool, runtime_id: &str, reports: &[Value]) -> sqlx::Result<()> {
     if reports.is_empty() {
         return Ok(());
@@ -71,7 +69,6 @@ pub async fn record_credential_readiness(db: &PgPool, runtime_id: &str, reports:
     save(db, runtime_id, caps).await
 }
 
-/// Never a credential.
 pub async fn record_profile_usage(db: &PgPool, runtime_id: &str, reports: &[Value]) -> anyhow::Result<()> {
     if reports.is_empty() {
         return Ok(());

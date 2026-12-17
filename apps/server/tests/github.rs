@@ -70,7 +70,6 @@ impl Http for OAuthGitHub {
         } else if url.ends_with("/user") {
             (200, json!({ "login": "octocat", "id": 1 }))
         } else if url.contains("/user/repos") {
-            // One page: shorter than a full one ends the listing.
             (200, if url.contains("page=1&") { self.repositories.clone() } else { json!([]) })
         } else {
             (404, json!({ "message": "Not Found" }))
@@ -264,8 +263,6 @@ async fn authorizing_github_in_one_project_lets_another_list_repositories_withou
     let flow = service.start("proj_1", None, config.as_object()).await.unwrap();
     assert_eq!(service.poll("proj_1", flow["flowId"].as_str().unwrap()).await.unwrap()["state"], "complete");
 
-    // The second project has no connection row at all, yet the account is known.
-    // A connection made before Autopilot asked for more scopes says what it lacks.
     assert_eq!(service.account().await.unwrap(), json!({ "login": "octocat", "scopes": ["repo"], "missingScopes": ["workflow", "read:packages"] }));
     let list = service.list_repositories("proj_2", None, None).await.unwrap();
     assert_eq!(list.repositories.len(), 1);
@@ -356,7 +353,6 @@ async fn a_refused_git_credential_writes_the_projects_reconnect_state_and_names_
 
 const STUB: &str = "http://github.test";
 
-/// A request the stub received: method, path, authorization and body.
 type Sent = (String, String, Option<String>, Value);
 
 struct IssuesGitHub {

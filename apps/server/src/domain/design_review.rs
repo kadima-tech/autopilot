@@ -1,5 +1,3 @@
-//! Design reviews: capabilities, the read model and the writes that start no run.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -265,7 +263,6 @@ fn cast<T: DeserializeOwned>(value: &str) -> anyhow::Result<T> {
     serde_json::from_value(Value::String(value.to_string())).map_err(|err| anyhow::anyhow!("{value:?}: {err}"))
 }
 
-/// JSON text is parsed, `null` is `{}`.
 fn parse_json(value: Option<&Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
@@ -278,7 +275,6 @@ fn normalize_design_intent(value: Option<&Value>) -> DesignIntent {
     if value.and_then(Value::as_str) == Some("iteration") { DesignIntent::Iteration } else { DesignIntent::NewFeature }
 }
 
-/// An empty or invalid pack is none.
 fn normalize_design_grounding(value: Option<&Value>) -> Option<DesignGrounding> {
     let raw = parse_json(value);
     match &raw {
@@ -324,7 +320,6 @@ fn map_gate(row: &DbRow) -> anyhow::Result<DesignGateDecisionView> {
     })
 }
 
-/// The first of the newest versions of a stage, as a stable sort leaves it.
 fn latest_version(versions: &[DesignVersionView], stage: DesignStage) -> Option<&DesignVersionView> {
     let mut matching: Vec<&DesignVersionView> = versions.iter().filter(|version| version.stage == stage).collect();
     matching.sort_by_key(|version| std::cmp::Reverse(version.version));
@@ -360,10 +355,8 @@ fn map_direction_selection(row: &DbRow, versions: &[DesignVersionView]) -> Optio
     })
 }
 
-/// JavaScript's `\s`, which Rust's Unicode `\s` differs from on U+0085 and U+FEFF.
 const JS_SPACE: &str = r"[\t\x0B\x0C \xA0\x{FEFF}\n\r\x{2028}\x{2029}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]";
 
-/// Whether an HTML artifact has a real control to click; a static mock is a proposal, not a prototype.
 fn html_is_interactive(html: &str) -> bool {
     static INTERACTIVE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -392,7 +385,6 @@ fn empty_prototype(state: DesignPrototypeState, reason: Option<String>) -> Desig
     }
 }
 
-/// The pinned spec after handoff, else the latest; never a static or unlinked artifact as clickable.
 fn prototype_for(row: &DbRow, versions: &[DesignVersionView], mode: DesignOutputMode) -> DesignPrototypeView {
     if mode != DesignOutputMode::HtmlPrototype {
         return empty_prototype(
@@ -534,7 +526,6 @@ fn is_line_terminator(ch: char) -> bool {
     matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-/// Whether a multiline `^` holds before `chars[at]`.
 fn at_line_start(chars: &[char], at: usize) -> bool {
     at == 0 || is_line_terminator(chars[at - 1])
 }
@@ -553,13 +544,11 @@ fn line_end(chars: &[char], mut at: usize) -> usize {
     at
 }
 
-/// Ignoring ASCII case only, as a non-Unicode `/i` does.
 fn ascii_word_at(chars: &[char], at: usize, word: &str) -> bool {
     let len = word.chars().count();
     at + len <= chars.len() && chars[at..at + len].iter().zip(word.chars()).all(|(a, b)| a.eq_ignore_ascii_case(&b))
 }
 
-/// Removes matches anchored at a line start; `matched` says where one starting at `at` ends.
 fn remove_line_matches(text: &str, matched: impl Fn(&[char], usize) -> Option<usize>) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -576,7 +565,6 @@ fn remove_line_matches(text: &str, matched: impl Fn(&[char], usize) -> Option<us
     out
 }
 
-/// The body under a `## Open questions` or `## Questions` heading, trimmed and without list markers.
 fn brief_questions(body: &str) -> String {
     let chars: Vec<char> = body.chars().collect();
     let heading_at = |at: usize| {
@@ -626,7 +614,6 @@ fn artifact_summary(version: &DesignVersionView) -> String {
     if artifact.format == DesignArtifactFormat::Html {
         return format!("{}. The interactive prototype is ready in the Spec tab of the canvas.", artifact.title);
     }
-    // `/^#{1,6}\s+.*$/gm`, then `/^_.*_$/gm`.
     let unheaded = remove_line_matches(&artifact.body, |chars, at| {
         let hashes = chars[at..].iter().take_while(|ch| **ch == '#').count();
         if !(1..=6).contains(&hashes) {
@@ -643,7 +630,6 @@ fn artifact_summary(version: &DesignVersionView) -> String {
     if clean.is_empty() {
         return artifact.title.clone();
     }
-    // The first part of `split(/\n\s*\n/)`: a paragraph ends at a blank line.
     let chars: Vec<char> = clean.chars().collect();
     let mut end = chars.len();
     let mut at = 0;
@@ -664,7 +650,6 @@ fn artifact_summary(version: &DesignVersionView) -> String {
     format!("{}. {}{ellipsis}", artifact.title, js::truncate(&paragraph, 320))
 }
 
-/// The turn a version's notes came from: the newest earlier turn of its stage that carried them.
 fn execution_for_notes<'a>(version: &DesignVersionView, executions: &'a [DesignExecutionView]) -> Option<&'a DesignExecutionView> {
     let notes = js::trim(&version.notes);
     if notes.is_empty() {
@@ -702,7 +687,6 @@ fn build_conversation(
     use DesignConversationRole as Role;
     let created_at = nullable(row, "created_at").unwrap_or_else(js::now_iso);
     let mut entries = vec![entry("brief".into(), Role::User, Kind::Brief, text(row, "brief"), None, None, created_at)];
-    // A turn that carried reviewer text is the message; a version supplies one only when no turn recorded it.
     let mut version_by_execution: HashMap<&str, &DesignVersionView> = HashMap::new();
     for version in versions {
         if let Some(execution) = execution_for_notes(version, executions) {
@@ -752,7 +736,6 @@ fn build_conversation(
         let kind = if approved && decision.gate == DesignGate::G2 { Kind::Handoff } else { Kind::Gate };
         entries.push(entry(format!("gate-{}", decision.id), Role::System, kind, body, gate_stage(decision.gate), Some(decision.version_id.clone()), decision.created_at.clone()));
     }
-    // One row per turn that stopped on questions; a later turn answers them.
     for (index, execution) in executions.iter().enumerate() {
         let Some(questions) = execution.questions.as_ref().filter(|questions| !questions.is_empty()) else { continue };
         if execution.status != DesignExecutionStatus::Completed {
@@ -886,7 +869,6 @@ async fn rows_for(db: &PgPool, sql: &str, review_ids: &[String]) -> anyhow::Resu
 
 type History = (Vec<DesignVersionView>, Vec<DesignGateDecisionView>, Vec<DbRow>);
 
-/// Reviews' versions, gate decisions and carry-forward decisions, in stored order.
 async fn load_history(db: &PgPool, review_ids: &[String]) -> anyhow::Result<History> {
     let versions = rows_for(db, "select * from design_versions where review_id = any($1) order by created_at asc, version asc", review_ids).await?;
     let gates = rows_for(db, "select * from design_gate_decisions where review_id = any($1) order by created_at asc", review_ids).await?;
@@ -943,7 +925,6 @@ pub async fn load_design_review_view(db: &PgPool, review_id: &str) -> anyhow::Re
     Ok(Some(view))
 }
 
-/// Which reviews a list asks for; `project_task_id` also matches the feature a review serves.
 #[derive(Default)]
 pub struct DesignReviewFilter {
     pub project_id: Option<String>,
@@ -991,7 +972,6 @@ pub async fn list_design_review_summaries(db: &PgPool, filter: &DesignReviewFilt
         .collect()
 }
 
-/// A review deleted meanwhile answers `{}`.
 async fn review_result(db: &PgPool, review_id: &str) -> anyhow::Result<Value> {
     Ok(match load_design_review_view(db, review_id).await? {
         Some(review) => json!({ "review": review }),
@@ -1007,7 +987,6 @@ async fn has_active_turn(db: &PgPool, review_id: &str) -> sqlx::Result<bool> {
         .is_some())
 }
 
-/// Earlier versions stay as they are.
 pub async fn set_design_count(db: &PgPool, input: &DesignCountSet) -> anyhow::Result<Result<Value, String>> {
     let status: Option<String> =
         sqlx::query_scalar("select status from design_reviews where id = $1").bind(&input.review_id).fetch_optional(db).await?;
@@ -1026,7 +1005,6 @@ pub async fn set_design_count(db: &PgPool, input: &DesignCountSet) -> anyhow::Re
     Ok(Ok(review_result(db, &input.review_id).await?))
 }
 
-/// Until G2 chooses.
 pub async fn decide_design_direction(db: &PgPool, input: &DesignDirectionDecide, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let Some(review) = load_design_review_view(db, &input.review_id).await? else { return Ok(Err("Unknown design review".into())) };
     if review.summary.status == DesignReviewStatus::HandedOff {

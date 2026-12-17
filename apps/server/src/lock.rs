@@ -25,7 +25,6 @@ impl DataDirLock {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let path = dir.join("autopilot.lock");
         let me = std::process::id() as i32;
-        // Exclusive create, so two processes cannot both take a stale lock.
         for attempt in 0.. {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
@@ -46,7 +45,6 @@ impl DataDirLock {
             }
             let _ = std::fs::remove_file(&path);
         }
-        // A racer may have removed ours; the pid left in the file owns it.
         std::thread::sleep(Duration::from_millis(150));
         if owner(&path) != Some(me) {
             bail!("Another Autopilot process took {} while this one was starting.", path.display());

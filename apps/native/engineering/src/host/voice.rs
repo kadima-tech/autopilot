@@ -24,7 +24,6 @@ pub(super) enum Step {
     },
 }
 
-/// `None` for a target missing the id its kind needs.
 pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
     let highlight = serde_json::to_value(target).ok()?;
     let intent = |name: &str| {
@@ -66,7 +65,6 @@ pub(super) fn step(target: &VoiceTarget) -> Option<Step> {
             }
             None => Step::Preferences,
         },
-        // Engineering's sidebar leads with the Needs Action group.
         TargetKind::NeedsYou => match &target.workstream_id {
             Some(id) => Step::Intent(workstream(id)),
             None => Step::Show(intents::WORKSTREAM_OPEN),
@@ -124,7 +122,6 @@ impl AppWindow {
         }
     }
 
-    /// Settings' tabs are its sections.
     fn show_screen(&mut self, screen: &str, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let preferences = self
             .app(cx)
@@ -147,7 +144,6 @@ impl AppWindow {
     pub(super) fn sync_voice(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.voice.read(cx).snapshot().clone();
         let settings_changed = snapshot.settings != self.saved.voice;
-        // Every command is preceded by a change of state (the wake phrase, or a reply ending), so this is current when one is heard.
         let scene = self.voice_scene(cx);
         self.voice.update(cx, |voice, _| voice.set_scene(scene));
         self.workspace.update(cx, |app, cx| {

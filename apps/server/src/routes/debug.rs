@@ -1,9 +1,3 @@
-//! `GET /api/debug/leases`, `…/runs/:id` and `…/projection/:id`: the stored
-//! evidence of leases, a run's recovery and a workstream's projection, as the
-//! rows are, less their secrets: a lease's tool and broker tokens, a stored
-//! ciphertext and anything shaped like a credential read `[redacted]`
-//! ([`redact_value`]).
-
 use autopilot_contracts::redaction::redact_value;
 use axum::extract::{Path, State};
 use axum::routing::get;

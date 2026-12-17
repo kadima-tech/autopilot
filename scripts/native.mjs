@@ -1,8 +1,4 @@
 // The bundle is signed ad hoc, so every rebuild asks again for the microphone and speech recognition.
-//
-//   pnpm native [-- --screen projects --workstream ws_…]
-//   pnpm native --release
-//   AUTOPILOT_API_URL=https://autopilot.example AUTOPILOT_API_TOKEN=… pnpm native
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { BUNDLE_EXECUTABLE, bundleApp } from "./native-bundle.mjs";
@@ -33,7 +29,6 @@ let stack = null;
 
 function stopStack() {
   if (!stack || stack.exitCode !== null) return;
-  // The supervisor runs in its own process group so one signal stops api and worker.
   try {
     process.kill(-stack.pid, "SIGTERM");
   } catch {
@@ -41,7 +36,6 @@ function stopStack() {
   }
 }
 
-/** The binary scripts/dev.mjs starts as this checkout's worker. */
 const workerCommand = workerBinary;
 
 function localWorkerRunning() {
@@ -88,23 +82,19 @@ async function ensureStack() {
 }
 
 const targetDir = path.join(root, "target");
-/** The app's exit code that asks for a rebuild and a restart. Mirrors `local_plugins::RELAUNCH_EXIT_CODE`. */
 const RELAUNCH_EXIT_CODE = 75;
 
-/** Build the plain app, or the generated crate at `pluginBuild` that adds this computer's plugins. */
 function build(pluginBuild = null) {
   const cargo = pluginBuild
     ? ["build", "--manifest-path", pluginBuild]
     : ["build", "--manifest-path", manifest, "-p", "autopilot-engineering"];
   if (release) cargo.push("--release");
-  // One target directory for both, so the plugin build reuses everything the app's own build compiled.
   const result = spawnSync("cargo", cargo, { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: targetDir } });
   if (result.status !== 0) throw new Error("cargo build failed");
   const binary = path.join(targetDir, release ? "release" : "debug", pluginBuild ? PLUGIN_BUILD_BINARY : "autopilot-engineering");
   return process.platform === "darwin" ? bundle(binary) : binary;
 }
 
-/** Build the app with the plugins approved on this computer; without them if that cannot be done. */
 async function buildWithPlugins() {
   let pluginBuild = null;
   try {
@@ -123,7 +113,6 @@ async function buildWithPlugins() {
   return build();
 }
 
-/** Wrap the binary in target/<profile>/Autopilot.app and return the bundled executable. */
 function bundle(binary) {
   return path.join(bundleApp(binary), "Contents/MacOS", BUNDLE_EXECUTABLE);
 }
@@ -133,7 +122,6 @@ const quit = () => app?.kill("SIGTERM");
 process.on("SIGINT", quit);
 process.on("SIGTERM", quit);
 
-/** Build and run the app; again whenever it exits asking for a rebuild. */
 async function launch() {
   const binary = await buildWithPlugins();
   app = spawn(binary, ["--api", api, ...passthrough], {
@@ -159,7 +147,6 @@ function fail(error) {
 }
 
 try {
-  // The stack first: which plugins to build in is the control plane's answer.
   await ensureStack();
   await launch();
 } catch (error) {

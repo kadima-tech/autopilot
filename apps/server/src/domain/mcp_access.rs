@@ -15,7 +15,6 @@ const TOKEN_PREFIX: &str = "apmcp_";
 const TOKEN_BYTES: usize = 32;
 pub const ACTOR: &str = "local-user";
 
-/// Reported as a 400 with its reason, unlike a failure.
 #[derive(Debug)]
 pub struct McpRefusal(pub String);
 
@@ -31,14 +30,12 @@ pub fn hash_mcp_token(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The plaintext token exists only in the response that creates it.
 pub fn create_mcp_token() -> String {
     let mut bytes = [0u8; TOKEN_BYTES];
     getrandom::getrandom(&mut bytes).expect("the OS random source is available");
     format!("{TOKEN_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// The non-secret display hint stored beside the hash.
 fn token_hint(token: &str) -> String {
     token.chars().take(TOKEN_PREFIX.len() + 6).collect()
 }
@@ -112,7 +109,6 @@ pub async fn load_mcp_client_view(db: &PgPool, id: &str) -> sqlx::Result<Option<
     Ok(Some(client_view(&row, grants.iter().map(|grant| grant_view(grant, None)).collect())))
 }
 
-/// The answer is the only time the token is available.
 pub async fn create_mcp_client(
     db: &PgPool,
     input: &autopilot_contracts::mcp::McpClientCreateInput,
@@ -178,7 +174,6 @@ pub async fn revoke_mcp_client(db: &PgPool, id: &str) -> sqlx::Result<bool> {
     Ok(true)
 }
 
-/// Mint a new token and invalidate the old one; grants are unchanged.
 pub async fn rotate_mcp_client_token(db: &PgPool, id: &str) -> sqlx::Result<Option<(McpClientView, String)>> {
     let token = create_mcp_token();
     let updated: Option<String> = sqlx::query_scalar(
@@ -195,7 +190,6 @@ pub async fn rotate_mcp_client_token(db: &PgPool, id: &str) -> sqlx::Result<Opti
     Ok(load_mcp_client_view(db, id).await?.map(|client| (client, token)))
 }
 
-/// Upsert a live grant. An empty scope list means "no access", not deletion.
 pub async fn set_mcp_grant(db: &PgPool, client_id: &str, project_id: &str, scopes: &[McpScope], actor: &str) -> Result<McpGrantView> {
     let client: Option<String> = sqlx::query_scalar("select id from mcp_clients where id = $1 and revoked_at is null")
         .bind(client_id)
@@ -239,7 +233,6 @@ pub async fn revoke_mcp_grant(db: &PgPool, client_id: &str, project_id: &str) ->
     Ok(row.is_some())
 }
 
-/// Raw `mcp_calls` rows (snake case, as the native app reads them); `limit` is clamped to 1..=200, default 50.
 pub async fn list_mcp_calls(
     db: &PgPool,
     client_id: Option<&str>,
@@ -279,7 +272,6 @@ pub async fn list_mcp_calls(
         })
         .collect())
 }
-/// Its last use is noted on authentication.
 pub struct McpClient {
     pub id: String,
     pub name: String,
@@ -311,7 +303,6 @@ pub async fn require_mcp_scope(db: &PgPool, client_id: &str, project_id: &str, s
 }
 
 
-/// A failed write never fails the call.
 pub async fn record_mcp_call(db: &PgPool, client: &McpClient, project_id: Option<&str>, tool: &str, request_key: Option<&str>, outcome: &str, detail: Value) {
     let _ = sqlx::query(
         "insert into mcp_calls (id, client_id, client_name, project_id, tool, request_key, outcome, detail) values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)",

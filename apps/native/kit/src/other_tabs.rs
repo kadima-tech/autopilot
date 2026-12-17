@@ -50,7 +50,6 @@ impl OtherTabs {
         true
     }
 
-    /// The tabs follow the host's project and workstream, those already open included.
     pub fn set_subject(&mut self, subject: Subject, cx: &mut App) {
         if self.subject == subject {
             return;

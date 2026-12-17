@@ -13,7 +13,6 @@ pub enum Phase {
 pub struct GitProgress {
     pub phase: Phase,
     pub percent: u32,
-    /// In a person's units: `1.2 GB`.
     pub received: Option<String>,
     pub rate: Option<String>,
 }
@@ -34,7 +33,6 @@ fn size(value: &str, raw_unit: &str) -> String {
     format!("{} {}", autopilot_contracts::js::number((number * 10.0).round() / 10.0), unit(raw_unit))
 }
 
-/// `None` for anything else on stderr.
 pub fn parse_git_progress(line: &str) -> Option<GitProgress> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| {
         let size = r"([\d.]+) (bytes|KiB|MiB|GiB)";
@@ -57,7 +55,6 @@ pub fn parse_git_progress(line: &str) -> Option<GitProgress> {
     })
 }
 
-/// `what` is the download in words, as [`remote_label`] gives it.
 pub fn git_progress_message(progress: &GitProgress, what: &str) -> String {
     let percent = format!("{}%", progress.percent);
     match progress.phase {
@@ -72,7 +69,6 @@ pub fn git_progress_message(progress: &GitProgress, what: &str) -> String {
     }
 }
 
-/// Calls `emit` when the phase changes and otherwise at most once per [`PROGRESS_INTERVAL_MS`].
 pub struct ProgressReporter<'a> {
     what: String,
     emit: &'a (dyn Fn(&str) + Sync),
@@ -123,7 +119,6 @@ fn remote_host(url: &str) -> Option<String> {
     reqwest::Url::parse(url).ok()?.host_str().filter(|host| !host.is_empty()).map(str::to_owned)
 }
 
-/// Built from the host and the last path segment only, so a credential in the URL never reaches a message.
 pub fn remote_label(url: &str) -> String {
     let name = autopilot_contracts::git_access::repository_name_from_remote(Some(url)).unwrap_or_else(|| "the repository".into());
     match remote_host(url.trim()) {

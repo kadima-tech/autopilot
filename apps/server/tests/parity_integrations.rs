@@ -121,7 +121,6 @@ fn answer(base: &str, request: &Request) -> (u16, Vec<(&'static str, String)>, S
     }
 }
 
-/// The parts of a request that must stay the same; a PKCE verifier is random by design.
 fn seen_entry(request: &Request) -> Value {
     let body = if request.header("content-type") == Some("application/x-www-form-urlencoded") {
         let pairs: Vec<(String, String)> = url::form_urlencoded::parse(request.body.as_bytes())

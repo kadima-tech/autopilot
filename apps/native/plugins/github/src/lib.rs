@@ -90,7 +90,6 @@ impl TrackerPanel for GithubPanel {
     fn confirming(&mut self) -> &mut bool {
         &mut self.confirming
     }
-    // GitHub's sync records a rejected credential on the connection.
     fn refresh_after_failed_sync(&self) -> bool {
         true
     }
@@ -172,7 +171,6 @@ impl GithubPanel {
         panel
     }
 
-    /// A background sync must never wipe what the user is typing.
     fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         self.project = project;
         let current = row(self).map(|i| i.id.clone());
@@ -325,7 +323,6 @@ impl GithubPanel {
         cx.notify();
     }
 
-    /// GitHub often has the approval by the time the browser returns.
     fn poll(&mut self, flow_id: String, cx: &mut Context<Self>) {
         let (client, project_id) = (self.client.clone(), self.project.id.clone());
         self.poll = Some(cx.spawn(async move |this, cx| loop {

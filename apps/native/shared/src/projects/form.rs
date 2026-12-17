@@ -12,7 +12,6 @@ pub struct LocalCheckout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoDraft {
     pub name: String,
-    /// Never a folder.
     pub remote_url: String,
     pub default_branch: String,
     pub local_checkout: Option<LocalCheckout>,
@@ -29,11 +28,9 @@ impl Default for RepoDraft {
     }
 }
 
-/// The control plane cannot open a folder on this computer.
 pub const FOLDER_AS_REMOTE: &str = "That is a folder on this computer, not a remote. Choose it with the folder field so its remote can be read, or enter the repository's remote URL.";
 
 impl RepoDraft {
-    /// Blank fields are left out so the server derives them.
     fn payload(&self) -> Result<Map<String, Value>, String> {
         if is_local_path(&self.remote_url) {
             return Err(FOLDER_AS_REMOTE.to_owned());
@@ -64,7 +61,6 @@ pub struct ProjectForm {
     pub name: String,
     pub description: String,
     pub stage: Stage,
-    /// Only used when creating.
     pub first_repo: RepoDraft,
 }
 
@@ -198,7 +194,6 @@ pub fn assign_note(repo_name: &str, source_project: &str, result: Option<&Value>
     format!("{}.", parts.join(" · "))
 }
 
-/// Hidden projects keep their relative order.
 pub fn reorder(
     ids: &[String],
     source: &str,
@@ -222,7 +217,6 @@ pub fn step(all: &[String], visible: &[String], id: &str, direction: isize) -> O
     reorder(all, id, Some(target), direction > 0)
 }
 
-/// `source` lands after `target` when it was dragged forward.
 pub fn drop_on(ids: &[String], source: &str, target: &str) -> Option<Vec<String>> {
     let from = ids.iter().position(|id| id == source)?;
     let to = ids.iter().position(|id| id == target)?;

@@ -43,7 +43,6 @@ pub fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(px(6.))
 }
 
-/// Keyed by `id` so its layout state survives a refresh.
 pub fn prose(ctx: &WidgetCx, text: &str, id: &str) -> Div {
     div()
         .flex()

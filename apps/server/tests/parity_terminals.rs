@@ -314,7 +314,6 @@ async fn terminals_answer_as_recorded() {
     let body = missing.response.text().await.ok();
     t.check.observe("GET /api/terminals/term_nope/output", None, (status, json!(body.map(|text| serde_json::from_str::<Value>(&text).unwrap()))));
 
-    // The replay keeps the last 200,000 characters.
     t.type_line(&second, "head -c 250000 /dev/zero | tr '\\000' a; printf 'cap:%s:end\\n' done").await;
     t.wait_for(&second, "cap:done:end").await;
     let (_, _, mut capped) = t.events(&second).await;

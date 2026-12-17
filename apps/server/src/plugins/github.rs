@@ -27,7 +27,6 @@ use crate::plugins::native::{NativeForge, NativePlugin, NativeTool, NativeTracke
 pub const GITHUB_PLUGIN_ID: &str = "autopilot.github";
 pub const AUTOPILOT_REPOSITORY: &str = "kadima-tech/autopilot";
 
-/// The web host that goes with an API base (`https://github.com`, or the GitHub Enterprise host).
 pub fn web_base(api_base_url: &str) -> String {
     let base = api_base_url.trim_end_matches('/');
     if base == api::GITHUB_API_URL {

@@ -1,4 +1,3 @@
-/** `pnpm docs:check` prints the same problems; `pnpm docs:generate` fixes the stale ones. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkIdentifiers, checkPaths, checkScripts, pathExists, repoPath } from "./checks";

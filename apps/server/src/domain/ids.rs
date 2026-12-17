@@ -1,4 +1,3 @@
-/// The prefix and ten hex characters of a random UUID; the prefix is for humans, not semantics.
 pub fn new_id(prefix: &str) -> String {
     let mut bytes = [0u8; 5];
     getrandom::getrandom(&mut bytes).expect("the OS random source is available");

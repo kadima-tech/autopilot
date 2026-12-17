@@ -11,7 +11,6 @@ impl ApiClient {
     }
 }
 
-/// Indexes into the stage list: the latest result first, then the stages before it, then those to come.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StagesLayout {
     pub latest: Option<usize>,
@@ -19,7 +18,6 @@ pub struct StagesLayout {
     pub next: Vec<usize>,
 }
 
-/// The latest stage that has started leads; with none started, the first.
 pub fn layout(stages: &[WorkStage]) -> StagesLayout {
     let latest = stages.iter().rposition(|stage| stage.state.started()).or((!stages.is_empty()).then_some(0));
     let Some(latest) = latest else { return StagesLayout::default() };
@@ -67,7 +65,6 @@ pub const UNAVAILABLE: &str = "This control plane cannot list stages yet.";
 pub const BACK: &str = "Back to Stages";
 pub const EMPTY_LOG: &str = "Nothing has happened in this stage yet.";
 
-/// A control plane without the route answers 404; that is said plainly.
 pub fn read_problem(error: &crate::api::ApiError) -> String {
     match error {
         crate::api::ApiError::Status { status: 404, .. } => UNAVAILABLE.to_owned(),

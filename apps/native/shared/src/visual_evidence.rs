@@ -1,5 +1,3 @@
-//! The server decides whether a change was visual and writes the sentence; this only reads it leniently.
-
 use crate::de::text_at;
 use crate::images::{image_outputs, AttachmentRef};
 use crate::present::Tone;
@@ -8,7 +6,6 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VisualEvidenceView {
-    /// `attached`, `missing`, `not_visual` or `no_changes`.
     pub status: String,
     pub text: String,
 }
@@ -57,7 +54,6 @@ pub struct RunVisuals {
 }
 
 impl RunVisuals {
-    /// A non-visual or no-change decision stays off the card on purpose.
     pub fn is_quiet(&self) -> bool {
         self.images.is_empty()
             && !self

@@ -380,7 +380,6 @@ fn prototype_html(context: &StageContext<'_>, direction: &Value) -> String {
     )
 }
 
-/// Compiled without an agent.
 pub fn compile_spec(context: &StageContext<'_>) -> Result<Value, String> {
     let direction = chosen_direction(context)?;
     let mode = text(context.review, "mode");

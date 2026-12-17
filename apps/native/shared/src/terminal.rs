@@ -1,5 +1,3 @@
-//! Output arrives as Server-Sent Events and input is POSTed, so a dropped stream never eats a keystroke.
-
 use crate::api::{ApiClient, ApiError, ApiResult};
 use crate::stream::SseParser;
 use serde::Deserialize;
@@ -10,13 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Scrollback the screen model keeps, in lines.
 pub const SCROLLBACK_LINES: usize = 5_000;
-/// The smallest grid the control plane accepts.
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 6;
 
-/// No workstream's worktree shares a repository's main-branch checkout.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TerminalScope {
     Workstream(String),
@@ -38,7 +33,6 @@ pub struct TerminalInfo {
     pub id: String,
     pub name: String,
     pub cwd: String,
-    /// `running` or `exited`.
     pub status: String,
     pub exit_code: Option<i64>,
     pub cols: i64,
@@ -59,7 +53,6 @@ pub fn exit_note(code: Option<i64>) -> String {
 }
 
 impl ApiClient {
-    /// Oldest first.
     pub fn terminals(&self, scope: &TerminalScope) -> ApiResult<Vec<TerminalInfo>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -113,7 +106,6 @@ impl ApiClient {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TerminalUpdate {
-    /// Replayed on every (re)connect.
     Snapshot { data: String, info: TerminalInfo },
     Output(String),
     Exit(Option<i64>),
@@ -136,7 +128,6 @@ impl TerminalUpdate {
     }
 }
 
-/// Stopping ends the reader at its next message or ping (the server pings every 20 s).
 pub struct TerminalStream {
     stop: Arc<AtomicBool>,
 }
@@ -153,7 +144,6 @@ impl Drop for TerminalStream {
     }
 }
 
-/// The server replays the scrollback on each reconnect, so start a fresh screen on every [`TerminalUpdate::Snapshot`].
 pub fn follow(
     client: &ApiClient,
     id: &str,
@@ -217,7 +207,6 @@ pub fn follow(
                 backoff = (backoff * 2).min(Duration::from_secs(5));
             }
         });
-    // A thread that cannot start leaves a screen that never fills; say so.
     let _ = spawned;
     TerminalStream { stop }
 }
@@ -228,7 +217,6 @@ pub enum Outgoing {
     Resize(u16, u16),
 }
 
-/// One thread keeps keystrokes in typed order and turns a burst into one request.
 pub struct Writer {
     sender: std::sync::mpsc::Sender<Outgoing>,
 }
@@ -287,14 +275,12 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
-    /// Also how the cursor is drawn.
     pub inverse: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Frame {
     pub rows: Vec<Vec<Run>>,
-    /// 0 is the live screen.
     pub scrolled: usize,
     pub history: usize,
 }
@@ -322,13 +308,11 @@ impl Screen {
         self.parser.process(data.as_bytes());
     }
 
-    /// `(cols, rows)`.
     pub fn size(&self) -> (u16, u16) {
         let (rows, cols) = self.parser.screen().size();
         (cols.get(), rows.get())
     }
 
-    /// `false` when it is already that size.
     pub fn resize(&mut self, cols: u16, rows: u16) -> bool {
         let (cols, rows) = (dimension(cols, MIN_COLS), dimension(rows, MIN_ROWS));
         if self.size() == (cols.get(), rows.get()) {
@@ -338,7 +322,6 @@ impl Screen {
         true
     }
 
-    /// Positive scrolls back in time; clamped.
     pub fn scroll(&mut self, lines: isize) {
         let screen = self.parser.screen_mut();
         let target = (screen.scrollback() as isize + lines).max(0) as usize;
@@ -354,12 +337,10 @@ impl Screen {
         self.parser.screen().application_cursor()
     }
 
-    /// The shell asked to be told about pastes (`ESC [200~ … ESC [201~`).
     pub fn bracketed_paste(&self) -> bool {
         self.parser.screen().bracketed_paste()
     }
 
-    /// The full-screen program's own screen is up (no scrollback there).
     pub fn alternate(&self) -> bool {
         self.parser.screen().alternate_screen()
     }
@@ -372,7 +353,6 @@ impl Screen {
         let mut frame_rows = Vec::with_capacity(rows.get() as usize);
         for row in 0..rows.get() {
             let mut runs: Vec<Run> = Vec::new();
-            // Trailing blanks need no cells, unless the cursor sits in them.
             let mut last = (0..cols.get())
                 .rev()
                 .find(|col| {
@@ -479,17 +459,14 @@ fn indexed(index: u8) -> (u8, u8, u8) {
 
 #[derive(Debug, Clone, Default)]
 pub struct KeyPress<'a> {
-    /// The key's name: `a`, `enter`, `up`, `f5`.
     pub key: &'a str,
     pub text: Option<&'a str>,
     pub control: bool,
     pub alt: bool,
     pub shift: bool,
-    /// Command (macOS) or Windows: the app's own shortcuts, never the shell's.
     pub platform: bool,
 }
 
-/// `None` when the key is not for the shell.
 pub fn encode_key(press: &KeyPress<'_>, application_cursor: bool) -> Option<String> {
     if press.platform {
         return None;
@@ -576,7 +553,6 @@ pub fn encode_key(press: &KeyPress<'_>, application_cursor: bool) -> Option<Stri
     }
 }
 
-/// Line breaks become the carriage returns a terminal sends for Enter.
 pub fn encode_paste(text: &str, bracketed: bool) -> String {
     let body = text.replace("\r\n", "\r").replace('\n', "\r");
     if bracketed {
@@ -716,7 +692,6 @@ mod tests {
         assert_eq!(first[0].text, "plain ");
         assert_eq!(first[1].text, "red");
         assert_ne!(first[1].fg, Paint::Default);
-        // The cursor is drawn as an inverse cell after "next".
         let second = &frame.rows[1];
         assert!(second.last().is_some_and(|run| run.inverse));
     }

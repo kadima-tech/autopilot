@@ -1,5 +1,3 @@
-//! The contract plugins compile against: it only grows, and a change that cannot be additive bumps [`SDK_VERSION`].
-
 use autopilot_chat::WidgetRegistry;
 use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Runtime, Workstream};
 use autopilot_shared::bug_report::Shown;
@@ -16,41 +14,27 @@ use std::rc::Rc;
 pub const SDK_VERSION: u32 = 1;
 
 pub mod intents {
-    /// `{ "id", "tab"?, "focus"? }`: on the tab by its layout id (Activity when absent), with the
-    /// Activity entry keyed `focus` scrolled to and highlighted.
     pub const WORKSTREAM_OPEN: &str = "workstream.open";
-    /// The layout id of a workstream's Run tab, where its log is.
     pub const WORKSTREAM_RUN_TAB: &str = "task";
-    /// `{ "id" }`.
     pub const DESIGN_TASK_OPEN: &str = "design.task.open";
-    /// `{ "id" }`.
     pub const TASK_OPEN: &str = "task.open";
-    /// `task.open` argument: open the ticket's page, not only its card.
     pub const TASK_PAGE: &str = "page";
-    /// `{ "id"? }`.
     pub const NOTES_OPEN: &str = "notes.open";
-    /// `{ "conversation"? }`.
     pub const PM_OPEN: &str = "pm.open";
     pub const BOARD_OPEN: &str = "board.open";
     pub const SUPERVISOR_OPEN: &str = "supervisor.open";
-    /// `{ "id" }`.
     pub const PROJECT_OPEN: &str = "project.open";
     pub const PROJECT_CLOSE: &str = "project.close";
-    /// The Settings tab of the project's Planning view: `{ "id" }`.
     pub const PROJECT_SETTINGS_OPEN: &str = "project.settings.open";
     pub const PROJECT_SETTINGS_TAB: &str = "autopilot.projects/settings";
     pub const PROJECT_IMPORT: &str = "project.import";
-    /// `{ "section" }`, by its layout id.
     pub const SETTINGS_SECTION_OPEN: &str = "settings.section.open";
 
-    /// A voice target to draw attention to; no view draws it yet.
     pub const HIGHLIGHT: &str = "highlight";
 
-    /// Sent to the view on show rather than routed; unhandled, the host opens New task.
     pub const NEW_ITEM: &str = "new.item";
     pub const SELECT_NEXT: &str = "select.next";
     pub const SELECT_PREVIOUS: &str = "select.previous";
-    /// `{ "index" }` for the nth, or `{ "tab" }` by its layout id.
     pub const TAB_SHOW: &str = "tab.show";
 }
 
@@ -58,7 +42,6 @@ pub mod intents {
 pub struct Intent {
     pub name: String,
     pub args: Value,
-    /// `None` leaves the scope alone.
     pub scope: Option<ProjectScope>,
 }
 
@@ -122,7 +105,6 @@ pub enum HostRequest {
     Voice(autopilot_shared::voice::settings::Command),
 }
 
-/// Requests are queued and run on the host's next turn, so a view may ask from inside its own update.
 #[derive(Clone)]
 pub struct Host(Rc<dyn Fn(HostRequest)>);
 
@@ -151,9 +133,7 @@ impl Host {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Workspace {
-    /// Projects in tab order.
     pub projects: Vec<Project>,
-    /// Unarchived workstreams, most recently updated first.
     pub workstreams: Vec<Workstream>,
     pub runtimes: Vec<Runtime>,
     pub harnesses: Vec<Harness>,
@@ -182,7 +162,6 @@ impl Workspace {
     }
 }
 
-/// What a contributed tab is about: the project, and the workstream when its host has one selected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Subject {
@@ -271,7 +250,6 @@ pub struct ChatSlot {
 }
 
 impl ChatSlot {
-    /// A later set replaces an earlier widget of the same kind; a layout change reaches a chat the next time it is built.
     pub fn build(&self, mut base: WidgetRegistry, cx: &App) -> Rc<WidgetRegistry> {
         let config = &self.workspace.read(cx).config;
         self.registry.add_widgets(config, &self.slot, &mut base);
@@ -282,18 +260,14 @@ impl ChatSlot {
 pub trait View {
     fn element(&self) -> AnyView;
 
-    /// Includes the messages the host has already applied to the [`Workspace`].
     fn on_stream(&self, _message: &StreamMessage, _cx: &mut App) {}
 
-    /// Handed back next launch as [`ViewContext::saved`].
     fn state(&self, _cx: &App) -> Value {
         Value::Null
     }
 
-    /// A tab contributed into another view is told when that view moves to another project or workstream.
     fn subject_changed(&self, _subject: &Subject, _cx: &mut App) {}
 
-    /// `false` means the view does not handle it.
     fn handle(&self, _intent: &Intent, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
@@ -349,7 +323,6 @@ impl Registry {
         self.views.contains_key(reference)
     }
 
-    /// `None` when this build does not have the contribution's code.
     pub fn create_view(
         &self,
         reference: &str,
@@ -393,7 +366,6 @@ impl Registry {
         self.commands.get(reference).cloned()
     }
 
-    /// In the layout's order, skipping sets this build has no code for.
     pub fn add_widgets(&self, config: &WorkspaceConfig, slot: &str, registry: &mut WidgetRegistry) {
         for reference in config.resolved.slot(slot) {
             if let Some(set) = self.widgets.get(reference) {
@@ -407,7 +379,6 @@ impl Registry {
     }
 }
 
-/// Scopes each contribution id from the manifest to the plugin.
 pub struct Registrar<'a> {
     plugin: &'static str,
     registry: &'a mut Registry,
@@ -445,7 +416,6 @@ impl Registrar<'_> {
         self.registry.panels.insert(reference, Rc::new(factory));
     }
 
-    /// Its title is the manifest's.
     pub fn command(&mut self, id: &str, run: impl Fn(&Host) + 'static) {
         let reference = self.reference(id);
         self.registry.commands.insert(reference, Rc::new(run));

@@ -1,5 +1,3 @@
-//! Workflow events and node containers: this module routes an event along a project's links and never names a plugin.
-
 use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
@@ -11,7 +9,6 @@ use crate::prompt_parts::PromptPartId;
 
 const CATALOG_JSON: &str = include_str!("../data/node-containers.json");
 
-/// Event types the platform itself emits. A plugin event with the same shape is delivered the same way.
 pub const WORKFLOW_EVENT_TYPES: &[&str] = &[
     "ci.status_changed",
     "ci.failed",
@@ -87,7 +84,6 @@ struct OutputFile {
     max_bytes: usize,
 }
 
-/// A built-in node container, the fields a project needs to place one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltinContainer {
     pub id: String,
@@ -96,15 +92,11 @@ pub struct BuiltinContainer {
     pub view: Option<String>,
     pub capability: String,
     pub emits: Vec<String>,
-    /// The actions (event types) it accepts as input. A link into it must carry one.
     pub subscribes: Vec<String>,
-    /// Settings a project can change on this node.
     pub options: Vec<NodeOption>,
-    /// It runs agent turns on a harness chosen per node (`node.harness`).
     pub harness_choice: bool,
 }
 
-/// How a node option is edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeOptionKind {
     Toggle,
@@ -112,14 +104,12 @@ pub enum NodeOptionKind {
     Choice,
 }
 
-/// One value of a choice option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeChoice {
     pub value: String,
     pub title: String,
 }
 
-/// One setting a node container declares; the value is stored on the workflow node (`config`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeOption {
     pub id: String,
@@ -192,8 +182,6 @@ fn node_option(raw: &Value) -> Option<NodeOption> {
     }
 }
 
-
-/// The options a container or contribution declares. Malformed entries and repeated ids are dropped.
 pub fn node_options(value: &Value) -> Vec<NodeOption> {
     let mut options: Vec<NodeOption> = Vec::new();
     for raw in value.as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -206,7 +194,6 @@ pub fn node_options(value: &Value) -> Vec<NodeOption> {
     options
 }
 
-/// A stored value when it fits the option, otherwise the option's default.
 pub fn node_option_value(option: &NodeOption, stored: Option<&Value>) -> Value {
     let fits = match (option.kind, stored) {
         (NodeOptionKind::Toggle, Some(Value::Bool(_))) => true,
@@ -222,7 +209,6 @@ pub fn node_option_value(option: &NodeOption, stored: Option<&Value>) -> Value {
     }
 }
 
-/// Every option `options` declares, with the node's value or the default.
 pub fn node_config(node: &ProjectWorkflowNode, options: &[NodeOption]) -> indexmap::IndexMap<String, Value> {
     options
         .iter()
@@ -230,7 +216,6 @@ pub fn node_config(node: &ProjectWorkflowNode, options: &[NodeOption]) -> indexm
         .collect()
 }
 
-/// The containers in `node-containers.json`. Listing one does not add it to a project.
 pub fn builtin_node_containers() -> &'static [BuiltinContainer] {
     static LIST: OnceLock<Vec<BuiltinContainer>> = OnceLock::new();
     LIST.get_or_init(|| {
@@ -275,7 +260,6 @@ fn container_for_surface(surface: &str) -> Option<CatalogContainer> {
         .or_else(|| extra_containers().into_iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface))
 }
 
-/// What a chat surface is, from its built-in container.
 pub fn chat_spec(surface: ChatSurface) -> &'static ChatSpec {
     static SPECS: OnceLock<Vec<ChatSpec>> = OnceLock::new();
     let specs = SPECS.get_or_init(|| {
@@ -296,17 +280,14 @@ pub fn chat_spec(surface: ChatSurface) -> &'static ChatSpec {
     specs.iter().find(|spec| spec.surface == surface).expect("every chat surface has a built-in container")
 }
 
-/// The capability of the container `agent` names (`autopilot.discovery/agent` is `discovery`), built in or from a plugin.
 pub fn container_capability(agent: &str) -> Option<String> {
     container_by_id(agent).map(|container| container.capability)
 }
 
-/// The chat surface of the container `agent` names, when it has one (`design`, `canvas`, …).
 pub fn container_surface(agent: &str) -> Option<String> {
     container_by_id(agent).and_then(|container| container.surface)
 }
 
-/// The capabilities of the containers a workflow's nodes name, once each.
 pub fn workflow_capabilities(workflow: &ProjectWorkflow) -> Vec<String> {
     let mut capabilities: Vec<String> = Vec::new();
     for capability in workflow.nodes.iter().filter_map(|node| node_agent(node).and_then(container_capability)) {
@@ -317,7 +298,6 @@ pub fn workflow_capabilities(workflow: &ProjectWorkflow) -> Vec<String> {
     capabilities
 }
 
-/// Replace the plugin containers a lease can address, from (plugin id, contribution) pairs; built-in ids are ignored.
 pub fn set_node_containers(contributions: Vec<(String, Value)>) {
     let mut containers = Vec::new();
     for (plugin_id, contribution) in contributions {
@@ -334,7 +314,6 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// A `kind: "node"` contribution as a container; unknown prompt parts and tools are dropped so a plugin cannot make the catalog panic.
 fn container_from_contribution(plugin_id: &str, contribution: &Value) -> Option<CatalogContainer> {
     if contribution.get("kind").and_then(Value::as_str) != Some("node") {
         return None;
@@ -408,7 +387,6 @@ fn activity(value: &str) -> ChatActivityMode {
     }
 }
 
-/// The lease fields of the container addressed by a built-in surface or a container id.
 pub fn lease_fields(surface: &str) -> Option<LeaseFields> {
     let container = container_for_surface(surface)?;
     let builtin = catalog().iter().any(|known| known.id == container.id);
@@ -444,7 +422,6 @@ pub fn lease_fields(surface: &str) -> Option<LeaseFields> {
     })
 }
 
-/// A dotted event name, such as `design.requested`.
 pub fn is_workflow_event(value: &str) -> bool {
     event_type(value)
 }
@@ -474,22 +451,17 @@ fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
     catalog().iter().find(|container| container.view.as_deref() == Some(view)).map(|container| container.id.as_str())
 }
 
-/// Whether the container a node names emits `event`.
 pub fn node_emits(node: &ProjectWorkflowNode, event: &str) -> bool {
     node_agent(node).and_then(container_by_id).is_some_and(|container| container.emits.iter().any(|emitted| emitted == event))
 }
 
-/// Where an event goes, from [`route_workflow_event`].
 pub struct WorkflowDelivery<'a> {
-    /// The node it was sent from: the link's other end, or none at the entry.
     pub from: Option<&'a ProjectWorkflowNode>,
     pub to: &'a ProjectWorkflowNode,
     pub to_id: &'a str,
     pub agent: Option<String>,
     pub capability: Option<String>,
-    /// The target node's option values, defaults filled in.
     pub config: indexmap::IndexMap<String, Value>,
-    /// Whether the event answers the link it travels back along (`response`).
     pub response: bool,
 }
 
@@ -540,7 +512,6 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
     vec![delivery_to(None, entry, false).0]
 }
 
-/// The entry node: the one `entry` names, else the Project Lead.
 pub fn workflow_entry(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode> {
     match workflow.entry.as_deref() {
         Some(id) => workflow.nodes.iter().find(|node| node.id == id),
@@ -548,7 +519,6 @@ pub fn workflow_entry(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode
     }
 }
 
-/// The container a node names: its `agent`, else the built-in container of its view.
 pub fn node_agent_ref(node: &ProjectWorkflowNode) -> Option<&str> {
     node_agent(node)
 }
@@ -652,7 +622,6 @@ mod tests {
         let prompt = crate::prompt_parts::compose_prompt(&chat.prompt_parts, &crate::prompt_parts::PromptContext::default());
         assert_eq!(prompt.system, crate::prompt_parts::review_rules());
 
-        // Two plugins may offer one capability; the link decides which node gets the event.
         let review = |title: &str| json!({ "id": "agent", "kind": "node", "title": title, "capability": "review", "subscribes": ["design.approved"] });
         set_node_containers(vec![("acme.review".into(), review("Review")), ("other.review".into(), review("Other review"))]);
         let mut workflow = default_project_workflow().clone();

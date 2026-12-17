@@ -1,5 +1,3 @@
-//! Credentials are write-only: values are encrypted here with the vault key and only ciphertext is uploaded.
-
 use autopilot_kit::OtherTabs;
 use autopilot_shared::layout::WorkspaceConfig;
 use autopilot_shared::panel_sizes::{panels, Edge};
@@ -61,7 +59,6 @@ pub struct SettingsScreen {
     revoke_form: Option<RevokeTarget>,
     this_device_id: Option<String>,
     expanded_computers: std::collections::HashSet<String>,
-    /// `runtime:harness` being installed on a computer.
     installing: Option<String>,
     revoke_busy: bool,
     revoke_error: Option<String>,
@@ -82,7 +79,6 @@ pub struct SettingsScreen {
     recovery_busy: bool,
     recovery_key_view: Option<String>,
 
-    /// Never holds a token.
     broker: Option<BrokerSettingsView>,
     broker_error: Option<String>,
     broker_busy: bool,
@@ -284,7 +280,6 @@ impl SettingsScreen {
         );
     }
 
-    /// A client-device registration failure is reported but must not hide the rest of Settings.
     fn refresh_settings(&mut self, cx: &mut Context<Self>) {
         if self.vault_loading {
             return;
@@ -402,7 +397,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The server deletes the wrapped vault key and disconnects a revoked runtime; rotation is offered, never forced.
     fn confirm_revoke(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.revoke_form.clone() else {
             return;
@@ -462,7 +456,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The new key is persisted only after the server accepts the whole set, so a refused rotation keeps the old key.
     fn rotate_vault(&mut self, cx: &mut Context<Self>) {
         if self.rotate_busy {
             return;
@@ -529,7 +522,6 @@ impl SettingsScreen {
                     &prepared.project_files,
                     &prepared.access_grants,
                 )?;
-                // Rotation clears the broker's sealed copy, so re-seal the new key.
                 let mut broker_sealed = false;
                 if let Ok(broker) = client.broker_settings() {
                     if !broker.accounts.is_empty() {
@@ -593,7 +585,6 @@ impl SettingsScreen {
         let name = runtime.name_or_id().to_owned();
         let id_for_request = id.clone();
         let verb = action.verb();
-        // The refreshed list may not show this approval yet.
         let approved_runtime = runtime.clone();
         self.busy = Some(id);
         self.error = None;
@@ -612,7 +603,6 @@ impl SettingsScreen {
                         this.refresh(cx);
                         this.refresh_settings(cx);
                         if action == Action::Approve {
-                            // Otherwise the runtime stays credential-less until the next credential save or reconnect.
                             this.rewrap_after_approval(vec![approved_runtime], Vec::new(), name.clone(), cx);
                         }
                         cx.emit(ScreenEvent::Refresh);
@@ -624,7 +614,6 @@ impl SettingsScreen {
         );
     }
 
-    /// The vault key lives on this device, so the control plane cannot re-wrap it itself.
     fn rewrap_after_approval(
         &mut self,
         approved: Vec<Runtime>,
@@ -672,7 +661,6 @@ impl SettingsScreen {
         );
     }
 
-    /// Refused when the control plane has a vault this device does not hold: overwriting it would orphan every credential.
     fn create_vault(&mut self, cx: &mut Context<Self>) {
         if self.vault.is_some() {
             self.vault_error = Some(
@@ -817,7 +805,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// Until the broker holds the sealed key, no subscription run can mint a token.
     fn seal_broker_vault_key(&mut self, cx: &mut Context<Self>) {
         if self.broker_busy {
             return;
@@ -914,7 +901,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// Connect and reconnect reuse the same account row, so its id stays stable.
     fn save_broker_account(&mut self, cx: &mut Context<Self>) {
         if self.broker_busy {
             return;
@@ -980,7 +966,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The throwaway folder keeps this Mac's own vendor login from being shared with the broker.
     fn sign_in_broker_account(&mut self, cx: &mut Context<Self>) {
         if self.broker_busy {
             return;
@@ -1084,7 +1069,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The one thing a token cannot prove: that the vendor billed the live test as subscription usage.
     fn record_broker_billing_evidence(&mut self, id: String, cx: &mut Context<Self>) {
         if self.broker_busy {
             return;
@@ -1172,7 +1156,6 @@ impl SettingsScreen {
                 _ => "No credential",
             };
             let tone = match account.status.as_str() {
-                // A config imported from one computer has no credential of its own, so nothing runs on it.
                 "ready" if account.kind == "local" => DotTone::Warning,
                 "ready" => DotTone::Live,
                 "needs_reconnect" | "no_credential" => DotTone::Warning,
@@ -1488,7 +1471,6 @@ impl SettingsScreen {
                         store_vault_credential(&client, &runtimes, &client_devices, &profile_id, &kind, secret).map(|_| ())
                     };
                     if let Err(error) = stored {
-                        // A half-made account would be listed without a credential.
                         let _ = client.delete_harness_profile(&profile_id);
                         return Err(error);
                     }
@@ -2137,7 +2119,6 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The control plane applies the limit to the live connection, so it takes effect at once.
     fn set_agent_limit(&mut self, runtime_id: String, limit: Option<i64>, cx: &mut Context<Self>) {
         self.error = None;
         screen::fetch(
@@ -3055,7 +3036,6 @@ fn store_broker_credential(
     Ok((account, sealed))
 }
 
-/// `approved_now` counts as approved because the cached list may still say pending.
 fn recipient_targets(
     runtimes: &[Runtime],
     client_devices: &[VaultDeviceView],
@@ -3326,7 +3306,6 @@ impl SettingsScreen {
         self.others.on_stream(message, cx);
     }
 
-    /// An older control plane's layout may not list the section.
     pub fn open_section(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(section) = SettingsSection::ALL.into_iter().find(|section| section.key() == key) else {
             return false;
@@ -3688,7 +3667,7 @@ mod tests {
             std::slice::from_ref(&device),
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
             std::slice::from_ref(&pending),
-            &[device.id.clone()],
+            std::slice::from_ref(&device.id),
         )
         .unwrap();
         let ids: Vec<&str> = recipients.iter().map(|recipient| recipient.id.as_str()).collect();

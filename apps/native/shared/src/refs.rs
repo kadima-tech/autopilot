@@ -1,5 +1,3 @@
-//! Raw ids are only ever shown in the tooltip; a label is the thing's name or a placeholder.
-
 use crate::api::{encode, ApiClient, ApiResult};
 use crate::de;
 use crate::design::{ProjectTask, BOARD_COLUMNS};
@@ -13,7 +11,6 @@ use std::ops::Range;
 pub const LOADING: &str = "loading task…";
 pub const UNAVAILABLE: &str = "unavailable task";
 
-/// The most ids one lookup asks for; the server refuses more.
 pub const LOOKUP_BATCH: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,7 +25,6 @@ pub enum Kind {
 impl Kind {
     pub const ALL: [Kind; 5] = [Kind::Task, Kind::Workstream, Kind::Run, Kind::Action, Kind::Note];
 
-    /// The id prefix, underscore included.
     pub fn prefix(self) -> &'static str {
         match self {
             Kind::Task => "ptask_",
@@ -70,7 +66,6 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// Other kinds share their prefix with words (`run_tests`), so their body must be 8+ lowercase hex characters.
 fn body_end(bytes: &[u8], from: usize, kind: Kind) -> Option<usize> {
     let mut end = from;
     if kind == Kind::Task {
@@ -89,7 +84,6 @@ fn body_end(bytes: &[u8], from: usize, kind: Kind) -> Option<usize> {
     (bounded && end - from >= 8).then_some(end)
 }
 
-/// An id is never glued to a preceding word; surrounding punctuation stays outside it.
 pub fn find(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
@@ -116,7 +110,6 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// As an agent writes ids in a code span; a command line that merely contains one is not.
 pub fn only_references(text: &str) -> bool {
     let found = find(text);
     if found.is_empty() {
@@ -139,7 +132,6 @@ pub struct TaskSummary {
     pub kind: String,
     pub title: String,
     pub status: String,
-    /// The tracker's identifier ("COR-4262"), which is how a ticket is named aloud.
     pub identifier: Option<String>,
     pub ignored: bool,
 }
@@ -173,7 +165,6 @@ impl TaskSummary {
         tooltip(self.label(), &self.status_label(), &self.id)
     }
 
-    /// A task without a title still never shows its id.
     pub fn label(&self) -> &str {
         match self.title.trim() {
             "" => "untitled task",
@@ -194,12 +185,10 @@ fn tooltip(label: &str, status: &str, id: &str) -> String {
 pub struct Reference {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
-    /// `workstream`, `run`, `action` or `note`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
     pub project_id: String,
-    /// The workstream's or note's title; for a run, its workstream's title.
     #[serde(deserialize_with = "de::string")]
     pub title: String,
     #[serde(deserialize_with = "de::string")]
@@ -208,7 +197,6 @@ pub struct Reference {
     pub workstream_id: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub conversation_id: Option<String>,
-    /// A run's place in its workstream, from 1.
     #[serde(deserialize_with = "de::opt_number")]
     pub number: Option<i64>,
     pub action: Option<Value>,
@@ -219,7 +207,6 @@ impl Reference {
         Kind::from_wire(&self.kind)
     }
 
-    /// `tasks` names the task an action acts on when the action itself does not.
     pub fn label(&self, tasks: &[(String, String)]) -> String {
         let titled = |noun: &str| match self.title.trim() {
             "" => format!("untitled {noun}"),
@@ -249,7 +236,6 @@ pub enum Resolved<'a> {
     Task(&'a TaskSummary),
     Item(&'a Reference),
     Loading(Kind),
-    /// Deleted, never existed, or not visible to this user.
     Unavailable(Kind),
 }
 
@@ -257,7 +243,6 @@ pub enum Resolved<'a> {
 pub struct RefDirectory {
     tasks_loaded: bool,
     tasks: HashMap<String, TaskSummary>,
-    /// Without a lookup, on-demand kinds are unavailable rather than loading forever.
     lookup: bool,
     items: HashMap<String, Reference>,
     missing: HashSet<String>,
@@ -313,7 +298,6 @@ impl RefDirectory {
         }
     }
 
-    /// A name or a placeholder, never the id.
     pub fn label(&self, id: &str) -> Cow<'_, str> {
         match self.resolve(id) {
             Resolved::Task(task) => Cow::Borrowed(task.label()),
@@ -329,7 +313,6 @@ impl RefDirectory {
         self.lookup = true;
     }
 
-    /// Returns whether the queue went from empty to not, which is when the host should look them up.
     pub fn want<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> bool {
         if !self.lookup {
             return false;
@@ -354,7 +337,6 @@ impl RefDirectory {
         wanted
     }
 
-    /// Every id looked up so far, to ask again so renames show.
     pub fn known(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.items.keys().chain(&self.missing).cloned().collect();
         ids.sort();
@@ -384,7 +366,6 @@ impl RefDirectory {
 }
 
 impl ApiClient {
-    /// Ids that name nothing the user can see are left out.
     pub fn references(&self, ids: &[String]) -> ApiResult<Vec<Reference>> {
         #[derive(Deserialize, Default)]
         #[serde(default)]

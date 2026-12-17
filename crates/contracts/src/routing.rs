@@ -1,6 +1,3 @@
-//! Model-routing policy: node kinds, typed ports, graph validation and the deterministic dry-run evaluator.
-//! Routing only chooses a model; a kind never runs code or performs a side effect.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 
@@ -9,10 +6,6 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::{contract, view};
-
-/* ------------------------------------------------------------------ */
-/* Ports, config schema and node kinds                                 */
-/* ------------------------------------------------------------------ */
 
 /// Model-routing policy: node kinds, typed ports, graph validation and the deterministic dry-run
 /// evaluator. This module is the one description of what a routing policy *means*. The control
@@ -125,7 +118,6 @@ pub struct RoutingValueModel {
     pub unverified: Option<bool>,
 }
 
-/// What flows along an edge: the context, or a chosen model.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum RoutingValue {
@@ -133,7 +125,6 @@ pub enum RoutingValue {
     Model(RoutingValueModel),
 }
 
-/// One output a node chose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutingOutput {
     pub port: String,
@@ -143,9 +134,7 @@ pub struct RoutingOutput {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RoutingNodeResult {
-    /// Outputs the node chose; a routing kind chooses exactly one.
     pub outputs: Vec<RoutingOutput>,
-    /// Set by a terminal kind: the model this path resolves to.
     pub terminal: Option<RoutingValueModel>,
 }
 
@@ -155,11 +144,8 @@ pub struct RoutingNodeEvaluatorInput<'a> {
     pub catalog: &'a RoutingCatalog,
 }
 
-/// A node kind's behaviour.
 pub trait RoutingNodeBehaviour: Send + Sync {
-    /// Readable config problems; the engine blocks save/apply on any of them.
     fn validate_config(&self, config: &Map<String, Value>) -> Vec<String>;
-    /// Model references this config names, checked against the live catalog.
     fn model_refs(&self, _config: &Map<String, Value>) -> Vec<RoutingModelRef> {
         Vec::new()
     }
@@ -193,7 +179,6 @@ impl RoutingNodeKind {
     }
 }
 
-/// Registration validates identity and ports up front, so a malformed kind fails at startup.
 #[derive(Default)]
 pub struct RoutingNodeRegistry {
     kinds: IndexMap<String, RoutingNodeKind>,
@@ -258,7 +243,6 @@ impl RoutingNodeRegistry {
     }
 }
 
-/// An object, or an empty one.
 pub fn config_record(value: &Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
 }
@@ -289,7 +273,6 @@ pub struct RoutingAttribute {
     pub value: String,
 }
 
-/// `attributes` as a list of `{ key, value }` or an object of key → value.
 pub fn config_attributes(config: &Map<String, Value>) -> Vec<RoutingAttribute> {
     match config.get("attributes") {
         Some(Value::Array(items)) => items
@@ -410,7 +393,6 @@ fn context_ports(outputs: bool) -> Vec<RoutingPort> {
     }
 }
 
-/// The entry point: prompt and task attributes flow into the policy.
 struct InputContext;
 
 impl RoutingNodeBehaviour for InputContext {
@@ -488,7 +470,6 @@ fn attribute_value(context: &RoutingSample, attribute: &str, key: &str) -> Strin
     }
 }
 
-/// A deterministic condition with two labelled outputs.
 struct ConditionMatch;
 
 impl RoutingNodeBehaviour for ConditionMatch {
@@ -558,7 +539,6 @@ fn condition_match_kind() -> RoutingNodeKind {
     }
 }
 
-/// Take Match when the task's risk is one of the selected levels.
 struct ConditionRisk;
 
 impl RoutingNodeBehaviour for ConditionRisk {
@@ -612,7 +592,6 @@ fn condition_risk_kind() -> RoutingNodeKind {
     }
 }
 
-/// `harness/model`, split at the first slash.
 pub fn parse_qualified_model(value: &str) -> Option<(String, String)> {
     let raw = crate::js::trim(value);
     let slash = raw.find('/')?;
@@ -637,7 +616,6 @@ fn model_value(catalog: &RoutingCatalog, adapter: &str, model: &str) -> RoutingV
     }
 }
 
-/// The Jev decision slot: the first eligible model the live catalog reports.
 struct SelectJev;
 
 impl RoutingNodeBehaviour for SelectJev {
@@ -726,7 +704,6 @@ fn select_jev_kind() -> RoutingNodeKind {
     }
 }
 
-/// The terminal that consumes the selector's model value.
 struct ModelTarget;
 
 impl RoutingNodeBehaviour for ModelTarget {
@@ -759,7 +736,6 @@ fn model_target_kind() -> RoutingNodeKind {
     }
 }
 
-/// The required safety net: a model when no other rule produced one.
 struct Fallback;
 
 impl RoutingNodeBehaviour for Fallback {
@@ -827,7 +803,6 @@ pub fn create_routing_registry() -> RoutingNodeRegistry {
     registry
 }
 
-/// The registry the control plane serves to every client.
 pub fn routing_node_registry() -> &'static RoutingNodeRegistry {
     static REGISTRY: OnceLock<RoutingNodeRegistry> = OnceLock::new();
     REGISTRY.get_or_init(create_routing_registry)
@@ -963,7 +938,6 @@ pub struct RoutingValidationReport {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RoutingValidationOptions {
     pub catalog: RoutingCatalog,
-    /// The project's harness assignment; `None` means it has not narrowed the fleet.
     pub allowed_harnesses: Option<Vec<String>>,
     pub scope_account_id: Option<String>,
 }
@@ -980,7 +954,6 @@ fn edge_issue(code: &str, message: String, edge: &str) -> RoutingIssue {
     RoutingIssue { edge_id: Some(edge.into()), ..issue(code, message) }
 }
 
-/// `label || fallback`.
 fn or<'a>(label: &'a str, fallback: &'a str) -> &'a str {
     if label.is_empty() {
         fallback
@@ -1160,7 +1133,6 @@ pub fn validate_routing_policy(
         errors.push(issue("start-multiple", "A policy can only have one Context / input node.".into()));
     }
 
-    // Reachability and cycles are properties of the graph, not of a sample.
     let mut adjacency: HashMap<&str, Vec<&str>> = policy.nodes.iter().map(|node| (node.id.as_str(), Vec::new())).collect();
     for edge in &policy.edges {
         if nodes.contains_key(edge.from_node.as_str()) && nodes.contains_key(edge.to_node.as_str()) {
@@ -1183,7 +1155,6 @@ pub fn validate_routing_policy(
         }
     }
 
-    // Colours: 0 unvisited, 1 on the stack, 2 done.
     fn visit<'a>(id: &'a str, adjacency: &HashMap<&'a str, Vec<&'a str>>, color: &mut HashMap<&'a str, u8>, stack: &mut Vec<&'a str>, cycle: &mut Option<Vec<&'a str>>) {
         if cycle.is_some() {
             return;
@@ -1400,7 +1371,6 @@ fn trimmed_string(raw: &Map<String, Value>, key: &str) -> Option<String> {
     raw.get(key).and_then(Value::as_str).map(crate::js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-/// Read `project.configuration.routing`, tolerating older/hand-edited shapes.
 pub fn project_routing_selection(configuration: &Value) -> RoutingSelection {
     let config = config_record(configuration);
     let raw = config.get("routing").map(config_record).unwrap_or_default();
@@ -1413,7 +1383,6 @@ pub fn project_routing_selection(configuration: &Value) -> RoutingSelection {
     }
 }
 
-/// A new configuration with the selection written canonically.
 pub fn with_project_routing_selection(configuration: &Value, selection: &RoutingSelection) -> Map<String, Value> {
     let mut config = config_record(configuration);
     let routing = match (&selection.mode, &selection.policy_id) {
@@ -1546,7 +1515,6 @@ mod tests {
         )
     }
 
-    /// Input → condition Match → Jev → model target; No match → fallback.
     fn branched() -> RoutingPolicy {
         let mut policy = policy();
         policy.definition.nodes = vec![

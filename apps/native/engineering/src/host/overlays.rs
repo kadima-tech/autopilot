@@ -72,7 +72,7 @@ impl AppWindow {
                     }
                 }
                 let items = palette_items(&commands, &projects, &live);
-                let _ = palette.update(cx, |palette, cx| palette.set_items(items, cx));
+                palette.update(cx, |palette, cx| palette.set_items(items, cx));
             },
         );
         let subscription = cx.subscribe_in(

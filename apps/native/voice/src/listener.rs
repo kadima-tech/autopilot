@@ -20,7 +20,6 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Blocks until the microphone is open, so call it off the UI thread.
     pub fn start(
         wake: Box<dyn WakeDetector>,
         gate: Box<dyn SpeechGate>,
@@ -70,7 +69,6 @@ impl Listener {
         let _ = self.messages.send(Message::StopCapture);
     }
 
-    /// Waits for the listening thread, which answers between two chunks of audio.
     pub fn take_clip(&self) -> Option<Clip> {
         let (reply, answer) = channel();
         self.messages.send(Message::TakeClip(reply)).ok()?;
@@ -80,7 +78,6 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        // The microphone first: its callback holds a sender into the thread.
         self.microphone = None;
         let _ = self.messages.send(Message::Stop);
         if let Some(thread) = self.thread.take() {

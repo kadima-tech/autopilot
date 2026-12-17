@@ -1,6 +1,3 @@
-//! Tool approvals: a request matching a rule (`bash:<words>` or `tool:<Name>`) is allowed at once; anything
-//! else becomes an `approval.requested`. An intercepted GitHub operation carries an `intercept` and no rule allows it.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -41,24 +38,20 @@ pub struct ToolApprovalSubject {
     pub intercept: Option<GithubInterceptMatch>,
 }
 
-/// The `project.configuration` key that switches auto-approve on.
 pub const AUTO_APPROVE_TOOLS_KEY: &str = "autoApproveTools";
 
-/// Whether a project allows every tool call without asking; off unless explicitly on.
 pub fn project_auto_approves_tools(configuration: &Value) -> bool {
     configuration.as_object().and_then(|config| config.get(AUTO_APPROVE_TOOLS_KEY)) == Some(&Value::Bool(true))
 }
 
 const SHELL_TOOLS: &[&str] = &["Bash", "bash", "shell", "Shell"];
 
-/// Tools that only read and run without asking: fetching a page and searching the web.
 pub const UNASKED_TOOLS: &[&str] = &["WebFetch", "WebSearch"];
 
 pub fn is_shell(tool: &str) -> bool {
     SHELL_TOOLS.contains(&tool)
 }
 
-/// Checks and read-only commands every coding run needs.
 pub fn default_tool_approval_rules() -> &'static [String] {
     constant_table!("DEFAULT_TOOL_APPROVAL_RULES", Vec<String>)
 }
@@ -80,18 +73,13 @@ fn patterns() -> &'static Patterns {
     })
 }
 
-/// A shell command as the rules read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellCommand {
-    /// The commands it runs, as word lists with quotes removed and leading `NAME=value` assignments dropped.
     pub segments: Vec<Vec<String>>,
-    /// Something no rule may cover: command or process substitution, a redirect to or from a file, an unclosed quote.
     pub unsafe_: bool,
-    /// The files redirected to or from, each with the index of the segment it belongs to.
     pub redirects: Vec<Redirect>,
 }
 
-/// A file a command's output goes to or its input comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redirect {
     pub segment: usize,
@@ -99,11 +87,8 @@ pub struct Redirect {
     pub writes: bool,
 }
 
-/// Longest first, so `&&` is never read as two `&`.
 const SHELL_OPERATORS: &[&str] = &["&>>", "<<<", "<<-", "&&", "||", ";;", "|&", "&>", "<<", "<(", ">(", ">>", ">|", ">&", "<&", "<>", ";", "|", "&", "<", ">", "(", ")"];
-/// Words that introduce a command without being one (`if`, `do`, …).
 const LEADING_KEYWORDS: &[&str] = &["if", "then", "else", "elif", "while", "until", "do", "!", "{", "time"];
-/// Words that close a compound command and run nothing themselves.
 const CLOSING_KEYWORDS: &[&str] = &["done", "fi", "esac", "}"];
 
 struct Heredoc {
@@ -149,7 +134,6 @@ impl ShellParser {
         while rest.first().is_some_and(|word| patterns().assignment.is_match(word)) {
             rest = &rest[1..];
         }
-        // `for x in …` only binds a name; its body is its own segment.
         match rest.first() {
             None => {}
             Some(first) if CLOSING_KEYWORDS.contains(&first.as_str()) || first == "for" => {}
@@ -240,7 +224,6 @@ impl ShellParser {
         self.read_word(j)
     }
 
-    /// Skip the bodies of the heredocs opened on the line that just ended.
     fn skip_heredocs(&mut self, from: usize) -> usize {
         let mut j = from;
         for doc in std::mem::take(&mut self.heredocs) {
@@ -296,7 +279,6 @@ impl ShellParser {
     }
 }
 
-/// Parse a shell command as far as a rule needs: quoted separators are text, heredoc bodies are input, `2>&1` redirects to no file.
 pub fn parse_shell(command: &str) -> ShellCommand {
     let mut parser = ShellParser { chars: command.chars().collect(), segments: Vec::new(), heredocs: Vec::new(), words: Vec::new(), unsafe_: false, redirects: Vec::new() };
     let mut i = 0;
@@ -339,7 +321,6 @@ fn shell_rule_matches(rule: &str, words: &[String]) -> bool {
     patterns().whitespace.split(expected).enumerate().all(|(index, word)| words.get(index).map(String::as_str) == Some(word))
 }
 
-/// The program plus its subcommand when there is one: what one rule covers.
 fn command_rule(words: &[String]) -> String {
     let program = words[0].clone();
     match words.get(1) {
@@ -348,7 +329,6 @@ fn command_rule(words: &[String]) -> String {
     }
 }
 
-/// The rule "always allow" proposes: the program plus its subcommand when there is one.
 fn shell_rule(segments: &[Vec<String>]) -> Option<String> {
     let mut uncovered: Vec<String> = Vec::new();
     for words in segments {
@@ -360,11 +340,9 @@ fn shell_rule(segments: &[Vec<String>]) -> Option<String> {
             uncovered.push(rule);
         }
     }
-    // One rule per approval: a compound of several unknown programs is decided once.
     (uncovered.len() == 1).then(|| format!("bash:{}", uncovered[0]))
 }
 
-/// The rules a declared command grants (its program and subcommand); a command no rule can cover grants nothing.
 pub fn command_approval_rules(command: &str) -> Vec<String> {
     let parsed = parse_shell(command);
     if parsed.unsafe_ {
@@ -388,7 +366,6 @@ fn text(value: Option<&Value>) -> String {
     }
 }
 
-/// `a ?? b ?? c`: the first key that is present and not null.
 fn first_present<'a>(input: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
     keys.iter().find_map(|key| input.get(*key).filter(|value| !value.is_null()))
 }
@@ -423,7 +400,6 @@ pub fn tool_approval_subject(tool: &str, input: &Map<String, Value>) -> ToolAppr
     }
 }
 
-/// Whether `rules` cover the whole request; a shell command needs every segment covered.
 pub fn tool_approval_allowed(subject: &ToolApprovalSubject, rules: &[String]) -> bool {
     if !is_shell(&subject.tool) {
         return rules.iter().any(|rule| *rule == format!("tool:{}", subject.tool));
@@ -434,17 +410,14 @@ pub fn tool_approval_allowed(subject: &ToolApprovalSubject, rules: &[String]) ->
     subject.segments.iter().all(|words| rules.iter().any(|rule| shell_rule_matches(rule, words)))
 }
 
-/// A rule as the user reads it on an "Always allow" button.
 pub fn tool_approval_rule_label(rule: &str) -> String {
     patterns().rule_prefix.replace(rule, "").into_owned()
 }
 
-/// Where a missing grant is given: the one place, named the same in every message.
 fn grant_place(rule: &str) -> String {
     format!("choose \"Always allow {}\" on its approval in the run's activity; every later run of this project then has it", tool_approval_rule_label(rule))
 }
 
-/// How far a decision on a tool approval reaches, shown on the approval itself.
 pub fn tool_approval_reach(rule: Option<&str>) -> String {
     match rule {
         Some(rule) => format!(
@@ -455,7 +428,6 @@ pub fn tool_approval_reach(rule: Option<&str>) -> String {
     }
 }
 
-/// What the run is told when a tool call is denied; `repeated` is a call already denied, answered without asking again.
 pub fn tool_denial_message(rule: Option<&str>, note: Option<&str>, repeated: bool) -> String {
     let note = note.map(crate::js::trim).filter(|note| !note.is_empty());
     let parts = [

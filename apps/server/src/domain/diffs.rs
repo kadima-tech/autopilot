@@ -1,5 +1,3 @@
-//! Workstream and run diffs; what needs the forge plugin is read through the plugin host's `forge.call`.
-
 use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
@@ -22,7 +20,6 @@ fn answer(value: Value) -> Result<DiffAnswer, sqlx::Error> {
     Ok(DiffAnswer::Json(StatusCode::OK, value))
 }
 
-/// No changes, and why that is known.
 fn empty_diff(note: &str, base: &str, head: &str) -> Value {
     let mut diff = Map::new();
     diff.insert("patch".into(), json!(""));
@@ -41,14 +38,12 @@ fn empty_diff(note: &str, base: &str, head: &str) -> Value {
     Value::Object(diff)
 }
 
-/// The diff could not be read, which is not "no changes".
 fn unavailable_diff(note: &str, base: &str, head: &str) -> Value {
     let mut diff = empty_diff(note, base, head);
     diff["state"] = json!("unavailable");
     diff
 }
 
-/// A read comparison is `changed` or genuinely `empty`.
 fn settle(payload: Value) -> Value {
     let changed = !autopilot_contracts::schema::js_trim(payload["patch"].as_str().unwrap_or_default()).is_empty()
         || payload["files"].as_u64().unwrap_or(0) > 0;
@@ -77,7 +72,6 @@ fn text(row: &PgRow, column: &str) -> Option<String> {
     row.try_get::<Option<String>, _>(column).ok().flatten()
 }
 
-/// Unset and empty are both `None`.
 fn truthy(row: &PgRow, column: &str) -> Option<String> {
     text(row, column).filter(|value| !value.is_empty())
 }
@@ -125,7 +119,6 @@ fn provider(host: &PluginHost, ws: &PgRow, repo: &PgRow) -> Provider {
     host.provider_for_remote(truthy(repo, "remote_url").as_deref(), explicit.as_deref())
 }
 
-/// Still answers after a merge, when the forge may have deleted the branch.
 async fn read_change_request_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow) -> Result<(Value, String), String> {
     let remote = truthy(repo, "remote_url");
     let pr_number = ws.try_get::<Option<i32>, _>("pr_number").ok().flatten().map(f64::from);
@@ -149,7 +142,6 @@ async fn read_change_request_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow) -
     }
 }
 
-/// The request's own diff when it has a number (so it answers after the branch is gone), else the head branch compared with the base.
 pub async fn forge_change_diff(host: &PluginHost, provider: &Provider, remote_url: &str, number: Option<i64>, base: &str, head: &str) -> Result<Value, String> {
     let Provider::Forge(forge) = provider else { return Err("the local mirror has no forge to compare branches on".into()) };
     let compared = match number {
@@ -162,14 +154,12 @@ pub async fn forge_change_diff(host: &PluginHost, provider: &Provider, remote_ur
     compared.map_err(|error| error.message)
 }
 
-/// The base defaults to `main`.
 pub async fn read_change_diff(host: &PluginHost, remote_url: &str, number: Option<i64>, base: Option<&str>, head: Option<&str>) -> Result<Value, String> {
     let provider = host.provider_for_remote(Some(remote_url), None);
     let base = base.map(str::trim).filter(|base| !base.is_empty()).unwrap_or("main");
     forge_change_diff(host, &provider, remote_url, number, base, head.map(str::trim).unwrap_or_default()).await
 }
 
-/// An empty comparison (the branch was merged) or a failed one (the forge deleted the branch) falls back to the linked change request's own diff.
 async fn forge_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow, base: &str, head: &str) -> Value {
     let Some(remote) = truthy(repo, "remote_url") else { return unavailable_diff("This repository has no remote to compare on.", base, head) };
     if head.is_empty() {
@@ -200,7 +190,6 @@ async fn forge_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow, base: &str, hea
     }
 }
 
-/// Else `unavailable` with `note` and why the change request cannot answer either.
 async fn change_request_or(host: &PluginHost, ws: &PgRow, repo: &PgRow, note: &str, base: &str, head: &str) -> Result<DiffAnswer, sqlx::Error> {
     match read_change_request_diff(host, ws, repo).await {
         Ok((comparison, label)) => answer(settle(comparison_diff(&label, &comparison, base, head))),
@@ -208,7 +197,6 @@ async fn change_request_or(host: &PluginHost, ws: &PgRow, repo: &PgRow, note: &s
     }
 }
 
-/// The workstream's changes, from the fork point its branch recorded once merged.
 pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: &WorkerHub, host: &PluginHost, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(ws) = row(db, "workstreams", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown workstream" })));
@@ -319,7 +307,6 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: &WorkerHub, host
     }
 }
 
-/// One run's changes: its base commit to its branch, in the mirror.
 pub async fn run_diff(db: &PgPool, host: &PluginHost, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(run) = row(db, "runs", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown run" })));

@@ -1,5 +1,3 @@
-//! The token stops working when the lease ends, expires or is re-granted; a push has no side effect here.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -21,9 +19,7 @@ pub struct GitGrant {
     /// The workstream branch; advertised to pushes so they send only new objects.
     pub branch_ref: String,
     pub read_refs: Vec<String>,
-    /// The only ref a push may create or move.
     pub push_ref: String,
-    /// A checkout lease: it may only fetch.
     pub read_only: bool,
 }
 
@@ -56,7 +52,6 @@ pub fn same_token(left: &str, right: &str) -> bool {
     a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// `None` when this git has none.
 pub async fn find_http_backend() -> Option<PathBuf> {
     static BACKEND: OnceCell<Option<PathBuf>> = OnceCell::const_new();
     BACKEND
@@ -72,7 +67,6 @@ pub async fn find_http_backend() -> Option<PathBuf> {
         .clone()
 }
 
-/// Written once.
 pub async fn hooks_dir(data_dir: &Path) -> Result<PathBuf, String> {
     static HOOKS: OnceCell<Result<PathBuf, String>> = OnceCell::const_new();
     HOOKS
@@ -110,14 +104,12 @@ pub fn presented_token(headers: &HeaderMap) -> Option<String> {
     (!token.is_empty()).then_some(token)
 }
 
-/// Only when it is a plain name.
 pub fn repo_id_of(repo: &str) -> Option<&str> {
     let id = repo.strip_suffix(".git")?;
     let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
     (plain && !id.starts_with('.')).then_some(id)
 }
 
-/// The dumb protocol is never served.
 pub fn service_for(method: &str, rest: &str, query: &str) -> Option<GitService> {
     if method == "GET" && rest == "info/refs" {
         let service = url::form_urlencoded::parse(query.as_bytes()).find(|(name, _)| name == "service").map(|(_, value)| value);
@@ -202,7 +194,6 @@ pub struct GitRequest<'a> {
     pub grant: &'a GitGrant,
 }
 
-/// Where it ends and the separator's length.
 fn head_end(head: &[u8]) -> Option<(usize, usize)> {
     let find = |needle: &[u8]| head.windows(needle.len()).position(|window| window == needle);
     match (find(b"\r\n\r\n"), find(b"\n\n")) {
@@ -237,7 +228,6 @@ fn keep_tail(text: &mut String, max: usize) {
     }
 }
 
-/// The request body and output stream through, never buffered whole.
 pub async fn serve(request: GitRequest<'_>, body: Body) -> Response {
     let header_text = |name: header::HeaderName| request.headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
     let config = backend_config(request.service, request.grant, request.hooks_dir);

@@ -1,5 +1,3 @@
-//! The server computes every status, label and piece of evidence; this only groups and words them.
-
 use crate::de;
 use crate::present::{clock_at_offset, day_clock_at_offset, local_offset_seconds, parse_iso_seconds};
 use serde::Deserialize;
@@ -153,7 +151,6 @@ impl Initiative {
         self.status == "signed_off"
     }
 
-    /// Only a person may sign it off.
     pub fn ready_for_sign_off(&self) -> bool {
         self.status == "ready"
     }

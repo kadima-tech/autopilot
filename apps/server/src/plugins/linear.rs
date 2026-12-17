@@ -25,22 +25,17 @@ pub const LINEAR_PLUGIN_ID: &str = "autopilot.linear";
 
 const BOARD_STATUSES: [&str; 6] = ["backlog", "planned", "in_progress", "in_review", "done", "cancelled"];
 
-/// The key may come from `LINEAR_API_KEY` instead.
 #[derive(Debug, Clone)]
 pub struct LinearConfig {
     pub api_key: String,
     pub team_id: String,
     pub team_key: Option<String>,
-    /// The Linear user this install claims a ticket as.
     pub assignee_id: Option<String>,
     pub import_issues: bool,
     pub export_tasks: bool,
     pub auto_start: bool,
-    /// Board column → Linear state id.
     pub state_map: IndexMap<String, String>,
-    /// Linear state id → board column.
     pub status_map: IndexMap<String, String>,
-    /// Who wins when both sides changed since the last pass: `local` or `remote`.
     pub conflict_policy: String,
 }
 
@@ -59,7 +54,6 @@ fn record(value: Option<&Value>) -> serde_json::Map<String, Value> {
     }
 }
 
-/// `env_key` stands in for a missing key.
 pub fn parse_config(value: &Value, env_key: Option<&str>) -> LinearConfig {
     let raw = match value {
         Value::String(text) => record(serde_json::from_str::<Value>(text).ok().as_ref()),
@@ -98,7 +92,6 @@ impl LinearConfig {
         !self.api_key.is_empty() && (!self.team_id.is_empty() || self.team_key.is_some())
     }
 
-    /// The key only as `hasApiKey`.
     pub fn public(&self) -> Value {
         json!({
             "hasApiKey": !self.api_key.is_empty(),
@@ -159,7 +152,6 @@ pub fn status_for_state(state: Option<&State>, config: &LinearConfig) -> String 
     .into()
 }
 
-/// An explicit mapping is authoritative; otherwise the state type decides.
 pub fn state_for_status<'a>(status: &str, states: &'a [State], config: &LinearConfig) -> Option<&'a State> {
     if let Some(explicit) = config.state_map.get(status) {
         return states.iter().find(|state| &state.id == explicit);
@@ -177,7 +169,6 @@ pub fn state_for_status<'a>(status: &str, states: &'a [State], config: &LinearCo
     }
 }
 
-/// Linear's file host gets the key; nothing else does.
 pub fn image_request(raw: &str, api_key: &str) -> Option<ImageRequest> {
     let url = url::Url::parse(raw).ok().filter(|url| url.scheme() == "https" && url.host_str() == Some("uploads.linear.app") && url.port().is_none())?;
     let headers = if api_key.is_empty() { Vec::new() } else { vec![("authorization".to_string(), api_key.to_string())] };

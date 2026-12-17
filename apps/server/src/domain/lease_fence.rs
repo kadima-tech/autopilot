@@ -1,5 +1,3 @@
-//! A lease is its `leases` row and nothing else: each step is one statement, and the row lock decides every race.
-
 use anyhow::Result;
 use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Value};
@@ -24,7 +22,6 @@ pub struct Lease {
     pub runtime_id: String,
     pub workstream_id: String,
     pub epoch: i64,
-    /// The `git` block a mirror lease was granted with; none for a shared checkout or a forge workspace.
     pub git: Option<Value>,
 }
 
@@ -55,7 +52,6 @@ impl<'a> Fence<'a> {
     }
 }
 
-/// The write must come from the runtime, lease and epoch of an active, unexpired lease; a match renews it.
 pub async fn fence_lease(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<Lease>> {
     let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
     let sql = format!(
@@ -66,7 +62,6 @@ pub async fn fence_lease(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sq
     sqlx::query(&sql).bind(lease_id).bind(run_id).bind(epoch).bind(runtime_id).fetch_optional(db).await?.as_ref().map(to_lease).transpose()
 }
 
-/// Also completes the lease so its git token stops before the pushed ref is read; the stored `complete` lets `recover` finish it.
 pub async fn fence_lease_ending(db: &PgPool, runtime_id: &str, fence: &Fence<'_>, message: &Value) -> sqlx::Result<Option<Lease>> {
     let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
     let sql = format!(
@@ -87,14 +82,12 @@ pub async fn fence_lease_ending(db: &PgPool, runtime_id: &str, fence: &Fence<'_>
         .transpose()
 }
 
-/// Once its pushed commit was integrated, `refused` holds that step's refusal (`Some(None)` on success).
 pub struct TakenCompletion {
     pub lease: Lease,
     pub message: Value,
     pub integrated: Option<Option<String>>,
 }
 
-/// So finishing it again after a restart does not integrate it twice.
 pub async fn note_integrated(db: &PgPool, lease_id: &str, refused: Option<&str>) -> sqlx::Result<()> {
     sqlx::query("update leases set completion = completion || jsonb_build_object('integrated', true, 'refused', $2::text) where id = $1 and completion is not null")
         .bind(lease_id)
@@ -104,7 +97,6 @@ pub async fn note_integrated(db: &PgPool, lease_id: &str, refused: Option<&str>)
     Ok(())
 }
 
-/// The run's latest lease, when it ended by taking a completion.
 async fn taken_completion(db: &PgPool, run_id: &str) -> Result<Option<TakenCompletion>> {
     let row = sqlx::query(&format!("select {RETURNING}, l.status, l.completion from leases l where l.run_id = $1 order by l.epoch desc limit 1"))
         .bind(run_id)
@@ -147,7 +139,6 @@ pub async fn heartbeat(db: &PgPool, runtime_id: &str, lease: &Lease) -> Result<(
     Ok(())
 }
 
-/// The resume is recorded once.
 pub async fn note_resumed(db: &PgPool, lease: &Lease) -> Result<()> {
     let mut conn = db.acquire().await?;
     let Some(checkpoint) = mark_run_resumed(&mut conn, &lease.run_id).await? else { return Ok(()) };
@@ -194,7 +185,6 @@ fn is_finished(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "cancelled")
 }
 
-/// Counts it and shows it in the run's own log.
 async fn note_interruption(db: &PgPool, run: &RunIdentity, reason: &str, lease_kept: bool) -> Result<(RunCheckpoint, bool)> {
     let mut conn = db.acquire().await?;
     let checkpoint = record_run_interruption(&mut conn, run).await?;
@@ -217,7 +207,6 @@ async fn note_interruption(db: &PgPool, run: &RunIdentity, reason: &str, lease_k
     Ok((checkpoint, recoverable))
 }
 
-/// The run waits for one explicit resume.
 pub(crate) async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunCheckpoint, reason: &str) -> Result<()> {
     let parked = parked_reason(checkpoint, reason);
     let mut tx = db.begin().await?;
@@ -238,7 +227,6 @@ pub(crate) async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunChe
     Ok(())
 }
 
-/// Makes the run's lease unusable, then requeues or parks the run.
 async fn interrupt_lease(db: &PgPool, run: &RunIdentity, reason: &str) -> Result<bool> {
     sqlx::query("update leases set status = 'expired' where run_id = $1 and status = 'active'").bind(&run.id).execute(db).await?;
     let (checkpoint, recoverable) = note_interruption(db, run, reason, false).await?;
@@ -256,7 +244,6 @@ async fn interrupt_lease(db: &PgPool, run: &RunIdentity, reason: &str) -> Result
     Ok(recoverable)
 }
 
-/// A lease that ran out, for the hub: the runtime whose slot it freed and the workstream whose chat changed.
 pub struct Ended {
     pub runtime_id: String,
     pub workstream_id: String,
@@ -276,7 +263,6 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
         .fetch_optional(db)
         .await?;
         let Some(row) = row else { continue };
-        // A newer lease of the same run is its current one; an older row lapsing changes nothing.
         if row.try_get::<bool, _>("held")? {
             continue;
         }
@@ -291,12 +277,10 @@ pub async fn expire(db: &PgPool) -> Result<Vec<Ended>> {
     Ok(ended)
 }
 
-/// The soonest an active lease can run out, if any is held.
 pub async fn next_expiry(db: &PgPool) -> sqlx::Result<Option<f64>> {
     sqlx::query_scalar("select extract(epoch from min(expires_at) - now())::float8 from leases where status = 'active'").fetch_one(db).await
 }
 
-/// A fresh TTL lets the same worker adopt each lease; a run whose completion was taken is returned to be finished, never rerun.
 pub async fn recover(db: &PgPool, reason: &str) -> Result<Recovered> {
     let rows = sqlx::query(&format!(
         "select {RUN_COLUMNS}, (select id from leases where run_id = r.id and status = 'active' order by created_at desc limit 1) as lease_id
@@ -334,7 +318,6 @@ pub struct Recovered {
     pub taken: Vec<TakenCompletion>,
 }
 
-/// `leases` is exact; `runs` is all an older worker sends and cannot tell old turns from newer leases of the same run.
 #[derive(Clone, Copy, Default)]
 pub struct Running<'a> {
     pub runs: Option<&'a [String]>,
@@ -342,7 +325,6 @@ pub struct Running<'a> {
 }
 
 impl Running<'_> {
-    /// Whether the worker still runs this lease; unknown counts as yes.
     fn has(&self, lease_id: &str, run_id: &str) -> bool {
         match (self.leases, self.runs) {
             (Some(leases), _) => leases.iter().any(|id| id == lease_id),
@@ -352,7 +334,6 @@ impl Running<'_> {
     }
 }
 
-/// Only its own incarnation's work, only leases it says it still runs, and only leases that did not run out meanwhile.
 pub async fn adopt(db: &PgPool, runtime_id: &str, incarnation: Option<&str>, running: Running<'_>) -> Result<usize> {
     let rows = sqlx::query(&format!(
         "select {RUN_COLUMNS}, l.id as lease_id, l.expires_at <= now() as lapsed, l.runtime_incarnation as lease_incarnation

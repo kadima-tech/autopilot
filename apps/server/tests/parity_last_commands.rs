@@ -10,11 +10,9 @@ use support::parity::{Check, command, compare_transcript, normalize, rows_json};
 use support::worker::{admit, mask, wait_for, Worker, SETTLE};
 use support::{repo_root, seed, start, start_with, Database, Server};
 
-/// No CI poll may read a forge between the steps.
 const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
 
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(ncap|pnote|prof)_[0-9a-f]{10}\b").unwrap());
-/// A new workstream's branch ends in the last five characters of its generated id.
 static BRANCH_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(agent/[a-z0-9-]+)-[0-9a-f]{5}\b").unwrap());
 static UUID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b").unwrap());
 
@@ -319,7 +317,6 @@ async fn machine_requests() -> Vec<Value> {
     t.step("OpenShell installed", &mut worker, answered, capabilities(&db).await);
 
     worker.send(json!({ "type": "credentials.report", "profiles": [{ "profileId": "prof_a", "ready": true }, { "profileId": "prof_b", "ready": false, "detail": "x".repeat(600) }, { "ready": true }] })).await;
-    // A worker's messages are handled concurrently, so a usage report sent at once could overwrite unstored readiness.
     wait_for(&db, "select capabilities ? 'credentialProfiles' from runtimes where id = 'rt_parity'").await;
     worker.send(json!({ "type": "credentials.usage", "profiles": [{ "profileId": "prof_a", "usage": { "status": "ok", "allowance": "subscription", "windows": [{ "label": "5h", "usedPercent": 40 }] } }, { "profileId": "prof_c", "usage": "nonsense" }] })).await;
     worker.send(json!({ "type": "credentials.report", "profiles": [] })).await;

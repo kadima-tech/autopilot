@@ -1,5 +1,3 @@
-//! Unknown and stale readings are named, never replaced by a healthy default.
-
 use crate::api::ApiClient;
 use crate::de;
 use crate::present::{relative_time, Tone};
@@ -19,7 +17,6 @@ pub struct EnvironmentLedger {
     pub candidate: Option<ReleaseCandidate>,
     #[serde(deserialize_with = "de::vec")]
     pub releases: Vec<ReleaseRecord>,
-    /// Whether the project's playbook has a release runbook, which a release needs.
     #[serde(deserialize_with = "de::flag")]
     pub runbook: bool,
 }
@@ -40,7 +37,6 @@ impl EnvironmentLedger {
             .unwrap_or_else(|| "No merged change is ready".to_owned())
     }
 
-    /// The server re-checks both; this is only the UI's cue.
     pub fn release_ready(&self) -> bool {
         self.candidate
             .as_ref()
@@ -60,7 +56,6 @@ pub struct EnvironmentView {
     pub project_id: String,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
-    /// `production`, `staging`, `preview`, `development` or `custom`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -97,7 +92,6 @@ pub struct EnvironmentView {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseFlow {
-    /// `deployment`, `workflow`, `tag` or `branch`.
     #[serde(deserialize_with = "de::string")]
     pub read_from: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -113,7 +107,6 @@ pub struct ReleaseFlow {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Detection {
-    /// `high`, `medium` or `low`.
     #[serde(deserialize_with = "de::string")]
     pub confidence: String,
     #[serde(deserialize_with = "de::string")]
@@ -136,7 +129,6 @@ pub struct EnvironmentRequirement {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EnvironmentState {
-    /// `healthy`, `degraded`, `down` or `unknown`.
     #[serde(deserialize_with = "de::string")]
     pub health: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -147,7 +139,6 @@ pub struct EnvironmentState {
     pub deployed_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub checked_at: Option<String>,
-    /// `provider`, `last-known` or `unknown`.
     #[serde(deserialize_with = "de::string")]
     pub source: String,
     #[serde(deserialize_with = "de::flag")]
@@ -167,7 +158,6 @@ pub struct EnvironmentCheck {
     pub key: String,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
-    /// `passed`, `failed`, `pending` or `unknown`.
     #[serde(deserialize_with = "de::string")]
     pub state: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -188,7 +178,6 @@ pub struct EnvironmentFlag {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EnvironmentBlocker {
-    /// `state`, `check`, `flag`, `dependent_feature`, `candidate` or `release`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
@@ -206,7 +195,6 @@ pub struct ReleaseCandidate {
     pub version: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub commit: Option<String>,
-    /// `repository` or `unknown`.
     #[serde(deserialize_with = "de::string")]
     pub source: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -239,7 +227,6 @@ pub struct ReleaseRecord {
     pub version: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub commit: Option<String>,
-    /// `blocked`, `running`, `succeeded` or `failed`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::string")]
@@ -250,7 +237,6 @@ pub struct ReleaseRecord {
     pub blockers: Vec<EnvironmentBlocker>,
     #[serde(deserialize_with = "de::opt_string")]
     pub workstream_id: Option<String>,
-    /// The status before, each check, each runbook step and the status after.
     #[serde(deserialize_with = "de::vec")]
     pub steps: Vec<ReleaseStep>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -264,12 +250,10 @@ pub struct ReleaseRecord {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseStep {
-    /// `status`, `check` or `step`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
     pub name: String,
-    /// `passed`, `failed`, `skipped` or `info`.
     #[serde(deserialize_with = "de::string")]
     pub state: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -575,7 +559,6 @@ pub fn start_release_command(project_id: &str, environment_id: &str) -> (&'stati
     )
 }
 
-/// The confirmation strings must match what the dialog showed; the server refuses anything else.
 pub fn release_payload(
     project_id: &str,
     environment: &EnvironmentView,
@@ -605,7 +588,6 @@ pub fn release_command(
     Some(("environment.release", body["payload"].clone()))
 }
 
-/// `"smoke=Smoke tests"` names a key; a bare key is its own label.
 pub fn requirement_list(text: &str) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     text.split(',')
@@ -650,9 +632,7 @@ pub struct EnvironmentDraft<'a> {
     pub provider: &'a str,
     pub checks: &'a str,
     pub flags: &'a str,
-    /// The application's repository id; empty for none.
     pub repository_id: &'a str,
-    /// One of [`READ_FROM`]; empty leaves the environment without a release flow.
     pub read_from: &'a str,
     pub branch: &'a str,
     pub tag: &'a str,

@@ -167,7 +167,6 @@ impl DraftImages {
     }
 }
 
-/// Blocking: run it on the background executor.
 pub fn read_files(paths: Vec<PathBuf>) -> Vec<Result<Candidate, String>> {
     paths
         .iter()

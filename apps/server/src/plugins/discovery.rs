@@ -1,5 +1,3 @@
-//! The discovery plugin (`autopilot.discovery`): queues a discovery turn on `ticket.ready` and emits the computed verdict; it never starts a worker or creates child tickets.
-
 use anyhow::Result;
 use autopilot_contracts::discovery::{ticket_is_bug, user_constraints, DISCOVERY_ITEM_MAX};
 use autopilot_contracts::js;
@@ -18,15 +16,12 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::workflow_dispatch::{deliver_workflow_event_on, Delivered, WorkflowEvent};
 
 pub const DISCOVERY_PLUGIN_ID: &str = "autopilot.discovery";
-/// Discovery failing, not discovery asking.
 const TURN_FAILED: &str = "turn_failed";
 const PENDING: &str = "Discovery is inspecting this package. Engineering starts when it finishes.";
 const DEPENDENCIES_MAX: usize = 20;
-/// A result is sent back to the worker this many times before a person is asked.
 const ATTEMPTS_MAX: u32 = 2;
 const UNAVAILABLE_MID: &str = " could not be provided: ";
 const INVESTIGATING: &str = "Discovery asked a read-only investigation for what it could not read itself. It runs again with the findings.";
-/// Rounds of investigation one discovery may ask for before what is still unsettled blocks it.
 const INVESTIGATION_ROUNDS: u32 = 2;
 const INVESTIGATION_QUESTIONS_MAX: usize = 5;
 /// Characters of one investigation's report carried into the next discovery turn.
@@ -36,7 +31,6 @@ const OBJECTIVE_MAX: usize = 16_000;
 const FINDINGS_HEADING: &str = "## Investigation findings";
 const INVESTIGATION_ACTOR: &str = "system:discovery";
 
-/// The error a turn fails with when a repository could not be put in its workspace; `repository_unavailable_in` reads it back.
 pub fn repository_unavailable(name: &str, reason: &str) -> String {
     format!("Repository {name}{UNAVAILABLE_MID}{reason}")
 }
@@ -55,7 +49,6 @@ fn status_of(verdict: &str) -> &'static str {
     }
 }
 
-/// Each field as given; `assess_discovery` checks them.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ObserveInput {
     pub repo_id: Option<String>,
@@ -113,7 +106,6 @@ pub fn found_input(found: &Map<String, Value>) -> ObserveInput {
     }
 }
 
-/// From `project_tasks.discovery.reproduction`.
 fn stored_reproduction(stored: Option<&Value>) -> Option<Value> {
     let reproduction = stored?.get("reproduction")?.as_object()?;
     let how = reproduction.get("how").and_then(Value::as_str).filter(|how| matches!(*how, "investigate" | "tool" | "test"))?;
@@ -150,7 +142,6 @@ async fn design_of(db: &PgPool, task: &sqlx::postgres::PgRow, row: &Map<String, 
     Ok(json!({ "status": if needs && !spec { "missing" } else if spec || needs { "approved" } else { "not_required" } }))
 }
 
-/// CI and contract signals come only from `signals`; a repository with none is `none`, which does not block.
 pub async fn observe_package(db: &PgPool, project_id: &str, task_id: &str, input: &ObserveInput) -> Result<Result<Value, String>> {
     let Some(task) = sqlx::query("select * from project_tasks where id = $1 and project_id = $2").bind(task_id).bind(project_id).fetch_optional(db).await? else {
         return Ok(Err("This project has no ticket with that id.".into()));
@@ -266,10 +257,8 @@ pub async fn observe_package(db: &PgPool, project_id: &str, task_id: &str, input
     })))
 }
 
-/// What `project_tasks.discovery` keeps.
 pub fn stored_record(outcome: &DiscoveryOutcome, bug: bool, constraints: &[String], updated_at: &str) -> Value {
     let blocked = outcome.verdict == "blocked";
-    // An unreadable item with no unblock of its own is covered by the gap that asks for its access.
     let asked = |item: &&super::discovery_assess::DiscoveryFinding| item.unblock.is_some() || item.code != "could_not_inspect";
     let missing = blocked.then(|| outcome.blockers.iter().filter(asked).map(|item| item.unblock.clone().unwrap_or_else(|| item.summary.clone())).collect::<Vec<_>>().join(" "));
     let brief = outcome.brief.as_ref();
@@ -303,18 +292,15 @@ pub fn stored_record(outcome: &DiscoveryOutcome, bug: bool, constraints: &[Strin
         "bug": bug,
         "reproduction": reproduction,
         "decision": null,
-        // Approaches to choose among wait on the ticket for the user's choice.
         "options": outcome.options.clone().unwrap_or_default(),
         "constraints": constraints,
         "choice": null,
         "workstreamId": null,
         "updatedAt": updated_at,
-        // Discovery could not judge at all: a failed turn, not a question for a person.
         "failed": outcome.reasons.iter().any(|item| item.code == TURN_FAILED),
     })
 }
 
-/// A repository the workspace could not be given is a blocked state that names it, never a format error.
 pub fn repository_blocked(name: &str, reason: &str) -> DiscoveryOutcome {
     let unblock = format!("Make {name} readable to the worker ({reason}), then run discovery again.");
     let reason = finding("repo_unavailable", format!("{name} could not be checked out for discovery: {reason}"), "blocked", Some(unblock));
@@ -331,7 +317,6 @@ pub fn repository_blocked(name: &str, reason: &str) -> DiscoveryOutcome {
     }
 }
 
-/// After the worker had its chance to fix a malformed result, in words a person can act on.
 fn unusable_result(error: &str) -> DiscoveryOutcome {
     needs_human(&format!(
         "Discovery wrote a result the platform could not use, even after being asked to correct it. The last problem was: {error} Run discovery again, or describe the work yourself."
@@ -371,7 +356,6 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
     json!({ "verdict": verdict, "headline": headline, "repoId": repo_id, "delivery": delivery.to_value() })
 }
 
-/// A ticket that discovery could not move forward is not in progress: nothing is working it.
 async fn release_ticket(db: &PgPool, task_id: &str) -> Result<()> {
     let active: Vec<String> = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| status.to_string()).collect();
     let released = sqlx::query(
@@ -424,7 +408,6 @@ async fn emit_outcome(reach: &Reach<'_>, run: &Run<'_>, outcome: &DiscoveryOutco
     Ok(judgement(outcome.verdict, &outcome.headline, None, &delivery))
 }
 
-/// Records `outcome` in place of the ticket's discovery, keeping what the ticket said about itself, and frees the ticket.
 async fn replace_discovery(db: &PgPool, task_id: &str, outcome: &DiscoveryOutcome) -> Result<()> {
     let stored: Option<Value> = sqlx::query_scalar("select discovery from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?.flatten();
     let stored = object(stored.as_ref());
@@ -442,20 +425,17 @@ async fn board_changed(db: &PgPool) -> Result<()> {
     Ok(())
 }
 
-/// Discovery found the ticket ready and engineering was refused: the ticket says why and offers to run again.
 pub async fn engineering_not_started(reach: &Reach<'_>, task_id: &str, error: &str) -> Result<()> {
     let headline = format!("Discovery found this ticket ready, but engineering could not start: {} Start the ticket again when that is resolved.", js::trim(error));
     replace_discovery(reach.db, task_id, &needs_human(&headline)).await
 }
 
-/// A discovery left this long with nothing working on it is settled by the sweep; a run or turn ending settles it at once.
 pub const STOPPED_GRACE_SECONDS: f64 = 120.0;
 const WAITING_RUN_STATUSES: &[&str] = &["pending_approval", "queued", "leased", "running", "recovering", "paused", "stalled"];
 const ACTIVE_TURN_STATUSES: &[&str] = &["queued", "leased", "running"];
 /// Characters of a run's error the ticket repeats.
 const STOPPED_ERROR_MAX: usize = 400;
 
-/// Why a run or turn that ended left no result, in words for the ticket.
 pub fn stopped_reason(what: &str, status: Option<&str>, error: Option<&str>) -> String {
     let error = error.map(js::trim).filter(|error| !error.is_empty()).map(|error| format!(": {}", js::truncate(error, STOPPED_ERROR_MAX))).unwrap_or_default();
     match status {
@@ -466,7 +446,6 @@ pub fn stopped_reason(what: &str, status: Option<&str>, error: Option<&str>) -> 
     }
 }
 
-/// Why the discovery recorded on `task_id` has stopped, or none while a run, turn or investigation still works it.
 async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&str>) -> Result<Option<String>> {
     let turns: Vec<String> = ACTIVE_TURN_STATUSES.iter().map(|status| status.to_string()).collect();
     let turn: Option<i32> = sqlx::query_scalar("select 1 from node_turns where project_task_id = $1 and agent = $2 and status = any($3) limit 1")
@@ -506,7 +485,6 @@ async fn discovery_stopped(db: &PgPool, task_id: &str, workstream_id: Option<&st
     Ok(Some(stopped_reason(&format!("{what} ({workstream_id})"), last.as_ref().map(|(status, _)| status.as_str()), last.as_ref().and_then(|(_, error)| error.as_deref()))))
 }
 
-/// A ticket reads as in discovery only while discovery is working: one whose run, turn or investigation ended without a result needs a person, with the reason. `task_id` none sweeps every ticket.
 pub async fn settle_stopped(db: &PgPool, task_id: Option<&str>, grace_seconds: f64) -> Result<Vec<String>> {
     let open: Vec<(String, Option<String>)> = sqlx::query_as(
         "select id, discovery->>'workstreamId' from project_tasks
@@ -527,7 +505,6 @@ pub async fn settle_stopped(db: &PgPool, task_id: Option<&str>, grace_seconds: f
     Ok(settled)
 }
 
-/// How often tickets left in discovery with nothing working on them are settled.
 const SETTLE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub fn start_settling(db: PgPool) {
@@ -575,7 +552,6 @@ pub fn objective_for(task_id: &str, snapshot: &Value, payload: &Value) -> String
     .join("\n")
 }
 
-/// The objective a discovery turn starts from: the ticket, the findings of investigations it asked for, then the project's state from the control plane, cut at the end when too long.
 async fn turn_objective(db: &PgPool, project_id: &str, task_id: &str, snapshot: &Value, payload: &Value, findings: Option<(u32, &str)>) -> Result<String> {
     let mut parts = vec![objective_for(task_id, snapshot, payload)];
     if let Some((rounds, findings)) = findings {
@@ -588,7 +564,6 @@ async fn turn_objective(db: &PgPool, project_id: &str, task_id: &str, snapshot: 
     Ok(js::truncate(&parts.join("\n\n"), OBJECTIVE_MAX))
 }
 
-/// The part of an objective before the project state, and the project state.
 fn split_state(objective: &str) -> (&str, &str) {
     match objective.find(PROJECT_STATE_HEADING) {
         Some(at) => (objective[..at].trim_end(), &objective[at..]),
@@ -596,14 +571,12 @@ fn split_state(objective: &str) -> (&str, &str) {
     }
 }
 
-/// The findings an earlier round carried, without their heading.
 fn earlier_findings(objective: &str) -> String {
     let (before, _) = split_state(objective);
     let Some(at) = before.find(FINDINGS_HEADING) else { return String::new() };
     before[at + FINDINGS_HEADING.len()..].lines().skip_while(|line| !line.starts_with("### ")).collect::<Vec<_>>().join("\n")
 }
 
-/// Each `{"question","scope"?}` (or plain text) discovery listed under `investigations`.
 pub fn investigation_questions(found: &Map<String, Value>) -> Vec<(String, Option<String>)> {
     found
         .get("investigations")
@@ -632,7 +605,6 @@ fn investigation_question(questions: &[(String, Option<String>)]) -> String {
         .join("\n")
 }
 
-/// Starts one read-only investigation for every question and keeps the ticket in discovery, linked to it; Err is why none could start.
 async fn start_investigation(reach: &Reach<'_>, run: &Run<'_>, questions: &[(String, Option<String>)], bug: bool) -> Result<Result<(), String>> {
     use autopilot_contracts::commands::{parse_command, CommandInput};
     let db = reach.db;
@@ -663,7 +635,6 @@ async fn start_investigation(reach: &Reach<'_>, run: &Run<'_>, questions: &[(Str
     Ok(Ok(()))
 }
 
-/// When the investigation a discovery is waiting on ends, discovery runs again with its report; false when no discovery waits on it.
 pub async fn investigation_ended(reach: &Reach<'_>, workstream_id: &str, run_id: &str, error: Option<&str>) -> Result<bool> {
     let db = reach.db;
     let waiting: Option<(String, String)> = sqlx::query_as(
@@ -719,7 +690,6 @@ fn ticket_line(objective: &str, label: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// An event this container emitted itself is passed through; a harness that cannot run is reported as `needs_human`.
 async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Value, delivered_to: Option<ProjectWorkflowNode>) -> Result<Value> {
     if payload.get("fromDiscovery") == Some(&Value::Bool(true)) {
         return Ok(json!({
@@ -740,7 +710,6 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
         let node_id = node_id.clone();
         let task_id = task_id.clone();
         async move {
-            // Refused before a turn ran: no step workstream exists to record it on.
             let run = Run { project_id, task_id: &task_id, payload, step: None };
             let delivery = emit(reach, &run, "work.state_changed", node_id, json!({ "verdict": "needs_human", "headline": headline })).await?;
             Ok::<Value, anyhow::Error>(judgement("needs_human", &headline, None, &delivery))
@@ -770,7 +739,6 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
     Ok(json!({ "pending": true, "headline": PENDING }))
 }
 
-/// The turn's own objective plus what was wrong with the last result, so the worker fixes exactly that.
 fn correction_objective(objective: &str, attempt: u32, error: &str, previous: &Value) -> String {
     let shown = js::truncate(&serde_json::to_string_pretty(previous).unwrap_or_default(), 6000);
     let (base, state) = split_state(objective);
@@ -781,7 +749,6 @@ fn correction_objective(objective: &str, attempt: u32, error: &str, previous: &V
     js::truncate(corrected.trim_end(), OBJECTIVE_MAX)
 }
 
-/// Sends a malformed result back once with its exact error; only a second failure reaches a person.
 async fn reject_result(reach: &Reach<'_>, run: &Run<'_>, objective: &str, attempt: u32, error: String, previous: &Value, bug: bool) -> Result<Value> {
     if attempt < ATTEMPTS_MAX {
         let target = project_node(reach.db, run.project_id, DISCOVERY_AGENT).await?;
@@ -866,7 +833,6 @@ async fn on_discovery_result(reach: &Reach<'_>, result: &Value) -> Result<Value>
     match assess_discovery(&snapshot) {
         Err(error) => reject_result(reach, &run, &objective, attempt, error, &output, bug).await,
         Ok(outcome) => {
-            // The constraints the ticket states, which an option that breaks one quotes.
             let constraints = user_constraints(snapshot["package"]["objective"].as_str().unwrap_or_default());
             emit_outcome(reach, &run, &outcome, bug, &constraints).await
         }
@@ -881,7 +847,6 @@ impl NativePlugin for DiscoveryPlugin {
     }
 
     fn workflow(&self) -> Vec<NativeBinding> {
-        // An approved design's implementation ticket is judged like any other package.
         vec![NativeBinding { agent: DISCOVERY_AGENT.to_string(), event: "ticket.ready" }, NativeBinding { agent: DISCOVERY_AGENT.to_string(), event: "design.approved" }]
     }
 

@@ -9,7 +9,6 @@ pub use autopilot_contracts::workstream_presentation::WorkstreamState as BranchS
 
 pub const INVESTIGATION_BADGE: &str = "Investigation · no PR";
 
-/// `None` for engineering.
 pub fn kind_badge(ws: &Workstream) -> Option<&'static str> {
     match ws.kind() {
         WorkstreamKind::Work => None,
@@ -18,7 +17,6 @@ pub fn kind_badge(ws: &Workstream) -> Option<&'static str> {
     }
 }
 
-/// `incoming` for a workstream that handed control to `ws`, else one `ws` handed control to.
 pub fn link_label(relation: &str, incoming: bool) -> &'static str {
     match (relation, incoming) {
         ("continue", true) => "Continues",
@@ -32,7 +30,6 @@ pub fn link_label(relation: &str, incoming: bool) -> &'static str {
 
 pub const CONFLICT_GLYPH: &str = "≠";
 
-/// Falls back to the contract rules for a view from an older control plane or the cache.
 pub fn presentation(ws: &Workstream) -> WorkstreamPresentation {
     ws.presentation.clone().unwrap_or_else(|| {
         workstream_presentation(&PresentationInput {
@@ -103,7 +100,6 @@ impl BranchMarks for BranchState {
         StateMark::new(glyph, self.label(), tone_of(self.tone()))
     }
 
-    /// CI failing turns a merge into "view the failing runs"; merging over a red build is the forge's call.
     fn action(self, action: Option<PrimaryAction>) -> Option<PrimaryAction> {
         let label = self.label().to_owned();
         action.map(|action| match (self, action.kind) {

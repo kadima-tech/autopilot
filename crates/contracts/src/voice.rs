@@ -1,5 +1,3 @@
-//! Voice mode: the voice chat on the supervisor surface, what it can point at, and the message the app posts.
-
 use crate::schema::{Issue, PathSegment};
 use crate::workspace::{enabled_contributions, InstalledPlugin, Layout, ViewPlacement};
 use crate::{contract, view};
@@ -28,7 +26,6 @@ pub enum VoiceTargetKind {
 }
 
 impl VoiceTargetKind {
-    /// The fields a client must send for this kind; the server fills in a missing parent.
     pub fn required(self) -> &'static [&'static str] {
         match self {
             VoiceTargetKind::Project | VoiceTargetKind::Board | VoiceTargetKind::Notes => &["projectId"],
@@ -82,7 +79,6 @@ pub struct VoiceTarget {
 }
 
 impl VoiceTarget {
-    /// A target of `kind` naming nothing yet.
     pub fn of(kind: VoiceTargetKind) -> Self {
         Self {
             kind,
@@ -117,7 +113,6 @@ pub struct VoiceScreen {
     pub tabs: Vec<VoiceScreenTab>,
 }
 
-/// The views a `view` target may name: the effective layout's views, each with the tabs in its plugin's slots.
 pub fn voice_screens(plugins: &[InstalledPlugin], resolved: &Layout) -> Vec<VoiceScreen> {
     let available = enabled_contributions(plugins);
     let owner_of = |reference: &str| reference.split('/').next().unwrap_or_default().to_owned();
@@ -156,7 +151,6 @@ pub fn voice_screens(plugins: &[InstalledPlugin], resolved: &Layout) -> Vec<Voic
         .collect()
 }
 
-/// Why a `view` target cannot be shown, or `None` when the layout has its screen and tab.
 pub fn voice_screen_problem(screens: &[VoiceScreen], screen: Option<&str>, tab: Option<&str>) -> Option<String> {
     let Some(found) = screens.iter().find(|candidate| Some(candidate.id.as_str()) == screen) else {
         return Some(format!("There is no view \"{}\"", screen.unwrap_or_default()));
@@ -203,7 +197,6 @@ pub struct VoiceMessage {
     pub view: Option<VoiceView>,
 }
 
-/// Why a voice message went to the harness agent instead of a fast tier. `jev_failed` is followed by `:<code>`.
 pub const VOICE_ROUTE_REASONS: &[&str] = &["no_key", "jev_failed", "jev_escalated", "low_confidence", "system_notice", "no_fast_match"];
 
 /// The `voice.route` chat event: why a message went to the harness agent (tier 2).
@@ -229,10 +222,8 @@ pub struct VoiceVia {
     pub threshold: Option<f64>,
 }
 
-/// Words that carry no meaning in a command ("Okay, open the board please" is "open the board").
 pub const VOICE_FILLER: &[&str] = &["please", "okay", "ok", "um", "uh", "well", "hey", "autopilot", "thanks"];
 
-/// What people call a view when its title is not the word they use, by the view's layout id.
 pub const VOICE_VIEW_SYNONYMS: &[(&str, &[&str])] = &[
     ("engineering", &["work", "workstreams"]),
     ("planning", &["plan", "pm", "project manager"]),
@@ -241,7 +232,6 @@ pub const VOICE_VIEW_SYNONYMS: &[(&str, &[&str])] = &[
     ("projects", &["project list", "portfolio"]),
 ];
 
-/// What voice says, with `{…}` for what the speaker fills in; "Showing …" is a target's sentence with its first letter lowered.
 pub const VOICE_SENTENCES: &[(&str, &str)] = &[
     ("project", "The project {project}."),
     ("board", "The board of {project}."),
@@ -259,10 +249,8 @@ pub const VOICE_SENTENCES: &[(&str, &str)] = &[
     ("pending-more", "And {count} more."),
 ];
 
-/// How many waiting items are said one by one before "and N more".
 pub const VOICE_PENDING_SPOKEN: usize = 3;
 
-/// `VOICE_SENTENCES[kind]` with its `{…}` filled in; a name without a value is dropped.
 pub fn voice_sentence(kind: &str, values: &[(&str, &str)]) -> String {
     let template = VOICE_SENTENCES.iter().find(|(known, _)| *known == kind).map_or("", |(_, sentence)| sentence);
     let mut said = String::with_capacity(template.len());
@@ -279,7 +267,6 @@ pub fn voice_sentence(kind: &str, values: &[(&str, &str)]) -> String {
 }
 
 impl VoiceVia {
-    /// Why the message reached the agent, when the server said.
     pub fn route(&self) -> Option<VoiceRoute> {
         self.reason.clone().map(|reason| VoiceRoute { reason, confidence: self.confidence, threshold: self.threshold })
     }
@@ -287,10 +274,8 @@ impl VoiceVia {
 
 pub const VOICE_TOOLS: &[&str] = &["status", "pending", "show", "instruct_pm", "start_work", "stop_work", "decide"];
 
-/// The Head of Product's tools: it reads any project, directs and asks its PM, and never starts, stops or approves anything.
 pub const HEAD_OF_PRODUCT_TOOLS: &[&str] = &["status", "pending", "instruct_pm", "ask_pm"];
 
-/// The prefix one chat on the supervisor surface calls its tools by, and those tools.
 pub fn supervisor_chat_tools(chat_id: &str) -> Option<(&'static str, &'static [&'static str])> {
     match chat_id {
         VOICE_CHAT_ID => Some(("voice", VOICE_TOOLS)),
@@ -299,7 +284,6 @@ pub fn supervisor_chat_tools(chat_id: &str) -> Option<(&'static str, &'static [&
     }
 }
 
-/// What the agent is told about one of its tools.
 pub fn supervisor_tool_usage(tool: &str) -> &'static str {
     crate::constants::value("SUPERVISOR_TOOL_USAGE").get(tool).and_then(Value::as_str).unwrap_or_default()
 }

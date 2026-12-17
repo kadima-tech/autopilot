@@ -1,5 +1,3 @@
-//! One malformed row must not blank a whole list.
-
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -13,7 +11,6 @@ pub fn string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::E
     })
 }
 
-/// JavaScript's `String(value)` for a scalar field, `""` when absent.
 pub fn text(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -43,7 +40,6 @@ pub fn opt_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     })
 }
 
-/// `Some(None)` for an explicit `null`, `None` for a missing field (with `#[serde(default)]`).
 pub fn present_opt_string<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error> {
@@ -75,7 +71,6 @@ pub fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error
     ))
 }
 
-/// Keep the rows that parse and drop the rest.
 pub fn vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,

@@ -1,5 +1,3 @@
-//! GitHub has no workflow states: an issue is open or closed, and the board's richer columns stay local.
-
 use autopilot_contracts::js;
 use autopilot_contracts::views::{ProjectIntegrationAuth, ProjectIntegrationAuthState};
 use futures_util::future::BoxFuture;
@@ -19,7 +17,6 @@ use crate::plugin_host::process::CallError;
 use crate::plugins::native::{no_such_method, NativeTracker, TrackerAnswer};
 
 impl GithubConfig {
-    /// The credential only as `hasToken`.
     pub fn public(&self) -> Value {
         json!({
             "hasToken": !self.token.is_empty(),
@@ -75,12 +72,10 @@ impl GithubConfig {
     }
 }
 
-/// An expired token a refresh token can renew is not an expiry: it is renewed before the next request.
 fn credential_expiry(config: &GithubConfig, now_ms: f64) -> Option<&'static str> {
     (token_expires_soon(config, now_ms) && !refresh_token_usable(config, now_ms)).then_some(EXPIRED)
 }
 
-/// The token's expiry, once no refresh token can renew it.
 pub fn auth_changes_at(config: &GithubConfig) -> Option<f64> {
     if config.token.is_empty() {
         return None;
@@ -105,7 +100,6 @@ pub fn map_auth(config: &GithubConfig, status: &Map<String, Value>, now_ms: f64)
     if stored("auth") == Some("needs_reauth") {
         return reauth(stored("authMessage").map_or_else(|| reauthorization_message(Some("the saved credential was rejected")), str::to_string));
     }
-    // Older rows carry a generic "Bad credentials" sync error instead of an auth state: repairable.
     if let Some(message) = stored("message").filter(|message| stored("state") == Some("error") && AUTH_FAILURE.is_match(message)) {
         return reauth(reauthorization_message(Some(message)));
     }
@@ -131,13 +125,11 @@ pub fn issue_for_task(task: &Value) -> Option<IssueRef> {
     (!owner.is_empty() && !repo.is_empty() && number.is_finite() && number > 0.0).then_some(IssueRef { owner, repo, number: number as i64 })
 }
 
-/// The issue number is in the branch so it pairs back to its issue after a restart or rename.
 pub fn issue_branch(title: &str, workstream_id: &str, issue: &IssueRef) -> String {
     let tail: String = workstream_id.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect();
     format!("agent/gh-{}-{}-{tail}", issue.number, slugify(title))
 }
 
-/// A same-repository issue stays `#42`; another repository's is fully qualified.
 pub fn ticket(task: &Value, repository_slug: &Value) -> Value {
     if js::to_string(task.get("external_source")).as_deref() != Some(PROVIDER) {
         return Value::Null;
@@ -165,7 +157,6 @@ pub fn work_link(task: &Value, title: &str, workstream_id: &str) -> Value {
     }
 }
 
-/// Repository files go through the contents API (web URLs take no token); the token never leaves GitHub.
 pub fn image_request(raw: &str, token: &str, api_base_url: &str) -> Option<ImageRequest> {
     let url = url::Url::parse(raw).ok()?;
     let api = api_base_url.trim_end_matches('/');
@@ -207,7 +198,6 @@ pub fn image_request(raw: &str, token: &str, api_base_url: &str) -> Option<Image
     None
 }
 
-/// Without a GitHub credential only the bug report store's images are downloaded.
 async fn ticket_images(db: &PgPool, task: &Value, markdown: &str) -> Result<Value, CallError> {
     if ticket_image_references(markdown).is_empty() {
         return Ok(json!([]));

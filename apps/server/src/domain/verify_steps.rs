@@ -1,5 +1,3 @@
-//! A step the worker never ran is `unverified`, never reported as working.
-
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -109,7 +107,6 @@ pub fn worker_commands(payloads: &[Value]) -> Vec<WorkerCommand> {
         .collect()
 }
 
-/// Run without a shell.
 pub fn step_argv(command: &str) -> Vec<String> {
     split_command_line(command)
 }

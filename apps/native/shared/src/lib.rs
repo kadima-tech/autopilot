@@ -1,5 +1,3 @@
-//! The native app's models and logic, kept free of GPUI so they are testable without a window.
-
 pub mod access_inventory;
 pub mod agent_thread;
 pub mod investigate;

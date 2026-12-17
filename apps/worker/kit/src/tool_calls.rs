@@ -1,5 +1,3 @@
-//! Output is not cut here; the event cap bounds it.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -19,11 +17,9 @@ pub struct ToolCallRef {
 
 #[derive(Debug, Clone, Default)]
 pub struct ToolCallResult {
-    /// `None` means it succeeded.
     pub ok: Option<bool>,
     pub output: Option<Value>,
     pub exit_code: Option<f64>,
-    /// Without it the time between the two events is used.
     pub duration_ms: Option<f64>,
     pub range: Option<LineRange>,
     pub edit: Option<ToolEdit>,
@@ -36,7 +32,6 @@ struct Open {
 }
 
 pub struct ToolCalls {
-    /// A started and completed pair counts once.
     pub count: usize,
     open: HashMap<String, Open>,
     now: Box<dyn Fn() -> f64 + Send>,
@@ -65,7 +60,6 @@ fn finite(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-/// The event contract rejects scalars.
 pub fn as_record(value: Option<&Value>) -> Map<String, Value> {
     value.and_then(Value::as_object).cloned().unwrap_or_default()
 }
@@ -143,7 +137,6 @@ impl ToolCalls {
         ctx.emit("tool.call", payload);
     }
 
-    /// A result or terminal status makes it a completed call; an id alone, a started one.
     pub fn observe(&mut self, ctx: &AdapterContext, event: &Value) {
         let field = |path: &str| event.pointer(path).filter(|v| !v.is_null());
         let call_id = ["/callId", "/call_id", "/tool_call_id", "/toolCallId", "/id"]
@@ -176,7 +169,6 @@ impl ToolCalls {
 
 static NUMBERED_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\d+)(?:→|\||:|\t)").unwrap());
 
-/// The first and last numbered lines when the tool numbers its output, else the 1-based `offset` and `limit`.
 pub fn read_range(args: &Map<String, Value>, output: &str) -> Option<LineRange> {
     let lines: Vec<&str> = output.split('\n').collect();
     let numbered = lines.iter().find(|line| !line.trim().is_empty()).is_some_and(|line| NUMBERED_LINE.is_match(line));
@@ -255,7 +247,6 @@ pub fn edit_from_hunks(file: &str, hunks: &[PatchHunk]) -> ToolEdit {
     edit_from_diff(file, &body.join("\n"))
 }
 
-/// The position in the file is unknown, so the hunk has no line numbers.
 pub fn edit_from_strings(file: &str, before: &str, after: &str) -> ToolEdit {
     let removed: Vec<&str> = if before.is_empty() { Vec::new() } else { before.split('\n').collect() };
     let added: Vec<&str> = if after.is_empty() { Vec::new() } else { after.split('\n').collect() };

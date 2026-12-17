@@ -1,5 +1,3 @@
-//! Every statement is bound to the plugin id the host supplies, never one the plugin names.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -19,7 +17,6 @@ fn named<'a>(what: &str, value: &'a str) -> Result<&'a str, String> {
     }
 }
 
-/// An old row stored as a JSON string is read as JSON.
 fn parse(value: Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),

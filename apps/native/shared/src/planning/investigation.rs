@@ -1,6 +1,5 @@
 use crate::design::{ProjectTask, TaskInvestigation};
 
-/// Design tickets never carry one.
 pub fn investigation_of(task: &ProjectTask) -> Option<&TaskInvestigation> {
     if task.kind == "design" {
         return None;
@@ -8,7 +7,6 @@ pub fn investigation_of(task: &ProjectTask) -> Option<&TaskInvestigation> {
     task.investigation.as_ref()
 }
 
-/// It could not reach where the failure happens.
 pub fn needs_you(task: &ProjectTask) -> bool {
     investigation_of(task).is_some_and(|i| i.status == "blocked")
 }
@@ -29,7 +27,6 @@ pub fn now_line(task: &ProjectTask) -> Option<&'static str> {
 pub struct InvestigationPanel {
     pub heading: String,
     pub needs_you: bool,
-    /// The engineering run starts from it.
     pub recorded: bool,
     pub earlier: Option<String>,
     pub body: String,

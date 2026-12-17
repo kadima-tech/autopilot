@@ -81,7 +81,6 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn send(&self, client: &ApiClient, request: &SendRequest) -> Outcome {
-        // Enter while the PM works queues; ⌘↵ steers the running turn.
         let mode = if request.mode.interrupts() {
             DeliveryMode::Steer
         } else {
@@ -116,7 +115,6 @@ impl ChatBackend for PlanningBackend {
         decision: &str,
         _: &RequestFields,
     ) -> Outcome {
-        // `apv_` targets are approvals.
         if target.starts_with("apv_") {
             if let Some(command) = approval_command(target, decision) {
                 return command.run(client).map(|_| None);

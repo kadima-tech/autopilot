@@ -1,5 +1,3 @@
-//! How a workstream type's permissions read and edit in the application and workflows views.
-
 pub use autopilot_contracts::views::WorkstreamKind;
 pub use autopilot_contracts::workstream_permissions::{
     decide, PermissionAccess, PermissionArea, PermissionDefault, PermissionSource, WorkstreamPermissions,
@@ -11,7 +9,6 @@ pub const EDIT_HINT: &str =
     "What each workstream type may read and write. Nothing is restricted until you change a setting. A type that only reads stays read-only whatever is allowed here.";
 pub const SAVED: &str = "Saved. Running workstreams are held to it on their next action.";
 
-/// The workstream type a node's capability gives its workstreams; the engineering node's are plain work.
 pub fn kind_of_capability(capability: &str) -> Option<WorkstreamKind> {
     WorkstreamKind::from_capability(capability).or((capability == "engineering").then_some(WorkstreamKind::Work))
 }
@@ -32,7 +29,6 @@ pub fn default_of(settings: &WorkstreamPermissions, kind: WorkstreamKind) -> Per
     settings.get(kind.as_str()).and_then(|stored| stored.default).unwrap_or(PermissionDefault::Allow)
 }
 
-/// Flips one permission; one that lands on the type's default is stored as no setting.
 pub fn toggled(settings: &WorkstreamPermissions, kind: WorkstreamKind, area: PermissionArea, access: PermissionAccess) -> WorkstreamPermissions {
     let mut next = settings.clone();
     let allowed = !effective(settings, kind, area, access);
@@ -41,7 +37,6 @@ pub fn toggled(settings: &WorkstreamPermissions, kind: WorkstreamKind, area: Per
     next
 }
 
-/// Switches a type between deny-list and allow-list; its per-area settings are cleared.
 pub fn default_toggled(settings: &WorkstreamPermissions, kind: WorkstreamKind) -> WorkstreamPermissions {
     let mut next = settings.clone();
     set_default(&mut next, kind, default_of(settings, kind).toggled());
@@ -68,7 +63,6 @@ fn names(settings: &WorkstreamPermissions, kind: WorkstreamKind, allowed: bool) 
         .collect()
 }
 
-/// One line for a type: everything allowed, or what is the exception to its default.
 pub fn summary(settings: &WorkstreamPermissions, kind: WorkstreamKind) -> String {
     let denied = names(settings, kind, false);
     let allowed = names(settings, kind, true);

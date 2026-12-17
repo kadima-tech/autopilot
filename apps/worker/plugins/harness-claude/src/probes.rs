@@ -43,7 +43,6 @@ pub fn claude_plan(subscription: Option<&str>, tier: Option<&str>) -> Option<Str
     tier.map(|tier| format!("Claude {tier}"))
 }
 
-/// A variant must not inherit the default's `~/.claude.json`.
 pub async fn account(dir: &Path) -> Option<String> {
     let mut candidates = vec![dir.join(".claude.json"), PathBuf::from(format!("{}.json", dir.display()))];
     if same_path(&dir.display().to_string(), &home_dir().join(".claude").display().to_string()) {
@@ -316,7 +315,6 @@ impl ClaudeSources for LiveClaude {
     }
 }
 
-/// No prompt is sent, so nothing is spent.
 pub async fn ask_cli_models(binary: &str, env: &Env) -> Option<Value> {
     let mut child = tokio::process::Command::new(binary)
         .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])

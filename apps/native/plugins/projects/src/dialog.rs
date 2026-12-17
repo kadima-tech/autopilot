@@ -74,7 +74,6 @@ struct RepoInputs {
     branch: Entity<TextInput>,
     remote: Entity<PathField>,
     source: Source,
-    /// The folder last read and a read counter, so a slow answer for an earlier value is dropped.
     read_path: Option<PathBuf>,
     reads: usize,
     filled: (String, String),
@@ -171,7 +170,6 @@ impl RepoInputs {
     }
 }
 
-/// The forge credential arrives sealed to this device's key; without one, git's own sign-in is used.
 fn create_and_push(
     client: &ApiClient,
     forge: &str,
@@ -477,7 +475,6 @@ impl ProjectDialog {
                     Ok(Ok((result, stored))) => {
                         let id = text_of(result.as_ref(), "projectId");
                         match (id, stored) {
-                            // A file that was not stored must be read before the dialog goes.
                             (Some(id), Some((count, failures))) if !failures.is_empty() => {
                                 this.created = Some(id);
                                 this.status.error = Some(format!(

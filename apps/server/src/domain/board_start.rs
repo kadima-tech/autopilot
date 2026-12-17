@@ -25,11 +25,8 @@ static BOARD_STARTS: Mutex<()> = Mutex::const_new(());
 pub struct Overrides {
     pub repo_id: Option<String>,
     pub objective: Option<String>,
-    /// Not offered at the entry again.
     pub from_workflow: bool,
-    /// Takes no new agent slot.
     pub replaces_worker: bool,
-    /// Its title, harness, risk, approval rule and attachments are kept; the start's repository and objective replace its own.
     pub request: Option<TaskCreate>,
 }
 
@@ -56,7 +53,6 @@ pub struct Outcome {
     pub workstream_id: Option<String>,
     pub approval_id: Option<String>,
     pub requires_approval: Option<bool>,
-    /// A discovery node is judging it: not refused, and the node starts it when it is ready.
     pub held: bool,
     pub created: Option<Value>,
 }
@@ -66,7 +62,6 @@ impl Outcome {
         Outcome { state: "refused", kind, error: Some(error), ..Outcome::default() }
     }
 
-    /// Why the start left nothing working the ticket; none when a worker started, waits for its approval, or discovery holds it.
     pub fn not_started(&self) -> Option<String> {
         if self.held || matches!(self.state, "started" | "approval") {
             return None;
@@ -187,7 +182,6 @@ pub async fn start_project_task(reach: &Reach<'_>, task_id: &str, actor: &str, t
     Ok(Ok(Value::Object(result)))
 }
 
-/// Starts the step a finished one hands the ticket to; Err is why nothing started, which the caller surfaces.
 pub async fn start_successor(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Result<Outcome, String>> {
     let Some(outcome) = start_ticket(reach, task_id, actor, trigger, overrides).await? else { return Ok(Err("Unknown planning task".into())) };
     Ok(match outcome.not_started() {
@@ -196,7 +190,6 @@ pub async fn start_successor(reach: &Reach<'_>, task_id: &str, actor: &str, trig
     })
 }
 
-/// `None` when the ticket does not exist.
 pub async fn start_ticket(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, overrides: Overrides) -> Result<Option<Outcome>> {
     let status: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
     let Some(previous) = status else { return Ok(None) };
@@ -208,7 +201,6 @@ pub async fn start_ticket(reach: &Reach<'_>, task_id: &str, actor: &str, trigger
     Ok(Some(outcome))
 }
 
-/// Starts through the board like a drag to In Progress; work with no ticket, an investigation, and a design ticket keep the direct start.
 pub async fn create_or_start(reach: &Reach<'_>, input: &TaskCreate, actor: &str) -> Result<Result<Value, String>> {
     let linked = input.project_task_id.as_deref().filter(|id| !id.is_empty()).map(str::to_string);
     if input.investigation || reach.hub.is_none() || (linked.is_none() && !input.ticket) {
@@ -261,7 +253,6 @@ pub async fn board_changed(reach: &Reach<'_>) -> Result<()> {
     Ok(())
 }
 
-/// One start at a time.
 pub async fn auto_start(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str, previous_status: Option<&str>, overrides: Overrides) -> Result<Outcome> {
     let _one = BOARD_STARTS.lock().await;
     start_now(reach, task_id, actor, trigger, previous_status, overrides).await
@@ -526,7 +517,6 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
     Ok(outcome)
 }
 
-/// A split waiting on the user or recorded, or options awaiting a choice, never start a worker.
 pub fn discovery_start_block(row: &Map<String, Value>) -> Option<&'static str> {
     match discovery_from_row(row)?.status.as_str() {
         "split_proposed" => Some(

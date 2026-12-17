@@ -1,5 +1,3 @@
-//! The device code and token stay on the server; only the short user code reaches the client.
-
 use crate::api::{encode, ApiClient, ApiError};
 use crate::de;
 use crate::projects::integrations::GithubAccount;

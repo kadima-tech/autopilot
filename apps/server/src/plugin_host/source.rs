@@ -9,7 +9,6 @@ const PACKAGE_MAX_FILES: usize = 200;
 const PACKAGE_MAX_BYTES: usize = 2 * 1024 * 1024;
 const PACKAGE_SKIPS: &[&str] = &[".git", "node_modules", "target"];
 
-/// Bounded so a plugin cannot make every worker download a repository's worth of data; `skip` is a path in the folder.
 pub fn read_plugin_files(dir: &Path, skip: Option<&str>) -> Result<Vec<Value>, String> {
     let skip = skip.map(|path| path.trim_start_matches("./").to_string());
     let walk_skip = skip.as_deref();
@@ -44,7 +43,6 @@ pub fn read_plugin_files(dir: &Path, skip: Option<&str>) -> Result<Vec<Value>, S
     Ok(files)
 }
 
-/// A folder name for a revision: what git allows in a ref is wider than what is safe in a path.
 fn safe(value: &str) -> String {
     let mut out = String::new();
     let mut in_run = false;
@@ -65,12 +63,10 @@ fn safe(value: &str) -> String {
     }
 }
 
-/// `path.resolve`: absolute against the working directory, `.` and `..` folded.
 pub fn resolve(path: &str) -> PathBuf {
     normalize(&std::env::current_dir().unwrap_or_default().join(path))
 }
 
-/// `path.resolve` of an absolute path, without touching the disk: `.` and `..` folded.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
@@ -123,7 +119,6 @@ async fn git(staging: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Without the control plane's environment or credential helpers: a plugin source must be readable without credentials.
 async fn fetch_git(url: &str, rev: &str, dir: &Path) -> Result<(), String> {
     let staging = PathBuf::from(format!("{}.fetching", dir.display()));
     let _ = tokio::fs::remove_dir_all(&staging).await;
@@ -148,7 +143,6 @@ async fn fetch_git(url: &str, rev: &str, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Its `source` is replaced by the one it was fetched from.
 pub async fn fetch_plugin(data_dir: &Path, source: &PluginSource) -> Result<PluginManifest, String> {
     let dir = match source.kind.as_str() {
         "path" => {

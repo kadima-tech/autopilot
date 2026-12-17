@@ -1,9 +1,3 @@
-//! A workstream's Activity with what it waits on pinned as the newest entries, each with the actions of
-//! its shared needs-action variant; `--state answered` shows the receipt a decision folds into.
-//!
-//! cargo run -p autopilot-plugin-engineering --example needs_action_activity [--state open|answered]
-//!     [--capture out.png] [--capture-hidden]
-
 use autopilot_chat::{chat_view, ChatSource, ChatViewModel, Outcome, SendMode};
 use autopilot_plugin_engineering::pinned_waits;
 use autopilot_shared::api::Workstream;
@@ -65,7 +59,6 @@ fn approval(key: &str, event: &str, data: serde_json::Value) -> ChatEntry {
     }
 }
 
-/// The transcript's request for the choice, which carries the options the pinned card shows.
 fn requested() -> ChatEntry {
     approval(
         "e_requested",

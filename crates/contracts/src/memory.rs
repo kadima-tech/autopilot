@@ -1,5 +1,3 @@
-//! Durable project memory: a small set of durable claims, not a transcript.
-
 use serde_json::{Map, Value};
 
 use crate::{constant_table, contract, view};
@@ -22,7 +20,6 @@ pub enum MemorySource {
 
 pub const MEMORY_SOURCES: &[&str] = MemorySource::WIRE;
 
-/// Words that say nothing about which memory is relevant, including chat filler.
 pub const MEMORY_QUERY_STOP_WORDS: &[&str] = &[
     "the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "which", "who", "why", "how",
     "our", "your", "you", "are", "was", "were", "has", "have", "had", "not", "but", "its", "their", "them", "then",
@@ -31,7 +28,6 @@ pub const MEMORY_QUERY_STOP_WORDS: &[&str] = &[
     "done", "yes", "okay", "thanks", "think", "know", "there", "here", "some", "more", "very", "much", "out", "too",
 ];
 
-/// At most this many distinguishing words of a query are searched for.
 pub const MEMORY_MAX_QUERY_TERMS: usize = 24;
 
 #[view]
@@ -74,7 +70,6 @@ pub fn memory_selection_limits(audience: MemoryAudience) -> &'static MemoryAudie
     }
 }
 
-/// Cheap, provider-free token estimate (roughly 4 chars/token).
 pub fn estimate_memory_tokens(text: &str) -> usize {
     crate::js::length(text).div_ceil(4)
 }
@@ -407,7 +402,6 @@ pub struct MemoryShareInput {
     pub project_id: String,
 }
 
-/// A citation keeps the version and author even after a later correction.
 pub fn memory_citation(memory: &MemoryItem) -> String {
     let date = crate::js::slice(&memory.assessed_at, 0, 10);
     let shared = match (&memory.shared, &memory.shared_from_project_id) {
@@ -431,7 +425,6 @@ fn truncate_at_word(text: &str, max: usize) -> String {
     format!("{}…", kept.trim_end_matches(crate::js::is_whitespace))
 }
 
-/// One bounded selection for a prompt, framed as data rather than instructions, citing every item.
 pub fn render_memory_selection(
     items: &[MemoryItem],
     audience: MemoryAudience,

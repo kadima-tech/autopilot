@@ -1,12 +1,3 @@
-# The Linux desktop both Linux kinds of virtual desktop boot (`container`
-# under Docker, `microvm` under Apple's `container`). The worker builds it on
-# the computer from this file and `start-desktop`, tagged by their content.
-#
-# The contract a project's own `linuxImage` must keep as well: it serves its
-# screen over VNC on port 5900 with the password in VNC_PASSWORD, runs the
-# desktop on DISPLAY :0, and has a POSIX shell. The desktop user may use sudo
-# inside it (to install what the app under test needs); the sandbox is the
-# boundary, not the account.
 FROM debian:bookworm-slim
 
 RUN apt-get update \

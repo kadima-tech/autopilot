@@ -1,5 +1,3 @@
-//! Pure judgement of a discovery snapshot. Precedence, first match: blocked, needs a person, split, options, ready; a later verdict keeps earlier findings.
-
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::discovery::{
@@ -13,7 +11,6 @@ use serde_json::{json, Map, Value};
 pub const DISCOVERY_CAPABILITY: &str = "discovery";
 pub const DISCOVERY_AGENT: &str = "autopilot.discovery/agent";
 
-/// The verdict is computed, not chosen.
 pub const DISCOVERY_INSTRUCTIONS: &str = r#"## Discovery
 
 You are judging a work package before any engineer changes code. You do not implement, open a pull request, or choose the verdict. You record what you observed; the decision is computed from that record.
@@ -57,12 +54,9 @@ const REPRODUCTION_HOWS: &[&str] = &["investigate", "tool", "test"];
 pub struct DiscoveryRepo {
     pub id: String,
     pub name: String,
-    /// `read`, `unreadable` or `not_tried`.
     pub read: String,
     pub unread_reason: Option<String>,
-    /// Default-branch CI. `none` means no CI was supplied; `unknown` that a check exists and was not read.
     pub ci: String,
-    /// `none` means no contract check was supplied; `unknown` that a check exists and was not read.
     pub contracts: String,
 }
 
@@ -81,7 +75,6 @@ pub struct DiscoveryProposalPackage {
     pub summary: String,
     pub risk: String,
     pub repo_id: String,
-    /// Titles of other proposed packages this one waits for.
     pub depends_on: Vec<String>,
 }
 
@@ -94,11 +87,9 @@ pub struct DiscoveryProposal {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveryGap {
-    /// `credential`, `access`, `repository` or `decision`.
     pub kind: String,
     pub summary: String,
     pub unblock: Option<String>,
-    /// What the user can grant from the app: a repository to link or a value to supply.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<Value>,
 }
@@ -108,7 +99,6 @@ pub struct DiscoveryGap {
 pub struct DiscoveryDependency {
     pub id: String,
     pub title: String,
-    /// `ticket` or `work`.
     pub kind: String,
     pub blocks: bool,
     pub repo_id: Option<String>,
@@ -119,7 +109,6 @@ pub struct DiscoveryDependency {
 pub struct DiscoveryConflict {
     pub id: String,
     pub title: String,
-    /// `same_ticket`, `overlapping_paths` or `same_repo`.
     pub kind: String,
     pub repo_id: Option<String>,
     pub summary: String,
@@ -127,7 +116,6 @@ pub struct DiscoveryConflict {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiscoveryDesign {
-    /// `not_required`, `unknown`, `approved`, `skipped` or `missing`.
     Status(String),
     InProgress { design_task_id: String, design_task_title: String, stage: Option<String> },
 }
@@ -146,7 +134,6 @@ pub struct DiscoveryPackageSnap {
     pub title: String,
     pub objective: String,
     pub bug: bool,
-    /// `engineering` or `design`.
     pub kind: String,
     pub repo_id: Option<String>,
     pub requested_repo_name: Option<String>,
@@ -175,11 +162,8 @@ pub struct DiscoverySnapshot {
 pub struct DiscoveryFinding {
     pub code: String,
     pub summary: String,
-    /// What clears a blocker. Null when the finding is only a note or the verdict itself.
     pub unblock: Option<String>,
-    /// `blocked`, `needs_human` or `note`.
     pub effect: &'static str,
-    /// What to ask the user for, when the blocker is something they can grant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<Value>,
 }
@@ -210,7 +194,6 @@ pub struct DiscoveryBrief {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveryOutcome {
-    /// `ready`, `split`, `options`, `blocked` or `needs_human`.
     pub verdict: &'static str,
     pub headline: String,
     pub reasons: Vec<DiscoveryFinding>,
@@ -219,7 +202,6 @@ pub struct DiscoveryOutcome {
     pub blockers: Vec<DiscoveryFinding>,
     pub questions: Vec<String>,
     pub withheld_split: Option<Vec<DiscoveryChild>>,
-    /// The approaches the user chooses among, on an `options` verdict.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<Value>>,
 }
@@ -385,7 +367,6 @@ fn parse_snapshot(input: &Value) -> Parsed<DiscoverySnapshot> {
     })
 }
 
-/// One alone is no choice.
 fn parse_options(value: Option<&Value>, constraints: &[String]) -> Parsed<Vec<Value>> {
     let items = list(value, "options", DISCOVERY_OPTIONS_MAX as usize, || format!("options lists at most {DISCOVERY_OPTIONS_MAX} approaches."))?;
     let mut options = Vec::new();
@@ -433,7 +414,6 @@ fn parse_conflicts(value: Option<&Value>) -> Parsed<Vec<DiscoveryConflict>> {
                 Some(kind @ ("same_ticket" | "overlapping_paths" | "same_repo")) => kind.to_string(),
                 _ => return Err("A conflict kind must be same_ticket, overlapping_paths or same_repo.".into()),
             };
-            // A repository id that does not fit is dropped.
             let repo_id = if absent(row.get("repoId")) { None } else { as_text(row.get("repoId"), 200, false) };
             Ok(DiscoveryConflict { id, title, kind, repo_id, summary })
         })
@@ -465,7 +445,6 @@ fn request_key(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// A gap's optional request: a repository gap names one to link, a credential or access gap the value it needs.
 fn parse_request(value: Option<&Value>, gap_kind: &str) -> Parsed<Option<Value>> {
     let Some(value) = value.filter(|value| !value.is_null()) else { return Ok(None) };
     let row = record(value, "A gap's request")?;
@@ -786,7 +765,6 @@ fn critical_findings(snapshot: &DiscoverySnapshot, scope: &[&DiscoveryRepo]) -> 
     for repo in &snapshot.repositories {
         let in_scope = scoped.contains(repo.id.as_str());
         let name = &repo.name;
-        // CI on main does not hold the next workstream: it is assumed fixed by the time the work starts.
         match repo.ci.as_str() {
             "red" => found.push(finding("ci_red", format!("CI on the default branch of {name} is red."), "note", None)),
             "unknown" => found.push(finding("ci_unknown", format!("CI on the default branch of {name} could not be read."), "note", None)),
@@ -976,7 +954,6 @@ fn decide(snapshot: &DiscoverySnapshot) -> DiscoveryOutcome {
     }
 }
 
-/// Malformed input is an error, not a verdict.
 pub fn assess_discovery(input: &Value) -> Result<DiscoveryOutcome, String> {
     parse_snapshot(input).map(|snapshot| decide(&snapshot))
 }

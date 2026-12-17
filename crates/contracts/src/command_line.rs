@@ -1,11 +1,8 @@
-//! A command line from a project's playbook, run without a shell.
-
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Split a command line into arguments, honouring single and double quotes.
 pub fn split_command_line(line: &str) -> Vec<String> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*)"|'([^']*)'|(\S+)"#).unwrap());
     TOKEN
@@ -14,7 +11,6 @@ pub fn split_command_line(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// Replace each `{name}` placeholder in every argument; an unnamed placeholder stays as written.
 pub fn fill_command_placeholders(argv: &[String], values: &HashMap<String, String>) -> Vec<String> {
     static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{(\w+)\}").unwrap());
     argv.iter()

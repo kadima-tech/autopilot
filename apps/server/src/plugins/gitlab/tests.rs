@@ -9,7 +9,6 @@ type Sent = (String, String, Value);
 
 type Answer = Box<dyn Fn(&str) -> (u16, Value) + Send + Sync>;
 
-/// GitLab answering by path (the part after `/api/v4`), recording each request.
 struct FakeGitLab {
     answer: Answer,
     sent: Mutex<Vec<Sent>>,

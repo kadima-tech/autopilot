@@ -1,6 +1,3 @@
-//! Initiatives: the PM's living account of one outcome above its tickets.
-//! A phase or an item is only checked off with evidence the control plane verifies.
-
 use crate::{contract, view};
 
 #[contract]
@@ -21,7 +18,6 @@ impl InitiativePhase {
         }
     }
 
-    /// The status an initiative reads as while this phase is its first open one.
     pub fn status(self) -> InitiativeStatus {
         match self {
             InitiativePhase::Implementation => InitiativeStatus::InProgress,
@@ -57,7 +53,6 @@ impl InitiativeItemKind {
         }
     }
 
-    /// The phase that cannot close while an item of this kind is open.
     pub fn phase(self) -> InitiativePhase {
         match self {
             InitiativeItemKind::Ticket => InitiativePhase::Implementation,
@@ -175,7 +170,6 @@ impl InitiativeItemState {
         }
     }
 
-    /// Done, or a linked ticket that was cancelled. Only done items prove anything.
     pub fn closed(self) -> bool {
         matches!(self, InitiativeItemState::Done | InitiativeItemState::Cancelled)
     }
@@ -284,7 +278,6 @@ pub const INITIATIVE_EVIDENCE_MAX: usize = 10;
 pub const INITIATIVE_NOTE_MAX: usize = 300;
 pub const INITIATIVE_REASON_MAX: usize = 500;
 
-/// `INITIATIVE_LIMITS`, the limits as one table.
 pub fn initiative_limits() -> serde_json::Value {
     serde_json::json!({
         "title": INITIATIVE_TITLE_MAX,
@@ -297,12 +290,10 @@ pub fn initiative_limits() -> serde_json::Value {
     })
 }
 
-/// Implementation is always required; other phases once something in them is tracked or they were completed.
 pub fn initiative_phase_required(phase: InitiativePhase, item_count: usize, completed: bool) -> bool {
     phase == InitiativePhase::Implementation || item_count > 0 || completed
 }
 
-/// One phase as `initiative_status` reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhaseProgress {
     pub phase: InitiativePhase,
@@ -310,7 +301,6 @@ pub struct PhaseProgress {
     pub required: bool,
 }
 
-/// The status of an initiative from its phases in order; the first open required phase decides.
 pub fn initiative_status(phases: &[PhaseProgress], signed_off: bool) -> InitiativeStatus {
     if signed_off {
         return InitiativeStatus::SignedOff;

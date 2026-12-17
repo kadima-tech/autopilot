@@ -18,7 +18,6 @@ pub fn check_status(status: Option<&str>) -> &'static str {
     }
 }
 
-/// GitLab's statuses are already the words it shows.
 fn conclusion(status: Option<&str>) -> Value {
     match status {
         Some(word @ ("failed" | "canceled" | "skipped" | "manual")) => json!(word),
@@ -112,7 +111,6 @@ impl GitLab<'_> {
         serde_json::from_str(&reply.body).map_err(|err| CallError::new(err.to_string()))
     }
 
-    /// One that cannot be read says why instead of failing the run.
     async fn job_log(&self, project: &str, job: &Value) -> Result<(Value, &'static str), CallError> {
         if present(job, "erased_at").is_some() {
             return Ok((Value::Null, "expired"));
@@ -152,7 +150,6 @@ impl GitLab<'_> {
         Ok(Value::Array(merge_runs(lists, Some(BRANCH_RUNS))))
     }
 
-    /// Filtered by commit, not ref: a pipeline is found whichever branch or merge request ran it.
     pub(super) async fn ci_commit_runs(&self, target: &str, sha: &str) -> Result<Value, CallError> {
         let project = encode_uri_component(target);
         let mut all: Vec<Value> = Vec::new();
@@ -185,7 +182,6 @@ impl GitLab<'_> {
                     "startedAt": present(job, "started_at").cloned().unwrap_or(Value::Null),
                     "completedAt": present(job, "finished_at").cloned().unwrap_or(Value::Null),
                     "url": present(job, "web_url").cloned().unwrap_or(Value::Null),
-                    // GitLab has no steps inside a job: the job is the step.
                     "steps": [],
                     "log": log,
                     "logState": log_state,

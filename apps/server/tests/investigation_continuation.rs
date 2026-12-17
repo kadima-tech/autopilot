@@ -1,9 +1,3 @@
-//! Continuing or forking an investigation keeps it an investigation: the new
-//! workstream reads and reports with no repository, branch, checkout or
-//! change request, on the computer the source was pinned to. (It used to
-//! become an engineering workstream with an empty branch, and the worker
-//! failed on `git worktree add -B ''`.)
-
 mod support;
 
 use serde_json::{json, Value};
@@ -30,8 +24,6 @@ async fn seed_investigation(db: &PgPool) {
     .await;
 }
 
-/// Runs `workstream.forkTranscript` on the investigation and checks the new
-/// workstream is a read-only investigation; returns its id.
 async fn fork_stays_read_only(server: &Server, db: &PgPool, archive_source: bool) -> String {
     let (status, answer) = server
         .call("POST", "/api/commands", Some(&command("workstream.forkTranscript", json!({ "workstreamId": "ws_inv", "archiveSource": archive_source }))))
@@ -49,7 +41,6 @@ async fn fork_stays_read_only(server: &Server, db: &PgPool, archive_source: bool
             .unwrap();
     assert_eq!(kind, "investigation");
     assert_eq!(branch, "", "an investigation has no branch to create");
-    // Without a repository no worktree is prepared or leased (checkout provisioning and the lease key on it).
     assert_eq!(repo_id, None, "an investigation has no checkout");
     assert_eq!(project_task_id, None);
     assert_eq!(runtime.as_deref(), Some("rt_inv"), "it stays on the computer the source investigated");
@@ -74,12 +65,10 @@ async fn forking_and_continuing_an_investigation_stay_read_only() {
     let db = database.pool().await;
     seed_investigation(&db).await;
 
-    // Fork: a second investigation beside the source, which stays open.
     fork_stays_read_only(&server, &db, false).await;
     let archived: bool = sqlx::query_scalar("select archived from workstreams where id = 'ws_inv'").fetch_one(&db).await.unwrap();
     assert!(!archived, "a fork leaves the source open");
 
-    // Continue: the investigation carries on and the source is archived.
     fork_stays_read_only(&server, &db, true).await;
     let archived: bool = sqlx::query_scalar("select archived from workstreams where id = 'ws_inv'").fetch_one(&db).await.unwrap();
     assert!(archived, "continuing archives the source");

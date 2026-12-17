@@ -1,5 +1,3 @@
-//! `CompletedRunNotRerun` in `verification/leases`: a restart mid-capture finishes the taken completion.
-
 mod support;
 
 use serde_json::{json, Value};
@@ -20,7 +18,6 @@ async fn events(db: &PgPool) -> Vec<String> {
 async fn a_restart_while_a_taken_completion_is_finishing_does_not_rerun_the_run() {
     let Some(database) = Database::open().await else { return };
     let data_dir = database.data_dir();
-    // The run's branch changes a screen, so finishing it runs the capture step.
     let source = data_dir.join("source");
     std::fs::create_dir_all(&source).unwrap();
     git(&source, &["init", "-q", "-b", "main"]);
@@ -35,7 +32,6 @@ async fn a_restart_while_a_taken_completion_is_finishing_does_not_rerun_the_run(
 
     let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
-    // A capture command the scripted worker never answers keeps `complete_run` in its capture step.
     let configuration = json!({ "playbook": { "capture": "capture-the-screen" } });
     sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_taken', 'Taken', 'taken', $1)").bind(&configuration).execute(&db).await.unwrap();
     for statement in [

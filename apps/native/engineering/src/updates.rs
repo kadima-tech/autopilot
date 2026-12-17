@@ -17,7 +17,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("escape", CloseUpdates, Some(CONTEXT))]
 }
 
-/// Compiled in by `scripts/native-release.mjs`.
 pub fn current() -> BuildInfo {
     BuildInfo::from_env(
         option_env!("AUTOPILOT_APP_VERSION"),
@@ -37,13 +36,11 @@ enum Phase {
 
 pub struct Updater {
     client: ApiClient,
-    /// Handed to the relaunched build, which reads it from the environment.
     token: Option<String>,
     current: BuildInfo,
     host_focus: FocusHandle,
     focus: FocusHandle,
     phase: Phase,
-    /// The build the user said "Not Now" to; the hourly check skips it.
     dismissed: Option<u64>,
 }
 
@@ -56,7 +53,6 @@ impl Updater {
         cx: &mut Context<Self>,
     ) -> Self {
         let current = current();
-        // A local compile has nothing to install over, so it never polls.
         if automatic && current.is_published() {
             cx.spawn(async move |this, cx| {
                 let mut wait = rules::FIRST_CHECK_DELAY;
@@ -81,7 +77,6 @@ impl Updater {
         }
     }
 
-    /// For the development harness's `--open-updates STATE`.
     pub fn open_preview(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
         match rules::preview(state) {
             Some((current, found)) => {
@@ -119,7 +114,6 @@ impl Updater {
             cx,
             |client| rules::fetch(&client),
             move |this, outcome, _| {
-                // A manual check's dialog may have closed meanwhile; an automatic one never replaces an open dialog.
                 let waiting = if manual {
                     Phase::Checking
                 } else {

@@ -248,7 +248,6 @@ async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     check.same("DELETE", &format!("{grants}/toolg_missing"), None).await;
     let listed = check.same("GET", &format!("/api/tools?projectId={p}"), None).await;
-    // A recording of `false` would hide a broken plugin runtime record.
     let plugin_tool = listed["tools"]
         .as_array()
         .and_then(|tools| tools.iter().find(|tool| tool["key"] == "autopilot.github.repository.search"))
@@ -487,7 +486,6 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         assert!(Instant::now() < deadline, "the rebuild never finished (status {state})");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    // `pending` races the rebuild it scheduled, so it is not recorded.
     assert_eq!(answer["index"]["pending"], json!(unindexed), "{answer}");
     answer["index"].as_object_mut().map(|index| index.remove("pending"));
     check.observe(&format!("POST {rebuild}"), None, (status, answer));
@@ -533,7 +531,6 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
             }
         }
     };
-    // Live messages start after the snapshot that closes the replay.
     wait_for("the snapshot", &|message| message["kind"] == "snapshot").await;
 
     let revision: i32 = sqlx::query_scalar("select revision from memories where id = 'mem_fix'").fetch_one(db).await.unwrap();
@@ -784,7 +781,6 @@ async fn client_devices(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
 
 async fn usage(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "usage");
-    // Whole seconds: a duration derived from the timestamps is then exact on both sides.
     for statement in [
         "insert into projects (id, name, slug) values ('proj_usage', 'Usage', 'usage')",
         "insert into workstreams (id, project_id, title, branch) values ('ws_use', 'proj_usage', 'Metered work', 'use'),
@@ -971,7 +967,6 @@ async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
 async fn investigations(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "investigations");
     for statement in [
-        // No worker is connected, so the hub reports none online.
         "update runtimes set approval_state = 'approved', removed_at = null, status = 'offline' where id in ('rt_parity', 'rt_pending')",
         "insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, reach, state, approved_by, approved_at, created_at) values
            ('itg_logs', 'proj_notes', 'API logs', 'api logs', 'app', 'rt_parity', 'Why requests fail',
@@ -1534,7 +1529,6 @@ async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("POST", "/api/broker/accounts/brk_old/revoke", None).await;
     check.same("POST", "/api/broker/accounts/brk_missing/revoke", None).await;
     check.same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "grok", "accountId": "acct_grok", "ciphertext": ciphertext("YmFjaw") }))).await;
-    // The rotation read lists accounts by id, so leave one generated id in it.
     check.same("POST", &format!("/api/broker/accounts/{codex}/revoke"), None).await;
 
     check.same("GET", "/api/broker/settings", None).await;
@@ -1562,7 +1556,6 @@ async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     .unwrap();
     let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
     check.observe("broker audit entries", None, (200, audit));
-    // Later groups were recorded without the rows this one adds.
     for statement in [
         "delete from broker_refresh_attempts where account_id in (select id from broker_accounts where profile_id = 'prof_grok')",
         "delete from broker_refresh_leases where account_id in (select id from broker_accounts where profile_id = 'prof_grok')",

@@ -1,10 +1,3 @@
-//! The Engineering container's `ci.failed` handler (`handleBranchFailed` in
-//! `apps/plugin-host/src/domain/ci-responder.ts`) with the wording and the secret
-//! redaction it sends (`branchFixMessage`, `redactSecrets`). The CI
-//! responder that watches the branches and decides to send it is the native
-//! CI plugin (`crate::plugins::ci_responder`), which delivers `ci.failed`
-//! through the workflow.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use serde_json::{json, Value};
@@ -16,9 +9,6 @@ pub const BRANCH_ATTEMPTS: f64 = 2.0;
 pub(crate) const LOG_CHARS: usize = 4_000;
 pub(crate) const OBJECTIVE_CHARS: usize = 16_000;
 
-/// `redactSecrets`: credentials in text a person or an engineer will read
-/// (the shared [`autopilot_contracts::redaction`] rules); a second pass
-/// changes nothing.
 pub fn redact_secrets(value: &str) -> String {
     autopilot_contracts::redaction::redact_secrets(value, &[])
 }
@@ -31,7 +21,6 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
     format!("{}\n…[truncated]", js::truncate(text, max))
 }
 
-/// The first three runs' logs, redacted and shortened.
 pub(crate) fn failure_sections(failing: &[Value]) -> (String, String) {
     let field = |run: &Value, key: &str| run.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
     let name = |run: &Value| js::to_string(run.get("name")).unwrap_or_else(|| "undefined".into());
@@ -73,7 +62,6 @@ pub fn branch_fix_message(branch: &str, sha: &str, runs: &[Value], attempt: f64,
     clip(&redact_secrets(&text), OBJECTIVE_CHARS)
 }
 
-/// Sent in the engineer's own workstream, so it runs again on the same branch.
 pub async fn handle_branch_failed(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
     if reach.hub.is_none() {
         return Ok(json!({ "sent": false, "error": "Engineering dispatch is not available." }));

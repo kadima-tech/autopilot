@@ -1,29 +1,21 @@
-//! The portable pull-request contract every adapter receives; `skills/pull-request/SKILL.md` mirrors it.
-
 use crate::constants;
 use crate::design_review::DesignHandoffReference;
 
-/// The contract text, from the generated constants.
 pub fn pull_request_skill() -> &'static str {
     constants::text("PULL_REQUEST_SKILL")
 }
 
-/// What the agent prompt is composed from; a `None` field renders as `undefined`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentPromptInput<'a> {
     pub title: Option<&'a str>,
     pub objective: Option<&'a str>,
     pub worktree: Option<&'a str>,
-    /// The run branch this agent is working on.
     pub branch: Option<&'a str>,
-    /// The branch the workstream will merge into (main, master, …).
     pub base_branch: Option<&'a str>,
-    /// The workstream branch this run branch was forked from.
     pub workstream_branch: Option<&'a str>,
     pub design: Option<&'a DesignHandoffReference>,
 }
 
-/// Which design version is authoritative and how to read it.
 pub fn design_handoff_section(design: Option<&DesignHandoffReference>) -> String {
     let Some(design) = design else { return String::new() };
     let mock = design.mock.as_ref();
@@ -58,7 +50,6 @@ fn template(value: Option<&str>) -> &str {
     value.unwrap_or("undefined")
 }
 
-/// The prompt handed to a harness: workspace facts first, then the contract verbatim.
 pub fn compose_agent_prompt(input: &AgentPromptInput) -> String {
     let base_branch = trimmed(input.base_branch).unwrap_or("main");
     let workstream_branch = trimmed(input.workstream_branch).or(input.branch);

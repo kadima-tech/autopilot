@@ -1,14 +1,9 @@
-//! The value is never part of these types; the conversation only sees the status the server projects.
-
 use crate::de;
 use serde_json::Value;
 
-/// The one indicator a stored secret ever shows in the transcript.
 pub const CONFIGURATION_MASK: &str = "••••••••";
-/// Must match `MAX_CONFIGURATION_VALUE` in the contracts.
 pub const MAX_CONFIGURATION_VALUE: usize = 16 * 1024;
 
-/// Account is shared only when the user deliberately chooses it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ConfigurationScope {
     #[default]
@@ -59,7 +54,6 @@ pub struct ConfigurationRequestView {
     pub secret: bool,
     pub required: bool,
     pub requested_scope: ConfigurationScope,
-    /// `pending`, `set` or `revoked`.
     pub status: String,
     pub value_scope: Option<ConfigurationScope>,
     pub set_by: Option<String>,
@@ -104,7 +98,6 @@ impl ConfigurationRequestView {
         self.required && !self.is_set()
     }
 
-    /// The scope the protected reply starts on; the user may change it.
     pub fn default_scope(&self) -> ConfigurationScope {
         self.value_scope.unwrap_or(self.requested_scope)
     }
@@ -125,13 +118,10 @@ impl ConfigurationRequestView {
         }
     }
 
-    /// Never contains the value.
     pub fn status_text(&self, now: i64) -> String {
         if self.is_set() {
-            let mut parts = vec![self
-                .secret
-                .then(|| CONFIGURATION_MASK.to_owned())
-                .unwrap_or_else(|| "Value stored".to_owned())];
+            let mut parts = vec![if self
+                .secret { CONFIGURATION_MASK.to_owned() } else { "Value stored".to_owned() }];
             if let Some(scope) = self.value_scope {
                 parts.push(scope.label().to_owned());
             }

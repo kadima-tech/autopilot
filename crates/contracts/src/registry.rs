@@ -1,5 +1,3 @@
-//! The wire names of every schema, for the conformance fixture.
-
 use crate::schema::{Contract, Schema};
 
 macro_rules! named {
@@ -141,7 +139,6 @@ named! {
     "schema:PluginWorker" => crate::workspace::PluginWorker,
 }
 
-/// Schemas that are not a single contract type.
 fn named_schema_value(name: &str) -> Option<&'static Schema> {
     use std::sync::OnceLock;
     static ID: OnceLock<Schema> = OnceLock::new();
@@ -167,7 +164,6 @@ fn named_schema_value(name: &str) -> Option<&'static Schema> {
     }
 }
 
-/// The Rust schema for a fixture name (`schema:…`, `command:…`, `event:…`).
 pub fn named_schema(name: &str) -> Option<&'static Schema> {
     if let Some(kind) = name.strip_prefix("command:") {
         return crate::commands::command_payload_schema(kind);
@@ -178,7 +174,6 @@ pub fn named_schema(name: &str) -> Option<&'static Schema> {
     named_type(name).or_else(|| named_schema_value(name))
 }
 
-/// A label map keyed by an enum's wire values.
 fn labels<T: Copy>(all: &[T], wire: fn(T) -> &'static str, label: impl Fn(T) -> String) -> serde_json::Value {
     serde_json::Value::Object(all.iter().map(|value| (wire(*value).to_string(), serde_json::Value::String(label(*value)))).collect())
 }
@@ -189,10 +184,8 @@ fn value<T: serde::Serialize>(value: T) -> serde_json::Value {
 
 macro_rules! constants {
     ($($name:literal => $value:expr),* $(,)?) => {
-        /// Every frozen constant's Rust value, by name.
         pub const CONSTANT_NAMES: &[&str] = &[$($name),*];
 
-        /// The Rust value of one frozen constant, as JSON.
         pub fn constant(name: &str) -> Option<serde_json::Value> {
             match name {
                 $($name => Some(value($value)),)*

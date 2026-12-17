@@ -1,14 +1,9 @@
-//! Replays `data/fixtures/conformance.json`: each Rust schema must accept, normalise and reject as zod did,
-//! with the same issue codes, paths and messages.
-
 use autopilot_contracts::registry::named_schema;
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../data/fixtures/conformance.json");
-/// The built-in plugins' harness definitions, frozen.
 const DEFINITIONS: &str = include_str!("../data/fixtures/harness-definitions.json");
 
-/// Expand the fixture's run-length forms (`$str`, `$list`).
 fn decode(value: &Value) -> Value {
     match value {
         Value::Object(map) if map.len() == 1 && map.contains_key("$str") => {
@@ -40,7 +35,6 @@ fn pointer_mut<'a>(value: &'a mut Value, at: &[Value]) -> Option<&'a mut Value> 
     Some(cursor)
 }
 
-/// Set (or with `None`, remove) the value at `at`.
 fn patch(value: &Value, at: &[Value], replacement: Option<Value>) -> Value {
     let mut out = value.clone();
     let (last, parent_path) = at.split_last().expect("a patch has a path");
@@ -68,7 +62,6 @@ fn patch(value: &Value, at: &[Value], replacement: Option<Value>) -> Value {
     out
 }
 
-/// zod builds objects in shape order, so a re-inserted key keeps its slot.
 fn expected_output(full: &Value, at: &[Value], output_at: Option<Value>) -> Value {
     let mut out = full.clone();
     let (last, parent_path) = at.split_last().unwrap();
@@ -115,7 +108,6 @@ fn clip(text: &str) -> String {
     format!("{}…", text.chars().take(400).collect::<String>())
 }
 
-/// Compare keys and values, and the key order (JavaScript keeps insertion order).
 fn same(left: &Value, right: &Value) -> bool {
     serde_json::to_string(left).unwrap() == serde_json::to_string(right).unwrap()
 }
@@ -181,7 +173,6 @@ fn rust_schemas_answer_like_zod() {
             };
             let expected = if case["ok"].as_bool().unwrap() {
                 match &at {
-                    // The full input failed, so the fixture kept this case's whole output.
                     Some(_) if case.get("output").is_some() => Ok(decode(&case["output"])),
                     Some(at) => {
                         let output_at = if case.get("outputUnset").is_some() { None } else { Some(decode(&case["outputAt"])) };

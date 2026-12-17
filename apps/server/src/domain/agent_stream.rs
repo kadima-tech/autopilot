@@ -17,7 +17,6 @@ fn planning_operation(operation: &str) -> &'static str {
     }
 }
 
-/// In words safe to show beside a PM answer.
 fn agent_intent(kind: &str, payload: &Map<String, Value>) -> Option<String> {
     if kind != "run.progress" && kind != "tool.call" {
         return None;
@@ -39,7 +38,6 @@ fn agent_intent(kind: &str, payload: &Map<String, Value>) -> Option<String> {
     (!message.is_empty() && !NOISE.is_match(js::trim(&message))).then(|| js::truncate(&message, 500))
 }
 
-/// The raw event and an `agent.progress` line shown instead of shell arguments; `agent.message` is left to the caller.
 pub fn agent_stream_rows(kind: &str, raw: &Value) -> Vec<(String, Map<String, Value>)> {
     let payload = raw.as_object().cloned().unwrap_or_default();
     let mut rows = Vec::new();

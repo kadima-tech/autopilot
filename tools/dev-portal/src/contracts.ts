@@ -1,7 +1,3 @@
-/**
- * The wire contract as `crates/contracts` exports it (`pnpm contracts:docs`
- * writes `tools/dev-portal/contracts.json`).
- */
 import { readFileSync } from "node:fs";
 import type { JsonSchema } from "./schema";
 
@@ -48,7 +44,6 @@ export function contracts(): Contracts {
 
 const REF = "#/components/schemas/";
 
-/** A schema with its `$ref`s replaced by the components they name, `depth` levels down. */
 export function inline(schema: JsonSchema, depth = 4): JsonSchema {
   if (!schema || typeof schema !== "object") return schema;
   if (Array.isArray(schema)) return schema.map((item) => inline(item, depth));
@@ -67,7 +62,6 @@ export function inline(schema: JsonSchema, depth = 4): JsonSchema {
   return out;
 }
 
-/** A named component, inlined for a field table. */
 export function component(name: string): JsonSchema {
   const schema = contracts().schemas[name];
   if (!schema) throw new Error(`${CONTRACTS_FILE}: no component ${name}`);

@@ -1,5 +1,3 @@
-//! Rejecting or removing a key deletes its wrapped copy of the vault key at once.
-
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 
@@ -69,14 +67,12 @@ impl Subject {
     }
 }
 
-/// `false` when there is no such runtime or device.
 pub async fn decide(db: &PgPool, subject: Subject, id: &str, decision: Decision, actor: &str) -> sqlx::Result<bool> {
     let Some(row) = sqlx::query(subject.lookup()).bind(id).fetch_optional(db).await? else {
         return Ok(false);
     };
     let name: Option<String> = row.try_get("name")?;
     let fingerprint: Option<String> = row.try_get("fingerprint")?;
-    // A runtime's label is its stored name, even an empty one; a device without a name is its id.
     let label = match (subject, name) {
         (Subject::Runtime, Some(name)) => name,
         (Subject::Device, Some(name)) if !name.is_empty() => name,

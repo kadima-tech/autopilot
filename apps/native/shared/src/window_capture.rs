@@ -9,11 +9,8 @@ pub const CAPTURE_USAGE: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureFlags {
     pub path: Option<PathBuf>,
-    /// How long the view gets to load its data before the capture starts.
     pub delay: Duration,
-    /// Quit once the capture is done: status 0 with a PNG, 1 without.
     pub exit: bool,
-    /// The capture reads the app's own frame, so nothing needs to be on screen.
     pub hidden: bool,
 }
 
@@ -36,7 +33,6 @@ impl CaptureFlags {
         }
     }
 
-    /// `Ok(false)` leaves the argument to the caller.
     pub fn accept(
         &mut self,
         arg: &str,
@@ -81,21 +77,18 @@ pub struct CaptureRequest {
 
 /// Convert BGRA pixels (what a Metal layer holds) to RGBA in place.
 pub fn bgra_to_rgba(pixels: &mut [u8]) {
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 }
 
 pub const MAX_SETTLE_FRAMES: usize = 20;
-/// Lets the GPU finish a frame and late glyphs, images and loads ask for another.
 pub const SETTLE_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settled {
     Wait,
-    /// Two frames in a row were pixel-identical: the window is at rest.
     Still,
-    /// Never repeated within the bound (an animation, a clock); the last frame is the capture.
     Moving,
 }
 
@@ -137,7 +130,6 @@ impl Settle {
     }
 }
 
-/// FNV-1a over the bytes.
 pub fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -174,7 +166,6 @@ impl PixelRect {
     }
 }
 
-/// Returns how many pixels were written.
 pub fn overlay(
     dest: &mut [u8],
     dest_width: u32,

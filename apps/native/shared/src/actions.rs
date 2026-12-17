@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 
 pub use autopilot_contracts::change_request::ChangeRequestReadiness as Readiness;
 
-/// Higher is safer.
 fn rank(readiness: Readiness) -> u8 {
     match readiness {
         Readiness::Merged => 6,
@@ -30,7 +29,6 @@ pub fn readiness(change: Option<&ChangeRequest>) -> Readiness {
     }
 }
 
-/// So a late, older answer cannot turn a blocked PR green again.
 pub fn most_restrictive<'a>(
     left: Option<&'a ChangeRequest>,
     right: Option<&'a ChangeRequest>,
@@ -78,7 +76,6 @@ pub enum ActionKind {
     MarkReady,
     FixConflicts,
     OpenChange,
-    /// What a merge becomes while CI fails; sends no command.
     ViewCi,
 }
 
@@ -125,7 +122,6 @@ pub struct ActionContext<'a> {
 }
 
 impl<'a> ActionContext<'a> {
-    /// `live` is the detail's own `/change` read; the more restrictive of it and the cached reading wins.
     pub fn new(
         ws: &'a Workstream,
         project: Option<&'a Project>,
@@ -361,7 +357,6 @@ impl Command {
         )
     }
 
-    /// Auto-approve also releases every tool call already waiting in the project.
     pub fn auto_approve(approval_id: &str) -> Self {
         Self::new(
             "approval.resolve",
@@ -403,7 +398,6 @@ impl Command {
         )
     }
 
-    /// No adapter returns the chat to the default routing.
     pub fn select_harness(
         chat: &crate::chat::ChatRef,
         harness: &crate::harness::RequestFields,

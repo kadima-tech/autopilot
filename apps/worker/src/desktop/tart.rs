@@ -1,5 +1,3 @@
-//! macOS guests through Tart (the user's Homebrew install, never bundled).
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -12,7 +10,6 @@ use tokio::process::{Child, Command};
 
 use super::prepare;
 
-/// Read-only.
 pub const SHARE_TAG: &str = "worktree";
 
 /// Where a macOS guest mounts the shared folders.
@@ -42,7 +39,6 @@ pub struct Listed {
 }
 
 impl Tart {
-    /// `Err` says what to do without one.
     pub fn find() -> Result<Self, String> {
         if let Some(reason) = host_unsupported() {
             return Err(reason);
@@ -86,7 +82,6 @@ impl Tart {
         Ok(())
     }
 
-    /// No window on the host: the screen is served over VNC on loopback.
     pub fn spawn_run(&self, name: &str, share: Option<&Path>) -> Result<Child> {
         let mut command = Command::new(&self.bin);
         command.args(["run", name, "--no-graphics", "--vnc-experimental", "--no-audio", "--no-clipboard"]);
@@ -97,7 +92,6 @@ impl Tart {
         command.spawn().map_err(|err| anyhow!("could not start tart: {err}"))
     }
 
-    /// On the host-only network.
     pub async fn ip(&self, name: &str) -> Result<String> {
         let out = self.tart(&["ip", name, "--wait", "180"], Duration::from_secs(200)).await;
         let ip = out.stdout.trim();
@@ -107,13 +101,11 @@ impl Tart {
         Ok(ip.to_owned())
     }
 
-    /// Whatever is already gone is fine.
     pub async fn destroy(&self, name: &str) {
         let _ = self.tart(&["stop", name, "--timeout", "5"], Duration::from_secs(60)).await;
         let _ = self.tart(&["delete", name], Duration::from_secs(120)).await;
     }
 
-    /// Once, in the background; [`pull_status`] reports how far it got.
     pub fn start_pull(&self, image: &str) {
         let (bin, image) = (self.bin.clone(), image.to_owned());
         prepare::start(&pull_key(&image), move |progress| async move {
@@ -126,12 +118,10 @@ fn pull_key(image: &str) -> String {
     format!("tart:{image}")
 }
 
-/// `None` when none runs or ran.
 pub fn pull_status(image: &str) -> Option<Result<String, String>> {
     prepare::status(&pull_key(image))
 }
 
-/// So the next start tries again.
 pub fn forget_failed_pull(image: &str) {
     prepare::forget_failed(&pull_key(image))
 }
@@ -141,7 +131,6 @@ fn last_line(out: &CommandOutput) -> String {
     text.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("no output").trim().to_owned()
 }
 
-/// Read leniently.
 pub fn parse_list(text: &str) -> Vec<Listed> {
     let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(text) else { return Vec::new() };
     entries

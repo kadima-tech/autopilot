@@ -7,9 +7,7 @@ use serde_json::Value;
 
 use crate::json::str_of;
 
-/// JSON pointers; first match wins.
 pub struct LooseShape {
-    /// For an event whose type names reasoning.
     pub reasoning: &'static [&'static str],
     pub text: &'static [&'static str],
     pub tool_trigger: &'static [&'static str],

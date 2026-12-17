@@ -1,5 +1,3 @@
-//! The lenient read side of the canvas ticket contract (`autopilot_contracts::canvas`); no GPUI, so all of it is tested.
-
 use crate::design::Tokens;
 use crate::model::{Canvas, Frame, Room};
 use autopilot_shared::chat::activity::latest_line;
@@ -8,7 +6,6 @@ use autopilot_shared::de;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// From `GET /api/canvas/:projectId`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Ticket {
@@ -32,7 +29,6 @@ pub struct Ticket {
     pub conversation_id: Option<String>,
 }
 
-/// `GET /api/canvas/:projectId/tickets/:ticketId`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct TicketPage {
@@ -44,12 +40,10 @@ pub struct TicketPage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round<'a> {
     pub room: &'a Room,
-    /// 1 for the first round.
     pub number: usize,
     pub proposals: Vec<Proposal<'a>>,
 }
 
-/// A multi-screen proposal is never split.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal<'a> {
     pub key: &'a str,
@@ -71,7 +65,6 @@ pub fn group<'a>(frames: impl Iterator<Item = &'a Frame>) -> Vec<Proposal<'a>> {
     units
 }
 
-/// In the order they were added, as `roundsOf` on the server.
 pub fn rounds(canvas: &Canvas) -> Vec<Round<'_>> {
     canvas
         .rooms
@@ -262,7 +255,6 @@ pub fn choice(ticket: &Ticket, frame: &str) -> Choice {
     }
 }
 
-/// Every mode spawns new proposals in a new round; none edits a proposal in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IterationMode {
     Change,
@@ -283,7 +275,6 @@ impl IterationMode {
         Self::Area,
     ];
 
-    /// The word the agent's instructions know the mode by.
     pub fn key(self) -> &'static str {
         match self {
             Self::Change => "change",
@@ -306,7 +297,6 @@ impl IterationMode {
         }
     }
 
-    /// `proposal` is its label, such as "P1 · r1".
     pub fn draft(self, proposal: &str) -> String {
         let ask = match self {
             Self::Change => format!("Change {proposal} as a new proposal: "),
@@ -357,7 +347,6 @@ pub fn pickup_body(view: Option<&str>) -> Value {
     }
 }
 
-/// The canvas read returns the affected app screens as the sub-agent's grounding.
 pub fn start_request(ticket: &Ticket) -> String {
     let subject = if ticket.view_name.is_empty() {
         String::new()

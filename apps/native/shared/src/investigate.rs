@@ -27,18 +27,13 @@ pub struct ApprovalPart {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvestigationApproval {
     pub target_kind: bool,
-    /// The approval offers a reach (the control plane runs on no computer; a write is never remembered).
     pub has_reach: bool,
-    /// A write to a live system through one of the user's logins: one write, never remembered.
     pub write: bool,
     pub approve_label: String,
     pub title: String,
-    /// `<target> · <computer> · <project>`, plus the mode for a command.
     pub where_line: String,
-    /// The command (or path) for a command; the agent's scope for a target.
     pub subject: String,
     pub parts: Vec<ApprovalPart>,
-    /// The words "Yes, don't ask again" covers; none when no rule can.
     pub prefix_label: Option<String>,
     pub facts: Vec<String>,
 }
@@ -75,7 +70,6 @@ impl InvestigationApproval {
         let mut facts = Vec::new();
         let kind = scope_text(scope, "kind");
         let write = scope.and_then(|scope| scope.get("write")).and_then(Value::as_bool) == Some(true);
-        // An empty list of reaches: the approval covers the whole project.
         let reaches_offered = scope.and_then(|scope| scope.get("reaches")).and_then(Value::as_array).is_none_or(|reaches| !reaches.is_empty());
         if kind == "login" {
             facts.push(format!("Login · {} · stays on this computer, never copied or stored", scope_text(scope, "login")));
@@ -117,7 +111,6 @@ impl InvestigationApproval {
             title,
             where_line: where_parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · "),
             subject: match (if target_kind { scope_text(scope, "scope") } else { scope_text(scope, "command") }, data.text("detail")) {
-                // The request's page is not loaded: its own text still says what it is.
                 (subject, detail) if subject.is_empty() => detail,
                 (subject, _) => subject,
             },
@@ -146,7 +139,6 @@ pub fn dont_ask_again_label(prefix: &str) -> String {
 
 pub const DECLINE_PLACEHOLDER: &str = "Tell the agent what to do instead";
 
-/// The pill a decision is tagged with: Allow green, Ask amber, Deny red.
 pub fn behavior_pill(behavior: InvestigationBehavior) -> &'static str {
     match behavior {
         InvestigationBehavior::Allow => "done",
@@ -195,7 +187,6 @@ impl InvestigationDecision {
     }
 }
 
-/// The composer's "answer" target while the user writes instructions for a declined approval.
 pub fn decline_question(approval_id: &str) -> String {
     format!("{DECISION_PREFIX}decline:{approval_id}")
 }
@@ -204,7 +195,6 @@ pub fn declined_approval(question: &str) -> Option<&str> {
     question.strip_prefix(DECISION_PREFIX)?.strip_prefix("decline:")
 }
 
-/// The chat-view key that remembers a card's chosen reach (set = every computer).
 pub fn reach_key(approval_id: &str) -> String {
     format!("{DECISION_PREFIX}reach:{approval_id}")
 }
@@ -238,7 +228,6 @@ pub struct TargetView {
     pub last_used_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub last_used_for: Option<String>,
-    /// A live system: its grant's environment and the variable its credential is put in.
     #[serde(deserialize_with = "de::opt_string")]
     pub environment: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -252,7 +241,6 @@ impl TargetView {
         InvestigationReach::parse(&self.reach)
     }
 
-    /// "Mac Studio · This computer".
     pub fn reach_line(&self) -> String {
         format!("{} · {}", self.computer, self.reach().label())
     }
@@ -261,7 +249,6 @@ impl TargetView {
         investigation_target_kind_label(&self.kind)
     }
 
-    /// A live system and the control plane cover the whole project.
     pub fn has_reach(&self) -> bool {
         !matches!(self.kind.as_str(), "system" | "control_plane")
     }
@@ -285,7 +272,6 @@ impl TargetView {
         investigation_target_state_label(&self.state)
     }
 
-    /// "Last used 3 min ago · read: app.log", or that it never was.
     pub fn last_used_line(&self, now: i64) -> String {
         match &self.last_used_at {
             Some(at) => {
@@ -344,7 +330,6 @@ impl RuleView {
         investigation_rule_label(&self.pattern)
     }
 
-    /// "User rule · This computer", with the project and computer it names.
     pub fn line(&self) -> String {
         let mut line = investigation_rule_line(self.level(), self.runtime_id.as_deref());
         if let Some(project) = self.project_name.as_deref().filter(|name| !name.is_empty()) {
@@ -416,7 +401,6 @@ pub struct WatchView {
 }
 
 impl WatchView {
-    /// What follows "The agent is watching" on the bar: ` · <stream> · <computer>`.
     pub fn bar_detail(&self) -> String {
         format!(" · {} · {}", self.stream, self.computer)
     }
@@ -484,9 +468,7 @@ impl ApiClient {
 pub struct NewRule {
     pub behavior: InvestigationBehavior,
     pub pattern: String,
-    /// None: every project (a user rule).
     pub project_id: Option<String>,
-    /// Some: this computer only.
     pub runtime_id: Option<String>,
 }
 

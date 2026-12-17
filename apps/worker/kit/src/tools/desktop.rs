@@ -91,7 +91,6 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value, Option<PathBuf>),
     Ok((op.clone(), Value::Object(body), out))
 }
 
-/// The agent's working directory may not be the checkout's root.
 fn absolute(path: &str) -> String {
     let raw = Path::new(path);
     if raw.is_absolute() {
@@ -100,7 +99,6 @@ fn absolute(path: &str) -> String {
     std::env::current_dir().map(|dir| dir.join(raw).display().to_string()).unwrap_or_else(|_| path.to_owned())
 }
 
-/// A little longer than the worker may take.
 fn wait_for(op: &str, body: &Value) -> Duration {
     let minutes = |n: u64| Duration::from_secs(n * 60);
     match op {

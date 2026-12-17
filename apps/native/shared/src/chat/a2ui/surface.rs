@@ -1,5 +1,3 @@
-//! A missing child resolves to a placeholder, never an error, so a partial surface still renders.
-
 use super::catalog::{check_component, component, BASIC_CATALOG_ID};
 use super::data::{self, pointer, Tokens};
 use super::functions::{eval, is_media_url, to_bool, to_number, Ctx, Effect, EvalError};
@@ -43,7 +41,6 @@ pub enum IconName {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Input {
-    /// Where an edit is written, when the value is a data binding.
     pub binding: Option<Tokens>,
     pub problems: Vec<String>,
 }
@@ -51,9 +48,7 @@ pub struct Input {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub id: String,
-    /// Unique per template instance, for the view's state.
     pub key: String,
-    /// The tokens of the template item this node is in (empty at the root).
     pub scope: Tokens,
     pub indices: Vec<usize>,
     pub weight: Option<f64>,
@@ -110,7 +105,6 @@ pub enum Kind {
     Button {
         child: Box<Node>,
         variant: String,
-        /// False while a check fails.
         enabled: bool,
         problems: Vec<String>,
     },
@@ -129,7 +123,6 @@ pub enum Kind {
     ChoicePicker {
         label: String,
         multiple: bool,
-        /// `(label, value)`.
         options: Vec<(String, String)>,
         selected: Vec<String>,
         chips: bool,
@@ -157,7 +150,6 @@ pub enum Kind {
 
 #[derive(Debug, Clone, Default)]
 pub struct Resolved {
-    /// `None` until a component with ID `root` exists.
     pub root: Option<Node>,
     pub errors: Vec<EvalError>,
 }
@@ -199,7 +191,6 @@ impl Surface {
         self.revision
     }
 
-    /// A component that does not validate or resolve to a catalog is skipped and reported; the rest are kept.
     pub fn apply_components(&mut self, list: &[Value], under: &str) -> Vec<Report> {
         let mut reports = Vec::new();
         for (ix, value) in list.iter().enumerate() {
@@ -231,7 +222,6 @@ impl Surface {
         reports
     }
 
-    /// `null` removes the value; no path replaces the whole model.
     pub fn apply_data(&mut self, path: Option<&str>, value: Value, under: &str) -> Vec<Report> {
         let Some(tokens) = data::parse_absolute(path.unwrap_or("/")) else {
             return vec![Report::validation(format!("{under}/path"), "`path` must be a JSON Pointer starting with `/`")];

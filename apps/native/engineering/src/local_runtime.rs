@@ -76,9 +76,7 @@ fn online_here(api: &str, token: Option<&str>) -> Option<bool> {
 
 enum Other {
     None,
-    /// One runs here and serves the app's control plane.
     Serving,
-    /// One runs here, but the app's control plane does not see this computer.
     Unseen,
 }
 

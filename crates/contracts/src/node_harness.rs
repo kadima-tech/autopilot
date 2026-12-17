@@ -1,28 +1,19 @@
-//! The harness a workflow plugin step runs its agent turns on: the node's own choice
-//! (`node.harness`), else the project worker default, else the project's default harness.
-
 use serde_json::Value;
 
 use crate::project_workflow::ProjectWorkflowNodeHarness;
 use crate::views::ProjectHarnessPolicy;
 
-/// Where a step's harness came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeHarnessSource {
-    /// The step's own choice.
     Node,
-    /// The project worker default.
     Worker,
-    /// The project's default harness.
     Project,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeHarnessChoice {
     pub adapter: String,
-    /// `None` leaves the model to the project's saved model, then the harness default.
     pub model: Option<String>,
-    /// `None` is the project's assigned account for the harness.
     pub profile_id: Option<String>,
     pub source: NodeHarnessSource,
 }
@@ -31,7 +22,6 @@ fn text(value: Option<&str>) -> Option<String> {
     value.map(crate::js::trim).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-/// The project worker default, else the project's default harness.
 pub fn node_harness_default(configuration: &Value, policy: &ProjectHarnessPolicy) -> Option<NodeHarnessChoice> {
     let planning = configuration.get("planning");
     let field = |key: &str| text(planning.and_then(|planning| planning.get(key)).and_then(Value::as_str));
@@ -41,7 +31,6 @@ pub fn node_harness_default(configuration: &Value, policy: &ProjectHarnessPolicy
     policy.default_harness.clone().map(|adapter| NodeHarnessChoice { adapter, model: None, profile_id: None, source: NodeHarnessSource::Project })
 }
 
-/// The step's own choice when it saved one, else [`node_harness_default`].
 pub fn node_harness_choice(
     harness: Option<&ProjectWorkflowNodeHarness>,
     configuration: &Value,
@@ -60,7 +49,6 @@ pub fn node_harness_choice(
     node_harness_default(configuration, policy)
 }
 
-/// The sentence a step reports when it has no harness at all.
 pub fn node_harness_missing(step: &str) -> String {
     format!("{step} has no harness: choose one for this step on the workflow screen, or set the project worker default.")
 }

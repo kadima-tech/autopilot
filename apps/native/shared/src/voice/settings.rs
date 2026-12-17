@@ -3,7 +3,6 @@ use super::say::SayVoice;
 use super::State;
 use serde::{Deserialize, Serialize};
 
-/// Run through `sh` with a 16-bit mono WAV path as its last argument; prints the transcript on stdout.
 pub const TRANSCRIBE_ENV: &str = "AUTOPILOT_TRANSCRIBE_COMMAND";
 
 const OFFLINE_AUDIO: &str = "Audio goes nowhere: a speech model downloaded to this Mac turns the command into text in memory. Nothing is sent and nothing is saved.";
@@ -15,9 +14,7 @@ pub enum SttEngine {
     Dictation,
     Command,
     ApiKey,
-    /// The larger downloaded model: right more often, and slower.
     OfflineLarge,
-    /// Also what an unknown saved engine, or the old `on-device`, reads as.
     #[default]
     #[serde(other)]
     Offline,
@@ -86,16 +83,12 @@ impl SttProvider {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
-    /// Restored at launch.
     pub enabled: bool,
     pub engine: SttEngine,
-    /// Blank falls back to [`TRANSCRIBE_ENV`].
     pub command: String,
     pub provider: SttProvider,
-    /// `None` is the best installed voice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
-    /// Providers whose key is in the Keychain. The key itself is never here.
     pub keys: Vec<SttProvider>,
 }
 
@@ -131,9 +124,7 @@ pub struct Snapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Enable(bool),
-    /// `enabled` is ignored: [`Command::Enable`] owns it.
     Settings(VoiceSettings),
-    /// Turns the mode off first.
     RemoveModels,
 }
 

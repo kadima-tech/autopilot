@@ -1,8 +1,6 @@
 use std::time::{Duration, Instant};
 
-/// A gap this long between frames ends a burst.
 pub const PAUSE: Duration = Duration::from_millis(400);
-/// Bursts shorter than this many frames (a click, a hover) are not reported.
 pub const MIN_FRAMES: usize = 10;
 
 #[derive(Debug, Default)]
@@ -31,7 +29,6 @@ impl std::fmt::Display for FrameSummary {
 }
 
 impl FrameMeter {
-    /// On when `name` is set to anything but `0` or empty.
     pub fn from_env(name: &str) -> Option<Self> {
         std::env::var(name)
             .ok()
@@ -39,7 +36,6 @@ impl FrameMeter {
             .map(|_| Self::default())
     }
 
-    /// After a pause, returns the summary of the burst the pause ended.
     pub fn record(&mut self, at: Instant, frame: Duration) -> Option<FrameSummary> {
         let paused = self
             .last
@@ -55,14 +51,12 @@ impl FrameMeter {
         done
     }
 
-    /// For a scripted run that knows where its phases end.
     pub fn take(&mut self) -> Option<FrameSummary> {
         self.last = None;
         summarise(&std::mem::take(&mut self.samples))
     }
 }
 
-/// Mean, median, 95th percentile (nearest rank) and maximum of `frames`.
 pub fn summarise(frames: &[Duration]) -> Option<FrameSummary> {
     if frames.is_empty() {
         return None;

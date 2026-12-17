@@ -38,7 +38,6 @@ async fn run() -> Result<()> {
     if let Err(err) = autopilot_server::domain::seed::ensure_seed(&database.pool, &config.data_dir).await {
         eprintln!("[server] could not seed the demo project: {err:#}");
     }
-    // Before any request is served.
     autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
     match autopilot_server::domain::note_capture::recover(&database.pool).await {
         Ok(0) => {}
@@ -61,7 +60,6 @@ async fn run() -> Result<()> {
     hub.recover_leases().await;
     tokio::spawn(hub.clone().run_expiry());
     plugin_host.attach_hub(hub.clone());
-    // Before listening: a client would otherwise see every plugin as not running.
     if let Err(err) = plugin_host.reload().await {
         eprintln!("[server] the plugins did not start: {err:#}");
     }
@@ -74,7 +72,6 @@ async fn run() -> Result<()> {
     if let Err(err) = autopilot_server::domain::checkout_provisioning::clear(&database.pool).await {
         eprintln!("[server] could not end the Verify steps a restart interrupted: {err}");
     }
-    // Repository preparation runs in memory; restart what the previous process left unfinished.
     if let Err(err) = autopilot_server::domain::workstream_prepare::prepare_pending(&hub, &database.pool).await {
         eprintln!("[server] could not resume preparing repositories: {err}");
     }
@@ -147,7 +144,6 @@ async fn run() -> Result<()> {
     shutdown_signal().await;
     println!("[server] stopping");
     let _ = stop_tx.send(());
-    // Clients hold `/api/stream` open; graceful shutdown would wait for them forever.
     let _ = tokio::time::timeout(Duration::from_secs(3), server).await;
     terminals.close_all();
     step_runs.close_all();
@@ -169,13 +165,11 @@ async fn prepare_database(database: &Database) -> Result<()> {
 
 fn main() {
     let repo_root = config::find_repo_root();
-    // Before any thread exists: the environment is written here.
     env::load_project_env(repo_root.as_deref());
     let runtime = tokio::runtime::Runtime::new().expect("starting the async runtime");
     if let Err(err) = runtime.block_on(run()) {
         eprintln!("[server] fatal: {err:#}");
         std::process::exit(1);
     }
-    // Connections still open after the grace period are not waited for.
     runtime.shutdown_timeout(Duration::from_secs(1));
 }

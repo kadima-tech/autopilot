@@ -13,14 +13,12 @@ use super::{repo_root, Server, TOKEN};
 
 pub const RUNTIME: &str = "rt_parity";
 pub const KEY: &str = "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-/// Frames that arrive after the one a step waits for still belong to it.
 pub const SETTLE: Duration = Duration::from_millis(400);
 
 pub struct Worker {
     pub runtime: &'static str,
     pub key: &'static str,
     pub capabilities: Value,
-    /// Dropped once the server closed it, as a worker drops its connection.
     pub socket: Option<Socket>,
     pub received: Vec<Value>,
     pub closed: Option<(u16, String)>,
@@ -65,7 +63,6 @@ impl Worker {
         self.send(hello).await;
     }
 
-    /// Read (and so answer pings) for a while.
     pub async fn listen(&mut self, duration: Duration) {
         let socket = self.socket.as_mut().expect("an open socket");
         while let Ok(Some(Ok(message))) = tokio::time::timeout(duration, socket.next()).await {
@@ -75,7 +72,6 @@ impl Worker {
         }
     }
 
-    /// Read until a frame of `kind` arrives (and `SETTLE` after it); `None` waits for the socket to close.
     pub async fn until(&mut self, kind: Option<&str>) -> Value {
         let mut found = Value::Null;
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -108,7 +104,6 @@ impl Worker {
     }
 }
 
-/// Enrol, approve and answer the workspace probe, so the worker takes leases on the shared disk.
 pub async fn admit(server: &Server, worker: &mut Worker) {
     worker.hello("inc_dispatch").await;
     let ok = worker.until(Some("hello.ok")).await;
@@ -120,7 +115,6 @@ pub async fn admit(server: &Server, worker: &mut Worker) {
     worker.received.clear();
 }
 
-/// Answer the workspace probe of a `hello.ok`, so the worker takes leases on the shared disk.
 pub async fn answer_probe(worker: &mut Worker, ok: &Value) {
     let install_id = std::fs::read_to_string(ok["workspaceProbe"].as_str().expect("a workspace probe path")).unwrap().trim().to_string();
     worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
@@ -147,7 +141,6 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     panic!("timed out waiting for {sql}");
 }
 
-/// Values that differ between runs by design: lease ids and tokens, the server's port, data directory, checkout and platform.
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -176,7 +169,6 @@ pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     }
 }
 
-/// A pause's wording names the minute it continues at, which moves with the clock.
 fn wall_clock(text: &str) -> String {
     static MINUTE: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC").unwrap());

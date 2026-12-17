@@ -1,5 +1,3 @@
-//! No credential value or ciphertext is returned, except by the rotation read, which hands the native app every envelope it must re-encrypt.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use autopilot_contracts::computers::{group_computers, InstallableHarnessRef, RuntimeHarnessSummary};
@@ -24,10 +22,8 @@ use crate::plugins::refresh_harness_registry;
 
 pub const INSTALL_VAULT_ID: &str = "vault_install";
 
-/// A client device counts as online when it was seen in the last five minutes.
 const DEVICE_ONLINE_MS: i64 = 5 * 60_000;
 
-/// The install's vault, or `None` before one is set up.
 pub async fn vault(db: &PgPool) -> sqlx::Result<Option<VaultView>> {
     let Some(row) = sqlx::query("select recovery_wrap, created_at, updated_at from credential_vaults where id = $1")
         .bind(INSTALL_VAULT_ID)
@@ -65,8 +61,6 @@ fn harness_name(harness_id: &str) -> String {
     harness_catalog().into_iter().find(|harness| harness.id == harness_id).map_or_else(|| harness_id.to_string(), |harness| harness.name)
 }
 
-/// The acting profile's stored credentials, one per credential with the
-/// accounts that use it.
 pub async fn credentials(db: &PgPool) -> sqlx::Result<Vec<HarnessCredentialView>> {
     let rows = sqlx::query(
         "select hc.id, hc.profile_id, hp.name as profile_name, hc.kind, hc.created_at, hc.updated_at, hc.last_used_at
@@ -111,9 +105,6 @@ pub async fn credentials(db: &PgPool) -> sqlx::Result<Vec<HarnessCredentialView>
     Ok(views.into_values().collect())
 }
 
-/// The newest settings ledger entries as the acting profile sees it: its own credentials'
-/// and subscription accounts' entries, and the install's (the vault key,
-/// computers and devices).
 pub async fn audit(db: &PgPool, limit: i64) -> sqlx::Result<Vec<VaultAuditEntry>> {
     let rows = sqlx::query(
         "select id, action, subject_kind, subject_id, subject_label, actor_id, detail, created_at from settings_audit
@@ -130,7 +121,6 @@ pub async fn audit(db: &PgPool, limit: i64) -> sqlx::Result<Vec<VaultAuditEntry>
                 Ok(kind) => kind,
                 Err(err) => return Some(Err(err)),
             };
-            // An entry about a kind the contract does not know is left out rather than mislabelled.
             let subject_kind = parse_opt::<VaultAuditSubjectKind>(&json!(kind))?;
             Some((|| {
                 let detail = match row.try_get::<Option<Value>, _>("detail")? {
@@ -164,7 +154,6 @@ fn device_online(last_seen: Option<&str>, now: DateTime<Utc>) -> bool {
         .is_some_and(|seen| now.timestamp_millis() - seen.timestamp_millis() < DEVICE_ONLINE_MS)
 }
 
-/// A harness that cannot tell whether it is signed in counts as signed in.
 pub fn runtime_harness_summaries(runtimes: &[RuntimeView], with_accounts: &BTreeSet<String>) -> BTreeMap<String, RuntimeHarnessSummary> {
     let catalog = harness_catalog();
     runtimes
@@ -199,12 +188,10 @@ pub fn runtime_harness_summaries(runtimes: &[RuntimeView], with_accounts: &BTree
         .collect()
 }
 
-/// A stored envelope, or `None` when it is not the native app's ciphertext.
 pub fn stored_ciphertext(value: &Value) -> Option<CredentialCiphertext> {
     serde_json::from_value::<CredentialCiphertext>(value.clone()).ok().filter(CredentialCiphertext::valid)
 }
 
-/// Everything a vault-key rotation must re-encrypt, as ciphertext, and who holds the key now.
 pub async fn rotation(db: &PgPool) -> anyhow::Result<VaultRotationView> {
     refresh_harness_registry(db).await?;
     let credentials: Vec<(String, String, String, String, Value)> = sqlx::query_as(
@@ -257,7 +244,6 @@ pub async fn rotation(db: &PgPool) -> anyhow::Result<VaultRotationView> {
     })
 }
 
-/// The Settings screen: credentials, devices and computers, the vault and its ledger.
 pub async fn settings(db: &PgPool) -> anyhow::Result<VaultSettingsView> {
     let vault = vault(db).await?;
     let credentials = credentials(db).await?;

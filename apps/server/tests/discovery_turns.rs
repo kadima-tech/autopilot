@@ -98,7 +98,6 @@ async fn a_repository_that_cannot_be_provided_blocks_discovery_by_name_and_frees
     assert_eq!(found["failed"], json!(false), "a blocked state, not a format error");
     assert_eq!(status(&db).await, "planned", "nothing is working it");
 
-    // The worker can also fail to clone one it was handed.
     sqlx::query("update project_tasks set status = 'in_progress' where id = 'ptask_dt'").execute(&db).await.unwrap();
     sqlx::query("update repos set remote_url = 'https://github.com/acme/gone.git' where id = 'repo_norepo'").execute(&db).await.unwrap();
     queue(&db).await;

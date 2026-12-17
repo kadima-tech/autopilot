@@ -21,7 +21,6 @@ pub enum InFlightEvent {
     Retry,
 }
 
-/// A callback rather than an event: focusing the composer needs the window.
 pub type AskPm = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

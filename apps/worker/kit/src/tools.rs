@@ -32,10 +32,8 @@ struct ToolConfig {
     token: String,
     #[serde(default)]
     post_timeout_ms: Option<u64>,
-    /// The run's checkout; the control plane refuses writes outside it.
     #[serde(default)]
     workspace: String,
-    /// Folders outside the workspace the run may also write to.
     #[serde(default)]
     writable: Vec<String>,
 }
@@ -47,7 +45,6 @@ struct Auth {
 
 const POST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Where an agent installs a missing runtime or compiler; set in a run's environment.
 pub const TOOLCHAIN_HOME_ENV: &str = "AUTOPILOT_TOOLCHAIN_HOME";
 
 /// A worker started by launchd, systemd or a menu-bar app gets a minimal PATH without `~/.cargo/bin` or Homebrew.
@@ -62,7 +59,6 @@ pub fn toolchain_path(base: &str, home: &Path) -> String {
     crate::paths::join_path_list(present.into_iter().chain(added))
 }
 
-/// One directory per repository outside the worktree, so installs are never committed and later runs reuse them.
 async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)> {
     let home = if ctx.is_scratch() {
         ctx.worktree.join(".autopilot").join("toolchains")
@@ -80,7 +76,6 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
 
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
 
-/// The temporary folder (as named and resolved) and the toolchain home.
 fn writable_folders(toolchain_home: Option<&Path>) -> Vec<String> {
     let temp = std::env::temp_dir();
     let mut folders: Vec<String> = Vec::new();
@@ -120,7 +115,6 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Per-run, so two concurrent runs never see each other's token.
 pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
     let toolchain = toolchain_env(ctx).await.ok();
     let base_path = toolchain
@@ -783,7 +777,6 @@ async fn plugin_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
 
 const TOOL_FILE_DIR: &str = ".autopilot/tool-files";
 
-/// Files come back base64-encoded because the control plane may run on another computer.
 fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
     let Some(files) = result.get_mut("files").and_then(Value::as_array_mut) else {
         return Ok(());
@@ -812,7 +805,6 @@ fn write_tool_files(result: &mut Value, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Any failure denies with a reason the model can read, never a silent hang.
 async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io::Read) -> ToolOutcome {
     let answer = |decision: &str, reason: &str| {
         ToolOutcome::print(vec![json!({

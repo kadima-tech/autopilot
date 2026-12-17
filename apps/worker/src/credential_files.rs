@@ -1,5 +1,3 @@
-//! Opened in memory and handed to the run's redactor before the file is written; the answer names the path and size only.
-
 use autopilot_contracts::harness_credentials::open_sealed_value;
 use autopilot_contracts::worker::{CredentialFileWrite, WorkspaceExecResult};
 
@@ -26,7 +24,6 @@ async fn write(checkout: &RunCheckout, request: &CredentialFileWrite, secret_key
     let Some(value) = opened.filter(|value| !value.is_empty()) else {
         return answer(request, false, format!("{} could not be opened on this computer; approve it for the vault again. Nothing was written.", request.credential));
     };
-    // Redacted first: from here on the value can be in anything the agent prints.
     (checkout.redact)(&value);
     if value.trim() != value {
         (checkout.redact)(value.trim());
@@ -107,7 +104,6 @@ mod tests {
         let reported = redactor.lock().unwrap().text(&format!("cat config/idin.token\n{VALUE}\n"));
         assert!(!reported.contains(VALUE) && reported.contains("[redacted]"), "{reported}");
 
-        // Forced into a commit, it is refused at push.
         git(&work, &["add", "-f", "config/idin.token"]).await.unwrap();
         git(&work, &["commit", "-q", "-m", "oops"]).await.unwrap();
         let refused = assert_no_project_files_pushed(&work, None, "main~1").await.unwrap_err().to_string();

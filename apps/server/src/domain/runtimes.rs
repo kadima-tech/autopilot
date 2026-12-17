@@ -1,5 +1,3 @@
-//! The worker computers (runtimes) the operator manages in Settings; the live connections are the worker hub's.
-
 use autopilot_contracts::computers::agents_per_computer;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
 use autopilot_contracts::views::{RuntimeStatus, RuntimeView};
@@ -43,7 +41,6 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
     })
 }
 
-/// Oldest first, with the runs each holds leases for now.
 pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
     crate::plugins::refresh_harness_registry(db).await?;
     let rows = sqlx::query(
@@ -55,7 +52,6 @@ pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
     Ok(rows.iter().map(view).collect::<sqlx::Result<_>>()?)
 }
 
-/// `None` returns it to its worker's own setting or the default; `false` when there is no such runtime.
 pub async fn set_limit(db: &mut sqlx::PgConnection, id: &str, limit: Option<i64>) -> sqlx::Result<bool> {
     let updated = sqlx::query("update runtimes set max_concurrent = $2 where id = $1").bind(id).bind(limit.map(|value| value as i32)).execute(db).await?;
     Ok(updated.rows_affected() > 0)

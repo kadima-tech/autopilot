@@ -1,6 +1,3 @@
-//! Tool-call approvals: writes to repositories outside the project are refused first, then intercepted GitHub operations,
-//! then restricted operations (`docs/agent-permissions.md`); every other shell command runs. Other tools follow policy and auto-approve.
-
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::github_access::{
@@ -21,20 +18,16 @@ use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::tool_approval_policy::tool_approval_policy;
 use crate::stream;
 
-/// The note `approval.resolve` leaves on a call auto-approve released.
 pub(crate) const AUTO_APPROVED_NOTE: &str = "auto-approved";
-/// The chats a PM, breakout or canvas turn asks from.
 pub(crate) const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 
 pub(crate) enum Conversation {
     Workstream(String),
     Review(String),
     Chat { surface: String, id: String, project_id: String },
-    /// A review or discovery turn: nobody is there to answer, so a call that would ask is refused.
     NodeTurn,
 }
 
-/// Approval events go where the asking run's conversation is, with that page's hint.
 pub(crate) async fn append_approval_events(
     tx: &mut sqlx::PgConnection,
     conversation: &Conversation,
@@ -72,7 +65,6 @@ struct Requester {
     role: RunRole,
 }
 
-/// Review, discovery and investigation report what they find; they never change the repository or the forge.
 fn role_of(kind: WorkstreamKind) -> RunRole {
     match kind {
         WorkstreamKind::Investigation | WorkstreamKind::Discovery | WorkstreamKind::Review => RunRole::ReadOnly,
@@ -80,7 +72,6 @@ fn role_of(kind: WorkstreamKind) -> RunRole {
     }
 }
 
-/// A design, PM, breakout or canvas turn's token is on the turn.
 async fn requester(db: &PgPool, token: &str, finished_error: &str) -> sqlx::Result<Result<Requester, Refusal>> {
     let refusal = match active_run_for_token(db, token, finished_error).await? {
         Ok(run) => {
@@ -134,14 +125,12 @@ fn decision(decision: &str) -> Value {
     json!({ "decision": decision })
 }
 
-/// Where the run's hook says it works: its checkout, current folder and the other folders it may write to.
 fn run_scope(context: &Map<String, Value>, role: RunRole) -> RunScope {
     let text = |key: &str| context.get(key).and_then(Value::as_str).map(js::trim).filter(|value| !value.is_empty()).map(str::to_owned);
     let writable = context.get("writable").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     RunScope { workspace: text("workspace"), cwd: text("cwd"), writable, role, on_target: false }
 }
 
-/// Allow, deny or ask the user; `context` is the hook's request (`workspace`, `cwd`, `writable`).
 pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value>, input: Option<&Value>, context: &Map<String, Value>) -> Result<ToolAnswer> {
     let requester = match requester(db, token, "The run has already finished; it cannot run tools").await? {
         Ok(requester) => requester,
@@ -204,7 +193,6 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
         return Ok(Ok(decision("allow")));
     }
     if let Conversation::NodeTurn = &requester.conversation {
-        // Auto-approve is a person's choice for runs a person watches.
         let message = unattended_refusal(&format!("the tool `{tool}`"), "this project has not allowed it for its runs");
         return refuse_node_turn(db, &requester, &subject.summary, &message).await;
     }
@@ -213,7 +201,6 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     }
 
     if let Some(rule) = &subject.rule {
-        // A call auto-approve released was never the user's decision, so it stops holding once auto-approve is off.
         let earlier = sqlx::query(
             "select id, status, note from approvals
               where run_id = $1 and action = 'tool' and scope->>'rule' = $2
@@ -243,13 +230,11 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
     ask(db, &requester, scope, &subject.summary, &detail).await.map(Ok)
 }
 
-/// Refuse a node turn's call, and keep what was refused and why for the verdict that reads it.
 async fn refuse_node_turn(db: &PgPool, requester: &Requester, note: &str, message: &str) -> Result<ToolAnswer> {
     crate::domain::node_turns::record_access_denied(db, &requester.run_id, &js::slice(note, 0, 300)).await?;
     Ok(Ok(json!({ "decision": "deny", "message": message })))
 }
 
-/// Record a pending `tool` approval and tell the conversation; the harness hook polls its status.
 async fn ask(db: &PgPool, requester: &Requester, scope: Value, title: &str, detail: &str) -> Result<Value> {
     let approval_id = new_id("apv");
     let (workstream_id, review_id) = match &requester.conversation {

@@ -1,5 +1,3 @@
-//! Each call gets a fresh instance: no files, environment, arguments or sockets, HTTP only to the manifest's hosts, a memory cap and a trapping deadline.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -133,7 +131,6 @@ pub struct Loaded {
     engine: Engine,
     pre: PluginPre<State>,
     hosts: Arc<Vec<String>>,
-    /// `{ id, version }`, as each call tells the plugin.
     plugin: String,
 }
 
@@ -150,7 +147,6 @@ impl Loaded {
 
     fn store(&self, link: &Link, deadline: Duration) -> Store<State> {
         let state = State {
-            // No preopened folders, environment or arguments; standard error is the plugin's log.
             wasi: WasiCtx::builder().inherit_stderr().build(),
             http: WasiHttpCtx::new(),
             network: Network { hosts: self.hosts.clone() },

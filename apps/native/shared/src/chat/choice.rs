@@ -1,5 +1,3 @@
-//! The server sends each option already in words; the card never rewords one.
-
 use super::ChatWidgetData;
 use autopilot_contracts::discovery::DISCOVERY_CHOICE_ACTION;
 use serde::Deserialize;
@@ -46,7 +44,6 @@ pub struct DiscoveryChoice {
     pub detail: String,
     pub constraints: Vec<String>,
     pub options: Vec<ChoiceOption>,
-    /// The label of "write your own" (`scope.answerLabel`).
     pub own_label: String,
 }
 

@@ -5,7 +5,6 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::mpsc::{channel, Sender};
 use std::thread::JoinHandle;
 
-/// Mono 16-bit PCM, held only in memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clip {
     pub samples: Vec<i16>,
@@ -39,8 +38,8 @@ impl Clip {
         out.extend((36 + data).to_le_bytes());
         out.extend(b"WAVEfmt ");
         out.extend(16u32.to_le_bytes());
-        out.extend(1u16.to_le_bytes()); // PCM
-        out.extend(1u16.to_le_bytes()); // mono
+        out.extend(1u16.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
         out.extend(self.rate.to_le_bytes());
         out.extend((self.rate * 2).to_le_bytes());
         out.extend(2u16.to_le_bytes());
@@ -62,7 +61,6 @@ pub fn to_mono(frame_samples: &[f32], channels: usize) -> impl Iterator<Item = f
         .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32)
 }
 
-/// An open microphone. Dropping it ends capture.
 pub struct Microphone {
     stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
@@ -70,7 +68,6 @@ pub struct Microphone {
 }
 
 impl Microphone {
-    /// Blocks until the stream is running or has failed, so call it off the UI thread.
     pub fn open(sink: impl FnMut(Vec<f32>) + Send + 'static) -> Result<Self, Failure> {
         let (stop, stopped) = channel::<()>();
         let (ready, started) = channel::<Result<u32, Failure>>();

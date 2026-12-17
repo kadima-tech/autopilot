@@ -34,7 +34,6 @@ impl ChatWidget for Activity {
         };
         let key = entry.key.clone();
         let toggle = ctx.actions.toggle.clone();
-        // The clock entity owns the once-a-second repaint.
         let duration = ctx.clocks.get(&entry.key).cloned().map(meta);
         let summary = div()
             .min_w_0()

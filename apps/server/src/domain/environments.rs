@@ -1,5 +1,3 @@
-//! A project's environment ledger; detection times and last readings are process memory, so a tab refresh is not a forge read.
-
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -30,18 +28,13 @@ use crate::domain::providers::parse_repo_slug;
 use crate::plugin_host::{Forge, PluginHost, Provider};
 
 type Row = Map<String, Value>;
-/// When an environment was read, and what it said.
 type Reading = (Instant, Option<Row>);
 
 pub const COMMANDS: &[&str] = &["environment.declare", "environment.detect", "environment.release"];
 
-/// The provider that reads state through a repository's forge.
 const REPOSITORY_PROVIDER: &str = "repository";
-/// How long detection waits before it reads a repository's forge again.
 const DETECTION_INTERVAL: Duration = Duration::from_secs(10 * 60);
-/// A reading is reused this long, so opening the tab twice does not read the forge twice.
 const READ_TTL: Duration = Duration::from_secs(60);
-/// A forge that does not answer in this long leaves the last reading in place.
 const READ_TIMEOUT: Duration = Duration::from_secs(12);
 const EPOCH: &str = "1970-01-01T00:00:00.000Z";
 
@@ -52,7 +45,6 @@ fn lock<T>(mutex: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Truncated to milliseconds.
 fn now() -> chrono::DateTime<chrono::Utc> {
     chrono::Utc::now().trunc_subsecs(3)
 }
@@ -74,12 +66,10 @@ fn optional_text(value: Option<&Value>) -> Option<String> {
     Some(js::trim(&text).to_string()).filter(|text| !text.is_empty())
 }
 
-/// A falsy value is none; a timestamp column already reads as ISO text.
 fn to_iso(value: Option<&Value>) -> Option<String> {
     js::truthy(value).then(|| text(value, ""))
 }
 
-/// JSON text parsed (an object when it is not JSON), anything else as it is.
 fn parse_json(value: Option<&Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
@@ -112,7 +102,6 @@ fn release_status_of(value: Option<&Value>) -> ReleaseStatus {
     enum_of(&text(value, "blocked")).unwrap_or(ReleaseStatus::Blocked)
 }
 
-/// `None` when the flow names no way to read state.
 fn release_flow_of(value: Option<&Value>) -> Option<EnvironmentReleaseFlow> {
     let data = match value {
         Some(Value::String(_)) => parse_json(value),
@@ -174,7 +163,6 @@ fn list(value: Option<&Value>) -> Vec<Value> {
     }
 }
 
-/// Each key once, with a label.
 fn requirements(value: Option<&Value>) -> Vec<EnvironmentRequirement> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -273,7 +261,6 @@ fn unknown_state(detail: Option<String>) -> EnvironmentStateView {
     }
 }
 
-/// A provider's observation or a stored row, in one shape.
 struct Observation {
     health: EnvironmentHealth,
     version: Option<String>,
@@ -338,7 +325,6 @@ fn repository(row: &Row) -> Repository {
     }
 }
 
-/// None when the repository cannot say.
 fn source(host: &PluginHost, repo: &Repository) -> Option<(Forge, String)> {
     let remote_url = repo.remote_url.as_deref()?;
     let slug = parse_repo_slug(Some(remote_url))?;
@@ -360,7 +346,6 @@ async fn repositories(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<Reposit
     Ok(rows.iter().map(|row| repository(&node_row(row))).collect())
 }
 
-/// Empty when the forge cannot say.
 async fn detect(host: &PluginHost, repo: &Repository) -> Result<Vec<DetectedEnvironment>, String> {
     let Some((forge, slug)) = source(host, repo) else { return Ok(Vec::new()) };
     let signals = forge_read(host, &forge, "deployments.signals", json!([slug, repo.default_branch])).await?;
@@ -368,7 +353,6 @@ async fn detect(host: &PluginHost, repo: &Repository) -> Result<Vec<DetectedEnvi
     Ok(detect_environments(&signals))
 }
 
-/// The tag a deployment's ref names, when it names one rather than a branch or a sha.
 fn version_of(git_ref: &str) -> Option<String> {
     static VERSION: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^v?\d+\.\d+").unwrap());
     VERSION.is_match(git_ref).then(|| git_ref.to_string())
@@ -382,7 +366,6 @@ fn observation(fields: Value) -> Option<Row> {
     fields.as_object().cloned()
 }
 
-/// Newest record first.
 fn from_deployments(records: &[Value], checked_at: &str) -> Option<Row> {
     let live = records.iter().find(|record| str_field(record, "state") == Some("success"));
     let newest = records.first();
@@ -418,7 +401,6 @@ fn from_deployments(records: &[Value], checked_at: &str) -> Option<Row> {
     }))
 }
 
-/// Newest run first.
 fn from_runs(runs: &[&Value], checked_at: &str) -> Option<Row> {
     let finished: Vec<&&Value> = runs.iter().filter(|run| matches!(str_field(run, "status"), Some("passed" | "failed"))).collect();
     let live = finished.iter().find(|run| str_field(run, "status") == Some("passed"));
@@ -517,7 +499,6 @@ pub fn forget_readings(environment_id: &str) {
     lock(&READINGS).retain(|key, _| !key.starts_with(&prefix));
 }
 
-/// Reused for [`READ_TTL`].
 async fn observe(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -> Result<Option<Row>, String> {
     let (Some(flow), Some(repository_id)) = (&record.release_flow, &record.repository_id) else { return Ok(None) };
     let key = reading_key(&record.id, flow);
@@ -550,7 +531,6 @@ async fn rows(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<EnvironmentReco
     Ok(rows.iter().map(|row| record(&node_row(row))).collect())
 }
 
-/// A project that never declared one gets a derived production and preview.
 async fn ensure_inventory(db: &PgPool, project_id: &str) -> Result<Vec<EnvironmentRecord>> {
     if !crate::domain::projects::exists(db, project_id).await? {
         return Ok(Vec::new());
@@ -581,7 +561,6 @@ async fn next_sort_order(db: &PgPool, project_id: &str) -> sqlx::Result<i32> {
     sqlx::query_scalar("select (coalesce(max(sort_order), -1) + 1)::int from project_environments where project_id = $1").bind(project_id).fetch_one(db).await
 }
 
-/// A manually declared environment is never overwritten.
 async fn record_detection(db: &PgPool, project_id: &str, repo: &Repository, several: bool, item: &DetectedEnvironment) -> Result<bool> {
     let detection = json!({ "confidence": item.confidence, "source": item.source, "evidence": item.evidence, "detectedAt": iso(now()) });
     let flow = flow_json(&item.flow);
@@ -668,7 +647,6 @@ async fn record_detection(db: &PgPool, project_id: &str, repo: &Repository, seve
     Ok(true)
 }
 
-/// A forge that cannot answer leaves the inventory as it was; `force` skips the per-repository wait.
 async fn detect_inventory(db: &PgPool, host: &PluginHost, project_id: &str, force: bool) -> Result<(usize, Vec<String>)> {
     let repos: Vec<Repository> = repositories(db, project_id).await?.into_iter().filter(|repo| repo.remote_url.is_some()).collect();
     let several = repos.len() > 1;
@@ -719,7 +697,6 @@ async fn store_observation(db: &PgPool, environment_id: &str, observation: &Obse
     Ok(())
 }
 
-/// The provider's report, else the last reading, else unknown.
 async fn state_for(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -> Result<EnvironmentStateView> {
     let provider = record.provider == REPOSITORY_PROVIDER;
     let last = sqlx::query(
@@ -744,7 +721,6 @@ async fn state_for(db: &PgPool, host: &PluginHost, record: &EnvironmentRecord) -
         match observed {
             Ok(Some(normalized)) => return Ok(state_from(normalized, EnvironmentStateSource::Provider, None)),
             Ok(None) => {}
-            // A provider that cannot answer is not a healthy environment: the last reading, saying why it is the last one.
             Err(_) => {
                 return Ok(match &last {
                     Some(last) => {
@@ -843,7 +819,6 @@ fn blockers_for(
     blockers
 }
 
-/// Newest first.
 async fn merged_changes(db: &PgPool, project_id: &str, repository_id: Option<&str>) -> sqlx::Result<Vec<Row>> {
     let rows = sqlx::query(
         "select id, project_task_id, title, pr_status, updated_at
@@ -875,7 +850,6 @@ fn no_candidate() -> ReleaseCandidateView {
     ReleaseCandidateView { version: None, commit: None, source: ReleaseCandidateSource::Unknown, detected_at: None, features: Vec::new() }
 }
 
-/// The newest merged change production does not have yet.
 async fn candidate(db: &PgPool, project_id: &str, production: Option<&EnvironmentRecord>, state: Option<&EnvironmentStateView>) -> Result<ReleaseCandidateView> {
     let merged = merged_changes(db, project_id, production.and_then(|record| record.repository_id.as_deref())).await?;
     if merged.is_empty() {
@@ -894,8 +868,6 @@ async fn candidate(db: &PgPool, project_id: &str, production: Option<&Environmen
     let released = successful.as_ref().and_then(|row| to_iso(row.get("finished_at")).or_else(|| to_iso(row.get("created_at"))));
     let deployed = state.filter(|state| state.source != EnvironmentStateSource::Unknown);
     let deployed_commit = deployed.and_then(|state| state.commit.as_ref()).map(|commit| commit.to_lowercase());
-    // A deployed commit that is one of our merges anchors exactly what production has; one that
-    // is not (a direct push, a rollback target) can only be placed by when it was deployed.
     let anchor = deployed_commit.as_ref().and_then(|deployed| {
         merged.iter().find(|row| {
             let commit = text(row.get("merge_commit_sha"), "").to_lowercase();
@@ -1032,7 +1004,6 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
     UNIQUE.is_match(&error.to_string())
 }
 
-/// A missing `repositoryId` or `releaseFlow` in `payload` keeps what is stored, where `null` clears it.
 async fn declare(db: &PgPool, host: &PluginHost, input: &EnvironmentDeclare, payload: &Value) -> Result<Result<EnvironmentView, String>> {
     if !crate::domain::projects::exists(db, &input.project_id).await? {
         return Ok(Err("Unknown project.".into()));
@@ -1162,7 +1133,6 @@ async fn declare(db: &PgPool, host: &PluginHost, input: &EnvironmentDeclare, pay
     Ok(environment.ok_or_else(|| "The environment could not be read back.".to_string()))
 }
 
-/// Why a release did not happen, with the attempt it recorded and what blocked it, when there are.
 struct ReleaseRefusal {
     error: String,
     release: Option<ReleaseView>,
@@ -1222,7 +1192,6 @@ async fn insert_release(db: &PgPool, input: &Attempt<'_>, status: ReleaseStatus,
     release_by_id(db, &id).await?.ok_or_else(|| anyhow::anyhow!("The release record could not be read back."))
 }
 
-/// Without a runbook an unblocked release is recorded as failed; none of it touches the last reading.
 async fn release(reach: &Reach<'_>, input: &EnvironmentRelease, actor_id: &str) -> Result<Result<ReleaseView, ReleaseRefusal>> {
     let (db, host) = (reach.db, reach.host);
     let row = sqlx::query("select * from project_environments where id = $1 and project_id = $2")

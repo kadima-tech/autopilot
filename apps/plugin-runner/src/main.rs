@@ -1,5 +1,3 @@
-//! Runs one installed plugin's WebAssembly component for the server's plugin host (`apps/server/src/plugin_host/process.rs`).
-
 mod channel;
 mod sandbox;
 
@@ -14,16 +12,13 @@ use tokio::sync::RwLock;
 use channel::Link;
 use sandbox::Loaded;
 
-/// Under the server's own deadlines (15 s and 60 s), so a slow plugin is answered rather than killed.
 const SETUP_DEADLINE: Duration = Duration::from_secs(14);
 const CALL_DEADLINE: Duration = Duration::from_secs(55);
 
-/// A shorter call deadline, for tests: the server starts the runner with an empty environment.
 fn call_deadline() -> Duration {
     std::env::var("AUTOPILOT_PLUGIN_CALL_DEADLINE_MS").ok().and_then(|ms| ms.parse().ok()).map_or(CALL_DEADLINE, Duration::from_millis)
 }
 
-/// The calls a plugin answers through `guest.call`.
 const CALLS: [&str; 4] = ["tool", "tracker.list", "workflow.event", "turns.result"];
 
 #[tokio::main]

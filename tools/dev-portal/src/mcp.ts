@@ -1,6 +1,3 @@
-/**
- * The MCP reference: the tools, their input schemas and the scopes, from the contracts crate.
- */
 import { CONTRACTS_SOURCE, contracts, type McpToolDefinition } from "./contracts";
 import { code, firstSentence, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows } from "./schema";
@@ -17,7 +14,6 @@ function writes(tool: McpToolDefinition): string {
   return tool.annotations.readOnlyHint ? "no" : "yes";
 }
 
-/** `<!-- generated:mcp-tools -->`: one line per tool. */
 export function renderMcpToolsRegion(page: string): string {
   return (
     table(
@@ -32,7 +28,6 @@ export function renderMcpToolsRegion(page: string): string {
   );
 }
 
-/** `<!-- generated:mcp-scopes -->`: every scope, its label, and whether a new grant includes it. */
 export function renderMcpScopesRegion(): string {
   return table(
     ["Scope", "Shown as", "In a new grant"],
@@ -93,7 +88,6 @@ export function renderMcpToolsPage(): string {
   return lines.join("\n");
 }
 
-/** A `tools/call` body with the required arguments filled in with placeholders. */
 function exampleArguments(tool: McpToolDefinition): Record<string, unknown> {
   const schema = tool.inputSchema as { properties?: Record<string, any>; required?: string[] };
   const example: Record<string, unknown> = {};

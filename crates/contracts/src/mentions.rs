@@ -1,5 +1,3 @@
-//! The `@⟦name⟧(attachment:id)` mention harnesses write into a prompt; offsets are local byte offsets.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -10,7 +8,6 @@ use crate::attachments::AttachmentRef;
 pub struct AttachmentMention {
     pub name: String,
     pub attachment_id: Option<String>,
-    /// The exact source text, so a renderer can replace it without guessing.
     pub raw: String,
     pub start: usize,
     pub end: usize,
@@ -38,7 +35,6 @@ pub fn match_attachment_mention(text: &str, start: usize) -> Option<AttachmentMe
     })
 }
 
-/// The attachment mentions in a message, in source order.
 pub fn parse_attachment_mentions(text: &str) -> Vec<AttachmentMention> {
     let mut mentions = Vec::new();
     let mut index = 0;
@@ -55,7 +51,6 @@ pub fn parse_attachment_mentions(text: &str) -> Vec<AttachmentMention> {
     mentions
 }
 
-/// The canonical wording, which is also safe to paste back into a prompt.
 pub fn format_attachment_mention(name: &str, attachment_id: Option<&str>) -> String {
     static PATTERNS: OnceLock<(Regex, Regex)> = OnceLock::new();
     let (newlines, id_junk) = PATTERNS.get_or_init(|| (Regex::new(r"[\r\n]+").unwrap(), Regex::new(r"[)\s]+").unwrap()));
@@ -71,7 +66,6 @@ pub fn format_attachment_mention(name: &str, attachment_id: Option<&str>) -> Str
     }
 }
 
-/// Remove mentions, keeping the surrounding sentence; `replacement` supplies each one's stand-in.
 pub fn strip_attachment_mentions(text: &str, replacement: impl Fn(&AttachmentMention) -> String) -> String {
     let mentions = parse_attachment_mentions(text);
     if mentions.is_empty() {
@@ -85,7 +79,6 @@ pub fn strip_attachment_mentions(text: &str, replacement: impl Fn(&AttachmentMen
         cursor = mention.end;
     }
     output.push_str(&text[cursor..]);
-    // Collapse the gap a removed marker leaves without touching indentation.
     static PATTERNS: OnceLock<(Regex, Regex)> = OnceLock::new();
     let (gap, trailing) = PATTERNS.get_or_init(|| (Regex::new(r"([^\n])[ \t]{2,}").unwrap(), Regex::new(r"(?m)[ \t]+$").unwrap()));
     let collapsed = gap.replace_all(&output, "$1 ");
@@ -93,7 +86,6 @@ pub fn strip_attachment_mentions(text: &str, replacement: impl Fn(&AttachmentMen
     crate::js::trim(&collapsed).to_string()
 }
 
-/// The attachment a mention points at, by id first and then by name.
 pub fn attachment_for_mention<'a>(mention: &AttachmentMention, attachments: &'a [AttachmentRef]) -> Option<&'a AttachmentRef> {
     if let Some(id) = &mention.attachment_id {
         if let Some(found) = attachments.iter().find(|attachment| attachment.id == *id) {

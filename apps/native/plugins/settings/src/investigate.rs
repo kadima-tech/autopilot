@@ -21,7 +21,6 @@ pub struct InvestigatePanel {
     picked: HashMap<String, InvestigationReach>,
     pattern: Entity<TextInput>,
     new_behavior: usize,
-    /// 0 is every project; then the projects in order.
     new_project: usize,
     new_reach: InvestigationReach,
     new_computer: usize,

@@ -2,7 +2,6 @@ use autopilot_shared::present::StateMark;
 use autopilot_ui::theme::{color, text, theme};
 use gpui::{div, prelude::*, px, Div, FontWeight};
 
-/// Its shape carries the state, so it never relies on colour.
 pub fn state_glyph(mark: &StateMark) -> Div {
     div()
         .flex_none()

@@ -1,5 +1,3 @@
-//! Runs without a shell; every failure is answered, never raised, so the reviewer sees why.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -13,7 +11,6 @@ use tokio::io::AsyncReadExt;
 use crate::workspace::{workstream_home, GitTransport};
 
 const OUTPUT_TAIL: usize = 6000;
-/// Under the control plane's 15-minute wait, so the command is killed here first.
 const RUN_LIMIT: Duration = Duration::from_secs(14 * 60);
 const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -47,9 +44,7 @@ pub async fn exec_in_workspace(request: &WorkspaceExec, transport: &GitTransport
 
 pub struct ExecContext<'a> {
     pub transport: &'a GitTransport,
-    /// Opens the forge credential sealed to this runtime.
     pub secret_key: &'a str,
-    /// A run on this runtime is working in the workstream's checkout now.
     pub busy: bool,
     pub on_progress: &'a (dyn Fn(&str) + Sync),
 }
@@ -228,7 +223,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_blank_capture_is_not_attached() {
-        // One pixel is one colour, which is what a locked screen gives.
         const ONE_PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let root = tempfile::tempdir().unwrap();
         let transport = GitTransport { data_dir: root.path().into(), control_base: String::new() };
@@ -289,7 +283,6 @@ mod tests {
         assert_eq!(ran.checkout, Some(ExecCheckout::Prepared));
         assert_eq!(ran.output.as_deref(), Some("from the branch"));
 
-        // Afterwards this runtime has the checkout, and a request without one runs there.
         let again = exec_with_checkout(&request("cat marker.txt", "test", None), &ctx, RUN_LIMIT).await;
         assert_eq!((again.ok, again.checkout), (true, Some(ExecCheckout::Existing)));
     }

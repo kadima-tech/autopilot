@@ -1,10 +1,7 @@
-//! The worker's process environment is never changed, so one run's credential cannot reach another child.
-
 use std::collections::BTreeMap;
 
 pub type Env = BTreeMap<String, String>;
 
-/// A worker started from inside a run must not fall back to this computer's own runtime and data directory.
 pub const INSIDE_RUN_ENV: &str = "AUTOPILOT_INSIDE_RUN";
 
 /// Nothing else passes from the worker; names compare case-insensitively (Windows spells `Path`, `SystemRoot`).
@@ -25,7 +22,6 @@ const BASE: &[&str] = &[
     "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
 ];
 
-/// The `LC_*` locale categories pass as a family.
 pub fn inherited(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
     upper.starts_with("LC_") || BASE.contains(&upper.as_str())

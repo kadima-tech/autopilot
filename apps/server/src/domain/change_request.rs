@@ -1,5 +1,3 @@
-//! A ticket's identity is its tracker's (`ticket` through the plugin host).
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::js;
@@ -31,7 +29,6 @@ fn count(stats: &Value, key: &str) -> String {
     }
 }
 
-/// When the agent supplied none.
 fn default_change_body(ws: &Map<String, Value>, summary: &str) -> String {
     let stats = stored_json(ws.get("stats").unwrap_or(&Value::Null));
     let objective = ws.get("objective").filter(|value| js::truthy(Some(value))).and_then(|value| js::to_string(Some(value))).unwrap_or_default();
@@ -49,7 +46,6 @@ fn default_change_body(ws: &Map<String, Value>, summary: &str) -> String {
     lines.join("\n")
 }
 
-/// The agent's own request wins; otherwise the workstream and run.
 pub fn resolve_change_request(ws: &Map<String, Value>, summary: &str, requested: &RequestedChange) -> ChangeDraft {
     let title = requested
         .title
@@ -80,7 +76,6 @@ fn lines_without(body: &str, line: &Regex) -> String {
     body.split('\n').map(|part| part.strip_suffix('\r').unwrap_or(part)).filter(|part| !line.is_match(js::trim(part))).collect::<Vec<_>>().join("\n").trim_end().to_string()
 }
 
-/// Stamps the pinned design the run was supplied.
 pub fn with_design_reference(change: ChangeDraft, run: &Map<String, Value>) -> ChangeDraft {
     let snapshot = stored_json(run.get("context_snapshot").unwrap_or(&Value::Null));
     let Some(design) = snapshot.get("design").filter(|design| js::truthy(design.get("versionId"))) else { return change };
@@ -102,7 +97,6 @@ static CLOSING_LINE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static TICKET_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^ticket:\s").expect("static pattern"));
 
-/// The ticket's reference in the title, its link and the tracker's closing phrase in the body.
 fn with_delivery_ticket(change: ChangeDraft, ticket: &Map<String, Value>, partial: bool) -> ChangeDraft {
     let text = |key: &str| js::to_string(ticket.get(key)).unwrap_or_default();
     let reference = text("reference");
@@ -121,7 +115,6 @@ fn with_delivery_ticket(change: ChangeDraft, ticket: &Map<String, Value>, partia
     ChangeDraft { title, body: js::trim(&parts.join("\n")).to_string(), ..change }
 }
 
-/// Another open workstream on the same ticket still has undelivered work.
 async fn is_partial_delivery(db: &PgPool, workstream_id: &str, project_task_id: &str) -> sqlx::Result<bool> {
     let open: i64 = sqlx::query_scalar(
         "select count(*) from workstreams where project_task_id = $1 and id <> $2 and archived = false and status not in ('done', 'cancelled')",
@@ -133,7 +126,6 @@ async fn is_partial_delivery(db: &PgPool, workstream_id: &str, project_task_id: 
     Ok(open > 0)
 }
 
-/// For a workstream started from a tracker's ticket.
 pub async fn with_ticket(db: &PgPool, host: &PluginHost, change: ChangeDraft, ws: &Map<String, Value>, repository_slug: Option<&str>) -> anyhow::Result<ChangeDraft> {
     let Some(task_id) = ws.get("project_task_id").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return Ok(change) };
     let task: Option<Value> = sqlx::query_scalar("select to_jsonb(t) from project_tasks t where id = $1").bind(task_id).fetch_optional(db).await?;
@@ -150,7 +142,6 @@ pub async fn with_ticket(db: &PgPool, host: &PluginHost, change: ChangeDraft, ws
     Ok(with_delivery_ticket(change, ticket, partial))
 }
 
-/// Only on a real delivery event; true when it moved.
 pub async fn advance_project_task_for_delivery(db: &PgPool, task_id: Option<&str>, next: &str) -> sqlx::Result<bool> {
     let Some(task_id) = task_id.filter(|id| !id.is_empty()) else { return Ok(false) };
     let current: Option<Option<String>> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(task_id).fetch_optional(db).await?;

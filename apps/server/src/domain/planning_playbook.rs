@@ -1,5 +1,3 @@
-//! The PM's playbook writes: proposed like any action, applied into the project's settings with the PM's mark and history.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
@@ -39,7 +37,6 @@ pub async fn state(db: &PgPool, project_id: &str) -> Result<Value> {
     ))
 }
 
-/// The hand-written entries a proposal would replace; a refusal when it holds a credential value or no entry.
 pub async fn overwrites(
     db: &PgPool,
     project_id: &str,

@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example release_status [--capture out.png] [--capture-hidden]
-
 use autopilot_kit::release::{release_row, release_steps, status_chips};
 use autopilot_shared::environments::{EnvironmentLedger, ReleaseRecord};
 use autopilot_shared::present::now_seconds;

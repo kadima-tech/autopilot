@@ -1,5 +1,3 @@
-//! Worker checkouts live in one encrypted volume whose passphrase is derived from the runtime's device key; see docs/worker-encryption.md.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,17 +18,12 @@ pub const WORKSPACE_DIRS: [&str; 3] = ["repos", "worktrees", "scratch"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncryptionMode {
-    /// Encrypt a fresh data directory; leave an existing plaintext one alone, with a warning.
     Auto,
-    /// Encrypt always; move an existing plaintext checkout into the volume.
     On,
-    /// Plaintext, the explicit opt-out. An existing volume is never silently bypassed.
     Off,
-    /// Delete an unreadable volume (lost key) and start a fresh one.
     Reset,
 }
 
-/// `auto` when unset.
 pub fn encryption_mode(value: Option<&str>) -> anyhow::Result<EncryptionMode> {
     let value = value.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).unwrap_or_else(|| "auto".into());
     Ok(match value.as_str() {
@@ -42,7 +35,6 @@ pub fn encryption_mode(value: Option<&str>) -> anyhow::Result<EncryptionMode> {
     })
 }
 
-/// `secret_key` is the raw X25519 secret, base64url.
 pub fn derive_passphrase(secret_key: &str) -> anyhow::Result<String> {
     if secret_key.is_empty() {
         bail!("no device key to derive the workspace key from");
@@ -53,31 +45,25 @@ pub fn derive_passphrase(secret_key: &str) -> anyhow::Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(okm))
 }
 
-/// The passphrase is only ever passed on stdin.
 #[async_trait]
 pub trait VolumeDriver: Send + Sync {
     fn kind(&self) -> &'static str;
     async fn available(&self) -> bool;
     fn exists(&self, container: &Path) -> bool;
     async fn create(&self, container: &Path, passphrase: &str) -> anyhow::Result<()>;
-    /// Fails when the passphrase is wrong.
     async fn mount(&self, container: &Path, mount_point: &Path, passphrase: &str) -> anyhow::Result<()>;
     fn is_mounted(&self, mount_point: &Path) -> bool;
     async fn unmount(&self, mount_point: &Path) -> anyhow::Result<()>;
     async fn destroy(&self, container: &Path) -> anyhow::Result<()>;
-    /// `None` when the ciphertext shrinks by itself as files are deleted.
     fn allocated(&self, _container: &Path) -> Option<u64> {
         None
     }
-    /// Bytes in use inside the mounted volume, where the volume can tell.
     fn used(&self, _mount_point: &Path) -> Option<u64> {
         None
     }
-    /// Runs unmounted.
     async fn compact(&self, _container: &Path, _passphrase: &str) -> anyhow::Result<()> {
         Ok(())
     }
-    /// The volume's format cannot give space back, so it is rebuilt as a fresh one.
     fn outdated(&self, _mount_point: &Path) -> bool {
         false
     }
@@ -89,7 +75,6 @@ pub trait VolumeDriver: Send + Sync {
     }
 }
 
-/// Growth since the last compaction that makes a worker compact again.
 pub const COMPACT_THRESHOLD_BYTES: u64 = 10 << 30;
 
 async fn run<S: AsRef<str>>(binary: &str, args: &[S], stdin: Option<&str>) -> anyhow::Result<()> {
@@ -342,12 +327,10 @@ pub struct OpenWorkspace {
     pub root: PathBuf,
     pub encrypted: bool,
     driver: Option<Arc<dyn VolumeDriver>>,
-    /// A mount found already in place may belong to a worker still running on it, so only ours is unmounted.
     owns_mount: bool,
 }
 
 impl OpenWorkspace {
-    /// The ciphertext stays.
     pub async fn close(&self) {
         if let (true, true, Some(driver)) = (self.encrypted, self.owns_mount, self.driver.as_ref()) {
             let _ = driver.unmount(&self.root).await;
@@ -367,7 +350,6 @@ fn has_plaintext_checkouts(data_dir: &Path) -> bool {
     WORKSPACE_DIRS.iter().any(|name| std::fs::read_dir(data_dir.join(name)).is_ok_and(|mut entries| entries.next().is_some()))
 }
 
-/// The plaintext is removed only after both the move and the worktree-link repair.
 pub async fn migrate_into_volume(data_dir: &Path, root: &Path) -> anyhow::Result<()> {
     for name in WORKSPACE_DIRS {
         let from = data_dir.join(name);
@@ -398,7 +380,6 @@ pub async fn migrate_into_volume(data_dir: &Path, root: &Path) -> anyhow::Result
     Ok(())
 }
 
-/// Fails closed: an existing volume that cannot be unlocked never falls back to plaintext, nor does `on`.
 pub async fn open_workspace(
     data_dir: &Path,
     secret_key: &str,
@@ -515,7 +496,6 @@ fn compacted_record(data_dir: &Path) -> PathBuf {
     data_dir.join("workspace.vault.compacted")
 }
 
-/// Dropped before a rebuild so it copies only what cannot be fetched or rebuilt again.
 const REBUILDABLE_DIRS: [&str; 2] = ["node_modules", ".pnpm-store"];
 
 fn prune_caches(dir: &Path) {
@@ -533,7 +513,6 @@ fn prune_caches(dir: &Path) {
     }
 }
 
-/// The old ciphertext goes only once the new volume is mounted in its place.
 async fn rebuild(driver: &dyn VolumeDriver, data_dir: &Path, passphrase: &str, log: &(dyn Fn(&str) + Sync)) -> anyhow::Result<()> {
     let (container, mount_point) = (container_path(data_dir), mount_path(data_dir));
     let (next, next_mount, old) = (data_dir.join("workspace.vault.next"), data_dir.join("workspace.next"), data_dir.join("workspace.vault.old"));
@@ -579,7 +558,6 @@ async fn rebuild(driver: &dyn VolumeDriver, data_dir: &Path, passphrase: &str, l
     Ok(())
 }
 
-/// Room left on the disk after a rebuild has copied the volume.
 const REBUILD_MARGIN_BYTES: u64 = 2 << 30;
 
 fn gib(bytes: u64) -> String {
@@ -613,7 +591,6 @@ mod tests {
         URL_SAFE_NO_PAD.encode([byte; 32])
     }
 
-    /// "Ciphertext" holds the passphrase check and a mount is a record.
     struct FakeDriver {
         available: bool,
         mounted: Mutex<HashMap<PathBuf, PathBuf>>,
@@ -691,7 +668,6 @@ mod tests {
     fn the_key_derives_from_the_device_key_deterministically() {
         assert_eq!(derive_passphrase(&key(1)).unwrap(), derive_passphrase(&key(1)).unwrap());
         assert_ne!(derive_passphrase(&key(1)).unwrap(), derive_passphrase(&key(2)).unwrap());
-        // Fixed value: existing volumes must still unlock.
         assert_eq!(derive_passphrase(&key(1)).unwrap(), "9R9lE_2cBWHYChC26kJ4twOWpjkUKTMqoKomKznhpeQ");
         assert!(derive_passphrase("").is_err());
     }

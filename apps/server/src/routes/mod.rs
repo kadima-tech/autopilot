@@ -110,7 +110,6 @@ pub fn plugin_host() -> Router<AppState> {
     providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes()).merge(environments::routes())
 }
 
-/// The workers' socket, outside operator auth: a worker proves itself in its `hello`.
 pub fn workers() -> Router<AppState> {
     worker::routes()
 }

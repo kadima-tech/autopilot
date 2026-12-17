@@ -1,10 +1,7 @@
-//! Agent tool input read against the contracts, failing with zod-shaped issues as indented JSON, which the planning routes answer with.
-
 use autopilot_contracts::schema::{Issue, PathSegment};
 use autopilot_contracts::{js, Contract};
 use serde_json::{json, Map, Value};
 
-/// A thrown `ZodError`.
 #[derive(Debug)]
 pub struct ZodError(pub String);
 
@@ -27,7 +24,6 @@ fn path_json(path: &[PathSegment]) -> Value {
     )
 }
 
-/// One string bound zod reports, as its issue object.
 pub fn string_bound(path: &[&str], bound: &str, limit: usize) -> Value {
     let (code, word, sign) = if bound == "maximum" { ("too_big", "Too big", "<=") } else { ("too_small", "Too small", ">=") };
     let mut issue = Map::new();
@@ -65,7 +61,6 @@ pub fn zod_error(issues: Vec<Value>) -> anyhow::Error {
     anyhow::Error::new(ZodError(js::stringify_pretty(&Value::Array(issues))))
 }
 
-/// Fields of one input object, read in schema order; each failure is kept.
 pub struct Fields<'a> {
     object: Option<&'a Map<String, Value>>,
     pub issues: Vec<Value>,
@@ -80,7 +75,6 @@ impl<'a> Fields<'a> {
         self.object.and_then(|object| object.get(key))
     }
 
-    /// `z.string().trim().min(min).max(max)`, optional when `optional`.
     pub fn text(&mut self, key: &str, trim: bool, min: usize, max: usize, optional: bool) -> Option<String> {
         let value = self.raw(key);
         let text = match value {
@@ -102,7 +96,6 @@ impl<'a> Fields<'a> {
         Some(text)
     }
 
-    /// As [`Self::text`], with `default` when absent.
     pub fn text_or(&mut self, key: &str, trim: bool, min: usize, max: usize, default: &str) -> String {
         if self.raw(key).is_none() {
             return default.to_string();
@@ -110,7 +103,6 @@ impl<'a> Fields<'a> {
         self.text(key, trim, min, max, false).unwrap_or_default()
     }
 
-    /// `z.boolean().default(default)`.
     pub fn flag(&mut self, key: &str, default: bool) -> bool {
         match self.raw(key) {
             None => default,
@@ -122,7 +114,6 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// A field the contracts define, its issues prefixed with the field's name.
     pub fn contract<T: Contract>(&mut self, key: &str) -> Option<T> {
         let value = self.raw(key).cloned().unwrap_or(Value::Null);
         match autopilot_contracts::parse::<T>(&value) {
@@ -191,7 +182,6 @@ fn issue_json(issue: &Issue, path: &[PathSegment]) -> Value {
     Value::Object(out)
 }
 
-/// Parses a bound message such as "Too big: expected number to be <=8".
 fn bound_of(message: &str) -> Option<(&str, Value, bool)> {
     let rest = message.split_once(": expected ")?.1;
     let (origin, rest) = rest.split_once(' ')?;

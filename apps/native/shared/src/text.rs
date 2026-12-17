@@ -1,7 +1,6 @@
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// `offset` is a caret at a word boundary; in whitespace or punctuation the nearest word before it is selected.
 pub fn word_range_at(text: &str, offset: usize) -> Range<usize> {
     if text.is_empty() {
         return 0..0;

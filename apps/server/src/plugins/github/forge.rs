@@ -34,7 +34,6 @@ pub fn is_github_remote(remote_url: Option<&str>) -> bool {
     url.starts_with(GITHUB_HTTPS) || GITHUB_SSH_PREFIXES.iter().any(|prefix| url.starts_with(prefix))
 }
 
-/// An empty helper first clears inherited helpers (a keychain may hold another account); SSH remotes become HTTPS.
 pub fn github_git_env<'a>(token: &str, base: impl IntoIterator<Item = (&'a str, &'a str)>) -> IndexMap<String, String> {
     let helper = "credential.https://github.com.helper".to_string();
     let mut entries = vec![
@@ -50,7 +49,6 @@ pub fn github_git_env<'a>(token: &str, base: impl IntoIterator<Item = (&'a str, 
     env
 }
 
-/// Allowed methods first, then those whose setting is unknown; never a disallowed one.
 pub fn merge_methods_for(settings: &Value) -> Vec<&'static str> {
     let allowed = [("merge", settings.get("allow_merge_commit")), ("squash", settings.get("allow_squash_merge")), ("rebase", settings.get("allow_rebase_merge"))];
     let mut methods: Vec<&'static str> = allowed.iter().filter(|(_, allow)| *allow == Some(&Value::Bool(true))).map(|(method, _)| *method).collect();
@@ -62,7 +60,6 @@ pub fn merge_methods_for(settings: &Value) -> Vec<&'static str> {
     }
 }
 
-/// GitHub refused the merge method itself, not the pull request, so another may succeed.
 pub fn refuses_merge_method(status: u16, message: &str) -> bool {
     static METHOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)\b(merge commits|squash merges|rebase merges)\b.*\bnot allowed\b|linear history|must not contain merge commits").unwrap());
     (status == 405 || status == 422) && METHOD.is_match(message)
@@ -127,7 +124,6 @@ async fn login_for(http: &dyn Http, api: &str, token: &str) -> Option<String> {
     Some(reply.json().get("login").and_then(Value::as_str).unwrap_or("unknown").to_string())
 }
 
-/// A candidate runs only when the ones before it found nothing.
 pub async fn probe(http: &dyn Http, api: &str, candidates: Vec<BoxFuture<'_, Option<String>>>) -> Option<Identity> {
     for candidate in candidates {
         let Some(token) = candidate.await.filter(|token| !token.is_empty()) else { continue };
@@ -140,7 +136,6 @@ pub async fn probe(http: &dyn Http, api: &str, candidates: Vec<BoxFuture<'_, Opt
 
 static LIVE_IDENTITY: IdentityCache = IdentityCache::new();
 
-/// The install's GitHub credential: the environment, the app's connection, or `gh auth token`.
 pub struct LiveIdentity<'a> {
     pub db: &'a PgPool,
 }
@@ -150,9 +145,7 @@ impl IdentitySource for LiveIdentity<'_> {
         Box::pin(async move {
             let api = rest_api();
             let environment: BoxFuture<'_, Option<String>> = Box::pin(async { ["GITHUB_TOKEN", "GH_TOKEN"].iter().find_map(|name| std::env::var(name).ok().filter(|token| !token.is_empty())) });
-            // A connection that needs reauthorization fails; fall through to the CLI.
             let account: BoxFuture<'_, Option<String>> = Box::pin(async { resolve_credential(self.db, None, &LiveHttp, &Env::default(), js::now_ms()).await.ok().map(|config| config.token) });
-            // `gh auth token` is the supported way to read the CLI's stored token.
             let cli: BoxFuture<'_, Option<String>> = Box::pin(async {
                 let cli = exec_tool("gh", &["auth", "token"], Duration::from_secs(5), &[]).await;
                 cli.ok.then(|| js::trim(&cli.stdout).to_string())
@@ -211,7 +204,6 @@ pub struct GitAuthFailure<'a> {
     pub remote_url: &'a str,
 }
 
-/// Reuses the Issues sync's per-project reconnect marker.
 pub async fn git_auth_failure(db: &PgPool, input: &GitAuthFailure<'_>) -> Result<String, CallError> {
     let failed = |err: sqlx::Error| CallError::new(err.to_string());
     let rows = sqlx::query("select id, config from project_integrations where project_id = $1 and provider = 'github'").bind(input.project_id).fetch_all(db).await.map_err(failed)?;
@@ -331,7 +323,6 @@ impl GitHub<'_> {
         }
     }
 
-    /// Empty for other hosts or when no credential is available.
     async fn git_env(&self, remote_url: Option<&str>) -> IndexMap<String, String> {
         if !is_github_remote(remote_url) {
             return IndexMap::new();
@@ -461,7 +452,6 @@ impl GitHub<'_> {
         Err(format!("GitHub refused to merge pull request #{}: {refused}", js::number(number)))
     }
 
-    /// A pull request is an issue to GitHub, so the reason is an issue comment; the close is a state update.
     async fn close(&self, input: &Value) -> Result<Value, String> {
         let (repo, number) = (&input["repo"], js::to_number(input.get("number")));
         let slug = repo_slug(repo);
@@ -504,7 +494,6 @@ impl GitHub<'_> {
         Ok(comparison(&files, fields.as_object().cloned().unwrap_or_default()))
     }
 
-    /// GitHub's comparison is empty once the base contains the head, so a merged pull request needs this; capped at 300 files.
     async fn change_request_diff(&self, remote_url: &str, number: f64) -> Result<Value, String> {
         let slug = parse_repo_slug(Some(remote_url)).ok_or_else(|| format!("Cannot parse the GitHub repository from \"{remote_url}\""))?;
         let token = self.authenticated().await?;

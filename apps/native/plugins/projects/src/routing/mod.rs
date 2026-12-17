@@ -1,5 +1,3 @@
-//! The control plane's registry is the only implementation of node behaviour; the pane never evaluates a node.
-
 mod canvas;
 mod fields;
 mod form;
@@ -62,7 +60,6 @@ pub struct RoutingPanel {
     status: WriteStatus,
     validation: Option<ValidationReport>,
     dry_run: Option<DryRunReport>,
-    /// Inline config editors, keyed by `node_id:field_key`.
     inputs: HashMap<String, Entity<TextInput>>,
     policy_name: Entity<TextInput>,
     scope_account: Entity<TextInput>,
@@ -119,7 +116,8 @@ impl RoutingPanel {
             input.set_text("Refactor checkout", cx);
             input
         });
-        let mut panel = Self {
+        
+        Self {
             client,
             project_id,
             project_name,
@@ -152,8 +150,7 @@ impl RoutingPanel {
             connect_target: None,
             connect_to: None,
             _observers: Vec::new(),
-        };
-        panel
+        }
     }
 
     pub fn preview(kinds: Vec<NodeKind>, policy: Policy, cx: &mut Context<Self>) -> Self {

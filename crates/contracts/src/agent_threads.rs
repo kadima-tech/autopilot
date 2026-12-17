@@ -1,12 +1,8 @@
-//! Agent threads: one agent asks another a question and gets its reply in a sub-thread; the main conversation keeps only an `agent.thread` line per exchange.
-
 use serde_json::{Map, Value};
 
 use crate::{contract, view};
 
-/// The row a main conversation keeps for one exchange: `{ threadId, exchangeId }`, no message.
 pub const AGENT_THREAD_EVENT: &str = "agent.thread";
-/// The reply as the asking agent's next turn reads it; no transcript shows it.
 pub const AGENT_REPLY_EVENT: &str = "agent.reply";
 
 /// Who takes part in an agent thread.
@@ -87,14 +83,12 @@ pub struct AgentThreadRef {
     pub exchange_id: String,
 }
 
-/// The author an agent's message to another agent carries on its stored row (`payload.from`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentAuthor {
     pub role: AgentPartyKind,
     pub name: String,
 }
 
-/// The agent that wrote a stored message, or `None` when the user (or the platform) did.
 pub fn agent_author(payload: &Map<String, Value>) -> Option<AgentAuthor> {
     let from = payload.get("from")?.as_object()?;
     if from.get("kind").and_then(Value::as_str) != Some("agent") {

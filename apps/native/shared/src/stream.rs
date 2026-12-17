@@ -1,5 +1,3 @@
-//! A reconnect resumes from the last seen seq, so a dropped connection only costs latency.
-
 use crate::api::{ApiClient, ApiError, Snapshot, StoredEvent, Workstream};
 use crate::capture::NoteCapture;
 use serde_json::Value;
@@ -19,7 +17,6 @@ pub enum StreamMessage {
         conversation_id: String,
     },
     Design,
-    /// `event` is the stored row that changed it, when there is one.
     Chat {
         surface: String,
         id: String,
@@ -74,7 +71,6 @@ pub struct SseFrame {
     pub data: String,
 }
 
-/// Incremental `text/event-stream` parser (comments, `id:`, multi-line `data:`).
 #[derive(Debug, Default)]
 pub struct SseParser {
     id: Option<String>,
@@ -119,7 +115,6 @@ pub enum LiveUpdate {
     Disconnected(String),
 }
 
-/// Dropping it stops the reader at its next message or ping (the server pings every 20 s).
 pub struct LiveStream {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -145,7 +140,6 @@ pub fn subscribe(
 ) -> LiveStream {
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = stop.clone();
-    // A missed ping means the connection is dead even if the socket is open.
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(60))
@@ -302,7 +296,6 @@ mod tests {
             Some(StreamMessage::NoteCaptures)
         ));
         assert!(StreamMessage::parse(r#"{"kind":"note-capture"}"#).is_none());
-        // A hint missing its target is malformed, not a different kind.
         assert!(StreamMessage::parse(r#"{"kind":"planning"}"#).is_none());
         assert!(StreamMessage::parse("not json").is_none());
     }

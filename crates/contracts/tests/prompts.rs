@@ -1,5 +1,3 @@
-//! Replays `data/fixtures/prompts.json`: each run's lease `chat` block and composed prompt must be byte-identical.
-
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::DesignHandoffReference;
 use autopilot_contracts::prompt_parts::{compose_prompt, PluginToolUsage, PromptContext, PromptTask, PromptTools, PromptWorkspace};
@@ -42,7 +40,6 @@ fn lease_chats_and_prompts_match_the_typescript() {
             base_branch: text(w, "baseBranch"),
             workstream_branch: text(w, "workstreamBranch"),
         });
-        // As the worker composes a run's prompt: plugin tools are the grants that say how to use them.
         let plugin_tools: Vec<PluginToolUsage> = chat
             .tool_grants
             .iter()

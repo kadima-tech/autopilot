@@ -1,5 +1,3 @@
-//! Depth comes from fill and hairline borders, never shadows.
-
 use crate::theme::{color, theme};
 use gpui::{div, prelude::*, AnyElement, App, Refineable, StyleRefinement, Window};
 
@@ -63,7 +61,6 @@ impl RenderOnce for Panel {
             Surface::Well => base.line_soft,
             _ => base.line,
         };
-        // The caller's styles are applied after these defaults.
         let mut el = div()
             .flex()
             .flex_col()

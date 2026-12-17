@@ -1,5 +1,3 @@
-//! The Head of Product's reads: the overview, its delegations and its chat projection.
-
 use std::collections::HashSet;
 
 use autopilot_contracts::chat::{
@@ -50,7 +48,6 @@ fn supervisor_initiative(initiative: &InitiativeView) -> SupervisorInitiative {
     }
 }
 
-/// Newest first; reports are source events matched to `pm_reports` by their key.
 async fn reports(db: &PgPool, project_id: &str) -> anyhow::Result<Vec<SupervisorReport>> {
     let rows = sqlx::query(
         "with reported as materialized (
@@ -82,7 +79,6 @@ async fn reports(db: &PgPool, project_id: &str) -> anyhow::Result<Vec<Supervisor
     Ok(reports)
 }
 
-/// Whether a project's newest report certifies its current health.
 fn coverage(reports: &[SupervisorReport], work: &[&Value]) -> SupervisorCoverage {
     let newest = reports.first().map(|report| report.report.occurred_at.as_str()).filter(|at| !at.is_empty());
     let Some(parsed) = newest.and_then(js::parse_date_ms) else { return SupervisorCoverage::Missing };
@@ -126,14 +122,12 @@ async fn delegations(db: &PgPool) -> anyhow::Result<Vec<Value>> {
             delegation.insert("projectName".into(), json!(row.try_get::<String, _>("name")?));
             delegation.insert("createdAt".into(), json!(iso(row.try_get("created_at")?)));
             delegation.insert("state".into(), json!(state));
-            // A completed PM turn is a response, never a completed engineering outcome.
             delegation.insert("response".into(), json!(summary.or(error)));
             Ok(Value::Object(delegation))
         })
         .collect()
 }
 
-/// The Head of Product and the voice agent are one conversation each, so they belong to the default profile; other profiles are refused their routes.
 pub const SUPERVISOR_PROFILE: &str = autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
 
 pub async fn overview(db: &PgPool) -> anyhow::Result<Value> {
@@ -177,7 +171,6 @@ pub async fn overview(db: &PgPool) -> anyhow::Result<Value> {
             stage: project.try_get::<Option<String>, _>("stage")?.unwrap_or_default(),
             conversation_id,
             conditions,
-            // Work executing or about to, not everything still in play.
             active_work: work.iter().filter(|view| matches!(view["presentation"]["state"].as_str(), Some("working" | "queued"))).count() as i64,
             reports,
             source_at,
@@ -203,7 +196,6 @@ pub async fn overview(db: &PgPool) -> anyhow::Result<Value> {
 }
 
 
-/// The agent's work folds into intent-only activity like a PM chat.
 struct SupervisorProjection;
 
 impl ChatProjection for SupervisorProjection {
@@ -236,7 +228,6 @@ impl ChatProjection for SupervisorProjection {
             author: None,
         };
         if row.kind == AGENT_THREAD_EVENT {
-            // One line per question the Head of Product asked a PM; the thread fills in when the page is read.
             entry.kind = ChatEntryKind::Widget;
             entry.event_type = Some(row.kind.clone());
             entry.widget = Some(ChatWidget { kind: WidgetKind::AgentThread, data: json!({ "threadId": text("threadId"), "exchangeId": text("exchangeId") }) });
@@ -254,7 +245,6 @@ impl ChatProjection for SupervisorProjection {
     }
 }
 
-/// The newest page of the Head of Product's chat ends with the unresolved escalations, as live views of the PM reports they come from.
 pub async fn chat_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, turn_running: bool) -> anyhow::Result<(Value, bool)> {
     let mut types = vec!["user.message", "agent.message", AGENT_THREAD_EVENT];
     types.extend(INTENT_ACTIVITY_TYPES);

@@ -19,7 +19,6 @@ async fn require_project(db: &PgPool, project_id: &str) -> Result<()> {
     found.map(|_| ()).ok_or_else(|| thrown(PROJECT_NOT_FOUND))
 }
 
-/// Never the canvas or agent conversations; PM threads first so Planning lands on the overview.
 pub async fn overview(db: &PgPool, project_id: &str) -> Result<Value> {
     require_project(db, project_id).await?;
     let conversations: Vec<Value> = sqlx::query(
@@ -70,7 +69,6 @@ pub async fn create(db: &PgPool, project_id: &str, body: &Value) -> Result<Value
     Ok(json!({ "id": id, "projectId": project_id, "title": row.try_get::<String, _>("title")?, "updatedAt": iso(row.try_get("updated_at")?) }))
 }
 
-/// One per project, or per design ticket; `fresh` replaces a ticket's so no harness session resumes and its run tokens stop working.
 pub async fn open_canvas(db: &PgPool, project_id: &str, body: &Value) -> Result<Value> {
     let mut fields = Fields::new(Some(body));
     let title = fields.text_or("title", true, 1, 160, "Design canvas");
@@ -134,11 +132,9 @@ async fn canvas_conversation(db: &PgPool, project_id: &str, title: &str) -> Resu
     sqlx::query(&find).bind(project_id).fetch_optional(db).await?.ok_or_else(|| thrown("Could not open the canvas agent's conversation."))
 }
 
-/// Stored under `configuration.planning`, then the `projects` hint.
 pub async fn save_settings(db: &PgPool, project_id: &str, body: Option<&Value>) -> Result<PlanningSettings> {
     let mut settings: PlanningSettings = tool_input::parse(body)?;
     require_project(db, project_id).await?;
-    // A harness the project does not allow is dropped, or every investigation and PM turn would keep asking for it.
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id=$1").bind(project_id).fetch_one(db).await?;
     let policy = autopilot_contracts::views::project_harness_policy(&crate::db::stored_json(&configuration.unwrap_or(Value::Null)));
     let allowed = |adapter: &Option<String>| adapter.as_deref().is_none_or(|adapter| adapter.is_empty() || autopilot_contracts::views::project_allows_harness(&policy, adapter));

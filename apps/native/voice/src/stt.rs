@@ -34,7 +34,6 @@ pub fn unload() {
     *LOADED.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// Audio never leaves memory.
 pub struct OfflineStt {
     pub root: Option<PathBuf>,
     pub engine: SttEngine,
@@ -96,7 +95,6 @@ impl Drop for PrivateWav {
     }
 }
 
-/// Runs through `sh` with a 16-bit mono WAV path as its last argument; stdout is the transcript.
 pub struct CommandStt {
     pub command: Option<String>,
     pub dir: PathBuf,
@@ -138,7 +136,6 @@ impl SpeechToText for CommandStt {
     }
 }
 
-/// Sending audio to the provider is a later step.
 pub struct ApiKeyStt(pub SttProvider);
 
 impl SpeechToText for ApiKeyStt {
@@ -184,11 +181,9 @@ pub mod apple {
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use std::time::Duration;
 
-    /// The wake phrase, the models and the reply voice are English.
     const LOCALE: &str = "en-US";
     const ANSWER_WITHIN: Duration = Duration::from_secs(30);
     const DECIDE_WITHIN: Duration = Duration::from_secs(120);
-    /// `kAFAssistantErrorDomain` "No speech detected".
     const NO_SPEECH: isize = 1110;
 
     const DICTATION_DISABLED: (&str, isize) = ("kLSRErrorDomain", 201);

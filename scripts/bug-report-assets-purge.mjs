@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Usage and the --execute steps: docs/bug-report-store.md. Without --execute it changes nothing on GitHub or in the store.
-
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,7 +40,6 @@ function run(command, args, options = {}) {
 
 const git = (mirror, ...args) => run("git", ["--git-dir", mirror, ...args]);
 
-/** `gh api --paginate` over a list endpoint, one compact JSON object per item. */
 function ghList(endpoint, jq) {
   return run("gh", ["api", "--paginate", endpoint, "--jq", `.[] | ${jq}`])
     .split("\n")
@@ -60,12 +57,10 @@ function mirrorRefs(args) {
   try {
     git(mirror, "config", "--unset-all", "remote.origin.fetch");
   } catch {
-    // Already unset on an earlier run.
   }
   for (const ref of git(mirror, "for-each-ref", "--format=%(refname)", "refs/remotes").split("\n").filter(Boolean)) {
     git(mirror, "update-ref", "-d", ref);
   }
-  // The branch in full first, so its screenshots can be copied; other refs without blobs.
   const branch = git(mirror, "ls-remote", "origin", `refs/heads/${args.branch}`).trim();
   if (branch) git(mirror, "fetch", "--quiet", "origin", `+refs/heads/${args.branch}:refs/assets`);
   git(mirror, "fetch", "--quiet", "--prune", "--filter=blob:none", "origin", "+refs/heads/*:refs/o/heads/*", "+refs/tags/*:refs/o/tags/*", "+refs/pull/*:refs/o/pull/*");
@@ -226,7 +221,6 @@ function supportRequest(inv) {
   ].join("\n");
 }
 
-/** Replace each screenshot link in a body; `target(link)` gives the new URL, or null to withdraw the image. */
 function rewriteBody(body, links, target) {
   let next = String(body ?? "");
   for (const link of links) {
@@ -350,7 +344,6 @@ writeFileSync(path.join(args.out, "inventory.md"), markdownInventory(inv));
 writeFileSync(path.join(args.out, "plan.md"), plan(args, inv, store));
 writeFileSync(path.join(args.out, "support-request.md"), supportRequest(inv));
 
-// The dry run's proof that every rewrite would remove every link.
 const unresolved = inv.linked.filter((item) => {
   const body = item.links.map((l) => `![Screenshot of the reported screen](${l.url})`).join("\n");
   const next = rewriteBody(body, item.links, (link) => (store ? `${store}${STORE_PATH}/dry-run-${link.path.split("/").pop()}` : null));

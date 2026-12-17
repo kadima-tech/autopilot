@@ -31,7 +31,6 @@ pub use context::{AdapterContext, AdapterResult, RunCredential, RunSink, Task, T
 pub use env::Env;
 pub use harness::{WorkerHarness, WorkerPlugin};
 
-/// The message and its causes.
 pub fn error_text(err: &anyhow::Error) -> String {
     format!("{err:#}")
 }

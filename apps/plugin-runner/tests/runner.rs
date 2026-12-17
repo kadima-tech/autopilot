@@ -1,5 +1,3 @@
-//! The probe plugin (`tests/probe`, built by `scripts/wasm-plugins.mjs`) tries each of the sandbox's walls.
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -39,7 +37,6 @@ impl Runner {
         writeln!(self.writer, "{message}").unwrap();
     }
 
-    /// Ask the runner something, answering its storage requests meanwhile.
     fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next;
         self.next += 1;
@@ -90,7 +87,6 @@ impl Drop for Runner {
     }
 }
 
-/// The probe component, or `None` (and the test skips) when it has not been built here.
 fn probe() -> Option<PathBuf> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/probe/probe.wasm");
     if path.exists() {

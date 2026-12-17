@@ -22,7 +22,6 @@ use crate::adapter::sandbox_config;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// `true` for the refresh callback: the app-server just rejected its token, so a cached one would fail again.
 pub type Mint = Arc<dyn Fn(bool) -> BoxFuture<'static, MintResult> + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq)]

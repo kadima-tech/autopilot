@@ -14,14 +14,12 @@ fn adapter(harness: &Harness) -> &str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessDraft {
     pub allowed: Vec<String>,
-    /// Empty is "Auto — first allowed harness".
     pub default_harness: String,
     pub accounts: BTreeMap<String, String>,
     pub models: BTreeMap<String, String>,
     pub auto_route_models: bool,
     pub harness_fallback: bool,
     pub auto_approve_tools: bool,
-    /// `""` is the explicit API-credits default; the other value is `subscription`.
     pub billing_mode: String,
 }
 
@@ -40,7 +38,6 @@ impl Default for HarnessDraft {
     }
 }
 
-/// An unset policy allows every harness, so the draft lists every known one, offline or not.
 fn initial_allowed(policy: &HarnessPolicy, known: &[String]) -> Vec<String> {
     let raw: Vec<String> = match &policy.allowed {
         Some(list) => list.clone(),
@@ -109,7 +106,6 @@ impl HarnessDraft {
             .then_some(self.default_harness.as_str())
     }
 
-    /// With none assigned, the harness's first account in `options` is the one the control plane uses.
     pub fn selected(
         &self,
         option: &HarnessInstanceOption,
@@ -127,7 +123,6 @@ impl HarnessDraft {
         }
     }
 
-    /// Unchecking works only on the selected account, so clicking a sibling never disables the harness.
     pub fn toggle(
         &mut self,
         option: &HarnessInstanceOption,
@@ -227,7 +222,6 @@ pub fn unsupported_models(
         .collect()
 }
 
-/// A temporary outage must not erase the policy: offline harnesses and their accounts are kept.
 pub fn save(
     configuration: &Map<String, Value>,
     draft: &HarnessDraft,
@@ -282,7 +276,6 @@ pub fn save(
     next.insert("harnessModels".into(), json!(models));
     next.insert("autoRouteModels".into(), json!(draft.auto_route_models));
     next.insert("harnessFallback".into(), json!(draft.harness_fallback));
-    // A dropped pin would otherwise keep every investigation and PM turn asking for a disallowed harness.
     if let Some(Value::Object(planning)) = next.get_mut("planning") {
         for (adapter_key, model_key) in [("workerAdapter", "workerModel"), ("adapter", "model")] {
             let pinned = planning.get(adapter_key).and_then(Value::as_str).map(str::to_owned);
@@ -296,7 +289,6 @@ pub fn save(
         AUTO_APPROVE_TOOLS_KEY.into(),
         json!(draft.auto_approve_tools),
     );
-    // Stored by removing the key, so a project never carries an ambiguous billing value.
     next.remove("billing");
     if draft.billing_mode == "subscription" || draft.billing_mode == "credits" {
         next.insert("billingMode".into(), json!(draft.billing_mode));
@@ -340,7 +332,6 @@ pub fn setting_label(key: &str) -> &'static str {
     }
 }
 
-/// Compared whole, offline harnesses included, so an override disabling an offline harness survives.
 fn draft_value(draft: &HarnessDraft, key: &str) -> Value {
     match key {
         "allowedHarnesses" => json!(sorted(&draft.allowed)),
@@ -399,7 +390,6 @@ pub fn reset_key(draft: &mut HarnessDraft, key: &str, inherited: &HarnessPolicy,
     }
 }
 
-/// A setting equal to the inherited value is removed, which is how Reset is saved.
 pub fn save_overrides(
     stored: &Map<String, Value>,
     inherited: &HarnessPolicy,
@@ -426,7 +416,6 @@ pub fn save_overrides(
             .collect();
         next.insert(key.into(), json!(differing));
     }
-    // "API credits" is the built-in default; an override to it is stored explicitly.
     if overridden.contains(&"billingMode") {
         next.insert(
             "billingMode".into(),
@@ -691,7 +680,6 @@ mod tests {
 
     #[test]
     fn a_disabled_harness_stays_disabled_when_saved_while_it_is_offline() {
-        // Codex is listed but not ready after a restart; the project disabled it earlier.
         let mut codex = harness("codex", "codex", &["prof_gpt"]);
         codex.status = "missing".into();
         let list = [harness("claude", "claude", &["prof_home"]), codex];
@@ -738,7 +726,6 @@ mod tests {
         let builtin = HarnessPolicy::default();
         let mut draft = HarnessDraft::initial(&builtin, &known);
         let (next, _) = save_overrides(&Map::new(), &builtin, &draft, &ready, &known);
-        // No empty account or model map is sent: the API refuses those.
         assert!(!next.contains_key("allowedHarnesses"));
         assert!(!next.contains_key("harnessAccounts"));
         assert!(!next.contains_key("harnessModels"));

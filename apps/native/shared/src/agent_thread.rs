@@ -1,5 +1,3 @@
-//! A main conversation shows one line per exchange, never what the agents said.
-
 use crate::chat::ChatEntry;
 use crate::present::Tone;
 pub use autopilot_contracts::agent_threads::{AgentExchangeStatus, AgentThreadMessage, AgentThreadRole, AgentThreadView};
@@ -13,7 +11,6 @@ pub fn thread_view(entry: &ChatEntry) -> Option<AgentThreadView> {
     serde_json::from_value(entry.widget.as_ref()?.data.clone()).ok()
 }
 
-/// `Head of Product ↔ Atlas PM`.
 pub fn parties(view: &AgentThreadView) -> String {
     format!("{} ↔ {}", view.asker.name, view.answerer.name)
 }
@@ -35,17 +32,14 @@ pub fn state_tone(status: AgentExchangeStatus) -> Tone {
     }
 }
 
-/// `Head of Product asked Atlas PM a question`.
 pub fn line(view: &AgentThreadView) -> String {
     format!("{} asked {} a question", view.asker.name, view.answerer.name)
 }
 
-/// `ATLAS PM · AGENT`, never `YOU`.
 pub fn speaker(message: &AgentThreadMessage) -> String {
     crate::chat::labels::agent_label(&message.from.name)
 }
 
-/// Oldest first, the one this line stands for marked.
 pub fn messages(view: &AgentThreadView) -> impl Iterator<Item = (&AgentThreadMessage, bool)> {
     view.messages.iter().map(|message| (message, message.exchange_id == view.exchange_id))
 }

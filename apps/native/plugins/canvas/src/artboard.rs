@@ -1,5 +1,3 @@
-//! Marks are made once per layout and painted at the zoom's scale, so zooming never re-lays out or hit-tests thousands of elements.
-
 use crate::design::layout::{self, clips, rect_of, Boxed, Measure};
 use crate::design::{glyph, Align, Colour, Face, Kind, Node, Tokens};
 use autopilot_ui::images::Picture;
@@ -123,7 +121,6 @@ enum Mark {
     Shadow {
         area: Area,
         radius: f32,
-        /// Offset down, blur, and opacity.
         kind: (f32, f32, f32),
     },
     Fill {
@@ -131,7 +128,6 @@ enum Mark {
         radius: f32,
         colour: Rgba,
     },
-    /// Inside the edge; sides are top, right, bottom, left.
     Edge {
         area: Area,
         radius: f32,
@@ -155,7 +151,6 @@ enum Mark {
         ink: Rgba,
         text: SharedString,
     },
-    /// `src` is looked up when it is drawn.
     Picture {
         area: Area,
         radius: f32,
@@ -168,7 +163,6 @@ enum Mark {
 }
 
 impl Art<'_> {
-    /// For the space around a screen whose shape differs from the sheet's, so a dark app is not framed in white bands.
     pub fn backdrop(&self) -> Option<Rgba> {
         self.colour(self.root.fill.as_deref())
     }
@@ -261,7 +255,6 @@ impl Art<'_> {
         if clip {
             out.push(Mark::Unclip);
         }
-        // Drawn over the content and inside the edge, so it never moves it.
         if let Some(stroke) = self.colour(node.stroke.as_deref()) {
             if node.stroke_width > 0. {
                 out.push(Mark::Edge {
@@ -310,7 +303,6 @@ fn paint(
     let font = window.text_style().font();
     let mut masks: Vec<ContentMask<Pixels>> = vec![window.content_mask()];
     for mark in marks {
-        // Skipping what is outside the window or a clip means a deep zoom shapes only the text that is seen.
         let shown = masks.last().map(|mask| mask.bounds).unwrap_or_default();
         let clipped = masks.len() > 1;
         let under = |window: &mut Window, f: &mut dyn FnMut(&mut Window)| {

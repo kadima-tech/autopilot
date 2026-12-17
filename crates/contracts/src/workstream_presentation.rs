@@ -1,5 +1,3 @@
-//! How a workstream is presented: its state, sidebar group, whether it is active or needs the user, and the "This run stopped." banner.
-
 use crate::change_request::{change_request_readiness, ChangeRequestReadiness, ChangeRequestStatus};
 use crate::domain::{PushRefusalKind, RunStatus};
 
@@ -81,7 +79,6 @@ pub enum SidebarGroup {
     Archived,
 }
 
-/// The workstream statuses that are still in play: not finished, not backlog.
 pub const ACTIVE_WORKSTREAM_STATUSES: &[&str] = &["queued", "running", "in_progress", "needs_action", "ready_for_review", "ready_to_merge"];
 
 /// A CI reading of the branch, as the control plane last observed it.
@@ -107,7 +104,6 @@ pub struct PresentationInput {
     pub ci: Option<CiObservation>,
     pub attention_count: i64,
     pub latest_run_status: Option<String>,
-    /// An investigation: it has no branch or change request, and finishes by reporting its findings.
     pub investigation: bool,
 }
 
@@ -202,13 +198,11 @@ fn sidebar_group(input: &PresentationInput) -> SidebarGroup {
 pub struct AutoArchiveInput {
     pub status: String,
     pub archived: bool,
-    /// Someone archived or restored it since it last finished; a later merge or integration makes it finished again.
     pub archive_decided: bool,
     pub live_run: bool,
     pub unpushed: bool,
     pub open_change: bool,
     pub change_closed: bool,
-    /// The forge reports its change request merged, even before the local mirror has caught up.
     pub change_merged: bool,
     pub attention_count: i64,
 }
@@ -238,7 +232,6 @@ pub fn auto_archive_reason(input: &AutoArchiveInput) -> Option<&'static str> {
     None
 }
 
-/// Whether a forge reading says the change request was merged.
 pub fn change_merged(state: Option<&str>, merged: bool) -> bool {
     merged || state.is_some_and(|state| state.eq_ignore_ascii_case("merged"))
 }
@@ -306,7 +299,6 @@ fn workstream_state(input: &PresentationInput) -> WorkstreamState {
     match readiness {
         ChangeRequestReadiness::Blocked => WorkstreamState::Blocked,
         ChangeRequestReadiness::Ready => WorkstreamState::ReadyToMerge,
-        // A branch merged locally, with no change request, is ready once the run says so.
         _ if input.pr_number.is_none() && input.pr_url.is_none() && input.status == "ready_to_merge" => WorkstreamState::ReadyToMerge,
         _ => WorkstreamState::InReview,
     }
@@ -325,7 +317,6 @@ pub fn workstream_presentation(input: &PresentationInput) -> WorkstreamPresentat
     }
 }
 
-/// `WORKSTREAM_STATE_LABELS`, for the constants fixture.
 pub fn workstream_state_labels() -> serde_json::Value {
     serde_json::Value::Object(
         WorkstreamState::ALL

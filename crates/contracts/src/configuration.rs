@@ -1,5 +1,3 @@
-//! Configuration requested from the conversation; the value itself is never part of this contract.
-
 use crate::{contract, view};
 
 #[contract]
@@ -33,10 +31,8 @@ pub enum ConfigurationStatus {
 
 pub const CONFIGURATION_STATUSES: &[&str] = ConfigurationStatus::WIRE;
 
-/// The longest value the protected reply accepts.
 pub const MAX_CONFIGURATION_VALUE: usize = 16 * 1024;
 
-/// The only value the transcript ever shows for a stored secret.
 pub const CONFIGURATION_MASK: &str = "••••••••";
 
 #[view]
@@ -81,7 +77,6 @@ pub fn configuration_status_label(status: ConfigurationStatus, required: bool) -
     }
 }
 
-/// The status line a request card shows after the value exists.
 pub fn configuration_indicator(request: &ConfigurationRequestView) -> String {
     if request.status != ConfigurationStatus::Set {
         return configuration_status_label(request.status, false).to_string();

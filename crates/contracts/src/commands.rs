@@ -1,5 +1,3 @@
-//! Commands: every write a client sends to `/api/commands`, and the schema each one is validated against.
-
 use serde_json::{Map, Value};
 
 use crate::attachments::MAX_ATTACHMENTS;
@@ -1226,7 +1224,6 @@ pub struct ChatDecide {
 }
 
 payloads! {
-    /// One command: `{ type, payload }`.
     CommandInput, schema: command_payload_schema, parse: parse_command, unknown: "Unknown command: {}",
     {
         "task.create" => TaskCreate(TaskCreate),

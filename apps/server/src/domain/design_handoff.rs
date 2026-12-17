@@ -1,5 +1,3 @@
-//! The pinned design a design-gated ticket's worker is handed at kick-off, materialised under `.autopilot/design` in the worktree.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -14,14 +12,11 @@ use crate::db::node_row;
 use crate::domain::project_task_start::design_skip_from_row;
 
 const SCRATCH_PATTERN: &str = ".autopilot/";
-/// The run state a design-gated ticket ends in when its design cannot be handed over.
 pub const DESIGN_MISSING: &str = "design_missing";
 const RECOVERY: &str = "Re-attach the approved pinned spec from its design ticket, or clear Needs design, before starting a worker.";
 
-/// The lease is never granted; the run is recorded with `code` (`design_missing`) and `message`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesignMissing {
-    /// `missing`, `unpinned` or `unreadable`.
     pub kind: &'static str,
     pub message: String,
     pub code: String,
@@ -103,7 +98,6 @@ async fn one(db: &PgPool, sql: &str, binds: &[&str]) -> sqlx::Result<Option<Row>
     Ok(query.fetch_optional(db).await?.as_ref().map(node_row))
 }
 
-/// Why a ticket with no resolvable pin still may not start, or `None` when it is not design-gated.
 async fn unpinned_gate(db: &PgPool, ticket: &Row) -> sqlx::Result<Option<DesignMissing>> {
     if present(ticket, "kind").unwrap_or_else(|| "feature".into()) == "design" {
         return Ok(None);
@@ -149,7 +143,6 @@ fn unreadable_reference(version_id: Option<&str>, review_id: Option<&str>, detai
     DesignMissing::new(kind, format!("this ticket has a pinned design reference{reference}, but {detail} {RECOVERY}"))
 }
 
-/// The HTML of the option the reviewer chose, when the pinned spec is written text.
 async fn chosen_mock(db: &PgPool, review_id: &str, spec: &Map<String, Value>) -> sqlx::Result<Option<String>> {
     if spec.get("format").and_then(Value::as_str) == Some("html") {
         return Ok(None);
@@ -174,7 +167,6 @@ async fn chosen_mock(db: &PgPool, review_id: &str, spec: &Map<String, Value>) ->
     Ok(None)
 }
 
-/// The one approved, pinned spec attached to a feature ticket.
 async fn resolve_pinned_design(db: &PgPool, project_task_id: &str) -> sqlx::Result<Result<Option<ResolvedPinnedDesign>, DesignMissing>> {
     let Some(ticket) = one(db, "select * from project_tasks where id = $1", &[project_task_id]).await? else { return Ok(Ok(None)) };
 
@@ -322,7 +314,6 @@ pub fn approved_design_reaches_engineering(workflow: &ProjectWorkflow, source_no
     })
 }
 
-/// The Design node for a review's own gates and stages, the Canvas node for a proposal approved on a ticket's canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovedBy {
     Design,
@@ -338,7 +329,6 @@ impl ApprovedBy {
     }
 }
 
-/// The approval is already committed: a failed delivery is logged and leaves the ticket in the backlog.
 pub async fn announce_design_approved(reach: &crate::domain::hosted_commands::Reach<'_>, review_id: &str, by: ApprovedBy) {
     if let Err(error) = deliver_design_approved(reach, review_id, by).await {
         println!("[design] design.approved for {review_id} could not be delivered: {error:#}");
@@ -370,7 +360,6 @@ async fn deliver_design_approved(reach: &crate::domain::hosted_commands::Reach<'
     crate::domain::workflow_dispatch::deliver_workflow_event(reach, None, &event).await.map(drop)
 }
 
-/// Some node that sends approved designs reaches engineering; with none, from the entry.
 pub fn workflow_hands_approved_designs_to_engineering(workflow: &ProjectWorkflow) -> bool {
     let sources: Vec<&str> = workflow.nodes.iter().filter(|node| node_emits(node, "design.approved")).map(|node| node.id.as_str()).collect();
     if sources.is_empty() {
@@ -396,7 +385,6 @@ async fn approved_design_reaches_engineering_for(db: &PgPool, project_task_id: &
     ))
 }
 
-/// `.autopilot/` is platform input: keep it out of a harness that commits on its own.
 async fn exclude_scratch_dir(worktree: &Path) {
     let Ok(output) = tokio::process::Command::new("git").args(["rev-parse", "--git-common-dir"]).current_dir(worktree).output().await else { return };
     if !output.status.success() {
@@ -447,7 +435,6 @@ fn relative(root: &Path, file: &Path) -> String {
     file.strip_prefix(root).unwrap_or(file).display().to_string()
 }
 
-/// Without a worktree (a forge workspace) and with `include_body`, the design travels inline under relative paths.
 pub async fn prepare_design_handoff(
     db: &PgPool,
     project_task_id: Option<&str>,
@@ -508,7 +495,6 @@ pub async fn prepare_design_handoff(
     Ok(Ok(Some(reference)))
 }
 
-/// A ticket without a pinned design keeps exactly the task it had.
 pub async fn build_worker_kickoff_task(
     db: &PgPool,
     project_task_id: Option<&str>,

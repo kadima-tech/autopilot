@@ -1,20 +1,14 @@
-//! The design canvas: one document per project that the user and the agent edit with the same operation batches.
-
 use crate::canvas_design::{self as design, child, parse_id, Issue};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
-/// A frame's minimum footprint; a taller design stretches it ([`frame_size`]).
 pub const FRAME_WIDTH: f64 = 240.0;
 pub const FRAME_HEIGHT: f64 = 206.0;
 pub const FRAME_TAG: f64 = 26.0;
-/// The space left beside a frame that had to be moved off another.
 pub const FRAME_GAP: f64 = 40.0;
 pub const FRAME_STEP_X: f64 = FRAME_WIDTH + FRAME_GAP;
-/// Vertical step between rows of frames: room under each for its label.
 pub const FRAME_STEP_Y: f64 = 263.0;
-/// Where the first room starts, and the gap left above a new room.
 pub const CANVAS_ORIGIN: (f64, f64) = (60.0, 120.0);
 pub const ROOM_GAP: f64 = 140.0;
 pub const ROW_LENGTH: usize = 4;
@@ -25,10 +19,8 @@ pub const MAX_NOTE: usize = 400;
 pub const MAX_HTML: usize = 200_000;
 pub const MAX_IMAGE: usize = 2_000_000;
 pub const MAX_OPS: usize = 200;
-/// Versions kept per canvas.
 pub const HISTORY_LIMIT: usize = 80;
 
-/// A number written as JavaScript would: whole numbers without a fraction.
 mod js_number {
     use serde::Serializer;
 
@@ -46,11 +38,9 @@ mod js_number {
 pub struct CanvasFrame {
     pub id: String,
     pub room: String,
-    /// The screen's name, shown on the frame's tag.
     pub name: String,
     pub heading: String,
     pub detail: String,
-    /// The frame's primary action label; its link is `next`.
     pub action: String,
     pub next: Option<String>,
     #[serde(serialize_with = "js_number::serialize")]
@@ -58,16 +48,12 @@ pub struct CanvasFrame {
     #[serde(serialize_with = "js_number::serialize")]
     pub y: f64,
     pub note: String,
-    /// Frames of one round sharing this id are one proposal; empty or absent is a proposal by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<String>,
     pub style: String,
     pub kind: String,
-    /// A full HTML page, for `kind: "html"`.
     pub html: String,
-    /// An image URL or data URI, for `kind: "image"`.
     pub image: String,
-    /// The screen as elements, for `kind: "design"`.
     pub design: Option<Value>,
     pub author: String,
 }
@@ -101,20 +87,14 @@ impl Default for CanvasFrame {
 pub struct CanvasRoom {
     pub id: String,
     pub title: String,
-    /// What the direction is about, in a sentence or two.
     pub brief: String,
     pub role: String,
-    /// The feature a proposal is a direction for; directions for one feature are alternatives.
     pub feature: String,
-    /// The app room a proposal is for. Absent: the project's first app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
-    /// For an app room: the project application it shows. Absent: the project's first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub application: Option<String>,
-    /// The direction made current among its feature's alternatives.
     pub current: bool,
-    /// The direction has been added to the app room.
     pub merged: bool,
     pub author: String,
 }
@@ -141,12 +121,9 @@ impl Default for CanvasRoom {
 pub struct PendingChange {
     pub id: String,
     pub summary: String,
-    /// The operations, as [`parse_ops`] cleaned them.
     pub ops: Vec<Value>,
-    /// The revision the change was made against; a later one needs a refresh first.
     pub base_revision: i64,
     pub created_at: String,
-    /// Who made it; older changes, without one, are the agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
 }
@@ -178,7 +155,6 @@ pub struct CanvasVersion {
     pub frames: Vec<CanvasFrame>,
 }
 
-/// A refusal worded for whoever made the change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasError(pub String);
 
@@ -196,12 +172,10 @@ pub fn empty_canvas(project_id: &str, now: &str) -> CanvasDoc {
     CanvasDoc { project_id: project_id.into(), revision: 0, rooms: Vec::new(), frames: Vec::new(), pending: None, updated_at: now.into() }
 }
 
-/// Entries of a stored list that still read; the rest are dropped.
 pub fn lenient_list<T: for<'de> Deserialize<'de>>(value: Option<&Value>) -> Vec<T> {
     value.and_then(Value::as_array).into_iter().flatten().filter_map(|entry| serde_json::from_value(entry.clone()).ok()).collect()
 }
 
-/// Read a stored document leniently: what is malformed is dropped, never fatal.
 pub fn read_canvas(project_id: &str, value: &Value, now: &str) -> CanvasDoc {
     let mut doc = empty_canvas(project_id, now);
     if !value.is_object() {
@@ -217,7 +191,6 @@ pub fn read_canvas(project_id: &str, value: &Value, now: &str) -> CanvasDoc {
     doc
 }
 
-/// [`FRAME_WIDTH`] wide and as tall as the design's page scaled to that width, never under [`FRAME_HEIGHT`].
 pub fn frame_size(kind: &str, design: Option<&Value>) -> (f64, f64) {
     let page = design.filter(|_| kind == "design");
     let tall = match page.map(|page| (page["width"].as_f64(), page["height"].as_f64())) {
@@ -231,7 +204,6 @@ fn size_of(frame: &CanvasFrame) -> (f64, f64) {
     frame_size(&frame.kind, frame.design.as_ref())
 }
 
-/// How far frames may overlap and still count as side by side.
 const OVERLAP_SLACK: f64 = 12.0;
 
 fn covers(a: &CanvasFrame, b: &CanvasFrame) -> bool {
@@ -239,7 +211,6 @@ fn covers(a: &CanvasFrame, b: &CanvasFrame) -> bool {
     a.x + OVERLAP_SLACK < b.x + bw && b.x + OVERLAP_SLACK < a.x + aw && a.y + OVERLAP_SLACK < b.y + bh && b.y + OVERLAP_SLACK < a.y + ah
 }
 
-/// Moves frame `index` right only while it covers one of `others`.
 fn clear_spot(frames: &mut [CanvasFrame], index: usize, others: &[usize]) {
     loop {
         let frame = &frames[index];
@@ -251,7 +222,6 @@ fn clear_spot(frames: &mut [CanvasFrame], index: usize, others: &[usize]) {
     }
 }
 
-/// The lowest edge of what is on the canvas, so a new room starts below it.
 fn bottom(frames: &[CanvasFrame]) -> f64 {
     if frames.is_empty() {
         return CANVAS_ORIGIN.1 - ROOM_GAP;
@@ -259,7 +229,6 @@ fn bottom(frames: &[CanvasFrame]) -> f64 {
     frames.iter().map(|frame| frame.y + size_of(frame).1).fold(f64::MIN, f64::max)
 }
 
-/// Where the next frame of `room` goes when the operation gives no position.
 pub fn next_slot(frames: &[CanvasFrame], room: &str) -> (f64, f64) {
     let members: Vec<&CanvasFrame> = frames.iter().filter(|frame| frame.room == room).collect();
     if members.is_empty() {
@@ -271,7 +240,6 @@ pub fn next_slot(frames: &[CanvasFrame], room: &str) -> (f64, f64) {
     (left + (index % ROW_LENGTH) as f64 * FRAME_STEP_X, top + (index / ROW_LENGTH) as f64 * FRAME_STEP_Y)
 }
 
-/// The app room a room belongs to: an app room is its own; a proposal's is the one it names, else the first.
 pub fn app_room_of<'a>(rooms: &'a [CanvasRoom], room: &'a CanvasRoom) -> Option<&'a CanvasRoom> {
     if room.role == "app" {
         return Some(room);
@@ -281,7 +249,6 @@ pub fn app_room_of<'a>(rooms: &'a [CanvasRoom], room: &'a CanvasRoom) -> Option<
     named.or_else(|| apps.next())
 }
 
-/// Feature directions are lettered A, B, C… in the order they were added.
 pub fn room_stamp(rooms: &[CanvasRoom], room: &CanvasRoom) -> String {
     if room.role == "app" {
         return "App".into();
@@ -430,7 +397,6 @@ fn op_fields(op: &str) -> Option<Vec<(&'static str, Check, bool)>> {
     })
 }
 
-/// One operation, checked: its known fields cleaned, any others dropped.
 pub fn parse_op(value: &Value, path: &[String]) -> Result<Value, Issue> {
     let object = value.as_object().ok_or_else(|| Issue::new(path, "Expected an operation object"))?;
     let op = object.get("op").and_then(Value::as_str).unwrap_or_default();
@@ -449,7 +415,6 @@ pub fn parse_op(value: &Value, path: &[String]) -> Result<Value, Issue> {
     Ok(Value::Object(clean))
 }
 
-/// 1 to [`MAX_OPS`] operations, each checked.
 pub fn parse_ops(value: &Value) -> Result<Vec<Value>, Issue> {
     let list = value.as_array().ok_or_else(|| Issue::new(&[], "Expected an array of operations"))?;
     if list.is_empty() || list.len() > MAX_OPS {
@@ -505,7 +470,6 @@ impl Batch<'_> {
         }
     }
 
-    /// The app room a proposal is for; the first app when it names none, created when there is none.
     fn app_room(&mut self, for_room: Option<usize>) -> Result<String, CanvasError> {
         let existing = match for_room {
             Some(index) => app_room_of(&self.rooms, &self.rooms[index]).map(|room| room.id.clone()),
@@ -519,7 +483,6 @@ impl Batch<'_> {
         Ok(id)
     }
 
-    /// Copy frames into `target` with their links between them, from `origin`; returns the copies' indexes.
     fn copy_frames(&mut self, sources: &[CanvasFrame], target: &str, origin: (f64, f64)) -> Result<(), CanvasError> {
         let left = sources.iter().map(|source| source.x).fold(f64::MAX, f64::min);
         let top = sources.iter().map(|source| source.y).fold(f64::MAX, f64::min);
@@ -543,7 +506,6 @@ impl Batch<'_> {
     }
 }
 
-/// All or nothing: one operation naming a missing room or frame refuses the whole batch.
 pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasDoc, CanvasError> {
     let mut batch = Batch {
         rooms: doc.rooms.clone(),
@@ -551,9 +513,7 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
         taken: doc.rooms.iter().map(|room| room.id.clone()).chain(doc.frames.iter().map(|frame| frame.id.clone())).collect(),
         author,
     };
-    // Frames this batch adds or changes, by id, checked against the app room's rule after it.
     let mut touched: Vec<String> = Vec::new();
-    // Frames placed for someone (the agent's, or any given no position), cleared of the others after it.
     let mut placed: Vec<String> = Vec::new();
     for op in ops {
         match s(op, "op").unwrap_or_default() {
@@ -643,7 +603,6 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
                 } else {
                     (app_frames.iter().map(|frame| frame.x).fold(f64::MAX, f64::min), app_frames.iter().map(|frame| frame.y).fold(f64::MIN, f64::max) + FRAME_STEP_Y)
                 };
-                // Make room: everything below the app room moves down by the height added.
                 let top = sources.iter().map(|frame| frame.y).fold(f64::MAX, f64::min);
                 let height = sources.iter().map(|frame| frame.y).fold(f64::MIN, f64::max) - top + FRAME_STEP_Y;
                 for frame in batch.frames.iter_mut().filter(|frame| frame.room != app && frame.y >= origin.1 - FRAME_HEIGHT / 2.0) {
@@ -706,7 +665,6 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
                     name,
                     detail: s(op, "detail").unwrap_or_default().into(),
                     action: s(op, "action").unwrap_or_default().into(),
-                    // Links are resolved after the batch, so frames may link forward.
                     next: s(op, "next").map(str::to_string),
                     x: x.unwrap_or(slot.0),
                     y: y.unwrap_or(slot.1),
@@ -779,7 +737,6 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
             other => return refuse(format!("\"{other}\" is not a canvas operation.")),
         }
     }
-    // Only a frame placed for someone moves, and only off another.
     let mut unsettled: Vec<usize> = Vec::new();
     for id in &placed {
         if let Some(index) = batch.frames.iter().position(|frame| &frame.id == id) {
@@ -810,11 +767,9 @@ pub fn apply_ops(doc: &CanvasDoc, ops: &[Value], author: &str) -> Result<CanvasD
     Ok(CanvasDoc { rooms: batch.rooms, frames: batch.frames, ..doc.clone() })
 }
 
-/// Whether an agent's batch only touches its own uncommitted proposals; anything else waits as a pending change.
 pub fn agent_applies_directly(doc: &CanvasDoc, ops: &[Value]) -> bool {
     let mut own: HashSet<String> = doc.rooms.iter().filter(|room| room.role == "proposal" && room.author == "agent" && !room.current && !room.merged).map(|room| room.id.clone()).collect();
     let mut own_frames: HashSet<String> = doc.frames.iter().filter(|frame| own.contains(&frame.room)).map(|frame| frame.id.clone()).collect();
-    // Frames added to its own rooms in this batch may be linked before they are added.
     for op in ops {
         let kind = s(op, "op").unwrap_or_default();
         if let (true, Some(id)) = (kind == "room.add" || kind == "rooms.combine", s(op, "id")) {
@@ -832,7 +787,6 @@ pub fn agent_applies_directly(doc: &CanvasDoc, ops: &[Value]) -> bool {
                 if s(op, "role") == Some("app") {
                     return false;
                 }
-                // A frame cannot be placed in it without its id; keep it reviewable.
                 match s(op, "id") {
                     Some(id) => {
                         own.insert(id.into());
@@ -878,7 +832,6 @@ pub fn agent_applies_directly(doc: &CanvasDoc, ops: &[Value]) -> bool {
     true
 }
 
-/// One line per operation, for a pending change's summary and a version's title.
 pub fn describe_ops(doc: &CanvasDoc, ops: &[Value]) -> String {
     let name = |id: &str| doc.frames.iter().find(|frame| frame.id == id).map_or(id.to_string(), |frame| frame.name.clone());
     let room_name = |id: &str| doc.rooms.iter().find(|room| room.id == id).map_or(id.to_string(), |room| room.title.clone());
@@ -924,28 +877,21 @@ pub fn version_of(doc: &CanvasDoc, title: &str, author: &str, at: &str) -> Canva
     CanvasVersion { revision: doc.revision, title: title.into(), author: author.into(), at: at.into(), rooms: doc.rooms.clone(), frames: doc.frames.clone() }
 }
 
-
-/// Separates the project from the design ticket in an isolated canvas's storage key.
 pub const TICKET_SEPARATOR: &str = ":";
 
 pub fn ticket_canvas_key(project_id: &str, ticket_id: &str) -> String {
     format!("{project_id}{TICKET_SEPARATOR}{ticket_id}")
 }
 
-/// The project a canvas key belongs to: the key itself, or the part before a ticket's separator.
 pub fn canvas_project(key: &str) -> &str {
     key.split(TICKET_SEPARATOR).next().unwrap_or(key)
 }
 
-/// What is kept beside a ticket's isolated canvas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketLink {
-    /// The app-room frame (view) the ticket was picked up for, if any.
     pub view: Option<String>,
-    /// The proposal the user chose, not yet approved.
     pub chosen: Option<String>,
-    /// The proposal approved and handed to engineering; the choice is closed after it.
     pub approved: Option<String>,
     pub picked_at: String,
 }
@@ -958,10 +904,8 @@ pub fn read_link(value: &Value) -> Option<TicketLink> {
     Some(TicketLink { view: text("view"), chosen: text("chosen"), approved: text("approved"), picked_at: value.get("pickedAt").and_then(Value::as_str).unwrap_or_default().into() })
 }
 
-/// A proposal: one direction that may span several screens and flow states.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal {
-    /// What a choice names: the frames' shared `proposal` id, or a single frame's own id.
     pub key: String,
     pub frames: Vec<CanvasFrame>,
 }
@@ -978,7 +922,6 @@ pub fn proposal_key(frame: &CanvasFrame) -> &str {
     frame.proposal.as_deref().filter(|proposal| !proposal.is_empty()).unwrap_or(&frame.id)
 }
 
-/// Group a round's frames into proposals, in the order their first frame appears.
 pub fn proposals_of(frames: &[CanvasFrame]) -> Vec<Proposal> {
     let mut units: Vec<Proposal> = Vec::new();
     for frame in frames {
@@ -991,7 +934,6 @@ pub fn proposals_of(frames: &[CanvasFrame]) -> Vec<Proposal> {
     units
 }
 
-/// The rounds of an isolated canvas in the order they were added.
 pub fn rounds_of(rooms: &[CanvasRoom], frames: &[CanvasFrame]) -> Vec<Round> {
     rooms
         .iter()
@@ -1004,7 +946,6 @@ pub fn rounds_of(rooms: &[CanvasRoom], frames: &[CanvasFrame]) -> Vec<Round> {
         .collect()
 }
 
-/// Refuse what an isolated canvas never holds: the app room, or a merge into one.
 pub fn refuse_on_isolated(ops: &[Value]) -> Result<(), CanvasError> {
     for op in ops {
         if s(op, "op") == Some("room.add") && s(op, "role") == Some("app") {
@@ -1029,7 +970,6 @@ fn normal(value: &str) -> String {
     out.trim().to_string()
 }
 
-/// The view the ticket was picked up for while still in the app room, then every app frame its design context names.
 pub fn ticket_views(app_frames: &[CanvasFrame], link: Option<&TicketLink>, hints: &[String]) -> Vec<CanvasFrame> {
     let said: Vec<String> = hints.iter().map(|hint| normal(hint)).filter(|hint| !hint.is_empty()).collect();
     let named: Vec<&CanvasFrame> = app_frames
@@ -1046,13 +986,11 @@ pub fn ticket_views(app_frames: &[CanvasFrame], link: Option<&TicketLink>, hints
     }
 }
 
-/// The frames of a canvas's app rooms: the product as it is.
 pub fn app_frames(rooms: &[CanvasRoom], frames: &[CanvasFrame]) -> Vec<CanvasFrame> {
     let app: HashSet<&str> = rooms.iter().filter(|room| room.role == "app").map(|room| room.id.as_str()).collect();
     frames.iter().filter(|frame| app.contains(frame.room.as_str())).cloned().collect()
 }
 
-/// What a ticket's design context names: its route, screens and components, its title and its feature's.
 pub fn ticket_hints(context: &Value, title: &str, feature: Option<&str>) -> Vec<String> {
     let raw = match context {
         Value::String(text) => serde_json::from_str(if text.is_empty() { "{}" } else { text }).unwrap_or(Value::Null),
@@ -1068,10 +1006,8 @@ pub fn ticket_hints(context: &Value, title: &str, feature: Option<&str>) -> Vec<
     std::iter::once(route).chain(list("screens")).chain(list("components")).chain([title.to_string(), feature.unwrap_or_default().to_string()]).filter(|hint| !hint.is_empty()).collect()
 }
 
-/// Refused once a ticket's proposal is approved: its canvas is closed to choices and resets.
 pub const APPROVED_CLOSED: &str = "A proposal on this ticket is already approved and handed to engineering.";
 
-/// Why an approved proposal would not reach engineering; `reaches` says whether `design.approved` from a node gets there.
 pub fn handoff_blocked(nodes: &[(String, String, String)], plugin: &str, reaches: impl Fn(&str) -> bool) -> Option<String> {
     let canvas: Vec<&(String, String, String)> = nodes.iter().filter(|(_, node_plugin, _)| node_plugin == plugin).collect();
     let Some((_, _, title)) = canvas.first() else {
@@ -1087,7 +1023,6 @@ pub fn handoff_blocked(nodes: &[(String, String, String)], plugin: &str, reaches
 
 const SPEC_IMAGE_MAX: usize = 1_500_000;
 
-/// The design ticket's pinned artifact engineering builds from; a single HTML proposal is its page.
 pub fn proposal_spec(frames: &[CanvasFrame], ticket_title: &str, label: &str) -> Value {
     let first = &frames[0];
     let title = crate::js::truncate(&format!("{ticket_title} · {label} {}", first.name), 500);

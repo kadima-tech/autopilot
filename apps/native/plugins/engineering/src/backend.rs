@@ -117,7 +117,6 @@ impl ChatBackend for WorkstreamBackend {
             StreamMessage::Event(event) => event.workstream_id.as_deref() == Some(self.id.as_str()),
             StreamMessage::Workstream(workstream) => workstream.id == self.id,
             StreamMessage::Chat { surface, id, .. } => surface == "workstream" && *id == self.id,
-            // A reconnect starts with a snapshot; events may have passed meanwhile.
             StreamMessage::Snapshot(_) => true,
             _ => false,
         }
@@ -145,13 +144,11 @@ fn extras(ws: &Workstream) -> Extras {
     }
 }
 
-/// The waits pinned under a workstream's Activity timeline, and the decisions they hold open.
 pub fn pinned_waits(ws: &Workstream) -> (Vec<ChatEntry>, std::collections::HashSet<String>) {
     let extras = extras(ws);
     (extras.pinned, extras.open_decisions)
 }
 
-/// What a decision of this action is keyed on while it is open: the run, the ticket or the workstream.
 fn decision_target(action: Action, item: &Attention, ws: &Workstream, run: Option<&str>) -> Option<String> {
     match action {
         Action::Retry if item.action == RETRY => run.map(str::to_owned),

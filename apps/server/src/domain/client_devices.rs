@@ -1,5 +1,3 @@
-//! Only the public key and its fingerprint are stored; a changed key is a new device.
-
 use autopilot_contracts::commands::DeviceRegister;
 use autopilot_contracts::harness_credentials::VaultRecipientKind;
 use autopilot_contracts::runtime_identity::{normalize_runtime_public_key, runtime_fingerprint, RuntimeApprovalState};
@@ -9,7 +7,6 @@ use sqlx::{PgPool, Row};
 
 use crate::db::{iso, iso_opt};
 
-/// A stable id from the fingerprint, so registering the same key again is idempotent.
 pub fn device_id(fingerprint: &str) -> String {
     let body = fingerprint.strip_prefix("rtfp-").unwrap_or(fingerprint);
     format!("cdev_{}", body.replace('-', "").to_lowercase())
@@ -47,7 +44,6 @@ pub async fn list(db: &PgPool) -> sqlx::Result<Vec<VaultDeviceView>> {
     sqlx::query("select * from client_devices order by created_at asc").fetch_all(db).await?.iter().map(view).collect()
 }
 
-/// Registering the same key again keeps its approval; a removed device returns as pending, and a rejected key stays rejected until the operator changes that.
 pub async fn register(db: &PgPool, input: &DeviceRegister) -> sqlx::Result<Result<VaultDeviceView, String>> {
     let Some(public_key) = normalize_runtime_public_key(&input.public_key) else {
         return Ok(Err("The client device did not present a valid X25519 public key".into()));

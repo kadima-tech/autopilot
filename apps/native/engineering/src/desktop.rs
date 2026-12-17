@@ -82,7 +82,6 @@ mod macos {
     struct Tray {
         item: Retained<NSStatusItem>,
         target: Retained<MenuTarget>,
-        /// Indexed by the row's tag.
         rows: Vec<String>,
     }
 
@@ -225,7 +224,6 @@ mod macos {
         }));
     }
 
-    /// UNUserNotificationCenter raises an Objective-C exception in a process without a bundle identifier.
     fn install_notifications() {
         if NSBundle::mainBundle().bundleIdentifier().is_none() {
             eprintln!("[native] not running from an app bundle; notifications are off");

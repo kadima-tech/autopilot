@@ -1,5 +1,3 @@
-//! A device registers itself with the `device.register` command.
-
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::Router;

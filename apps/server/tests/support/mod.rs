@@ -17,7 +17,6 @@ pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// `gh` and `glab` stubs that know no account, first on `PATH`, so a forge plugin finds no machine credential.
 pub fn failing_clis(dir: &Path) -> String {
     for name in ["gh", "glab"] {
         let path = dir.join(name);
@@ -62,9 +61,7 @@ pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str
     start_in(&repo_root(), data_dir, database_url, envs).await
 }
 
-/// As [`start_with`], in another working directory: the checkout the updater reads and pulls.
 pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
-    // A free port can be taken before the server binds it, so one that exits before it is healthy is restarted on another.
     for _ in 0..5 {
         if let Some(server) = healthy(spawn_server(cwd, data_dir, database_url, envs)).await {
             return server;
@@ -75,7 +72,6 @@ pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(
 
 fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
     let port = free_port();
-    // `AUTOPILOT_SERVER_BIN` runs a copied build, as the contract tests allow, when several checkouts share one target directory.
     let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
     let child = Command::new(binary)
         .current_dir(cwd)
@@ -84,13 +80,10 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .env("DATABASE_URL", database_url)
         .env("AUTOPILOT_API_TOKEN", TOKEN)
         .env("AUTOPILOT_WORKER_TOKEN", TOKEN)
-        // Nothing here should reach a tracker or a forge.
         .env("AUTOPILOT_TRACKER_SYNC_MS", "0")
-        // A fixed broker key, so the broker's public key is the same in every recording.
         .env("AUTOPILOT_BROKER_SECRET_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
         .env_remove("AUTOPILOT_BROKER_SECRET_KEY_FILE")
         .env_remove("AUTOPILOT_API_TOKEN_FILE")
-        // Agents are given this server's URL (masked as `<server>`), never the developer's control plane.
         .env_remove("AUTOPILOT_API_URL")
         .env_remove("AUTOPILOT_REMOTE_URL")
         .envs(envs.iter().copied())
@@ -101,7 +94,6 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
 }
 
 async fn healthy(mut server: Server) -> Option<Server> {
-    // Booting with the plugin host compiles its process; parallel tests on a loaded machine need the room.
     let deadline = Instant::now() + Duration::from_secs(600);
     loop {
         if let Ok(response) = server.http.get(format!("{}/api/health", server.base)).send().await {
@@ -134,7 +126,6 @@ impl Server {
         headers: &[(&str, &str)],
     ) -> (u16, Value) {
         let mut request = self.http.request(method.parse().unwrap(), format!("{}{path}", self.base));
-        // A caller's own `authorization` (a run token) replaces the operator's instead of adding a second header.
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization")) {
             request = request.bearer_auth(TOKEN);
         }
@@ -161,7 +152,6 @@ pub struct Database {
 impl Database {
     pub async fn open() -> Option<Database> {
         let dir = tempfile::tempdir().unwrap();
-        // Concurrent first opens race to unpack the runtime into a per-process staging directory.
         static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = OPENING.lock().await;
         autopilot_server::pglite_runtime::repair();
@@ -188,7 +178,6 @@ impl Database {
     }
 }
 
-/// Runs each seeding statement in order, naming the one that failed.
 pub async fn seed(db: &sqlx::PgPool, statements: &[&str]) {
     for statement in statements {
         sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));

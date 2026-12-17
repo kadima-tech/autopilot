@@ -14,7 +14,6 @@ pub struct Endpoint {
     pub password: String,
 }
 
-/// The endpoint in a `vnc://:password@host:port` line, wherever it appears.
 pub fn parse_endpoint(text: &str) -> Option<Endpoint> {
     let start = text.find("vnc://")? + "vnc://".len();
     let rest: String = text[start..].chars().take_while(|c| !c.is_whitespace()).collect();
@@ -32,7 +31,6 @@ const ENCODING_EXTENDED_DESKTOP_SIZE: i32 = -308;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The server's pixel layout; only 32-bit true colour is read.
 #[derive(Debug, Clone, Copy)]
 struct PixelFormat {
     big_endian: bool,
@@ -303,7 +301,6 @@ fn vnc_auth_response(password: &str, challenge: [u8; 16]) -> [u8; 16] {
     response
 }
 
-/// A key with the modifiers held while it is pressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chord {
     pub modifiers: Vec<u32>,
@@ -321,7 +318,6 @@ const ALT_L: u32 = 0xffe9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keymap {
-    /// Virtualization.framework's server in a macOS guest.
     MacGuest,
     /// cmd/super is Super, alt/option is Alt.
     X11,
@@ -343,7 +339,6 @@ impl Keymap {
     }
 }
 
-/// US-layout characters typed with Shift held, and the key that carries them.
 const SHIFTED: &[(char, char)] = &[
     ('!', '1'), ('@', '2'), ('#', '3'), ('$', '4'), ('%', '5'), ('^', '6'), ('&', '7'), ('*', '8'), ('(', '9'), (')', '0'),
     ('_', '-'), ('+', '='), ('{', '['), ('}', ']'), ('|', '\\'), (':', ';'), ('"', '\''), ('<', ','), ('>', '.'), ('?', '/'), ('~', '`'),
@@ -419,7 +414,6 @@ pub fn png(frame: &Frame) -> Result<Vec<u8>> {
     encode_png(frame, png::Compression::Default)
 }
 
-/// Fast compression, for a live view that sends many a second.
 pub fn png_fast(frame: &Frame) -> Result<Vec<u8>> {
     encode_png(frame, png::Compression::Fast)
 }
@@ -468,7 +462,6 @@ mod tests {
         assert_eq!(parse_chord("f5", mac).unwrap().key, 0xffc2);
         assert!(parse_chord("hyper+q", mac).is_err());
         assert!(parse_chord("cmd+nothing", mac).is_err());
-        // On an X server the modifiers are what they are called.
         assert_eq!(parse_chord("super+a", Keymap::X11).unwrap().modifiers, vec![SUPER_L]);
         assert_eq!(parse_chord("alt+f4", Keymap::X11).unwrap(), Chord { modifiers: vec![ALT_L], key: 0xffc1 });
     }
@@ -480,7 +473,6 @@ mod tests {
         assert_eq!(char_chord('?', mac), Chord { modifiers: vec![SHIFT], key: '/' as u32 });
         assert_eq!(char_chord('a', mac), Chord { modifiers: vec![], key: 'a' as u32 });
         assert_eq!(char_chord('é', mac).key, 0x0100_00e9);
-        // An X server gets the character itself.
         assert_eq!(char_chord('!', Keymap::X11), Chord { modifiers: vec![], key: '!' as u32 });
         assert_eq!(char_chord('T', Keymap::X11), Chord { modifiers: vec![], key: 'T' as u32 });
         assert_eq!(char_chord('\n', Keymap::X11).key, 0xff0d);

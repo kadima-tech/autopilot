@@ -44,7 +44,6 @@ impl ChatBackend for Backend {
                 Ok(None)
             }
             Err(error) => {
-                // A 4xx is a definite refusal; anything else is uncertain, so the request key and destination stay frozen.
                 if matches!(
                     error,
                     ApiError::Status {

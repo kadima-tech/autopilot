@@ -1,6 +1,3 @@
-//! Shared tool management: a tool is defined once in the install-wide library and granted to a role or project,
-//! each grant pinning a version. Credentials are never part of a definition, only a `secretRef`.
-
 use crate::schema::Schema;
 use crate::{contract, view};
 
@@ -30,7 +27,6 @@ impl ToolRole {
     }
 }
 
-/// Runtime handlers the control plane provides; a definition with any other key (and no plugin tool) is a management-only library entry.
 pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "pr.open",
     "image.add",
@@ -55,11 +51,9 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "credential.file",
 ];
 
-/// Environment variables a tool definition may reference as `env:NAME`.
 pub const TOOL_ENV_SECRET_NAMES: &[&str] =
     &["GITHUB_TOKEN", "GH_TOKEN", "GL_TOKEN", "GITLAB_TOKEN", "LINEAR_API_KEY", "JEV_API_KEY"];
 
-/// Project integration config fields a definition may reference as `integration:provider:field`.
 pub const TOOL_INTEGRATION_SECRET_FIELDS: &[&str] =
     &["apiKey", "api_key", "token", "accessToken", "webhookSecret", "oauthRefreshToken"];
 
@@ -103,7 +97,6 @@ pub struct ToolParameter {
     pub secret: Option<bool>,
 }
 
-/// A reference into an existing secret store (`env:NAME` or `integration:provider:field`).
 pub fn tool_secret_ref_schema() -> Schema {
     Schema::string().trim().max(200usize).regex(SECRET_REF_PATTERN, "", Some("Use env:NAME or integration:provider:field"))
 }
@@ -124,7 +117,6 @@ pub fn is_tool_secret_ref(value: &str) -> bool {
     tool_secret_ref_schema().parse(&serde_json::Value::String(value.to_string())).is_ok()
 }
 
-/// A parsed secret reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolSecretRef {
     Env { name: String },
@@ -275,7 +267,6 @@ pub struct LeaseToolGrant {
     pub usage: Option<String>,
 }
 
-/// A definition conflict or an invalid scope, surfaced as a 400 by the API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolInputError(pub String);
 

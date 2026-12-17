@@ -1,5 +1,3 @@
-//! `approval.resolve`; [`resolve_approval`] is the one entry point for the command, `chat.decide` and the board.
-
 use anyhow::Result;
 use autopilot_contracts::commands::{ApprovalReach, ApprovalResolve};
 use autopilot_contracts::commit_limit::COMMIT_LIMIT_ACTION;
@@ -42,14 +40,12 @@ fn present<'a>(approval: &'a Row, key: &str) -> Option<&'a str> {
     approval.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
 }
 
-/// The PM, breakout or canvas chat a tool approval was asked from.
 fn approval_chat(approval: &Row) -> Option<Conversation> {
     let chat = scope_of(approval).get("chat")?.as_object()?.clone();
     let surface = chat.get("surface")?.as_str().filter(|surface| PLANNING_SURFACES.contains(surface))?;
     Some(Conversation::Chat { surface: surface.into(), id: chat.get("id")?.as_str()?.into(), project_id: chat.get("projectId")?.as_str()?.into() })
 }
 
-/// Same precedence as `append_approval_events`.
 fn conversation_of(approval: &Row) -> Option<Conversation> {
     if let Some(workstream_id) = present(approval, "workstream_id") {
         return Some(Conversation::Workstream(workstream_id.into()));
@@ -78,7 +74,6 @@ async fn hint(db: &PgPool, kind: StreamHintKind) -> Result<()> {
     Ok(stream::publish_hint(&mut conn, kind).await?)
 }
 
-/// `Err` is the command's refusal.
 pub async fn resolve_approval(reach: &Reach<'_>, input: &ApprovalResolve, actor_id: &str) -> Result<Result<(), String>> {
     let approved = input.decision == ApprovalDecision::Approved;
     let reach_value = input.reach.map(|reach| match reach {
@@ -221,7 +216,6 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
         }
     }
 
-    // Only an execution approval owns a run; any other records its decision alone.
     let gates_run = action == "execute";
     let run = match (gates_run, run_id) {
         (true, Some(run_id)) => row(db, "runs", run_id).await?,
@@ -284,7 +278,6 @@ async fn resolve(reach: &Reach<'_>, approval_id: &str, decision: &Decision<'_>, 
     Ok(Ok(()))
 }
 
-/// While its run waits, the answer reaches the agent and discovery reopens on that run; once it ended, an answer that gives the access continues as the user's message.
 async fn answer_discovery_access(reach: &Reach<'_>, approval: &Row, decision: &Decision<'_>, actor_id: &str) -> Result<Result<(), String>> {
     let db = reach.db;
     let approval_id = present(approval, "id").unwrap_or_default();
@@ -315,7 +308,6 @@ async fn answer_discovery_access(reach: &Reach<'_>, approval: &Row, decision: &D
     Ok(Ok(()))
 }
 
-/// Keeps what it asked for; answers the new status.
 async fn reopen_discovery(reach: &Reach<'_>, task_id: &str, workstream_id: &str) -> Result<Option<String>> {
     let task = sqlx::query("select * from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
     let Some(current) = task.as_ref().map(crate::db::node_row).and_then(|row| discovery_from_row(&row)).filter(|current| current.status == "blocked") else {
@@ -327,7 +319,6 @@ async fn reopen_discovery(reach: &Reach<'_>, task_id: &str, workstream_id: &str)
     Ok(Some(reopened.status))
 }
 
-/// Through its chat, workstream or design review.
 async fn approval_project_id(db: &PgPool, approval: &Row) -> sqlx::Result<Option<String>> {
     if let Some(Conversation::Chat { project_id, .. }) = approval_chat(approval) {
         return Ok(Some(project_id));
@@ -339,7 +330,6 @@ async fn approval_project_id(db: &PgPool, approval: &Row) -> sqlx::Result<Option
     Ok(project.flatten().filter(|id| !id.is_empty()))
 }
 
-/// The rest of the project's configuration is kept.
 async fn set_project_auto_approve(db: &PgPool, project_id: &str) -> Result<()> {
     let configuration: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
     let Some(configuration) = configuration else { return Ok(()) };
@@ -352,7 +342,6 @@ async fn set_project_auto_approve(db: &PgPool, project_id: &str) -> Result<()> {
     hint(db, StreamHintKind::Projects).await
 }
 
-/// Spares the always-ask ones; one whose run already ended is refused by [`resolve`] and left pending.
 pub(crate) async fn release_pending_tool_approvals(reach: &Reach<'_>, project_id: &str, actor_id: &str) -> Result<()> {
     let pending: Vec<String> = sqlx::query_scalar(
         "select a.id from approvals a

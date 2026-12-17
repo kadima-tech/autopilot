@@ -16,7 +16,6 @@ pub fn pointer(tokens: &[String]) -> String {
     tokens.iter().map(|t| format!("/{}", escape(t))).collect()
 }
 
-/// `""` and `"/"` are the whole document.
 pub fn parse_absolute(path: &str) -> Option<Tokens> {
     if path.is_empty() || path == "/" {
         return Some(Vec::new());
@@ -25,7 +24,6 @@ pub fn parse_absolute(path: &str) -> Option<Tokens> {
     Some(rest.split('/').map(unescape).collect())
 }
 
-/// A path not starting with `/` is relative to the collection scope's item.
 pub fn resolve(path: &str, scope: &[String]) -> Tokens {
     if let Some(tokens) = parse_absolute(path).filter(|_| path.starts_with('/')) {
         return tokens;
@@ -49,7 +47,6 @@ pub fn get<'a>(root: &'a Value, tokens: &[String]) -> Option<&'a Value> {
     Some(at)
 }
 
-/// `false` when the path runs into a scalar or a missing array index.
 pub fn set(root: &mut Value, tokens: &[String], value: Value) -> bool {
     let Some((last, parents)) = tokens.split_last() else {
         *root = value;
@@ -97,7 +94,6 @@ fn step<'a>(at: &'a mut Value, token: &str) -> Option<&'a mut Value> {
     }
 }
 
-/// Removing the empty path empties the document.
 pub fn remove(root: &mut Value, tokens: &[String]) {
     let Some((last, parents)) = tokens.split_last() else {
         *root = Value::Object(Map::new());

@@ -52,7 +52,6 @@ pub fn search_needle(query: &str) -> String {
     query.trim().to_lowercase()
 }
 
-/// An empty needle matches everything; the caller passes it trimmed and lowercased.
 pub fn contains_needle(fields: &[&str], needle: &str) -> bool {
     needle.is_empty() || fields.iter().any(|field| field.to_lowercase().contains(needle))
 }
@@ -69,7 +68,6 @@ pub fn count_noun(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", plural(count))
 }
 
-/// "Ada Lovelace" is "AL", "ada" is "AD", blank is "?".
 pub fn initials(name: &str) -> String {
     let parts: Vec<&str> = name.split_whitespace().collect();
     match parts.as_slice() {
@@ -107,7 +105,6 @@ pub fn parse_iso_seconds(iso: &str) -> Option<i64> {
         return None;
     }
 
-    // Days from civil (Howard Hinnant's algorithm).
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -141,7 +138,6 @@ pub fn now_seconds() -> i64 {
         .unwrap_or(0)
 }
 
-/// Empty when either side is unreadable or the span is not positive.
 pub fn format_duration(from: &str, to: &str) -> String {
     let (Some(start), Some(end)) = (parse_iso_seconds(from), parse_iso_seconds(to)) else {
         return String::new();
@@ -198,7 +194,6 @@ pub fn clock(iso: &str) -> String {
     }
 }
 
-/// Howard Hinnant's civil-from-days.
 pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -245,7 +240,6 @@ pub fn age_words(iso: &str, now: i64) -> String {
     age_in_words(now - then)
 }
 
-/// An age of `seconds` in words: "1 minute", "43 minutes", "2 hours", "3 days".
 pub fn age_in_words(seconds: i64) -> String {
     let minutes = (seconds.max(0) as f64 / 60.0).round() as i64;
     match minutes {
@@ -262,7 +256,6 @@ pub fn age_in_words(seconds: i64) -> String {
     }
 }
 
-/// The glyph's shape carries the state without its colour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateMark {
     pub glyph: &'static str,
@@ -277,17 +270,11 @@ impl StateMark {
 }
 
 pub mod glyph {
-    /// Done well: passed, merged.
     pub const DONE: &str = "●";
-    /// Went wrong: failed, needs the user.
     pub const PROBLEM: &str = "◆";
-    /// Under way or waiting its turn.
     pub const ACTIVE: &str = "◷";
-    /// Waiting on a person: review, merge.
     pub const REVIEW: &str = "◉";
-    /// Stopped or refused: cancelled, no permission, no connection.
     pub const BLOCKED: &str = "⊘";
-    /// Nothing to say: none configured, nothing ran, not known.
     pub const NONE: &str = "○";
 }
 
@@ -295,7 +282,6 @@ pub mod glyph {
 pub enum Forge {
     GitHub,
     GitLab,
-    /// A local mirror, or a forge Autopilot has no name for.
     Other,
 }
 
@@ -326,7 +312,6 @@ pub fn clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
     format!("{:02}:{:02}", day / 3600, (day % 3600) / 60)
 }
 
-/// Per instant, so DST applies, from the C library's zone database.
 #[cfg(unix)]
 pub fn local_offset_seconds(utc_seconds: i64) -> i64 {
     let time = utc_seconds as libc::time_t;
@@ -344,7 +329,6 @@ pub fn local_offset_seconds(_utc_seconds: i64) -> i64 {
     0
 }
 
-/// A reason that already opens with the word is the whole line, so the word is never said twice.
 pub fn lead_with_reason(lead: &str, reason: &str) -> String {
     let reason = reason.trim();
     if reason.is_empty() {
@@ -449,7 +433,6 @@ pub struct DiffFile {
     pub path: String,
     pub additions: u32,
     pub deletions: u32,
-    /// Index of the file's header row in the flattened line list.
     pub first_line: usize,
 }
 
@@ -460,7 +443,6 @@ pub struct ParsedDiff {
 }
 
 fn hunk_starts(header: &str) -> (u32, u32) {
-    // @@ -12,7 +12,9 @@ optional section
     let mut old = 0;
     let mut new = 0;
     for part in header.split_whitespace().skip(1).take(2) {
@@ -517,7 +499,6 @@ pub fn parse_patch(patch: &str) -> ParsedDiff {
             continue;
         }
         if !in_hunk {
-            // index/---/+++/mode/rename/binary lines between header and hunk.
             if raw.starts_with("Binary files")
                 || raw.starts_with("rename ")
                 || raw.starts_with("new file")
@@ -578,7 +559,6 @@ pub fn parse_patch(patch: &str) -> ParsedDiff {
 }
 
 impl ParsedDiff {
-    /// `None` when the patch carries no hunks for it (a binary or left-out file).
     pub fn file_lines(&self, path: &str) -> Option<Range<usize>> {
         let index = self.files.iter().position(|file| file.path == path)?;
         let start = self.files[index].first_line;
@@ -587,7 +567,6 @@ impl ParsedDiff {
     }
 }
 
-/// One file in the Changes tab's list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffFileEntry {
     pub path: String,
@@ -596,9 +575,7 @@ pub struct DiffFileEntry {
     pub has_patch: bool,
 }
 
-/// Prefers `numstat`, which lists binary files the patch has no hunks for.
 pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFileEntry> {
-    // Binary and rename-only files have a header, and the forge may have left every hunk out.
     let has_patch = |path: &str| {
         parsed
             .file_lines(path)
@@ -619,7 +596,6 @@ pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFi
     let mut entries: Vec<DiffFileEntry> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for file in numstat {
-        // The patch already names the new path, so the parsed entry is the one to keep.
         if file.path.contains(" => ") {
             continue;
         }
@@ -631,8 +607,6 @@ pub fn diff_file_entries(numstat: &[NumStat], parsed: &ParsedDiff) -> Vec<DiffFi
             has_patch: has_patch(&file.path),
         });
     }
-    // Files the patch names but the numstat does not (a parser-only response,
-    // or a rename) still get a row and their parsed counts.
     for file in &parsed.files {
         if seen.insert(file.path.clone()) {
             entries.push(DiffFileEntry {
@@ -663,7 +637,6 @@ mod tests {
         assert_eq!(lead_with_reason("Resumed", "from the last checkpoint"), "Resumed · from the last checkpoint");
         assert_eq!(lead_with_reason("Paused", "Pausedness"), "Paused · Pausedness");
     }
-
 
     #[test]
     fn one_paragraph_joins_lines_and_collapses_whitespace() {
@@ -747,7 +720,6 @@ mod tests {
             "2h 7m"
         );
 
-        // A live tick never goes backwards when the next event is late.
         assert_eq!(format_elapsed(0, 5), "5s");
         assert_eq!(format_elapsed(0, 65), "1m 5s");
         assert_eq!(format_elapsed(0, 3600), "1h 0m");

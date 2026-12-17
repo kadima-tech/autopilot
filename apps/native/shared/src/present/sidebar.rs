@@ -22,7 +22,6 @@ impl GroupKey {
         GroupKey::Archived,
     ];
 
-    /// Persisted open/closed state is keyed by this.
     pub fn key(self) -> &'static str {
         match self {
             GroupKey::Ready => "ready",
@@ -76,7 +75,6 @@ impl GroupKey {
     }
 }
 
-/// A workstream with two waits has two Needs Action rows, each the shared needs-action record.
 #[derive(Debug, Clone)]
 pub struct SidebarRow<'a> {
     pub workstream: &'a Workstream,
@@ -88,7 +86,6 @@ impl SidebarRow<'_> {
         &self.workstream.title
     }
 
-    /// The project, then what the wait asks for, as the ticket strip names it.
     pub fn short(&self, project: impl Fn(&str) -> String) -> String {
         match &self.needs {
             Some(item) => format!("{} \u{b7} {}", project(&self.workstream.project_id), item.variant.label()),
@@ -98,7 +95,6 @@ impl SidebarRow<'_> {
 }
 
 impl SidebarRow<'_> {
-    /// `project` maps a project id to its name.
     pub fn sub(&self, key: GroupKey, project: impl Fn(&str) -> String) -> String {
         let ws = self.workstream;
         let model = || {
@@ -161,7 +157,6 @@ impl SidebarGroup<'_> {
     }
 }
 
-/// The archive is not project-scoped on load, so it is filtered to `project` here.
 pub fn sidebar_groups<'a>(
     workstreams: &'a [Workstream],
     archived: &'a [Workstream],

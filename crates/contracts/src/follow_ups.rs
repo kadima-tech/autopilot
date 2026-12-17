@@ -1,9 +1,6 @@
-//! Follow-ups: optional recommendations an engineering stream leaves at sign-off; never blockers.
-
 pub const FOLLOW_UP_MAX_COUNT: usize = 8;
 pub const FOLLOW_UP_MAX_LENGTH: usize = 400;
 
-/// Whitespace collapsed, trimmed, non-empty, unique, capped in count and length.
 pub fn clean_follow_ups<S: AsRef<str>>(items: &[S]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in items {

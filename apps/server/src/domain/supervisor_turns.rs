@@ -34,7 +34,6 @@ const EXPIRED: &str = "Supervisor runtime stopped heartbeating. Ask again.";
 const NO_AGENT: &str = "No usable supervisor agent is available. Showing the sourced portfolio report instead.";
 const ACCESS_CHANGED_QUEUED: &str = "Project access changed while this question was queued. Ask again.";
 const ACCESS_CHANGED_ANSWER: &str = "Project access changed while this answer was prepared. Ask again for a current report.";
-/// What makes an instruction to a PM the Head of Product's.
 const HEAD_OF_PRODUCT_REQUEST_PREFIX: &str = "supervisor:";
 
 fn refused(status: StatusCode, message: impl Into<String>) -> anyhow::Error {
@@ -59,7 +58,6 @@ async fn append(tx: &mut PgConnection, chat_id: &str, turn_id: Option<&str>, kin
     Ok(())
 }
 
-/// Scoped to the projects the turn reads.
 async fn event(db: &PgPool, turn_id: &str, kind: &str, mut payload: Value) -> Result<()> {
     let turn = turn_store::row(db, "select chat_id, data from chat_turns where id=$1 and surface='supervisor'", turn_id).await?;
     let chat_id = turn.as_ref().and_then(|turn| text(turn, "chat_id")).unwrap_or_else(|| SUPERVISOR_ID.to_string());
@@ -92,7 +90,6 @@ pub async fn existing(db: &PgPool, chat_id: &str, request_key: &str) -> Result<O
     Ok(receipt.map(|payload| stored_json(&payload)).and_then(|payload| payload.get("result").cloned()).filter(|result| !result.is_null()))
 }
 
-/// Without an agent, or for an instruction to one project's PM, the answer is written here at once.
 pub async fn enqueue(hub: &WorkerHub, chat_id: &str, input: &Outgoing) -> Result<Value> {
     let db = hub.db();
     let mut escalated = Map::new();
@@ -159,7 +156,6 @@ pub struct Delegated {
     pub payload: Value,
 }
 
-/// The key derives from the request's, so a retry after a crash never queues a second turn.
 pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key: &str, source_seq: Option<i64>, overview: Option<&Value>) -> Result<Delegated> {
     let db = hub.db();
     let read;
@@ -202,7 +198,6 @@ pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key
         (None, None) => agent_threads::ensure_pm_conversation(db, project_id).await?,
     };
     let outgoing = Outgoing { text: message, request_key: Some(pm_key), ..Outgoing::default() };
-    // Only the engine's 404 and 409 keep their status; other refusals are plain errors.
     let result = Box::pin(chat_engine::send_message(hub, ChatSurface::Planning, &conversation_id, outgoing)).await.map_err(|err| {
         match err.downcast_ref::<ChatError>() {
             Some(refusal) if refusal.status == StatusCode::BAD_REQUEST => anyhow!(refusal.message.clone()),
@@ -218,7 +213,6 @@ pub async fn delegate(hub: &WorkerHub, project_id: &str, text: &str, request_key
     Ok(Delegated { project_name: project["name"].as_str().unwrap_or_default().to_string(), result, payload })
 }
 
-/// `None` when no agent can take it, so the caller answers from the sourced report instead.
 async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, overview: &Value, turn_data: Map<String, Value>) -> Result<Option<Value>> {
     let db = hub.db();
     let voice = chat_id == VOICE_CHAT_ID;
@@ -246,7 +240,6 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
         Err(error) if input.adapter.is_some() => return Err(refused(StatusCode::BAD_REQUEST, error)),
         Err(_) => return Ok(None),
     };
-    // An account belongs to the harness it was chosen with; a fallback uses its own.
     let profile_id = input.profile_id.clone().filter(|_| fell_back.is_none());
     if let Some(profile) = &profile_id {
         if input.adapter.as_deref() != Some(adapter.as_str()) {
@@ -304,7 +297,6 @@ async fn queue_agent_turn(hub: &WorkerHub, chat_id: &str, input: &Outgoing, over
     Ok(Some(json!({ "turnId": turn_id })))
 }
 
-/// On the harness of its latest turn, unless one is running.
 pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()> {
     if chat_id != SUPERVISOR_ID {
         return Ok(());
@@ -341,7 +333,6 @@ pub async fn continue_with_replies(hub: &WorkerHub, chat_id: &str) -> Result<()>
 }
 
 
-/// A turn whose account cannot travel here waits for another runtime; one that cannot run at all fails.
 pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
     let db = hub.db();
     let capabilities: Option<Value> = sqlx::query_scalar::<_, Option<Value>>("select capabilities from runtimes where id=$1")
@@ -512,7 +503,6 @@ fn head_of_product_message(transcript: &[voice::Said]) -> Option<String> {
 }
 
 
-/// Fenced first.
 pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Value) -> Result<Handled> {
     let db = hub.db();
     let fenced = turn_store::fence_turn(&mut *db.acquire().await?, SUPERVISOR, runtime_id, &Fence::of(message)).await?;
@@ -555,7 +545,6 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
 }
 
 
-/// Also starts the turn for a PM's reply that arrived meanwhile.
 pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<()> {
     let db = hub.db();
     let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };

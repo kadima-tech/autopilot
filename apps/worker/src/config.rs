@@ -7,13 +7,9 @@ pub struct Config {
     pub control_url: String,
     pub runtime_id: String,
     pub token: String,
-    /// Resolved to the computer's own name at start when `RUNTIME_NAME` is unset.
     pub name: Option<String>,
-    /// 0 means the control plane's default.
     pub max_concurrent: i64,
-    /// Clones and scratch directories for leases on a control plane whose disk this runtime cannot see.
     pub data_dir: PathBuf,
-    /// Never use the control plane's data directory, even when it is visible.
     pub force_git: bool,
 }
 
@@ -49,7 +45,6 @@ impl Config {
     }
 }
 
-/// `~/.autopilot/runtimes/<id>` is a fallback a worker inside a run may not take.
 fn data_dir(worker_dir: Option<String>, data_dir: Option<String>, inside_run: bool, runtime_id: &str, home: &Path) -> anyhow::Result<PathBuf> {
     if let Some(dir) = worker_dir {
         return Ok(PathBuf::from(dir));

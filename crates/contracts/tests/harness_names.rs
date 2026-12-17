@@ -1,6 +1,3 @@
-//! A harness is named only by its own plugin; everything else reaches harnesses through their served definitions.
-//! Rust lines from a file's `#[cfg(test)]` onward are tests and may name one.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +8,6 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the repository root exists")
 }
 
-/// The harnesses a plugin drives: those whose definition names an adapter.
 fn driven_ids() -> Vec<String> {
     let root = repo_root();
     let mut ids = Vec::new();
@@ -30,7 +26,6 @@ fn driven_ids() -> Vec<String> {
     ids
 }
 
-/// Lines under `paths` that match `pattern`, untracked files included, leaving out Rust test code.
 fn code_matches(pattern: &str, paths: &[&str]) -> Vec<String> {
     let root = repo_root();
     let output = Command::new("git")

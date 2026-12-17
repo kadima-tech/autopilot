@@ -1,5 +1,3 @@
-//! The TLA+ lease pilot's `finding-stale-cancels-new-turn` and `finding-adopt-by-run-id` (`verification/leases`).
-
 mod support;
 
 use serde_json::{json, Value};
@@ -48,7 +46,6 @@ async fn a_run_granted_again_after_an_outage_is_told_apart_from_its_old_turn() {
     assert_eq!(stale["message"], format!("stale lease epoch for run {RUN}"));
     assert_eq!((&stale["runId"], &stale["leaseId"], &stale["epoch"]), (&json!(RUN), &first["leaseId"], &json!(1)), "{stale}");
 
-    // Listing run ids would renew lease 2, which nobody runs; listing leases interrupts it at once.
     worker.socket = None;
     reconnect(&server, &mut worker, &[&old_lease]).await;
     wait_for(&db, &format!("select status <> 'active' from leases where run_id = '{RUN}' and epoch = 2")).await;

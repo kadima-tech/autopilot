@@ -1,5 +1,3 @@
-//! The icons are Material Symbols; see `assets/icons/a2ui/NOTICE.md`.
-
 use gpui::{img, prelude::*, px, svg, AnyElement, Image, ImageFormat, ObjectFit};
 use std::sync::Arc;
 
@@ -201,7 +199,6 @@ pub fn a2ui(name: &str, size: f32, tint: u32) -> Option<AnyElement> {
     )
 }
 
-/// `path` is on a 24×24 grid, Material's convention.
 pub fn path_document(path: &str, fill: u32) -> String {
     let escaped = path
         .replace('&', "&amp;")

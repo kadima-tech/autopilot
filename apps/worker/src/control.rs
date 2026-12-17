@@ -67,7 +67,6 @@ async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
     let (harnesses, sandbox, docker) = tokio::join!(detect_harnesses(force), detect_openshell(force), crate::services::check::check());
     let candidates = detect_config_candidates();
     let instances = attach_usage(detect_instances(&harnesses, &candidates, &shared.config.runtime_id).await).await;
-    // After instances, so discovery uses the same account directory (and credential) the harness runs with.
     let (harnesses, catalogs) = attach_model_catalogs(harnesses, &instances, force, model_only).await;
     Scan { harnesses, candidates, instances, sandbox, docker, catalogs }
 }
@@ -142,7 +141,6 @@ async fn register(shared: &Shared, session: &Session, force: bool) {
     ));
 }
 
-/// The probe decrypts and discards; only the ready/unreadable verdict travels.
 fn install_vault_key(shared: &Arc<Shared>, delivery: &VaultDelivery) {
     install_vault(shared, delivery);
     tokio::spawn(crate::profile_usage::report(shared.clone()));
@@ -169,7 +167,6 @@ fn install_vault(shared: &Shared, delivery: &VaultDelivery) {
         return;
     }
     let profiles: Vec<_> = probes.iter().map(|probe| credential_probe_result(&key, probe)).collect();
-    // The credentials that decrypt here are the accounts whose allowance this runtime reads.
     let readable = probes.iter().zip(&profiles).filter(|(_, result)| result.ready).map(|(probe, _)| probe.clone()).collect();
     shared.usage.replace(readable, delivery.broker_profiles.clone().unwrap_or_default());
     let ready = profiles.iter().filter(|profile| profile.ready).count();
@@ -210,7 +207,6 @@ fn running(shared: &Shared) -> (Vec<String>, Vec<String>) {
     (runs, leases)
 }
 
-/// A newer lease of the same run (granted after an outage) is a turn of its own beside the old one.
 fn track(shared: &Shared, lease: &Lease) -> CancellationToken {
     let cancel = CancellationToken::new();
     let run = ActiveRun { cancel: cancel.clone(), run_id: lease.run_id.clone(), workstream_id: lease.workstream_id.clone() };
@@ -265,7 +261,6 @@ async fn handle_models_refresh(shared: Arc<Shared>, request_id: String, harness_
     shared.log(&format!("refreshed model catalogs for {}", if names.is_empty() { "no harnesses".into() } else { names }));
 }
 
-/// Re-registers before answering, so the computer already lists the harness when the result arrives.
 async fn handle_harness_install(shared: Arc<Shared>, session: Arc<Session>, request_id: String, harness_id: String) {
     if request_id.is_empty() {
         return;
@@ -285,7 +280,6 @@ async fn handle_harness_install(shared: Arc<Shared>, session: Arc<Session>, requ
     session.harness_installs.lock().unwrap_or_else(|p| p.into_inner()).remove(&harness_id);
 }
 
-/// The result carries fresh detection so the panel can update before the next rescan.
 async fn handle_sandbox_install(shared: Arc<Shared>, session: Arc<Session>, request_id: String) {
     if request_id.is_empty() {
         return;
@@ -332,7 +326,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let protocol = if ok.protocol.unwrap_or(1) >= 2 { 2 } else { 1 };
             shared.protocol.store(protocol, Ordering::Relaxed);
             shared.log(&format!("registered as {} (worker protocol v{protocol})", ok.runtime_id));
-            // A report sent while the worker was away was lost: send each project's services again.
             tokio::spawn(crate::services::report_all());
             if let Some(approval) = ok.approval.as_ref() {
                 let fingerprint = approval.fingerprint.clone().unwrap_or_else(|| shared.identity.fingerprint.clone());
@@ -343,7 +336,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                     ),
                     RuntimeApprovalState::Approved => format!("approved (fingerprint {fingerprint})"),
                     RuntimeApprovalState::Rejected => {
-                        // A refused (revoked) device loses its checkouts.
                         tokio::spawn(crate::workspace_vault::revoke(shared.clone()));
                         format!("the control plane refused this runtime's key (fingerprint {fingerprint})")
                     }
@@ -353,7 +345,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             if let Some(probe) = ok.workspace_probe.clone() {
                 tokio::spawn(answer_workspace_probe(shared.clone(), session.clone(), probe));
             }
-            // Unwrapped before the next message is read, so a lease cannot race it.
             install_vault_key(shared, &ok.vault);
         }
         "broker.token.result" => {
@@ -437,9 +428,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             }
         }
         "vault.update" => {
-            // Its credential may be new.
             shared.usage.forget();
-            // A lease already in flight keeps the credential it decrypted.
             if let Some(update) = parse::<autopilot_contracts::worker::VaultUpdate>(shared, &kind, message) {
                 install_vault_key(shared, &update.vault);
             }
@@ -452,7 +441,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         "lease" => {
             if let Some(lease) = parse::<Lease>(shared, &kind, message) {
                 if shared.is_stopping() {
-                    // Sent before the control plane saw the socket close; the lease ends by its own recovery rules.
                     shared.log(&format!("not starting {}: this worker is stopping", lease.run_id));
                     return;
                 }
@@ -474,7 +462,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             tokio::spawn(handle_workspaces_release(shared.clone(), ids));
         }
         "services.release" => {
-            // Finished workstreams: their assignments in the project's services go, and the containers of their own.
             if let Some(request) = parse::<autopilot_contracts::worker::ServicesRelease>(shared, &kind, message) {
                 let shared = shared.clone();
                 tokio::spawn(async move {
@@ -486,14 +473,12 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
         }
         "cancel" => {
             let run_id = text_field(&message, "runId");
-            // `keepWork` is not read: a stopped turn always keeps its work.
             cancel_turns(shared, |_, run| run.run_id == run_id, "cancel requested for");
         }
         "error" => {
             let text = text_field(&message, "message");
             shared.log(&format!("control plane error: {text}"));
             if let Some(run_id) = text.split("stale lease epoch for run ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
-                // Only the refused lease's turn is abandoned: a newer lease of the same run may be running here too.
                 let lease_id = message.get("leaseId").and_then(Value::as_str);
                 let why = "abandoning a stale lease of";
                 match lease_id {
@@ -507,13 +492,11 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
 }
 
 const RECONNECT: Duration = Duration::from_secs(2);
-/// Another process holds this runtime id (close code 4009).
 const RECONNECT_DUPLICATE: Duration = Duration::from_secs(60);
 const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
 
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
-/// `None` when the worker is stopping.
 async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Duration> {
     let url = &shared.config.control_url;
     shared.log(&format!("connecting to {url}"));
@@ -538,7 +521,6 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Du
                 return;
             }
         }
-        // Say goodbye so the control plane drops this runtime now instead of on TCP timeout.
         let _ = write.close().await;
     });
     {
@@ -578,7 +560,6 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Du
     }
     shared.set_outbox(None);
     if retry.is_none() {
-        // Dropping the outbox lets the writer send what is queued, then the close frame.
         if tokio::time::timeout(CLOSE_LIMIT, &mut writer).await.is_err() {
             writer.abort();
         }
@@ -588,7 +569,6 @@ async fn connect_once(shared: &Arc<Shared>, session: &Arc<Session>) -> Option<Du
     retry
 }
 
-/// Re-registers only when something changed.
 async fn rescan(shared: Arc<Shared>, session: Arc<Session>) {
     let mut ticker = tokio::time::interval(Duration::from_millis(crate::config::HARNESS_RESCAN_MS));
     ticker.tick().await;
@@ -654,7 +634,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
-        // A run in flight is not waited for: the connection goes first.
         shared.active.lock().unwrap().insert("run_busy".into(), ActiveRun { cancel: CancellationToken::new(), run_id: "run_busy".into(), workstream_id: "ws_1".into() });
         shared.begin_stopping();
         let closed = tokio::time::timeout(WAIT, async {
@@ -721,7 +700,6 @@ mod tests {
         (root, Arc::new(shared), Arc::new(Session::default()))
     }
 
-    /// A stale heartbeat for lease 1 must not cancel lease 2 of the same run (verification/leases/traces/finding-stale-cancels-new-turn.txt).
     #[test]
     fn a_stale_error_for_the_old_turn_leaves_the_newer_turn_of_the_run_running() {
         let (_root, shared, session) = worker();
@@ -734,7 +712,6 @@ mod tests {
         assert!(old.is_cancelled(), "the old turn is abandoned");
         assert!(!new.is_cancelled(), "the newer turn of the same run was cancelled by the old turn's stale error");
 
-        // The newer turn stays filed, so a later stale error, a cancel and the next hello still find it.
         untrack(&shared, "lease_1");
         assert_eq!(running(&shared), (vec!["run_1".to_owned()], vec!["lease_2".to_owned()]));
         let stale = json!({ "type": "error", "message": "stale lease epoch for run run_1", "runId": "run_1", "leaseId": "lease_2", "epoch": 2 });
@@ -751,7 +728,6 @@ mod tests {
         assert_eq!(running(&shared), (vec!["run_1".to_owned(), "run_9".to_owned()], vec!["lease_1".to_owned(), "lease_2".to_owned(), "lease_9".to_owned()]));
     }
 
-    /// A control plane that does not name the lease leaves only the run to go by.
     #[test]
     fn a_stale_error_without_a_lease_abandons_the_run_and_spares_others() {
         let (_root, shared, session) = worker();

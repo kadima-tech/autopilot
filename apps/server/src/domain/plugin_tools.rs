@@ -1,5 +1,3 @@
-//! Who a plugin tool call comes from: an engineering run's tool token, or a running PM, breakout or canvas turn's.
-
 use sqlx::{PgPool, Row};
 
 use crate::domain::agent_tools::{active_run_for_token, text_field};
@@ -7,7 +5,6 @@ use crate::plugin_host::ToolCaller;
 
 const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 
-/// The role a conversation's turns are leased and checked under.
 fn conversation_tool_role(kind: Option<&str>) -> &'static str {
     match kind {
         Some("breakout") => "breakout",
@@ -16,7 +13,6 @@ fn conversation_tool_role(kind: Option<&str>) -> &'static str {
     }
 }
 
-/// The caller and the lease (a run's lease, or the turn) its grants were pinned on.
 pub async fn tool_caller(db: &PgPool, token: &str) -> sqlx::Result<Option<(String, ToolCaller)>> {
     if let Ok(run) = active_run_for_token(db, token, "The run has already finished").await? {
         let caller = ToolCaller {

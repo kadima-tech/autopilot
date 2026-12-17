@@ -1,5 +1,3 @@
-//! The result a node turn hands back to the container that queued it.
-
 use serde_json::Value;
 
 use crate::contract;

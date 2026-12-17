@@ -1,5 +1,3 @@
-//! A harness row's catalog wins while it has models, else the best online runtime report; absence is an explicit unavailable state.
-
 use super::{normalize_model, HARNESS_DEFAULT_MODEL};
 use crate::api::{Harness, HarnessModel, ModelCatalog, Runtime};
 use crate::present::{plural, relative_time};
@@ -49,7 +47,6 @@ fn safe_model(value: &Value) -> Option<HarnessModel> {
     })
 }
 
-/// Coerces a runtime report into the daemon's shape.
 pub fn safe_catalog(value: Option<&Value>, detail: Option<&str>) -> ModelCatalog {
     let Some(row) = value.and_then(Value::as_object) else {
         return empty_catalog(
@@ -162,7 +159,6 @@ pub fn catalog_for_adapter(
             }
             from_runtimes.push(safe_catalog(row.get("models"), None));
         }
-        // A runtime that predates per-harness catalogs still reports the flat model list.
         if from_runtimes.is_empty() {
             if let Some(legacy) = legacy_catalog(id, caps.get("models")) {
                 from_runtimes.push(legacy);
@@ -177,7 +173,6 @@ pub fn catalog_for_adapter(
         }
     });
 
-    // An empty unavailable daemon row must not hide a runtime report with models.
     if let Some(harness) = &harness_catalog {
         if !harness.models.is_empty() || runtime_catalog.is_none() {
             return harness.clone();
@@ -193,10 +188,8 @@ pub fn catalog_for_adapter(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogState {
     Ready,
-    /// The last known list; the provider refresh failed.
     Stale,
     Unavailable,
-    /// Not ok, but not empty either: a partial or unusable report.
     Unusable,
 }
 
@@ -216,7 +209,6 @@ pub fn catalog_state(catalog: &ModelCatalog) -> CatalogState {
 pub enum ModelSupport {
     Unset,
     Default,
-    /// The live list could not be read, so the value cannot be checked.
     Unknown(String),
     Supported,
     Unsupported(String),
@@ -299,7 +291,6 @@ pub fn model_short_label(adapter: &str, value: &str, catalog: &ModelCatalog) -> 
     }
 }
 
-/// Not set (when allowed or nothing is chosen), an unsupported saved value (kept, never substituted), the harness default, then the live list.
 pub fn model_options(
     adapter: &str,
     catalog: &ModelCatalog,
@@ -366,7 +357,6 @@ pub enum NoteTone {
     Dim,
 }
 
-/// Empty without a harness, where an error would be noise.
 pub fn status_notes(
     adapter: &str,
     catalog: &ModelCatalog,
@@ -547,7 +537,6 @@ mod tests {
         let catalog = catalog_for_adapter(&harnesses, &runtimes, "codex");
         assert_eq!(catalog.status, "ok");
         assert_eq!(catalog.models[0].id, "o3");
-        // Without any runtime report the daemon's row stands, unavailable.
         let alone = catalog_for_adapter(&harnesses, &[], "codex");
         assert_eq!(alone.detail.as_deref(), Some("not yet"));
     }

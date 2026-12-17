@@ -1,5 +1,3 @@
-//! The design stage engine: stage turns, the three gates and the handoff; the commands over it are `design_commands.rs`.
-
 use anyhow::Result;
 use autopilot_contracts::schema::Contract;
 use autopilot_contracts::chat::ChatSurface;
@@ -47,7 +45,6 @@ impl StageRequest {
         StageRequest { review_id: review_id.to_string(), stage: Some(stage), ..StageRequest::default() }
     }
 
-    /// Sets only what was chosen.
     pub fn choosing(mut self, harness: Option<&str>, model: Option<&str>, profile_id: Option<&str>) -> StageRequest {
         self.harness = harness.filter(|harness| !harness.is_empty()).map(str::to_string);
         self.model = model.map(js::trim).filter(|model| !model.is_empty()).map(str::to_string);
@@ -57,10 +54,8 @@ impl StageRequest {
 }
 
 pub enum Execution<'a> {
-    /// The collector (this hub's connected computers) grounds a review whose pack captured nothing.
     Enqueue { collector: Option<&'a WorkerHub>, data_dir: &'a std::path::Path },
     Artifact { artifact: &'a Value, expected_version: Option<i64> },
-    /// Compiled here without an agent: the spec of a picked design.
     Builtin,
 }
 
@@ -154,7 +149,6 @@ fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
-/// The first of the highest versions of a stage.
 pub fn latest<'a>(versions: &'a [Value], stage: &str) -> Option<&'a Value> {
     let mut best: Option<&Value> = None;
     for version in versions.iter().filter(|version| version["stage"] == stage) {
@@ -165,7 +159,6 @@ pub fn latest<'a>(versions: &'a [Value], stage: &str) -> Option<&'a Value> {
     best
 }
 
-/// The newest approval of a gate.
 pub fn approved_gate<'a>(gates: &'a [Value], gate: &str) -> Option<&'a Value> {
     let mut best: Option<&Value> = None;
     for decision in gates.iter().filter(|decision| decision["gate"] == gate && decision["decision"] == "approved") {
@@ -177,7 +170,6 @@ pub fn approved_gate<'a>(gates: &'a [Value], gate: &str) -> Option<&'a Value> {
     best
 }
 
-/// The gate waiting for a decision and the next stage.
 pub fn derive_progress(versions: &[Value], gates: &[Value], status: &str) -> (Option<&'static str>, Option<&'static str>) {
     if status == "handed_off" {
         return (None, None);
@@ -239,7 +231,6 @@ fn stage_locked(stage: DesignStage, gates: &[Value], versions: &[Value]) -> Opti
     }
 }
 
-/// The pack's prompt for the stage, else the built-in one.
 pub fn stage_prompt(pack: Option<&DesignSkillPack>, stage: DesignStage) -> String {
     pack.and_then(|pack| pack.prompts.get(&stage)).cloned().unwrap_or_else(|| design_stage_prompt(stage).to_string())
 }
@@ -267,7 +258,6 @@ fn review_context(review: &Row, design_for_task_id: Option<String>) -> Value {
     })
 }
 
-/// An HTML spec records which direction and iteration it prototypes.
 fn attach_prototype_link(mut artifact: Value, chosen: Option<&Value>, prototype: bool, versions: &[Value]) -> Value {
     let Some(direction) = chosen else { return artifact };
     if artifact["kind"] != "spec" || artifact["format"] != "html" {
@@ -317,7 +307,6 @@ pub async fn review_value(db: &PgPool, review_id: &str) -> Result<Option<Value>>
     })
 }
 
-/// A design ticket's status follows its review: done, waiting on a gate, or in progress.
 async fn follow_review(db: &PgPool, task_id: Option<String>, review: Option<&Value>) -> Result<()> {
     let (Some(task_id), Some(review)) = (task_id, review) else { return Ok(()) };
     let kind: Option<Option<String>> = sqlx::query_scalar("select kind from project_tasks where id = $1").bind(&task_id).fetch_optional(db).await?;
@@ -825,7 +814,6 @@ pub async fn run_design_stage(db: &PgPool, payload: StageRequest, execution: Exe
     Ok(Ok(StageOutcome { review: review_view, version, contacted_board: false }))
 }
 
-/// A design turn's artifact checked against the stage it was asked for.
 fn harness_artifact(raw: &Value, stage: DesignStage, mode: &str, requested_count: i64, chosen: Option<&Value>, prototype: bool, versions: &[Value]) -> Result<Value, String> {
     let mut artifact = parse_harness_artifact(raw)?;
     if artifact["kind"] != stage.as_str() {
@@ -893,7 +881,6 @@ pub struct QueuedStage<'a> {
     pub expected_version: i64,
 }
 
-/// The queued turn and the reviewer's message, in one write.
 async fn enqueue(db: &PgPool, request: &QueuedStage<'_>) -> Result<()> {
     let project: Option<Value> = sqlx::query_scalar(
         "select json_build_object('name', p.name, 'description', p.description)
@@ -942,14 +929,12 @@ async fn enqueue(db: &PgPool, request: &QueuedStage<'_>) -> Result<()> {
     Ok(())
 }
 
-/// The design studio and the board re-read.
 pub async fn design_changed(db: &PgPool) -> sqlx::Result<()> {
     let mut conn = db.acquire().await?;
     publish_hint(&mut conn, StreamHintKind::Design).await?;
     publish_hint(&mut conn, StreamHintKind::Board).await
 }
 
-/// A turn that stopped to ask finishes with nothing versioned.
 pub async fn record_design_questions(conn: &mut PgConnection, turn_id: &str, review_id: &str, questions: &[Value]) -> Result<()> {
     sqlx::query("update chat_turns set data = data || jsonb_build_object('questions', $2::jsonb) where id = $1")
         .bind(turn_id)
@@ -980,7 +965,6 @@ pub struct GateDecision<'a> {
     pub note: &'a str,
 }
 
-/// G3 pins the spec and hands it off.
 pub async fn decide_design_gate(db: &PgPool, input: &GateDecision<'_>, actor_id: &str) -> Result<Result<Option<Value>, String>> {
     let Some(review) = row(db, "select * from design_reviews where id = $1", input.review_id).await? else {
         return Ok(Err("Unknown design review".into()));
@@ -1106,7 +1090,6 @@ pub async fn decide_design_gate(db: &PgPool, input: &GateDecision<'_>, actor_id:
     Ok(Ok(view))
 }
 
-/// Approves a canvas proposal the way G3 does: recorded as an approved version with its gate decision, then pinned to the feature ticket.
 pub async fn approve_design_proposal(db: &PgPool, design_task_id: &str, artifact: &Value, note: &str, actor_id: &str) -> Result<Result<String, String>> {
     let Some(review) = row(db, "select * from design_reviews where project_task_id = $1 order by updated_at desc limit 1", design_task_id).await? else {
         return Ok(Err("This design ticket has no design review to approve the proposal into.".into()));
@@ -1181,7 +1164,6 @@ pub struct Pin<'a> {
     pub actor_id: &'a str,
 }
 
-/// Attaches the spec to the implementation ticket, records the handoff version, closes the review and finishes the design ticket.
 pub async fn pin_approved_spec(tx: &mut PgConnection, pin: &Pin<'_>) -> Result<Result<String, String>> {
     let review_id = text(pin.review, "id");
     let spec = PinnedSpec {

@@ -10,15 +10,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
-/// Long enough to finish a browser sign-in with two-factor.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SESSION_LOG: &str = "session.log";
 
-/// The secret is wiped when dropped.
 pub struct VendorLogin {
-    /// The refresh token (broker) or the token/key (vault).
     pub secret: String,
-    /// Empty when the method's output names no account.
     pub account_id: String,
     pub email: Option<String>,
     pub plan: Option<String>,
@@ -40,7 +36,6 @@ impl VendorLogin {
     }
 }
 
-/// Split `a."b.c".d` into `["a", "b.c", "d"]`.
 fn path_segments(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -58,7 +53,6 @@ fn path_segments(path: &str) -> Vec<String> {
         .collect()
 }
 
-/// Follow segments; `*` takes the first object entry where the rest resolves.
 fn walk<'a>(value: &'a Value, segments: &[String]) -> Option<&'a Value> {
     let Some((head, rest)) = segments.split_first() else {
         return Some(value);
@@ -78,7 +72,6 @@ fn jwt_claims(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// One declared path: `a.b`, `*.c`, or `jwt:<path>#<claim path>`.
 fn read_path(root: &Value, path: &str) -> Option<String> {
     let value = match path.strip_prefix("jwt:") {
         Some(spec) => {
@@ -130,7 +123,6 @@ pub fn parse_login_file(
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
     pub secret: String,
-    /// Whether something other than more of the credential follows; until then it may be cut off.
     pub ended: bool,
 }
 
@@ -146,11 +138,9 @@ pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
     let mut rest = &clean[found.end()..];
     let ended = loop {
         let Some(after_break) = rest.strip_prefix('\n') else {
-            // Something else on the same line ends it; nothing at all means it may still be arriving.
             break !rest.is_empty();
         };
         let Some(length) = after_break.find('\n') else {
-            // The next line is not finished, so it cannot be judged yet.
             break false;
         };
         let piece = after_break[..length].trim();
@@ -168,11 +158,9 @@ pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
     Some(Found { secret, ended })
 }
 
-/// Neither field is a credential; the code only lets the person who started the sign-in approve it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePrompt {
     pub url: String,
-    /// The code to confirm, when the URL carries it (`user_code=`).
     pub code: Option<String>,
 }
 
@@ -228,7 +216,6 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// A stale shim earlier on PATH must not hide a working install.
 fn working_binary(name: &str, extra: &[String]) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| {
@@ -273,7 +260,6 @@ fn wait(mut child: std::process::Child, vendor: &str) -> Result<(), String> {
     }
 }
 
-/// A CLI may print the token last and wait, so one with nothing after it is taken once unchanged this long.
 const SETTLE: Duration = Duration::from_secs(3);
 
 fn terminal_capture(
@@ -311,7 +297,6 @@ fn terminal_capture(
         return Err("Could not open Terminal for the sign-in.".to_owned());
     }
     let started = Instant::now();
-    // A token whose end the output does not yet show is taken only after it stops growing.
     let mut pending: Option<(String, Instant)> = None;
     while started.elapsed() < SIGN_IN_TIMEOUT {
         if let Ok(mut output) = std::fs::read_to_string(&log) {
@@ -337,7 +322,6 @@ fn terminal_capture(
     ))
 }
 
-/// The output is kept only in memory.
 fn device_code_sign_in(
     binary: &Path,
     args: &[String],
@@ -405,7 +389,6 @@ fn device_code_sign_in(
     result
 }
 
-/// Blocks until the sign-in ends; run it off the UI thread.
 pub fn sign_in(harness: &Harness, method: &CredentialMethod) -> Result<VendorLogin, String> {
     sign_in_with(harness, method, &|_| {})
 }
@@ -520,7 +503,6 @@ mod tests {
     fn a_device_code_prompt_is_read_from_the_cli_output() {
         let pattern = r"https://[^\s]+/device[^\s]*";
         assert_eq!(device_prompt("Waiting…", pattern), None);
-        // What `grok login --device-auth` prints, colour codes included.
         let output = "To sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=DKCM-EQHW\n\nConfirm this code in your browser:\n\n  DKCM-EQHW\n\n\x1b[90mOnly continue with a code you requested.\x1b[0m\n";
         assert_eq!(
             device_prompt(output, pattern),
@@ -610,7 +592,6 @@ mod tests {
     #[test]
     fn a_token_the_terminal_wrapped_is_read_whole() {
         let pattern = "sk-ant-oat01-[A-Za-z0-9_-]+";
-        // As Claude Code writes it to an 80-column window: each row coloured, ended with CR CR LF.
         let row = |text: &str| format!("\x1b[38;2;255;193;7m {text}\x1b[39m\r\r\n");
         let session = format!(
             "\x1b[38;2;78;186;101m Long-lived authentication token created successfully!\x1b[39m\r\r\n\r\r\n{}{}{}\r\r\n\x1b[38;2;153;153;153m Store this token securely. You won't be able to see it again.\x1b[39m\r\r\n",

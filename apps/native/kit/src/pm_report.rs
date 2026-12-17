@@ -71,7 +71,6 @@ impl ChatWidget for Report {
                 el.child(gallery(&entry.key, &report.visuals.images, false, ctx, cx))
             })
             .when_some(report.visuals.evidence.clone(), |el, evidence| {
-                // A block, not a `tone_line` row: the sentence must wrap.
                 el.child(
                     div()
                         .text_color(color(theme().tone(evidence.tone())))

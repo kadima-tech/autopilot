@@ -1,9 +1,7 @@
-/** Something a check found wrong, with where to fix it. */
 export interface Problem {
   file: string;
   line?: number;
   message: string;
-  /** Which check found it; the tests report each check on its own. */
   check?: string;
 }
 

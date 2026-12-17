@@ -11,7 +11,6 @@ impl Drafts {
         self.by_chat.get(chat).map(String::as_str)
     }
 
-    /// A blank draft is forgotten.
     pub fn set(&mut self, chat: &ChatRef, text: &str) {
         if text.trim().is_empty() {
             self.by_chat.remove(chat);
@@ -20,7 +19,6 @@ impl Drafts {
         }
     }
 
-    /// Forgets the draft unless the user has since written something else into it.
     pub fn sent(&mut self, chat: &ChatRef, sent: &str) {
         if self
             .get(chat)

@@ -1,5 +1,3 @@
-//! Keeps the machine awake while runs are in flight: `caffeinate` (macOS), `systemd-inhibit` (Linux), `SetThreadExecutionState` (Windows).
-
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
@@ -37,7 +35,6 @@ impl SleepGuard {
             return;
         }
         if let Some(held) = child.as_mut() {
-            // A tool that exited on its own is spawned again.
             if matches!(held.try_wait(), Ok(None)) {
                 return;
             }

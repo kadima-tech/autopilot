@@ -70,7 +70,6 @@ impl AppWindow {
         }
     }
 
-    /// Until it answers, or when it fails, the project has the default workflow, so Planning is always there.
     pub(super) fn load_workflow(&mut self, project: &str, cx: &mut Context<Self>) {
         let id = project.to_owned();
         let sender = self.inbound.clone();

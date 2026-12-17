@@ -86,7 +86,6 @@ impl HarnessEditor {
         known_adapters(&self.harnesses)
     }
 
-    /// Against an empty stand-in for unread defaults, an override could be dropped and a disabled harness enabled.
     fn can_save(&self, project: &Project) -> bool {
         project.id == DEFAULTS_ID || self.edit.defaults.is_some()
     }
@@ -200,7 +199,6 @@ impl HarnessEditor {
         let ready = self.ready();
         let known = self.known();
         let (command, payload, saved) = if global {
-            // The defaults store only what differs from the built-in values, so an unset harness list keeps meaning every harness.
             let (configuration, saved) = harness::save_overrides(
                 &project.configuration,
                 &HarnessPolicy::default(),

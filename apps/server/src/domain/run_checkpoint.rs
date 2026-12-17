@@ -28,7 +28,6 @@ pub struct RunCheckpoint {
 }
 
 impl RunCheckpoint {
-    /// Interrupted since it was last resumed.
     pub fn interrupted_since_resumed(&self) -> bool {
         match (self.last_interrupted_at, self.last_resumed_at) {
             (Some(interrupted), Some(resumed)) => resumed < interrupted,
@@ -80,7 +79,6 @@ fn present(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|value| !value.is_empty())
 }
 
-/// A commit counts only where it was made; elsewhere the point is the newest commit known to have left that computer.
 pub fn safe_point_of(checkpoint: Option<&RunCheckpoint>, on_same_computer: bool) -> String {
     let Some(cp) = checkpoint else { return "the run's start".into() };
     let head = present(&cp.head_sha);
@@ -151,7 +149,6 @@ pub async fn record_run_interruption(conn: &mut PgConnection, run: &RunIdentity)
     Ok(cp)
 }
 
-/// Once per interruption.
 pub async fn mark_run_resumed(conn: &mut PgConnection, run_id: &str) -> sqlx::Result<Option<RunCheckpoint>> {
     sqlx::query(
         "update run_checkpoints set last_resumed_at = now(), updated_at = now()
@@ -167,13 +164,11 @@ pub async fn mark_run_resumed(conn: &mut PgConnection, run_id: &str) -> sqlx::Re
     .transpose()
 }
 
-/// Automatic recovery is exhausted; one explicit resume is left.
 pub async fn park_run_checkpoint(conn: &mut PgConnection, run_id: &str, reason: &str) -> sqlx::Result<()> {
     sqlx::query("update run_checkpoints set parked_reason = $2, updated_at = now() where run_id = $1").bind(run_id).bind(reason).execute(conn).await?;
     Ok(())
 }
 
-/// An absent value keeps the stored one.
 #[derive(Default)]
 pub struct CheckpointIdentity<'a> {
     pub run_id: &'a str,
@@ -185,7 +180,6 @@ pub struct CheckpointIdentity<'a> {
     pub resume_session_id: Option<&'a str>,
 }
 
-/// Never erases the last safe point.
 pub async fn save_run_checkpoint(conn: &mut PgConnection, identity: &CheckpointIdentity<'_>) -> sqlx::Result<RunCheckpoint> {
     let row = sqlx::query(
         "insert into run_checkpoints (run_id, workstream_id, branch, worktree_path, base_sha, head_sha, resume_session_id)
@@ -225,7 +219,6 @@ pub async fn record_run_recovery(conn: &mut PgConnection, run_id: &str) -> sqlx:
     .transpose()
 }
 
-/// Truncated; finite and positive, else 0.
 fn positive_count(value: Option<&Value>) -> i64 {
     let number = match value {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),

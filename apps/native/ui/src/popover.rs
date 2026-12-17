@@ -4,7 +4,6 @@ use gpui::{
     MouseButton, Stateful, Window,
 };
 
-/// Add after the trigger.
 pub fn popover(
     id: impl Into<ElementId>,
     window: &Window,
@@ -14,7 +13,6 @@ pub fn popover(
     layers(id, window, false, on_dismiss, panel)
 }
 
-/// Add before the trigger, with a [`surface_above`].
 pub fn popover_above(
     id: impl Into<ElementId>,
     window: &Window,
@@ -64,7 +62,6 @@ fn layers(
     [backdrop.into_any_element(), panel.into_any_element()]
 }
 
-/// Covers web previews.
 pub fn surface(id: impl Into<ElementId>) -> Stateful<gpui::Div> {
     surface_above(id).mt(px(4.))
 }

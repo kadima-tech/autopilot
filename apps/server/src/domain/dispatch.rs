@@ -1,5 +1,3 @@
-//! A slot counts the connection's active `leases` rows and the turns of every other source from their rows.
-
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
@@ -26,7 +24,6 @@ const NODE: &str = "node";
 const PLANNING: &str = "planning";
 pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
-/// Oldest first.
 const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter, r.model
    from runs r
    join workstreams w on w.id = r.workstream_id
@@ -44,7 +41,6 @@ struct Slot {
     max: i64,
     active: i64,
     adapters: Vec<Value>,
-    /// Why Docker does not work there, so it cannot run project services.
     docker_problem: Option<String>,
     capabilities: Value,
     drained: bool,
@@ -58,7 +54,6 @@ struct Fleet {
 }
 
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
-    // Every turn is counted from its rows; the hub decided each connection's workspace mode.
     let connections: Vec<(u64, String, Option<String>, bool, i64)> =
         hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect();
     if connections.is_empty() {
@@ -120,7 +115,6 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     Ok((slots, fleet))
 }
 
-/// Whether a board start may add another worker now.
 pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
     let (slots, _) = leasing_slots(hub).await?;
     if slots.is_empty() {
@@ -154,7 +148,6 @@ pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
     Ok(agent_capacity_refusal(&computers, queued))
 }
 
-/// True when it granted anything.
 pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     let (mut slots, fleet) = leasing_slots(hub).await?;
     slots.retain(|slot| slot.active < slot.max);
@@ -187,7 +180,6 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     Ok(granted)
 }
 
-/// Round-robin from the hub's cursor; the next claim starts after the winner, and a failing source is skipped.
 async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Value> {
     let cursor = hub.cursor();
     for offset in 0..SOURCES.len() {
@@ -212,14 +204,12 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
     None
 }
 
-/// The oldest queued run this runtime runs whose workstream has no run in flight.
 async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
     let db = hub.db();
     let candidates: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
     if candidates.is_empty() {
         return Ok(None);
     }
-    // One run per workstream: two runs on one branch would race the fast-forward into its home.
     let busy: HashSet<String> =
         sqlx::query_scalar("select distinct workstream_id from runs where status in ('leased','running')").fetch_all(db).await?.into_iter().collect();
     for (run_id, workstream_id, adapter, model) in candidates {
@@ -245,7 +235,6 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
             fleet_docker: fleet.docker,
             incarnation: slot.incarnation.as_deref(),
         };
-        // Leased acting as the run's profile: its accounts, credentials and settings, never another's.
         if let Some(lease) = profile_scope::for_owner(db, &run_id, workstream_grant::claim_run(hub, &options, &run_id)).await?? {
             return Ok(Some(lease));
         }
@@ -253,7 +242,6 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
     Ok(None)
 }
 
-/// The oldest queued turn this runtime runs, whose container a plugin handles and whose workstream has no turn in flight.
 async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     let context = hub.run_context();
     let (candidates, mut busy) = node_turns::candidates(hub.db()).await?;
@@ -272,7 +260,6 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
             }
             return Ok(Some(lease));
         }
-        // A turn claimed and then failed still holds its workstream for this pass.
         if let Some(id) = turn.workstream_id {
             if node_turns::was_claimed(hub.db(), &turn.id).await? {
                 busy.insert(id);

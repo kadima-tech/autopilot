@@ -199,7 +199,6 @@ impl PlanningScreen {
                     }
                     Err(error) => this.write_error = Some(format!("Notes: {}", error.message())),
                 }
-                // Part of a batch may have been archived before a refusal.
                 this.reload_notes(cx);
                 cx.notify();
             },

@@ -15,7 +15,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, EventEmitter, SharedString, Window,
 };
 
-/// The contract allows 1..8.
 const COUNTS: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 pub(super) enum NextRequestEvent {
@@ -290,7 +289,6 @@ impl DesignScreen {
         );
     }
 
-    /// Separate from Choose: records what carries forward and never approves an artifact.
     pub(super) fn select_direction(
         &mut self,
         option: &DesignOption,
@@ -324,7 +322,6 @@ impl DesignScreen {
         );
     }
 
-    /// The server records G2 if still pending; G3 and handoff remain the reviewer's decision.
     pub(super) fn build_prototype(&mut self, option: &DesignOption, cx: &mut Context<Self>) {
         let Some(open) = &self.open else {
             return;

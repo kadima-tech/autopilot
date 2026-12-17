@@ -7,7 +7,6 @@ use super::client::{Graphql, LinearClient, State};
 use super::tools::{call, operation_types};
 use super::*;
 
-/// Linear answering each request by its body, recording what was sent.
 struct FakeLinear {
     answer: Box<dyn Fn(&Value) -> Value + Send + Sync>,
     sent: Mutex<Vec<(String, Value)>>,
@@ -99,7 +98,6 @@ fn a_ticket_is_named_by_its_identifier() {
     assert_eq!(super::ticket(&json!({ "external_source": "github", "external_identifier": "#3" })), Value::Null);
 }
 
-/// A team of `total` issues, paged by Linear's cursor, counting the page sizes asked for.
 fn paged(total: usize) -> FakeLinear {
     FakeLinear::new(move |body| {
         let variables = &body["variables"];

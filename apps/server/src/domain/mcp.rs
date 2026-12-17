@@ -1,5 +1,3 @@
-//! `POST /api/mcp`: every tool call, refused or not, is audited; `propose_work` goes through the PM's delegation ledger, so the project's autonomy decides whether it starts.
-
 use std::sync::LazyLock;
 
 use anyhow::Result;
@@ -31,7 +29,6 @@ static MCP_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"apmcp_[A-Za-z0
 static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Bearer\s+\S+").unwrap());
 static SECRET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(token|secret|api[_-]?key)\s*[:=]\s*\S+").unwrap());
 
-/// A secret reaching a message by accident is redacted at the boundary.
 pub fn redact_mcp_text(value: &str) -> String {
     let text = MCP_TOKEN.replace_all(value, "[redacted MCP token]");
     let text = BEARER.replace_all(&text, "Bearer [redacted]");
@@ -69,7 +66,6 @@ fn error_result(message: String) -> Value {
     json!({ "content": [{ "type": "text", "text": message }], "structuredContent": { "ok": false, "error": message }, "isError": true })
 }
 
-/// JSON-RPC over one POST, a batch or one request.
 pub async fn handle_mcp_request(p: &Planning<'_>, authorization: Option<&str>, body: Option<Value>) -> Result<McpAnswer> {
     let raw = js::trim(authorization.unwrap_or_default());
     let token = raw.split_once(char::is_whitespace).filter(|(scheme, rest)| scheme.eq_ignore_ascii_case("bearer") && !js::trim(rest).is_empty()).map(|(_, rest)| js::trim(rest));
@@ -212,7 +208,6 @@ fn audit_detail(name: &str, result: &Value) -> Value {
     }
 }
 
-/// Audited before the answer.
 async fn call(p: &Planning<'_>, client: &McpClient, name: &str, input: &Value) -> Result<Value> {
     let db = p.db();
     let known = mcp_tools().as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name));
@@ -430,7 +425,6 @@ fn note_flags(fields: &mut Fields<'_>) -> NoteFlags {
     NoteFlags { promoted: fields.flag("includePromoted", false), dismissed: fields.flag("includeDismissed", false) }
 }
 
-/// Promotion archives a note, so an archived note with a promotion time is still promoted.
 fn note_group(note: &ProjectNoteSummary) -> &'static str {
     match note.status.as_str() {
         "raw" | "shaping" => "open",
@@ -561,7 +555,6 @@ async fn propose_work(p: &Planning<'_>, client: &McpClient, task_id: &str, objec
     Ok(json!({ "ok": true, "taskId": id, "actionId": result["actionId"], "status": result["status"], "outcome": result["outcome"], "message": result["message"] }))
 }
 
-/// Granted to the client with the scopes of the grant that allowed it.
 async fn create_project(p: &Planning<'_>, client: &McpClient, input: &Value) -> Result<Value> {
     let db = p.db();
     let (name, description) = args("create_project", input, |f| {

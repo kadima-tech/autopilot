@@ -1,5 +1,3 @@
-//! Idempotent: once any project exists the database is left strictly alone.
-
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -63,7 +61,6 @@ pub async fn ensure_seed(db: &PgPool, data_dir: &Path) -> Result<()> {
         .bind(branch)
         .execute(db)
         .await?;
-    // A local path needs no forge credential, so no hub.
     let mirrors = Mirrors { db, data_dir, hub: None, network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
     mirrors.ensure_mirror(&seed.repo.id, Some(&source)).await.map_err(|err| anyhow::anyhow!(err.message()))?;
     sqlx::query(

@@ -58,7 +58,6 @@ pub async fn list(db: &PgPool, http: &dyn Http, env: &Env, project_id: &str, que
     Ok(json!({ "repositories": listed.repositories.iter().map(choice).collect::<Vec<_>>(), "truncated": listed.truncated }))
 }
 
-/// `repositories.list`, `.owners` or `.create`.
 pub async fn call(db: &PgPool, http: &dyn Http, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let env = Env::process();
     match method {
@@ -75,7 +74,6 @@ pub async fn call(db: &PgPool, http: &dyn Http, method: &str, args: &[Value]) ->
     }
 }
 
-/// A named state, never a thrown error the agent has to parse.
 pub async fn search(db: &PgPool, http: &dyn Http, env: &Env, project_id: &str, query: &str) -> Result<Value, CallError> {
     let listed = match list(db, http, env, project_id, Some(query)).await {
         Ok(listed) => listed,
@@ -107,7 +105,6 @@ pub fn search_tool() -> NativeTool {
     }
 }
 
-/// A string, trimmed; anything else lists everything.
 pub fn search_query(input: &Value) -> String {
     text(input.get("query"))
 }

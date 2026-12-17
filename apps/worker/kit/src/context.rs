@@ -13,15 +13,12 @@ use autopilot_contracts::worker::{AgentToolAccess, LeaseProfile};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
-/// Every path through it is redacted by the worker's lease runner.
 pub trait RunSink: Send + Sync {
     fn emit(&self, kind: &str, payload: Map<String, Value>);
-    /// Partial; the runner merges readings and adds the measured duration.
     fn report_usage(&self, usage: ReportedRunUsage);
     fn log(&self, message: &str);
 }
 
-/// Never written to a log, event, file or another process; the runner redacts it from everything that leaves.
 #[derive(Clone)]
 pub struct RunCredential {
     pub profile_id: String,
@@ -53,32 +50,20 @@ pub struct Task {
 
 pub struct AdapterContext {
     pub run_id: String,
-    /// A scratch directory has no repository: harness state lives in it and nothing is committed.
     pub workspace_kind: ChatWorkspace,
-    /// A checkout the agent only reads and runs things in (a canvas turn's): what it leaves is never committed.
     pub read_only_checkout: bool,
     pub prompt: ComposedPrompt,
-    /// Harness state is scoped to it.
     pub workstream_id: Option<String>,
     pub worktree: PathBuf,
     pub tools: Option<AgentToolAccess>,
-    /// Anything outside these is refused.
     pub tool_grants: Vec<LeaseToolGrant>,
     pub resume_session_id: Option<String>,
     pub profile: Option<LeaseProfile>,
-    /// `None` when the project manages none: the harness keeps its own configuration.
     pub mcp: Option<crate::mcp::RunMcp>,
-    /// Adapters must not link an ambient login when it is present.
     pub credential: Option<RunCredential>,
-    /// Applied to every harness child by `run_harness`, never written to a git config file.
     pub git_env: Vec<(String, String)>,
-    /// Applied through `GIT_CONFIG_*` variables alone.
     pub git_config: Vec<(String, String)>,
-    /// The project's services this run was given (`services` in the worker):
-    /// each one's connection variables, with this workstream's own
-    /// credentials. Applied to every harness child by `run_harness`.
     pub service_env: Vec<(String, String)>,
-    /// How this run pays; absent on an older control plane.
     pub billing: Option<LeaseBilling>,
     pub broker: Option<LeaseBrokerCapability>,
     pub control_base: Option<String>,
@@ -137,6 +122,5 @@ impl AdapterContext {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AdapterResult {
     pub summary: String,
-    /// Unabridged and without a fallback.
     pub reply: Option<String>,
 }

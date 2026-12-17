@@ -1,8 +1,5 @@
-//! A repeat report: the earlier attempts it names, and its investigation.
-
 pub const INVESTIGATION_STATUSES: &[&str] = &["investigating", "recorded", "blocked"];
 
-/// The words the ticket, the board and the conversation share for a state.
 pub fn investigation_state_label(status: &str) -> Option<&'static str> {
     Some(match status {
         "investigating" => "Investigating · Why the earlier fixes didn't hold",
@@ -16,17 +13,14 @@ pub fn investigation_is_open(status: &str) -> bool {
     status != "recorded"
 }
 
-/// The heading a bug report puts above the earlier reports of its symptom.
 pub const BUG_REPORT_EARLIER_HEADING: &str = "### Earlier attempts";
 
-/// What makes a ticket a repeat report, read from its text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RepeatReport {
     pub earlier_issues: Vec<i64>,
     pub symptom: Option<String>,
 }
 
-/// The earlier attempts and symptom a ticket's text carries, or `None` when it names neither.
 pub fn repeat_report_of(text: &str) -> Option<RepeatReport> {
     use std::sync::LazyLock;
     static SYMPTOM: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?-u:\b)sym_[0-9a-f]{12}(?-u:\b)").expect("static pattern"));
@@ -47,7 +41,6 @@ pub fn repeat_report_of(text: &str) -> Option<RepeatReport> {
     (!earlier_issues.is_empty() || symptom.is_some()).then_some(RepeatReport { earlier_issues, symptom })
 }
 
-/// The conversation's and the ticket's account of an investigation, from its view.
 pub fn investigation_message(investigation: &serde_json::Value) -> String {
     use serde_json::Value;
     let status = investigation.get("status").and_then(Value::as_str).unwrap_or("");
