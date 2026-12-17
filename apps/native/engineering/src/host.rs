@@ -49,7 +49,6 @@ use std::rc::Rc;
 use std::time::Duration;
 use switcher::{ProjectSwitcher, SwitcherEvent};
 
-/// So a drag writes the state file once rather than on every move.
 const PANEL_SAVE_DELAY: Duration = Duration::from_millis(400);
 
 pub const KEY_CONTEXT: &str = "Engineering";
@@ -105,10 +104,8 @@ pub struct AppWindow {
     workspace: Entity<Workspace>,
     registry: Rc<Registry>,
     plugin_bindings: Vec<KeyBinding>,
-    /// Keyed by layout id.
     views: HashMap<String, OpenView>,
     active: String,
-    /// Until the control plane's layout is applied once or the user navigates: the first layout may not have that view.
     pending_start: Option<Option<String>>,
     open: OpenProjects,
     workflows: ProjectWorkflows,
@@ -169,7 +166,6 @@ impl AppWindow {
             });
         }
 
-        // Relative times ("3m ago") need a periodic repaint even when idle.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_secs(30))
@@ -194,7 +190,6 @@ impl AppWindow {
             .as_deref()
             .map(ViewState::load)
             .unwrap_or_default();
-        // `--tab` and `--workstream` override what the Engineering view saved.
         if options.show_changes.is_some() || options.workstream.is_some() {
             let mut engineering: EngineeringState = saved.view(ViewId::ENGINEERING);
             if let Some(changes) = options.show_changes {
@@ -240,12 +235,10 @@ impl AppWindow {
         };
         let updates = {
             let (client, focus) = (client.clone(), focus.clone());
-            // A capture run never stops to offer an update.
             let automatic = options.capture.request().is_none();
             cx.new(|cx| Updater::new(client, token, focus, automatic, cx))
         };
         let updates_redraw = cx.observe(&updates, |_, _, cx| cx.notify());
-        // A state file from before the open set has none; keep the selected project open on upgrade.
         let mut open = OpenProjects::from_ids(saved.open_projects.clone());
         if open.is_empty() {
             if let Some(id) = &saved.project_id {
@@ -266,7 +259,6 @@ impl AppWindow {
         );
         let usage = cx.new(|_| UsagePanel::new());
         let usage_events = cx.subscribe(&usage, Self::on_usage_event);
-        // The popover renders inside the status bar, so the window repaints when the panel's state changes.
         let usage_redraw = cx.observe(&usage, |_, _, cx| cx.notify());
         let voice = {
             let (client, settings) = (client.clone(), saved.voice.clone());
@@ -276,7 +268,6 @@ impl AppWindow {
         let voice_redraw = cx.observe(&voice, |_, _, cx| cx.notify());
         let tasks = Rc::new(RefCell::new(RefDirectory::default()));
 
-        // The last served layout stands in until the control plane answers.
         let config = saved.workspace.clone().unwrap_or_default().usable();
         let scope = saved
             .project_id
@@ -284,7 +275,6 @@ impl AppWindow {
             .map(ProjectScope::Project)
             .unwrap_or_default();
         let workspace = cx.new(|_| Workspace::new(scope, config));
-        // Panel widths are kept per project: they follow the project tab.
         resizable::init(saved.panel_sizes.clone(), saved.project_id.clone(), cx);
         let panel_scope = cx.observe(&workspace, |_, workspace, cx| {
             let project = workspace.read(cx).scope.project_id().map(str::to_owned);

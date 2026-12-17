@@ -7,12 +7,9 @@ use serde_json::Value;
 pub struct RefinementDraft {
     pub action_id: String,
     pub title: String,
-    /// The draft updates the note's linked ticket instead of creating one.
     pub update: bool,
     pub status: DraftStatus,
-    /// (label, text) in reading order, empty parts skipped.
     pub parts: Vec<(&'static str, String)>,
-    /// What the discussion did to the draft and why, oldest first.
     pub revisions: Vec<String>,
     pub design_required: bool,
 }
@@ -44,7 +41,6 @@ impl DraftStatus {
 pub enum NoteState {
     Open,
     Dismissed,
-    /// Already linked to a ticket: drafts update it, never duplicate it.
     Promoted,
 }
 
@@ -55,7 +51,6 @@ pub struct RefinementNote {
     pub state: NoteState,
     pub reason: String,
     pub drafts: Vec<RefinementDraft>,
-    /// Tickets the note already produced: (title, status).
     pub tickets: Vec<(String, String)>,
 }
 
@@ -90,7 +85,6 @@ impl RefinementNote {
         }
     }
 
-    /// A promoted note offers an update, an open one a draft.
     pub fn can_record(&self) -> bool {
         self.state != NoteState::Dismissed
             && !(self.state == NoteState::Promoted && self.pending_count() > 0)
@@ -113,7 +107,6 @@ impl RefinementSession {
             .sum()
     }
 
-    /// "4 notes · 2 pending drafts".
     pub fn subtitle(&self) -> String {
         if self.completed {
             return REFINEMENT_CLOSED.to_owned();
@@ -128,7 +121,6 @@ impl RefinementSession {
     }
 }
 
-/// The newest `planning.refinement` card a breakout holds.
 pub fn refinement_session(entries: &[ChatEntry]) -> Option<RefinementSession> {
     let widget = entries
         .iter()
@@ -201,13 +193,11 @@ fn draft_of(proposal: &Value, actions: &[Value]) -> RefinementDraft {
     }
 }
 
-/// `pnote_3580a4c83a` → `3580a4`.
 pub fn short_id(id: &str) -> String {
     let tail = id.rsplit('_').next().unwrap_or(id);
     tail.chars().take(6).collect()
 }
 
-/// Put in the composer for the user to finish; nothing is sent by pressing the control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftRequest<'a> {
     Record,
@@ -312,7 +302,6 @@ mod tests {
         assert_eq!(session.notes[1].title, "Untitled note");
         assert!(session.notes[2].can_record());
         assert!(!session.notes[3].can_record());
-        // A dismissed note's leftovers are not counted as pending work.
         assert_eq!(session.pending_count(), 1);
         assert_eq!(session.subtitle(), "4 notes · 1 pending draft");
     }

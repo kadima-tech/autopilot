@@ -13,7 +13,6 @@ cpal = "0.18"
 # prebuilt static library; set SHERPA_ONNX_LIB_DIR for an offline build.
 sherpa-onnx = "2.0.1"
 
-# Apple's on-device speech recogniser.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"

@@ -175,7 +175,6 @@ impl ChatWidget for Refinement {
         }
         .key();
         if working {
-            // Drafts are decided on the working session's surface only; the transcript keeps a one-line record.
             return row()
                 .py(px(2.))
                 .child(title("Refinement session"))

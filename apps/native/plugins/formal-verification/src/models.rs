@@ -46,7 +46,6 @@ impl Models {
         models
     }
 
-    /// A run already read, for a screen that has no control plane to ask.
     pub fn preview(client: ApiClient, run: RunSummary, detail: RunDetail) -> Self {
         Self {
             client,

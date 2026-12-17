@@ -23,9 +23,7 @@ pub struct Outbound {
 #[derive(Default)]
 pub struct Session {
     surfaces: HashMap<String, Surface>,
-    /// IDs ever created; they cannot be reused, even after a delete.
     used: HashSet<String>,
-    /// Entry key and how many of its messages were applied.
     seen: Vec<(String, usize)>,
     touched_by: HashMap<String, String>,
     outbound: Vec<Outbound>,
@@ -41,7 +39,6 @@ impl Session {
         self.surfaces.get_mut(id)
     }
 
-    /// Applies only unseen entries, so a user's edits survive while the agent streams more; returns changed surface ids, deleted ones included.
     pub fn sync<'a>(&mut self, entries: impl IntoIterator<Item = Entry<'a>>) -> Vec<String> {
         let entries: Vec<Entry> = entries
             .into_iter()
@@ -51,7 +48,6 @@ impl Session {
             && self.seen.iter().zip(&entries).all(|((key, _), entry)| key == entry.key);
         let mut changed = Vec::new();
         if !known_in_order {
-            // Older history loaded or an entry went away: start over.
             changed.extend(self.surfaces.keys().cloned());
             self.surfaces.clear();
             self.used.clear();
@@ -112,7 +108,6 @@ impl Session {
     fn apply(&mut self, entry: &str, item: &transport::Item, changed: &mut Vec<String>) {
         let value = match item {
             Ok(value) => value,
-            // Not JSON: the block simply shows as code.
             Err(_) => return,
         };
         let message = match Message::parse(value) {
@@ -150,7 +145,6 @@ impl Session {
                 }
                 self.used.insert(id.clone());
                 let mut surface = Surface::new(&id, create.catalog_id, create.send_data_model);
-                // The initial data model goes first, so components bind to it.
                 if let Some(data) = create.data_model {
                     surface.set_data(data);
                 }
@@ -189,7 +183,6 @@ impl Session {
                 self.tell(entry, message::function_response(&call_id, result.map_err(|e| (e.code, e.message))));
             }
             Message::AgentFunctionResponse { call_id } => {
-                // This renderer never sends `callAgentFunction`.
                 let message = message::call_error("INVALID_FUNCTION_CALL", &call_id, "no function call is waiting for this response");
                 self.tell_once(entry, format!("agentFunctionResponse\0{call_id}"), message);
             }
@@ -227,7 +220,6 @@ impl Session {
         eval(&Value::Object(payload), &cx).map_err(|e| FunctionError { code: e.code, message: e.message })
     }
 
-    /// Each distinct problem is reported once.
     pub fn report_eval(&mut self, surface: &str, errors: &[EvalError]) {
         let entry = self.touched_by.get(surface).cloned().unwrap_or_default();
         for error in errors {

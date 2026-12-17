@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-plugin-formal-verification --example statecharts [-- --capture out.png --capture-hidden]
-
 use autopilot_plugin_formal_verification::Models;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::stategraph::{read_chart, RunCharts, RunDetail, RunSource, RunSummary};

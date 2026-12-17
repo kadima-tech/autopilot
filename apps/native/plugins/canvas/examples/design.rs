@@ -1,8 +1,3 @@
-//! Draws one design frame at its own size, to compare with the real screen:
-//!   curl -s $API/api/canvas/<projectId> > page.json
-//!   cargo run -p autopilot-plugin-canvas --example design -- --page page.json --frame eng \
-//!     [--scale 1] --capture out.png --exit-after-capture --capture-hidden
-
 use autopilot_ui::harness;
 use gpui::{
     div, prelude::*, px, size, AnyElement, App, Application, Bounds, Context, TitlebarOptions,

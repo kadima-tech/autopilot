@@ -1,5 +1,3 @@
-//! Off by default; the rule that reads it is `autopilot_contracts::virtual_desktop`.
-
 use autopilot_contracts::virtual_desktop::{project_virtual_desktop, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_CONFIG_KEY};
 use serde_json::{json, Map, Value};
 
@@ -13,7 +11,6 @@ pub const EXPLAIN: &str = "When this is on, agents launch, see and click through
 
 pub const KIND_LABEL: &str = "Sandbox";
 
-/// Lightest first.
 pub const KINDS: [DesktopKind; 3] = DesktopKind::ALL;
 
 pub fn kind_name(kind: DesktopKind) -> &'static str {
@@ -51,7 +48,6 @@ pub fn kind(configuration: &Map<String, Value>) -> DesktopKind {
     project_virtual_desktop(&Value::Object(configuration.clone())).kind
 }
 
-/// Keeps everything else, including images the project named.
 fn with_field(configuration: &Map<String, Value>, field: &str, value: Value) -> Map<String, Value> {
     let mut next = configuration.clone();
     let mut entry = next.get(VIRTUAL_DESKTOP_CONFIG_KEY).and_then(Value::as_object).cloned().unwrap_or_default();

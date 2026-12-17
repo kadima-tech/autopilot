@@ -1,5 +1,3 @@
-//! Projects without a Jev key of their own route models with the install-wide key; voice mode answers through it.
-
 use autopilot_kit::jev_key::{JevKeyChanged, JevKeyField};
 use autopilot_kit::screen::{self, section_head};
 use autopilot_shared::api::ApiClient;

@@ -1,5 +1,3 @@
-//! A workstream type's read and write permissions as a matrix, one rendering for Settings (editable) and the workflows view (read only).
-
 use autopilot_shared::workstream_permissions::{
     areas, default_of, effective, read_only_note, source_note, summary, PermissionAccess, PermissionArea, WorkstreamKind,
     WorkstreamPermissions,
@@ -37,7 +35,6 @@ fn cell(kind: WorkstreamKind, area: PermissionArea, access: PermissionAccess, se
         .into_any_element()
 }
 
-/// Every area of one type with its read and write setting; `editing` makes the settings buttons.
 pub fn matrix(kind: WorkstreamKind, settings: &WorkstreamPermissions, editing: Option<Editing>) -> AnyElement {
     let base = theme().base;
     let default = default_of(settings, kind);
@@ -96,7 +93,6 @@ pub fn matrix(kind: WorkstreamKind, settings: &WorkstreamPermissions, editing: O
     card.into_any_element()
 }
 
-/// One line per area for a narrow panel: the area, then its read and write as dots.
 pub fn compact(kind: WorkstreamKind, settings: &WorkstreamPermissions) -> AnyElement {
     let base = theme().base;
     let mut column = div().flex().flex_col().gap(px(5.)).child(hint_text(summary(settings, kind)));

@@ -1,11 +1,8 @@
-//! This module never holds a credential value; one is only ever entered through the PM's protected reply.
-
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::mcp_oauth_relay::{listen_problem, OAuthRelay};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// `stored` says only whether the credential store holds a value.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpCredential {
@@ -14,7 +11,6 @@ pub struct McpCredential {
     pub stored: bool,
 }
 
-/// Never carries a token.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpOAuth {
@@ -34,18 +30,14 @@ pub struct ProjectMcp {
     pub args: Vec<String>,
     pub url: Option<String>,
     pub credentials: Vec<McpCredential>,
-    /// `credentials` or `oauth`.
     pub auth: String,
     pub oauth_client_id: Option<String>,
-    /// Present for an `oauth` server.
     pub oauth: Option<McpOAuth>,
     pub access: Vec<String>,
-    /// `configured`, `missing_credentials`, `needs_sign_in` or `unavailable`.
     pub status: String,
     pub last_error: Option<String>,
 }
 
-/// A harness id, or `pm`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpAgent {
@@ -206,11 +198,9 @@ pub struct McpForm {
     pub description: String,
     pub http: bool,
     pub oauth: bool,
-    /// The OAuth client id, for a server without dynamic registration.
     pub client_id: String,
     pub command: String,
     pub url: String,
-    /// Variable names, separated by commas or spaces; `NAME=Label` sets the label.
     pub credentials: String,
 }
 
@@ -306,7 +296,6 @@ pub fn access_payload(project_id: &str, server: &ProjectMcp, access: &[String]) 
     body
 }
 
-/// `project.mcp.*` writes announce `projects`; a run's unreachable-server report announces `board`.
 pub fn is_mcps_hint(kind: &str) -> bool {
     kind == "projects" || kind == "board"
 }
@@ -348,7 +337,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// The browser returns to this app's loopback listener (`mcp_oauth_relay`), so providers accept the callback however the API is reached.
     pub fn start_mcp_oauth(&self, project_id: &str, mcp_id: &str) -> ApiResult<String> {
         let relay = OAuthRelay::open();
         let mut payload =
@@ -383,7 +371,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Answers with the request in the PM conversation, never a value.
     pub fn request_mcp_credential(
         &self,
         project_id: &str,

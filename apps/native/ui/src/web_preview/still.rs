@@ -7,10 +7,8 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Each page renders in its own web process.
 const AT_ONCE: usize = 3;
 const KEEP: usize = 96;
-/// After load, time for fonts and scripts to land.
 const SETTLE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, PartialEq)]
@@ -46,7 +44,6 @@ pub fn stills(cx: &mut App) -> Entity<Stills> {
     store
 }
 
-/// `document` runs only when the slot's source or size changes.
 pub fn still(
     slot: &SharedString,
     source: &str,
@@ -152,7 +149,6 @@ impl Stills {
     fn finish(&mut self, page: &Page, picture: Picture) {
         self.pictures.retain(|(known, _)| known != page);
         self.pictures.push((page.clone(), picture));
-        // A dropped page that is still shown is asked for again.
         let finished = |picture: &Picture| !matches!(picture, Picture::Loading);
         if self.pictures.iter().filter(|(_, p)| finished(p)).count() > KEEP {
             if let Some(oldest) = self.pictures.iter().position(|(_, p)| finished(p)) {

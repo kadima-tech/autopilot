@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example stages_tab [-- --state latest|discovery|review|running|split|debt|loading] [--width 1000] [--capture out.png] [--capture-hidden]
-
 use autopilot_kit::stages_panel::StagesPanel;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::stages::{WorkStageKind, WorkStages};

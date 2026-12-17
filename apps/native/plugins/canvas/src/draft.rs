@@ -15,7 +15,6 @@ impl CanvasScreen {
         let (Some(project), Some(draft)) = (self.project.clone(), self.draft()) else {
             return;
         };
-        // The composer's choice, so the task doesn't run on the project default.
         let harness = match self.agent.as_ref() {
             Some(agent) => agent.chat.read(cx).selected_harness(cx),
             None => Ok(Default::default()),
@@ -53,7 +52,6 @@ impl CanvasScreen {
         self.decide("dismiss", cx);
     }
 
-    /// A draft the canvas has moved past offers a refresh before it can be committed.
     pub(super) fn render_draft(&mut self, key: &'static str, cx: &mut Context<Self>) -> Div {
         let Some(draft) = self.draft().cloned() else {
             return section();

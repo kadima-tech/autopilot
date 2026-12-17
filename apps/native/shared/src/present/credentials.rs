@@ -9,14 +9,12 @@ pub struct CredentialProfile {
     pub profile_id: String,
     pub profile_name: String,
     pub spec: CredentialSpec,
-    /// `None` until a ciphertext is attached.
     pub attached_kind: Option<String>,
     pub attached_env: Option<String>,
     pub credential_status: Option<String>,
     pub credential_detail: Option<String>,
 }
 
-/// Ordered by the contract's catalogue, then profile name, so the screen does not reorder itself.
 pub fn credential_profiles(harnesses: &[Harness]) -> Vec<CredentialProfile> {
     let mut out: Vec<CredentialProfile> = Vec::new();
     for harness in harnesses {
@@ -70,7 +68,6 @@ impl CredentialProfile {
         self.attached_kind.is_some()
     }
 
-    /// Ready on a runtime when the CLI is installed there and this credential decrypts; a local login is not required.
     pub fn status(&self) -> String {
         let Some(env) = self.attached_env.as_deref() else {
             return "No credential".to_owned();
@@ -91,7 +88,6 @@ impl CredentialProfile {
         self.credential_status.as_deref() == Some("unreadable")
     }
 
-    /// `Claude Code · work`, for the form's title.
     pub fn title(&self) -> String {
         format!("{} · {}", self.harness_name, self.profile_name)
     }
@@ -103,13 +99,9 @@ pub fn vault_ready(vault: Option<&VaultView>) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeVaultState {
-    /// Not approved, so it must not receive a copy.
     NotApproved,
-    /// Approved, but it has not presented a key yet.
     NoKey,
-    /// Approved with a key, but the vault has no matching wrap.
     Missing,
-    /// Approved and the vault is wrapped to this exact key.
     Wrapped,
 }
 
@@ -147,7 +139,6 @@ pub fn runtime_vault_state(runtime: &Runtime, vault: Option<&VaultView>) -> Runt
                 .zip(runtime.fingerprint.as_deref())
                 .is_some_and(|(left, right)| left == right)
     });
-    // A changed key would carry the old approval's wrap, so require the fingerprint.
     if wrapped && !public_key.is_empty() {
         RuntimeVaultState::Wrapped
     } else {

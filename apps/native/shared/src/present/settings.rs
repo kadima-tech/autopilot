@@ -161,7 +161,6 @@ pub fn computer_detail(computer: &ComputerView, now: i64) -> String {
     parts.join(" · ")
 }
 
-/// A worker that reports neither `commit` nor `updateNote` predates version reporting or runs outside `pnpm dev`.
 pub fn worker_version_line(capabilities: &serde_json::Map<String, serde_json::Value>) -> String {
     let text = |key: &str| capabilities.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty());
     let version = match text("commit") {
@@ -212,7 +211,6 @@ pub fn computer_state_label(computer: &ComputerView) -> Option<&'static str> {
     }
 }
 
-/// Revoking stops new leases and copies; a value the device already held stays on it.
 pub fn revoke_warning(device_name: &str) -> String {
     format!(
         "{device_name} is revoked: its wrapped vault key is deleted and it receives no new leases or credentials. Rotate the vault key to re-wrap it for the remaining devices. A revoked device may still hold credentials it fetched before revocation until you replace those credentials too."

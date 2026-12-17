@@ -1,11 +1,8 @@
-//! Pure geometry; the graph rules stay in [`Policy::connect`] and the control plane.
-
 use crate::projects::workflow_editor::port_curve;
 use crate::routing::{kind_of, Edge, Node, NodeKind, Policy, Position};
 
 pub const NODE_W: f64 = 210.;
 pub const NODE_H: f64 = 132.;
-/// How near a pointer must be to a port or a line to count as on it.
 const PORT_REACH: f64 = 9.;
 const LINE_REACH: f64 = 6.;
 
@@ -82,7 +79,6 @@ fn segment_distance(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     ((point.0 - a.0 - t * dx).powi(2) + (point.1 - a.1 - t * dy).powi(2)).sqrt()
 }
 
-/// What is at a point: an output port first, then the topmost node, then a line.
 pub fn hit(policy: &Policy, kinds: &[NodeKind], x: f64, y: f64) -> Hit {
     for node in policy.nodes.iter().rev() {
         let Some(kind) = kind_of(kinds, &node.kind) else {
@@ -115,7 +111,6 @@ pub fn hit(policy: &Policy, kinds: &[NodeKind], x: f64, y: f64) -> Hit {
     Hit::Canvas
 }
 
-/// Falls back to the first input so the refusal names the mismatch.
 pub fn drop_input(
     policy: &Policy,
     kinds: &[NodeKind],

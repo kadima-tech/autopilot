@@ -1,5 +1,3 @@
-//! Secret values never cross this module: a tool carries only a `secret_ref`.
-
 use crate::api::{encode, ApiClient, ApiError};
 use autopilot_contracts::tools::ToolRole;
 use crate::de;
@@ -18,7 +16,6 @@ pub const PERMISSION_MAX: usize = 120;
 pub const DESCRIPTION_MAX: usize = 2000;
 pub const PARAMETER_MAX: usize = 32;
 
-/// A secret parameter's value comes from `secret_ref`, never from the definition.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ToolParameter {
@@ -76,7 +73,6 @@ pub struct ToolGrant {
     pub tool_key: String,
     #[serde(deserialize_with = "de::number")]
     pub version: i64,
-    /// `role` or `project`.
     #[serde(deserialize_with = "de::string")]
     pub scope_kind: String,
     #[serde(deserialize_with = "de::string")]
@@ -114,7 +110,6 @@ pub struct ToolDefinition {
     pub secret_ref: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub current_version: i64,
-    /// Without a runtime handler the definition is management-only.
     #[serde(deserialize_with = "de::flag")]
     pub executable: bool,
     #[serde(deserialize_with = "de::string")]
@@ -160,7 +155,6 @@ pub struct ToolSecretRef {
     pub reference: String,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
-    /// `environment` or `integration`.
     #[serde(deserialize_with = "de::string")]
     pub source: String,
     #[serde(deserialize_with = "de::flag")]
@@ -226,7 +220,6 @@ pub fn parameters_summary(parameters: &[ToolParameter]) -> String {
         .join(", ")
 }
 
-/// The server validates each field.
 pub fn parse_parameters(text: &str) -> Result<Vec<ToolParameter>, String> {
     let parsed: Vec<ToolParameter> =
         serde_json::from_str(if text.trim().is_empty() { "[]" } else { text })
@@ -279,7 +272,6 @@ pub fn definition_payload(
     }))
 }
 
-/// The key is immutable after creation.
 pub fn update_payload(
     name: &str,
     permission: &str,
@@ -315,7 +307,6 @@ pub fn request_error(error: &ApiError) -> String {
     error.panel_message("tool")
 }
 
-/// A failed secrets read leaves the definitions usable without ref choices.
 pub fn load(client: &ApiClient, project_id: &str) -> Result<ToolsState, String> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -356,7 +347,6 @@ pub fn create(client: &ApiClient, payload: Value) -> Result<ToolDefinition, Stri
     .map_err(|error| error.to_string())
 }
 
-/// Every edit appends a version.
 pub fn update(client: &ApiClient, tool_id: &str, payload: Value) -> Result<UpdateResult, String> {
     let body = client
         .send_json("PUT", &format!("/api/tools/{}", encode(tool_id)), payload)

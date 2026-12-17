@@ -572,7 +572,6 @@ impl Render for ToolsPanel {
 }
 
 impl ToolsPanel {
-    /// Rendered after both panels so a dropdown inside a dialog is not painted under the MCP panel.
     pub(super) fn dialogs(&self) -> AnyElement {
         div()
             .children(self.editor.as_ref().map(|(dialog, _)| dialog.clone()))

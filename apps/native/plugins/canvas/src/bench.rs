@@ -1,5 +1,3 @@
-//! Dev-only: `AUTOPILOT_CANVAS_METER=1` meters zoom and pan frames, `AUTOPILOT_CANVAS_BENCH=1` runs a scripted zoom and pan, `AUTOPILOT_CANVAS_ZOOM=<factor>` zooms the first Fit.
-
 use autopilot_shared::frame_meter::FrameMeter;
 use gpui::{canvas, prelude::*};
 use std::cell::{Cell, RefCell};
@@ -7,7 +5,6 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Lets layouts and stills land before the scripted run starts.
 const SETTLE: Duration = Duration::from_secs(4);
 const ZOOM_STEP: f64 = 1.04;
 /// Screen points.
@@ -74,7 +71,6 @@ impl Probe {
         self.started.set(Some(Instant::now()));
     }
 
-    /// `None` when there is no script left; empty while it settles.
     pub(super) fn moves(&self, shown: bool) -> Option<Vec<Step>> {
         let mut script = self.script.borrow_mut();
         if script.is_empty() {
@@ -125,7 +121,6 @@ impl Probe {
             .filter(|factor| factor.is_finite() && *factor > 0.)
     }
 
-    /// Painted last, so it closes the frame.
     pub(super) fn finish(self: &Rc<Self>) -> impl IntoElement {
         let probe = self.clone();
         canvas(

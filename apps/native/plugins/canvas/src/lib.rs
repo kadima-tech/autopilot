@@ -1,5 +1,3 @@
-//! The Canvas view; its document lives in the plugin's server half (`apps/server/src/plugins/canvas.rs`).
-
 mod agent;
 mod artboard;
 mod bench;
@@ -163,7 +161,6 @@ pub struct CanvasScreen {
     undo: Vec<Step>,
     redo: Vec<Step>,
     overlay: Option<Overlay>,
-    /// Versions read for the comparison; `None` while one is loading.
     versions: HashMap<u64, Option<Canvas>>,
     images: HashMap<String, Picture>,
     tokens: Rc<Tokens>,
@@ -461,7 +458,6 @@ impl CanvasScreen {
             self.layouts.borrow_mut().clear();
         }
         self.page = Some(page);
-        // A draft is shown as if applied: its preview stands in for the canvas.
         if let Some(page) = self.page.as_mut() {
             if page.canvas.pending.as_ref().is_some_and(model::Pending::is_draft) {
                 if let Some(preview) = page.preview.take() {
@@ -591,7 +587,6 @@ impl CanvasScreen {
             return;
         };
         let before = self.canvas().map_or(0, |canvas| canvas.revision);
-        // Once elements are edited, every edit joins the draft until it is committed or discarded.
         let draft = self.draft().is_some() || model::edits_elements(&ops);
         let body = model::ops_body(ops, title.as_deref(), draft);
         self.write(
@@ -613,7 +608,6 @@ impl CanvasScreen {
         );
     }
 
-    /// One write at a time; the stream hint that follows re-reads the rest of the page.
     fn write(
         &mut self,
         request: impl FnOnce(ApiClient) -> ApiResult<Value> + Send + 'static,
@@ -631,7 +625,6 @@ impl CanvasScreen {
                     this.error = None;
                     done(this, &canvas, cx);
                     let drafting = canvas.pending.as_ref().is_some_and(model::Pending::is_draft);
-                    // A draft's canvas is the preview the next read brings.
                     if let Some(page) = this.page.as_mut().filter(|_| !drafting) {
                         let stamps: HashMap<String, String> = page
                             .canvas
@@ -1098,7 +1091,6 @@ impl CanvasScreen {
         self.ask_agent(model::DISCOVER_REQUEST.to_owned(), cx);
     }
 
-    /// Temporary: removes only the app room (proposal rooms stay) and maps the app again.
     fn redo_discovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;

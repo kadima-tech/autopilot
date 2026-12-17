@@ -19,7 +19,6 @@ impl Render for PreferencesWindow {
             .flex_col()
             .bg(color(base.bg))
             .text_color(color(base.text))
-            // Room for the traffic lights over the transparent titlebar.
             .pt(px(30.))
             .child(self.screen.clone())
     }

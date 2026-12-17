@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 use autopilot_contracts::mcp::{McpScope, MCP_DEFAULT_SCOPES};
 
-/// In grant order.
 pub fn scopes() -> impl Iterator<Item = (&'static str, &'static str)> {
     McpScope::ALL.iter().map(|scope| (scope.as_str(), scope.label()))
 }
@@ -47,7 +46,6 @@ pub struct McpClient {
     pub grants: Vec<McpGrant>,
 }
 
-/// `/api/mcp/calls` returns it in snake case.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct McpCall {
@@ -76,7 +74,6 @@ pub fn scopes_for(client: &McpClient, project_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// In the canonical order.
 pub fn toggle_scope(current: &[String], scope: &str, checked: bool) -> Vec<String> {
     if checked {
         scopes()
@@ -89,7 +86,6 @@ pub fn toggle_scope(current: &[String], scope: &str, checked: bool) -> Vec<Strin
     }
 }
 
-/// Live clients first, then revoked ones, each in the server's order.
 pub fn split_clients(clients: &[McpClient]) -> (Vec<&McpClient>, Vec<&McpClient>) {
     clients
         .iter()
@@ -103,7 +99,6 @@ pub fn granted_count(clients: &[McpClient], project_id: &str) -> usize {
         .count()
 }
 
-/// `token abc… · used 5m ago`.
 pub fn client_sub(client: &McpClient, now: i64) -> String {
     let used = match &client.last_used_at {
         Some(at) => format!("used {}", relative_time(at, now)),
@@ -149,14 +144,12 @@ pub const CREATED_NOTE: &str = "Client created. Copy the token now; it is not sh
 pub const ROTATED_NOTE: &str = "Token rotated. The previous token stopped working immediately.";
 pub const COPIED_NOTE: &str = "Token copied. Store it in the client's own secret store.";
 
-/// Held only in memory until dismissed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Minted {
     pub client_id: String,
     pub token: String,
 }
 
-/// `None` when the calls read failed.
 pub struct McpState {
     pub clients: Vec<McpClient>,
     pub calls: Option<Vec<McpCall>>,

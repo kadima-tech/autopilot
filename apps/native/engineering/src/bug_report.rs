@@ -152,7 +152,6 @@ impl BugReporter {
         self.filed = None;
         self.details = false;
         cx.notify();
-        // The dialog stays closed until the shot is taken, so it is not in it.
         self.take_shot(window, cx, move |this, window, cx| {
             screen::fetch_in(
                 &this.client,

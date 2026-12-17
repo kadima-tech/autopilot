@@ -4,7 +4,6 @@ pub fn sort_recent(list: &mut [Workstream]) {
     list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 }
 
-/// The snapshot may have been read before a live update arrived.
 pub fn merge_snapshot(held: &[Workstream], snapshot: Vec<Workstream>) -> Vec<Workstream> {
     let mut list: Vec<Workstream> = snapshot
         .into_iter()
@@ -17,12 +16,10 @@ pub fn merge_snapshot(held: &[Workstream], snapshot: Vec<Workstream>) -> Vec<Wor
     list
 }
 
-/// A view without a version (an older control plane) is never called older.
 pub fn is_older(incoming: &Workstream, held: &Workstream) -> bool {
     incoming.version > 0 && incoming.version < held.version
 }
 
-/// Returns whether its review state changed or it is new; `keep` stays listed when archived so it can be restored.
 pub fn upsert(list: &mut Vec<Workstream>, workstream: Workstream, keep: Option<&str>) -> bool {
     if list.iter().any(|held| held.id == workstream.id && is_older(&workstream, held)) {
         return false;

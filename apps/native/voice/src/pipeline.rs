@@ -2,11 +2,8 @@ use crate::audio::Clip;
 use autopilot_shared::voice::Failure;
 use std::collections::VecDeque;
 
-/// Everything downstream of the microphone works at this rate, mono.
 pub const RATE: u32 = 16_000;
-/// The wake phrase is recognised about half a second after it ends, and a command often follows without a pause.
 const PREROLL: usize = RATE as usize / 2;
-/// More than this and a small speech model hears nothing in a one-word answer.
 const MARGIN: usize = RATE as usize * 3 / 10;
 const MAX_COMMAND: usize = RATE as usize * 30;
 /// macOS hands a process without microphone access digital silence, not an error.
@@ -41,7 +38,6 @@ struct Capture {
     samples: Vec<f32>,
     speaking: bool,
     spoken: bool,
-    /// How much was buffered when the gate last said speech ended.
     paused_at: Option<usize>,
 }
 
@@ -108,7 +104,6 @@ impl Pipeline {
         heard
     }
 
-    /// `true` when the buffer already holds speech after the wake phrase.
     pub fn start_capture(&mut self, after_wake: bool) -> bool {
         self.gate.reset();
         let mut capture = Capture {
@@ -191,7 +186,6 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    /// Fires on a chunk whose first sample is 9.0.
     struct FakeWake;
     impl WakeDetector for FakeWake {
         fn accept(&mut self, samples: &[f32]) -> bool {
@@ -199,7 +193,6 @@ mod tests {
         }
     }
 
-    /// Speech is any chunk louder than 0.5; counts its resets.
     struct FakeGate {
         resets: Arc<Mutex<usize>>,
         hangover: usize,

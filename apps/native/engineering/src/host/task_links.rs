@@ -48,7 +48,6 @@ pub(super) fn link_handler(
 }
 
 impl AppWindow {
-    /// A failed first read leaves references unavailable; a failed later read keeps the known titles.
     pub(super) fn load_tasks(&mut self, cx: &mut Context<Self>) {
         if !self.task_read.start() {
             return;
@@ -64,7 +63,6 @@ impl AppWindow {
                     Ok(tasks) => this.tasks.borrow_mut().set(&tasks),
                     Err(_) => this.tasks.borrow_mut().set_failed(),
                 }
-                // Whatever changed the board may have renamed the rest too.
                 let known = this.tasks.borrow().known();
                 this.look_up(known, cx);
                 cx.notify();
@@ -147,7 +145,6 @@ impl AppWindow {
         self.dispatch(intent, window, cx);
     }
 
-    /// For the development harness's `--open-task ID`.
     pub(crate) fn open_task_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.tasks.borrow().get(id).cloned() else {
             return;

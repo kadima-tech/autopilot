@@ -42,7 +42,6 @@ impl Rect {
         )
     }
 
-    /// Touching edges do not overlap.
     pub fn intersects(&self, other: &Rect) -> bool {
         self.min_x < other.max_x
             && other.min_x < self.max_x
@@ -67,14 +66,12 @@ impl ZoomRange {
     }
 }
 
-/// Upward is in; one event never zooms by more than a quarter, so a burst of momentum cannot jump.
 pub fn wheel_zoom(pixels: f64, lines: f64) -> f64 {
     const PER_PIXEL: f64 = 0.002;
     const PER_LINE: f64 = 0.1;
     (pixels * PER_PIXEL + lines * PER_LINE).exp().clamp(0.8, 1.25)
 }
 
-/// Screen = world × zoom + pan.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     pub zoom: f64,
@@ -107,7 +104,6 @@ impl Viewport {
         self.pan = (self.pan.0 + dx, self.pan.1 + dy);
     }
 
-    /// Keeps the screen point `anchor` over the same world point.
     pub fn zoom_at(&mut self, zoom: f64, anchor: (f64, f64), range: ZoomRange) {
         let next = range.clamp(zoom);
         let (wx, wy) = self.to_world(anchor.0, anchor.1);

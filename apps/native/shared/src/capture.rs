@@ -29,7 +29,6 @@ pub enum Status {
 }
 
 impl Status {
-    /// The server reads anything else as `pending`.
     pub fn parse(value: &str) -> Self {
         match value {
             "filed" => Self::Filed,
@@ -135,7 +134,6 @@ pub struct NoteCapture {
 }
 
 impl NoteCapture {
-    /// A row the server would reject (no id) is dropped, not shown.
     pub fn from_value(value: &Value) -> Option<Self> {
         let capture: Self = serde_json::from_value(value.clone()).ok()?;
         (!capture.id.is_empty()).then_some(capture)
@@ -156,7 +154,6 @@ impl NoteCapture {
         self.error.as_deref().or(self.reason.as_deref())
     }
 
-    /// Never invents a project when none is known.
     pub fn destination(&self) -> String {
         match self.status {
             Status::Filed => match &self.project_name {
@@ -206,7 +203,6 @@ pub struct Notice {
     pub action_label: &'static str,
 }
 
-/// Filing is the only transient toast; unresolved routes use the prompt.
 pub fn notice(capture: &NoteCapture) -> Option<Notice> {
     if capture.status != Status::Filed {
         return None;
@@ -225,12 +221,10 @@ pub fn notice(capture: &NoteCapture) -> Option<Notice> {
     })
 }
 
-/// Shown until [`NOTICE_SECS`] pass, it is dismissed, or a newer filing replaces it.
 #[derive(Debug, Clone, Default)]
 pub struct Toast(Option<NoteCapture>);
 
 impl Toast {
-    /// Returns the id whose timer should expire it.
     pub fn offer(&mut self, capture: &NoteCapture) -> Option<String> {
         if capture.status != Status::Filed {
             return None;
@@ -239,7 +233,6 @@ impl Toast {
         Some(capture.id.clone())
     }
 
-    /// Keeps a newer filing's toast; returns whether it changed.
     pub fn expire(&mut self, id: &str) -> bool {
         if self.0.as_ref().is_some_and(|capture| capture.id == id) {
             self.0 = None;
@@ -299,7 +292,6 @@ pub fn prompt(captures: &[NoteCapture]) -> Option<Prompt> {
     })
 }
 
-/// Newest first.
 pub fn upsert(captures: &mut Vec<NoteCapture>, capture: NoteCapture) {
     captures.retain(|c| c.id != capture.id);
     captures.push(capture);
@@ -307,12 +299,10 @@ pub fn upsert(captures: &mut Vec<NoteCapture>, capture: NoteCapture) {
     captures.truncate(KEEP);
 }
 
-/// The server trims and needs one character.
 pub fn can_submit(body: &str) -> bool {
     !body.trim().is_empty()
 }
 
-/// `#project` is the server's to interpret.
 pub fn capture_payload(body: &str) -> Option<Value> {
     can_submit(body).then(|| json!({ "body": body }))
 }

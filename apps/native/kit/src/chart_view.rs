@@ -26,7 +26,6 @@ fn change_ink(change: ChartChange) -> Option<u32> {
     }
 }
 
-/// The border a state is drawn with: what the contribution did to it, else what breaks in it.
 fn node_ink(node: &PlacedNode) -> (u32, f32) {
     let base = theme().base;
     let has = |mark: &str| node.marks.iter().any(|m| m == mark);
@@ -132,7 +131,6 @@ fn paint_edge(window: &mut gpui::Window, origin: Point<Pixels>, edge: &PlacedEdg
     paint_arrow(window, &points, ink);
 }
 
-/// A laid-out chart: groups behind, arrows, then states, in a pane the reader scrolls to pan.
 pub fn chart_view(id: &'static str, placed: &Placed, zoom: f32) -> Stateful<Div> {
     let base = theme().base;
     let edges = placed.edges.clone();

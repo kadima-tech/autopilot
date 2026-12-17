@@ -60,13 +60,11 @@ pub fn allowed_hint(harnesses: &[Harness], policy: &HarnessPolicy) -> Option<Str
     Some(format!("Allowed by this project: {}.", names.join(", ")))
 }
 
-/// Everything else is derived per render.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskDraft {
     pub project_id: String,
     pub repo_id: String,
     pub risk: Risk,
-    /// `None` until the user chooses: the project's default applies.
     selection: Option<HarnessSelection>,
 }
 
@@ -167,7 +165,6 @@ impl Resolved<'_> {
     }
 }
 
-/// The server then starts it through the board, so the project's workflow decides it like any other ticket start.
 pub fn as_board_ticket(payload: &mut Map<String, Value>) {
     payload.insert("ticket".into(), json!(true));
 }
@@ -292,7 +289,6 @@ mod tests {
         );
         assert_eq!(selection.model, "opus");
         assert_eq!(resolved.repo.unwrap().id, "api");
-        // The pinned account is the only claude row: no ambient option.
         let view = selection.view(&ctx);
         assert_eq!(
             view.instance_labels,
@@ -411,7 +407,6 @@ mod tests {
             .unwrap();
         assert_eq!(explicit["model"], "default");
 
-        // A harness named without an account is not a choice any more.
         selection.choose(InstanceChoice::Instance("claude".into()), &ctx);
         assert!(resolved
             .payload("T", "", Risk::Low, &[], &selection, &ctx)

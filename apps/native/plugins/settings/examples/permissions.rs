@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-plugin-settings --example permissions [-- --capture out.png --capture-hidden]
-
 use autopilot_kit::permissions::{matrix, Editing};
 use autopilot_shared::workstream_permissions::{WorkstreamKind, WorkstreamPermissions, EDIT_HINT};
 use autopilot_ui::events::ClickHandler;

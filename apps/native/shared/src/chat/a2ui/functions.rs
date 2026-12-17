@@ -1,5 +1,3 @@
-//! Evaluation is pure; the one side effect, `openUrl`, is returned as an [`Effect`] for the host.
-
 use super::catalog::function_spec;
 use super::data::{self, text};
 use super::regex_dialect::Pattern;
@@ -11,7 +9,6 @@ const MAX_DEPTH: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvalError {
-    /// `EXPRESSION_ERROR` or `EXECUTION_ERROR`.
     pub code: &'static str,
     pub message: String,
 }
@@ -40,11 +37,9 @@ pub enum Effect {
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub data: &'a Value,
-    /// The collection scope: absolute tokens of the current template item.
     pub scope: &'a [String],
     /// The 0-based index of each enclosing template item, outermost first.
     pub indices: &'a [usize],
-    /// Whether a user gesture is running this (an action, not a binding).
     pub activated: bool,
     pub effects: &'a RefCell<Vec<Effect>>,
     depth: usize,
@@ -85,7 +80,6 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Literal objects have `@@` keys unescaped.
 pub fn eval(value: &Value, cx: &Ctx) -> Eval {
     match value {
         Value::Object(map) => {
@@ -107,7 +101,6 @@ pub fn eval(value: &Value, cx: &Ctx) -> Eval {
     }
 }
 
-/// `DynamicBoolean` coercion (A2UI "Any value → boolean").
 pub fn to_bool(value: &Value) -> bool {
     match value {
         Value::Bool(b) => *b,
@@ -158,7 +151,6 @@ impl Args for Raw<'_> {
     }
 }
 
-/// So a data value that looks like a binding is never read as one.
 struct Evaluated(Vec<(String, Value)>);
 
 impl Args for Evaluated {
@@ -292,7 +284,6 @@ fn call(name: &str, args: &dyn Args, cx: &Ctx) -> Eval {
     }
 }
 
-/// An absolute `http(s)://host/…` URL (the media and `openUrl` allowlist).
 pub fn is_web_url(url: &str) -> bool {
     if hides_in_prefix(url) {
         return false;
@@ -304,7 +295,6 @@ pub fn is_web_url(url: &str) -> bool {
         .is_some_and(|rest| rest.chars().next().is_some_and(|c| !matches!(c, '/' | '\\' | '?' | '#')))
 }
 
-/// URL parsers drop tabs and line breaks, so `ht\ttps://host` would pass a check and still load.
 fn hides_in_prefix(url: &str) -> bool {
     url.chars().take(16).any(|c| matches!(c, '\t' | '\n' | '\r'))
 }
@@ -324,7 +314,6 @@ pub fn is_media_url(url: &str) -> bool {
         return is_web_url(url);
     }
     if let Some(colon) = lower.find(':') {
-        // Any other scheme (a `:` before the first `/`, `?` or `#`).
         if !lower[..colon].contains(['/', '?', '#']) {
             return false;
         }
@@ -493,7 +482,6 @@ impl<'a> Expr<'a> {
     }
 }
 
-/// Without an offset the fields are a local date and time in no zone.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Moment {
     pub year: i64,
@@ -579,7 +567,6 @@ impl Moment {
         self.offset.map(|offset| wall - i64::from(offset))
     }
 
-    /// A moment without an offset stays as written.
     pub fn local(&self, locale: &Locale) -> Self {
         match self.unix() {
             Some(secs) => Self::at(secs, (locale.offset_at)(secs)),
@@ -587,7 +574,6 @@ impl Moment {
         }
     }
 
-    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:mm[:ss[.fff]][Z|±HH[:MM]]` or `HH:mm[:ss]`.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let (date, time) = match text.split_once(['T', 't', ' ']) {
@@ -633,7 +619,6 @@ impl Moment {
         Some(moment)
     }
 
-    /// 0 for Sunday through 6 for Saturday.
     pub fn weekday(&self) -> usize {
         (days_from_civil(self.year, self.month, self.day) + 4).rem_euclid(7) as usize
     }

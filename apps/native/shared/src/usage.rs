@@ -1,5 +1,3 @@
-//! A missing number is never rendered as zero: `—` in a compact line, an explicit absence beside it.
-
 use crate::api::{Harness, HarnessUsage, RunUsage, UsageReport, UsageTotals};
 use crate::harness::instances::{active_usage_group, allowance_meters, allowance_summary, stale_label, AllowanceMeter};
 use crate::harness::is_harness_default_model;
@@ -30,7 +28,6 @@ impl HarnessHealth {
     }
 }
 
-/// The status bar's usage dot: stale or unmeasured runs warn; no runs is idle.
 pub fn report_tone(report: &UsageReport, stale: bool) -> Tone {
     let measured = token_count(report.totals.input_tokens, report.totals.output_tokens).is_some()
         || report.totals.cost_usd.is_some();
@@ -59,9 +56,7 @@ pub fn account_tone(usage: &HarnessUsage) -> Tone {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveHarness {
-    /// `None` is automatic routing.
     pub adapter: Option<String>,
-    /// The account, when known; `Some(None)` is the ambient config.
     pub profile: Option<Option<String>>,
     pub model: Option<String>,
 }
@@ -101,21 +96,18 @@ impl ActiveHarness {
 pub struct ActiveAllowance {
     pub summary: String,
     pub tone: Tone,
-    /// The age of a reading that could not be refreshed; `None` while live.
     pub stale: Option<String>,
     pub meters: Vec<AllowanceMeter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessStatusView {
-    /// The harness name, or "Auto-routing" when the project lets routing pick.
     pub label: String,
     pub model: Option<String>,
     pub health: HarnessHealth,
     pub detail: String,
 }
 
-/// Falls back to the short model id.
 fn model_title(harness: &Harness, model: Option<&str>) -> Option<String> {
     let raw = model?.trim();
     if raw.is_empty() || is_harness_default_model(raw) {
@@ -135,7 +127,6 @@ fn model_title(harness: &Harness, model: Option<&str>) -> Option<String> {
     model_label(Some(raw))
 }
 
-/// The label never carries the account's email; automatic routing is healthy while one harness is ready.
 pub fn harness_status(
     harnesses: &[Harness],
     adapter: Option<&str>,
@@ -232,7 +223,6 @@ pub fn harness_status(
                 }),
         };
     }
-    // The vault is the account: the machine does not have to be signed in.
     let credential_ready = selected
         .map(|row| row.credential_status.as_deref() == Some("ready"))
         .unwrap_or_else(|| {
@@ -286,7 +276,6 @@ pub fn harness_status(
     }
 }
 
-/// The short model name a status bar can carry: no adapter prefix, no sentinel.
 pub fn model_label(model: Option<&str>) -> Option<String> {
     let raw = model?.trim();
     if raw.is_empty() || is_harness_default_model(raw) {
@@ -296,7 +285,6 @@ pub fn model_label(model: Option<&str>) -> Option<String> {
     (!tail.is_empty()).then(|| tail.to_owned())
 }
 
-/// 1.2k / 3.4M / 987, without a trailing `.0`.
 pub fn compact_count(value: f64) -> String {
     let value = value.max(0.0);
     if value < 1_000.0 {
@@ -319,7 +307,6 @@ pub fn token_count(input: Option<f64>, output: Option<f64>) -> Option<f64> {
     }
 }
 
-/// Every missing value is labelled `—`.
 pub fn meters_line(
     input: Option<f64>,
     output: Option<f64>,
@@ -390,7 +377,6 @@ pub fn missing_note(totals: &UsageTotals) -> Option<String> {
     })
 }
 
-/// A run that reported nothing stays in `runs` and in `unavailable_runs`.
 pub fn workstream_usage(report: &UsageReport, workstream_id: &str) -> Option<UsageTotals> {
     let mut totals = UsageTotals::default();
     let mut found = false;
@@ -414,7 +400,6 @@ pub fn workstream_usage(report: &UsageReport, workstream_id: &str) -> Option<Usa
     found.then_some(totals)
 }
 
-/// Keeps "not reported" distinct from zero.
 fn sum_missing(left: Option<f64>, right: Option<f64>) -> Option<f64> {
     match (left, right) {
         (None, None) => None,
@@ -422,7 +407,6 @@ fn sum_missing(left: Option<f64>, right: Option<f64>) -> Option<f64> {
     }
 }
 
-/// The runs count always appears, so an unmeasured run is never hidden.
 pub fn workstream_usage_line(totals: Option<&UsageTotals>) -> String {
     let Some(totals) = totals.filter(|totals| totals.runs > 0) else {
         return "No runs recorded yet.".to_owned();
@@ -450,7 +434,6 @@ pub fn workstream_usage_measured(totals: Option<&UsageTotals>) -> bool {
     totals.is_some_and(|totals| totals.measured_runs > 0)
 }
 
-/// `1.2k tok · $0.02 · 1m 4s`.
 pub fn run_usage_line(usage: Option<&RunUsage>) -> String {
     match usage {
         Some(usage) => meters_line(
@@ -463,7 +446,6 @@ pub fn run_usage_line(usage: Option<&RunUsage>) -> String {
     }
 }
 
-/// Milliseconds to `1s`, `2m 4s`, `3h 12m`.
 pub fn format_duration(ms: f64) -> String {
     let seconds = (ms.max(0.0) / 1_000.0).round() as i64;
     if seconds < 60 {
@@ -480,7 +462,6 @@ pub fn format_duration(ms: f64) -> String {
     format!("{}h {}m", minutes / 60, minutes % 60)
 }
 
-/// A run harness/model label: `Claude Code · opus` or just the harness.
 pub fn harness_model_label(harness: &str, model: Option<&str>) -> String {
     match model_label(model) {
         Some(model) => format!("{harness} · {model}"),
@@ -542,7 +523,6 @@ mod tests {
             Some(None),
             Some("claude/default"),
         );
-        // A run from before accounts were required names only its harness.
         assert_eq!(ambient.label, "Claude Code");
         assert_eq!(
             ambient.model, None,
@@ -564,7 +544,6 @@ mod tests {
             profile: Some(Some("prof_work".into())),
             model: Some("claude/opus".into()),
         };
-        // The profile is unknown to this fixture, so the harness's first account stands in.
         let allowance = active.allowance(&harnesses, 0).unwrap();
         assert_eq!(allowance.summary, "Max · 5h 42%");
         assert_eq!(allowance.tone, Tone::Green);

@@ -1,17 +1,12 @@
-//! The launcher (`scripts/plugins.mjs`) reads the approval file before it fetches and builds anything.
-
 use crate::layout::PluginSource;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Asks the launcher to rebuild with the approved plugins and start the app again.
 pub const RELAUNCH_EXIT_CODE: i32 = 75;
-/// Set by the launcher, so the app knows a relaunch will be acted on.
 pub const LAUNCHER_ENV: &str = "AUTOPILOT_NATIVE_LAUNCHER";
 pub const LAUNCH_COMMAND: &str = "pnpm native";
 
-/// Names another folder for the app's own files, for a second setup on one computer.
 pub const SUPPORT_DIR_ENV: &str = "AUTOPILOT_NATIVE_SUPPORT_DIR";
 
 pub fn support_dir() -> Option<PathBuf> {
@@ -33,7 +28,6 @@ pub fn launched_by_script() -> bool {
     std::env::var_os(LAUNCHER_ENV).is_some()
 }
 
-/// Keyed by source revision, so a plugin that moves to other code is asked about again.
 pub fn approval_key(id: &str, source: &PluginSource) -> Option<String> {
     match source {
         PluginSource::Git { url, rev } => Some(format!("{id}|git|{url}|{rev}")),

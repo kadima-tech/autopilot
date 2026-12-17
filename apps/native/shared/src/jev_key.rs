@@ -33,7 +33,6 @@ pub fn tag(configured: bool) -> &'static str {
     }
 }
 
-/// Only a key saved in Settings can be removed there; the environment's cannot.
 pub fn install_removable(jev: &InstallJevView) -> bool {
     jev.source == Some(JevKeySource::Install)
 }
@@ -54,7 +53,6 @@ pub fn voice_line(jev: &InstallJevView) -> &'static str {
     }
 }
 
-/// Only the project's own key can be removed from the project.
 pub fn project_removable(jev: &JevRouting) -> bool {
     jev.configured && jev.source.as_deref() == Some("project")
 }

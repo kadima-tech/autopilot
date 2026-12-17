@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example verify_tab [-- --state before|preparing|prepared|existing|failed|no_checkout|credential|stale|unpushed|skipped|unsupported|error] [--width 1180] [--capture out.png] [--capture-hidden]
-
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_shared::api::ApiClient;
 use autopilot_shared::verify::{VerifyAction, VerifyOutcome, VerifyProgress, VerifyState};

@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-plugin-projects --example routing_canvas -- [--pulling] --capture out.png
-
 use autopilot_plugin_projects::RoutingPanel;
 use autopilot_shared::routing::{NodeKind, Policy};
 use autopilot_ui::harness;

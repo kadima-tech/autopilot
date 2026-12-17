@@ -16,7 +16,6 @@ pub struct RoleLabels {
 }
 
 impl RoleLabels {
-    /// An answer is labelled once per stretch of agent entries.
     pub fn of(entries: &[ChatEntry]) -> Self {
         let mut labels = Self::default();
         let mut labelled = false;

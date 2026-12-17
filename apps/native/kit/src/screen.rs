@@ -122,7 +122,6 @@ pub fn mount<S: EventEmitter<ScreenEvent> + 'static>(
     entity
 }
 
-/// The screen's observer has not yet seen the host's workspace change, so the screen is synced first.
 pub fn act<S: 'static, R>(
     screen: &Entity<S>,
     workspace: &Entity<Workspace>,
@@ -146,7 +145,6 @@ pub fn turn_harness(turn: Option<ChatTurnState>) -> Option<ActiveHarness> {
     })
 }
 
-/// The host has already applied snapshot, workstream and event messages; anything else is a hint.
 pub fn is_hint(message: &StreamMessage) -> bool {
     !matches!(
         message,
@@ -154,7 +152,6 @@ pub fn is_hint(message: &StreamMessage) -> bool {
     )
 }
 
-/// A refresh asked for mid-flight is queued, so a burst of hints costs at most two requests.
 #[derive(Debug, Default)]
 pub struct Coalesced {
     busy: bool,
@@ -195,7 +192,6 @@ pub fn fetch<V: 'static, T: Send + 'static>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
-    /// Only applied when every read the request makes is cached.
     Cached,
     Fresh,
 }
@@ -206,7 +202,6 @@ impl Stage {
     }
 }
 
-/// The request runs twice (cache-only, then live), so it must not write; a write is refused on the cache pass.
 pub fn query<V: 'static, T: Send + 'static>(
     client: &ApiClient,
     cx: &mut Context<V>,

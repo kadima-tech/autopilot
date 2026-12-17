@@ -1,5 +1,3 @@
-//! Only whether the menu is open lives in the element, keyed by its id; the caller controls the chosen value.
-
 use crate::events::SelectHandler;
 use crate::popover;
 use crate::theme::{color, text, theme, translucent};
@@ -94,7 +92,6 @@ impl Select {
         self
     }
 
-    /// Called even when the user picks the current option.
     pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self

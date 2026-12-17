@@ -33,12 +33,10 @@ impl Kind {
         }
     }
 
-    /// Environment files are what a run most often cannot start without.
     pub fn ticked_by_default(self) -> bool {
         self == Kind::Dotenv
     }
 
-    /// Key and certificate containers are stored even when they are binary.
     fn may_be_binary(self) -> bool {
         self == Kind::Key
     }
@@ -71,7 +69,6 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
     ".autopilot",
 ];
 
-/// Committed stand-ins for an environment file, never the real values.
 const TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"];
 
 pub fn skipped(path: &str) -> bool {
@@ -106,7 +103,6 @@ pub fn classify(path: &str) -> Option<Kind> {
     if name == "terraform.tfvars" || name.ends_with(".auto.tfvars") {
         return Some(Kind::TerraformVariables);
     }
-    // `*.local` and `*.local.*`: a file name with a `local` part after the first.
     if parts.len() > 1 && parts[1..].contains(&"local") && !parts[0].is_empty() {
         return Some(Kind::LocalOverride);
     }
@@ -115,7 +111,6 @@ pub fn classify(path: &str) -> Option<Kind> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
-    /// Relative to the checkout, `/`-separated.
     pub path: String,
     pub size: u64,
     pub kind: Kind,
@@ -124,9 +119,7 @@ pub struct Candidate {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scan {
     pub candidates: Vec<Candidate>,
-    /// More files matched than the vault takes for one repository.
     pub truncated: bool,
-    /// Matching files left out for being over the per-file limit.
     pub too_large: Vec<String>,
 }
 
@@ -162,7 +155,6 @@ pub fn size_label(bytes: u64) -> String {
     }
 }
 
-/// Untracked or ignored files only, sorted by path; blocks on git and the disk.
 pub fn scan(root: &Path) -> Result<Scan, CheckoutError> {
     let mut paths = BTreeSet::new();
     for ignored in [false, true] {
@@ -187,7 +179,6 @@ pub fn scan(root: &Path) -> Result<Scan, CheckoutError> {
     for path in paths {
         let Some(kind) = classify(&path) else { continue };
         let file = root.join(&path);
-        // A link could point outside the checkout; only real files are offered.
         let Ok(meta) = std::fs::symlink_metadata(&file) else { continue };
         if !meta.is_file() || meta.len() == 0 {
             continue;
@@ -297,7 +288,6 @@ mod tests {
             assert!(skipped(path), "{path}");
             assert_eq!(classify(path), None, "{path}");
         }
-        // A file may be called what a skipped directory is.
         assert!(!skipped("build"));
     }
 

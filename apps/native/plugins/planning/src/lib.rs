@@ -52,7 +52,6 @@ enum Busy {
     Refinement,
 }
 
-/// Kept per key so a stale answer never lands on another selection.
 struct Loaded<T> {
     key: String,
     value: Option<T>,
@@ -107,7 +106,6 @@ pub struct PlanningScreen {
     notes_archiving: bool,
     note_draft: bool,
     note_sent: (String, String),
-    /// Counts edits; a pending save only runs if no edit came after it.
     note_edits: u64,
     note_open: Loaded<ProjectNoteBody>,
     note_editor: Entity<TextInput>,
@@ -565,7 +563,6 @@ impl PlanningScreen {
             cx,
             |client| client.project_tasks(),
             move |this, result, stage, cx| {
-                // Cached content only fills an empty view; the held one may be newer after a write.
                 if stage.refreshing() && this.tasks.value.is_some() {
                     return;
                 }

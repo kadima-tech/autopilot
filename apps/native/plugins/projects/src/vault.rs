@@ -1,5 +1,3 @@
-//! Files are encrypted before they are sent; the page never shows or exports their contents.
-
 use super::WriteStatus;
 use autopilot_kit::panel::{empty, panel, prose};
 use autopilot_kit::screen;
@@ -231,7 +229,6 @@ impl VaultPage {
                         if scan.candidates.is_empty() {
                             this.status.note = Some("No local config files were found in that checkout.".to_owned());
                         }
-                        // Nothing is ticked on a rescan: what is already stored stays as it is.
                         let ticked = vec![false; scan.candidates.len()];
                         this.scanned = Some(Scanned { repo_id, root, scan, ticked });
                     }

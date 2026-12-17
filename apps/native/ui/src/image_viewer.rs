@@ -1,5 +1,3 @@
-//! The owner focuses the viewer on open, returns focus on close, and renders it last.
-
 use crate::badge::Keycap;
 use crate::images::{self, picture_element, Picture};
 use crate::theme::{color, text, theme, translucent};

@@ -30,7 +30,6 @@ pub(super) enum Drag {
         origin: (f64, f64),
         moved: bool,
     },
-    /// A line pulled from an output; `end` is the pointer in canvas units.
     Connect {
         node: String,
         port: String,

@@ -48,7 +48,6 @@ pub(super) enum DiffState {
 pub(super) enum TaskState {
     Idle,
     Loading,
-    // Boxed: the snapshot carries the whole run context.
     Loaded(Box<WorkstreamTaskSnapshot>),
     Failed(String),
 }
@@ -1211,7 +1210,6 @@ impl EngineeringScreen {
                 .map(|link| link.id.clone())
                 .or_else(|| ticket.is_design().then(|| ticket.task_id.clone()))
         });
-        // Wraps on its own line so the version stays readable at the 900px minimum width.
         out = out
             .child(
                 div()

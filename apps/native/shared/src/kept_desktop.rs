@@ -1,5 +1,3 @@
-//! The control plane relays everything; the desktop's own address and password never reach this app.
-
 use crate::terminal::KeyPress;
 use crate::projects::virtual_desktop;
 use autopilot_contracts::virtual_desktop::DesktopKind;
@@ -13,17 +11,13 @@ pub const FRAME_INTERVAL_MS: u64 = 120;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeptState {
-    /// Not read yet.
     #[default]
     #[serde(skip)]
     Unknown,
-    /// Nothing is kept for this workstream.
     None,
-    /// Kept and ready to open.
     Suspended,
     Starting,
     Running,
-    /// Its computer is offline or too old.
     Unavailable,
 }
 
@@ -65,7 +59,6 @@ pub fn empty_hint(state: KeptState) -> &'static str {
     }
 }
 
-/// A Linux virtual desktop (the container and micro VM kinds) that the project turned on.
 pub fn offered(configuration: &Map<String, Value>) -> bool {
     virtual_desktop::enabled(configuration) && virtual_desktop::kind(configuration) != DesktopKind::MacOs
 }
@@ -90,7 +83,6 @@ pub fn input_path(workstream_id: &str) -> String {
     format!("{}/input", state_path(workstream_id))
 }
 
-/// `frame` and `area` in the same units; returns left, top, width and height.
 pub fn fit(frame: (u32, u32), area: (f32, f32)) -> (f32, f32, f32, f32) {
     let (fw, fh) = (frame.0.max(1) as f32, frame.1.max(1) as f32);
     let scale = (area.0 / fw).min(area.1 / fh).max(0.0);
@@ -98,7 +90,6 @@ pub fn fit(frame: (u32, u32), area: (f32, f32)) -> (f32, f32, f32, f32) {
     ((area.0 - w) / 2.0, (area.1 - h) / 2.0, w, h)
 }
 
-/// The nearest edge pixel when the point is on the margin around the picture.
 pub fn desktop_point(point: (f32, f32), frame: (u32, u32), area: (f32, f32)) -> (u32, u32) {
     let (left, top, w, h) = fit(frame, area);
     let unit = |offset: f32, extent: f32, pixels: u32| {
@@ -111,7 +102,6 @@ pub fn desktop_point(point: (f32, f32), frame: (u32, u32), area: (f32, f32)) -> 
     (unit(point.0 - left, w, frame.0), unit(point.1 - top, h, frame.1))
 }
 
-/// 1 left, 2 middle, 4 right.
 pub fn buttons(left: bool, middle: bool, right: bool) -> u8 {
     u8::from(left) | (u8::from(middle) << 1) | (u8::from(right) << 2)
 }
@@ -120,12 +110,10 @@ pub fn pointer_event(point: (u32, u32), buttons: u8) -> Value {
     json!({ "type": "pointer", "x": point.0, "y": point.1, "buttons": buttons })
 }
 
-/// Negative `lines` scroll up.
 pub fn scroll_event(point: (u32, u32), lines: i32) -> Value {
     json!({ "type": "scroll", "x": point.0, "y": point.1, "lines": lines })
 }
 
-/// Command (macOS) shortcuts are the app's own and send nothing.
 pub fn key_event(press: &KeyPress<'_>) -> Option<Value> {
     if press.platform {
         return None;
@@ -184,12 +172,10 @@ mod tests {
 
     #[test]
     fn fits_the_picture_in_the_area_and_maps_the_pointer_back() {
-        // A 1440×900 desktop in a 720×720 area: half size, centred vertically.
         let (left, top, w, h) = fit((1440, 900), (720.0, 720.0));
         assert_eq!((left, top, w, h), (0.0, 135.0, 720.0, 450.0));
         assert_eq!(desktop_point((360.0, 360.0), (1440, 900), (720.0, 720.0)), (720, 450));
         assert_eq!(desktop_point((0.0, 135.0), (1440, 900), (720.0, 720.0)), (0, 0));
-        // On the margin the nearest edge pixel; never outside the screen.
         assert_eq!(desktop_point((900.0, 10.0), (1440, 900), (720.0, 720.0)), (1439, 0));
         assert_eq!(desktop_point((5.0, 719.0), (1440, 900), (720.0, 720.0)), (10, 899));
     }
@@ -214,7 +200,6 @@ mod tests {
         assert_eq!(key_event(&shift_tab), Some(json!({ "type": "key", "key": "shift+tab" })));
         let f5 = press("f5", None);
         assert_eq!(key_event(&f5), Some(json!({ "type": "key", "key": "f5" })));
-        // The app's own shortcuts and keys nothing names are not sent.
         let command = KeyPress { key: "v", text: Some("v"), platform: true, ..Default::default() };
         assert_eq!(key_event(&command), None);
         assert_eq!(key_event(&press("shift", None)), None);

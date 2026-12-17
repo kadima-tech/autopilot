@@ -96,7 +96,6 @@ impl Button {
         self
     }
 
-    /// Implies disabled.
     pub fn pending(mut self, pending: bool) -> Self {
         self.pending = pending;
         self

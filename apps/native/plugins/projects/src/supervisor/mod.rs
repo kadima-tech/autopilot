@@ -133,7 +133,6 @@ impl SupervisorScreen {
                         }
                         this.overview = Some(overview);
                         this.error = None;
-                        // Re-read persisted transcript to remove revoked/deleted project context.
                         let source = this.chat.read(cx).source().clone();
                         source.update(cx, |source, cx| source.refresh(cx));
                     }
@@ -409,7 +408,6 @@ impl SupervisorScreen {
                     .child(self.project_actions(project, Some(&source.conversation_id), cx))
                     .child(row()
                         .child(Button::new(SharedString::from(format!("discuss-{}", source.seq)), "Discuss").on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            // Never copy this report into an instruction bound to a different PM, or overwrite an uncertain send.
                             if !this.routing.lock().is_ok_and(|r| r.can_discuss(&discuss_project)) {
                                 this.error = Some("The composer is bound to another project or an unconfirmed delivery. Choose Portfolio report before discussing this source.".into());
                                 cx.notify();

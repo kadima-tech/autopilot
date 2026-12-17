@@ -8,7 +8,6 @@ pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub name: String,
-    /// Empty when unknown.
     pub mime_type: String,
     pub bytes: Vec<u8>,
 }
@@ -71,7 +70,6 @@ impl Attachment {
         self.bytes.len()
     }
 
-    /// `ImageAttachmentInput`: the bare base64 payload.
     pub fn payload(&self) -> Value {
         json!({ "name": self.name, "mimeType": self.mime_type, "data": base64(&self.bytes) })
     }
@@ -81,7 +79,6 @@ pub fn payload(items: &[Attachment]) -> Value {
     Value::Array(items.iter().map(Attachment::payload).collect())
 }
 
-/// `None` keeps the current message.
 pub fn admit(
     existing: &[Attachment],
     candidates: Vec<Candidate>,

@@ -63,7 +63,6 @@ fn layer_of(view: usize) -> Result<*mut Object, String> {
     Ok(layer)
 }
 
-/// Only frames drawn afterwards can be read; safe to repeat.
 pub fn arm(view: usize) -> Result<(), String> {
     let layer = layer_of(view)?;
     let class = recording_class()?;

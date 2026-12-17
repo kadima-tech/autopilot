@@ -1,5 +1,3 @@
-//! Patterns over 256 code points or that could backtrack catastrophically are rejected; values over 4,096 code points never match.
-
 use std::cell::Cell;
 
 pub type PatternError = String;
@@ -9,7 +7,6 @@ pub const MAX_VALUE: usize = 4096;
 const STEP_BUDGET: u64 = 2_000_000;
 const MAX_CODE_POINT: u32 = 0x10FFFF;
 
-/// Sorted, non-overlapping inclusive ranges of code points.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct CharSet(Vec<(u32, u32)>);
 
@@ -317,7 +314,6 @@ impl Parser {
         }
     }
 
-    /// `in_class` makes `\b` a backspace and allows `\-`.
     fn escape(&mut self, in_class: bool) -> Result<Node, PatternError> {
         let c = self.peek().ok_or("a pattern cannot end with `\\`")?;
         self.at += 1;
@@ -586,7 +582,6 @@ impl Matcher<'_> {
         let more = max.is_none_or(|max| count < max);
         let again = |this: &Self| {
             more && this.run(node, pos, &|p| {
-                // An empty iteration past the minimum can only loop.
                 (p != pos || count < min) && this.repeat(node, min, max, lazy, count + 1, p, k)
             })
         };
@@ -611,7 +606,6 @@ impl Pattern {
         Ok(Self(node))
     }
 
-    /// A match that runs past the step budget counts as no match.
     pub fn is_match(&self, value: &str) -> bool {
         let input: Vec<char> = value.chars().collect();
         if input.len() > MAX_VALUE {

@@ -44,7 +44,6 @@ pub fn system() -> Option<Locale> {
         pm: dates.PMSymbol().to_string(),
         first_weekday,
         zone: NSTimeZone::localTimeZone().name().to_string(),
-        // Asked each time, so daylight saving and a change of zone apply.
         offset_at: Arc::new(|secs| {
             let date = NSDate::dateWithTimeIntervalSince1970(secs as f64);
             NSTimeZone::localTimeZone().secondsFromGMTForDate(&date) as i32

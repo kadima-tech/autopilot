@@ -18,7 +18,6 @@ pub fn init(sizes: PanelSizes, project: Option<String>, cx: &mut App) {
     cx.set_global(PanelLayout { sizes, project });
 }
 
-/// `None` is All Work.
 pub fn set_project(project: Option<&str>, cx: &mut App) {
     let changed = cx
         .try_global::<PanelLayout>()
@@ -72,7 +71,6 @@ impl Render for ResizeDrag {
 
 const HANDLE_WIDTH: f32 = 5.;
 
-/// The child fills the panel, so it sets no width of its own.
 #[derive(IntoElement)]
 pub struct Resizable {
     spec: PanelSpec,

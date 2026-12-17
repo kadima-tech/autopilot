@@ -21,7 +21,6 @@ impl Severity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttentionRecord {
-    /// Stable across updates: workstream id + the item's dedupe key.
     pub key: String,
     pub workstream_id: String,
     pub workstream_title: String,
@@ -39,7 +38,6 @@ fn text(value: &str, fallback: &str) -> String {
     }
 }
 
-/// Urgent first, then oldest first. Archived workstreams do not count.
 pub fn collect<'a>(workstreams: impl IntoIterator<Item = &'a Workstream>) -> Vec<AttentionRecord> {
     let mut by_key: BTreeMap<String, AttentionRecord> = BTreeMap::new();
     for workstream in workstreams {
@@ -84,7 +82,6 @@ pub fn collect<'a>(workstreams: impl IntoIterator<Item = &'a Workstream>) -> Vec
     records
 }
 
-/// The first update is a baseline: what already needed attention at launch is not news.
 #[derive(Debug, Default)]
 pub struct Tracker {
     previous: Option<Vec<AttentionRecord>>,
@@ -94,7 +91,6 @@ pub struct Tracker {
 pub struct Change {
     pub active: Vec<AttentionRecord>,
     pub added: Vec<AttentionRecord>,
-    /// The set differs from the previous update (or this is the first).
     pub changed: bool,
 }
 
@@ -139,7 +135,6 @@ fn default_detail(kind: &str) -> &'static str {
     }
 }
 
-/// One notification per update, however many items arrived together.
 pub fn notification_for(added: &[AttentionRecord]) -> Option<NotificationCopy> {
     let first = added.first()?;
     if let [only] = added {
@@ -281,7 +276,6 @@ mod tests {
         assert_eq!(more.added.len(), 1);
         assert_eq!(more.added[0].key, "ws_1:b");
 
-        // Resolved, then back: a fresh occurrence notifies again.
         tracker.update(Vec::new());
         assert_eq!(tracker.update(one).added.len(), 1);
     }

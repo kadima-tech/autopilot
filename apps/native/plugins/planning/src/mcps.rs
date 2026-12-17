@@ -19,7 +19,6 @@ pub(super) struct McpTab {
     pub(super) list: Loaded<ProjectMcps>,
     read: screen::Coalesced,
     query: Entity<TextInput>,
-    /// 0 is "All", 1 is "Needs attention".
     filter: usize,
     open: Option<String>,
     draft: Vec<String>,
@@ -126,7 +125,6 @@ impl PlanningScreen {
                 ..Default::default()
             };
         }
-        // A read already in flight may predate the write; queue one after it.
         if !self.mcps.read.start() {
             return;
         }

@@ -22,13 +22,10 @@ type Report = Rc<dyn Fn(FailingCall, &mut App)>;
 type OpenReference = Rc<dyn Fn(Reference, &mut App)>;
 type Wake = Rc<dyn Fn()>;
 
-/// A workstream to open, optionally on one tab and with one Activity entry brought into focus.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkstreamTarget {
     pub id: String,
-    /// The tab's layout id; Activity when unset.
     pub tab: Option<String>,
-    /// The key of the timeline entry to scroll to and highlight.
     pub focus: Option<String>,
 }
 
@@ -62,7 +59,6 @@ pub struct LinkHandler {
 }
 
 impl LinkHandler {
-    /// Only openable http(s) links reach `open_url`.
     pub fn new(open_url: impl Fn(&str, &mut App) + 'static) -> Self {
         let mut tasks = RefDirectory::default();
         tasks.set_failed();
@@ -99,7 +95,6 @@ impl LinkHandler {
         self
     }
 
-    /// Call after [`Self::with_tasks`], on the directory it set.
     pub fn with_references(
         mut self,
         wake: impl Fn() + 'static,
@@ -111,7 +106,6 @@ impl LinkHandler {
         self
     }
 
-    /// `open` takes a Settings section by its layout id.
     pub fn with_settings(mut self, open: impl Fn(&str, &mut App) + 'static) -> Self {
         self.open_settings = Some(Rc::new(open));
         self
@@ -271,7 +265,6 @@ pub fn render_message(
     }
 }
 
-/// `id` must be unique in the window.
 pub fn link(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -600,7 +593,6 @@ fn shown<'a>(span: &'a Span, tasks: &'a RefDirectory) -> (Cow<'a, str>, Option<R
     }
 }
 
-/// `StyledText` requires ordered, non-overlapping runs.
 fn merge_selection(
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     selected: Option<Range<usize>>,

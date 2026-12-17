@@ -1,5 +1,3 @@
-//! The lenient read side of the canvas contract (`autopilot_contracts::canvas`); no GPUI, so all of it is tested.
-
 use crate::design::Size;
 use autopilot_shared::de;
 use autopilot_shared::harness::RequestFields;
@@ -7,9 +5,7 @@ use autopilot_shared::viewport::{Rect, ZoomRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// The server places frames with the same geometry, so they don't land on each other.
 pub use autopilot_shared::canvas::{FRAME_HEIGHT as FRAME_H, FRAME_TAG as TAG_H, FRAME_WIDTH as FRAME_W};
-/// An HTML page written for the app's 1280×960 window is fitted at this logical width.
 pub const SCREEN_W: f64 = autopilot_shared::canvas_design::DESIGN_WIDTH;
 pub const ROOM_PAD: f64 = 22.;
 pub const ROOM_LEGEND: f64 = 52.;
@@ -29,7 +25,6 @@ pub struct Room {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub brief: String,
-    /// `app` or `proposal`.
     #[serde(deserialize_with = "de::string")]
     pub role: String,
     #[serde(deserialize_with = "de::string")]
@@ -40,13 +35,10 @@ pub struct Room {
     pub merged: bool,
     #[serde(deserialize_with = "de::string")]
     pub author: String,
-    /// "App", or the direction's letter among its feature's.
     #[serde(deserialize_with = "de::string")]
     pub stamp: String,
-    /// A proposal's app room; empty is the first app room.
     #[serde(default, deserialize_with = "de::string")]
     pub app: String,
-    /// An app room's project application; empty is the project's first.
     #[serde(default, deserialize_with = "de::string")]
     pub application: String,
 }
@@ -102,13 +94,10 @@ pub struct Frame {
     pub y: f64,
     #[serde(deserialize_with = "de::string")]
     pub note: String,
-    /// Empty when the frame is a proposal by itself.
     #[serde(deserialize_with = "de::string")]
     pub proposal: String,
-    /// `project` or `local`.
     #[serde(deserialize_with = "de::string")]
     pub style: String,
-    /// `screen`, `design`, `html` or `image`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
@@ -146,7 +135,6 @@ impl Frame {
         self.height_for(page)
     }
 
-    /// Always [`FRAME_W`] wide; stretches so a long page shows in full, never shorter than the standard frame.
     pub fn height_for(&self, page: Option<(f64, f64)>) -> f64 {
         match page {
             Some((w, h)) if self.kind == "design" && w > 0. => {
@@ -172,7 +160,6 @@ pub struct Pending {
     #[serde(deserialize_with = "de::string")]
     pub summary: String,
     pub base_revision: u64,
-    /// `user` for a draft of direct edits; the agent's otherwise.
     #[serde(deserialize_with = "de::string")]
     pub author: String,
 }
@@ -205,7 +192,6 @@ pub struct VersionSummary {
 }
 
 impl VersionSummary {
-    /// "4 · Agent · Added directions"
     pub fn label(&self) -> String {
         let who = if self.author == "agent" {
             "Agent"
@@ -222,7 +208,6 @@ pub struct Links {
     pub conversation_id: Option<String>,
 }
 
-/// `GET /api/canvas/:projectId`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CanvasPage {
@@ -254,7 +239,6 @@ impl Canvas {
         self.frames.iter().filter(move |frame| frame.room == room)
     }
 
-    /// A room with no application is the first one's, so single-app canvases show whole.
     pub fn room_in_application(&self, room: &str, selected: &str, applications: &[String]) -> bool {
         let Some(room) = self.room(room) else {
             return false;
@@ -399,7 +383,6 @@ pub enum Representation {
 #[serde(rename_all = "lowercase")]
 pub enum CanvasTab {
     Agent,
-    /// Anything else a window saved (older inspector tabs) opens the canvas.
     #[default]
     #[serde(other)]
     Canvas,
@@ -573,7 +556,6 @@ pub fn link(frame: &str, to: Option<&str>) -> Value {
     json!({ "op": "frame.update", "frame": frame, "next": to })
 }
 
-/// The server places it after the room's last frame.
 pub fn add_frame(room: &str) -> Value {
     json!({
         "op": "frame.add", "room": room, "name": "New screen", "heading": "New screen", "action": "Continue",
@@ -605,7 +587,6 @@ pub fn combine(frames: &[String], title: &str) -> Value {
     json!({ "op": "rooms.combine", "title": title, "frames": frames })
 }
 
-/// `POST /api/canvas/:projectId/ops`; a `draft` is kept as the user's draft proposal instead of becoming a version.
 pub fn ops_body(ops: Vec<Value>, title: Option<&str>, draft: bool) -> Value {
     let mut body = json!({ "ops": ops });
     if let Some(title) = title {
@@ -633,7 +614,6 @@ pub fn draft_task_title(summary: &str) -> String {
     title
 }
 
-/// The server opens the task as a board ticket and starts it through the project's workflow.
 pub fn draft_task(project_id: &str, summary: &str, harness: RequestFields) -> Value {
     let mut task = json!({
         "projectId": project_id,
@@ -680,7 +660,6 @@ mod tests {
         let read = |text: &str| serde_json::from_str::<CanvasTab>(text).unwrap();
         assert_eq!(read("\"agent\""), CanvasTab::Agent);
         assert_eq!(read("\"canvas\""), CanvasTab::Canvas);
-        // A window saved before the tabs moved kept the inspector's tab here.
         assert_eq!(read("\"inspect\""), CanvasTab::Canvas);
     }
 

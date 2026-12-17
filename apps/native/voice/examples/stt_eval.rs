@@ -1,9 +1,3 @@
-//! ```sh
-//! cargo run --release -p autopilot-voice --example stt_eval -- synth <audio-dir>
-//! cargo run --release -p autopilot-voice --example stt_eval -- run|speed <family> <model-dir> <audio-dir> [threads] [tight]
-//! ```
-//! Synthesised voices are cleaner than a person at a desk, so the numbers are an upper bound.
-
 use autopilot_shared::voice::models::{manifest, voice_dir};
 use autopilot_shared::voice::{is_stop, strip_wake_phrase};
 use autopilot_voice::audio::Clip;
@@ -102,7 +96,6 @@ const PHRASES: [Phrase; 14] = [
     ),
 ];
 
-/// Long enough to cut 2 s, 6 s and 15 s of continuous speech from.
 const LONG: &str = "Open the board for the autopilot project and show me what is blocked, \
 then tell the project manager to prioritise the billing bug before the signed CDN URLs ticket, \
 start work on the next task in the queue, and when the review is finished tell me what needs me \
@@ -207,7 +200,6 @@ fn words(text: &str) -> Vec<String> {
     out
 }
 
-/// Word-level edit distance.
 fn errors(expected: &[String], heard: &[String]) -> usize {
     let mut row: Vec<usize> = (0..=heard.len()).collect();
     for (i, want) in expected.iter().enumerate() {
@@ -228,7 +220,6 @@ fn find(dir: &Path, part: &str) -> Option<String> {
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter(|name| name.contains(part) && !name.ends_with(".sh"))
         .collect();
-    // The quantised file when there are two.
     names.sort_by_key(|name| (!name.contains("int8"), name.len()));
     Some(dir.join(names.first()?).to_string_lossy().into_owned())
 }
@@ -294,7 +285,6 @@ fn hear(model: &SherpaStt, clip: &Clip) -> String {
 fn accuracy(model: &SherpaStt, audio: &Path, tight: bool) {
     let mut pipeline = (!tight).then(pipeline);
     if let Some(pipeline) = &mut pipeline {
-        // A fresh wake stream drops the first words it hears.
         let warm_up = recording(&audio.join("long.wav")).expect("run synth first");
         warm_up[..4 * RATE as usize].chunks(160).for_each(|chunk| drop(pipeline.feed(chunk)));
     }

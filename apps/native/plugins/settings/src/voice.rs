@@ -69,7 +69,6 @@ impl VoicePanel {
         )
     }
 
-    /// The command field follows the saved command unless the user is part-way through changing it.
     pub fn set_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         if snapshot == self.snapshot {
             return;

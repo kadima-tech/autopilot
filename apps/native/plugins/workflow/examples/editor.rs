@@ -147,7 +147,6 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
-        // Nothing listens on this port: the catalog shows the fixture's harnesses.
         let catalog = harness_picker::init(ApiClient::new("http://127.0.0.1:9"), cx);
         catalog.update(cx, |catalog, cx| catalog.show(fleet(&fleet_harness), Vec::new(), cx));
         let fixture = if ci {

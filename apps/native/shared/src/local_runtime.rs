@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const WORKER_BINARY: &str = "autopilot-worker";
-/// `0`/`false`/`off`/`no` keeps the app from starting a runtime; `1`/`true`/`on`/`yes` starts one beside another worker.
 pub const LOCAL_WORKER_ENV: &str = "AUTOPILOT_LOCAL_WORKER";
 
 fn switch(value: Option<&str>) -> Option<bool> {
@@ -18,13 +17,10 @@ fn switch(value: Option<&str>) -> Option<bool> {
 pub fn forced(value: Option<&str>) -> bool {
     switch(value) == Some(true)
 }
-/// The token the worker presents, when it differs from the operator token.
 pub const WORKER_TOKEN_ENV: &str = "AUTOPILOT_WORKER_TOKEN";
 pub const RECHECK: Duration = Duration::from_secs(30);
-/// How long a stopping worker gets to release its runs before it is killed.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
 
-/// Printed before the login shell's `PATH`, so whatever its startup files print is skipped.
 pub const PATH_MARKER: &str = "__AUTOPILOT_PATH__=";
 
 pub fn skip_reason(
@@ -36,11 +32,9 @@ pub fn skip_reason(
         return Some("AUTOPILOT_LOCAL_WORKER is off");
     }
     if launched_by_script {
-        // `pnpm native` starts this checkout's stack, worker included.
         return Some("the launcher manages the worker");
     }
     if harness {
-        // A screenshot or `--control` run is a development harness.
         return Some("a development harness run takes no work");
     }
     None
@@ -50,7 +44,6 @@ pub fn bundled_worker(executable: &Path) -> Option<PathBuf> {
     Some(executable.parent()?.join(WORKER_BINARY))
 }
 
-/// `http://host:3001` → `ws://host:3001/api/worker`.
 pub fn control_url(api: &str) -> String {
     let api = api.trim().trim_end_matches('/');
     let rest = if let Some(rest) = api.strip_prefix("https://") {
@@ -63,7 +56,6 @@ pub fn control_url(api: &str) -> String {
     format!("{rest}/api/worker")
 }
 
-/// How long a worker here that is offline on the control plane gets to connect before the app starts its own.
 pub const CONNECT_GRACE: Duration = Duration::from_secs(20);
 
 pub fn online_here(here: &Here, runtimes: &[Runtime]) -> bool {
@@ -72,12 +64,10 @@ pub fn online_here(here: &Here, runtimes: &[Runtime]) -> bool {
         .any(|runtime| runtime.status == "online" && here.runs(runtime))
 }
 
-/// A worker process alone is not enough: it may serve another control plane or be left disconnected.
 pub fn another_worker_serves(running: bool, online_here: Option<bool>) -> bool {
     running && online_here != Some(false)
 }
 
-/// Whether `ps -axo comm=` lists a worker process.
 pub fn worker_running(ps_comm: &str) -> bool {
     ps_comm.lines().any(|line| {
         Path::new(line.trim())
@@ -96,7 +86,6 @@ pub fn parse_path_probe(output: &str) -> Option<String> {
     (!path.is_empty()).then(|| path.to_owned())
 }
 
-/// `RUNTIME_ID` and the data directory are left to the worker, so a computer keeps its identity and approval.
 pub fn worker_env(
     api: &str,
     api_token: Option<&str>,
@@ -125,7 +114,6 @@ pub fn worker_env(
     env
 }
 
-/// 2 s, doubling, at most a minute.
 pub fn restart_delay(failures: u32) -> Duration {
     Duration::from_secs(
         2u64.saturating_mul(1 << failures.saturating_sub(1).min(5))
@@ -133,7 +121,6 @@ pub fn restart_delay(failures: u32) -> Duration {
     )
 }
 
-/// SIGTERM, so the worker releases its runs; killed where there is no such signal.
 pub fn terminate(child: &mut std::process::Child) {
     #[cfg(unix)]
     {

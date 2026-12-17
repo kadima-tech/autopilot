@@ -1,7 +1,6 @@
 /// One line of `say -v '?'`: `Ava (Premium)   en_US    # Hello! …`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SayVoice {
-    /// Quality suffix included.
     pub name: String,
     pub locale: String,
 }
@@ -37,7 +36,6 @@ pub fn parse_voices(listing: &str) -> Vec<SayVoice> {
         .collect()
 }
 
-/// `None` leaves the choice to the system voice, which beats any compact voice picked by name.
 pub fn best_voice(voices: &[SayVoice]) -> Option<&SayVoice> {
     voices
         .iter()

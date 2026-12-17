@@ -9,7 +9,6 @@ pub fn harness_tone(status: &str) -> Tone {
     }
 }
 
-/// Scoped to the instance's config directory when it has one.
 pub fn login_command(harness: &crate::api::Harness, config_path: Option<&str>) -> Option<String> {
     let login = harness.definition.as_ref()?.local_login.as_ref()?;
     let (command, env) = (login.command.as_str(), login.home_env.as_str());

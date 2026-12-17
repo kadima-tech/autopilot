@@ -78,9 +78,7 @@ pub(super) fn write_text_field(node: &mut Node, field: &ConfigField, raw: &str) 
             node.config
                 .insert(field.key.clone(), Value::String(raw.to_owned()));
         }
-        "models" => {
-            // The single-model field is a picker that writes its own value.
-        }
+        "models" => {}
         _ => {
             if raw.is_empty() {
                 node.config.remove(&field.key);

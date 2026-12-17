@@ -13,14 +13,12 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum InstanceChoice {
-    /// The surface's default: "Project default", "Auto", "Same as this run".
     #[default]
     Default,
     Instance(String),
     Scripted,
 }
 
-/// `adapter/default` where the server would otherwise read `default` as another harness's model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelWire {
     Bare,
@@ -30,17 +28,12 @@ pub enum ModelWire {
 #[derive(Debug, Clone)]
 pub struct PickerSpec {
     pub default_label: Option<String>,
-    /// `None` leaves the model to the server.
     pub default_adapter: Option<String>,
-    /// Shown instead of the model select while the default row is chosen.
     pub default_hint: Option<String>,
     pub scripted_label: Option<String>,
     pub scripted_hint: Option<String>,
-    /// Only this harness's accounts, whatever the project allows.
     pub accounts_of: Option<String>,
-    /// The empty model row; `Some` makes "not set" a choice of its own.
     pub not_set_label: Option<String>,
-    /// The model a newly chosen instance starts on when the project saves none.
     pub reset_model: String,
     pub wire: ModelWire,
 }
@@ -57,7 +50,6 @@ pub const NODE_CHOICE_HINT: &str = "Choosing a harness saves it with the workflo
 pub const NOT_SET_PROJECT: &str = "Not set — auto-routing uses the harness default";
 
 impl PickerSpec {
-    /// The server resolves the default's harness and model.
     pub fn chat() -> Self {
         Self {
             default_label: Some(PROJECT_DEFAULT.to_owned()),
@@ -95,7 +87,6 @@ impl PickerSpec {
         }
     }
 
-    /// The scripted test double is not a worker choice.
     pub fn task_choice() -> Self {
         Self {
             default_label: Some(PROJECT_DEFAULT.to_owned()),
@@ -108,7 +99,6 @@ impl PickerSpec {
         }
     }
 
-    /// The scripted test double is not offered.
     pub fn node_choice() -> Self {
         Self {
             default_hint: Some(NODE_CHOICE_HINT.to_owned()),
@@ -155,13 +145,11 @@ impl PickerContext<'_> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RequestFields {
     pub adapter: Option<String>,
-    /// The imported account; `None` with an adapter is the ambient config.
     pub profile_id: Option<String>,
     pub model: Option<String>,
 }
 
 impl RequestFields {
-    /// What is not chosen is left to routing.
     pub fn insert_into(self, payload: &mut serde_json::Map<String, serde_json::Value>) {
         if let Some(adapter) = self.adapter {
             payload.insert("adapter".into(), adapter.into());
@@ -181,7 +169,6 @@ pub enum ModelPart {
         labels: Vec<String>,
         values: Vec<String>,
         selected: Option<usize>,
-        /// Only the harness default can apply (the server picks the harness).
         locked: bool,
     },
     Hint(String),
@@ -190,12 +177,10 @@ pub enum ModelPart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
     pub instance_labels: Vec<String>,
-    /// No usage, and the account only where a harness is offered on several.
     pub instance_short_labels: Vec<String>,
     pub instance_choices: Vec<InstanceChoice>,
     pub instance_selected: Option<usize>,
     pub instance_label: String,
-    /// Empty when no catalog applies.
     pub adapter: String,
     pub model: ModelPart,
     pub model_label: String,
@@ -206,19 +191,15 @@ pub struct PickerView {
 }
 
 impl PickerView {
-    /// "Claude Code · work · opus", for a compact readout.
     pub fn summary(&self) -> String {
         format!("{} · {}", self.instance_label, self.model_label)
     }
 }
 
-/// Chosen together so a new harness never inherits the previous harness's model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HarnessSelection {
     pub choice: InstanceChoice,
-    /// As chosen; normalised against the adapter where it is read.
     pub model: String,
-    /// The model last picked per instance, restored when it is chosen again.
     remembered: BTreeMap<String, String>,
 }
 
@@ -239,7 +220,6 @@ impl HarnessSelection {
         }
     }
 
-    /// The surface default unless the project names a harness that is offered.
     pub fn project_default(ctx: &PickerContext) -> Self {
         let options = ctx.options();
         let preferred = ctx.policy.default_harness.as_deref().and_then(|adapter| {
@@ -259,7 +239,6 @@ impl HarnessSelection {
         }
     }
 
-    /// A run without a recorded account ran on the project's assigned one.
     pub fn from_run(
         ctx: &PickerContext,
         adapter: &str,
@@ -289,7 +268,6 @@ impl HarnessSelection {
         ctx.options().into_iter().find(|o| &o.key == key)
     }
 
-    /// Empty when the server decides.
     pub fn adapter(&self, ctx: &PickerContext) -> String {
         match &self.choice {
             InstanceChoice::Default => ctx.spec.default_adapter.clone().unwrap_or_default(),
@@ -301,7 +279,6 @@ impl HarnessSelection {
         }
     }
 
-    /// Resets the model: the one last picked for the instance, else the project's saved model, else the surface's reset.
     pub fn choose(&mut self, choice: InstanceChoice, ctx: &PickerContext) {
         if choice == self.choice {
             return;
@@ -338,7 +315,6 @@ impl HarnessSelection {
         model_support(&adapter, &self.model, &ctx.catalog(&adapter))
     }
 
-    /// A model the live list no longer reports: kept, and the send refused.
     pub fn blocking_error(&self, ctx: &PickerContext) -> Option<String> {
         match self.support(ctx) {
             ModelSupport::Unsupported(message) => Some(message),
@@ -346,7 +322,6 @@ impl HarnessSelection {
         }
     }
 
-    /// A warning only: a provider outage must not block a saved choice.
     pub fn advisory(&self, ctx: &PickerContext) -> Option<String> {
         match self.support(ctx) {
             ModelSupport::Unknown(message) => Some(message),
@@ -384,7 +359,6 @@ impl HarnessSelection {
         Ok(fields)
     }
 
-    /// `None` on the surface's default row; the stored fields always name a harness.
     pub fn pinned(&self, ctx: &PickerContext) -> Result<Option<RequestFields>, String> {
         if self.choice == InstanceChoice::Default {
             return Ok(None);
@@ -413,7 +387,6 @@ impl HarnessSelection {
             choices.push(InstanceChoice::Instance(option.key.clone()));
         }
         let adapter = self.adapter(ctx);
-        // An instance no longer offered stays visible as such, never swapped for another.
         let missing = match &self.choice {
             InstanceChoice::Instance(key) if !options.iter().any(|o| &o.key == key) => {
                 let profile = key.split_once(':').map(|(_, p)| p);
@@ -426,7 +399,6 @@ impl HarnessSelection {
         };
         let scripted = match &spec.scripted_label {
             Some(label) => Some(label.as_str()),
-            // A run on the test double still shows what it ran on.
             None if self.choice == InstanceChoice::Scripted => Some(SCRIPTED_FORK_LABEL),
             None => None,
         };
@@ -633,14 +605,12 @@ mod tests {
         assert_eq!(view.summary(), "Claude Code · sam@example.com · opus");
         assert_eq!(view.adapter, "claude");
         assert_eq!(view.refresh, Some("Refresh"));
-        // The project's saved model applies to a newly chosen harness.
         selection.choose(InstanceChoice::Instance("codex:prof_codex".into()), &ctx);
         assert_eq!(selection.model, "gpt-5");
         assert_eq!(
             selection.request(&ctx).unwrap().profile_id.as_deref(),
             Some("prof_codex")
         );
-        // And the model picked earlier comes back with its instance.
         selection.choose(InstanceChoice::Instance("claude:prof_work".into()), &ctx);
         assert_eq!(selection.model, "opus");
     }
@@ -744,7 +714,6 @@ mod tests {
         assert_eq!(view.instance_labels.last().unwrap(), SCRIPTED_TASK_LABEL);
         assert_eq!(view.model, ModelPart::Hint(AUTO_HINT.into()));
         assert_eq!(auto.request(&ctx_open).unwrap(), RequestFields::default());
-        // A concrete harness without a saved model stays unset, so routing picks.
         auto.choose(
             InstanceChoice::Instance("codex:prof_codex".into()),
             &ctx_open,

@@ -126,7 +126,6 @@ pub trait ChoiceBuilder: Sized {
         self
     }
 
-    /// Not called for the already-active item.
     fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.choices().on_select = Some(Rc::new(handler));
         self

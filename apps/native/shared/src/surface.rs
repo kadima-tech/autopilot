@@ -1,9 +1,6 @@
-//! `--control` speaks newline-delimited JSON; a closed stdin ends a controlled process.
-
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// `autopilot://<id>`; a layout may add ids beyond the built-in constants.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub struct ViewId(String);
@@ -15,7 +12,6 @@ impl ViewId {
     pub const DESIGN: &'static str = "design";
     pub const SETTINGS: &'static str = "settings";
 
-    /// Trimmed, lowercased, with the names the built-in views used to go by.
     pub fn new(value: impl AsRef<str>) -> Self {
         let value = value.as_ref().trim().to_ascii_lowercase();
         Self(match value.as_str() {
@@ -95,7 +91,6 @@ impl Route {
         }
     }
 
-    /// Stable: used in bug reports and diagnostics.
     pub fn native_url(&self) -> String {
         let mut url = format!("autopilot://{}", self.view);
         if let Some(id) = &self.workstream_id {
@@ -118,7 +113,6 @@ pub enum Control {
     Capture {
         path: String,
     },
-    /// Ignored unless started with `AUTOPILOT_NATIVE_TEST_INPUT=1`.
     TestInput {
         input: TestInput,
     },
@@ -150,21 +144,15 @@ pub enum ControlEvent {
     Ready { screen: ViewId },
 }
 
-/// Each view keeps its own state as JSON under its view id ([`crate::view_state`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ViewState {
-    /// The selected project tab; `None` is All Projects.
     pub project_id: Option<String>,
-    /// In tab order; empty means no project tabs, not every project.
     pub open_projects: Vec<String>,
-    /// The view the window showed last; `None` is the layout's default.
     pub screen: Option<ViewId>,
-    /// The sub-view each project tab showed last, by project id.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_views: crate::navigation::RememberedViews,
     pub views: std::collections::BTreeMap<String, serde_json::Value>,
-    /// Lets the window open on the user's layout before the control plane answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::layout::WorkspaceConfig>,
     pub voice: crate::voice::VoiceSettings,
@@ -180,7 +168,6 @@ impl ViewState {
             .unwrap_or_default()
     }
 
-    /// The default when none, or an unreadable one, was saved.
     pub fn view<T: serde::de::DeserializeOwned + Default>(&self, id: &str) -> T {
         self.views
             .get(id)
@@ -198,7 +185,6 @@ impl ViewState {
     }
 }
 
-/// Lines carry this prefix so stray library output on stdout is ignored.
 pub const LINE_PREFIX: &str = "@autopilot ";
 
 pub fn encode<T: Serialize>(message: &T) -> String {

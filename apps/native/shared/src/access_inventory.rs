@@ -1,11 +1,8 @@
-//! A write is an event with its approver and time, never a standing permission, so it is listed apart from the grant's state.
-
 use crate::api::ApiClient;
 use crate::de;
 use crate::present::relative_time;
 use serde::Deserialize;
 
-/// The control plane has no "expired" grant, so none is invented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GrantStatus {
     Pending,
@@ -64,7 +61,6 @@ pub struct AccessEntry {
     pub environment: String,
     #[serde(deserialize_with = "de::string")]
     pub identity: String,
-    /// The control plane's grant state: `awaiting_identity`, `setup_pending`, `ready`, `declined`, `revoked`.
     #[serde(deserialize_with = "de::string")]
     pub state: String,
     #[serde(deserialize_with = "de::string")]
@@ -184,7 +180,6 @@ impl SortKey {
     }
 }
 
-/// Ties keep the control plane's order; a missing date sorts as the oldest.
 pub fn arranged(
     entries: &[AccessEntry],
     query: &str,
@@ -247,7 +242,6 @@ pub fn approve_title(entry: &AccessEntry) -> String {
 }
 
 impl ApiClient {
-    /// Newest first.
     pub fn access_inventory(&self) -> crate::api::ApiResult<Vec<AccessEntry>> {
         #[derive(Deserialize)]
         struct Body {

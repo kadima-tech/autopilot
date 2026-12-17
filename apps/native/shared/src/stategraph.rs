@@ -1,5 +1,3 @@
-//! A state graph laid out in layers for drawing, and the wording around it.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use autopilot_contracts::stategraph::{
@@ -63,7 +61,6 @@ fn node_width(label: &str) -> f32 {
     (longest as f32 * CHAR_WIDTH + NODE_PADDING).clamp(NODE_MIN_WIDTH, NODE_MAX_WIDTH)
 }
 
-/// A group key stands for its first state, so an arrow into a group lands inside it.
 fn resolve(chart: &Chart, key: &str) -> Option<usize> {
     chart
         .nodes
@@ -160,7 +157,6 @@ fn order_layers(layers: &mut [Vec<usize>], edges: &[(usize, usize)], rank: &[usi
     }
 }
 
-/// Top to bottom: the start states first, each arrow pointing down where the chart allows, and an arrow that returns routed round the right-hand side.
 pub fn layout(chart: &Chart) -> Placed {
     let count = chart.nodes.len();
     if count == 0 {
@@ -258,7 +254,6 @@ pub fn layout(chart: &Chart) -> Placed {
     }
 }
 
-/// Which of a chart's sides the reader looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Side {
     Base,
@@ -279,7 +274,6 @@ impl Side {
     }
 }
 
-/// The chart to draw for a side; a chart with one side shows it whichever is asked for.
 pub fn chart_for(chart: &StategraphChart, side: Side) -> Option<&Chart> {
     let base = chart.base.as_ref().map(|side| &side.chart);
     let head = chart.head.as_ref().map(|side| &side.chart);
@@ -290,7 +284,6 @@ pub fn chart_for(chart: &StategraphChart, side: Side) -> Option<&Chart> {
     }
 }
 
-/// The sides worth offering: all three for a contribution, none to choose between for a single chart.
 pub fn sides(chart: &StategraphChart) -> Vec<Side> {
     if chart.diff.is_some() {
         Side::ALL.to_vec()
@@ -308,7 +301,6 @@ pub fn outcome_word(outcome: Option<RuleOutcome>) -> &'static str {
     }
 }
 
-/// `R1 breaks at the head, held at the base`.
 pub fn rule_line(rule: &ChartRule) -> String {
     match (rule.base, rule.head) {
         (Some(RuleOutcome::Holds), Some(RuleOutcome::Breaks)) => format!("{} now breaks; it held at the base", rule.id),
@@ -319,12 +311,10 @@ pub fn rule_line(rule: &ChartRule) -> String {
     }
 }
 
-/// The distinct marks the chart draws, for its legend.
 pub fn marks_in(chart: &Chart) -> BTreeSet<String> {
     chart.nodes.iter().flat_map(|node| node.marks.iter().cloned()).collect()
 }
 
-/// What `GET /api/projects/{id}/stategraphs` returns, read leniently.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunSummary {
@@ -366,7 +356,6 @@ pub struct RunCharts {
 }
 
 impl RunSummary {
-    /// What the run was for, in a list.
     pub fn title(&self) -> String {
         match (&self.source.title, self.source.number) {
             (Some(title), Some(number)) => format!("{title} (#{number})"),
@@ -393,7 +382,6 @@ impl RunSummary {
     }
 }
 
-/// A line of the change list: `+ state X`, `~ arrow Y`, `- state Z`.
 pub fn change_text(line: &autopilot_contracts::stategraph::ChangeLine) -> String {
     let sign = match line.change {
         ChartChange::Added => "+",

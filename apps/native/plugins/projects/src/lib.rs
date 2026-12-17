@@ -1,5 +1,3 @@
-//! Writes change nothing on screen until the server answers and the host re-reads the snapshot.
-
 mod agents;
 mod applications;
 mod detail;
@@ -86,9 +84,7 @@ pub struct ProjectsScreen {
     _harness_events: Option<Subscription>,
     playbook_editor: Option<(String, Entity<playbook::PlaybookEditor>)>,
     _playbook_events: Option<Subscription>,
-    /// The open project's Services panel, by project id.
     services: Option<(String, Entity<services::ServicesPanel>)>,
-    /// The open project's Jev key field, by project id.
     routing_key: Option<(String, Entity<autopilot_kit::jev_key::JevKeyField>)>,
     _routing_key_events: Option<Subscription>,
     reorder: WriteStatus,
@@ -123,7 +119,6 @@ impl ProjectsScreen {
     ) -> Self {
         let supervisor = cx.new(|cx| SupervisorScreen::new(client.clone(), links, widgets, cx));
         let mut screen = Self::assemble(client, Some(supervisor.clone()), home, open, tab, cx);
-        // A saved state may name a settings page, which is no longer here.
         screen.tab = screen.page_here(screen.tab);
         cx.subscribe(&supervisor, |this, _, event: &ScreenEvent, cx| match event {
             ScreenEvent::Open {
@@ -275,7 +270,6 @@ impl ProjectsScreen {
         if let Some(supervisor) = &self.supervisor {
             supervisor.update(cx, |screen, cx| screen.on_stream(message, cx));
         }
-        // A computer reported a service's state (`runtime`), or the project changed.
         if matches!(message, StreamMessage::Other(kind) if kind == "runtime" || kind == "projects") {
             if let Some((_, services)) = &self.services {
                 services.update(cx, |panel, cx| panel.load(cx));
@@ -393,7 +387,6 @@ impl ProjectsScreen {
     }
 
     pub fn sync_other_tabs(&mut self, config: &WorkspaceConfig, cx: &mut Context<Self>) {
-        // Not short-circuited: both follow the configuration.
         let (tabs, trackers) = (self.others.sync(config), self.trackers.sync(config));
         if tabs || trackers {
             cx.notify();

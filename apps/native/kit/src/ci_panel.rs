@@ -28,7 +28,6 @@ const RUN_ROW: f32 = 52.;
 
 enum RunState {
     Loading,
-    // Boxed: a run's jobs and logs dwarf the other states.
     Ready(Box<CiRunDetail>),
     Denied,
     Failed(String),
@@ -62,7 +61,6 @@ impl Subject {
 pub struct CiPanel {
     client: ApiClient,
     subject: Subject,
-    /// Kept across a failed refresh so it can be shown as stale, never as live.
     view: Option<BranchCiView>,
     loading: bool,
     refresh_error: Option<String>,

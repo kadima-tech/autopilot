@@ -47,13 +47,10 @@ pub struct VoiceService {
     client: ApiClient,
     machine: Voice,
     settings: VoiceSettings,
-    /// `None` without a home directory.
     root: Option<PathBuf>,
     snapshot: Snapshot,
     listener: Option<Listener>,
-    /// Which microphone start is current; a slower, older one is dropped.
     start: u64,
-    /// A second download would fight this one for the same folder.
     fetching: bool,
     speaking: Option<(u64, Box<dyn Utterance>)>,
     clock: Instant,
@@ -148,7 +145,6 @@ impl VoiceService {
         for action in actions {
             self.act(action, cx);
         }
-        // After the loop: the reply stops the capture the machine started alongside the command.
         if let Some((local, ms)) = self.answered.take() {
             if let Some(target) = local.target {
                 cx.emit(ServiceEvent::Navigate(Box::new(target)));
@@ -186,7 +182,6 @@ impl VoiceService {
             }
             Action::Transcribe { id } => self.transcribe(id, cx),
             Action::Send { text, about } => {
-                // A system question's answer is about something only the server can act on.
                 if about.is_none() {
                     let started = Instant::now();
                     self.scene.last_reply_asked = self.machine.reply.as_deref().is_some_and(|reply| reply.contains('?'));
@@ -331,7 +326,6 @@ impl VoiceService {
                     State::Unavailable(Unavailable::Downloading { .. })
                 );
                 match result {
-                    // The engine was changed while its models were downloading.
                     Ok(_) if waiting && !self.models_ready() => {
                         self.fetch_models(cx);
                         Vec::new()
@@ -482,7 +476,6 @@ impl VoiceService {
         self.perform(actions, cx);
     }
 
-    /// So the popover is not empty after a relaunch.
     fn load_last_reply(&mut self, cx: &mut Context<Self>) {
         screen::fetch(
             &self.client,
@@ -500,7 +493,6 @@ impl VoiceService {
         );
     }
 
-    // The events that start one arrive with a later change; this is their entry.
     #[allow(dead_code)]
     pub fn prompt(&mut self, question: &str, target: VoiceTarget, cx: &mut Context<Self>) {
         let actions = self.machine.prompt(question, target);

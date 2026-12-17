@@ -2,7 +2,6 @@
 
 use super::functions::is_web_url;
 
-/// A relative URL has no page to resolve against in a conversation.
 pub fn playable(url: &str) -> bool {
     let url = url.trim();
     is_web_url(url) || url.starts_with("data:")
@@ -50,7 +49,6 @@ pub enum Player {
     Audio,
 }
 
-/// `background` is `0xRRGGBB`.
 pub fn document(
     player: Player,
     url: &str,

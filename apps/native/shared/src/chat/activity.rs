@@ -26,7 +26,6 @@ fn intent(activity: &ChatActivity) -> Option<String> {
     })
 }
 
-/// Without a progress line the server's label leads, and its `N actions` count is not repeated.
 pub fn group_title(activity: &ChatActivity) -> String {
     let count = activity.events.max(0) as usize;
     let activities = if count == 1 {
@@ -62,7 +61,6 @@ pub fn group_title(activity: &ChatActivity) -> String {
     parts.join(" · ")
 }
 
-/// Once every call has its result the span stops, even while the turn goes on.
 pub fn activity_ticking(activity: &ChatActivity) -> bool {
     let mut calls = activity.entries.iter().filter_map(ToolCall::of).peekable();
     activity.live && (calls.peek().is_none() || calls.any(|call| call.started()))
@@ -70,7 +68,6 @@ pub fn activity_ticking(activity: &ChatActivity) -> bool {
 
 const LATEST_LINE_MAX: usize = 160;
 
-/// `None` when the agent has not acted since the user's last message.
 pub fn latest_line(entries: &[ChatEntry]) -> Option<String> {
     for entry in entries.iter().rev() {
         if entry.role == ChatRole::User {
@@ -242,7 +239,6 @@ mod tests {
         );
         let call = widget("c", WidgetKind::ToolCall, json!({ "name": "canvas.read", "intent": "Read the canvas" }));
         assert_eq!(latest_line(&[asked.clone(), call]).as_deref(), Some("canvas.read · Read the canvas"));
-        // A newer message from the user resets it.
         assert_eq!(latest_line(&[live, asked]), None);
     }
 

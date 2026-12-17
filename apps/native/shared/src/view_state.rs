@@ -8,19 +8,15 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase", default)]
 pub struct EngineeringState {
     pub workstream_id: Option<String>,
-    /// The detail tab, by key (`activity`, `task`, `stages`, `changes`, `memory`, `verify`, `ci`, `terminal`).
     pub tab: Option<String>,
-    /// By key (`ready`, `archived`…); missing keys use the default.
     pub groups: BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanningState {
-    /// The PM or breakout conversation last open, per project id.
     pub conversations: BTreeMap<String, String>,
     pub tab: Option<String>,
-    /// The MCP whose access drawer is open on the MCPs tab.
     pub mcp: Option<String>,
     pub board: BoardFilters,
 }
@@ -35,14 +31,11 @@ pub struct DesignState {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectsState {
-    /// `None` is the cross-project home.
     pub detail_id: Option<String>,
     pub tab: Option<String>,
-    /// The cross-project home on show: the Head of Product or the portfolio.
     pub home: Option<String>,
 }
 
-/// The flat state file from before views owned their state.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Legacy {
@@ -58,7 +51,6 @@ struct Legacy {
     planning_board: BoardFilters,
 }
 
-/// A file with no `views` yet is the flat one; its fields move under the built-in view ids.
 pub fn parse(text: &str) -> Option<ViewState> {
     let value: Value = serde_json::from_str(text).ok()?;
     let mut state: ViewState = serde_json::from_value(value.clone()).ok()?;
@@ -101,7 +93,6 @@ pub fn parse(text: &str) -> Option<ViewState> {
         serde_json::to_value(ProjectsState {
             detail_id: legacy.project_detail_id,
             tab: legacy.project_tab,
-            // The portfolio was the only home then.
             home: Some(crate::projects::sections::Home::Portfolio.key().to_owned()),
         })
         .ok()?,

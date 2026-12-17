@@ -42,7 +42,6 @@ const GROUND_MIN_GAP: f64 = 16.;
 /// Screen points; keeps a frame's tag or a link's label from popping in at the edge.
 const CULL_MARGIN: f64 = 48.;
 
-/// Plain keys only while the canvas, not a field, has focus.
 pub fn bindings() -> Vec<KeyBinding> {
     let context = Some(CONTEXT);
     vec![
@@ -130,7 +129,6 @@ impl CanvasScreen {
             origin,
             moved: false,
         });
-        // A proposal is moved, not selected: selection is the application canvas's.
         if self.ticket.is_none() {
             self.select(id, None, false, cx);
         }
@@ -307,7 +305,6 @@ impl CanvasScreen {
                 }
             }
         }
-        // Lent, not copied every frame: its HTML screens can be large.
         let empty = Canvas::default();
         if let Some(open) = self.ticket.as_mut() {
             let page = open.page.take();
@@ -528,7 +525,6 @@ impl CanvasScreen {
                 (ground::ALT_EDGE, ground::ALT_FILL)
             };
             let room_id = room.id.clone();
-            // The legend is canvas chrome: it stays legible instead of growing with the screen at deep zoom.
             let chrome = zoom.min(1.25);
             let legend = div()
                 .absolute()
@@ -625,7 +621,6 @@ impl CanvasScreen {
                     .text_size(px(10. * pin_zoom))
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .child("1");
-                // The note is edited in the application canvas's inspector.
                 if isolated {
                     return pin.into_any_element();
                 }
@@ -646,7 +641,6 @@ impl CanvasScreen {
                 .text_size(px(13. * zoom))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(if is_selected { base.accent } else { base.text }))
-                // A proposal moves too, so frames that landed on each other can be pulled apart.
                 .cursor_move()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -681,7 +675,6 @@ impl CanvasScreen {
                     let id = element_id.clone();
                     let shift = window.modifiers().shift;
                     entity.update(cx, |this, cx| {
-                        // A click on a design starts on the canvas, not in a field.
                         this.focus.focus(window);
                         let node = match &pick {
                             Pick::Node(node) if !shift => Some(node.clone()),
@@ -735,7 +728,6 @@ impl CanvasScreen {
                     )
                 }
                 Board::Isolated { ticket } => {
-                    // The choice attaches to the whole proposal: its first frame carries the button, every frame the outline.
                     let slot = tickets::slot_of(canvas_doc, &frame.id);
                     let key = slot
                         .as_ref()
@@ -841,7 +833,6 @@ impl CanvasScreen {
                                 Board::Isolated { .. } => tickets::isolated_where(canvas_doc),
                             }),
                     )
-                    // Temporary, until discovery's quality is right: redo it from scratch.
                     .when(has_rooms, |el| {
                         el.child(
                             div()
@@ -1011,7 +1002,6 @@ fn route_bounds(route: &model::Connector) -> Rect {
                 .union(point(to)),
         };
     }
-    // An arrowhead or the start dot reaches a little past the path.
     rect.inflate(8.)
 }
 

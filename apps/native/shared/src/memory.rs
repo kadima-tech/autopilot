@@ -1,5 +1,3 @@
-//! The server owns retrieval, selection and writes; this module never invents or writes a memory.
-
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use crate::de;
 use serde::Deserialize;
@@ -240,7 +238,6 @@ pub fn filter_value(index: usize) -> &'static str {
         .unwrap_or("active")
 }
 
-/// Shows the search contract's score and reasons rather than a fabricated snippet.
 pub fn match_line(memory: &MemoryItem) -> String {
     let score = memory
         .score
@@ -303,7 +300,6 @@ pub fn origin_line(memory: &MemoryItem) -> String {
     line
 }
 
-/// The server's reason is already a sentence.
 pub fn embedding_hint(reason: &str) -> String {
     let reason = reason.trim().trim_end_matches('.');
     format!("Semantic search unavailable: {reason}. Keyword results are shown.")
@@ -311,7 +307,6 @@ pub fn embedding_hint(reason: &str) -> String {
 
 pub const FORGET_REASON: &str = "Forgotten by the user";
 
-/// Retires the claim, so it stops being recalled while its history stays.
 pub fn forget_body(expected_revision: i64) -> Value {
     correction_body(None, None, FORGET_REASON, expected_revision, true)
 }
@@ -363,7 +358,6 @@ fn query_value(value: &str) -> String {
 }
 
 impl ApiClient {
-    /// An empty query lists by importance and recency; a query uses the server's local keyword index.
     pub fn memories(
         &self,
         project_id: &str,
@@ -478,7 +472,6 @@ impl ApiClient {
         .map(|body| body.contexts)
     }
 
-    /// `None` means that run predates memory or nothing was selected.
     pub fn workstream_memory_context(
         &self,
         workstream_id: &str,

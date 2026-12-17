@@ -24,7 +24,6 @@ pub struct DesignTicket {
     pub review_id: String,
     #[serde(deserialize_with = "de::string")]
     pub stage: String,
-    /// `g1`, `g2` or `g3` while a gate waits for the user.
     #[serde(deserialize_with = "de::opt_string")]
     pub awaiting_gate: Option<String>,
     #[serde(deserialize_with = "de::string")]
@@ -34,14 +33,12 @@ pub struct DesignTicket {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectTask {
-    /// What its workstreams wait on, filled from the workstream list; not on the wire.
     #[serde(skip)]
     pub waiting: Vec<crate::needs_action::Wait>,
     #[serde(deserialize_with = "de::string")]
     pub id: String,
     #[serde(deserialize_with = "de::string")]
     pub project_id: String,
-    /// `feature` or `design`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
@@ -70,17 +67,14 @@ pub struct ProjectTask {
     pub delivery: Option<TaskDelivery>,
     #[serde(deserialize_with = "de::opt")]
     pub assignee: Option<TaskAssignee>,
-    /// Present while a feature's linked design is not approved yet.
     #[serde(deserialize_with = "de::opt")]
     pub design_block: Option<TaskDesignBlock>,
-    /// Present while a human has skipped this ticket's design gate.
     #[serde(deserialize_with = "de::opt")]
     pub design_skip: Option<TaskDesignSkip>,
     #[serde(deserialize_with = "de::opt")]
     pub discovery: Option<TaskDiscovery>,
     #[serde(deserialize_with = "de::opt")]
     pub investigation: Option<TaskInvestigation>,
-    /// An imported ticket the viewer has ignored (display state only).
     #[serde(deserialize_with = "de::flag")]
     pub ignored: bool,
     #[serde(deserialize_with = "de::opt")]
@@ -91,7 +85,6 @@ pub struct ProjectTask {
     pub workstreams: Vec<TaskWorkstream>,
     #[serde(deserialize_with = "de::opt")]
     pub worker: Option<TaskWorkerChoice>,
-    /// The approved design spec pinned to this ticket, without its body.
     #[serde(deserialize_with = "de::opt")]
     pub design_spec_summary: Option<TaskDesignSpecSummary>,
 }
@@ -110,7 +103,6 @@ pub struct TaskDesignSpecSummary {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskWorkerChoice {
-    /// True only when the ticket itself carries a choice.
     #[serde(deserialize_with = "de::flag")]
     pub explicit: bool,
     #[serde(deserialize_with = "de::opt_string")]
@@ -119,10 +111,8 @@ pub struct TaskWorkerChoice {
     pub model: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub profile_id: Option<String>,
-    /// The resolved choice in words.
     #[serde(deserialize_with = "de::string")]
     pub label: String,
-    /// Null when usable; otherwise what is missing and where to fix it.
     #[serde(deserialize_with = "de::opt_string")]
     pub blocking: Option<String>,
     pub project: TaskWorkerDefault,
@@ -144,7 +134,6 @@ pub struct TaskWorkerDefault {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDelivery {
-    /// `platform` when the Autopilot board is the source of truth.
     #[serde(deserialize_with = "de::string")]
     pub source: String,
 }
@@ -152,7 +141,6 @@ pub struct TaskDelivery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskAssignee {
-    /// The tracker's user id (Linear), when known.
     #[serde(deserialize_with = "de::opt_string")]
     pub id: Option<String>,
     #[serde(deserialize_with = "de::string")]
@@ -174,7 +162,6 @@ pub struct TaskDesignBlock {
     pub awaiting_gate: Option<String>,
 }
 
-/// A recorded human skip of the design gate; never an approval.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDesignSkip {
@@ -198,7 +185,6 @@ pub struct DiscoveryPackage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscoveryDecision {
-    /// `split` or `accept_risk`.
     #[serde(deserialize_with = "de::string")]
     pub kind: String,
     #[serde(deserialize_with = "de::string")]
@@ -211,12 +197,9 @@ pub struct DiscoveryDecision {
     pub packages: Vec<DiscoveryPackage>,
 }
 
-/// The server owns the wording of its state (`label`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDiscovery {
-    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted`,
-    /// `split_recorded`, `needs_human`, `options_proposed` or `option_chosen`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]
@@ -229,37 +212,29 @@ pub struct TaskDiscovery {
     pub summary: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub missing_access: Option<String>,
-    /// The access the agent asked for before it said it had none, each with how it ended.
     #[serde(deserialize_with = "de::vec")]
     pub asked: Vec<String>,
     #[serde(deserialize_with = "de::vec")]
     pub packages: Vec<DiscoveryPackage>,
     #[serde(deserialize_with = "de::opt")]
     pub decision: Option<DiscoveryDecision>,
-    /// The approaches to choose among, in the choice card's words.
     #[serde(deserialize_with = "de::vec")]
     pub option_cards: Vec<ChoiceOption>,
-    /// The constraints the user stated, verbatim.
     #[serde(deserialize_with = "de::vec")]
     pub constraints: Vec<String>,
-    /// The approach the user chose, in one line; `None` until they choose.
     #[serde(deserialize_with = "de::opt_string")]
     pub choice_line: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
-    /// The run waits on the user and nothing may be implemented.
     #[serde(deserialize_with = "de::flag")]
     pub open: bool,
-    /// Discovery could not run (its turn failed), rather than asking a person something.
     #[serde(deserialize_with = "de::flag")]
     pub failed: bool,
 }
 
-/// Runs first on a repeat report, before any code; the server owns the wording of `label`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskInvestigation {
-    /// `investigating`, `recorded` or `blocked`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]
@@ -272,7 +247,6 @@ pub struct TaskInvestigation {
     pub missing_access: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
-    /// Nothing may be implemented yet.
     #[serde(deserialize_with = "de::flag")]
     pub open: bool,
 }
@@ -280,7 +254,6 @@ pub struct TaskInvestigation {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskSync {
-    /// Local values differ from the last agreed tracker snapshot.
     #[serde(deserialize_with = "de::flag")]
     pub pending: bool,
 }
@@ -316,7 +289,6 @@ pub struct TaskWorkstream {
     pub title: String,
     #[serde(deserialize_with = "de::string")]
     pub status: String,
-    /// Bumped by every run and review event.
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
     #[serde(deserialize_with = "visual_evidence::de_image_outputs")]
@@ -333,7 +305,6 @@ pub struct TaskWorkstream {
     pub change_request: Option<crate::api::ChangeRequest>,
     #[serde(deserialize_with = "de::opt")]
     pub ci: Option<crate::ci::CiObservation>,
-    /// Recommendations the engineer left at sign-off; never blockers.
     #[serde(deserialize_with = "de::vec")]
     pub result_follow_ups: Vec<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -389,7 +360,6 @@ pub const BOARD_COLUMNS: [BoardColumn; 6] = [
     },
 ];
 
-/// `""` when the board has no column for `status`.
 pub fn column_status(status: &str) -> &'static str {
     BOARD_COLUMNS
         .iter()
@@ -398,7 +368,6 @@ pub fn column_status(status: &str) -> &'static str {
         .unwrap_or("")
 }
 
-/// Sorted by `sortOrder`, then creation time; statuses without a column are left out.
 pub fn board_columns<'a>(
     tasks: &'a [ProjectTask],
     project_id: &str,
@@ -421,7 +390,6 @@ pub fn board_columns<'a>(
 }
 
 impl ProjectTask {
-    /// Workstreams arrive newest first.
     pub fn result_visuals(&self) -> RunVisuals {
         self.workstreams
             .iter()
@@ -570,7 +538,6 @@ impl DesignGroup {
     }
 }
 
-/// Gates first, then in progress, then newest.
 pub fn design_tasks<'a>(
     tasks: &'a [ProjectTask],
     project: Option<&str>,
@@ -685,7 +652,6 @@ pub struct DesignVersion {
     pub version: i64,
     #[serde(deserialize_with = "de::string")]
     pub created_at: String,
-    /// `draft` or `approved`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::string")]
@@ -698,7 +664,6 @@ pub struct DesignVersion {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignArtifact {
-    /// `markdown` or `html`.
     #[serde(deserialize_with = "de::string")]
     pub format: String,
     #[serde(deserialize_with = "de::string")]
@@ -715,12 +680,10 @@ pub struct DesignArtifact {
     pub image: Option<DesignImage>,
     #[serde(deserialize_with = "de::opt")]
     pub current_state: Option<DesignCurrentState>,
-    /// Present when this spec artifact is a clickable prototype for a direction.
     #[serde(deserialize_with = "de::opt")]
     pub prototype: Option<PrototypeLink>,
 }
 
-/// The immutable source recorded on a clickable prototype artifact.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PrototypeLink {
@@ -745,7 +708,6 @@ pub struct DesignOption {
     pub name: String,
     #[serde(deserialize_with = "de::string")]
     pub summary: String,
-    /// A self-contained HTML preview.
     #[serde(deserialize_with = "de::opt_string")]
     pub html: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -885,7 +847,6 @@ pub struct DesignCurrentState {
     pub provisional: Option<bool>,
 }
 
-/// The pass's own account where there is one, else the grounding pack.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurrentStateView {
     pub provenance: Option<GroundingProvenance>,
@@ -896,7 +857,6 @@ pub struct CurrentStateView {
     pub add: Vec<String>,
     pub new_patterns: Vec<GroundingPattern>,
     pub provisional: bool,
-    /// `(components, tokens, conventions)` in the pack's inventory.
     pub inventory: Option<(usize, usize, usize)>,
 }
 
@@ -991,7 +951,6 @@ pub struct DesignExecution {
     pub status: String,
     #[serde(deserialize_with = "de::string")]
     pub progress: String,
-    /// Set when the turn stopped to ask the reviewer instead of producing its stage.
     #[serde(deserialize_with = "de::vec")]
     pub questions: Vec<questions::DesignQuestion>,
 }
@@ -1003,7 +962,6 @@ pub struct DirectionSelection {
     pub direction_id: String,
     #[serde(deserialize_with = "de::string")]
     pub direction_name: String,
-    /// `keep` or `discard`.
     #[serde(deserialize_with = "de::string")]
     pub decision: String,
     #[serde(deserialize_with = "de::string")]
@@ -1019,7 +977,6 @@ pub struct DirectionSelection {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Prototype {
-    /// `none`, `available`, `unavailable` or `broken`.
     #[serde(deserialize_with = "de::string")]
     pub state: String,
     #[serde(deserialize_with = "de::string")]
@@ -1051,7 +1008,6 @@ pub struct Prototype {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesignSession {
-    /// `explore`, `select` or `prototype`.
     #[serde(deserialize_with = "de::string")]
     pub stage: String,
     #[serde(deserialize_with = "de::number")]
@@ -1077,12 +1033,10 @@ pub struct DesignReview {
     pub project_id: String,
     #[serde(deserialize_with = "de::string")]
     pub title: String,
-    /// `annotated-spec`, `html-prototype` or `generated-image`.
     #[serde(deserialize_with = "de::string")]
     pub mode: String,
     #[serde(deserialize_with = "de::string")]
     pub mode_label: String,
-    /// `in_progress`, `approved`, `handed_off` or `blocked`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::string")]
@@ -1234,7 +1188,6 @@ impl DesignReview {
             })
     }
 
-    /// Returns the text and a key that changes with every new version.
     pub fn current_brief(&self) -> (String, String) {
         match self
             .latest("brief")
@@ -1245,7 +1198,6 @@ impl DesignReview {
         }
     }
 
-    /// A record from an older control plane has no session and reads as an unfilled exploration.
     pub fn session(&self) -> DesignSession {
         self.session.clone().unwrap_or_default()
     }
@@ -1466,7 +1418,6 @@ pub const START: &str = "start";
 pub const APPROVE: &str = "approve";
 pub const OPEN_OPTIONS: &str = "open-options";
 
-/// `target` is what `ChatSource::decide` receives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextStep {
     pub text: &'static str,
@@ -1554,7 +1505,6 @@ pub fn step_command(
     Some(("design.gate.decide", payload))
 }
 
-/// Nothing chosen leaves the payload to routing.
 fn apply_harness(payload: &mut Value, fields: &RequestFields) {
     let harness = fields.adapter.as_deref().map(str::trim).filter(|h| !h.is_empty());
     let model = fields.model.as_deref().map(str::trim).filter(|m| !m.is_empty());

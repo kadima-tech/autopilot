@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-plugin-engineering --example workstream_kinds [-- --capture out.png --capture-hidden]
-
 use autopilot_kit::nav;
 use autopilot_kit::sidebar::{Group, Sidebar};
 use autopilot_plugin_engineering::marks::{chain_line, sidebar_row};

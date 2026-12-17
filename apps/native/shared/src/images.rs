@@ -1,7 +1,6 @@
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use serde_json::Value;
 
-/// Also carries the caption an agent gave an `ImageOutput`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AttachmentRef {
     pub id: String,
@@ -12,7 +11,6 @@ pub struct AttachmentRef {
 }
 
 impl AttachmentRef {
-    /// Needs at least an id; the rest default.
     pub fn from_value(value: &Value) -> Option<Self> {
         let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
         let id = text("id").trim();
@@ -28,7 +26,6 @@ impl AttachmentRef {
         })
     }
 
-    /// Id, name, type and size are all required.
     pub fn image_output(value: &Value) -> Option<Self> {
         let complete = ["name", "mimeType"]
             .iter()
@@ -57,7 +54,6 @@ pub fn attachment_refs(values: &[Value]) -> Vec<AttachmentRef> {
         .collect()
 }
 
-/// Malformed entries and repeated ids are dropped.
 pub fn image_outputs(value: Option<&Value>) -> Vec<AttachmentRef> {
     let Some(Value::Array(items)) = value else {
         return Vec::new();
@@ -77,9 +73,7 @@ pub fn attachment_path(id: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageSource {
-    /// Read with the client's token.
     Api(String),
-    /// Read without credentials.
     Remote(String),
     Inline(Vec<u8>),
 }
@@ -125,7 +119,6 @@ pub fn image_kind(bytes: &[u8]) -> Option<&'static str> {
 }
 
 impl ApiClient {
-    /// Capped at 32 MB.
     pub fn image_bytes(&self, source: &ImageSource) -> ApiResult<Vec<u8>> {
         use std::io::Read;
         if let ImageSource::Inline(bytes) = source {
@@ -218,7 +211,6 @@ pub fn parse_mentions(text: &str) -> Vec<AttachmentMention> {
     out
 }
 
-/// By id, then by exact name, then ignoring case.
 pub fn attachment_for_mention(
     mention: &AttachmentMention,
     images: &[AttachmentRef],
@@ -242,7 +234,6 @@ pub fn attachment_for_mention(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
-    /// `image` indexes the message's attachments; `None` when the file is not available.
     Mention {
         name: String,
         image: Option<usize>,
@@ -255,14 +246,12 @@ pub enum PromptBlock {
     Inline(Vec<Inline>),
 }
 
-/// The thumbnail row keeps only attachments no mention showed inline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptLayout {
     pub blocks: Vec<PromptBlock>,
     pub rest: Vec<usize>,
 }
 
-/// Mentions outside code fences become inline chips, and an image shown inline is not repeated.
 pub fn prompt_layout(text: &str, images: &[AttachmentRef]) -> PromptLayout {
     let mentions = parse_mentions(text);
     let referenced: Vec<usize> = mentions
@@ -325,7 +314,6 @@ fn push_text(inline: &mut Vec<Inline>, text: &str) {
     }
 }
 
-/// Keeps fenced code whole; the flag marks a paragraph that is or holds a fence.
 fn paragraphs(text: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut lines: Vec<&str> = Vec::new();
@@ -352,7 +340,6 @@ fn paragraphs(text: &str) -> Vec<(String, bool)> {
     out
 }
 
-/// Wraps around, so the viewer never dead-ends.
 pub fn next_index(index: usize, count: usize) -> usize {
     if count == 0 {
         0
@@ -379,7 +366,6 @@ pub fn gallery_visible(width: f32) -> usize {
     }
 }
 
-/// Clamped so it never runs past the end; a single image shows no controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GalleryWindow {
     pub start: usize,
@@ -406,7 +392,6 @@ impl GalleryWindow {
         self.end < self.total
     }
 
-    /// "1–2 of 6", or "1 of 2" for a single preview.
     pub fn range(&self) -> String {
         if self.end - self.start <= 1 {
             format!("{} of {}", self.start + 1, self.total)
@@ -468,7 +453,6 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
-/// Scaled down, never up, like `object-fit: contain`.
 pub fn fit_within(size: (u32, u32), max_w: f32, max_h: f32) -> (f32, f32) {
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let scale = (max_w / w).min(max_h / h).min(1.);

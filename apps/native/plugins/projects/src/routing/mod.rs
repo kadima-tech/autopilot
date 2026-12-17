@@ -1,5 +1,3 @@
-//! The control plane's registry is the only implementation of node behaviour; the pane never evaluates a node.
-
 mod canvas;
 mod fields;
 mod form;
@@ -62,7 +60,6 @@ pub struct RoutingPanel {
     status: WriteStatus,
     validation: Option<ValidationReport>,
     dry_run: Option<DryRunReport>,
-    /// Inline config editors, keyed by `node_id:field_key`.
     inputs: HashMap<String, Entity<TextInput>>,
     policy_name: Entity<TextInput>,
     scope_account: Entity<TextInput>,

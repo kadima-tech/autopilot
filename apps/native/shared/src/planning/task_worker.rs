@@ -1,5 +1,3 @@
-//! Choosing is not starting: this only builds the command that stores the choice.
-
 use crate::design::ProjectTask;
 use crate::harness::{HarnessSelection, InstanceChoice, PickerContext};
 use serde_json::{json, Value};
@@ -23,7 +21,6 @@ pub fn selection_for(task: &ProjectTask, ctx: &PickerContext) -> HarnessSelectio
     )
 }
 
-/// The default row clears the choice.
 pub fn worker_payload(
     task_id: &str,
     selection: &HarnessSelection,

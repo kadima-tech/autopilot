@@ -130,7 +130,6 @@ pub fn touched_within(task: &ProjectTask, window: TouchedWindow, now: i64) -> bo
     last_touched(task).is_some_and(|at| at >= now - window.seconds())
 }
 
-/// A local preference matched against a ticket's assignee: there is no sign-in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BoardViewer {
@@ -177,7 +176,6 @@ pub struct BoardFilters {
     #[serde(deserialize_with = "viewer")]
     pub viewer: Option<BoardViewer>,
     pub recently_touched: bool,
-    /// Kept while the filter is off, so turning it back on restores it.
     pub touched_window: TouchedWindow,
 }
 
@@ -613,7 +611,6 @@ impl DropPosition {
     }
 }
 
-/// The server only retries a worker start for a `drag`, so a same-column priority change must not claim to be one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoveTrigger {
     Drag,
@@ -699,7 +696,6 @@ pub fn column_drop(moving: &str, status: &str) -> TaskMove {
     }
 }
 
-/// Raise (`-1`) or lower (`1`) priority past the visible neighbour.
 pub fn step(column: &[&ProjectTask], task_id: &str, direction: isize) -> Option<TaskMove> {
     let index = column.iter().position(|task| task.id == task_id)?;
     let neighbour = column.get(index.checked_add_signed(direction)?)?;
@@ -740,7 +736,6 @@ pub fn move_status_title(task: &ProjectTask, direction: isize) -> String {
     }
 }
 
-/// The destination order covers every task in that status across every project, as the server checks.
 pub fn apply_move(tasks: &[ProjectTask], mv: &TaskMove) -> Option<(Vec<ProjectTask>, Vec<String>)> {
     tasks.iter().find(|task| task.id == mv.task_id)?;
     let mut destination: Vec<&ProjectTask> = tasks
@@ -764,7 +759,6 @@ pub fn apply_move(tasks: &[ProjectTask], mv: &TaskMove) -> Option<(Vec<ProjectTa
     Some((next, ordered))
 }
 
-/// Replays unconfirmed moves so a read landing mid-move does not snap the card back.
 pub fn overlay_moves(tasks: &[ProjectTask], moves: &[TaskMove]) -> Vec<ProjectTask> {
     moves.iter().fold(tasks.to_vec(), |current, mv| {
         apply_move(&current, mv).map_or(current, |(next, _)| next)
@@ -780,7 +774,6 @@ pub fn reorder_payload(mv: &TaskMove, ordered: &[String]) -> Value {
     })
 }
 
-/// `projectTask.assign`; `None` unassigns.
 pub fn assign_payload(task_id: &str, assignee: Option<&TaskAssignee>) -> Value {
     json!({
         "taskId": task_id,
@@ -804,7 +797,6 @@ pub fn move_error(refusal: &str, failed: bool) -> String {
     }
 }
 
-/// The server starts work on a move into In Progress, or on a drag dropped on In Progress again (a retry).
 pub fn move_starting(from: &str, mv: &TaskMove, design: bool) -> Option<String> {
     let starts =
         mv.status == "in_progress" && (from != "in_progress" || mv.trigger == MoveTrigger::Drag);

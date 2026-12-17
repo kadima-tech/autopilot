@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example needs_action_strip [--capture out.png] [--capture-hidden]
-
 use autopilot_kit::needs_action::{open_button, strip};
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::needs_action::of_task;

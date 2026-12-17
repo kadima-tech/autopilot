@@ -1,10 +1,7 @@
-//! Mirrors the A2UI v1.0 basic catalog (`catalogs/basic/v1/catalog.json`), the only catalog this renderer advertises.
-
 use serde_json::{Map, Value};
 
 pub const BASIC_CATALOG_ID: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
-/// `path` is a JSON Pointer relative to the thing validated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Violation {
     pub path: String,
@@ -33,18 +30,14 @@ pub enum Kind {
     Num,
     Bool,
     StrList,
-    /// `DynamicValue`: any literal, a binding or a call.
     Value,
-    /// Any JSON, unconstrained (a function argument the catalog leaves open).
     Any,
     Literal,
     LiteralBool,
     LiteralNum,
-    /// A literal integer, at least this large.
     LiteralInt(i64),
     Enum(&'static [&'static str]),
     Child,
-    /// A static list of IDs or a `{componentId, path}` template.
     ChildList,
     Action,
     ChoiceOptions,
@@ -84,7 +77,6 @@ const WEIGHT: Prop = opt("weight", Kind::LiteralNum);
 const JUSTIFY: &[&str] = &["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start", "stretch"];
 const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
 
-/// Each is drawn from its SVG in `autopilot_ui::icons`, whose test checks that none is missing.
 pub const ICONS: &[&str] = &[
     "accountCircle", "add", "arrowBack", "arrowForward", "attachFile", "calendarToday", "call", "camera",
     "check", "close", "delete", "download", "edit", "event", "error", "fastForward", "favorite",
@@ -250,7 +242,6 @@ pub fn component(name: &str) -> Option<&'static ComponentSpec> {
     COMPONENTS.iter().find(|spec| spec.name == name)
 }
 
-/// From `allowedCallers` in the function's catalog definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callers {
     RendererOnly,
@@ -261,7 +252,6 @@ pub enum Callers {
 pub struct FunctionSpec {
     pub name: &'static str,
     pub args: &'static [Prop],
-    /// Of these, at least one must be given (`anyOf` in the catalog).
     pub one_of: &'static [&'static str],
     pub callers: Callers,
     pub requires_user_activation: bool,
@@ -349,7 +339,6 @@ fn reserved_key(key: &str) -> bool {
     key.strip_prefix('@').is_some_and(|rest| !rest.starts_with('@'))
 }
 
-/// A Unicode identifier, approximated by letters, digits and `_`.
 pub fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
@@ -620,7 +609,6 @@ fn check_extensions(value: &Value) -> Check {
     Ok(())
 }
 
-/// The catalog is resolved by the caller.
 pub fn check_component(value: &Value) -> Check {
     let map = object(value, "a component")?;
     let id = map

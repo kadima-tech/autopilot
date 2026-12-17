@@ -1,5 +1,3 @@
-//! Validation and evaluation belong to the control plane; this module only carries the data and pure graph edits.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -30,8 +28,6 @@ pub struct ConfigField {
     pub key: String,
     #[serde(deserialize_with = "crate::de::string")]
     pub label: String,
-    /// `text`, `textarea`, `number`, `checkbox`, `select`, `multi-select`,
-    /// `models`, `harnesses` or `attributes`.
     #[serde(deserialize_with = "crate::de::string")]
     pub kind: String,
     #[serde(deserialize_with = "crate::de::opt_string")]
@@ -129,7 +125,6 @@ pub struct Policy {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Selection {
-    /// `automatic` or `policy`.
     pub mode: String,
     pub policy_id: Option<String>,
     pub account_id: Option<String>,
@@ -189,7 +184,6 @@ impl Policy {
         kinds.iter().find(|kind| kind.id == node.kind)
     }
 
-    /// The id is stable for the life of the node; edges and routing records point at it.
     pub fn add_node(&mut self, kind: &NodeKind) -> String {
         let position = Position {
             x: 40.0 + ((self.nodes.len() % 4) as f64) * 250.0,
@@ -254,7 +248,6 @@ impl Policy {
             .collect()
     }
 
-    /// The control plane repeats this check.
     pub fn connect(
         &mut self,
         kinds: &[NodeKind],
@@ -381,7 +374,6 @@ impl Policy {
         (min_x, min_y, max_x, max_y)
     }
 
-    /// Never larger than 100%.
     pub fn fit_zoom(&self, viewport_width: f64, viewport_height: f64) -> f64 {
         if self.nodes.is_empty() || viewport_width <= 0.0 || viewport_height <= 0.0 {
             return 1.0;

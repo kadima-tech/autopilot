@@ -5,7 +5,6 @@ pub enum CheckState {
     Passed,
     Failed,
     Running,
-    /// Nothing established either way: not run, skipped, or held back.
     Unverified,
 }
 

@@ -13,7 +13,6 @@ use std::path::Path;
 /// Silero's frame at 16 kHz.
 const VAD_WINDOW: usize = 512;
 const END_OF_UTTERANCE_SECONDS: f32 = 0.8;
-/// "Stop" is over in a quarter of a second.
 const START_OF_SPEECH_SECONDS: f32 = 0.1;
 
 fn text(path: std::path::PathBuf) -> Option<String> {
@@ -80,7 +79,6 @@ impl WakeDetector for SherpaWake {
                 .is_some_and(|result| !result.keyword.is_empty());
         }
         if heard {
-            // Otherwise the slower model reports the same utterance a moment later.
             for (spotter, stream) in &self.ears {
                 spotter.reset(stream);
             }
@@ -130,7 +128,6 @@ impl SpeechGate for SileroGate {
             self.vad.accept_waveform(window);
         }
         self.pending.drain(..whole);
-        // Segments are not used: the pipeline keeps its own buffer.
         self.vad.clear();
         self.vad.detected()
     }
@@ -149,13 +146,11 @@ impl SpeechGate for SileroGate {
     }
 }
 
-/// Two threads halve the wait for a few-second command and leave the rest of the Mac free.
 const STT_THREADS: i32 = 2;
 
 pub struct SherpaStt(OfflineRecognizer);
 
 impl SherpaStt {
-    /// Loading takes a moment; keep the result.
     pub fn load(manifest: &Manifest, root: &Path, engine: SttEngine) -> Result<Self, Failure> {
         let (model, files) = manifest.stt(root, engine).ok_or(Failure::ModelMissing)?;
         let mut config = OfflineRecognizerConfig::default();
@@ -241,7 +236,6 @@ mod tests {
             .count()
     }
 
-    /// Needs the models and WAVs made with `say -o x.wav --data-format=LEI16@16000 "…"`.
     #[test]
     #[ignore = "needs the downloaded models and synthesised WAV files"]
     fn the_real_models_hear_the_phrase_and_the_end_of_speech() {
@@ -258,7 +252,6 @@ mod tests {
 
         let mut wake = SherpaWake::load(manifest(), &root).expect("wake models");
         println!("{} wake model(s) listening", wake.ears());
-        // A fresh stream drops the first words it hears, so it hears other speech first.
         assert_eq!(fed(&mut wake, &other), 0, "unrelated speech fired");
         fed(&mut wake, &quiet);
         assert_eq!(fed(&mut wake, &phrase) + fed(&mut wake, &quiet), 1, "the phrase fires once");
@@ -277,7 +270,6 @@ mod tests {
         assert!(states.contains(&true), "speech was detected");
     }
 
-    /// `AUTOPILOT_VOICE_TEST_COMMANDS` is `:`-separated WAVs; a file named `wake…` begins with the wake phrase.
     #[test]
     #[ignore = "needs the downloaded models and synthesised WAV files"]
     fn the_offline_engine_transcribes_what_the_pipeline_captures() {

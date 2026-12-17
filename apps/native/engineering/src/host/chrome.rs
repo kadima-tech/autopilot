@@ -40,7 +40,6 @@ impl AppWindow {
             .update(cx, |usage, cx| usage.set_context(app.harnesses, cx));
     }
 
-    /// No choice means automatic routing.
     fn active_harness(&self, cx: &App) -> ActiveHarness {
         if let Some(active) = self.active_view().and_then(|view| view.active_harness(cx)) {
             return active;
@@ -143,7 +142,6 @@ impl AppWindow {
         }
         let app = self.app(cx);
         let Some(project) = app.project(&id).cloned() else {
-            // Vanished from the catalog: no work to guard, and the tab is stale.
             self.close_project(&id, cx);
             return;
         };
@@ -160,7 +158,6 @@ impl AppWindow {
         }
     }
 
-    /// Navigation state only: no work is stopped, archived or cancelled.
     fn close_project(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.open.close(id) {
             return;
@@ -171,7 +168,6 @@ impl AppWindow {
                 app.scope = ProjectScope::All;
                 cx.notify();
             });
-            // Its sub-view is no place to stay: All Projects opens on the portfolio.
             let _ = self.inbound.unbounded_send(super::data::Inbound::ScopeStart);
         }
         self.sync_shell(cx);

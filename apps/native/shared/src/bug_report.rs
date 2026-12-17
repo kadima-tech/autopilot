@@ -1,5 +1,3 @@
-//! The context's limits are the contract schema's (`bugReportContextSchema`).
-
 use crate::api::{ApiClient, ApiResult, Harness, Project, Runtime, Workstream};
 use crate::attachments::base64;
 use crate::chat::tool::ToolCall;
@@ -32,7 +30,6 @@ pub const DRY_RUN: &str =
 pub const MAX_TITLE: usize = 200;
 pub const MAX_DESCRIPTION: usize = 20_000;
 pub const MAX_ERRORS: usize = 20;
-/// `BUG_REPORT_MAX_SCREENSHOT_BYTES`, decoded.
 pub const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MESSAGE: usize = 2000;
 
@@ -46,7 +43,6 @@ pub struct Context {
     pub runtime: RuntimeInfo,
     pub environment: Environment,
     pub errors: Vec<ClientError>,
-    /// Always sent by this client.
     pub computer: Computer,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failing_call: Option<FailingCall>,
@@ -97,7 +93,6 @@ pub struct AppInfo {
     pub commit: String,
     pub branch: String,
     pub started_at: String,
-    /// The contract's shell: always `native` here.
     pub shell: &'static str,
     pub desktop_platform: Option<String>,
 }
@@ -141,7 +136,6 @@ pub struct Environment {
 }
 
 impl Environment {
-    /// Read from the OS, `LANG`, `TZ` and `/etc/localtime`; the window supplies its size and scale.
     pub fn detect(app_version: &str, (width, height): (f32, f32), pixel_ratio: f32) -> Self {
         let os = os_name(
             std::env::consts::OS,
@@ -187,7 +181,6 @@ pub fn user_agent(app_version: &str, os: &str) -> String {
     format!("Autopilot native/{app_version} (GPUI; {os})")
 }
 
-/// `macOS 15.1 arm64`, or `linux x86_64` elsewhere.
 pub fn os_name(os: &str, arch: &str, macos_version: Option<&str>) -> String {
     if os == "macos" {
         format!("macOS {} {arch}", macos_version.unwrap_or_default())
@@ -196,14 +189,12 @@ pub fn os_name(os: &str, arch: &str, macos_version: Option<&str>) -> String {
     }
 }
 
-/// `en_GB.UTF-8` → `en-GB`, as `navigator.language` spells it.
 pub fn language(lang: Option<&str>) -> String {
     lang.and_then(|lang| lang.split('.').next().map(|tag| tag.replace('_', "-")))
         .filter(|tag| !tag.is_empty() && tag != "C" && tag != "POSIX")
         .unwrap_or_else(|| "en".to_owned())
 }
 
-/// `TZ` when set, else the zone `/etc/localtime` links to.
 pub fn time_zone(tz: Option<&str>, localtime: Option<&str>) -> String {
     if let Some(tz) = tz.filter(|tz| !tz.is_empty()) {
         return tz.to_owned();
@@ -216,7 +207,6 @@ pub fn time_zone(tz: Option<&str>, localtime: Option<&str>) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClientError {
     pub at: String,
-    /// The contract's kinds; native errors are all `error`.
     pub kind: &'static str,
     pub message: String,
 }
@@ -250,17 +240,14 @@ pub struct Issue {
     pub url: String,
 }
 
-/// The app has no router, so each view states its own route.
 #[derive(Debug, Clone, Default)]
 pub struct Shown {
-    /// The built-in views keep the former web view names in reports.
     pub name: String,
     pub label: String,
     pub route: String,
     pub workstream: Option<Workstream>,
     pub task_id: Option<String>,
     pub task: Option<TaskOnShow>,
-    /// The project the view itself has open, ahead of the window's scope.
     pub project_id: Option<String>,
 }
 
@@ -334,13 +321,11 @@ pub struct TaskOnShow {
 
 pub struct Snapshot<'a> {
     pub shown: Shown,
-    /// The selected project tab; `None` is All Work.
     pub project_filter: Option<String>,
     pub projects: &'a [Project],
     pub runtimes: &'a [Runtime],
     pub harnesses: &'a [Harness],
     pub connection: &'a str,
-    /// The window URL stand-in: the web deep link for this screen.
     pub url: String,
     pub version: Option<Version>,
     pub environment: Environment,
@@ -374,7 +359,6 @@ impl Here {
             .is_some_and(|id| runtime.machine_id.as_deref() == Some(id))
     }
 
-    /// Whether `runtime`, a worker that predates machine ids, is on this host.
     pub fn same_host(&self, runtime: &Runtime) -> bool {
         let Some(host) = self.host.as_deref().filter(|host| !host.is_empty()) else {
             return false;
@@ -424,7 +408,6 @@ pub fn caller_kind(surface: ChatSurface) -> Option<CallerKind> {
     }
 }
 
-/// `autopilot tool <key> '<json>'`.
 pub fn plugin_tool_key(command: &str) -> Option<&str> {
     let mut words = command.split_whitespace();
     while let Some(word) = words.next() {
@@ -483,12 +466,10 @@ pub fn failing_call_title(call: &FailingCall) -> String {
     )
 }
 
-/// "Failing call · autopilot.canvas.capture · canvas turn".
 pub fn failing_call_line(call: &FailingCall) -> String {
     format!("Failing call · {} · {}", call.tool_id, caller_label(call.caller_kind))
 }
 
-/// Duplicates and anything that is not a number are dropped; at most [`MAX_EARLIER`].
 pub fn issue_numbers(text: &str) -> Vec<i64> {
     let mut numbers = Vec::new();
     for word in text.split(|c: char| c == ',' || c.is_whitespace()) {
@@ -627,7 +608,6 @@ fn clip(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }
 
-/// An error's end says what failed.
 fn clip_end(value: &str, max: usize) -> String {
     let count = value.chars().count();
     value.chars().skip(count.saturating_sub(max)).collect()
@@ -641,7 +621,6 @@ pub fn format_bytes(bytes: usize) -> String {
     }
 }
 
-/// "Engineering · Mac Studio · 2 recent errors", the failing tool first.
 pub fn summary(context: &Context) -> String {
     let count = context.errors.len();
     let call = context
@@ -688,7 +667,6 @@ pub fn submit(client: &ApiClient, body: Value) -> ApiResult<Filed> {
 
 static ERRORS: Mutex<VecDeque<ClientError>> = Mutex::new(VecDeque::new());
 
-/// Keeps the newest `MAX_ERRORS`, oldest first.
 pub fn record_error(message: impl Into<String>) {
     let message: String = message.into();
     let message = clip(message.trim(), MAX_MESSAGE);

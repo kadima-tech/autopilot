@@ -54,7 +54,6 @@ impl CheckRow {
     }
 }
 
-/// Glyphs need no icon assets, so the mark draws the same in fixture renderings.
 fn mark(state: CheckState) -> (u32, &'static str) {
     let base = theme().base;
     match state {

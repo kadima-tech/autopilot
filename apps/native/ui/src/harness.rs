@@ -1,5 +1,3 @@
-//! [`capture`] reads the frame the app itself rendered, so it needs no Screen Recording permission and works with the screen locked.
-
 use autopilot_shared::surface::TestInput;
 use autopilot_shared::window_capture::{CaptureFlags, CAPTURE_USAGE};
 use gpui::{App, Context, Window};
@@ -168,7 +166,6 @@ pub enum MousePhase {
     Drag,
 }
 
-/// Send each half on its own frame: links in text only listen for the release after a repaint.
 #[cfg(target_os = "macos")]
 pub fn mouse(view: usize, x: f64, y: f64, phase: MousePhase) -> Result<(), String> {
     use core_graphics::geometry::CGPoint;
@@ -186,12 +183,10 @@ pub fn mouse(view: usize, x: f64, y: f64, phase: MousePhase) -> Result<(), Strin
         let frame: core_graphics::geometry::CGRect = msg_send![content, frame];
         let location = CGPoint::new(x, frame.size.height - y);
         let class = Class::get("NSEvent").ok_or("no NSEvent")?;
-        // NSEventTypeMouseMoved = 5, LeftMouseDown = 1, LeftMouseUp = 2.
         let events: &[(u64, objc::runtime::Sel)] = match phase {
             MousePhase::Down => &[(5, sel!(mouseMoved:)), (1, sel!(mouseDown:))],
             MousePhase::Up => &[(2, sel!(mouseUp:))],
             MousePhase::Move => &[(5, sel!(mouseMoved:))],
-            // NSEventTypeLeftMouseDragged.
             MousePhase::Drag => &[(6, sel!(mouseDragged:))],
         };
         for &(kind, selector) in events {
@@ -221,7 +216,6 @@ extern "C" {
     fn CGEventSetLocation(event: *mut std::ffi::c_void, location: core_graphics::geometry::CGPoint);
 }
 
-/// Positive `dy` scrolls down, as a trackpad swipe up does.
 #[cfg(target_os = "macos")]
 pub fn scroll(view: usize, x: f64, y: f64, dy: f32) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventField, ScrollEventUnit};

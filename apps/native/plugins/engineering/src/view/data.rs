@@ -42,7 +42,6 @@ impl EngineeringScreen {
             StreamMessage::Chat { .. } => {}
             _ => return,
         }
-        // After the list, so the chat's refetch reads the workstream this message brought.
         if let Some(detail) = self.detail.as_ref() {
             detail
                 .source(cx)
@@ -78,7 +77,6 @@ impl EngineeringScreen {
         }
     }
 
-    /// Linked steps are often archived; resolve their names without opening the archive group.
     fn load_archive_for_links(&mut self, ws: &Workstream, cx: &mut Context<Self>) {
         if self.archived.is_none() && !(ws.previous.is_empty() && ws.next.is_empty()) {
             self.load_archived(cx);
@@ -139,8 +137,6 @@ impl EngineeringScreen {
         self.workstreams.iter().find(|ws| ws.id == id)
     }
 
-    /// Open the workstream on `tab` (Activity when unset); `focus` is the key of the Activity entry, such
-    /// as the decision it asked for, to scroll to and highlight.
     pub(super) fn open_workstream(&mut self, id: String, tab: Option<Tab>, focus: Option<String>, cx: &mut Context<Self>) {
         if self.app.loaded {
             self.select(id, cx);

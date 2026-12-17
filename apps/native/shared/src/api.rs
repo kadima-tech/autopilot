@@ -1,5 +1,3 @@
-//! Typed control-plane client; unknown fields are ignored and malformed values fall back to defaults.
-
 use crate::broker::{BrokerAccountView, BrokerSettingsView};
 use crate::chat::{ChatSurface, ChatView};
 use crate::de;
@@ -22,7 +20,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// One GET in flight; readers of the same path wait for its answer.
 type Flight = Arc<(Mutex<Option<ApiResult<Value>>>, Condvar)>;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -38,34 +35,28 @@ pub struct Project {
     pub has_remote: bool,
     #[serde(deserialize_with = "de::opt_string")]
     pub provider: Option<String>,
-    /// `None` is the local-only bucket the web labels "Local".
     #[serde(deserialize_with = "de::opt_string")]
     pub organization: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub sort_order: i64,
-    /// Computed by the server: in-flight work or open Conductor workspaces.
     #[serde(deserialize_with = "de::flag")]
     pub active: bool,
     #[serde(deserialize_with = "de::vec")]
     pub repositories: Vec<Repository>,
-    /// `concept`, `planning`, `active`, `maintenance`, `paused`, `archived`.
     #[serde(deserialize_with = "de::string")]
     pub stage: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub description: Option<String>,
     #[serde(deserialize_with = "de::opt_number")]
     pub repository_count: Option<i64>,
-    /// `conductor` when imported; `None` when created in Autopilot.
     #[serde(deserialize_with = "de::opt_string")]
     pub source: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub active_workstreams: i64,
     #[serde(deserialize_with = "de::opt_number")]
     pub task_count: Option<i64>,
-    /// Free-form project settings; the harness policy lives here.
     #[serde(deserialize_with = "de::object")]
     pub configuration: Map<String, Value>,
-    /// Harness settings resolved against the global defaults; `None` from an older API.
     #[serde(default, deserialize_with = "de::opt")]
     pub effective_configuration: Option<Map<String, Value>>,
     #[serde(deserialize_with = "de::opt")]
@@ -84,17 +75,14 @@ pub struct Project {
     pub updated_at: Option<String>,
 }
 
-/// Project-wide: the canvas, planning and tickets refer to it by `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectApplication {
     pub id: String,
     pub name: String,
-    /// `None` means the project's only (or first) repository.
     pub repo_id: Option<String>,
 }
 
 impl Project {
-    /// Empty means one implicit application.
     pub fn applications(&self) -> Vec<ProjectApplication> {
         let Some(Value::Array(rows)) = self.configuration.get("applications") else {
             return Vec::new();
@@ -130,7 +118,6 @@ impl Project {
         self.organization.as_deref().unwrap_or("Local")
     }
 
-    /// The server's count, else the repositories it sent.
     pub fn repository_total(&self) -> i64 {
         self.repository_count
             .unwrap_or(self.repositories.len() as i64)
@@ -142,7 +129,6 @@ impl Project {
             .find(|integration| integration.provider == provider)
     }
 
-    /// Resolved against the global defaults; read the harness policy only through this, never the stored overrides.
     pub fn harness_configuration(&self) -> &Map<String, Value> {
         self.effective_configuration
             .as_ref()
@@ -154,7 +140,6 @@ impl Project {
     }
 }
 
-/// The routing switch and credential state, never the key.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectRouting {
@@ -168,7 +153,6 @@ pub struct ProjectRouting {
 pub struct JevRouting {
     #[serde(deserialize_with = "de::flag")]
     pub configured: bool,
-    /// `project`, `install`, `environment` or absent.
     #[serde(deserialize_with = "de::opt_string")]
     pub source: Option<String>,
     #[serde(deserialize_with = "de::string")]
@@ -190,7 +174,6 @@ pub struct Repository {
     pub remote_url: Option<String>,
     #[serde(deserialize_with = "de::flag")]
     pub has_remote: bool,
-    /// `github`, `gitlab` or `local`.
     #[serde(deserialize_with = "de::string")]
     pub provider: String,
     #[serde(deserialize_with = "de::string")]
@@ -202,11 +185,9 @@ pub struct Repository {
     pub local_sources: Vec<RepositoryLocalSource>,
 }
 
-/// What `forge.repository.create` answers.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreatedRepository {
     pub repository: CreatedRepositoryRef,
-    /// Sealed to this device's key; `None` when the device is not approved or the forge has none.
     #[serde(default)]
     pub access: Option<crate::harness_credentials::SealedBoxEnvelope>,
 }
@@ -226,7 +207,6 @@ pub struct CreatedRepositoryRef {
 pub struct ProjectIntegration {
     #[serde(deserialize_with = "de::string")]
     pub id: String,
-    /// `linear` or `github`.
     #[serde(deserialize_with = "de::string")]
     pub provider: String,
     #[serde(deserialize_with = "de::string")]
@@ -244,7 +224,6 @@ pub struct ProjectIntegration {
 }
 
 impl ProjectIntegration {
-    /// On unless explicitly `false`.
     pub fn config_on(&self, key: &str) -> bool {
         self.config.get(key) != Some(&Value::Bool(false))
     }
@@ -253,7 +232,6 @@ impl ProjectIntegration {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IntegrationAuth {
-    /// `connected`, `needs_reauth` or `disconnected`.
     #[serde(deserialize_with = "de::string")]
     pub state: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -263,12 +241,10 @@ pub struct IntegrationAuth {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IntegrationStatus {
-    /// `idle`, `ok`, `error` or `syncing`.
     #[serde(deserialize_with = "de::string")]
     pub state: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub message: Option<String>,
-    /// Counts from the most recent successful pass (`imported`, `pushedToRemote`).
     #[serde(deserialize_with = "de::opt")]
     pub stats: Option<Map<String, Value>>,
 }
@@ -286,10 +262,8 @@ pub struct Run {
     pub adapter: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub model: Option<String>,
-    /// The exact base commit this run fetched before the harness started.
     #[serde(deserialize_with = "de::opt_string")]
     pub base_sha: Option<String>,
-    /// `None` when the server does not send it; `Some(None)` is the ambient config.
     #[serde(deserialize_with = "de::present_opt_string")]
     pub profile_id: Option<Option<String>>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -300,10 +274,8 @@ pub struct Run {
     pub started_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub finished_at: Option<String>,
-    /// `None` for a run recorded before usage tracking.
     #[serde(deserialize_with = "de::opt")]
     pub usage: Option<RunUsage>,
-    /// `None` when the run predates explicit billing.
     #[serde(deserialize_with = "de::opt")]
     pub billing: Option<RunBilling>,
 }
@@ -311,7 +283,6 @@ pub struct Run {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunBilling {
-    /// `subscription` or `credits`.
     pub mode: String,
     pub label: String,
     pub source: String,
@@ -328,7 +299,6 @@ pub struct RunUsage {
     pub cost_usd: Option<f64>,
     #[serde(deserialize_with = "de::opt")]
     pub duration_ms: Option<f64>,
-    /// `harness`, `platform` or `unavailable`.
     #[serde(deserialize_with = "de::string")]
     pub source: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -381,10 +351,8 @@ pub struct Attention {
     pub action: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub approval_id: Option<String>,
-    /// The approval's action (`tool` for a harness tool call).
     #[serde(deserialize_with = "de::string")]
     pub approval_action: String,
-    /// The rule "Always allow" would remember for a tool approval.
     #[serde(deserialize_with = "de::string")]
     pub approval_rule: String,
     #[serde(deserialize_with = "de::string")]
@@ -472,7 +440,6 @@ pub struct ImportedSession {
 pub struct WorkstreamLink {
     #[serde(deserialize_with = "de::string")]
     pub workstream_id: String,
-    /// `next`, `continue` or `return`.
     #[serde(deserialize_with = "de::string")]
     pub relation: String,
 }
@@ -494,12 +461,9 @@ pub struct Workstream {
     pub branch: String,
     #[serde(deserialize_with = "de::string")]
     pub base_branch: String,
-    /// Absent means `work`; read it with [`Workstream::kind`].
     #[serde(deserialize_with = "de::opt_string")]
     pub kind: Option<String>,
-    /// Oldest first.
     pub previous: Vec<WorkstreamLink>,
-    /// Oldest first.
     pub next: Vec<WorkstreamLink>,
     #[serde(deserialize_with = "de::opt_string")]
     pub repo_name: Option<String>,
@@ -527,7 +491,6 @@ pub struct Workstream {
     pub attentions: Vec<Attention>,
     #[serde(deserialize_with = "de::opt")]
     pub change_request: Option<ChangeRequest>,
-    /// 0 from an older control plane.
     #[serde(deserialize_with = "de::number")]
     pub version: i64,
     #[serde(deserialize_with = "de::opt")]
@@ -536,7 +499,6 @@ pub struct Workstream {
     pub presentation: Option<autopilot_contracts::workstream_presentation::WorkstreamPresentation>,
     #[serde(deserialize_with = "de::opt_string")]
     pub pr_provider: Option<String>,
-    /// `None` when the server did not send the field: fall back to the project.
     #[serde(deserialize_with = "de::present_opt_string")]
     pub repo_url: Option<Option<String>>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -558,12 +520,10 @@ impl Workstream {
         Some(model.split('/').next().unwrap_or(&model).to_owned())
     }
 
-    /// Anything unknown reads as engineering.
     pub fn kind(&self) -> autopilot_contracts::views::WorkstreamKind {
         autopilot_contracts::views::WorkstreamKind::from_stored(self.kind.as_deref())
     }
 
-    /// A read-only investigation: it has no branch or change request and ends by reporting findings.
     pub fn is_investigation(&self) -> bool {
         self.kind() == autopilot_contracts::views::WorkstreamKind::Investigation
     }
@@ -588,7 +548,6 @@ pub struct Snapshot {
     pub now: String,
 }
 
-/// A sum over runs; a null field means no run in the set reported it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageTotals {
@@ -733,38 +692,30 @@ pub struct Runtime {
     pub os: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub arch: Option<String>,
-    /// Lets the app tell which runtime is on its own computer.
     #[serde(deserialize_with = "de::opt_string")]
     pub machine_id: Option<String>,
-    /// `online` or `offline`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub last_seen: Option<String>,
     #[serde(deserialize_with = "de::number")]
     pub active_runs: i64,
-    /// 0 from a control plane that does not say.
     #[serde(deserialize_with = "de::number")]
     pub max_concurrent: i64,
-    /// The limit set for it in the app; `None` follows its worker or the default.
     #[serde(deserialize_with = "de::opt_number")]
     pub max_concurrent_setting: Option<i64>,
     #[serde(deserialize_with = "de::object")]
     pub capabilities: Map<String, Value>,
-    /// Canonical `x25519:` key; `None` until the runtime presents one.
     #[serde(deserialize_with = "de::opt_string")]
     pub public_key: Option<String>,
-    /// Derived from the presented public key; `None` until one is presented.
     #[serde(deserialize_with = "de::opt_string")]
     pub fingerprint: Option<String>,
-    /// `pending`, `approved`, `rejected` or `removed`.
     #[serde(deserialize_with = "de::string")]
     pub approval_state: String,
     #[serde(deserialize_with = "de::opt_string")]
     pub approved_by: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub approved_at: Option<String>,
-    /// Set when a known id returned with a different public key.
     #[serde(deserialize_with = "de::opt_string")]
     pub key_changed_at: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -821,11 +772,8 @@ pub struct AccountView {
     pub name: String,
     pub method_id: Option<String>,
     pub method_label: Option<String>,
-    /// `subscription`, `credits`, or `None` for a computer's own login.
     pub billing: Option<String>,
-    /// `vault`, `broker` or `local`.
     pub kind: String,
-    /// `ready`, `needs_reconnect`, `revoked` or `no_credential`.
     pub status: String,
     pub detail: Option<String>,
     pub plan: Option<String>,
@@ -842,7 +790,6 @@ pub struct Harness {
     pub name: String,
     #[serde(deserialize_with = "de::flag")]
     pub installed: bool,
-    /// `ready`, `missing` or `broken`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -859,15 +806,12 @@ pub struct Harness {
     pub others: Vec<String>,
     #[serde(deserialize_with = "de::vec")]
     pub instances: Vec<HarnessInstance>,
-    /// Unconfigured sign-ins found on machines: candidates to set up, never offered for a run.
     #[serde(deserialize_with = "de::vec")]
     pub found: Vec<HarnessInstance>,
     #[serde(deserialize_with = "de::vec")]
     pub profiles: Vec<HarnessProfile>,
-    /// `None` when the runtime predates model discovery: unavailable, not empty.
     #[serde(deserialize_with = "de::opt")]
     pub models: Option<ModelCatalog>,
-    /// `None` from an older API.
     #[serde(default, deserialize_with = "de::opt")]
     pub definition: Option<crate::harness::definition::HarnessDefinition>,
 }
@@ -881,15 +825,12 @@ pub struct HarnessProfile {
     pub name: String,
     #[serde(deserialize_with = "de::number")]
     pub file_count: i64,
-    /// Metadata only.
     #[serde(deserialize_with = "de::vec")]
     pub credentials: Vec<HarnessCredentialSummary>,
-    /// `none`, `ready`, `unreadable` or `unavailable`; None on older servers.
     #[serde(deserialize_with = "de::opt_string")]
     pub credential_status: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub credential_detail: Option<String>,
-    /// Absent on a server from before accounts had to be configured.
     pub account: Option<AccountState>,
 }
 
@@ -903,7 +844,6 @@ pub struct AccountState {
 }
 
 impl HarnessProfile {
-    /// Only a configured account is offered for a run; anything else is a candidate to set up.
     pub fn is_configured(&self) -> bool {
         self.account
             .as_ref()
@@ -932,7 +872,6 @@ pub struct HarnessInstance {
     pub credential_status: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub credential_detail: Option<String>,
-    /// The account/credential this allowance belongs to, shared across runtimes.
     #[serde(deserialize_with = "de::opt_string")]
     pub usage_key: Option<String>,
     pub usage: HarnessUsage,
@@ -941,7 +880,6 @@ pub struct HarnessInstance {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HarnessUsage {
-    /// `ok`, `unavailable` or `error`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -1010,7 +948,6 @@ impl HarnessUsage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelCatalog {
-    /// `ok`, `unavailable` or `error`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]
@@ -1117,7 +1054,6 @@ pub struct Diff {
     pub head: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub note: Option<String>,
-    /// `changed`, `empty` or `unavailable`; absent from older control planes.
     #[serde(deserialize_with = "de::opt_string")]
     pub state: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -1133,7 +1069,6 @@ impl Diff {
         self.note.as_deref().filter(|_| self.truncated)
     }
 
-    /// An empty patch is then not evidence that there are no changes.
     pub fn unavailable(&self) -> bool {
         self.state.as_deref() == Some("unavailable")
     }
@@ -1141,9 +1076,7 @@ impl Diff {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiError {
-    /// Nothing answered: the control plane is down or the URL is wrong.
     Unreachable(String),
-    /// 401: the control plane wants a token and none (or the wrong one) was sent.
     Unauthorized {
         token_sent: bool,
     },
@@ -1152,7 +1085,6 @@ pub enum ApiError {
         message: String,
     },
     Decode(String),
-    /// A local operation before/after the request failed (vault store, crypto).
     Local(String),
     NotCached,
 }
@@ -1175,7 +1107,6 @@ impl std::fmt::Display for ApiError {
     }
 }
 
-/// Never passed on the command line.
 pub const API_TOKEN_ENV: &str = "AUTOPILOT_API_TOKEN";
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1197,7 +1128,6 @@ pub fn command_outcome(
     }
 }
 
-/// A control plane from before `AppSettings.jev` reports no key.
 fn read_install_jev(settings: &Value) -> crate::voice::InstallJevView {
     settings
         .get("jev")
@@ -1236,7 +1166,6 @@ impl ApiError {
 
 impl std::error::Error for ApiError {}
 
-/// A digest, so the token itself is never written anywhere.
 fn scope_digest(base: &str, token: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
@@ -1260,7 +1189,6 @@ fn chat_view_path(surface: ChatSurface, id: &str, before: Option<i64>, limit: u3
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
-/// Blocking: call it from a background thread, never a UI thread.
 #[derive(Clone)]
 pub struct ApiClient {
     base: String,
@@ -1272,7 +1200,6 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    /// `base` is the API origin or the product origin, which proxies `/api`.
     pub fn new(base: impl Into<String>) -> Self {
         Self::with_timeout(base, Duration::from_secs(15))
     }
@@ -1294,18 +1221,15 @@ impl ApiClient {
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty())
             .map(Arc::from);
-        // A new token is a new account: nothing cached for the old one is shown.
         self.cache = Arc::new(ReadCache::new(scope_digest(&self.base, self.token.as_deref())));
         self
     }
 
-    /// However old; never touches the network.
     pub fn cached<T: DeserializeOwned>(&self, path: &str) -> Option<(T, Duration)> {
         let Cached { value, age } = self.cache.peek(path)?;
         serde_json::from_value(value).ok().map(|value| (value, age))
     }
 
-    /// Reads only the cache and refuses writes, so a request closure can be replayed without the network.
     pub fn cache_only(&self) -> Self {
         Self {
             cache_only: true,
@@ -1325,7 +1249,6 @@ impl ApiClient {
         self.cache.persist(true);
     }
 
-    /// An answer younger than `max_age` is reused; concurrent callers share one request.
     pub fn get_json_within<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -1366,7 +1289,6 @@ impl ApiClient {
         }
     }
 
-    /// Concurrent requests for the same path share one request.
     pub fn get_json<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
         let value = self.get_shared(path)?;
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
@@ -1415,7 +1337,6 @@ impl ApiClient {
         result
     }
 
-    /// A JSON `error` refusal comes back as `Ok` with `ok: false`.
     pub fn command(&self, kind: &str, payload: Value) -> ApiResult<CommandResponse> {
         self.command_on(&self.agent, kind, payload)
     }
@@ -1449,7 +1370,6 @@ impl ApiClient {
         }
     }
 
-    /// A refusal comes back as `ApiError::Status` carrying the server's `error`.
     pub fn send_json(&self, method: &str, path: &str, body: Value) -> ApiResult<Value> {
         if self.cache_only {
             return Err(ApiError::NotCached);
@@ -1486,7 +1406,6 @@ impl ApiClient {
         Ok(read_install_jev(&settings))
     }
 
-    /// Write-only: the answer says whether a key now exists.
     pub fn save_install_jev_key(&self, key: Option<&str>) -> Result<crate::voice::InstallJevView, String> {
         let saved = run_command(
             self,
@@ -1620,13 +1539,11 @@ impl ApiClient {
         self.read(self.request_on(&self.agent, "GET", path).call())
     }
 
-    /// Never cached: a stale answer must not pass for a live one.
     pub fn branch_ci(&self, workstream_id: &str) -> ApiResult<crate::ci::BranchCiView> {
         let path = format!("/api/workstreams/{}/ci", encode(workstream_id));
         self.read_fresh(&path)
     }
 
-    /// `None` goes back to the code host's own CI.
     pub fn assign_ci_source(
         &self,
         workstream_id: &str,
@@ -1694,7 +1611,6 @@ impl ApiClient {
         self.runtime_action(id, "remove")
     }
 
-    /// `None` returns it to its worker's own setting or the default.
     pub fn set_runtime_limit(&self, id: &str, limit: Option<i64>) -> ApiResult<()> {
         self.send_json(
             "POST",
@@ -1818,7 +1734,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// The refresh token never leaves this process.
     pub fn save_broker_account(
         &self,
         harness_id: &str,
@@ -1912,7 +1827,6 @@ impl ApiClient {
         .map(|_| ())
     }
 
-    /// Until this is called the harness stays labelled credit-backed.
     pub fn record_broker_billing_evidence(&self, id: &str) -> ApiResult<()> {
         self.send_json(
             "POST",
@@ -1976,7 +1890,6 @@ impl ApiClient {
         .map(drop)
     }
 
-    /// Waits as long as the control plane does (10 minutes): npm may take that long.
     pub fn install_harness(
         &self,
         runtime_id: &str,
@@ -1992,7 +1905,6 @@ impl ApiClient {
         )
     }
 
-    /// Waits as long as the control plane does (15 minutes).
     pub fn verify_workstream(
         &self,
         workstream_id: &str,
@@ -2013,7 +1925,6 @@ impl ApiClient {
         self.get_fresh(&crate::kept_desktop::state_path(&encode(workstream_id)))
     }
 
-    /// Opening returns once the screen is up, which takes a micro VM seconds.
     pub fn kept_desktop_switch(&self, workstream_id: &str, open: bool) -> ApiResult<crate::kept_desktop::KeptView> {
         if self.cache_only {
             return Err(ApiError::NotCached);
@@ -2092,7 +2003,6 @@ impl ApiClient {
         serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// Idempotent by key.
     pub fn register_client_device(
         &self,
         name: &str,
@@ -2106,7 +2016,6 @@ impl ApiClient {
         struct Body {
             device: VaultDeviceView,
         }
-        // The command schema accepts a missing optional string, not a null one.
         let mut payload = serde_json::json!({
             "name": name,
             "os": os,
@@ -2179,7 +2088,6 @@ impl ApiClient {
             .map_err(|error| ApiError::Decode(error.to_string()))
     }
 
-    /// `period` is `week`, `month` or `all`.
     pub fn usage(
         &self,
         project_id: Option<&str>,
@@ -2340,7 +2248,6 @@ impl ApiClient {
     }
 }
 
-/// The server dedupes a retried command by it.
 pub fn idempotency_key() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);

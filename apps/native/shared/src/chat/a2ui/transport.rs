@@ -1,5 +1,3 @@
-//! A2UI rides inside chat text as fenced blocks: `a2ui` for messages, `a2ui-metadata` for the renderer's data model.
-
 use super::catalog::BASIC_CATALOG_ID;
 use super::message::{Message, VERSION};
 use serde_json::{json, Value};
@@ -66,7 +64,6 @@ fn scan(text: &str) -> Vec<Scanned> {
     out
 }
 
-/// An open block yields only its complete lines, so a streaming surface renders as it arrives.
 pub fn items(body: &str, closed: bool) -> Vec<Item> {
     if closed {
         match serde_json::from_str::<Value>(body.trim()) {
@@ -79,7 +76,6 @@ pub fn items(body: &str, closed: bool) -> Vec<Item> {
     let complete = if closed {
         body
     } else {
-        // The last line may be half written.
         body.rfind('\n').map_or("", |at| &body[..=at])
     };
     complete
@@ -104,7 +100,6 @@ pub fn parts(text: &str) -> Vec<Part> {
                 body: f.body,
                 closed: f.closed,
             })),
-            // Metadata has no meaning in an agent's message; keep it readable.
             Scanned::Fence(f) => Some(Part::Markdown(format!("```json\n{}```\n", f.body))),
         })
         .collect()
@@ -269,7 +264,6 @@ mod tests {
         let bad = r#"{"version":"1.0","carousel":{}}"#;
         let pieces = layout(&format!("x\n```a2ui\n{bad}\n```\n"));
         assert!(matches!(&pieces[1], Piece::Unrendered(body) if body.contains("carousel")));
-        // While it streams, an unreadable partial block is not shown as an error.
         assert_eq!(layout("x\n```a2ui\n{\"version\":\"1.0\",\"carou"), vec![Piece::Markdown("x\n".into())]);
     }
 

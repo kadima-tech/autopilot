@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-kit --example ci_tab [-- --state runs|loading|unresolved|unconfigured|connection|empty|denied|stale|expired|logdenied|missing] [--width 1180] [--capture out.png] [--capture-hidden]
-
 use autopilot_kit::ci_panel::CiPanel;
 use autopilot_shared::api::{ApiClient, Workstream};
 use autopilot_shared::bug_report::iso_from_millis;

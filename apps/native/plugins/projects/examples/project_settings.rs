@@ -1,5 +1,3 @@
-//! cargo run -p autopilot-plugin-projects --example project_settings -- --capture out.png
-
 use autopilot_plugin_projects::ProjectsScreen;
 use autopilot_shared::api::{ApiClient, Project};
 use autopilot_ui::harness;

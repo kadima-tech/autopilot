@@ -1,5 +1,3 @@
-//! Nothing here reconstructs content the call did not record.
-
 use super::{ChatEntry, WidgetKind};
 use crate::present::{count_noun, format_elapsed};
 use serde_json::Value;
@@ -7,7 +5,6 @@ use serde_json::Value;
 pub const EXCERPT_CAPTION: &str = "Recorded read excerpt · not the entire file";
 pub const CHANGE_CONTEXT: &str = "Change context";
 
-/// So a 64,000-character output never costs more than this to render.
 pub const PREVIEW: Limit = Limit {
     lines: 20,
     chars: 4_000,
@@ -30,10 +27,8 @@ pub struct Limit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolContent {
-    /// `output` is what the call printed, even when empty.
     Recorded,
     Missing,
-    /// Absent on purpose, which is not the same as not recorded.
     Withheld,
 }
 
@@ -47,7 +42,6 @@ pub struct ToolEdit<'a> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolMeta {
-    /// `+A −D` of an edit, shown in green and red before `text`.
     pub changes: Option<(i64, i64)>,
     pub text: String,
     pub failed: bool,
@@ -118,7 +112,6 @@ impl<'a> ToolCall<'a> {
         self.text("status") == "started"
     }
 
-    /// Payloads predating `content` count as recorded when they have output.
     pub fn content(&self) -> ToolContent {
         match self.text("content") {
             "recorded" => ToolContent::Recorded,
@@ -163,7 +156,6 @@ impl<'a> ToolCall<'a> {
         })
     }
 
-    /// `^read(_?file)?$`, the worker's `READ_TOOL`.
     fn is_read(&self) -> bool {
         matches!(
             self.name().to_ascii_lowercase().as_str(),
@@ -183,7 +175,6 @@ impl<'a> ToolCall<'a> {
         }
     }
 
-    /// `running` means the burst is still live; the row adds the live clock itself.
     pub fn meta(&self, running: bool) -> ToolMeta {
         let content = self.content();
         let changes = self
@@ -314,7 +305,6 @@ impl Clipped {
     }
 }
 
-/// Tabs become four spaces.
 pub fn clip(text: &str, limit: Limit) -> Clipped {
     let mut clipped = Clipped::default();
     let (mut shown, mut budget) = (0usize, limit.chars);
@@ -343,7 +333,6 @@ pub fn clip(text: &str, limit: Limit) -> Clipped {
     clipped
 }
 
-/// Must match the worker's `NUMBERED_LINE`.
 fn numbered(line: &str) -> Option<(i64, &str)> {
     let rest = line.trim_start();
     let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();

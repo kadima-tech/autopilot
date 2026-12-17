@@ -22,7 +22,6 @@ pub struct RailProject {
 }
 
 pub struct RailActions {
-    /// `None` is All Projects.
     pub on_project: OnProject,
     pub on_close: OnClose,
 }
@@ -30,7 +29,6 @@ pub struct RailActions {
 #[derive(IntoElement)]
 pub struct ProjectRail {
     open: Vec<RailProject>,
-    /// `None` is All Projects.
     selected: Option<SharedString>,
     actions: RailActions,
     switcher: Option<AnyElement>,
@@ -216,7 +214,6 @@ impl RenderOnce for ProjectRail {
                     .flex()
                     .flex_col()
                     .items_center()
-                    // Room for the close badge that overhangs the first tile.
                     .pt(px(6.))
                     .gap(px(10.))
                     .children(projects)

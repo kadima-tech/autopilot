@@ -1,5 +1,3 @@
-//! [`answer`] is `None` unless what was said names exactly one thing; the rest goes to the control plane.
-
 use crate::layout::WorkspaceConfig;
 use autopilot_contracts::voice::{
     voice_screens, voice_sentence, VoiceScreen, VoiceScreenTab, VoiceTarget, VoiceTargetKind, VoiceView, VOICE_FILLER,
@@ -19,7 +17,6 @@ pub struct SceneProject {
 pub struct SceneTicket {
     pub id: String,
     pub project_id: String,
-    /// The tracker's identifier ("COR-4262").
     pub identifier: String,
     pub title: String,
     pub status: String,
@@ -40,14 +37,11 @@ pub struct Scene {
     pub projects: Vec<SceneProject>,
     pub screens: Vec<VoiceScreen>,
     pub tickets: Vec<SceneTicket>,
-    /// What is waiting on the user; `None` until the first snapshot has arrived.
     pub waiting: Option<Vec<SceneWaiting>>,
-    /// The last reply asked something, so "yeah" is an answer and not an acknowledgement.
     pub last_reply_asked: bool,
 }
 
 pub fn screens(config: &WorkspaceConfig) -> Vec<VoiceScreen> {
-    // A layout the contract cannot read names no view here, so a command for one goes to the control plane.
     let read = || {
         let plugins: Vec<InstalledPlugin> = serde_json::from_value(serde_json::to_value(&config.plugins).ok()?).ok()?;
         let layout: Layout = serde_json::from_value(serde_json::to_value(&config.resolved).ok()?).ok()?;
@@ -58,10 +52,8 @@ pub fn screens(config: &WorkspaceConfig) -> Vec<VoiceScreen> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Local {
-    /// Recorded as the turn's `intent`.
     pub intent: &'static str,
     pub target: Option<VoiceTarget>,
-    /// Empty for an acknowledgement, which ends the exchange quietly.
     pub say: String,
 }
 
@@ -78,7 +70,6 @@ fn compact(text: &str) -> String {
     words(text).concat()
 }
 
-/// What was said, lower-cased, without punctuation or filler ("Okay, open the board please" is "open the board").
 pub fn utterance(text: &str) -> String {
     static THANKS: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)thank you").expect("a valid pattern"));
     words(&THANKS.replace_all(text, " "))
@@ -88,7 +79,6 @@ pub fn utterance(text: &str) -> String {
         .join(" ")
 }
 
-/// Alone or strung together these are not a command.
 pub const ACKNOWLEDGEMENTS: &[&str] = &[
     "yeah", "yep", "yup", "yes", "gotcha", "got it", "cool", "right", "alright", "all right", "sure", "fine", "good",
     "great", "nice", "perfect", "understood", "i see", "makes sense", "sounds good", "no problem", "mhm", "mm", "hmm",
@@ -115,7 +105,6 @@ pub fn is_acknowledgement(text: &str) -> bool {
     true
 }
 
-/// The project a bare "the board" means: the one on screen, else the only one.
 fn current_project(scene: &Scene) -> Option<&SceneProject> {
     let shown = scene.view.as_ref().and_then(|view| view.project_id.as_deref());
     scene
@@ -140,7 +129,6 @@ fn project_named<'a>(scene: &'a Scene, name: &str) -> Option<&'a SceneProject> {
     only(scene.projects.iter().filter(|project| compact(&project.name) == wanted).collect())
 }
 
-/// The identifier said as whole words: "cor 4262" names COR-4262 and never COR-42.
 fn names_identifier(said: &[String], identifier: &str) -> bool {
     let wanted = compact(identifier);
     if wanted.is_empty() {
@@ -161,7 +149,6 @@ fn names_identifier(said: &[String], identifier: &str) -> bool {
     })
 }
 
-/// A title as it may be said: "Agents & tools" is "agents and tools", or without the "and".
 fn phrases(label: &str) -> [String; 2] {
     [words(&label.replace('&', " and ")).join(" "), words(label).join(" ")]
 }
@@ -199,7 +186,6 @@ fn tabs_named<'a>(within: &[&'a VoiceScreen], name: &str) -> Vec<ScreenRef<'a>> 
         .collect()
 }
 
-/// A tab title several views share means the one on screen; `None` unless exactly one fits.
 fn screen_named<'a>(screens: &'a [VoiceScreen], said: &str, current: Option<&str>) -> Option<ScreenRef<'a>> {
     static WITHIN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new("^(.+?)(?: tab)? (?:in|on|of|for|under) (?:the )?(.+)$").expect("a valid pattern"));
@@ -229,7 +215,6 @@ fn screen_named<'a>(screens: &'a [VoiceScreen], said: &str, current: Option<&str
             }
         }
     }
-    // Two names of one view ("plan board", "planning board") reach the same tab.
     let mut distinct: Vec<ScreenRef<'a>> = Vec::new();
     for found in scoped {
         if !distinct.iter().any(|known| std::ptr::eq(known.0, found.0) && known.1.map(|tab| &tab.id) == found.1.map(|tab| &tab.id)) {
@@ -270,7 +255,6 @@ fn open_screen(scene: &Scene, said: &str) -> Option<Local> {
     let current = scene.view.as_ref().map(|view| view.screen.as_str());
     let (screen, tab) = screen_named(&scene.screens, said, current)?;
     let intent = "show:view";
-    // Settings lives in its own window, which the older target kinds already open.
     if screen.placement == ViewPlacement::Preferences {
         return match tab {
             Some(tab) => shown(
@@ -341,16 +325,13 @@ fn what_is_waiting(scene: &Scene, _: &str) -> Option<Local> {
     })
 }
 
-/// Longer verbs first, so "open up planning" is never open "up planning".
 const GO_VERBS: &[&str] = &[
     "open up", "open", "show me", "show", "go to", "navigate to", "take me to", "jump to", "bring up", "pull up",
     "switch to", "display",
 ];
 
 struct Command {
-    /// Tried against [`utterance`]; the first that matches and resolves wins.
     patterns: Vec<Regex>,
-    /// `None` when what was said does not name exactly one thing: the next command, then the server, decides.
     resolve: fn(&Scene, &str) -> Option<Local>,
 }
 
@@ -537,7 +518,6 @@ mod tests {
         }
         assert!(COMMANDS.len() <= 12, "the table stays small");
 
-        // An identifier that is the start of another is never taken for it, and two exact matches are a question for the server.
         let mut more = scene(None);
         more.tickets.push(ticket("ptask_short", "beacon", "COR-42", "Short one"));
         assert_eq!(goes(&more, "show me COR 42").and_then(|target| target.task_id).as_deref(), Some("ptask_short"));
@@ -626,7 +606,6 @@ mod tests {
         assert_eq!(goes(&nowhere, "open the accounts section"), Some(target(VoiceTargetKind::SettingsSection, &[("section", "accounts")])));
         assert_eq!(goes(&nowhere, "show me the harness defaults"), Some(target(VoiceTargetKind::SettingsSection, &[("section", "harness-defaults")])));
 
-        // A tab's title, when only one view has it or the view on screen does.
         let views_with = |title: &str| nowhere.screens.iter().filter(|screen| screen.tabs.iter().any(|tab| tab.title == title)).count();
         for screen in &main {
             for tab in &screen.tabs {
@@ -662,7 +641,6 @@ mod tests {
             assert_eq!(answer(&nowhere, text), None, "{text}");
         }
 
-        // The names come from the layout in effect, not from a list here.
         let mut config = WorkspaceConfig::default();
         config.resolved.views.retain(|entry| entry.id != "design");
         for entry in &mut config.resolved.views {
@@ -691,7 +669,6 @@ mod tests {
 
         let quiet = Local { intent: "acknowledge", target: None, say: String::new() };
         assert_eq!(answer(&scene(None), "Yeah, gotcha."), Some(quiet));
-        // After a question the same words are an answer, which only the server can read.
         let asked = Scene { last_reply_asked: true, ..scene(None) };
         assert_eq!(answer(&asked, "Yeah"), None);
         assert_eq!(answer(&asked, "Sure"), None);

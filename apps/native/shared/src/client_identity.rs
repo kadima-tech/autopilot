@@ -1,5 +1,3 @@
-//! The private key lives only in the OS secure store; only the public key and fingerprint reach the control plane.
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use crypto_box::SecretKey;
@@ -9,14 +7,11 @@ use crate::runtime_identity::{
 };
 use crate::vault_store::SecretStore;
 
-/// Holds the raw 32-byte secret key.
 pub const CLIENT_DEVICE_KEY_ACCOUNT: &str = "client-device-key";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientIdentity {
-    /// Canonical `x25519:<base64url>` public key.
     pub public_key: String,
-    /// `rtfp-…`, the same fingerprint format runtimes use.
     pub fingerprint: String,
 }
 
@@ -63,7 +58,6 @@ pub fn ensure_client_identity(store: &dyn SecretStore) -> Result<ClientIdentity,
     Ok(identity)
 }
 
-/// Base64url; `None` before the device has an identity.
 pub fn client_secret_key(store: &dyn SecretStore) -> Result<Option<String>, String> {
     Ok(store
         .read(CLIENT_DEVICE_KEY_ACCOUNT)?
@@ -71,7 +65,6 @@ pub fn client_secret_key(store: &dyn SecretStore) -> Result<Option<String>, Stri
         .map(|value| value.trim().to_owned()))
 }
 
-/// Idempotent by key.
 pub fn register_this_device(
     client: &crate::api::ApiClient,
     store: &dyn SecretStore,
@@ -98,7 +91,6 @@ pub fn load_client_identity(store: &dyn SecretStore) -> Result<Option<ClientIden
     identity_from_secret(raw).map(Some)
 }
 
-/// Prefers an explicit override, for a machine whose hostname is not meaningful ("localhost").
 pub fn device_name() -> String {
     if let Some(name) = std::env::var("AUTOPILOT_DEVICE_NAME")
         .ok()

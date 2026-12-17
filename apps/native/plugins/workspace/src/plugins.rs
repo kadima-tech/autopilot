@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 
 const INSTALL_FAILED: &str = "The plugin could not be installed.";
 const CHANGE_FAILED: &str = "The plugin could not be changed.";
-/// With either off there would be no way back into Settings.
 const KEEPS_SETTINGS_REACHABLE: [&str; 2] = ["autopilot.settings", PLUGIN];
 
 pub struct PluginSettings {

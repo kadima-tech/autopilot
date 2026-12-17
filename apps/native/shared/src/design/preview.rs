@@ -40,7 +40,6 @@ impl ProposalFormat {
     }
 }
 
-/// Opening one never writes to the review.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proposal {
     pub id: String,
@@ -128,7 +127,6 @@ pub enum PreviewNavigation {
     Cancel,
 }
 
-/// `link` is a user's link click, or a `target=_blank` open, which has no target frame.
 pub fn preview_navigation(url: &str, link: bool) -> PreviewNavigation {
     let lower = url.trim().to_ascii_lowercase();
     if lower.is_empty() || lower.starts_with("about:") {

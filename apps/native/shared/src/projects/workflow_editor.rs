@@ -16,13 +16,10 @@ pub const TITLE: &str = "Workflow";
 pub const NODE_W: f64 = 196.;
 pub const NODE_H: f64 = 76.;
 pub const PORT_REACH: f64 = 14.;
-/// How far a line may be from the pointer and still be the one under it.
 pub const EDGE_REACH: f64 = 7.;
 pub const RESPONSE_GAP: f64 = 14.;
 const LABEL_OFFSET: f64 = 12.;
-/// How far a line runs straight out of a port before it bends.
 const CURVE_REACH: f64 = 60.;
-/// How many straight pieces a line's curve is drawn and hit-tested with.
 const CURVE_STEPS: usize = 32;
 
 const COLUMN_TRIGGER: f64 = 36.;
@@ -67,11 +64,8 @@ pub struct CanvasEdge {
     pub to: String,
     pub action: Option<String>,
     pub response: Option<String>,
-    /// Also true when the target's container is not known.
     pub accepted: bool,
-    /// Also true when the source's container is not known.
     pub response_accepted: bool,
-    /// The line runs into the Project Lead.
     pub report: bool,
 }
 
@@ -310,14 +304,11 @@ pub struct NodeDetails {
     pub accepts: Vec<String>,
     pub sends: Vec<String>,
     pub options: Vec<(NodeOption, Value)>,
-    /// `None` on the lead itself.
     pub reports_to: Option<String>,
     pub report: Option<String>,
     pub reports: Vec<ActionChoice>,
     pub harness_choice: bool,
-    /// `None` runs on the project default.
     pub harness: Option<ProjectWorkflowNodeHarness>,
-    /// The workstream type the node's workstreams are, whose permissions apply to them.
     pub workstream_kind: Option<crate::workstream_permissions::WorkstreamKind>,
 }
 
@@ -330,7 +321,6 @@ pub struct LinkDetails {
     pub response: Option<String>,
     pub actions: Vec<ActionChoice>,
     pub responses: Vec<ActionChoice>,
-    /// The line runs into the Project Lead.
     pub report: bool,
 }
 
@@ -556,7 +546,6 @@ impl WorkflowCanvas {
         }
     }
 
-    /// The lead's line to a node that answers it becomes that node's report.
     pub fn delete(&mut self, target: &MenuTarget) -> Result<(), EditError> {
         match target {
             MenuTarget::Canvas => return Ok(()),
@@ -644,7 +633,6 @@ impl WorkflowCanvas {
                     || (link.from == from && link.to == to && link.response.as_deref() == Some(event))
             })
         };
-        // A line back into the lead would let its tickets skip the chain in between.
         let into_lead = self.lead_id().as_deref() == Some(to);
         let response = self
             .offer_for(from)
@@ -836,7 +824,6 @@ impl WorkflowCanvas {
         Ok((link.from.clone(), link.to.clone()))
     }
 
-    /// A node whose container this build does not know accepts anything.
     fn choices(&self, from: &str, to: &str) -> Vec<ActionChoice> {
         let Some(source) = self.offer_for(from) else {
             return Vec::new();
@@ -955,7 +942,6 @@ impl WorkflowCanvas {
     }
 }
 
-/// A view can be shared (Discovery opens Planning's view), so it never overrides `agent`.
 fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
     if let Some(agent) = node.agent.as_deref() {
         return offers.iter().find(|offer| offer.id == agent);
@@ -1003,7 +989,6 @@ fn align_lead(workflow: &mut ProjectWorkflow) {
     workflow.entry = workflow.nodes.iter().find(|node| node.lead).map(|node| node.id.clone());
 }
 
-/// Routing is unchanged: a response travels exactly as the link back did.
 fn fold_return_links(workflow: &mut ProjectWorkflow) {
     let lead = workflow.entry.clone();
     let mut index = 0;
@@ -1112,7 +1097,6 @@ fn capability_name(value: &str) -> bool {
         && parts.all(|part| !part.is_empty() && part.chars().all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '_'))
 }
 
-/// Clockwise on screen: down for a line running right.
 fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = (dx * dx + dy * dy).sqrt();
@@ -1123,7 +1107,6 @@ fn normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     }
 }
 
-/// A target behind the source is reached by looping around, so the line never crosses either card.
 pub fn port_curve(start: (f64, f64), end: (f64, f64)) -> Vec<(f64, f64)> {
     port_curve_with_normals(start, end).into_iter().map(|(point, _)| point).collect()
 }
@@ -1602,7 +1585,6 @@ mod tests {
         let link = link_index(&canvas, "planning", "canvas");
         assert!(canvas.set_action(link, "design.requested").is_ok());
         assert!(canvas.edges()[link].accepted);
-        // The default already sends Canvas's approved designs to Engineering.
         assert_eq!(canvas.connect("canvas", "engineering"), Err(EditError::DuplicateLink));
         let out = link_index(&canvas, "canvas", "engineering");
         assert_eq!(canvas.workflow().links[out].trigger.as_deref(), Some("design.approved"));
@@ -1699,7 +1681,6 @@ mod tests {
         );
         assert_eq!(reaches(&canvas, "work.reported", "engineering"), ["planning"]);
 
-        // A report adds no response that would send Planning's tickets straight to Review.
         canvas.connect(&review, "planning").unwrap();
         let back = &canvas.workflow().links[link_index(&canvas, &review, "planning")];
         assert_eq!(back.trigger.as_deref(), Some("work.state_changed"));
@@ -1708,7 +1689,6 @@ mod tests {
         assert!(reaches(&canvas, "work.state_changed", &review).contains(&"planning".to_owned()), "Review's outcome reaches the PM");
         round_trips(&canvas);
 
-        // Planning's tickets must not come back along it and skip Discovery.
         let mut canvas = WorkflowCanvas::showing(preset().clone(), chain_offers());
         let discovery = canvas.add_node("autopilot.discovery/agent", (320., 400.), Some("planning")).unwrap();
         canvas.connect(&discovery, "engineering").unwrap();
@@ -1742,7 +1722,6 @@ mod tests {
         assert!(canvas.link_details(line.link).unwrap().report);
         assert!(reaches(&canvas, "work.state_changed", &review).contains(&"planning".to_owned()));
 
-        // Discovery hangs off the lead's own line, so its report is that line's response.
         canvas.set_report(&discovery, Some("work.state_changed")).unwrap();
         let out = &canvas.workflow().links[link_index(&canvas, "planning", &discovery)];
         assert_eq!(out.response.as_deref(), Some("work.state_changed"));
@@ -1755,7 +1734,6 @@ mod tests {
         assert!(canvas.workflow().links.iter().all(|link| !(link.from == review && link.to == "planning")));
         round_trips(&canvas);
 
-        // A saved report survives a reload, and a report beside the lead's line folds into its response.
         canvas.set_report(&review, Some("work.state_changed")).unwrap();
         let reopened = WorkflowCanvas::showing(canvas.workflow().clone(), chain_offers());
         assert_eq!(reopened.report(&review).as_deref(), Some("work.state_changed"));

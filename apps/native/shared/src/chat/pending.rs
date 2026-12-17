@@ -4,12 +4,10 @@ use crate::present::clock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Wait for the running turn, or stop it and go next.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeliveryMode {
     Steer,
-    /// The default, and what an unknown mode from a newer server reads as.
     #[default]
     #[serde(other)]
     Queue,
@@ -23,7 +21,6 @@ impl DeliveryMode {
         }
     }
 
-    /// The badge a pending message carries, so queue and steer never mix.
     pub fn label(self) -> &'static str {
         match self {
             DeliveryMode::Queue => "Queued",
@@ -55,7 +52,6 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    /// The entry's own time is when it was delivered.
     pub fn line(&self, delivered_at: &str) -> String {
         let (sent, delivered) = (clock(&self.sent_at), clock(delivered_at));
         let how = match self.mode {
@@ -79,7 +75,6 @@ pub struct PendingMessage {
     pub text: String,
     pub attachments: Vec<Value>,
     pub mode: DeliveryMode,
-    /// `pending`, `delivering` or `failed`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::opt_string")]
@@ -103,7 +98,6 @@ impl PendingMessage {
         }
     }
 
-    /// Edit, remove and switching mode are refused once delivery started.
     pub fn editable(&self) -> bool {
         matches!(self.status.as_str(), "pending" | "failed")
     }
@@ -152,7 +146,6 @@ impl PendingMessage {
     }
 }
 
-/// A failed or stopped turn holds the queue for the user; a failed delivery holds the messages behind it.
 pub fn held_line(
     pending: &[PendingMessage],
     running: bool,
@@ -191,7 +184,6 @@ pub enum PendingAction {
     Remove {
         id: String,
     },
-    /// With `id`, that failed message is retried first.
     Deliver {
         id: Option<String>,
     },

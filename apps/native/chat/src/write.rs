@@ -8,7 +8,6 @@ pub struct WriteState {
 }
 
 impl WriteState {
-    /// False, changing nothing, while another write is in flight.
     pub fn begin(&mut self, key: impl Into<String>) -> bool {
         if self.pending.is_some() {
             return false;

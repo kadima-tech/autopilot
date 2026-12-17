@@ -1,5 +1,3 @@
-//! Writes are `/api/commands` calls whose effect arrives through the stream, never optimistically.
-
 mod chrome;
 mod data;
 mod detail;
@@ -108,7 +106,6 @@ pub struct EngineeringScreen {
     registry: Rc<WidgetRegistry>,
     selected: Option<String>,
     pending_selection: Option<String>,
-    /// The tab and Activity entry an open that arrived before the list loaded asked for.
     pending_landing: Option<(Option<Tab>, Option<String>)>,
     detail: Option<Detail>,
     tab: Tab,

@@ -125,7 +125,6 @@ impl LinearPanel {
         }
     }
 
-    /// A background sync must never wipe what the user is typing.
     fn set_project(&mut self, project: Project, cx: &mut Context<Self>) {
         self.project = project;
         let current = row(self).map(|i| i.id.clone());

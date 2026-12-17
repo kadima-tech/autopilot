@@ -58,7 +58,6 @@ impl CanvasScreen {
     ) -> Div {
         let id = frame.id.clone();
         let entity = cx.entity();
-        // Playing, an action or anything inside an element a pointer acts on follows the frame's link.
         let acts: Vec<String> = frame
             .design
             .as_ref()
@@ -289,7 +288,6 @@ impl CanvasScreen {
             return div().into_any_element();
         };
         let title = format!("{} · {} · {}", room.stamp, room.title, frame.name);
-        // An HTML or image screen has no drawn action inside it, so Play carries the action itself.
         let clickable = frame.kind == "screen"
             || frame.design.as_ref().is_some_and(|design| {
                 design

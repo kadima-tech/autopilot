@@ -86,7 +86,6 @@ impl CanvasScreen {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ensure_agent(cx)))
     }
 
-    /// `compare` adds the Compare button when nothing is pending.
     fn render_review(&mut self, key: &'static str, compare: bool, cx: &mut Context<Self>) -> Div {
         if self.draft().is_some() {
             return self.render_draft(key, cx);

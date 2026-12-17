@@ -1,5 +1,3 @@
-//! The vault and recovery keys never leave this module in a request or a log.
-
 use std::path::{Path, PathBuf};
 
 use crate::harness_credentials::{

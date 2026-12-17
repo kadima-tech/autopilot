@@ -10,7 +10,6 @@ pub fn slider_value(min: f64, max: f64, steps: Option<i64>, fraction: f64) -> f6
         _ => fraction,
     };
     let value = min + raw * span;
-    // Keep decimals tidy: 0.30000000000000004 reads as 0.3.
     (value * 1e9).round() / 1e9
 }
 
@@ -61,7 +60,6 @@ pub fn datetime_hint(date: bool, time: bool) -> &'static str {
     }
 }
 
-/// A date alone is `YYYY-MM-DD`, a time alone `HH:MM:SS`, both `YYYY-MM-DDTHH:MM:SS`.
 pub fn datetime_iso(text: &str, date: bool, time: bool) -> Result<String, String> {
     let text = text.trim();
     let moment = Moment::parse(text).ok_or_else(|| format!("Use {}", datetime_hint(date, time)))?;
@@ -126,7 +124,6 @@ pub fn datetime_display(iso: &str, date: bool, time: bool) -> String {
     }
 }
 
-/// Either bound may be empty.
 pub fn datetime_in_range(iso: &str, min: &str, max: &str) -> bool {
     let key = |text: &str| {
         Moment::parse(text).map(|m| (m.year, m.month, m.day, m.hour, m.minute, m.second))
@@ -189,7 +186,6 @@ mod tests {
         assert_eq!(shift_month(2026, 1, -1), (2025, 12));
         assert_eq!(shift_month(2026, 12, 1), (2027, 1));
         assert_eq!(shift_month(2026, 3, 14), (2027, 5));
-        // January 2026 starts on a Thursday.
         let sunday_first = month_grid(2026, 1, 0);
         assert_eq!(sunday_first[0], [None, None, None, None, Some(1), Some(2), Some(3)]);
         assert_eq!(sunday_first.len(), 5);

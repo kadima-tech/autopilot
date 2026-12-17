@@ -1,9 +1,3 @@
-//! The Repositories tab's Services panel: the services the project's
-//! committed compose file declares, their state (starting, running, stopped,
-//! failed), whether one container is shared and which workstreams hold an
-//! assignment in it. Read only: the compose file is the configuration. The
-//! wording is `autopilot_shared::projects::services`.
-
 use autopilot_kit::panel::{empty, panel, prose};
 use autopilot_kit::screen;
 use autopilot_shared::api::ApiClient;
@@ -27,7 +21,6 @@ impl ServicesPanel {
         panel
     }
 
-    /// Read the services again; a burst of change hints costs at most two requests.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         if !self.read.start() {
             return;
@@ -54,7 +47,6 @@ impl ServicesPanel {
     }
 }
 
-/// One service: its state, name, facts, how it is shared, and why it failed or is not run.
 pub fn service_row(service: &ProjectServiceView) -> AnyElement {
     let base = theme().base;
     let tone = rules::state_tone(service.state);
@@ -87,7 +79,6 @@ pub fn service_row(service: &ProjectServiceView) -> AnyElement {
         .into_any_element()
 }
 
-/// One computer: whether its Docker can run the services, and what to fix when it cannot.
 pub fn computer_row(computer: &ServiceComputerView) -> AnyElement {
     let base = theme().base;
     div()
@@ -114,7 +105,6 @@ pub fn computer_row(computer: &ServiceComputerView) -> AnyElement {
         .into_any_element()
 }
 
-/// The panel for a services read model, as the tab and a fixture example draw it.
 pub fn services_body(view: Option<&ProjectServicesView>, error: Option<&str>) -> gpui::Div {
     let count = view.map(|view| view.services.len());
     let mut body = panel(rules::TITLE, count, Vec::new()).child(prose(rules::INTRO));

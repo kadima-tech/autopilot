@@ -1,5 +1,3 @@
-//! Models are never bundled: they are downloaded on first use and checked against a pinned size and SHA-256.
-
 use super::settings::SttEngine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -9,7 +7,6 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 const MANIFEST_JSON: &str = include_str!("models.json");
-/// Nothing about the user or the control plane goes to the publisher.
 pub const USER_AGENT: &str = "autopilot-voice-models";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -42,7 +39,6 @@ pub struct SttFiles {
     pub decoder: String,
     pub joiner: String,
     pub tokens: String,
-    /// sherpa-onnx's transducer kind when the files do not say, e.g. `nemo_transducer`.
     #[serde(default)]
     pub model_type: Option<String>,
 }
@@ -57,7 +53,6 @@ pub struct Model {
     pub url: String,
     pub bytes: u64,
     pub sha256: String,
-    /// `None` when the download is the one file itself.
     #[serde(default)]
     pub archive_root: Option<String>,
     pub files: Vec<ModelFile>,
@@ -67,7 +62,6 @@ pub struct Model {
     pub wake: Option<WakeFiles>,
     #[serde(default)]
     pub stt: Option<SttFiles>,
-    /// `None` when every engine needs it.
     #[serde(default)]
     pub engine: Option<SttEngine>,
 }
@@ -129,7 +123,6 @@ impl Model {
         self.dir(root).join(path)
     }
 
-    /// The digest was checked when the download was installed.
     pub fn installed(&self, root: &Path) -> bool {
         self.files.iter().all(|file| {
             std::fs::metadata(self.file(root, &file.path))
@@ -212,7 +205,6 @@ impl Manifest {
         Some(model.file(root, &model.files.first()?.path))
     }
 
-    /// Reports whole percents; a non-required model's failure comes back with the success.
     pub fn fetch_missing(
         &self,
         root: &Path,
@@ -291,7 +283,6 @@ fn staging(root: &Path) -> PathBuf {
     root.join(".download")
 }
 
-/// Nothing is put in the model's folder unless the download verified.
 pub fn install(
     model: &Model,
     root: &Path,
@@ -334,7 +325,6 @@ pub fn install(
     result
 }
 
-/// Stops just past `limit` so a wrong or endless download cannot fill the disk.
 fn save(
     mut from: Box<dyn Read>,
     path: &Path,
@@ -634,7 +624,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Downloads about 534 MB from GitHub into `AUTOPILOT_VOICE_TEST_DOWNLOAD`.
     #[test]
     #[ignore = "downloads the real models"]
     fn the_published_downloads_match_their_pins() {

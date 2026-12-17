@@ -42,7 +42,6 @@ pub const DARK: Tokens = Tokens {
 pub const UI_FONT: &str = ".SystemUIFont";
 pub const MONO_FONT: &str = "Menlo";
 
-/// Text, border, background (`None` = panel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PillColors {
     pub fg: u32,
@@ -91,7 +90,6 @@ pub fn pill(status: &str, tokens: &Tokens) -> PillColors {
             fg: 0xff8a72,
             ..plain
         },
-        // An investigation part that asks, as the approval card tags it.
         "attention" => PillColors {
             fg: tokens.amber,
             ..plain

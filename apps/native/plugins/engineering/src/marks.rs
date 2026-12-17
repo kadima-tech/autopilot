@@ -28,7 +28,6 @@ pub fn sidebar_row(key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -
     }
 }
 
-/// The linked workstream's title, else its id; never a sentence about it being missing.
 pub fn step_name(id: &str, other: Option<&Workstream>) -> String {
     match other {
         Some(other) if !other.title.trim().is_empty() => other.title.clone(),
@@ -36,10 +35,8 @@ pub fn step_name(id: &str, other: Option<&Workstream>) -> String {
     }
 }
 
-/// The one statement shown when a chain links workstreams the control plane no longer returns.
 pub const UNRESOLVED_NOTE: &str = "Some linked workstreams could not be found; their ids are shown.";
 
-/// `(label, resolved)` for each previous link then each next link of `ws`.
 pub fn step_labels<'a>(ws: &Workstream, listed: impl Fn(&str) -> Option<&'a Workstream>) -> Vec<(String, bool)> {
     let label = |link: &WorkstreamLink, incoming: bool| {
         let other = listed(&link.workstream_id);

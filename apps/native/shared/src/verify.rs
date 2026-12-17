@@ -1,5 +1,3 @@
-//! A button shows only when its command is in `configuration.playbook`.
-
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -81,38 +79,28 @@ pub fn payload(workstream_id: &str, action: VerifyAction, route: Option<&str>) -
     payload
 }
 
-/// `workstream.verify`'s `state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VerifyState {
-    /// In the checkout the computer that ran the work already had.
     #[default]
     Existing,
-    /// In a checkout another computer prepared for this step, at the recorded tip.
     Prepared,
     NoCheckout,
     CredentialUnavailable,
-    /// The checkout would not be the work under review.
     Stale,
-    /// Another step, or the agent, is working on it.
     Skipped,
-    /// The computer runs a worker too old to prepare a checkout.
     Unsupported,
     Error,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    /// The step ran; its own exit says how it went.
     Ran,
-    /// Nothing ran, and nothing is wrong.
     Neutral,
-    /// Nothing ran; something needs doing first.
     Warning,
     Error,
 }
 
 impl VerifyState {
-    /// Anything unknown is an error, never success.
     pub fn parse(value: &str) -> Self {
         match value {
             "existing" => Self::Existing,
@@ -156,10 +144,8 @@ impl VerifyState {
 pub struct VerifyOutcome {
     pub ok: bool,
     pub state: VerifyState,
-    /// The computer it ran on, or was meant to; empty when none was chosen.
     pub runtime_name: String,
     pub detail: String,
-    /// The tail of what the command printed.
     pub output: String,
     pub screenshot_kept: bool,
 }
@@ -180,7 +166,6 @@ impl VerifyOutcome {
     }
 }
 
-/// A control plane from before states says nothing: the checkout the work already had.
 pub fn outcome(ok: bool, result: Option<&Value>) -> VerifyOutcome {
     let text = |key: &str| {
         result
@@ -207,7 +192,6 @@ pub fn outcome(ok: bool, result: Option<&Value>) -> VerifyOutcome {
     }
 }
 
-/// A failed command and a refusal both carry a result.
 pub fn reply(response: crate::api::ApiResult<crate::api::CommandResponse>, fallback: &str) -> Result<VerifyOutcome, String> {
     match response {
         Ok(response) if response.result.is_some() => Ok(outcome(response.ok, response.result.as_ref())),
@@ -220,7 +204,6 @@ pub fn reply(response: crate::api::ApiResult<crate::api::CommandResponse>, fallb
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VerifyProgress {
-    /// `idle`, `preparing` or `running`.
     pub state: String,
     pub runtime_name: String,
     pub detail: String,
@@ -245,7 +228,6 @@ pub fn status_path(workstream_id: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StepEvidence {
-    /// `unverified`, `passed` or `failed`.
     pub state: String,
     pub detail: String,
 }
@@ -261,13 +243,11 @@ impl StepEvidence {
 pub struct VerifyStep {
     pub id: String,
     pub name: String,
-    /// `Run`, `Build` or `Test`.
     pub group: String,
     pub command: String,
     pub directory: String,
     pub source: String,
     pub service: bool,
-    /// Said before a long-running or destructive step starts.
     pub confirm: Option<String>,
     pub evidence: StepEvidence,
 }
@@ -289,12 +269,10 @@ impl StepsReply {
     }
 }
 
-/// Hidden while the agent works; showing it only reads the steps, nothing runs.
 pub fn shows_steps(status: &str) -> bool {
     crate::present::awaiting_review(status)
 }
 
-/// Its steps are re-read, since the run may have changed them.
 pub fn steps_arrived(before: Option<&str>, now: &str) -> bool {
     shows_steps(now) && !before.is_some_and(shows_steps)
 }
@@ -306,7 +284,6 @@ pub struct StepRun {
     pub step_id: String,
     pub command: String,
     pub directory: String,
-    /// `running`, `stopping`, `passed`, `failed`, `stopped` or `error`; the app adds `unknown` when the stream was lost.
     pub status: String,
     pub exit_code: Option<i64>,
 }
@@ -316,7 +293,6 @@ impl StepRun {
         matches!(self.status.as_str(), "running" | "stopping")
     }
 
-    /// What happened here, never the worker's word.
     pub fn status_line(&self) -> String {
         let status = match self.status.as_str() {
             "stopping" => "stop requested",
@@ -355,7 +331,6 @@ impl StepLog {
         }
     }
 
-    /// The outcome is then unknown and not shown as anything else.
     pub fn lose(&mut self) {
         self.run.status = "unknown".to_owned();
         self.text
@@ -393,7 +368,6 @@ mod tests {
         for status in working.into_iter().chain(["done", "failed", "cancelled"]) {
             assert!(!shows_steps(status), "{status}");
         }
-        // Staying in review or moving on to the merge queue does not re-read the steps.
         assert!(steps_arrived(Some("running"), "ready_to_merge"));
         assert!(steps_arrived(None, "ready_for_review"));
         assert!(!steps_arrived(Some("ready_for_review"), "ready_to_merge"));
@@ -465,7 +439,6 @@ mod tests {
             read.ran_on().as_deref(),
             Some("Ran on Mac mini, in a checkout it prepared for this step at the recorded commit.")
         );
-        // A control plane from before states refuses with only an error.
         let old = CommandResponse { ok: false, result: None, error: Some("No runtime is connected.".into()) };
         assert_eq!(reply(Ok(old), "x"), Err("No runtime is connected.".to_owned()));
     }

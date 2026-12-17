@@ -1,4 +1,3 @@
-//! Dispatch uses an explicit destination, never the project whose source is inspected.
 use crate::api::{ApiClient, ApiResult};
 use crate::chat::{ComposerPlaceholder, ComposerSpec};
 use serde::{Deserialize, Serialize};
@@ -74,7 +73,6 @@ pub struct Destination {
     pub source_seq: Option<i64>,
 }
 
-/// A failed write may already have reached its PM, so its text, key and destination stay frozen until a retry reconciles it.
 #[derive(Debug, Default)]
 pub struct Routing {
     pub destination: Option<Destination>,
@@ -139,7 +137,6 @@ impl Routing {
             .as_ref()
             .is_some_and(|d| !projects.iter().any(|p| p.id == d.project_id))
         {
-            // Keep an uncertain dispatch frozen; server rechecks authorization.
             if self.pending.is_none() {
                 self.destination = None;
             }
@@ -205,7 +202,6 @@ impl ApiClient {
     }
 }
 
-/// Local navigation target; this does not authorize a reply on the server.
 pub fn reply_target(project: &str, seq: i64) -> String {
     format!("supervisor-reply:{project}:{seq}")
 }

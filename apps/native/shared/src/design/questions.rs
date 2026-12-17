@@ -1,5 +1,3 @@
-//! The reply is an ordinary design message, so the next run receives it as feedback.
-
 use crate::chat::{ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, WidgetKind};
 use crate::de;
 use serde::Deserialize;
@@ -26,7 +24,6 @@ pub fn assumption_line(question: &DesignQuestion) -> Option<String> {
 
 const INTRO: &str = "Answers to your questions:";
 const UNANSWERED: &str = "No answer — go with your stated assumption.";
-/// How much of a question a reply quotes, so a long reply-as-question stays readable.
 const QUOTE_LIMIT: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -47,7 +44,6 @@ pub struct DesignQuestion {
 }
 
 impl DesignQuestion {
-    /// Free text is on unless the agent turned it off for a choice question.
     pub fn takes_text(&self) -> bool {
         self.options.is_empty() || self.allow_text != Some(false)
     }
@@ -63,13 +59,11 @@ impl DesignQuestion {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Answer {
-    /// Option indices, ascending.
     pub picked: Vec<usize>,
     pub text: String,
 }
 
 impl Answer {
-    /// A single-choice question keeps at most one.
     pub fn toggle(&mut self, ix: usize, multiple: bool) {
         if let Some(at) = self.picked.iter().position(|picked| *picked == ix) {
             self.picked.remove(at);
@@ -188,7 +182,6 @@ mod tests {
         assert_eq!(bare.placeholder(), TEXT_PLACEHOLDER);
         assert_eq!(assumption_line(&bare), None);
 
-        // Text cannot be turned off when there is nothing to pick.
         let mut empty = bare.clone();
         empty.allow_text = Some(false);
         assert!(empty.takes_text());

@@ -1,8 +1,5 @@
-//! A successful token does not prove how the vendor billed it, so an unrecorded harness keeps saying "credit-backed".
-
 use serde::Deserialize;
 
-/// Never a token or ciphertext.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BrokerAccountView {
@@ -12,7 +9,6 @@ pub struct BrokerAccountView {
     pub display_name: String,
     pub account_id: String,
     pub plan_type: Option<String>,
-    /// `active`, `needs_reconnect` or `revoked`.
     pub status: String,
     pub status_reason: Option<String>,
     pub reconnect_reason: Option<String>,

@@ -1,5 +1,3 @@
-//! Never keeps a secret-looking body or the token; the scope is a hash of origin and token.
-
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,7 +11,6 @@ const FILE: &str = "read-cache.json";
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Without it the cache is memory only.
 pub fn set_dir(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
@@ -96,7 +93,6 @@ pub struct ReadCache {
 }
 
 impl ReadCache {
-    /// `scope` is a digest, never a credential.
     pub fn new(scope: String) -> Self {
         Self::at(scope, DIR.get().map(|dir| dir.join(FILE)))
     }

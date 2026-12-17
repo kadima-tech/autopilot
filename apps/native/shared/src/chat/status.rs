@@ -1,18 +1,13 @@
-//! Nothing here invents progress: a turn that stopped reports its stopped state, however quiet.
-
 use super::{ChatEntry, ChatRole, ChatTurnState};
 use crate::present::{format_duration, format_elapsed, parse_iso_seconds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnPhase {
-    /// Accepted, not yet running on a computer.
     Queued,
     Working,
-    /// Running, but needs the user's decision or answer before it can go on.
     Waiting,
     Completed,
     Failed,
-    /// Stopped by the user or by a newer message, or lost with its computer.
     Interrupted,
 }
 
@@ -37,11 +32,8 @@ impl TurnPhase {
 pub struct TurnStatus {
     pub phase: TurnPhase,
     pub started_at: Option<String>,
-    /// When the turn's newest entry was recorded, inside a burst included.
     pub evidence_at: Option<String>,
-    /// More than the user's own message has been recorded.
     pub observed: bool,
-    /// What the transcript retains of the turn's duration.
     pub retained: String,
 }
 
@@ -58,7 +50,6 @@ pub fn turn_phase(turn: &ChatTurnState, decision_open: bool) -> Option<TurnPhase
     })
 }
 
-/// `entries` oldest first.
 pub fn turn_status(
     turn: &ChatTurnState,
     entries: &[ChatEntry],
@@ -93,7 +84,6 @@ pub fn turn_status(
     })
 }
 
-/// So the same words are not repeated under the transcript.
 pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
     let error = error.trim();
     let shown = entries.iter().rev().find_map(|entry| {
@@ -106,9 +96,7 @@ pub fn transcript_shows_error(entries: &[ChatEntry], error: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusKind {
     Turn(TurnPhase),
-    /// The last read failed while the turn was live; this is its last phase.
     Unavailable(TurnPhase),
-    /// Showing what an earlier read kept until the current one answers.
     Restoring,
     Empty,
     Loading,
@@ -121,7 +109,6 @@ pub struct StatusFacts {
     pub started: Option<i64>,
     pub observed: bool,
     pub retained: String,
-    /// Why a queued turn has not started, when the control plane says.
     pub queue_reason: Option<String>,
 }
 
@@ -139,7 +126,6 @@ fn sentence(text: Option<&str>) -> Option<String> {
 }
 
 impl StatusFacts {
-    /// A state with no turn behind it: empty, loading, or a failed load.
     pub fn bare(kind: StatusKind) -> Self {
         Self {
             kind,
@@ -206,7 +192,6 @@ impl StatusFacts {
                     None => "Acknowledged in queue · execution not observed".to_owned(),
                 },
             ),
-            // The in-flight activity above says what the turn is doing.
             TurnPhase::Working => (self.elapsed(now, "elapsed"), String::new()),
             TurnPhase::Waiting => (
                 self.retained_clock(),
@@ -233,7 +218,6 @@ impl StatusFacts {
 
     pub fn line(&self, now: i64) -> StatusLine {
         let (label, running, (clock, detail)) = match self.kind {
-            // Running, but nothing recorded yet to show above the line.
             StatusKind::Turn(TurnPhase::Working) if !self.observed => (
                 "Waiting",
                 true,

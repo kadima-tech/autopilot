@@ -27,7 +27,6 @@ type TakePaste = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 const DROP_GROUP: &str = "chat-composer-drop";
 const NARROW: Pixels = px(700.);
 
-/// `on_paste` returns whether the clipboard held images and so took the paste.
 pub struct ComposerImages {
     pub strip: Option<AnyElement>,
     pub error: Option<AnyElement>,
@@ -36,7 +35,6 @@ pub struct ComposerImages {
     pub on_paste: TakePaste,
 }
 
-/// `selected` is `None` until the saved value is known.
 #[derive(Clone)]
 pub struct PolicyControl {
     pub labels: Vec<SharedString>,
@@ -47,7 +45,6 @@ pub struct PolicyControl {
 
 pub const STOP_KEY: &str = "stop";
 
-/// The text field owns tab index 0.
 #[derive(Clone)]
 pub struct ComposerFocus {
     pub selector: FocusHandle,

@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// `id` is what its width is saved under.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelSpec {
     pub id: &'static str,
@@ -64,14 +63,11 @@ pub mod panels {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
-    /// A panel on the left of what it sits beside: its right edge moves.
     Right,
-    /// A panel on the right: its left edge moves.
     Left,
 }
 
 impl Edge {
-    /// The opposite edge stays put.
     pub fn dragged_width(self, left: f32, right: f32, pointer: f32) -> f32 {
         match self {
             Self::Right => pointer - left,
@@ -86,7 +82,6 @@ fn scope_key(project: Option<&str>) -> &str {
     project.unwrap_or(ALL_WORK)
 }
 
-/// Keyed by project (`*` for All Work), then panel id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PanelSizes(BTreeMap<String, BTreeMap<String, f32>>);
@@ -103,7 +98,6 @@ impl PanelSizes {
             .map(|width| spec.clamp(*width))
     }
 
-    /// Clamped; returns whether it changed what is shown.
     pub fn set(&mut self, project: Option<&str>, spec: &PanelSpec, width: f32) -> bool {
         let width = spec.clamp(width);
         if self.saved(project, spec) == Some(width) {
@@ -119,7 +113,6 @@ impl PanelSizes {
         true
     }
 
-    /// Returns whether anything changed.
     pub fn reset(&mut self, project: Option<&str>, spec: &PanelSpec) -> bool {
         let key = scope_key(project);
         let Some(sizes) = self.0.get_mut(key) else {

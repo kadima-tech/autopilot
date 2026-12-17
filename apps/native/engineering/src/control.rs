@@ -4,7 +4,6 @@ use std::thread;
 
 pub enum ControlInput {
     Message(Control),
-    /// stdin closed: the driver is gone, so the window closes too.
     Gone,
 }
 

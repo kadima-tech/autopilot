@@ -1,5 +1,3 @@
-//! The lenient read side of the element tree in `autopilot_contracts::canvas_design`; no GPUI, so all of it is tested.
-
 pub mod layout;
 pub mod rules;
 
@@ -20,7 +18,6 @@ pub enum Kind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Size {
-    /// Not given: a column's children fill its width, everything else hugs.
     #[default]
     Auto,
     Hug,
@@ -67,17 +64,14 @@ pub struct Node {
     pub y: f64,
     pub layout: Layout,
     pub gap: f64,
-    /// Top, right, bottom, left.
     pub padding: [f64; 4],
     pub align: Align,
     pub justify: Justify,
     pub fill: Option<String>,
     pub stroke: Option<String>,
     pub stroke_width: f64,
-    /// Which edges the stroke draws: top, right, bottom, left.
     pub stroke_sides: [bool; 4],
     pub radius: f64,
-    /// `sm`, `md`, `lg`, or empty for none.
     pub shadow: String,
     pub clip: bool,
     pub text: String,
@@ -92,7 +86,6 @@ pub struct Node {
     pub cover: bool,
     pub icon: String,
     pub children: Vec<Node>,
-    /// As stored, so the inspector shows what was written.
     pub raw: Map<String, Value>,
 }
 
@@ -113,7 +106,6 @@ fn align(value: Option<&str>) -> Align {
     }
 }
 
-/// CSS shorthand: all sides, [vertical, horizontal], [top, horizontal, bottom] or all four.
 pub fn padding(value: Option<&Value>) -> [f64; 4] {
     let n = |v: &Value| v.as_f64().unwrap_or(0.).max(0.);
     match value {
@@ -130,7 +122,6 @@ pub fn padding(value: Option<&Value>) -> [f64; 4] {
 }
 
 impl Node {
-    /// Malformed values fall back to their default; a child that is not an element is dropped.
     pub fn read(value: &Value) -> Option<Node> {
         let raw = value.as_object()?;
         let s = |key: &str| {
@@ -243,7 +234,6 @@ impl Node {
         self.children.iter().find_map(|child| child.find(id))
     }
 
-    /// Both ends included.
     pub fn path(&self, id: &str) -> Option<Vec<&Node>> {
         if self.id == id {
             return Some(vec![self]);
@@ -367,7 +357,6 @@ impl Default for Contrast {
     }
 }
 
-/// The server sends it with the canvas (`DESIGN_TOKENS`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Tokens {
@@ -416,7 +405,6 @@ impl Colour {
         a: 1.,
     };
 
-    /// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
     pub fn hex(value: &str) -> Option<Colour> {
         let digits = value.strip_prefix('#')?;
         let expand: String = match digits.len() {
@@ -443,7 +431,6 @@ impl Colour {
         (c(self.r) << 24) | (c(self.g) << 16) | (c(self.b) << 8) | c(self.a)
     }
 
-    /// WCAG relative luminance.
     pub fn luminance(self) -> f64 {
         let lin = |v: f64| {
             if v <= 0.03928 {
@@ -490,7 +477,6 @@ pub struct Face {
 }
 
 impl Tokens {
-    /// A token name or a hex colour; `None` for transparent or unknown.
     pub fn colour(&self, value: Option<&str>) -> Option<Colour> {
         let value = value?.trim();
         if value.starts_with('#') {
@@ -518,7 +504,6 @@ impl Tokens {
                 weight: 400.,
             });
         let size = node.font_size.unwrap_or(style.size).max(1.);
-        // A size given without a line height keeps the style's leading.
         let leading = if style.size > 0. {
             style.line_height / style.size
         } else {
@@ -555,7 +540,6 @@ impl Tokens {
     }
 }
 
-/// A glyph for an icon name, until the canvas has an icon set.
 pub fn glyph(name: &str) -> &'static str {
     match name {
         "search" => "⌕",
@@ -710,11 +694,8 @@ pub fn starter(heading: &str, action: &str) -> Value {
 pub enum PropKind {
     Text,
     Number,
-    /// A number, `hug` or `fill`.
     Length,
-    /// One number or two to four, in CSS order.
     Padding,
-    /// A token name or a hex colour.
     Colour,
     Choice(&'static [&'static str]),
 }
@@ -734,10 +715,8 @@ pub const LAYOUTS: &[&str] = &canvas_design::LAYOUTS;
 pub const ALIGNS: &[&str] = &canvas_design::ALIGNS;
 pub const JUSTIFIES: &[&str] = &canvas_design::JUSTIFIES;
 pub const SHADOWS: &[&str] = &canvas_design::SHADOWS;
-/// `strokeSides`: every edge, one, or a pair (`x` left and right, `y` top and bottom).
 pub const STROKE_SIDES: &[&str] = &canvas_design::STROKE_SIDES;
 
-/// Top, right, bottom, left; all of them when missing or unknown.
 pub fn stroke_sides(value: Option<&str>) -> [bool; 4] {
     match value {
         Some("top") => [true, false, false, false],
@@ -840,7 +819,6 @@ pub fn choice_value(node: &Node, key: &str, choices: &[&'static str]) -> usize {
     choices.iter().position(|c| *c == written).unwrap_or(0)
 }
 
-/// `null` when emptied, an error sentence when it is not one.
 pub fn parse_field(prop: Prop, input: &str) -> Result<Value, String> {
     let input = input.trim();
     if input.is_empty() {

@@ -478,7 +478,6 @@ impl DesignScreen {
         self.sync_transcript(cx);
     }
 
-    /// A new question turn gets a fresh form; the same turn keeps half-written answers.
     fn sync_questions(&mut self, cx: &mut Context<Self>) {
         let asked = self
             .open
@@ -578,7 +577,6 @@ impl DesignScreen {
             move |client| Ok(command(&client, kind, payload)),
             move |this, result: ApiResult<Outcome>, cx| {
                 this.picking = None;
-                // A refusal can still follow a recorded pick, so reread the review either way.
                 source.update(cx, |source, cx| source.refresh(cx));
                 this.load(cx);
                 match result {

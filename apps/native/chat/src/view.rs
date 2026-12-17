@@ -29,7 +29,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// The composer grows to this many rows before it scrolls.
 const COMPOSER_ROWS: usize = 8;
 
 #[derive(Clone, Default)]
@@ -47,7 +46,6 @@ struct Outgoing {
     entry: ChatEntry,
     text: String,
     images: DraftImages,
-    /// More user entries and pending messages than this means the server's copy has arrived.
     users: usize,
     pending: usize,
     acked: bool,
@@ -74,14 +72,12 @@ pub struct ChatView<S: ChatSource> {
     draft_key: Option<ChatRef>,
     write: WriteState,
     outgoing: Option<Outgoing>,
-    /// Typing over it dismisses the error.
     restored: Option<String>,
     expanded: HashSet<String>,
     answering: Option<String>,
     scroll: ScrollHandle,
     filtered_scroll: ScrollHandle,
     pinned_scroll: ScrollHandle,
-    /// The pinned decision that was opened from elsewhere; highlighted while it waits.
     focused: Option<String>,
     scroll_to_focused: bool,
     shown: usize,
@@ -103,7 +99,6 @@ pub struct ChatView<S: ChatSource> {
     pending_edit: Option<String>,
     pending_input: Entity<TextInput>,
     policy: Option<PolicyControl>,
-    /// The next message sent from the composer carries it ahead of the user's text.
     context: Option<String>,
 }
 
@@ -272,8 +267,6 @@ impl<S: ChatSource> ChatView<S> {
         cx.notify();
     }
 
-    /// Bring the newest entry into view and, when `key` names a pinned decision, scroll to it and
-    /// highlight it until it is answered.
     pub fn focus_entry(&mut self, key: Option<String>, cx: &mut Context<Self>) {
         self.scroll.scroll_to_bottom();
         self.scroll_to_focused = key.is_some();
@@ -312,7 +305,6 @@ impl<S: ChatSource> ChatView<S> {
     }
 
     pub fn set_draft(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        // Kept now, not when the edit is observed, so a host that swaps this chat out in the same update still finds it.
         if let Some(key) = &self.draft_key {
             drafts::set(key, &text, cx);
         }
@@ -508,7 +500,6 @@ impl<S: ChatSource> ChatView<S> {
         self.focus_composer(window, cx);
     }
 
-    /// The value lives only in this local string and the request body, never in the transcript.
     fn config_submit(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.config.clone() else {
             return;
@@ -788,7 +779,6 @@ impl<S: ChatSource> ChatView<S> {
             return;
         };
         let typed = text.clone();
-        // Forgotten even when this view is gone by then (the user switched screens while sending).
         let kept = self
             .draft_key
             .clone()
@@ -1426,7 +1416,6 @@ impl<S: ChatSource> Focusable for ChatView<S> {
 const PINNED_MAX_SHARE: f32 = 0.6;
 const PINNED_STACK: &str = "chat-pinned";
 
-/// Each item takes its content's height, never a share of the stack's, so a tall approval keeps its decisions on screen.
 fn pinned_stack(pinned: Vec<AnyElement>, scroll: &ScrollHandle) -> impl IntoElement {
     div()
         .id(PINNED_STACK)
@@ -1449,7 +1438,6 @@ fn pinned_stack(pinned: Vec<AnyElement>, scroll: &ScrollHandle) -> impl IntoElem
 
 pub const FOCUSED_ENTRY: &str = "chat-focused-entry";
 
-/// The decision someone opened from a ticket, ringed so it is the first thing they see.
 fn focused_card(card: AnyElement) -> AnyElement {
     div()
         .debug_selector(|| FOCUSED_ENTRY.to_owned())

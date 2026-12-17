@@ -7,7 +7,6 @@ use gpui::{
 };
 use std::path::PathBuf;
 
-/// The field already shows the folder.
 pub struct FolderPicked(pub PathBuf);
 
 pub struct PathField {

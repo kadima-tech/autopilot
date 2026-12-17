@@ -12,7 +12,6 @@ use gpui::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The product being designed, not the app's chrome, so they keep their own paper colours.
 pub mod palette {
     pub struct Sheet {
         pub paper: u32,
@@ -154,7 +153,6 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         return sheet.child(artboard::render(board));
     }
 
-    // On the canvas an HTML screen is its page's still, scaling with the zoom; full screen and Play show the live page, fitted by its own script.
     if frame.kind == "html" {
         let body: AnyElement = if frame.html.is_empty() {
             well(look, scale, "No HTML page")
@@ -199,7 +197,6 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
             .child(body);
     }
 
-    // The canvas draws its title above, so the screen carries no name row.
     let heading = element(
         Layer::Heading,
         frame.heading.clone(),
@@ -250,13 +247,11 @@ pub fn render(spec: SheetSpec, on_element: Option<OnElement>) -> Div {
         .children(action)
 }
 
-/// Pages are written for a 1280×960 window and scaled to fill whatever shows them, magnified rather than revealing more page.
 fn fitted_document(body: &str) -> String {
     let script = format!(
         r#"<script>(()=>{{const root=document.documentElement;const design=Math.max(1,{},root.scrollWidth,document.body.scrollWidth);root.style.width=design+"px";root.style.height=Math.max(1,document.body.scrollHeight)+"px";root.style.transformOrigin="0 0";const fit=()=>{{root.style.transform="scale("+(window.innerWidth/design)+")"}};fit();for(let n=1;n<=10;n++)setTimeout(fit,n*80);addEventListener("resize",fit);new ResizeObserver(fit).observe(root)}})();</script>"#,
         SCREEN_W as u32
     );
-    // Inside the body, so a page with a closing tag still runs the fitter.
     let fitted = match body.rfind("</body>") {
         Some(at) => format!("{}{}{}", &body[..at], script, &body[at..]),
         None => format!("{body}{script}"),
@@ -264,7 +259,6 @@ fn fitted_document(body: &str) -> String {
     preview_document(&fitted)
 }
 
-/// Never capped at the picture's own pixel size, so it stays locked to the frame.
 fn picture_body(
     look: &palette::Sheet,
     scale: f32,
@@ -282,7 +276,6 @@ fn picture_body(
     }
 }
 
-/// Laid out once at the app's window size, so the zoom only scales it; `None` where WebKit is not available.
 pub fn still(frame: &Frame, window: &mut Window, cx: &mut App) -> Option<Picture> {
     if frame.kind != "html" || frame.html.is_empty() || !web_preview::SUPPORTED {
         return None;
