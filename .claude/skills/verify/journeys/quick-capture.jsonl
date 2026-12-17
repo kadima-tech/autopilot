@@ -1,0 +1,11 @@
+{"wait": 3000}
+{"api": ["GET", "/api/note-captures"], "save": "quick-capture.before.json"}
+{"keys": "cmd-shift-m"}
+{"wait": 800}
+{"text": "Verify note: export button is missing"}
+{"wait": 500}
+{"capture": "quick-capture.typed.png"}
+{"keys": "enter"}
+{"wait": 2500}
+{"capture": "quick-capture.filed.png"}
+{"api": ["GET", "/api/note-captures"], "save": "quick-capture.after.json"}

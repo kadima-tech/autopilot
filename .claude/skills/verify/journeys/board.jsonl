@@ -1,0 +1,6 @@
+{"wait": 3000}
+{"show": "planning"}
+{"wait": 1500}
+{"click": [295, 129]}
+{"wait": 1500}
+{"capture": "board.png"}
