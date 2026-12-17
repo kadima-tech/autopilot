@@ -4,6 +4,7 @@ import path from "node:path";
 import { BUNDLE_EXECUTABLE, bundleApp } from "./native-bundle.mjs";
 import { PLUGIN_BUILD_BINARY, syncPlugins } from "./plugins.mjs";
 import { workerBinary } from "./rust-binaries.mjs";
+import { RESTART_EXIT_CODE } from "./worker-update.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const manifest = path.join(root, "Cargo.toml");
@@ -82,7 +83,6 @@ async function ensureStack() {
 }
 
 const targetDir = path.join(root, "target");
-const RELAUNCH_EXIT_CODE = 75;
 
 function build(pluginBuild = null) {
   const cargo = pluginBuild
@@ -130,7 +130,7 @@ async function launch() {
     stdio: "inherit",
   });
   app.on("exit", (code) => {
-    if (code === RELAUNCH_EXIT_CODE) {
+    if (code === RESTART_EXIT_CODE) {
       console.log("[native] rebuilding with this computer's plugins…");
       launch().catch(fail);
       return;

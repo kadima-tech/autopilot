@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use autopilot_contracts::harness::HarnessStatus;
 use autopilot_contracts::harnesses::harness_catalog;
+use autopilot_contracts::worker_protocol::HARNESS_INSTALL_TIMEOUT;
 use autopilot_worker_kit::binaries::which_all;
 use autopilot_worker_kit::command::{self, CommandOptions};
 use autopilot_worker_kit::openshell::detect_openshell;
 use autopilot_worker_kit::paths::{join_path_list, split_path_list};
 use tokio::io::AsyncReadExt;
 
-const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(9 * 60);
 pub const OPENSHELL_INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh";
 const OPENSHELL_INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_OUTPUT: usize = 64 * 1024;

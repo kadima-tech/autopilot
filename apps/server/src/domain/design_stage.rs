@@ -4,6 +4,7 @@ use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::{design_skill_pack, design_stage_prompt, normalize_design_count, DesignSkillPack, DesignStage, DESIGN_DEFAULT_COUNT, DESIGN_MAX_COUNT, DESIGN_MIN_COUNT};
 use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
+use autopilot_contracts::worker::LeaseCompletionStatus;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
 use serde_json::{json, Map, Value};
@@ -940,7 +941,7 @@ pub async fn record_design_questions(conn: &mut PgConnection, turn_id: &str, rev
         .bind(Value::Array(questions.to_vec()))
         .execute(&mut *conn)
         .await?;
-    finish_turn(conn, turn_id, &Finish { status: "completed", error: None, summary: None, progress: Some("Waiting for your answers") }).await?;
+    finish_turn(conn, turn_id, &Finish { status: LeaseCompletionStatus::Completed, error: None, summary: None, progress: Some("Waiting for your answers") }).await?;
     let task: Option<Option<String>> = sqlx::query_scalar(
         "update design_reviews set status = 'in_progress', last_error = null, updated_at = now() where id = $1 returning project_task_id",
     )

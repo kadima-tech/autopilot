@@ -322,7 +322,7 @@ async fn engineering_design_approved(reach: &Reach<'_>, payload: &Value) -> Resu
         Err(error) => json!({ "taskId": task_id, "started": false, "startState": "refused", "startError": error }),
     })
 }
-const CI_RESPONDER_ACTOR: &str = "ci-responder";
+use crate::plugins::ci_responder::CI_RESPONDER_ACTOR;
 
 fn board_starts_here(reach: &Reach<'_>) -> bool {
     reach.hub.is_some()

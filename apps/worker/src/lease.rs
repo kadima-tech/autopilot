@@ -151,7 +151,7 @@ fn compose_run_prompt(chat: &LeaseChat, task: &Task, worktree: &str, branch: &st
 }
 
 async fn run_adapter(adapter: &str, ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
-    if adapter == "scripted" {
+    if adapter == autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER {
         return crate::scripted::run(ctx).await;
     }
     let harness = crate::registry::harness(adapter).ok_or_else(|| anyhow!("unsupported adapter: {adapter}"))?;
@@ -288,7 +288,7 @@ async fn run_lease_with(
     let heartbeat = {
         let sink = sink.clone();
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_millis(crate::config::HEARTBEAT_MS));
+            let mut ticker = tokio::time::interval(Duration::from_millis(autopilot_contracts::worker_protocol::HEARTBEAT_MS));
             ticker.tick().await;
             let mut quiet_logged = None;
             loop {
@@ -374,7 +374,7 @@ async fn turn(
     git_state: &mut TurnState,
     harness: &dyn TurnHarness,
 ) -> anyhow::Result<(String, Option<(&'static str, Value)>)> {
-    if lease.adapter != "scripted" && crate::registry::harness(&lease.adapter).is_none() {
+    if lease.adapter != autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER && crate::registry::harness(&lease.adapter).is_none() {
         bail!("unsupported adapter: {}", lease.adapter);
     }
     if let Some(sealed) = lease.credential.as_ref().and_then(Option::as_ref) {

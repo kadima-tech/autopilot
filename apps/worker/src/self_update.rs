@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use crate::state::Shared;
 
-pub const UPDATE_EXIT_CODE: i32 = 75;
 pub const FILE_ENV: &str = "AUTOPILOT_WORKER_UPDATE_FILE";
 pub const COMMIT_ENV: &str = "AUTOPILOT_WORKER_COMMIT";
 pub const NOTE_ENV: &str = "AUTOPILOT_WORKER_UPDATE_NOTE";

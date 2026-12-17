@@ -162,7 +162,7 @@ pub fn rail_beside(window_width: f32) -> bool {
     window_width >= RAIL_BESIDE_MIN_WIDTH
 }
 
-pub const BRIEF_FOLD_CHARS: usize = 1600;
+pub const BRIEF_FOLD_BYTES: usize = 1600;
 
 pub fn brief_text(objective: &str) -> Option<String> {
     let mut out = String::with_capacity(objective.len());
@@ -180,10 +180,10 @@ pub fn brief_text(objective: &str) -> Option<String> {
 }
 
 pub fn folded_brief(brief: &str) -> (&str, bool) {
-    if brief.len() <= BRIEF_FOLD_CHARS {
+    if brief.len() <= BRIEF_FOLD_BYTES {
         return (brief, false);
     }
-    let mut cut = BRIEF_FOLD_CHARS;
+    let mut cut = BRIEF_FOLD_BYTES;
     while !brief.is_char_boundary(cut) {
         cut -= 1;
     }

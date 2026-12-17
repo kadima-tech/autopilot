@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, watch } from "node:fs"
 import os from "node:os";
 import path from "node:path";
 import { buildServer, buildWorker, serverBinary, workerBinary } from "./rust-binaries.mjs";
-import { CHECK_INTERVAL_MS, UPDATE_EXIT_CODE, checkForUpdate, clearUpdate, headCommit, pullMain, requestUpdate, resetTo } from "./worker-update.mjs";
+import { CHECK_INTERVAL_MS, RESTART_EXIT_CODE, checkForUpdate, clearUpdate, headCommit, pullMain, requestUpdate, resetTo } from "./worker-update.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
@@ -76,7 +76,7 @@ function start({ name, command, args, cwd, env, stdin = "ignore", onUpdateExit }
   child.on("exit", (code, signal) => {
     const how = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`;
     if (shuttingDown || child.stoppedOnPurpose) return;
-    if (code === UPDATE_EXIT_CODE && onUpdateExit) {
+    if (code === RESTART_EXIT_CODE && onUpdateExit) {
       const index = children.indexOf(child);
       if (index >= 0) children.splice(index, 1);
       onUpdateExit();

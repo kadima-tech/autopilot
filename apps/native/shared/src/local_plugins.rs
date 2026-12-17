@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const RELAUNCH_EXIT_CODE: i32 = 75;
+pub use autopilot_platform::RESTART_EXIT_CODE;
 pub const LAUNCHER_ENV: &str = "AUTOPILOT_NATIVE_LAUNCHER";
 pub const LAUNCH_COMMAND: &str = "pnpm native";
 

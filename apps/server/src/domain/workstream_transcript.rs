@@ -1,8 +1,8 @@
 use sqlx::PgPool;
 
-pub const TRANSCRIPT_CHARS: usize = 24_000;
+pub const TRANSCRIPT_UTF16_UNITS: usize = 24_000;
 
-pub async fn workstream_transcript(db: &PgPool, workstream_id: &str, max_chars: usize) -> sqlx::Result<String> {
+pub async fn workstream_transcript(db: &PgPool, workstream_id: &str, max_units: usize) -> sqlx::Result<String> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "select type, payload->>'text' as text from events
           where chat_surface = 'workstream' and chat_id = $1 and type in ('user.message', 'agent.message')
@@ -19,16 +19,16 @@ pub async fn workstream_transcript(db: &PgPool, workstream_id: &str, max_chars: 
             (!text.is_empty()).then(|| format!("{}: {text}", if kind == "user.message" { "User" } else { "Agent" }))
         })
         .collect();
-    Ok(clip_middle(&lines.join("\n\n"), max_chars.max(1_000)))
+    Ok(clip_middle(&lines.join("\n\n"), max_units.max(1_000)))
 }
 
 /// Lengths in UTF-16 units.
-pub fn clip_middle(text: &str, max_chars: usize) -> String {
+pub fn clip_middle(text: &str, max_units: usize) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() <= max_chars {
+    if units.len() <= max_units {
         return text.to_string();
     }
-    let half = max_chars.saturating_sub(40) / 2;
+    let half = max_units.saturating_sub(40) / 2;
     let head = String::from_utf16_lossy(&units[..half]);
     let tail = String::from_utf16_lossy(&units[units.len() - half..]);
     format!("{head}\n\n[… {} characters cut …]\n\n{tail}", units.len() - half * 2)

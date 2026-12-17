@@ -130,7 +130,7 @@ async fn latest_turn(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Resul
 }
 
 
-const WAITING: &str = "('pending','delivering','failed')";
+pub(crate) const WAITING: &str = "('pending','delivering','failed')";
 
 fn pending_attachments(value: Option<Value>) -> Value {
     let parsed = match value {

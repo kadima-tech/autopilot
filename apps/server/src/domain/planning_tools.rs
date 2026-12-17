@@ -19,7 +19,7 @@ use crate::domain::tool_input::{self, Fields};
 use crate::domain::{memory, planning, planning_refinement, project_notes, project_tasks, ticket_history, tools};
 
 const TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "memory", "config", "initiative", "ask"];
-const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
+use crate::domain::planning_context::CONTEXT_READ_FAILED;
 const AGENT_THREAD_TOOL_REFUSED: &str = "This is an agent-to-agent thread: answer the question in your final message. Here you can read context, ask a worker and take board actions your project's autonomy applies by itself; plan and note changes belong to your conversation with the user.";
 
 type TurnFacts = (String, String, String, Option<String>, Option<String>);

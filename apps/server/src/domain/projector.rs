@@ -92,7 +92,7 @@ pub struct ChangeLink {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Projection {
-    pub status: &'static str,
+    pub status: WorkstreamStatus,
     pub archived: bool,
     pub archived_changed: bool,
     pub finished_since_decision: bool,
@@ -184,7 +184,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
     let mut archived_changed = false;
     let mut finished_since_decision = false;
     let mut imported = false;
-    let mut imported_status: Option<&'static str> = None;
+    let mut imported_status: Option<WorkstreamStatus> = None;
     let mut imported_stats: Option<Value> = None;
     let mut change_request: Option<ChangeLink> = None;
     let mut workspace = WorkspaceState {
@@ -326,8 +326,7 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
                 imported = true;
                 if let Some(status) = p.get("status").and_then(Value::as_str) {
                     imported_status = WorkstreamStatus::from_wire(status)
-                        .map(|parsed| if parsed == WorkstreamStatus::InProgress { WorkstreamStatus::Running } else { parsed })
-                        .map(WorkstreamStatus::as_str);
+                        .map(|parsed| if parsed == WorkstreamStatus::InProgress { WorkstreamStatus::Running } else { parsed });
                 }
                 if let Some(stats) = object_like(p.get("stats")) {
                     imported_stats = Some(stats);
@@ -533,27 +532,27 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
 
     let waiting_on_pause = runs.values().last().is_some_and(|run| run.status == "paused");
 
-    let mut status = if imported { imported_status.unwrap_or("running") } else { "queued" };
+    let mut status = if imported { imported_status.unwrap_or(WorkstreamStatus::Running) } else { WorkstreamStatus::Queued };
     if let Some(step) = step.as_deref() {
         status = match step {
-            "running" => "running",
-            "completed" => "done",
-            "failed" => "failed",
-            "cancelled" => "cancelled",
-            _ => "queued",
+            "running" => WorkstreamStatus::Running,
+            "completed" => WorkstreamStatus::Done,
+            "failed" => WorkstreamStatus::Failed,
+            "cancelled" => WorkstreamStatus::Cancelled,
+            _ => WorkstreamStatus::Queued,
         };
     } else if integrated {
-        status = "done";
+        status = WorkstreamStatus::Done;
     } else if !attentions.is_empty() {
-        status = "needs_action";
+        status = WorkstreamStatus::NeedsAction;
     } else if some("running") || some("leased") || some("recovering") {
-        status = "running";
+        status = WorkstreamStatus::Running;
     } else if some("queued") || waiting_on_pause {
-        status = "queued";
+        status = WorkstreamStatus::Queued;
     } else if some("completed") {
-        status = "ready_to_merge";
+        status = WorkstreamStatus::ReadyToMerge;
     } else if some("cancelled") {
-        status = "cancelled";
+        status = WorkstreamStatus::Cancelled;
     }
 
     let summed = (files.len() as f64, files.values().map(|f| f.0).sum::<f64>(), files.values().map(|f| f.1).sum::<f64>());
@@ -618,7 +617,7 @@ fn run_is_live(status: &str) -> bool {
 }
 
 fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_archived: bool, linked: bool) -> Option<&'static str> {
-    let status = if kind == Some("investigation") && projection.status == "ready_to_merge" { "done" } else { projection.status };
+    let status = if kind == Some("investigation") && projection.status == WorkstreamStatus::ReadyToMerge { WorkstreamStatus::Done } else { projection.status };
     let archived = if projection.archived_changed { projection.archived } else { stored_archived };
     let (state, merged) = match projection.workspace.pr_status.as_ref() {
         Some(status) => (status.get("state").and_then(Value::as_str), status.get("merged").and_then(Value::as_bool).unwrap_or(false)),
@@ -626,7 +625,7 @@ fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_arc
     };
     let (open_change, change_closed) = linked_change_flags(linked, state, merged);
     auto_archive_reason(&AutoArchiveInput {
-        status: status.to_owned(),
+        status: status.as_str().to_owned(),
         archived,
         archive_decided: projection.archived_changed && !projection.finished_since_decision,
         change_merged: reading_merged(projection.workspace.pr_status.as_ref())
@@ -692,7 +691,7 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
           where id = $1",
     )
     .bind(workstream_id)
-    .bind(projection.status)
+    .bind(projection.status.as_str())
     .bind(projection.stats.to_json())
     .bind(link.as_ref().map(|link| link.url.clone()).filter(|url| !url.is_empty()))
     .bind(pr_number)
@@ -785,7 +784,7 @@ mod tests {
             ("run.queued", json!({ "runId": "r", "taskId": "t" })),
             ("run.completed", json!({ "runId": "r" })),
         ]));
-        assert_eq!(investigation.status, "ready_to_merge");
+        assert_eq!(investigation.status.as_str(), "ready_to_merge");
         assert_eq!(finish_archive_reason(&investigation, Some("investigation"), false, false), Some("finished: done"));
         assert_eq!(finish_archive_reason(&investigation, None, false, false), None);
 
@@ -808,13 +807,13 @@ mod tests {
         let merged = || ("change.observed", json!({ "status": { "number": 7, "url": "u", "state": "closed", "merged": true } }));
         let completed = [("run.queued", json!({ "runId": "r", "taskId": "t" })), ("run.completed", json!({ "runId": "r" }))];
         let ready = project(&events(&completed));
-        assert_eq!(ready.status, "ready_to_merge");
+        assert_eq!(ready.status.as_str(), "ready_to_merge");
         assert_eq!(finish_archive_reason(&ready, None, false, true), None);
 
         let mut log = completed.to_vec();
         log.push(merged());
         let merged_work = project(&events(&log));
-        assert_eq!(merged_work.status, "ready_to_merge", "not integrated yet");
+        assert_eq!(merged_work.status.as_str(), "ready_to_merge", "not integrated yet");
         assert_eq!(finish_archive_reason(&merged_work, None, false, true), Some("finished: merged"));
         assert_eq!(finish_archive_reason(&merged_work, Some("discovery"), false, true), None);
 
@@ -835,21 +834,21 @@ mod tests {
             ("run.queued", json!({ "runId": "r1", "taskId": "t1" })),
             ("run.failed", json!({ "runId": "r1", "error": "boom" })),
         ]));
-        assert_eq!(failed.status, "needs_action");
+        assert_eq!(failed.status.as_str(), "needs_action");
         assert_eq!(failed.attentions[0].detail, "Task t1 did not complete");
         let retried = project(&events(&[
             ("run.queued", json!({ "runId": "r1", "taskId": "t1" })),
             ("run.failed", json!({ "runId": "r1", "error": "boom" })),
             ("run.queued", json!({ "runId": "r2", "taskId": "t2" })),
         ]));
-        assert_eq!((retried.status, retried.attentions.len()), ("queued", 0));
+        assert_eq!((retried.status.as_str(), retried.attentions.len()), ("queued", 0));
     }
 
     #[test]
     fn a_step_workstream_follows_its_node_turn() {
         let step = |states: &[&str]| {
             let list: Vec<(&str, Value)> = states.iter().map(|state| ("step.status", json!({ "turnId": "nturn_1", "status": state }))).collect();
-            project(&events(&list)).status
+            project(&events(&list)).status.as_str()
         };
         assert_eq!(step(&["queued"]), "queued");
         assert_eq!(step(&["queued", "running"]), "running");

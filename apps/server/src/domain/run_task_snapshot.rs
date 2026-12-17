@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::project_tasks::get_project_task_view;
 
-const DESIGN_MISSING: &str = "design_missing";
+use crate::domain::design_handoff::DESIGN_MISSING;
 
 fn fingerprint(ticket: &Value) -> String {
     let content = json!([ticket["title"], ticket["objective"], ticket["designSpec"].get("versionId").cloned().unwrap_or(Value::Null)]);
@@ -123,7 +123,7 @@ pub async fn capture_run_task_snapshot(db: &PgPool, run_id: &str, project_task_i
     Ok(Some(if kept.is_null() { snapshot } else { kept }))
 }
 
-pub const TICKET_BRIEF_MAX_CHARS: usize = 12_000;
+pub const TICKET_BRIEF_MAX_UTF16_UNITS: usize = 12_000;
 
 pub fn ticket_brief_prompt(ticket: Option<&Value>, objective: &str) -> String {
     use autopilot_contracts::js;
@@ -136,19 +136,19 @@ pub fn ticket_brief_prompt(ticket: Option<&Value>, objective: &str) -> String {
     let title = js::to_string(ticket.get("title")).unwrap_or_else(|| "undefined".into());
     let name = [identifier.map(str::to_string), Some(format!("\"{title}\""))].into_iter().flatten().collect::<Vec<_>>().join(" ");
     let url = ticket.get("url").and_then(Value::as_str).filter(|url| !url.is_empty());
-    let cut = js::length(&description) > TICKET_BRIEF_MAX_CHARS;
+    let cut = js::length(&description) > TICKET_BRIEF_MAX_UTF16_UNITS;
     let mut lines = vec![
         String::new(),
         String::new(),
         "## The ticket".to_string(),
         format!("This run delivers ticket {name}{}. Its description when this run started:", url.map(|url| format!(" ({url})")).unwrap_or_default()),
         String::new(),
-        if cut { js::truncate(&description, TICKET_BRIEF_MAX_CHARS).trim_end().to_string() } else { description.clone() },
+        if cut { js::truncate(&description, TICKET_BRIEF_MAX_UTF16_UNITS).trim_end().to_string() } else { description.clone() },
     ];
     if cut {
         lines.push(String::new());
         lines.push(format!(
-            "(The description is cut at {TICKET_BRIEF_MAX_CHARS} characters; {}.)",
+            "(The description is cut at {TICKET_BRIEF_MAX_UTF16_UNITS} characters; {}.)",
             url.map_or_else(|| "the rest is on the ticket".to_string(), |url| format!("read the rest at {url}"))
         ));
     }

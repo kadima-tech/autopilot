@@ -10,7 +10,7 @@ use super::native::{param, plugin_log, project_node, NativeBinding, NativePlugin
 use super::node_kit::{self, bounded, list_field, refused, text, NodeTurn, PendingTurns, UserQuestion, NOT_ASKED};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::project_notes::{file_system_note, update_system_note};
-use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
+use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_UTF16_UNITS};
 use crate::plugin_host::ToolCaller;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 
@@ -23,7 +23,7 @@ const SCAN_EVENT: &str = "debt.scan_requested";
 const ITEMS: &str = "items";
 const CHECKS: &str = "checks";
 const CHECK_LIMIT: usize = 50;
-const DIFF_CHARS: usize = 16_000;
+const DIFF_UTF16_UNITS: usize = 16_000;
 
 const OUTPUT: &str = concat!(
     "Write debt.json and no other file. Its JSON is ",
@@ -258,11 +258,11 @@ pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: 
     let number = payload.get("number").and_then(Value::as_i64);
     let url = text(payload, "url");
     let transcript = match &workstream_id {
-        Some(id) => workstream_transcript(db, id, TRANSCRIPT_CHARS).await?,
+        Some(id) => workstream_transcript(db, id, TRANSCRIPT_UTF16_UNITS).await?,
         None => String::new(),
     };
     let (diff, diff_error) = match diff {
-        Some(Ok(comparison)) => (clip_middle(comparison.get("patch").and_then(Value::as_str).unwrap_or_default(), DIFF_CHARS), None),
+        Some(Ok(comparison)) => (clip_middle(comparison.get("patch").and_then(Value::as_str).unwrap_or_default(), DIFF_UTF16_UNITS), None),
         Some(Err(error)) => (String::new(), Some(error)),
         None => (String::new(), None),
     };

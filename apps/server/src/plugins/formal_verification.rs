@@ -15,7 +15,7 @@ use crate::domain::formal_models::{
     FORMAL_PLUGIN_ID, REGISTRY_PATH,
 };
 use crate::domain::hosted_commands::Reach;
-use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_CHARS};
+use crate::domain::workstream_transcript::{clip_middle, workstream_transcript, TRANSCRIPT_UTF16_UNITS};
 use crate::plugin_host::ToolCaller;
 
 pub const AFTER_RUN_AGENT: &str = "autopilot.formal-verification/after-run";
@@ -30,7 +30,7 @@ const CANDIDATES: &str = "candidates";
 const REGISTRIES: &str = "registries";
 const STATEGRAPHS: &str = "stategraphs";
 const CHECK_LIMIT: usize = 50;
-const DIFF_CHARS: usize = 16_000;
+const DIFF_UTF16_UNITS: usize = 16_000;
 const PATHS_SHOWN: usize = 300;
 
 const OUTPUT: &str = concat!(
@@ -300,7 +300,7 @@ pub async fn queue_change(
     let url = text(payload, "url");
     let base = text(payload, "base").unwrap_or_else(|| "main".into());
     let transcript = match &workstream_id {
-        Some(id) => workstream_transcript(db, id, TRANSCRIPT_CHARS / 2).await?,
+        Some(id) => workstream_transcript(db, id, TRANSCRIPT_UTF16_UNITS / 2).await?,
         None => String::new(),
     };
     let objective = [
@@ -326,7 +326,7 @@ pub async fn queue_change(
         )
     });
     instructions.push(match diff {
-        Some(Ok(_)) if !patch.is_empty() => format!("Code changes (diff of the change request):\n{}", clip_middle(&patch, DIFF_CHARS)),
+        Some(Ok(_)) if !patch.is_empty() => format!("Code changes (diff of the change request):\n{}", clip_middle(&patch, DIFF_UTF16_UNITS)),
         Some(Err(error)) => format!("The diff could not be read ({error}); read it from the checkout and say so in couldNotInspect if you cannot."),
         _ => "No diff was supplied; read it from the checkout.".to_string(),
     });

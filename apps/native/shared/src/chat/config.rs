@@ -1,8 +1,7 @@
 use crate::de;
 use serde_json::Value;
 
-pub const CONFIGURATION_MASK: &str = "••••••••";
-pub const MAX_CONFIGURATION_VALUE: usize = 16 * 1024;
+pub use autopilot_contracts::configuration::{CONFIGURATION_MASK, MAX_CONFIGURATION_VALUE};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ConfigurationScope {

@@ -10,6 +10,8 @@ use crate::config::Config;
 use crate::lock::{is_process_alive, DataDirLock};
 
 const POOL_SIZE: u32 = 10;
+const LISTENER_CONNECTIONS: usize = 3;
+const TOOL_CONNECTIONS: usize = 6;
 
 pub const NATIVE_DIR: &str = "pgdata-native";
 pub const WASM_DIR: &str = "pgdata";
@@ -61,7 +63,7 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     crate::pglite_runtime::repair();
     let mut options = MultiProcessOptions {
         max_connections: 1,
-        extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
+        extra_connections: POOL_SIZE as usize + LISTENER_CONNECTIONS + TOOL_CONNECTIONS,
         ..MultiProcessOptions::default()
     };
     if std::env::var("AUTOPILOT_DB_RECOVERY").as_deref() == Ok("1") {

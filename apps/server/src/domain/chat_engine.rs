@@ -23,12 +23,12 @@ use crate::domain::planning_actions::{self, Planning};
 use crate::domain::{board_start, planning_refinement};
 
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
-const STOPPED: &str = "Stopped by user";
+pub(crate) const STOPPED: &str = "Stopped by user";
 const BUSY: &str = "The PM is still responding. Wait or stop this turn before sending another message.";
 const DESIGN_BUSY: &str = "Wait for the design agent to finish before sending another message.";
 const PENDING_WAIT: Duration = Duration::from_secs(10);
 const PENDING_STALE_MS: f64 = 120_000.0;
-const WAITING: &str = "('pending','delivering','failed')";
+use crate::domain::chat::WAITING;
 const ORDER: &str = "(mode = 'steer') desc, position asc, created_at asc, id asc";
 
 pub const ENGINE_SURFACES: &[&str] = &["planning", "breakout", "canvas", "workstream"];

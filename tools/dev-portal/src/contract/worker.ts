@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { runtimeFingerprint } from "./crypto";
 import type { Contract } from "./harness";
 
-export const SEEDED_RUNTIME = { id: "rt_local", token: "dev-local-token" } as const;
+const seed = JSON.parse(readFileSync(new URL("../../../../crates/contracts/data/database/seed-project.json", import.meta.url), "utf8"));
+export const SEEDED_RUNTIME: { id: string; token: string } = { id: seed.runtime.id, token: seed.runtime.token };
 
 export interface Lease {
   type: "lease";

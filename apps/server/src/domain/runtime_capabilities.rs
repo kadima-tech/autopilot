@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use autopilot_contracts::harnesses::harness_definitions;
 use serde_json::{Map, Value};
 
-const SCRIPTED: &str = "scripted";
+use autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER as SCRIPTED;
 
 pub fn offered_capabilities(reported: &Value) -> Map<String, Value> {
     let parsed = crate::db::stored_json(reported);

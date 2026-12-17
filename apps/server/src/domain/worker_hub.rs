@@ -3,10 +3,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
+use autopilot_contracts::database::seed_project;
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_NOTIFY_CHANNEL};
-use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
+use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, DUPLICATE_RUNTIME_CLOSE, HARNESS_INSTALL_TIMEOUT, HEARTBEAT_MS, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -28,16 +29,14 @@ use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
 const DUPLICATE_PING: Duration = Duration::from_secs(3);
-const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
 const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
-const HEARTBEAT_MS: u64 = 5000;
 const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
-const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
+const ANSWER_GRACE: Duration = Duration::from_secs(15);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -149,7 +148,7 @@ impl State {
     }
 
     fn preferred(&self) -> Option<(String, u64)> {
-        self.open("rt_local").or_else(|| {
+        self.open(&seed_project().runtime.id).or_else(|| {
             self.live
                 .iter()
                 .filter(|(_, live)| self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
@@ -493,7 +492,7 @@ impl WorkerHub {
         if open.is_empty() {
             return Ok(Vec::new());
         }
-        open.sort_by_key(|(id, since, _)| (id != "rt_local", *since));
+        open.sort_by_key(|(id, since, _)| (*id != seed_project().runtime.id, *since));
         let ids: Vec<&str> = open.iter().map(|(id, ..)| id.as_str()).collect();
         let rows: Vec<(String, Option<String>, Option<String>)> =
             sqlx::query_as("select id, name, public_key from runtimes where id = any($1)").bind(&ids).fetch_all(&self.db).await?;
@@ -1359,7 +1358,7 @@ impl WorkerHub {
                 "op": request.op, "kind": request.kind, "image": request.image, "args": request.args, "timeoutMs": request.timeout_ms,
             })
         };
-        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let wait = Duration::from_millis(request.timeout_ms) + ANSWER_GRACE;
         let timeout_detail = format!("The computer did not answer desktop {} within {seconds} seconds.", request.op);
         self.request_runtime(conn, request.runtime_id, &format!("running desktop {}", request.op), wait, timeout_detail, message).await
     }
@@ -1371,7 +1370,7 @@ impl WorkerHub {
             let first = || state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn, live.mode));
             match request.runtime_id.and_then(open) {
                 Some(found) => Some((found, true)),
-                None => open("rt_local").or_else(first).map(|found| (found, false)),
+                None => open(&seed_project().runtime.id).or_else(first).map(|found| (found, false)),
             }
         };
         let Some(((target_id, conn, mode), own)) = target else {
@@ -1453,8 +1452,8 @@ impl WorkerHub {
             Some(runtime_id),
             &format!("installing {harness_id}"),
             "",
-            HARNESS_INSTALL_TIMEOUT,
-            "The computer did not finish installing the harness within 10 minutes. Check its worker log.",
+            HARNESS_INSTALL_TIMEOUT + ANSWER_GRACE,
+            &format!("The computer did not finish installing the harness within {} minutes. Check its worker log.", HARNESS_INSTALL_TIMEOUT.as_secs() / 60),
             |request_id| json!({ "type": "harness.install", "requestId": request_id, "harnessId": harness_id }),
         )
         .await
@@ -1515,7 +1514,7 @@ impl WorkerHub {
             }
             message
         };
-        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let wait = Duration::from_millis(request.timeout_ms) + ANSWER_GRACE;
         let timeout_detail = format!("The computer did not answer within {seconds} seconds.");
         let progress = request.progress.map(|lines| -> Progress {
             Arc::new(move |line| {

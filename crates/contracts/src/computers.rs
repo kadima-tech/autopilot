@@ -261,6 +261,8 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
     computers
 }
 
+pub const MACHINE_HEADER: &str = "x-autopilot-machine";
+
 pub const DEFAULT_AGENTS_PER_COMPUTER: i64 = 4;
 pub const MAX_AGENTS_PER_COMPUTER: i64 = 64;
 

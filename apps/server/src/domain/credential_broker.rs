@@ -2,7 +2,7 @@ use autopilot_contracts::credential_broker::{
     broker_provider_defaults, is_subscription_harness, reconnect_instruction, reconnect_reason_label, subscription_harness_name,
     subscription_harnesses, BillingEvidence, BillingMode, BrokerAccountStatus, BrokerAccountView, BrokerHarnessView, BrokerSettingsView,
 };
-use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, sealed_box_public_key_for, CredentialCiphertext};
+use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, is_vault_key, sealed_box_public_key_for, CredentialCiphertext};
 use autopilot_contracts::js;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
@@ -28,8 +28,7 @@ const ACCOUNT_COLUMNS: &str = "id, profile_id, harness_id, display_name, account
 /// A 32-byte base64url key from `AUTOPILOT_BROKER_SECRET_KEY` (or `_FILE`), never a database column.
 fn broker_secret_key() -> Option<String> {
     let secret = auth::secret(&|name| std::env::var(name).ok(), "AUTOPILOT_BROKER_SECRET_KEY").ok().flatten()?;
-    let shaped = secret.len() == 43 && secret.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    shaped.then_some(secret)
+    is_vault_key(&secret).then_some(secret)
 }
 
 fn broker_public_key() -> Option<String> {

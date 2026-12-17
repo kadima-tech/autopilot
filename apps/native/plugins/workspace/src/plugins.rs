@@ -2,7 +2,7 @@ use crate::{has_code, Section, Shared, PLUGIN};
 use autopilot_kit::panel::{empty, panel, prose};
 use autopilot_shared::layout::{InstalledPlugin, PluginSource};
 use autopilot_shared::layout_edit::missing_here;
-use autopilot_shared::local_plugins::{self, LAUNCH_COMMAND, RELAUNCH_EXIT_CODE};
+use autopilot_shared::local_plugins::{self, LAUNCH_COMMAND, RESTART_EXIT_CODE};
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{mono, Banner, Button, Checkbox, Field, Tag, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, SharedString, Window};
@@ -98,7 +98,7 @@ impl PluginSettings {
             .ok_or_else(|| "This computer has no folder to keep the approval in.".to_owned())
             .and_then(|dir| local_plugins::approve(&dir, &key).map_err(|error| error.to_string()));
         self.here = Some(match recorded {
-            Ok(()) if local_plugins::launched_by_script() => std::process::exit(RELAUNCH_EXIT_CODE),
+            Ok(()) if local_plugins::launched_by_script() => std::process::exit(RESTART_EXIT_CODE),
             Ok(()) => Ok(format!(
                 "Approved on this computer. Start the app with `{LAUNCH_COMMAND}` to build the plugin in."
             )),

@@ -248,7 +248,7 @@ async fn serve() -> i32 {
         let updating = shared.clone();
         tokio::spawn(async move {
             self_update::idle_with_update(updating.clone(), file).await;
-            shut_down(&updating, self_update::UPDATE_EXIT_CODE).await;
+            shut_down(&updating, autopilot_platform::RESTART_EXIT_CODE).await;
         });
     }
     let reporting = shared.clone();

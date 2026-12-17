@@ -3,6 +3,7 @@ use autopilot_contracts::agent_threads::AGENT_REPLY_EVENT;
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
+use autopilot_contracts::worker::LeaseCompletionStatus;
 use autopilot_contracts::supervisor::{supervisor_status_text, SupervisorOverview, SUPERVISOR_ID};
 use autopilot_contracts::tools::LeaseToolGrant;
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
@@ -28,7 +29,7 @@ use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, vo
 
 pub const SUPERVISOR: &str = "supervisor";
 pub const BUSY: &str = "The supervisor is routing your message.";
-const STOPPED: &str = "Stopped by user";
+use crate::domain::chat_engine::STOPPED;
 const RECOVERED: &str = "The platform restarted while the supervisor was responding. Ask again.";
 const EXPIRED: &str = "Supervisor runtime stopped heartbeating. Ask again.";
 const NO_AGENT: &str = "No usable supervisor agent is available. Showing the sourced portfolio report instead.";
@@ -370,7 +371,7 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
         let (profile_id, profile) = match check_planning_access(db, &policy, &adapter, account.as_deref(), &configured).await? {
             Ok(found) => found,
             Err(error) => {
-                finish(hub, &turn_id, "failed", "", Some(&error)).await?;
+                finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(&error)).await?;
                 continue;
             }
         };
@@ -403,7 +404,7 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
         match leased.await {
             Ok(lease) => return Ok(Some(lease)),
             Err(err) => {
-                finish(hub, &turn_id, "failed", "", Some(&format!("Error: {err}"))).await?;
+                finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(&format!("Error: {err}"))).await?;
                 return Err(err);
             }
         }
@@ -517,11 +518,11 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
                 .await?;
             let scoped = data_of(&turn)["projectIds"].as_array().cloned().unwrap_or_default();
             if scoped.iter().any(|id| !id.as_str().is_some_and(|id| visible.iter().any(|known| known == id))) {
-                finish(hub, &turn_id, "failed", "", Some(ACCESS_CHANGED_ANSWER)).await?;
+                finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(ACCESS_CHANGED_ANSWER)).await?;
             } else {
-                let status = js::to_string(message.get("status")).unwrap_or_default();
+                let status = js::to_string(message.get("status")).and_then(|status| LeaseCompletionStatus::from_wire(&status)).unwrap_or(LeaseCompletionStatus::Failed);
                 let summary = js::to_string(message.get("summary")).unwrap_or_default();
-                finish(hub, &turn_id, &status, &summary, js::to_string(message.get("error")).as_deref()).await?;
+                finish(hub, &turn_id, status, &summary, js::to_string(message.get("error")).as_deref()).await?;
             }
             Ok(Handled::Completed(ChatSurface::Supervisor, chat_id))
         }
@@ -545,13 +546,13 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
 }
 
 
-pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<()> {
+pub async fn finish(hub: &WorkerHub, turn_id: &str, status: LeaseCompletionStatus, summary: &str, error: Option<&str>) -> Result<()> {
     let db = hub.db();
     let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };
     let Some(turn) = turn_store::finish_turn(&mut *db.acquire().await?, turn_id, &ending).await? else { return Ok(()) };
     let chat_id = text(&turn, "chat_id").unwrap_or_default();
     let mut via = None;
-    if chat_id == VOICE_CHAT_ID && status != "cancelled" {
+    if chat_id == VOICE_CHAT_ID && status != LeaseCompletionStatus::Cancelled {
         let agent: f64 = sqlx::query_scalar(
             "select (floor(extract(epoch from finished_at) * 1000) - floor(extract(epoch from created_at) * 1000))::float8 from chat_turns where id=$1",
         )
@@ -573,8 +574,8 @@ pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str,
         via = Some(said);
     }
     let said = match status {
-        "completed" => Some(summary.to_string()).filter(|summary| !summary.is_empty()),
-        "failed" if via.is_some() => voice::spoken_turn_failure(&text(&turn, "adapter").unwrap_or_default(), error),
+        LeaseCompletionStatus::Completed => Some(summary.to_string()).filter(|summary| !summary.is_empty()),
+        LeaseCompletionStatus::Failed if via.is_some() => voice::spoken_turn_failure(&text(&turn, "adapter").unwrap_or_default(), error),
         _ => None,
     };
     if let Some(said) = said {
@@ -595,14 +596,14 @@ pub async fn cancel(hub: &WorkerHub, turn_id: &str) -> Result<Option<(String, Op
     let runtime: Option<Option<String>> =
         sqlx::query_scalar("select runtime_id from chat_turns where id=$1 and surface='supervisor' and status in ('queued','running')").bind(turn_id).fetch_optional(hub.db()).await?;
     let Some(runtime) = runtime else { return Ok(None) };
-    finish(hub, turn_id, "cancelled", "", Some(STOPPED)).await?;
+    finish(hub, turn_id, LeaseCompletionStatus::Cancelled, "", Some(STOPPED)).await?;
     Ok(Some((turn_id.to_string(), runtime)))
 }
 
 pub async fn recover(hub: &WorkerHub) -> Result<usize> {
     let running = turn_store::running_turns(hub.db(), SUPERVISOR).await?;
     for turn in &running {
-        finish(hub, &turn.id, "failed", "", Some(RECOVERED)).await?;
+        finish(hub, &turn.id, LeaseCompletionStatus::Failed, "", Some(RECOVERED)).await?;
     }
     Ok(running.len())
 }
@@ -610,7 +611,7 @@ pub async fn recover(hub: &WorkerHub) -> Result<usize> {
 pub async fn expire(hub: &WorkerHub) -> Result<Vec<(String, String)>> {
     let mut ended = Vec::new();
     for turn in turn_store::expired_turns(hub.db(), SUPERVISOR).await? {
-        finish(hub, &turn.id, "failed", "", Some(EXPIRED)).await?;
+        finish(hub, &turn.id, LeaseCompletionStatus::Failed, "", Some(EXPIRED)).await?;
         ended.push((turn.runtime_id.unwrap_or_default(), turn.chat_id));
     }
     Ok(ended)

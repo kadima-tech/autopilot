@@ -672,7 +672,7 @@ pub struct UsageReport {
     pub updated_at: Option<String>,
 }
 
-pub const MACHINE_HEADER: &str = "x-autopilot-machine";
+pub use autopilot_contracts::computers::MACHINE_HEADER;
 
 fn this_machine() -> Option<&'static str> {
     static MACHINE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();

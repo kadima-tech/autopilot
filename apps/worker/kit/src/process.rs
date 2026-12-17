@@ -7,7 +7,7 @@ use tokio::process::Command;
 use tokio::time::{sleep, Instant};
 use tokio_util::sync::CancellationToken;
 
-use crate::buffers::{append_tail, LineBuffer, MAX_STDERR_CHARS};
+use crate::buffers::{append_tail, LineBuffer, MAX_STDERR_BYTES};
 use crate::env::Env;
 
 pub const APPROVAL_WAIT_MS: u64 = 25 * 60 * 1000;
@@ -183,7 +183,7 @@ pub async fn stream_process(
                 Ok(n) => {
                     idle.as_mut().reset(Instant::now() + limits.idle);
                     let text = String::from_utf8_lossy(&err_buf[..n]).into_owned();
-                    append_tail(&mut stderr, &text, MAX_STDERR_CHARS);
+                    append_tail(&mut stderr, &text, MAX_STDERR_BYTES);
                     if let Some(handler) = on_stderr.as_mut() {
                         handler(&text);
                     }

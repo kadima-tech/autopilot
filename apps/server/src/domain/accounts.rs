@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use autopilot_contracts::accounts::{is_configured_account, AccountKind, AccountState, AccountStatus, AccountView};
 use autopilot_contracts::credential_broker::BillingMode;
+use autopilot_contracts::worker::LeaseCompletionStatus;
 use autopilot_contracts::harnesses::{harness_credential_methods, harness_definition, harness_short_name, CredentialStorage};
 use sqlx::{PgPool, Row};
 
@@ -185,11 +186,11 @@ pub fn is_credential_rejection(error: Option<&str>) -> bool {
     error.is_some_and(|error| error.to_lowercase().contains("credential rejected:"))
 }
 
-pub async fn note_credential_outcome(conn: &mut sqlx::PgConnection, profile_id: Option<&str>, status: &str, error: Option<&str>) -> sqlx::Result<()> {
+pub async fn note_credential_outcome(conn: &mut sqlx::PgConnection, profile_id: Option<&str>, status: LeaseCompletionStatus, error: Option<&str>) -> sqlx::Result<()> {
     let Some(profile_id) = profile_id else { return Ok(()) };
-    if status == "failed" && is_credential_rejection(error) {
+    if status == LeaseCompletionStatus::Failed && is_credential_rejection(error) {
         sqlx::query("update harness_profiles set credential_rejected_at = now() where id = $1").bind(profile_id).execute(conn).await?;
-    } else if status == "completed" {
+    } else if status == LeaseCompletionStatus::Completed {
         sqlx::query("update harness_profiles set credential_rejected_at = null where id = $1 and credential_rejected_at is not null")
             .bind(profile_id)
             .execute(conn)

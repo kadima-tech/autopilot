@@ -1116,6 +1116,14 @@ fn a_dev_build_is_a_prerelease_with_the_marker_a_checksum_and_its_asset() {
 }
 
 #[test]
+fn the_release_script_writes_the_marker_the_server_reads() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/native-release.mjs");
+    let text = std::fs::read_to_string(&script).unwrap();
+    let declared = format!("const DEV_BUILD_MARKER = {};", serde_json::to_string(DEV_BUILD_MARKER).unwrap());
+    assert!(text.contains(&declared), "{} must declare `{declared}`", script.display());
+}
+
+#[test]
 fn the_newest_dev_build_is_the_highest_build_number_not_the_first_listed() {
     let newest = newest_dev_build(&[release(4), release(9), release(7), json!({ "tag_name": "v2", "prerelease": false })]).unwrap();
     assert_eq!((newest["build"].as_i64(), newest["version"].as_str(), newest["commit"].as_str()), (Some(9), Some("0.1.9"), Some("c9")));
