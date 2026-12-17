@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 use autopilot_contracts::runtime_identity::runtime_fingerprint;

@@ -25,3 +25,6 @@ unicode-segmentation = "1"
 zeroize = "1"
 ureq = { version = "2.12", default-features = false, features = ["json", "tls", "native-certs"] }
 vt100 = "0.18"
+
+[lints]
+workspace = true

@@ -214,12 +214,14 @@ pub mod apple {
         if !usage_described() {
             return Err(Failure::DictationUnavailable(NOT_BUNDLED.into()));
         }
+        // SAFETY: a class getter with no arguments.
         let mut status = unsafe { SFSpeechRecognizer::authorizationStatus() };
         if status == SFSpeechRecognizerAuthorizationStatus::NotDetermined {
             let (answer, answered) = channel();
             let handler = RcBlock::new(move |status: SFSpeechRecognizerAuthorizationStatus| {
                 let _ = answer.send(status);
             });
+            // SAFETY: the framework copies the block, which only sends on a channel.
             unsafe { SFSpeechRecognizer::requestAuthorization(&handler) };
             status = answered
                 .recv_timeout(DECIDE_WITHIN)
@@ -235,6 +237,7 @@ pub mod apple {
     pub fn transcribe(wav: &Path) -> Result<String, Failure> {
         authorize()?;
         let no_english = || Failure::DictationUnavailable(NO_ENGLISH.into());
+        // SAFETY: a freshly allocated recogniser initialised with a valid locale.
         let recognizer = unsafe {
             SFSpeechRecognizer::initWithLocale(
                 SFSpeechRecognizer::alloc(),
@@ -242,13 +245,16 @@ pub mod apple {
             )
         }
         .ok_or_else(no_english)?;
+        // SAFETY: a plain getter on a live recogniser.
         if !unsafe { recognizer.supportsOnDeviceRecognition() } {
             return Err(no_english());
         }
+        // SAFETY: a plain getter on a live recogniser.
         if !unsafe { recognizer.isAvailable() } {
             return Err(Failure::DictationOff);
         }
         let path = NSString::from_str(&wav.to_string_lossy());
+        // SAFETY: a freshly allocated request initialised with a valid file URL.
         let request = unsafe {
             SFSpeechURLRecognitionRequest::initWithURL(
                 SFSpeechURLRecognitionRequest::alloc(),
@@ -259,7 +265,8 @@ pub mod apple {
         let handler = RcBlock::new(
             move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
                 // SAFETY: the framework passes valid objects or null, alive for the call.
-                if let Some(error) = unsafe { error.as_ref() } {
+                let (error, result) = unsafe { (error.as_ref(), result.as_ref()) };
+                if let Some(error) = error {
                     let _ = answer.send(if error.code() == NO_SPEECH {
                         Ok(String::new())
                     } else {
@@ -269,14 +276,17 @@ pub mod apple {
                             &error.localizedDescription().to_string(),
                         ))
                     });
-                } else if let Some(result) = unsafe { result.as_ref() } {
+                } else if let Some(result) = result {
+                    // SAFETY: plain getters on a live result object, called on the recogniser's queue that delivered it.
                     if unsafe { result.isFinal() } {
+                        // SAFETY: plain getters on a live result object, called on the recogniser's queue that delivered it.
                         let text = unsafe { result.bestTranscription().formattedString() };
                         let _ = answer.send(Ok(text.to_string()));
                     }
                 }
             },
         );
+        // SAFETY: the request, recogniser, queue and handler are live, and the framework retains them for the task.
         let task = unsafe {
             request.setRequiresOnDeviceRecognition(true);
             request.setShouldReportPartialResults(false);
@@ -288,6 +298,7 @@ pub mod apple {
             Ok(Ok(text)) => Ok(text.trim().to_owned()),
             Ok(Err(failure)) => Err(failure),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                // SAFETY: cancelling a live recognition task is allowed at any point.
                 unsafe { task.cancel() };
                 Err(Failure::Transcription(
                     "the recogniser did not answer in 30 seconds".into(),

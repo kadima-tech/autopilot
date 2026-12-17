@@ -568,7 +568,7 @@ impl Matcher<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct piece of the backtracking matcher's repeat state")]
     #[expect(clippy::if_same_then_else, reason = "the operand order decides lazy or greedy matching")]
     fn repeat(
         &self,

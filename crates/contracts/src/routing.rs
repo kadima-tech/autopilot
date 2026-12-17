@@ -360,7 +360,7 @@ fn field(key: &str, label: &str, kind: RoutingConfigFieldKind) -> RoutingConfigF
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the node kind descriptor")]
 fn descriptor(
     id: &str,
     label: &str,

@@ -3004,7 +3004,7 @@ fn unique_account_name(wanted: &str, taken: &[&str]) -> String {
         .unwrap_or_else(|| wanted.to_owned())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the stored broker credential")]
 fn store_broker_credential(
     client: &ApiClient,
     state: &VaultState,

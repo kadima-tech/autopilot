@@ -21,3 +21,6 @@ wasmtime-wasi-http = "51"
 
 [dev-dependencies]
 libc = "0.2"
+
+[lints]
+workspace = true

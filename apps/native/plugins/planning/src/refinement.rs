@@ -329,7 +329,7 @@ impl PlanningScreen {
         if primary { button.primary() } else { button }.into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct property of the request button")]
     fn request_button(
         &self,
         id: impl Into<SharedString>,

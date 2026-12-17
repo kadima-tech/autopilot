@@ -191,7 +191,9 @@ const VOLUME_SYSTEM_DIRS: [&str; 4] = [".fseventsd", ".Spotlight-V100", ".Trashe
 fn statfs(path: &Path) -> Option<libc::statfs> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: libc::statfs is plain integers and byte arrays, for which all-zero is valid.
     let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: path is a NUL-terminated CString and stat a live local.
     (unsafe { libc::statfs(path.as_ptr(), &mut stat) } == 0).then_some(stat)
 }
 
@@ -199,6 +201,7 @@ fn filesystem(path: &Path) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let stat = statfs(path)?;
+        // SAFETY: statfs fills f_fstypename with a NUL-terminated name.
         let name = unsafe { std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()) };
         Some(name.to_string_lossy().into_owned())
     }
@@ -247,10 +250,12 @@ fn used_bytes(mount_point: &Path) -> Option<u64> {
             bytes: libc::off_t,
         }
         let path = std::ffi::CString::new(mount_point.as_os_str().as_bytes()).ok()?;
+        // SAFETY: libc::attrlist is plain integers, for which all-zero is valid.
         let mut request: libc::attrlist = unsafe { std::mem::zeroed() };
         request.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
         request.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_SPACEUSED;
         let mut reply = SpaceUsed { length: 0, bytes: 0 };
+        // SAFETY: path is a NUL-terminated CString, and reply is a live buffer of the size passed in.
         let status = unsafe { libc::getattrlist(path.as_ptr(), (&raw mut request).cast(), (&raw mut reply).cast(), std::mem::size_of::<SpaceUsed>(), 0) };
         (status == 0).then_some(reply.bytes).and_then(|bytes| u64::try_from(bytes).ok())
     }

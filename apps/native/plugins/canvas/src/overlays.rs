@@ -45,7 +45,7 @@ impl CanvasScreen {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to laying out one frame's sheet")]
     fn sheet_at(
         &self,
         canvas: &Canvas,
@@ -95,7 +95,7 @@ impl CanvasScreen {
         self.sheet_with(canvas, frame, (width, height), mode, key, Some(on_element), window)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to laying out one frame's sheet")]
     pub(super) fn sheet_with(
         &self,
         canvas: &Canvas,

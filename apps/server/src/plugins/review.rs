@@ -326,7 +326,7 @@ struct Settled {
     returning: Option<ReviewRound>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to settling the review decision")]
 async fn settle(
     ports: &impl ReviewPorts,
     record: ReviewDecisionRecord,

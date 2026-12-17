@@ -37,6 +37,15 @@ members = [
     "apps/native/engineering",
 ]
 
+[workspace.lints.rust]
+# objc 0.2's msg_send! expands to a cfg on a `cargo-clippy` feature.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
+
+[workspace.lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+
 [workspace.package]
 edition = "2021"
 rust-version = "1.90"

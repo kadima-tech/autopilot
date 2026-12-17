@@ -592,7 +592,7 @@ async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, reques
     Ok(proposal_answer(&action_id, automatic, outcome))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct part of the failed delegation record")]
 async fn fail_unstarted_delegation(
     db: &PgPool,
     c: &Conversation,

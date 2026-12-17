@@ -119,7 +119,7 @@ fn change_ref(number: Option<i64>) -> Option<String> {
     number.map(|number| format!("PR #{number}"))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the work stage")]
 fn stage(
     kind: WorkStageKind,
     title: &str,

@@ -200,7 +200,7 @@ fn report_tool(ctx: &AdapterContext, tools: &mut ToolCalls, tool: CodexToolItem,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct option of the codex invocation")]
 async fn run_subscription(
     ctx: &AdapterContext,
     binary: String,

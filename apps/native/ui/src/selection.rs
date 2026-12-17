@@ -210,7 +210,7 @@ pub struct SelectableText {
 }
 
 impl SelectableText {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the selectable text element")]
     pub fn new(
         element_id: impl Into<ElementId>,
         block_id: impl Into<SharedString>,

@@ -1417,7 +1417,7 @@ pub fn chat_row_from_planning_event(event: &PlanningEvent) -> ChatEventRow {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct planning source projected into chat entries")]
 pub fn chat_entries_from_planning(
     events: &[PlanningEvent],
     actions: &[PlanningAction],

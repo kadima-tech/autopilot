@@ -163,7 +163,7 @@ async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct part of the design lease grant")]
 async fn grant(
     db: &PgPool,
     context: &DesignLeaseContext<'_>,

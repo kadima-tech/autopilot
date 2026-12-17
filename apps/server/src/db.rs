@@ -45,8 +45,7 @@ async fn stop_orphan_postmaster(dir: &Path) {
         return;
     }
     eprintln!("[server] stopping the database process (pid {pid}) a previous server left running");
-    // SIGINT is Postgres' fast shutdown: it rolls back open transactions and exits cleanly.
-    // SAFETY: plain signal delivery to a pid we just checked.
+    // SAFETY: plain signal delivery to a pid we just checked; SIGINT is Postgres' fast shutdown.
     unsafe { libc::kill(pid, libc::SIGINT) };
     for _ in 0..100 {
         if !is_process_alive(pid) {

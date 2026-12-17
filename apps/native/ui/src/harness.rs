@@ -173,6 +173,7 @@ pub fn mouse(view: usize, x: f64, y: f64, phase: MousePhase) -> Result<(), Strin
     use objc::{msg_send, sel, sel_impl};
 
     let view = view as *mut Object;
+    // SAFETY: view is the live NSView from content_view, and AppKit is driven on the main thread.
     unsafe {
         let ns_window: *mut Object = msg_send![view, window];
         if ns_window.is_null() {
@@ -225,6 +226,7 @@ pub fn scroll(view: usize, x: f64, y: f64, dy: f32) -> Result<(), String> {
     use objc::{msg_send, sel, sel_impl};
 
     let view = view as *mut Object;
+    // SAFETY: view is the live NSView from content_view, and AppKit is driven on the main thread; CGEvent is a single CGEventRef pointer.
     unsafe {
         let ns_window: *mut Object = msg_send![view, window];
         if ns_window.is_null() {
@@ -277,6 +279,7 @@ fn keep_on_top(window: &Window) {
     use objc::{msg_send, sel, sel_impl};
     const FLOATING_WINDOW_LEVEL: isize = 3;
     if let Ok(view) = content_view(window) {
+        // SAFETY: view is the live NSView of this window, and AppKit is driven on the main thread.
         unsafe {
             let ns_window: *mut Object = msg_send![view as *mut Object, window];
             if !ns_window.is_null() {

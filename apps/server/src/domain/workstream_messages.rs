@@ -24,7 +24,7 @@ fn image_inputs(attachments: &[Value]) -> Vec<ImageInput> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the workstream message")]
 pub async fn message_workstream(
     hub: &WorkerHub,
     workstream_id: &str,

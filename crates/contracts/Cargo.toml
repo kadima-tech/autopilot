@@ -30,3 +30,6 @@ docs = ["dep:inventory"]
 [[bin]]
 name = "contracts-docs"
 required-features = ["docs"]
+
+[lints]
+workspace = true

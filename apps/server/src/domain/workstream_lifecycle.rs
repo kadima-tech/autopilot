@@ -302,7 +302,7 @@ async fn changed_paths(host: &PluginHost, provider: &Provider, remote_url: &str,
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the published change event")]
 async fn publish_change_event(
     reach: &Reach<'_>,
     kind: &str,

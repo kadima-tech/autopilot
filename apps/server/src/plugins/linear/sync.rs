@@ -195,7 +195,7 @@ pub(super) async fn sync_integration_capped(
     Ok(summary.json(PROVIDER, integration_id, &owner))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to syncing one issue")]
 async fn sync_one(db: &PgPool, client: &LinearClient<'_>, config: &LinearConfig, states: &[State], existing: &Row, issue: &Issue, remote_status: &str, summary: &mut Summary) -> Result<()> {
     let snapshot = stored_object(existing.get("sync_state").cloned());
     let local_now = local_values(existing);

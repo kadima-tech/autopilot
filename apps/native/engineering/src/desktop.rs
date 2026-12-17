@@ -136,6 +136,7 @@ mod macos {
     impl MenuTarget {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(());
+            // SAFETY: this is a freshly allocated MenuTarget, and NSObject's init returns it initialised.
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -186,6 +187,7 @@ mod macos {
     impl NotificationDelegate {
         fn new() -> Retained<Self> {
             let this = Self::alloc().set_ivars(());
+            // SAFETY: this is a freshly allocated NotificationDelegate, and NSObject's init returns it initialised.
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -234,6 +236,7 @@ mod macos {
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
             if !granted.as_bool() {
+                // SAFETY: the framework passes a valid NSError or null, alive for the call.
                 let reason = unsafe { error.as_ref() }
                     .map(|error| error.localizedDescription().to_string())
                     .unwrap_or_else(|| "turned off in System Settings".to_owned());
@@ -334,6 +337,7 @@ mod macos {
         action: Option<objc2::runtime::Sel>,
         target: &MenuTarget,
     ) -> Retained<NSMenuItem> {
+        // SAFETY: a freshly allocated item initialised on the main thread with a valid title, key equivalent and selector.
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
                 NSMenuItem::alloc(mtm),
@@ -343,6 +347,7 @@ mod macos {
             )
         };
         if action.is_some() {
+            // SAFETY: the target is retained by the tray for the app's lifetime and implements the item's selector.
             unsafe { item.setTarget(Some(target as &AnyObject)) };
         }
         item
@@ -368,6 +373,7 @@ mod macos {
                 None,
             );
             let done = RcBlock::new(|error: *mut NSError| {
+                // SAFETY: the framework passes a valid NSError or null, alive for the call.
                 if let Some(error) = unsafe { error.as_ref() } {
                     eprintln!(
                         "[native] could not show a notification: {}",
