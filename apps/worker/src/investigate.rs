@@ -1,5 +1,3 @@
-//! Runs an approved `investigate.exec` outside any checkout; output is redacted and capped, and a grant credential that does not open stops the command.
-
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -19,7 +17,6 @@ fn running() -> &'static Mutex<HashMap<String, oneshot::Sender<()>>> {
     RUNNING.get_or_init(Default::default)
 }
 
-/// False when none has that id.
 pub fn stop(request_id: &str) -> bool {
     let sender = running().lock().unwrap_or_else(|p| p.into_inner()).remove(request_id);
     sender.is_some_and(|sender| sender.send(()).is_ok())
@@ -68,7 +65,6 @@ async fn pump(pipe: impl AsyncRead + Unpin, buffer: Arc<Mutex<String>>, on_line:
             let mut text = buffer.lock().unwrap_or_else(|p| p.into_inner());
             text.push_str(&line);
             text.push('\n');
-            // Keep memory bounded on a long watch: only the tail is answered.
             if text.len() > INVESTIGATION_OUTPUT_LIMIT * 4 {
                 let cut = text.len() - INVESTIGATION_OUTPUT_LIMIT * 2;
                 let cut = (cut..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
@@ -84,7 +80,6 @@ async fn pump(pipe: impl AsyncRead + Unpin, buffer: Arc<Mutex<String>>, on_line:
 #[cfg(unix)]
 fn kill_group(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
-        // The command runs in its own process group: end what it started too.
         unsafe {
             libc::kill(-(pid as i32), libc::SIGKILL);
         }
@@ -97,7 +92,6 @@ fn kill_group(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
 }
 
-/// `Err` says why a credential did not open.
 fn open_credentials(request: &InvestigateExec, vault_key: Option<&str>) -> Result<Vec<(String, String)>, String> {
     let credentials = request.credentials.as_deref().unwrap_or_default();
     if credentials.is_empty() {
@@ -175,7 +169,6 @@ pub async fn handle(request: &InvestigateExec, vault_key: Option<&str>, progress
         let _ = child.wait().await;
     }
     running().lock().unwrap_or_else(|p| p.into_inner()).remove(id);
-    // The pipes close once the process group is gone; never wait long for them.
     let _ = tokio::time::timeout(Duration::from_secs(2), async {
         let _ = stdout.await;
         let _ = stderr.await;

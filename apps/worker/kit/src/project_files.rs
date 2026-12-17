@@ -1,5 +1,3 @@
-//! Kept in the worktree's own git dir, never the checkout; staging and the pre-push check read it so restored files are never committed.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +8,6 @@ const STATE_FILE: &str = "autopilot-project-files.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordedProjectFile {
-    /// Relative to the worktree, `/`-separated.
     pub path: String,
     pub blob: String,
 }
@@ -31,7 +28,6 @@ pub async fn recorded_project_files(worktree: &Path) -> Vec<RecordedProjectFile>
     serde_json::from_slice::<State>(&raw).map(|state| state.files).unwrap_or_default()
 }
 
-/// An empty record removes the file.
 pub async fn record_project_files(worktree: &Path, files: &[RecordedProjectFile]) -> anyhow::Result<()> {
     let path = state_path(worktree).await.ok_or_else(|| anyhow::anyhow!("the worktree has no git directory to record its project files in"))?;
     if files.is_empty() {

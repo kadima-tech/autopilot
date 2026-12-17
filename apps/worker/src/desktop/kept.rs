@@ -1,5 +1,3 @@
-//! A workstream's kept desktop: suspended when a run ends, deleted on release, past [`MAX_KEPT_DESKTOPS`] or on restart; only the worker knows the screen's password.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,7 +11,6 @@ use serde_json::{json, Value};
 
 use super::{destroy, done, linux, rfb, Desktop, Done, Guest, LINUX_BOOT_TIMEOUT};
 
-/// How long an opened desktop may go unlooked at before it suspends again.
 const IDLE: Duration = Duration::from_secs(120);
 
 const MAX_EVENTS: usize = 200;
@@ -27,7 +24,6 @@ struct Kept {
 struct Slot {
     name: String,
     since: Instant,
-    /// `state` answers `starting` without waiting for it.
     starting: AtomicBool,
     kept: tokio::sync::Mutex<Option<Kept>>,
 }
@@ -37,13 +33,11 @@ fn slots() -> &'static Mutex<HashMap<String, Arc<Slot>>> {
     SLOTS.get_or_init(Default::default)
 }
 
-/// A run still ending when its workstream is released (an archive cancels it) must not keep a desktop behind it.
 fn finished() -> &'static Mutex<std::collections::HashSet<String>> {
     static FINISHED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
     FINISHED.get_or_init(Default::default)
 }
 
-/// A restored workstream is live again, so its desktop is kept once more.
 pub(super) fn reopen(workstream: &str) {
     finished().lock().unwrap_or_else(|p| p.into_inner()).remove(workstream);
 }
@@ -52,12 +46,10 @@ fn slot(workstream: &str) -> Option<Arc<Slot>> {
     slots().lock().unwrap_or_else(|p| p.into_inner()).get(workstream).cloned()
 }
 
-/// A sweep leaves these alone.
 pub(super) fn names() -> Vec<String> {
     slots().lock().unwrap_or_else(|p| p.into_inner()).values().map(|slot| slot.name.clone()).collect()
 }
 
-/// Only when the slot is still the one kept for the workstream.
 async fn discard(workstream: &str, slot: &Arc<Slot>) -> Option<String> {
     {
         let mut slots = slots().lock().unwrap_or_else(|p| p.into_inner());
@@ -70,7 +62,6 @@ async fn discard(workstream: &str, slot: &Arc<Slot>) -> Option<String> {
     Some(slot.name.clone())
 }
 
-/// What cannot be suspended (a macOS guest, or no workstream) is deleted.
 pub(super) async fn keep(workstream: Option<&str>, desktop: Desktop) -> String {
     let name = desktop.name.clone();
     let workstream = workstream.filter(|id| !finished().lock().unwrap_or_else(|p| p.into_inner()).contains(*id));
@@ -120,7 +111,6 @@ pub(super) async fn release(workstreams: &[String]) -> Vec<String> {
     delete(workstreams).await
 }
 
-/// Does not mark them finished (a new run replaces its own).
 pub(super) async fn delete(workstreams: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
     for workstream in workstreams {
@@ -199,7 +189,6 @@ async fn resume(workstream: &str, slot: &Arc<Slot>) -> Result<Done> {
             Ok(done)
         }
         Err(err) => {
-            // A desktop that will not wake is not worth keeping: the next run makes another.
             discard(workstream, slot).await;
             Err(anyhow!("the kept desktop could not be opened and was deleted: {}", autopilot_worker_kit::error_text(&err)))
         }
@@ -220,7 +209,6 @@ async fn resume_desktop(slot: &Arc<Slot>) -> Result<Done> {
     let (vnc, gateway) = runtime.endpoint(&name, &password).await?;
     runtime.wait_ready(&name, &vnc, LINUX_BOOT_TIMEOUT).await?;
     if runtime.restarts_on_resume() {
-        // Best effort: what the agent had open opens again.
         let reopen = format!("[ ! -f \"{file}\" ] || sh \"{file}\"", file = linux::REOPEN_FILE);
         let _ = runtime.exec(&name, &reopen, Duration::from_secs(30)).await;
     }

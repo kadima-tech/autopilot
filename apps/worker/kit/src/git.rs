@@ -15,7 +15,6 @@ const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "agent@localhost"),
 ];
 
-/// Trimmed stdout.
 pub async fn git<S: AsRef<str>>(cwd: &Path, args: &[S]) -> Result<String, CommandError> {
     git_with_env(cwd, &[], args).await
 }
@@ -26,7 +25,6 @@ pub async fn git_with_env<S: AsRef<str>>(cwd: &Path, env: &[(String, String)], a
     command::run("git", args, CommandOptions { cwd: Some(cwd), env: vars, ..Default::default() }).await
 }
 
-/// The error names no argument, since one may carry a lease token.
 pub async fn git_streaming<S: AsRef<str>>(
     cwd: &Path,
     env: &[(String, String)],
@@ -138,7 +136,6 @@ pub async fn exclude_from_commits(cwd: &Path, patterns: &[String]) -> anyhow::Re
     Ok(())
 }
 
-/// One of these caches can be tens of thousands of files.
 const DEPENDENCY_CACHE_PATHSPECS: [&str; 5] = [
     ":(glob)**/.cargo/registry/**",
     ":(glob)**/.cargo/git/**",
@@ -151,7 +148,6 @@ const DEPENDENCY_CACHE_PATHSPECS: [&str; 5] = [
 pub async fn stage_worktree(worktree: &Path) -> Result<(), CommandError> {
     git(worktree, &["add", "-A", "--", "."]).await?;
     git(worktree, &["rm", "-r", "-f", "--cached", "--ignore-unmatch", "--quiet", "--", ".autopilot"]).await?;
-    // `reset`, not `rm --cached`: a repository that deliberately tracks one of these keeps it.
     let mut args: Vec<String> = ["reset", "-q", "--"].map(str::to_owned).to_vec();
     args.extend(DEPENDENCY_CACHE_PATHSPECS.map(str::to_owned));
     args.extend(crate::project_files::recorded_project_files(worktree).await.iter().map(|file| format!(":(literal){}", file.path)));
@@ -177,7 +173,6 @@ async fn staged_paths(worktree: &Path, filter: Option<&str>) -> Result<Vec<Strin
     Ok(git(worktree, &args).await?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
 }
 
-/// The index is reset so the worktree is left as the agent wrote it, for inspection.
 pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result<()> {
     let staged = staged_paths(worktree, None).await?;
     if staged.len() <= limit {
@@ -227,7 +222,6 @@ fn override_note_text(approval_id: &str, files: usize, left_out: &[LeftOut]) -> 
     format!("{lead} Generated directories left out: {dirs}.")
 }
 
-/// Never the common root with its hooks and config.
 pub async fn writable_git_dirs(worktree: &Path) -> Vec<PathBuf> {
     let (Ok(git_dir), Ok(common)) = (absolute_git_dir(worktree).await, common_git_dir(worktree).await) else {
         return Vec::new();
@@ -281,7 +275,6 @@ fn parse_unmerged(out: &str) -> Vec<UnmergedPath> {
     entries
 }
 
-/// A lone `=======` (a Markdown heading underline) is ordinary content.
 pub fn has_conflict_markers(text: &str) -> bool {
     let marker = |ch: char| {
         text.lines().any(|line| {
@@ -424,7 +417,6 @@ pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_
         return Ok(None);
     }
 
-    // A hook or signing key the runtime lacks must not fail a resolved run.
     git(worktree, &["-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", message]).await?;
     let sha = git(worktree, &["rev-parse", "HEAD"]).await?;
     let parents = head_parents(worktree).await?;
@@ -450,7 +442,6 @@ pub async fn emit_head_numstat(ctx: &AdapterContext) -> anyhow::Result<usize> {
     Ok(files.len())
 }
 
-/// Body kept as written so attribution trailers survive.
 pub fn commit_message(raw: &str) -> Option<String> {
     let text = raw.replace("\r\n", "\n");
     let mut lines = text.lines().skip_while(|line| line.trim().is_empty());
@@ -472,7 +463,6 @@ pub async fn clear_commit_message(worktree: &Path) {
     let _ = tokio::fs::remove_file(worktree.join(autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE)).await;
 }
 
-/// The platform owns the commit in every adapter, so a PR stays one clean branch whether or not the harness manages worktrees.
 pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usize, fallback_summary: &str) -> anyhow::Result<AdapterResult> {
     if ctx.is_scratch() || ctx.read_only_checkout {
         let summary = if last_text.is_empty() { fallback_summary.to_owned() } else { last_text.to_owned() };
@@ -480,7 +470,6 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
     }
     ctx.step("Committing harness changes", 2, 3);
 
-    // The task title is only the fallback, since a follow-up's title is the user's request.
     let written = take_commit_message(&ctx.worktree).await;
     let merging = merge_head(&ctx.worktree).await;
     let message = written.unwrap_or_else(|| {

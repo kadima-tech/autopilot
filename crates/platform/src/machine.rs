@@ -1,8 +1,5 @@
-//! A machine id both the native app and a worker report, so the control plane shows them as one computer; the raw OS id never leaves the machine.
-
 use std::process::Command;
 
-/// `mach_` + the first 20 hex digits of SHA-256 over the normalised raw id.
 pub use autopilot_contracts::computers::machine_id_from_raw;
 
 /// macOS `IOPlatformUUID` from `ioreg` output.
@@ -45,7 +42,6 @@ fn raw_machine_id() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The id this app reports; `None` when the OS gives no stable hardware id.
 pub fn machine_id() -> Option<String> {
     raw_machine_id().and_then(|raw| machine_id_from_raw(&raw))
 }

@@ -10,7 +10,6 @@ use crate::context::{AdapterContext, AdapterResult};
 use crate::env::Env;
 use crate::models::ModelProbe;
 
-/// `kind` is the credential method's kind, or `broker` for a token the broker minted; the value is never logged or returned.
 #[derive(Clone)]
 pub struct UsageCredential {
     pub kind: String,
@@ -19,10 +18,8 @@ pub struct UsageCredential {
     pub plan: Option<String>,
 }
 
-/// A hook a harness does not provide falls back to a neutral default.
 #[async_trait]
 pub trait WorkerHarness: Send + Sync {
-    /// Also its adapter name.
     fn id(&self) -> &'static str;
 
     async fn run(&self, ctx: &AdapterContext) -> anyhow::Result<AdapterResult>;
@@ -35,12 +32,10 @@ pub trait WorkerHarness: Send + Sync {
         None
     }
 
-    /// Read-only: never refreshes a credential.
     async fn usage(&self, _instance: &HarnessInstance) -> Option<anyhow::Result<HarnessUsage>> {
         None
     }
 
-    /// Read-only: never refreshes the credential.
     async fn credential_usage(&self, _credential: &UsageCredential) -> Option<HarnessUsage> {
         None
     }
@@ -62,18 +57,15 @@ pub trait WorkerHarness: Send + Sync {
         None
     }
 
-    /// Reached as `autopilot-worker harness-helper <id> …`.
     async fn helper(&self, _args: &[String]) -> Option<i32> {
         None
     }
 
-    /// `None` when the harness cannot tell (a keychain login), which Settings reads as signed in; runs on every rescan.
     fn signed_in(&self) -> Option<bool> {
         None
     }
 }
 
-/// Only presence is checked; the value is never read.
 pub fn declared_sign_in(harness_id: &str) -> bool {
     let Some(definition) = autopilot_contracts::harnesses::harness_definition(harness_id) else { return false };
     let from_env = definition.credentials.iter().flatten().filter_map(|method| method.env_var.as_deref()).any(|name| crate::env::var(name).is_some());
@@ -98,7 +90,6 @@ pub fn helper_command(harness_id: &str) -> anyhow::Result<String> {
     Ok(format!("{} harness-helper {harness_id}", serde_json::to_string(&exe.display().to_string())?))
 }
 
-/// A definition without an adapter is detected and listed but cannot run.
 pub struct WorkerPlugin {
     pub id: &'static str,
     pub definitions: Vec<HarnessDefinition>,

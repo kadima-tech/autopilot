@@ -18,7 +18,6 @@ fn cache() -> &'static Mutex<Option<(Instant, SandboxBackend)>> {
     &CACHE
 }
 
-/// `AUTOPILOT_SANDBOX_FALLBACK=never` keeps the strict behaviour.
 pub fn sandbox_fallback_allowed() -> bool {
     std::env::var("AUTOPILOT_SANDBOX_FALLBACK").unwrap_or_else(|_| "auto".into()).to_lowercase() != "never"
 }
@@ -35,7 +34,6 @@ pub async fn probe_sandbox_backend(force: bool) -> SandboxBackend {
         // Linux hosts use namespaces/bubblewrap, which this probe cannot cover.
         SandboxBackend { usable: true, detail: format!("no probe for {}; assuming available", std::env::consts::OS) }
     } else {
-        // The most permissive profile: if even this cannot apply, none can.
         let probe = command::output(
             "/usr/bin/sandbox-exec",
             &["-p", "(version 1)(allow default)", "/usr/bin/true"],

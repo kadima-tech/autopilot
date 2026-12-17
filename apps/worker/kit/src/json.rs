@@ -38,7 +38,6 @@ pub fn field<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     value?.as_object()?.get(key)
 }
 
-/// Does not verify the signature.
 pub fn jwt_payload(token: &str) -> Option<Map<String, Value>> {
     let part = token.split('.').nth(1).filter(|part| !part.is_empty())?;
     let cleaned: String = part.chars().filter(|ch| !ch.is_whitespace() && *ch != '=').collect();
@@ -59,7 +58,6 @@ pub async fn read_json_file(file: &Path) -> Option<Value> {
     serde_json::from_slice(&tokio::fs::read(file).await.ok()?).ok()
 }
 
-/// A text may carry a diagnostic before its JSON.
 pub fn parse_json_output(text: &str) -> Option<Value> {
     let trimmed = text.trim();
     if trimmed.is_empty() {

@@ -347,7 +347,6 @@ pub(crate) fn handle_event(ctx: &AdapterContext, stream: &mut Stream, event: &Va
             }
         }
         kind => {
-            // Extract structurally so a shape change degrades gracefully.
             let text = field("text").or(field("content")).or(event.pointer("/message/text")).and_then(Value::as_str);
             if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
                 stream.last_text = text.to_owned();

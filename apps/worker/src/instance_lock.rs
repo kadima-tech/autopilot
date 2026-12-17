@@ -1,5 +1,3 @@
-//! Two workers on one data directory would unmount the encrypted workspace under each other; an OS lock is released when its process crashes.
-
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 
@@ -7,7 +5,6 @@ use anyhow::{anyhow, Context};
 
 pub const LOCK_FILE: &str = "worker.lock";
 
-/// Dropping it (or exiting) releases the data directory.
 pub struct InstanceLock {
     _file: File,
 }

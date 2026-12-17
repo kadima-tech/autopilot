@@ -47,7 +47,6 @@ pub fn plugin() -> WorkerPlugin {
     WorkerPlugin { id: "autopilot.harness-opencode", definitions: definitions_from_json(DEFINITION), harnesses: vec![Arc::new(OpenCode)] }
 }
 
-/// Metadata lines are ignored rather than turned into fake models.
 pub fn parse_opencode_models(text: &str) -> Vec<HarnessModel> {
     static MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.:/@+-]+)$").unwrap());
     let models = clean_lines(text).iter().map(|raw| strip_bullet(raw)).filter(|line| MODEL.is_match(line)).map(|line| from_id(&line, None)).collect();

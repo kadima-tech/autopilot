@@ -54,7 +54,6 @@ pub fn with_git_access(ctx: &AdapterContext, mut env: Env) -> Env {
     env
 }
 
-/// Consumption is sniffed from each line before the adapter's parser sees it.
 pub async fn run_harness(ctx: &AdapterContext, run: HarnessRun<'_>) -> anyhow::Result<HarnessRunResult> {
     let HarnessRun { binary, args, cwd, env, idle, max, on_line, on_stderr } = run;
     let mut env = with_git_access(ctx, env);
@@ -86,7 +85,6 @@ fn spawn_code(err: &std::io::Error) -> String {
     }
 }
 
-/// Only this may be read as the harness refusing its credential, not a platform step around it.
 #[derive(Debug)]
 pub struct HarnessExit {
     pub message: String,
@@ -101,7 +99,6 @@ impl std::fmt::Display for HarnessExit {
 
 impl std::error::Error for HarnessExit {}
 
-/// Both ends are kept: harness dumps carry the reason first and the payload last.
 pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) -> anyhow::Error {
     if result.aborted {
         return anyhow::anyhow!("cancelled by user");
@@ -125,7 +122,6 @@ pub fn harness_exit(result: &HarnessRunResult, harness: &str, last_error: &str) 
     HarnessExit { message: format!("{harness} exited with {}: {detail}", result.code), detail }.into()
 }
 
-/// Never merged into the worker's own environment; a worker-level key passes only under the variables `harness` declares.
 pub fn credential_env(ctx: &AdapterContext, harness: &str) -> Env {
     match ctx.credential.as_ref() {
         Some(credential) => Env::from([(credential.env_var.clone(), credential.value.clone())]),
@@ -167,7 +163,6 @@ pub fn list_setting(ctx: &AdapterContext, key: &str) -> Vec<String> {
     setting(ctx, key).map(|value| value.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect()).unwrap_or_default()
 }
 
-/// The labelled harness default (`default`, `<adapter>/default`) means "do not pass a model".
 pub fn harness_model(ctx: &AdapterContext, adapter: &str) -> Option<String> {
     let is_default = |value: &str| value == "default" || value == format!("{adapter}/default");
     if let Some(configured) = setting(ctx, "model") {
@@ -192,7 +187,6 @@ pub fn event_text(event: &Value, key: &str) -> String {
     crate::json::str_of(event.get(key))
 }
 
-/// A subscription run must never fall back to a local login or to credits.
 pub fn subscription_billing(ctx: &AdapterContext) -> anyhow::Result<bool> {
     use autopilot_contracts::credential_broker::BillingMode;
     let subscription = ctx.billing.as_ref().is_some_and(|billing| billing.mode == BillingMode::Subscription);

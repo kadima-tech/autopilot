@@ -32,7 +32,6 @@ where
     unique.join(&PATH_LIST_SEPARATOR.to_string())
 }
 
-/// Ignores separators and trailing slashes, and case except on Linux.
 pub fn same_path(a: &str, b: &str) -> bool {
     let normalize = |value: &str| {
         let slashed = value.replace('\\', "/");

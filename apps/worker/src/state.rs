@@ -11,32 +11,26 @@ use crate::identity::RuntimeIdentity;
 use crate::sleep_guard::SleepGuard;
 use crate::workspace::GitTransport;
 
-/// For this connection only.
 #[derive(Default)]
 pub struct VaultKey {
     pub key: Option<String>,
-    /// For an actionable lease error.
     pub error: Option<String>,
 }
 
-/// A random per-process id. Long enough to avoid collisions, short enough to log.
 fn new_incarnation() -> String {
     let mut bytes = [0u8; 16];
     if getrandom::getrandom(&mut bytes).is_err() {
-        // A failed RNG must not make the worker unusable; pid and clock still distinguish this process.
         return format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
     }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// After an outage the same run can be granted again while its old turn still runs.
 pub struct ActiveRun {
     pub cancel: CancellationToken,
     pub run_id: String,
     pub workstream_id: String,
 }
 
-/// For `credential.file.write`.
 #[derive(Clone)]
 pub struct RunCheckout {
     pub run_id: String,
@@ -49,17 +43,13 @@ pub struct Shared {
     pub identity: RuntimeIdentity,
     pub name: String,
     pub machine_id: Option<String>,
-    /// A restarted worker must not adopt old leases.
     pub incarnation: String,
     pub git: GitTransport,
-    /// A run that outlives a reconnect follows the new control plane's protocol.
     pub protocol: AtomicI64,
     pub vault: Mutex<VaultKey>,
     pub active: Mutex<HashMap<String, ActiveRun>>,
     pub checkouts: Mutex<HashMap<String, RunCheckout>>,
-    /// Runs push what they have and leave the control plane to resume them instead of reporting cancelled.
     stopping: std::sync::atomic::AtomicBool,
-    /// The connection closes on it, so leasing stops the moment the worker begins to stop.
     stop: CancellationToken,
     pub sleep: SleepGuard,
     pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
@@ -93,7 +83,6 @@ impl Shared {
         self.protocol.load(Ordering::Relaxed)
     }
 
-    /// Returns false when the worker was already stopping, so only the first caller runs the shutdown.
     pub fn begin_stopping(&self) -> bool {
         let first = !self.stopping.swap(true, Ordering::SeqCst);
         self.stop.cancel();

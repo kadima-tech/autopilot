@@ -1,17 +1,10 @@
-//! What a database engine needs from the worker: the names of what Autopilot
-//! creates, the admin login it sets on a container it starts, and the SQL that
-//! gives one workstream a database and a login of its own (an assignment) or
-//! takes them away. Pure, so it is tested without Docker.
-
 use autopilot_contracts::project_services::{ComposeService, Engine};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The label every container and volume Autopilot starts for a project service carries.
 pub const LABEL: &str = "autopilot.services";
 
-/// One workstream's part of a shared database: a database and a login only it uses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
     pub user: String,
@@ -19,7 +12,6 @@ pub struct Assignment {
     pub database: String,
 }
 
-/// A name for Docker: lower case letters, digits and `-`, never empty.
 pub fn docker_part(text: &str) -> String {
     let part: String = text.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let part = part.trim_matches('-').to_owned();
@@ -30,12 +22,10 @@ fn short_hash(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().take(5).map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The network a project's services share on this computer, apart from every other project's.
 pub fn network_name(project_id: &str) -> String {
     format!("autopilot-svc-{}", docker_part(project_id))
 }
 
-/// A service's container: one per project when shared, else one per workstream.
 pub fn container_name(project_id: &str, service: &str, workstream: Option<&str>) -> String {
     let base = format!("autopilot-svc-{}-{}", docker_part(project_id), docker_part(service));
     match workstream {
@@ -44,7 +34,6 @@ pub fn container_name(project_id: &str, service: &str, workstream: Option<&str>)
     }
 }
 
-/// A named volume of the compose file, as Autopilot names it for this container.
 pub fn volume_name(container: &str, volume: &str) -> String {
     let source = if volume.is_empty() { "anon".to_owned() } else { docker_part(volume) };
     format!("{container}-{source}")
@@ -57,21 +46,16 @@ pub fn assignment_name(workstream_id: &str) -> String {
     if name.len() <= 32 { name } else { format!("ap_{}_{}", &clean[..clean.len().min(16)], short_hash(workstream_id)) }
 }
 
-/// A password from `[a-z0-9]`, so a URL needs no escaping and SQL no quoting beyond `'…'`.
 pub fn password() -> String {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let mut bytes = [0u8; 28];
     if getrandom::getrandom(&mut bytes).is_err() {
-        // Never a fixed password: fall back to the clock and the process, hashed.
         let seed = format!("{:?}{}", std::time::SystemTime::now(), std::process::id());
         bytes.copy_from_slice(&Sha256::digest(seed.as_bytes())[..28]);
     }
     bytes.iter().map(|byte| ALPHABET[(*byte as usize) % ALPHABET.len()] as char).collect()
 }
 
-/// The admin login of a database container Autopilot starts, and the
-/// environment that sets it. The file's own admin password is replaced by
-/// one Autopilot generated, so no run can log in as the admin.
 pub fn admin_environment(engine: Engine, environment: &IndexMap<String, String>, admin_password: &str) -> (String, IndexMap<String, String>) {
     let mut env = environment.clone();
     match engine {
@@ -92,7 +76,6 @@ pub fn admin_environment(engine: Engine, environment: &IndexMap<String, String>,
     }
 }
 
-/// The variable a run finds a service's connection URL in, and the variables naming where it listens.
 pub fn run_env(service: &ComposeService, url: Option<String>, host: &str, port: u16) -> Vec<(String, String)> {
     let prefix = service.env_prefix();
     let mut env = vec![(format!("{prefix}_HOST"), host.to_owned()), (format!("{prefix}_PORT"), port.to_string())];
@@ -102,7 +85,6 @@ pub fn run_env(service: &ComposeService, url: Option<String>, host: &str, port: 
     env
 }
 
-/// A shell command run in the container that is true once the engine answers on its TCP port.
 pub fn ready_command(engine: Engine, admin: &str) -> Vec<String> {
     match engine {
         Engine::Postgres => vec!["pg_isready".into(), "-q".into(), "-h".into(), "127.0.0.1".into(), "-U".into(), admin.into()],
@@ -114,7 +96,6 @@ pub fn ready_command(engine: Engine, admin: &str) -> Vec<String> {
     }
 }
 
-/// The client that runs SQL from stdin as the admin, in the container.
 pub fn sql_command(engine: Engine, admin: &str) -> Vec<String> {
     match engine {
         Engine::Postgres => {
@@ -128,7 +109,6 @@ pub fn sql_command(engine: Engine, admin: &str) -> Vec<String> {
     }
 }
 
-/// The variable the SQL client reads the admin password from.
 pub fn password_env(engine: Engine) -> &'static str {
     match engine {
         Engine::Postgres => "PGPASSWORD",
@@ -136,8 +116,6 @@ pub fn password_env(engine: Engine) -> &'static str {
     }
 }
 
-/// Give a workstream its database and login; running it again changes nothing but the password.
-/// Its database is closed to every other login, so another workstream cannot read or write it.
 pub fn create_sql(engine: Engine, assignment: &Assignment) -> String {
     let Assignment { user, password, database } = assignment;
     match engine {
@@ -153,7 +131,6 @@ pub fn create_sql(engine: Engine, assignment: &Assignment) -> String {
     }
 }
 
-/// Take a workstream's database and login away, ending its open sessions first.
 pub fn drop_sql(engine: Engine, assignment: &Assignment) -> String {
     let Assignment { user, database, .. } = assignment;
     match engine {
@@ -164,7 +141,6 @@ pub fn drop_sql(engine: Engine, assignment: &Assignment) -> String {
     }
 }
 
-/// Replace every secret in a text that may leave the worker (an error from the container, a log line).
 pub fn scrub(text: &str, secrets: &[&str]) -> String {
     secrets.iter().filter(|secret| secret.len() >= 6).fold(text.to_owned(), |text, secret| text.replace(secret, "[redacted]"))
 }

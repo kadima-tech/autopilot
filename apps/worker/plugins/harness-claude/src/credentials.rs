@@ -166,7 +166,6 @@ pub struct ClaudeOAuth {
     pub expires_at: Option<f64>,
 }
 
-/// Never falls back to the default account: a variant must not inherit it.
 pub async fn read_oauth(dir: &Path) -> Option<ClaudeOAuth> {
     let raw: Value = serde_json::from_str(&credential_blob(dir).await?).ok()?;
     let oauth = raw.get("claudeAiOauth");

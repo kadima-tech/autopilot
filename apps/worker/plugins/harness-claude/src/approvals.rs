@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 /// Claude tools that need a permission in `acceptEdits` mode; edits and reads never do.
 const CLAUDE_APPROVAL_MATCHER: &str = "Bash|WebFetch|WebSearch|mcp__.*";
 
-/// Every verb checks the run's grants on the control plane, so Claude need not ask before running it.
 const AUTOPILOT_COMMAND_RULE: &str = "Bash(autopilot:*)";
 
 /// Claude Code's bash sandbox blocks the network, but runs install dependencies; the worktree or OpenShell is the boundary.

@@ -22,7 +22,6 @@ pub fn percent(value: Option<&Value>) -> Option<f64> {
     Some((n.clamp(0.0, 100.0) * 10.0).round() / 10.0)
 }
 
-/// RFC 3339 strings and unix seconds or milliseconds.
 pub fn iso(value: Option<&Value>) -> Option<String> {
     if let Some(numeric) = num(value) {
         let ms = if numeric > 1e12 { numeric } else { numeric * 1000.0 };
@@ -98,7 +97,6 @@ pub fn percent_window(key: &str, label: &str, value: Option<&Value>, seconds: Op
     })
 }
 
-/// A 429 is `unavailable`, not `error`, and its `Retry-After` is noted so the next read waits at least that long.
 pub fn usage_failure(name: &str, result: &FetchJsonResult) -> HarnessUsage {
     let (detail, status) = match result.status {
         401 | 403 => (format!("{name} sign-in is no longer valid — sign in again to restore usage."), HarnessUsageStatus::Error),
@@ -134,7 +132,6 @@ fn httpdate_ms(text: &str) -> Option<f64> {
     autopilot_contracts::js::parse_date_ms(&format!("{year}-{month:02}-{:0>2}T{time}Z", day))
 }
 
-/// `None` when not rate limited, `Some(wait)` with the wait the provider asked for.
 pub type RateLimitNote = Option<Option<Duration>>;
 
 tokio::task_local! {
@@ -164,7 +161,6 @@ pub struct HeaderProbeResult {
     pub error: Option<String>,
 }
 
-/// Never fails.
 pub async fn post_for_headers(url: &str, headers: &[(String, String)], body: &Value) -> HeaderProbeResult {
     let mut request = crate::http::client().post(url).json(body).timeout(PROBE_TIMEOUT);
     for (name, value) in headers {

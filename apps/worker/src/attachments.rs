@@ -1,5 +1,3 @@
-//! Images go under `.autopilot/attachments`, excluded from commits; the prompt names their absolute paths.
-
 use std::path::{Path, PathBuf};
 
 use autopilot_contracts::attachments::AttachmentData;
@@ -52,7 +50,6 @@ pub async fn prepare_attachments(worktree: &Path, attachments: &[AttachmentData]
     }
     let dir = worktree.join(ATTACHMENT_DIR);
     tokio::fs::create_dir_all(&dir).await?;
-    // Not fatal: staging unstages the scratch area too.
     let _ = exclude_from_commits(worktree, &[AUTOPILOT_SCRATCH_PATTERN.to_owned()]).await;
     let mut files = Vec::new();
     for (index, attachment) in attachments.iter().enumerate() {

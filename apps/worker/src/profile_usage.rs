@@ -1,5 +1,3 @@
-//! Allowances of configured accounts, read with their own credential (vault secret or broker token); only the allowance is reported.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,7 +26,6 @@ pub enum BrokerTokenAnswer {
 
 #[derive(Default)]
 pub struct ProfileUsage {
-    /// As ciphertext.
     credentials: Mutex<Vec<HarnessCredentialProbe>>,
     broker_profiles: Mutex<Vec<BrokerUsageProfile>>,
     last_signature: Mutex<String>,
@@ -43,7 +40,6 @@ impl ProfileUsage {
         self.last_signature.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
-    /// A credential may have changed.
     pub fn forget(&self) {
         let ids: Vec<String> = self
             .credentials
@@ -117,7 +113,6 @@ async fn vault_usage(vault_key: &str, probe: &HarnessCredentialProbe) -> Harness
 
 async fn broker_usage(shared: &Arc<Shared>, profile: &BrokerUsageProfile) -> HarnessUsage {
     cached_usage(&cache_key(&profile.profile_id), async {
-        // Ask the broker for a token only when something can use it.
         if !reads(&profile.harness_id) {
             return Ok(no_usage_source("broker"));
         }
@@ -133,7 +128,6 @@ async fn broker_usage(shared: &Arc<Shared>, profile: &BrokerUsageProfile) -> Har
     .await
 }
 
-/// An unanswered request fails after a timeout rather than holding the read.
 async fn request_broker_token(shared: &Arc<Shared>, profile_id: &str) -> BrokerTokenAnswer {
     let mut id = [0u8; 16];
     let _ = getrandom::getrandom(&mut id);
@@ -157,14 +151,12 @@ async fn request_broker_token(shared: &Arc<Shared>, profile_id: &str) -> BrokerT
     }
 }
 
-/// An unchanged allowance is not sent again.
 pub fn profile_usage_signature(reports: &[ProfileUsageReport]) -> String {
     let mut rows: Vec<String> = reports.iter().map(|report| format!("{}:{}", report.profile_id, usage_signature(&report.usage))).collect();
     rows.sort();
     rows.join("|")
 }
 
-/// One read runs at a time; the usage cache limits provider calls to one per account per cooldown.
 pub async fn report(shared: Arc<Shared>) {
     let credentials = shared.usage.credentials.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let brokers = shared.usage.broker_profiles.lock().unwrap_or_else(|p| p.into_inner()).clone();

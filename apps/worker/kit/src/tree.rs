@@ -37,7 +37,6 @@ fn copy_file_into(src: &Path, dest: &Path, mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A checked-in link to ~/.ssh must never become an upload of the host's private key.
 #[cfg(unix)]
 pub fn copy_tree(src: &Path, dest: &Path, root: &Path, dereference_external: bool) -> std::io::Result<()> {
     let Ok(info) = std::fs::symlink_metadata(src) else { return Ok(()) };

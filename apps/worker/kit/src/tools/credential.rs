@@ -1,5 +1,3 @@
-//! Nothing printed here ever holds the value: the control plane never sends it.
-
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};

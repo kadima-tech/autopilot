@@ -27,7 +27,6 @@ fn askpass() -> Result<&'static PathBuf> {
     Ok(ASKPASS.get_or_init(|| path))
 }
 
-/// As the signed-in user.
 pub async fn ssh(ip: &str, script: &str, timeout: Duration) -> Result<CommandOutput> {
     let askpass = askpass()?.display().to_string();
     let target = format!("{GUEST_USER}@{ip}");
@@ -107,7 +106,6 @@ pub fn open_script(source: &str, args: &[String]) -> Result<String> {
     Ok(script)
 }
 
-/// Capped for the agent.
 pub fn command_output(out: &CommandOutput, limit: usize) -> String {
     let mut text = out.stdout.clone();
     if !out.stderr.trim().is_empty() {

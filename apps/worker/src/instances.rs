@@ -1,5 +1,3 @@
-//! Harness accounts and their allowances; probes are read-only, never log tokens and never refresh a credential.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,16 +12,12 @@ use crate::registry::harness;
 
 const USAGE_CACHE: Duration = Duration::from_secs(5 * 60);
 const MISSING_CACHE: Duration = Duration::from_secs(60);
-/// The longest a failing provider is left alone between reads.
 const BACKOFF_CAP: Duration = Duration::from_secs(30 * 60);
-/// The longest a provider's own `Retry-After` is honoured.
 const RETRY_AFTER_CAP: Duration = Duration::from_secs(60 * 60);
 
 struct Cached {
     at: Instant,
-    /// How long this entry answers before the provider is asked again.
     ttl: Duration,
-    /// Failed reads in a row; each one doubles the wait.
     failures: u32,
     rate_limited: bool,
     usage: HarnessUsage,
@@ -31,7 +25,6 @@ struct Cached {
 
 static CACHE: Mutex<Option<HashMap<String, Cached>>> = Mutex::new(None);
 
-/// Failed or rate-limited reads back off, doubling per failure, never shorter than the provider's `Retry-After`.
 fn next_read_in(usage: &HarnessUsage, failures: u32, kept_reading: bool, rate_limit: RateLimitNote) -> Duration {
     let failing = rate_limit.is_some() || usage.status == HarnessUsageStatus::Error;
     if !failing {
@@ -43,7 +36,6 @@ fn next_read_in(usage: &HarnessUsage, failures: u32, kept_reading: bool, rate_li
     backoff.max(asked)
 }
 
-/// At most one provider call per account per wait; a failed refresh keeps the last good numbers, marked stale.
 pub async fn cached_usage<F>(key: &str, probe: F) -> HarnessUsage
 where
     F: std::future::Future<Output = anyhow::Result<HarnessUsage>>,
@@ -64,7 +56,6 @@ where
         _ if failed && (rate_limit.is_some() || usage.status == HarnessUsageStatus::Error) => 1,
         _ => 0,
     };
-    // Only a real reading is kept; an earlier failure has nothing worth showing.
     let last = previous.map(|(_, last)| last).filter(|last| failed && last.status == HarnessUsageStatus::Ok);
     let kept = last.is_some();
     if let Some(last) = last {
@@ -76,7 +67,6 @@ where
     usage
 }
 
-/// A provider that is rate limiting is still waited out: asking sooner only earns another refusal.
 pub fn forget_usage(key: &str) {
     if let Some(cache) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         if cache.get(key).is_some_and(|cached| !cached.rate_limited || cached.at.elapsed() >= cached.ttl) {
@@ -142,7 +132,6 @@ async fn make_instance(runtime_id: &str, harness: &DetectedHarness, config_path:
     }
 }
 
-/// Plus the ambient config when nothing was discovered: two Claude accounts are two rows.
 pub async fn detect_instances(harnesses: &[DetectedHarness], candidates: &[HarnessConfigCandidate], runtime_id: &str) -> Vec<HarnessInstance> {
     let mut instances = Vec::new();
     for detected in harnesses.iter().filter(|h| h.installed) {
@@ -158,7 +147,6 @@ pub async fn detect_instances(harnesses: &[DetectedHarness], candidates: &[Harne
             }
             continue;
         }
-        // The ambient config is still a runnable identity even beside variants (~/.claude-work).
         let has_default = dirs.iter().any(|c| default_ref.is_some_and(|d| same_path(&c.path, &display(Some(d)))));
         if default_ref.is_some() && !has_default {
             instances.push(make_instance(runtime_id, detected, default_ref, default_ref).await);
@@ -186,7 +174,6 @@ fn word<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
-/// Ignores probe timestamps but moves when a meter does.
 pub fn usage_signature(usage: &HarnessUsage) -> String {
     let windows = usage
         .windows
@@ -216,7 +203,6 @@ pub fn usage_signature(usage: &HarnessUsage) -> String {
     .join(":")
 }
 
-/// Ignores probe timestamps but moves when a meter does.
 pub fn instance_signature(instances: &[HarnessInstance]) -> String {
     let mut rows: Vec<String> = instances
         .iter()
@@ -282,7 +268,6 @@ mod tests {
     async fn a_rate_limited_refresh_keeps_the_last_reading_with_its_age_and_backs_off() {
         let key = "test:rate-limited";
         let calls = std::sync::atomic::AtomicU32::new(0);
-        // The reading is made inside the read, as a probe makes it.
         let read = |make: fn() -> HarnessUsage| {
             let calls = &calls;
             async move {
@@ -297,19 +282,16 @@ mod tests {
         assert!(kept.stale, "{kept:?}");
         assert_eq!(kept.status, HarnessUsageStatus::Ok);
         assert_eq!(kept.windows[0].used_percent, Some(42.0));
-        // The age is the original reading's, never the failed refresh's.
         assert_eq!(kept.fetched_at.as_deref(), Some("2026-11-21T10:00:00.000Z"));
         assert!(kept.detail.as_deref().unwrap().contains("rate limiting"));
         assert_eq!(ttl(key), Duration::from_secs(900), "the provider's Retry-After wins over the first backoff");
 
-        // A rescan, a poll or a vault update inside the wait does not ask again.
         for _ in 0..5 {
             forget_usage(key);
             assert!(cached_usage(key, read(|| reading(99.0))).await.stale);
         }
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 
-        // Every further refusal doubles the wait, up to the cap.
         expire(key);
         cached_usage(key, read(|| rate_limited(None))).await;
         assert_eq!(ttl(key), USAGE_CACHE * 2);
@@ -319,7 +301,6 @@ mod tests {
         }
         assert_eq!(ttl(key), BACKOFF_CAP);
 
-        // The first good read clears the backoff and the stale mark.
         expire(key);
         let fresh = cached_usage(key, read(|| reading(50.0))).await;
         assert!(!fresh.stale);

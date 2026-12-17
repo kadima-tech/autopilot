@@ -1,5 +1,3 @@
-//! Installs only at the control plane's request (someone pressed a button), never as a side effect of a run or probe.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -13,7 +11,6 @@ use autopilot_worker_kit::openshell::detect_openshell;
 use autopilot_worker_kit::paths::{join_path_list, split_path_list};
 use tokio::io::AsyncReadExt;
 
-/// The control plane waits 10 minutes.
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(9 * 60);
 pub const OPENSHELL_INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh";
 const OPENSHELL_INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -29,7 +26,6 @@ fn outcome(ok: bool, detail: impl Into<String>) -> Outcome {
     Outcome { ok, detail: detail.into() }
 }
 
-/// npm when the harness has a package, else its vendor's installer script; neither is refused with its install page.
 pub async fn install_harness(harness_id: &str) -> Outcome {
     let Some(spec) = harness_catalog().into_iter().find(|spec| spec.id == harness_id) else {
         return outcome(false, format!("Unknown harness \"{harness_id}\"."));
@@ -81,7 +77,6 @@ pub fn openshell_platform_support(os: &str, arch: &str) -> Outcome {
     }
 }
 
-/// Passing the runtime's whole environment would hand API keys to a downloaded script.
 pub fn sanitize_install_env(env: impl IntoIterator<Item = (String, String)>) -> BTreeMap<String, String> {
     const EXACT: [&str; 35] = [
         "HOME", "PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
@@ -93,7 +88,6 @@ pub fn sanitize_install_env(env: impl IntoIterator<Item = (String, String)>) -> 
     let mut safe: BTreeMap<String, String> = env.into_iter().filter(|(key, _)| EXACT.contains(&key.as_str()) || key.starts_with("LC_")).collect();
     safe.insert("CI".into(), "1".into());
     safe.insert("NO_COLOR".into(), "1".into());
-    // A credential prompt must never hang an install on a headless host.
     safe.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
     // Finder-launched apps get a minimal PATH; the installer needs Homebrew.
     let home = safe.get("HOME").cloned().unwrap_or_default();
@@ -116,9 +110,7 @@ fn tail(text: &str) -> String {
     joined[start..].to_owned()
 }
 
-/// Its own process group, so a timeout does not leave `brew` or `apt` running.
 async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>, limit: Duration) -> std::io::Result<(i32, String, bool)> {
-    // A `#!/bin/bash` installer uses bash features; anything else runs in sh.
     let first_line = std::fs::read_to_string(script).ok().and_then(|text| text.lines().next().map(str::to_owned)).unwrap_or_default();
     let shell = if first_line.contains("bash") { "bash" } else { "sh" };
     let mut command = tokio::process::Command::new(shell);
@@ -153,7 +145,6 @@ async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>, limit: 
     }
 }
 
-/// Written to a private file so a truncated download is rejected before a shell sees it; `Err` is the result to report.
 async fn run_install_script(name: &str, url: &str, limit: Duration) -> Result<(), Outcome> {
     let env = sanitize_install_env(std::env::vars());
     // -q: ignore ~/.curlrc so a local config cannot change what is fetched.
@@ -200,7 +191,6 @@ async fn run_install_script(name: &str, url: &str, limit: Duration) -> Result<()
     Ok(())
 }
 
-/// Then checks that detection finds it (`extraPaths` or PATH).
 async fn install_harness_script(spec: &autopilot_contracts::harnesses::HarnessSpec, url: &str) -> Outcome {
     if let Err(failed) = run_install_script(&spec.name, url, HARNESS_INSTALL_TIMEOUT).await {
         return failed;
@@ -215,7 +205,6 @@ async fn install_harness_script(spec: &autopilot_contracts::harnesses::HarnessSp
     }
 }
 
-/// Written to a file first so a truncated download is rejected before `sh` sees it.
 pub async fn install_openshell() -> Outcome {
     let support = openshell_platform_support(std::env::consts::OS, std::env::consts::ARCH);
     if !support.ok {

@@ -1,10 +1,3 @@
-//! Whether Docker works on this computer, reported to the control plane as
-//! `capabilities.docker`. Project services run in Docker and a run reaches
-//! them through a port Docker publishes on the loopback, so the check proves
-//! exactly that: the command is there, the engine answers, and a throwaway
-//! container's published `127.0.0.1` port answers this process. A computer
-//! that fails it is not leased the workstreams of a project with services.
-
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,17 +7,14 @@ use tokio::net::TcpStream;
 
 use super::docker::Docker;
 
-/// A small image whose `httpd` answers on the published port.
 pub const PROBE_IMAGE: &str = "busybox:1.37";
 const PROBE_PORT: u16 = 8080;
-/// How long a probe's verdict stands before the container runs again; the engine itself is asked on every check.
 const PASSED_FOR: Duration = Duration::from_secs(10 * 60);
 const FAILED_FOR: Duration = Duration::from_secs(2 * 60);
 const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 
 static PROBED: Mutex<Option<(Instant, Result<(), String>)>> = Mutex::new(None);
 
-/// Check Docker now; the loopback probe reuses a recent verdict.
 pub async fn check() -> DockerCheck {
     let Some(docker) = Docker::installed() else {
         return verdict(false, false, None, None, Some(format!("Docker is not installed on this computer. {DOCKER_INSTALL_FIX}")));
@@ -40,7 +30,6 @@ pub async fn check() -> DockerCheck {
     }
 }
 
-/// What the control plane must hear again when it changes; the time of the check is not part of it.
 pub fn signature(check: &DockerCheck) -> String {
     format!("{}{}{:?}{}", check.installed, check.running, check.loopback, check.problem.as_deref().unwrap_or_default())
 }
@@ -82,7 +71,6 @@ async fn probe_container(docker: &Docker, name: &str) -> Result<(), String> {
     answers(&host, published).await.map_err(|error| unreachable_problem(&host, published, &error))
 }
 
-/// Whether an HTTP server answers at the address within the limit.
 async fn answers(host: &str, port: u16) -> Result<(), String> {
     let started = Instant::now();
     let mut last = String::new();
@@ -145,7 +133,6 @@ mod tests {
         assert!(unreachable_problem("127.0.0.1", 55000, "refused").contains("127.0.0.1:55000"));
     }
 
-    /// Runs against this computer's Docker; set AUTOPILOT_DOCKER_CHECK=1 to print what it reports.
     #[tokio::test]
     async fn reports_this_computers_docker() {
         if std::env::var("AUTOPILOT_DOCKER_CHECK").is_err() {

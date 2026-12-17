@@ -1,5 +1,3 @@
-//! Probes are strictly read-only: a version flag, nothing that starts a session or spends tokens.
-
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -41,7 +39,6 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
         models: None,
         signed_in: None,
     };
-    // A CLI may live outside PATH (bundled inside a .app).
     let mut candidates: Vec<PathBuf> = spec.extra_paths.iter().flatten().map(|raw| expand_home(raw)).filter(|path| is_executable(path)).collect();
     let mut seen: Vec<PathBuf> = Vec::new();
     for binary in &spec.binaries {
@@ -59,7 +56,6 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
     }
     let others = |chosen: &Path| candidates.iter().filter(|other| other.as_path() != chosen).map(|p| p.display().to_string()).collect::<Vec<_>>();
 
-    // Otherwise report the first failure: it is the one the user's shell runs.
     let mut first_failure: Option<(PathBuf, String, Option<String>)> = None;
     for candidate in &candidates {
         let probe = command::output(
@@ -91,7 +87,6 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
     DetectedHarness { installed: true, status: HarnessStatus::Broken, others: others(&path), path: Some(path.display().to_string()), version, detail, ..base }
 }
 
-/// Cached for 30 s unless forced.
 pub async fn detect_harnesses(force: bool) -> Vec<DetectedHarness> {
     if !force {
         if let Some((at, harnesses)) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).clone() {
@@ -112,7 +107,6 @@ fn status_word<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
-/// The runtime only re-registers when this moves.
 pub fn harness_signature(harnesses: &[DetectedHarness]) -> String {
     let mut rows: Vec<String> = harnesses
         .iter()
@@ -168,7 +162,6 @@ fn count_entries(dir: &Path) -> i64 {
         .unwrap_or(0)
 }
 
-/// Found by directory, including `~/.claude-work` style variants.
 pub fn detect_config_candidates() -> Vec<HarnessConfigCandidate> {
     let home = home_dir();
     if home.as_os_str().is_empty() {
@@ -182,7 +175,6 @@ pub fn detect_config_candidates() -> Vec<HarnessConfigCandidate> {
             let parent = base.parent().map(Path::to_path_buf).unwrap_or_else(|| home.clone());
             let base_name = base.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let prefix = format!("{base_name}-");
-            // Variants do not require the default directory to exist.
             let mut names: Vec<String> = Vec::new();
             if base.is_dir() {
                 names.push(base_name.clone());
@@ -195,7 +187,6 @@ pub fn detect_config_candidates() -> Vec<HarnessConfigCandidate> {
                     }
                 }
             }
-            // Default first, then variants alphabetically so the list is stable.
             names.sort_by(|a, b| match (a == &base_name, b == &base_name) {
                 (true, _) => std::cmp::Ordering::Less,
                 (_, true) => std::cmp::Ordering::Greater,

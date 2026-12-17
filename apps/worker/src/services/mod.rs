@@ -1,23 +1,3 @@
-//! A project's supporting services (a database, first of all), run for its
-//! workstreams from the compose file committed in the repository
-//! (`autopilot_contracts::project_services` reads it).
-//!
-//! - A shareable service runs in one container per project on this computer,
-//!   on the project's own Docker network. Each workstream gets its own
-//!   assignment in it: a database and a login no other workstream can use.
-//! - A service with `share: false` gets a container per workstream.
-//! - A run holds the containers it uses; one no run holds is stopped after
-//!   [`IDLE_STOP_SECONDS`]. Its data stays, so the workstream's next run
-//!   finds it. A workstream that ends (merged, archived, discarded) loses its
-//!   assignments and its own containers (`release_workstreams`).
-//! - A service that cannot start fails the run's use of it clearly: its
-//!   variable points at a host that never resolves, never at another database.
-//!
-//! What only this computer knows is kept here, in `services.json` (mode
-//! 0600): the passwords Autopilot generated and which containers it made.
-//! The control plane hears each service's state, never a credential
-//! (`services.report`).
-
 pub mod check;
 pub mod docker;
 pub mod engine;
@@ -33,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use docker::{ContainerSpec, Docker};
 use engine::{admin_environment, assignment_name, container_name, network_name, password, password_env, ready_command, run_env, scrub, sql_command, Assignment};
 
-/// What a run was given: the variables for its harness, the secrets in them (to redact), and what to tell the agent.
 #[derive(Debug, Default)]
 pub struct RunServices {
     pub env: Vec<(String, String)>,
@@ -48,13 +27,11 @@ struct Services {
     report: Report,
     stored: Mutex<Stored>,
     projects: Mutex<HashMap<String, Arc<tokio::sync::Mutex<ProjectHost>>>>,
-    /// The containers each run in flight holds, by run id.
     runs: Mutex<HashMap<String, (String, Vec<String>)>>,
 }
 
 static SERVICES: OnceLock<Services> = OnceLock::new();
 
-/// What Autopilot made on this computer and the passwords it generated: what cannot live in the repository.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Stored {
@@ -65,7 +42,6 @@ struct Stored {
 #[serde(rename_all = "camelCase")]
 struct StoredProject {
     containers: BTreeMap<String, StoredContainer>,
-    /// Each shared service's assignments, by service then workstream.
     assignments: BTreeMap<String, BTreeMap<String, Assignment>>,
 }
 
@@ -77,16 +53,13 @@ struct StoredContainer {
     engine: Option<Engine>,
     admin_user: String,
     admin_password: String,
-    /// The Docker volumes made for it, removed with it.
     volumes: Vec<String>,
 }
 
 #[derive(Default)]
 struct ProjectHost {
-    /// The declaration the latest run read, as the app shows it.
     view: Option<ProjectServicesView>,
     containers: HashMap<String, ContainerHost>,
-    /// Bumped whenever a run takes a container, so an idle stop scheduled before it does nothing.
     generation: u64,
 }
 
@@ -98,7 +71,6 @@ struct ContainerHost {
     runs: HashSet<String>,
 }
 
-/// Start keeping services, reporting each project's to the control plane through `report`.
 pub fn init(data_dir: &Path, report: impl Fn(ProjectServicesView) + Send + Sync + 'static) {
     let state_file = data_dir.join("services.json");
     let stored = std::fs::read(&state_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
@@ -139,7 +111,6 @@ impl Services {
         }
     }
 
-    /// The project's services as this computer runs them.
     fn view(&self, project_id: &str, host: &ProjectHost) -> Option<ProjectServicesView> {
         let mut view = host.view.clone()?;
         let stored = self.stored.lock().unwrap_or_else(|p| p.into_inner());
@@ -188,13 +159,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(partial, path)
 }
 
-/// The compose file in a checkout, by the names `docker compose` looks for.
 pub fn compose_file(worktree: &Path) -> Option<(&'static str, String)> {
     COMPOSE_FILES.iter().find_map(|name| std::fs::read_to_string(worktree.join(name)).ok().map(|text| (*name, text)))
 }
 
-/// Give a run the project's services: start what is not running, give the
-/// workstream its assignment in each, and return the variables for its harness.
 pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktree: &Path, computer: &str, progress: &(dyn Fn(&str) + Sync)) -> RunServices {
     let Some(services) = services() else { return RunServices::default() };
     let Some((file, text)) = compose_file(worktree) else { return RunServices::default() };
@@ -250,7 +218,6 @@ pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktr
                 entry.state = ServiceState::Failed;
                 entry.detail = Some(error.clone());
                 if let Some(engine) = settings.engine {
-                    // Never the user's own database: a host that never resolves.
                     out.env.push((settings.env.clone(), engine.unavailable_url()));
                 }
                 progress(&format!("The project's service {} could not start: {error}", service.name));
@@ -265,7 +232,6 @@ pub async fn acquire(project_id: &str, workstream_id: &str, run_id: &str, worktr
     out
 }
 
-/// What the agent is told about the services, without a credential.
 fn note(file: &str, env: &[(String, String)], failures: &[String], computer: &str) -> String {
     let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
     let mut note = format!(
@@ -337,7 +303,6 @@ async fn start_service(services: &Services, docker: &Docker, project_id: &str, w
         return Ok(Given { env: run_env(service, None, &host, published), secrets, line: format!("The project's service {} is running at {host}:{published}", service.name) });
     };
     if workstream.is_some() {
-        // A container of its own: the admin login and the file's own database are this workstream's alone.
         let database = default_database(engine, &service.environment, &stored.admin_user);
         let url = engine.url(&stored.admin_user, &stored.admin_password, &host, published, &database);
         return Ok(Given { env: run_env(service, Some(url), &host, published), secrets, line: format!("The project's service {} runs in a container of this workstream's own", service.name) });
@@ -373,7 +338,6 @@ async fn start_service(services: &Services, docker: &Docker, project_id: &str, w
     })
 }
 
-/// The database a container of a workstream's own opens on: the one the file names, else the engine's.
 fn default_database(engine: Engine, environment: &indexmap::IndexMap<String, String>, admin: &str) -> String {
     let named = |keys: &[&str]| keys.iter().find_map(|key| environment.get(*key).filter(|value| !value.is_empty()).cloned());
     match engine {
@@ -382,7 +346,6 @@ fn default_database(engine: Engine, environment: &indexmap::IndexMap<String, Str
     }
 }
 
-/// The run ended: the containers no run holds any more are stopped once they have been idle for a while.
 pub async fn release_run(run_id: &str) {
     let Some(services) = services() else { return };
     let Some((project_id, held)) = services.runs.lock().unwrap_or_else(|p| p.into_inner()).remove(run_id) else { return };
@@ -402,7 +365,6 @@ pub async fn release_run(run_id: &str) {
     });
 }
 
-/// Stop the project's containers no run holds. With a generation, only when no run took one since.
 async fn stop_idle(project_id: &str, generation: Option<u64>) {
     let Some(services) = services() else { return };
     let project = services.project(project_id);
@@ -429,8 +391,6 @@ async fn stop_idle(project_id: &str, generation: Option<u64>) {
     services.send(project_id, &host);
 }
 
-/// Workstreams that ended: their assignments are dropped from the shared
-/// services, and the containers of their own removed with their data.
 pub async fn release_workstreams(workstream_ids: &[String]) -> Vec<String> {
     let Some(services) = services() else { return Vec::new() };
     let ids: HashSet<&str> = workstream_ids.iter().map(String::as_str).collect();
@@ -499,7 +459,6 @@ pub async fn release_workstreams(workstream_ids: &[String]) -> Vec<String> {
     notes
 }
 
-/// Start a stopped shared container only to change its assignments.
 async fn start_stopped(docker: &Docker, name: &str, engine: Engine, container: &StoredContainer) -> bool {
     if !docker.start_existing(name).await {
         return false;
@@ -509,7 +468,6 @@ async fn start_stopped(docker: &Docker, name: &str, engine: Engine, container: &
     docker.wait_ready(name, Some((&ready, &env))).await.is_ok()
 }
 
-/// Stop every service container Autopilot left running: at start no run holds one, and at shutdown none will.
 pub async fn sweep() -> Vec<String> {
     let Some(docker) = Docker::installed() else { return Vec::new() };
     let mut stopped = Vec::new();
@@ -521,7 +479,6 @@ pub async fn sweep() -> Vec<String> {
     stopped
 }
 
-/// Send every project's services again, as after a reconnect.
 pub async fn report_all() {
     let Some(services) = services() else { return };
     let projects: Vec<(String, Arc<tokio::sync::Mutex<ProjectHost>>)> = services.projects.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|(id, host)| (id.clone(), host.clone())).collect();
@@ -557,7 +514,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Against the real Docker: `AUTOPILOT_DOCKER_TESTS=1 cargo test -p autopilot-worker services::tests::docker -- --nocapture`.
     #[tokio::test]
     async fn docker_two_workstreams_share_one_container_and_cannot_see_each_others_data() {
         if std::env::var("AUTOPILOT_DOCKER_TESTS").as_deref() != Ok("1") {

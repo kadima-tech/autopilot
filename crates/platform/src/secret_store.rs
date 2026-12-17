@@ -1,5 +1,3 @@
-//! Nothing here logs or returns a secret in an error.
-
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -11,14 +9,11 @@ use std::sync::Mutex;
 pub struct StoreSpec {
     pub service: &'static str,
     pub label: &'static str,
-    /// "the vault key", "the runtime identity".
     pub noun: &'static str,
 }
 
 pub trait SecretStore: Send + Sync {
-    /// Short name for diagnostics: `keychain`, `libsecret`, `dpapi`, `file`.
     fn kind(&self) -> &'static str;
-    /// Where the secrets live, for a log line; never contains a secret.
     fn detail(&self) -> String {
         self.kind().to_owned()
     }
@@ -45,7 +40,6 @@ fn run(command: &str, args: &[&str], input: Option<&str>) -> Result<(bool, Strin
     ))
 }
 
-/// A file name for an account: runs of unsafe characters become `_`.
 fn safe_account(account: &str) -> String {
     let mut out = String::new();
     let mut in_run = false;
@@ -61,7 +55,6 @@ fn safe_account(account: &str) -> String {
     out
 }
 
-/// A locked keychain or a denied prompt is an error, never "missing": treating it as missing would replace the secret.
 pub struct KeychainStore {
     pub spec: StoreSpec,
 }
@@ -107,7 +100,6 @@ impl SecretStore for LibsecretStore {
     }
 
     fn read(&self, account: &str) -> Result<Option<String>, String> {
-        // No item or no daemon: let the file fallback answer.
         let (ok, stdout, _) = run("secret-tool", &["lookup", "service", self.spec.service, "account", account], None)?;
         Ok((ok && !stdout.is_empty()).then_some(stdout))
     }
@@ -122,7 +114,6 @@ pub fn has_secret_tool() -> bool {
     Command::new("secret-tool").arg("--version").output().map(|output| output.status.success()).unwrap_or(false)
 }
 
-/// Mode 600: the stated fallback for a headless box without a Secret Service daemon.
 pub struct FileStore {
     dir: PathBuf,
     noun: &'static str,
@@ -317,7 +308,6 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// `force_file` selects the file store (tests, headless CI).
 pub fn platform_store(spec: StoreSpec, dir: PathBuf, force_file: bool) -> Box<dyn SecretStore> {
     if force_file {
         return Box::new(FileStore::new(dir, spec.noun));

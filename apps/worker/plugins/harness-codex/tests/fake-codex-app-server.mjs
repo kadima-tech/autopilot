@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Forces the refresh callback right after `account/login/start`; fake tokens only.
 
 let nextId = 100;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);

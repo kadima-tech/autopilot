@@ -1,5 +1,3 @@
-//! Which built-in harnesses are offered is the control plane's decision.
-
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -7,7 +5,6 @@ use autopilot_contracts::harnesses::{harness_definitions_problem, set_harness_de
 use autopilot_worker_kit::harness::{definitions_from_json, worker_harness_problem};
 use autopilot_worker_kit::{WorkerHarness, WorkerPlugin};
 
-/// Detected and listed but not drivable yet.
 const DETECTION_ONLY: &str = include_str!("../../../plugins/harness-detect/definition.json");
 
 fn plugins() -> Vec<WorkerPlugin> {
@@ -27,7 +24,6 @@ fn modules() -> &'static OnceLock<HashMap<String, Arc<dyn WorkerHarness>>> {
     &MODULES
 }
 
-/// A clash between definitions and modules is a build mistake.
 pub fn load() -> anyhow::Result<()> {
     let plugins = plugins();
     let definitions: Vec<HarnessDefinition> = plugins.iter().flat_map(|plugin| plugin.definitions.clone()).collect();
@@ -40,7 +36,6 @@ pub fn load() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A harness id is also its adapter name.
 pub fn harness(id: &str) -> Option<Arc<dyn WorkerHarness>> {
     modules().get()?.get(id).cloned()
 }

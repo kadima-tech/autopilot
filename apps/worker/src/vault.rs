@@ -1,19 +1,15 @@
-//! A decrypted value lives only in the run's [`RunCredential`] and the harness's environment; every path out goes through one [`Redactor`].
-
 use autopilot_contracts::harness_credentials::{decrypt_harness_credential, open_sealed_vault_key, HarnessCredentialProbe, LeaseCredential, SealedBoxEnvelope};
 use autopilot_contracts::redaction::{redact_credentials, REDACTED};
 use autopilot_contracts::worker::CredentialReadiness;
 use autopilot_worker_kit::RunCredential;
 use serde_json::Value;
 
-/// A failure is real misconfiguration and carries no key material.
 pub fn unseal_vault_key(envelope: &SealedBoxEnvelope, secret_key: &str) -> anyhow::Result<String> {
     open_sealed_vault_key(envelope, secret_key).map_err(|_| {
         anyhow::anyhow!("this runtime could not unwrap the vault key; its key may have changed. Approve it again and rewrap the vault.")
     })
 }
 
-/// A credential that cannot be opened fails the run; it never falls back to a machine login.
 pub fn decrypt_lease_credential(vault_key: &str, credential: &LeaseCredential) -> anyhow::Result<RunCredential> {
     let rejected = || anyhow::anyhow!("credential rejected: {} could not be decrypted for this run. Rotate it in Settings.", credential.env_var);
     let value = decrypt_harness_credential(vault_key, &credential.ciphertext).map_err(|_| rejected())?;
@@ -23,7 +19,6 @@ pub fn decrypt_lease_credential(vault_key: &str, credential: &LeaseCredential) -
     Ok(RunCredential { profile_id: credential.profile_id.clone(), kind: credential.kind.clone(), env_var: credential.env_var.clone(), value })
 }
 
-/// Decrypts, reports, drops the plaintext.
 pub fn credential_probe_result(vault_key: &str, probe: &HarnessCredentialProbe) -> CredentialReadiness {
     let credential = &probe.credential;
     match decrypt_harness_credential(vault_key, &credential.ciphertext) {
@@ -36,12 +31,6 @@ pub fn credential_probe_result(vault_key: &str, probe: &HarnessCredentialProbe) 
     }
 }
 
-/// Removes a run's secrets from anything before it leaves the process: the
-/// exact values this run was given (a credential has no safe substrings),
-/// then anything shaped like a credential (the shared
-/// [`autopilot_contracts::redaction::redact_credentials`] rules), so a key
-/// the agent read from a file or its environment does not reach the
-/// control plane's events, logs or errors either.
 #[derive(Default, Clone)]
 pub struct Redactor {
     secrets: Vec<String>,
@@ -59,7 +48,6 @@ impl Redactor {
         redact_credentials(&known, &[])
     }
 
-    /// Eight levels deep.
     pub fn value(&self, value: Value) -> Value {
         self.walk(value, 0)
     }
@@ -77,7 +65,6 @@ impl Redactor {
     }
 }
 
-/// Bare status codes and words like "sign-in" are left out: they also appear in tool output.
 pub fn looks_like_credential_rejection(detail: &str) -> bool {
     const SAID: [&str; 21] = [
         "invalid api key",
@@ -106,7 +93,6 @@ pub fn looks_like_credential_rejection(detail: &str) -> bool {
     SAID.iter().any(|said| text.contains(said))
 }
 
-/// Carries the harness's own first line so the reason is never a guess.
 pub fn credential_rejected_message(harness: &str, env_var: &str, detail: &str) -> String {
     let said = detail.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("nothing");
     let said = autopilot_contracts::js::truncate(said, 240);

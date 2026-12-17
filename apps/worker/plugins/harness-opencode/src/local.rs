@@ -55,7 +55,6 @@ pub fn local_model(model: &str, base_setting: Option<&str>) -> Result<Option<Loc
     Ok(Some(LocalModel { model: format!("{PROVIDER}/{model_id}"), model_id: model_id.to_owned(), base_url }))
 }
 
-/// What the server stores on a lease is `<harness>/<native id>`, so `opencode/ollama/qwen4:35b` means the native id `ollama/qwen4:35b`.
 /// A bare `opencode/<name>` is OpenCode's own hosted provider and stays as it is.
 pub fn native_model(model: &str) -> &str {
     let model = model.trim();
@@ -122,7 +121,6 @@ fn has_model(body: &Value, wanted: &str) -> bool {
     rows.is_some_and(|rows| rows.iter().filter_map(model_name).any(|name| name == wanted || name == latest))
 }
 
-/// Fails with a plain message when the server is down or the model is not installed, instead of OpenCode's generic "Unexpected server error".
 pub async fn preflight(probe: &dyn ModelProbe, local: &LocalModel) -> Result<(), String> {
     let host = host_label(&local.base_url);
     let result = probe.fetch_json(&tags_url(&local.base_url), &[]).await;

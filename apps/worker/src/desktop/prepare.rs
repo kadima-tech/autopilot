@@ -1,5 +1,3 @@
-//! `start` never blocks the agent; it asks again with `status`.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
@@ -30,7 +28,6 @@ fn jobs() -> &'static Mutex<HashMap<String, Progress>> {
     JOBS.get_or_init(Default::default)
 }
 
-/// A job that finishes is forgotten; one that fails stays, so `status` can say why.
 pub fn start<F, Fut>(key: &str, work: F)
 where
     F: FnOnce(Progress) -> Fut,
@@ -56,7 +53,6 @@ where
     });
 }
 
-/// `None` when none runs or ran.
 pub fn status(key: &str) -> Option<Result<String, String>> {
     let table = jobs().lock().unwrap_or_else(|p| p.into_inner());
     let job = table.get(key)?.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -66,7 +62,6 @@ pub fn status(key: &str) -> Option<Result<String, String>> {
     })
 }
 
-/// So the next `start` tries again.
 pub fn forget_failed(key: &str) {
     let mut table = jobs().lock().unwrap_or_else(|p| p.into_inner());
     if table.get(key).is_some_and(|job| job.0.lock().unwrap_or_else(|p| p.into_inner()).error.is_some()) {
@@ -74,7 +69,6 @@ pub fn forget_failed(key: &str) {
     }
 }
 
-/// A failure names its last error line.
 pub async fn run_reporting(program: &Path, args: &[String], cwd: Option<&Path>, progress: &Progress, what: &str) -> Result<()> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -93,7 +87,6 @@ pub async fn run_reporting(program: &Path, args: &[String], cwd: Option<&Path>, 
     Ok(())
 }
 
-/// Returns the last line.
 async fn follow(stream: impl AsyncRead + Unpin, progress: &Progress) -> String {
     let mut lines = BufReader::new(stream).lines();
     let mut last = String::new();

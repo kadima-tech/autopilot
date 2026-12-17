@@ -1,5 +1,3 @@
-//! A worker never refreshes a subscription token; the refresh token is never in this process, the request or the response.
-
 use std::time::Duration;
 
 use autopilot_contracts::credential_broker::{is_subscription_harness, BillingMode, BrokerMintedToken, LeaseBrokerCapability, BROKER_REFRESH_BUDGET_MS};
@@ -11,7 +9,6 @@ pub enum MintResult {
     Failed { error: String, code: Option<String> },
 }
 
-/// Joined relative to the base so a reverse-proxy prefix survives.
 pub fn broker_mint_url(control_base: Option<&str>, mint_path: &str) -> Option<String> {
     let base = control_base.filter(|base| !base.is_empty())?;
     let base = if base.ends_with('/') { base.to_owned() } else { format!("{base}/") };

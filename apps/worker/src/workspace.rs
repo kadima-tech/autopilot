@@ -1,5 +1,3 @@
-//! Leases with the `git` transport: `repos/<repoId>.git` caches, `worktrees/<workstreamId>/home`, `scratch/<surface>/<chatId>/<turnId>`.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::path::{Path, PathBuf};
@@ -23,7 +21,6 @@ pub struct GitTransport {
     pub control_base: String,
 }
 
-/// `ws://host:3001/api/worker` → `http://host:3001`.
 pub fn control_base_from_url(control_url: &str) -> String {
     let (scheme, rest) = control_url.split_once("://").unwrap_or(("http", control_url));
     let scheme = match scheme {
@@ -46,7 +43,6 @@ pub fn control_url(base: &str, value: &str) -> String {
     }
 }
 
-/// Tool URLs carry the control plane's own (often loopback) host; only the path identifies the endpoint.
 pub fn rebase_control_url(base: &str, value: &str) -> String {
     let Some((_, rest)) = value.split_once("://") else { return value.to_owned() };
     let Some(slash) = rest.find('/') else { return value.to_owned() };
@@ -93,7 +89,6 @@ fn segment(value: &str) -> String {
 
 const SESSION_SURFACES: [&str; 2] = ["planning", "breakout"];
 
-/// Planning and breakout turns share one directory per conversation: a harness such as Claude finds the session to resume by its directory.
 pub fn scratch_path(config: &GitTransport, surface: &str, chat_id: &str, turn_id: &str) -> PathBuf {
     let chat = config.data_dir.join("scratch").join(segment(surface)).join(segment(chat_id));
     if SESSION_SURFACES.contains(&surface) {
@@ -119,10 +114,8 @@ async fn is_repository(dir: &Path) -> bool {
     dir.exists() && git(dir, &["rev-parse", "--git-dir"]).await.is_ok()
 }
 
-/// Environment variables and per-command git config entries for one git client.
 pub type GitParts = (Vec<(String, String)>, Vec<(String, String)>);
 
-/// Credential values live only in the child's environment; config entries travel through `GIT_CONFIG_*`.
 fn git_access_parts(access: Option<&ForgeGitAccess>) -> GitParts {
     let mut env = vec![("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
@@ -137,7 +130,6 @@ fn git_access_parts(access: Option<&ForgeGitAccess>) -> GitParts {
     }
 }
 
-/// URL-scoped, so a harness that fetches another remote does not send the lease token there.
 fn control_plane_parts(config: &GitTransport, mirror: &LeaseGitMirror) -> GitParts {
     let mut env = vec![("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned())];
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
@@ -150,7 +142,6 @@ fn control_plane_parts(config: &GitTransport, mirror: &LeaseGitMirror) -> GitPar
     (env, entries)
 }
 
-/// Appended after the `GIT_CONFIG_*` entries the process already carries.
 pub fn expanded_git_env(env: &[(String, String)], config: &[(String, String)]) -> Vec<(String, String)> {
     if config.is_empty() {
         return env.to_vec();
@@ -210,7 +201,6 @@ fn forge_failure_detail(err: &CommandError) -> String {
 
 struct ForgeFailure {
     detail: String,
-    /// Set when the forge refused the credential: why a fresh one did not help.
     credential: Option<String>,
 }
 
@@ -239,7 +229,6 @@ fn push_refusal(failure: &ForgeFailure) -> PushRefusalKind {
     }
 }
 
-/// Whether pushing the same commits again, with nothing else changed, can succeed.
 pub fn push_retryable(kind: PushRefusalKind) -> bool {
     matches!(kind, PushRefusalKind::BranchMoved | PushRefusalKind::Other)
 }
@@ -269,10 +258,8 @@ impl std::fmt::Display for PushRefused {
 
 impl std::error::Error for PushRefused {}
 
-/// A download to report: what it is called, and where its progress goes.
 type Download<'a> = (&'a str, &'a (dyn Fn(&str) + Sync));
 
-/// When the forge refuses the credential, a fresh one is requested and the command runs once more.
 async fn forge_git(
     cwd: &Path,
     credential: &ForgeCredential,
@@ -340,19 +327,13 @@ async fn fetch_with_progress(repo: &Path, env: &[(String, String)], what: &str, 
 pub struct PreparedGitWorktree {
     pub path: PathBuf,
     pub repo: PathBuf,
-    /// The forge branch head at fetch time, which the push leases on; `None` when the forge had no such branch.
     pub forge_head: Option<String>,
     pub base_ref: String,
-    /// Commits an earlier run left only on this computer, which this turn builds on.
     pub unpushed: usize,
-    /// The ref that records the last head the remote took from this workstream.
     settled_ref: String,
     pub base_sha: String,
-    /// How many refs `git ls-remote` listed with the run's credential.
     pub fetched_refs: Option<usize>,
-    /// Environment applied to the harness's git commands (no config file).
     pub git_env: Vec<(String, String)>,
-    /// `GIT_CONFIG_*` entries that go with `git_env`.
     pub git_config: Vec<(String, String)>,
 }
 
@@ -364,7 +345,6 @@ pub struct PreparedSharedCheckout {
     pub git_config: Vec<(String, String)>,
 }
 
-/// A credential that cannot list the repository's refs fails here, before the harness runs.
 pub async fn prepare_shared_checkout(
     worktree: &Path,
     base_branch: &str,
@@ -381,7 +361,6 @@ pub async fn prepare_shared_checkout(
         .map_err(|err| anyhow::anyhow!("Could not read {base_ref} in {}: {}", worktree.display(), git_failure(&err)))?;
     let access = credential.current().await;
     let (git_env, git_config) = git_access_parts(access.as_ref());
-    // Without a delivered credential the checkout may be public or use the machine's own git setup.
     let listed = match (forge, access.as_ref()) {
         (Some(forge), Some(_)) => {
             let env = expanded_git_env(&git_env, &git_config);
@@ -432,7 +411,6 @@ async fn ensure_repo_cache(repo: &Path, origin_url: &str, origin_refspec: &str) 
     exclude_from_commits(repo, &[AUTOPILOT_SCRATCH_PATTERN.to_owned()]).await
 }
 
-/// Seeds a cache that lacks the base; the checkout is only a hint, its refs never become the base or branch.
 async fn seed_from_local_checkout(repo: &Path, seed: Option<&str>, base_branch: &str, on_progress: &(dyn Fn(&str) + Sync)) -> bool {
     let Some(seed) = seed.filter(|seed| !seed.trim().is_empty()) else { return false };
     if git(repo, &["rev-parse", "-q", "--verify", &format!("refs/remotes/origin/{base_branch}^{{commit}}")]).await.is_ok() {
@@ -458,7 +436,6 @@ async fn seed_from_local_checkout(repo: &Path, seed: Option<&str>, base_branch: 
     }
 }
 
-/// The seed's objects stay; its refs (possibly local-only branches) must not.
 async fn drop_seed_refs(repo: &Path) {
     let Ok(refs) = git(repo, &["for-each-ref", "--format=delete %(refname)", "refs/seed"]).await else { return };
     if refs.is_empty() {
@@ -469,7 +446,6 @@ async fn drop_seed_refs(repo: &Path) {
     let _ = autopilot_worker_kit::command::run("git", &["update-ref", "--stdin"], options).await;
 }
 
-/// Falls back to the control plane's mirror when the forge is unreachable; the base lands as `refs/remotes/origin/<base>` so an agent's `git fetch origin <base>` cannot replace it.
 async fn fetch_from_control_plane(
     config: &GitTransport,
     repo: &Path,
@@ -487,7 +463,6 @@ async fn fetch_from_control_plane(
         match forge_git(repo, credential, Some((&crate::git_progress::remote_label(&forge.url), on_progress)), &args).await {
             Ok(_) => base_from_forge = true,
             Err(err) => {
-                // A refused credential is not a network blip: falling back to the mirror would hide it.
                 if err.credential.is_some() {
                     bail!("Could not fetch the base from {}: {err}. The forge refused this run's credential; reconnect it before retrying.", forge.url);
                 }
@@ -503,7 +478,6 @@ async fn fetch_from_control_plane(
     let env = expanded_git_env(&parts_env, &parts_config);
     let mut fetch: Vec<String> = ["fetch", "--progress", "--no-tags", "origin"].map(str::to_owned).to_vec();
     fetch.extend(refspecs);
-    // The lease token is in the environment, never in these arguments, so an error can name the command.
     fetch_with_progress(repo, &env, "the workstream from the control plane", on_progress, &fetch).await?;
     git(repo, &["cat-file", "-e", &format!("{}^{{commit}}", lease.head_sha)]).await?;
     Ok(lease.head_sha.clone())
@@ -515,7 +489,6 @@ struct ForgeFetch {
     listed: usize,
 }
 
-/// A forge branch that is neither the expected commit nor a descendant was rewritten elsewhere: the run fails rather than drop history.
 async fn fetch_from_forge(
     repo: &Path,
     lease: &LeaseGitForgeWorkspace,
@@ -588,7 +561,6 @@ fn listed_heads(listing: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A commit the cache has under another name (pushed by URL last turn) only needs the ref moved.
 async fn holds(repo: &Path, local: &str, remote: Option<&str>) -> bool {
     let Some(remote) = remote else { return false };
     if git(repo, &["rev-parse", "-q", "--verify", &format!("{local}^{{commit}}")]).await.is_ok_and(|sha| sha == remote) {
@@ -597,7 +569,6 @@ async fn holds(repo: &Path, local: &str, remote: Option<&str>) -> bool {
     git(repo, &["cat-file", "-e", &format!("{remote}^{{commit}}")]).await.is_ok() && git(repo, &["update-ref", local, remote]).await.is_ok()
 }
 
-/// An empty repository gets an empty-tree `Initial commit` on the base branch; one with commits but no base branch fails here.
 async fn ensure_base_branch(
     repo: &Path,
     lease: &LeaseGitForgeWorkspace,
@@ -635,7 +606,6 @@ async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
     git(cwd, &["merge-base", "--is-ancestor", ancestor, descendant]).await.is_ok()
 }
 
-/// Without a remote branch, any commit of the base counts, since the base may have moved on.
 async fn builds_on(cwd: &Path, head: &str, start: &str, remote_has_branch: bool) -> bool {
     if remote_has_branch {
         is_ancestor(cwd, start, head).await
@@ -663,7 +633,6 @@ fn discarded_changes_line(count: usize) -> String {
     )
 }
 
-/// Commits that do not continue the remote stay under `refs/autopilot/unpushed/`. Returns the start and how many commits were kept.
 #[allow(clippy::too_many_arguments)]
 async fn keep_unpushed_commits(
     repo: &Path,
@@ -682,7 +651,6 @@ async fn keep_unpushed_commits(
     }
     candidates.extend(resolve(format!("refs/heads/{branch}")).await);
     candidates.dedup();
-    // What the remote already has or was already offered: nothing reachable from these is unpushed.
     let mut known = vec![start.clone()];
     known.extend(resolve(base_ref.to_owned()).await);
     known.extend(resolve(settled_ref(workstream_id)).await);
@@ -692,7 +660,6 @@ async fn keep_unpushed_commits(
     for candidate in candidates {
         let mut args = vec!["rev-list".to_owned(), "--count".to_owned(), candidate.clone(), "--not".to_owned()];
         args.extend(known.iter().cloned());
-        // A count git cannot give is treated as work to keep.
         let count = git(repo, &args).await.ok().and_then(|count| count.parse::<usize>().ok()).unwrap_or(1);
         if count == 0 {
             continue;
@@ -740,7 +707,6 @@ pub fn lease_forge(lease: &LeaseGit) -> Option<&LeaseGitForge> {
     }
 }
 
-/// `commit_limit_override` is the lease's approval to commit leftovers past the file limit.
 #[allow(clippy::too_many_arguments)]
 pub async fn prepare_git_worktree(
     config: &GitTransport,
@@ -765,7 +731,6 @@ pub async fn prepare_git_worktree(
     let guard = repo_lock_with(&repo, &waiting).await;
     let (fetched, seeded, base_ref) = match lease {
         LeaseGit::Forge(forge) => {
-            // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
             ensure_repo_cache(&repo, &forge.forge.url, "+refs/heads/*:refs/remotes/origin/*").await?;
             let seeded = seed_from_local_checkout(&repo, forge.local_seed.as_deref(), &forge.base_branch, on_progress).await;
             let fetched = fetch_from_forge(&repo, forge, credential, on_progress).await.map(|f| (f.start, f.forge_head, Some(f.listed)));
@@ -773,7 +738,6 @@ pub async fn prepare_git_worktree(
         }
         LeaseGit::Mirror(mirror) => {
             ensure_repo_cache(&repo, &control_url(&config.control_base, &mirror.url), "+refs/remotes/origin/*:refs/remotes/origin/*").await?;
-            // Only the forge's base fetch gains from a seed; the control plane serves the workstream's own commits.
             let from_forge = mirror.forge.is_some() && !base_branch.is_empty() && base_branch != mirror.branch;
             let seeded = from_forge && seed_from_local_checkout(&repo, mirror.local_seed.as_deref(), base_branch, on_progress).await;
             let fetched = fetch_from_control_plane(config, &repo, mirror, base_branch, credential, on_forge_fallback, on_progress).await;
@@ -794,7 +758,6 @@ pub async fn prepare_git_worktree(
         }
         LeaseGit::Mirror(mirror) => control_plane_parts(config, mirror),
     };
-    // A forge lease already listed its base and branch; a mirror lists what the control plane serves.
     let (label, fetched_refs) = match lease {
         LeaseGit::Forge(forge) => (crate::git_progress::remote_label(&forge.forge.url), forge_listed.unwrap_or_default()),
         LeaseGit::Mirror(mirror) => {
@@ -819,7 +782,6 @@ pub async fn prepare_git_worktree(
         }
     }
     if checked_out {
-        // Uncommitted changes still here could not be kept; the reset below drops them, so say so.
         let leftovers = git(&worktree, &["status", "--porcelain"]).await.map(|out| out.lines().filter(|line| !line.trim().is_empty()).count()).unwrap_or(0);
         if leftovers > 0 {
             on_progress(&discarded_changes_line(leftovers));
@@ -839,9 +801,7 @@ pub async fn prepare_git_worktree(
     }
     drop(guard);
     git(&worktree, &["reset", "--quiet", "--hard", &start]).await?;
-    // Ignored paths (the .autopilot scratch area) survive.
     git(&worktree, &["clean", "-fd", "--quiet"]).await?;
-    // Clears a token an older run left in the worktree config; credentials travel in the environment.
     let _ = git(&worktree, &["config", "--worktree", "--unset-all", "http.extraHeader"]).await;
     Ok(PreparedGitWorktree {
         path: worktree,
@@ -857,12 +817,10 @@ pub async fn prepare_git_worktree(
     })
 }
 
-/// Holds a released workstream's last HEAD in the cache, like the control plane's `releasedRef`.
 fn released_ref(workstream_id: &str) -> String {
     format!("refs/autopilot/released/{}", segment(workstream_id))
 }
 
-/// Skips `busy` workstreams; each HEAD stays under `released_ref`, uncommitted files are lost.
 pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[String], busy: &HashSet<String>) -> Vec<String> {
     let mut released = Vec::new();
     for id in workstream_ids {
@@ -897,7 +855,6 @@ pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[Stri
     released
 }
 
-/// `None` (start from `start`) when the worktree's HEAD does not build on what the remote has.
 async fn kept_head(
     worktree: &Path,
     branch: &str,
@@ -927,7 +884,6 @@ async fn kept_head(
             }
         }
         Err(err) => {
-            // Said, not swallowed: the reset after this drops the leftovers.
             on_progress(&format!("{err:#}"));
             return None;
         }
@@ -937,13 +893,10 @@ async fn kept_head(
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct GitPushReport {
-    /// The pushed commit. For a forge lease, the branch's head on the forge; absent when the branch is not there.
     pub head_sha: Option<String>,
     pub diff_stat: Option<WorkspaceDiffStat>,
     pub changed_paths: Option<Vec<String>>,
-    /// Set for a forge conflict fix; `Some(None)` when git could not tell.
     pub merges_cleanly: Option<Option<bool>>,
-    /// The worktree's head when it holds commits the remote did not take.
     pub unpushed_head: Option<String>,
     pub refused: Option<PushRefusalKind>,
 }
@@ -962,7 +915,6 @@ pub async fn local_only_head(prepared: &PreparedGitWorktree, lease: &LeaseGit) -
     (count > 0).then_some(head)
 }
 
-/// Mirror leases push to their own ref on the control plane, forge leases to the branch.
 pub async fn push_git_worktree(
     prepared: &PreparedGitWorktree,
     lease: &LeaseGit,
@@ -997,7 +949,6 @@ pub async fn push_git_worktree(
     Ok(GitPushReport { unpushed_head: local_only_head(prepared, lease).await, ..report })
 }
 
-/// Leased on the head fetched at start; an empty branch is not created and a conflict fix that still conflicts is not pushed.
 async fn push_to_forge(
     prepared: &PreparedGitWorktree,
     lease: &LeaseGitForgeWorkspace,
@@ -1011,7 +962,6 @@ async fn push_to_forge(
 
     let mut merges_cleanly: Option<Option<bool>> = None;
     if conflict_fix {
-        // The base may have moved while the agent worked; judge against where it is now.
         let refspec = format!("+refs/heads/{}:{base}", lease.base_branch);
         let guard = repo_lock(&prepared.repo).await;
         let _ = forge_git(worktree, credential, None, &["fetch", "--quiet", "--no-tags", url.as_str(), &refspec].map(str::to_owned)).await;
@@ -1048,7 +998,6 @@ async fn push_to_forge(
     })
 }
 
-/// `None` when git could not tell (an old git, a missing ref).
 async fn merges_into(worktree: &Path, base: &str, head: &str) -> Option<bool> {
     if is_ancestor(worktree, base, head).await {
         return Some(true);
@@ -1096,8 +1045,6 @@ async fn materialise_design_file(worktree: &Path, relative: Option<&str>, body: 
     Ok(Some(file.display().to_string()))
 }
 
-/// Each repository cloned (shallow, at its branch) into a folder of its name under `workspace`, for reading. A repository that cannot be provided fails with its name and the reason; nothing is left half-cloned.
-/// Returns the environment and git config of the first repository that carried a credential, so the harness reads the forge (its CI, pull requests and issues) as the same identity.
 pub async fn checkout_repositories(
     workspace: &Path,
     repositories: &[autopilot_contracts::worker::LeaseRepository],
@@ -1134,7 +1081,6 @@ pub async fn checkout_repositories(
 pub mod testing {
     use super::*;
 
-    /// A bare repository standing in for a forge: `main` with one commit.
     pub async fn forge(root: &Path) -> (PathBuf, String) {
         let seed = root.join("seed");
         tokio::fs::create_dir_all(&seed).await.unwrap();
@@ -1149,7 +1095,6 @@ pub mod testing {
 
     pub const TOKEN_VAR: &str = "AUTOPILOT_TEST_FORGE_TOKEN";
 
-    /// A local push runs the hook as its own child, so the hook sees the credential's environment.
     pub async fn require_token(forge: &Path) {
         let hook = forge.join("hooks").join("pre-receive");
         tokio::fs::create_dir_all(hook.parent().unwrap()).await.unwrap();
@@ -1293,7 +1238,6 @@ mod tests {
         assert!(!registered.contains("ws_1"), "{registered}");
         assert_eq!(git(&done.repo, &["rev-parse", &released_ref("ws_1")]).await.unwrap(), head, "its commit stays restorable");
 
-        // Releasing again is harmless, and a later run checks the branch out again.
         assert!(release_git_worktrees(&config, &ids, &busy).await.is_empty());
         let again = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert!(again.path.exists());
@@ -1361,7 +1305,6 @@ mod tests {
         commit(&prepared.path, "one.txt", "1\n").await;
         let head = push_git_worktree(&prepared, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
 
-        // Someone pushes on top while a run works: its push is refused.
         let next = forge_lease(&url, Some(&head));
         let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         let elsewhere = root.path().join("elsewhere");
@@ -1375,7 +1318,6 @@ mod tests {
         assert!(error.contains("The branch moved on the forge while this run worked"), "{error}");
         assert_eq!(forge_head(&forge).await.unwrap(), moved);
 
-        // Someone rewrites the branch: the next run refuses to build on it.
         let main = git(&forge, &["rev-parse", "main"]).await.unwrap();
         git(&elsewhere, &["checkout", "-q", "-B", "rewrite", &main]).await.unwrap();
         commit(&elsewhere, "rewrite.txt", "r\n").await;
@@ -1424,14 +1366,12 @@ mod tests {
         let first = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &credential, quiet, quiet).await.unwrap();
         commit(&first.path, "README.md", "ours\n").await;
         let old = push_git_worktree(&first, &lease, None, &credential, false).await.unwrap().head_sha.unwrap();
-        // Main moves on and changes the same line: the branch is stale and conflicts.
         let elsewhere = root.path().join("elsewhere");
         git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
         commit(&elsewhere, "README.md", "theirs\n").await;
         git(&elsewhere, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await.unwrap();
         let main = git(&forge, &["rev-parse", "main"]).await.unwrap();
 
-        // The run brings its branch up to date with standard git and commits the merge itself.
         let next = forge_lease(&url, Some(&old));
         let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, &credential, quiet, quiet).await.unwrap();
         git(&running.path, &["fetch", "-q", "origin", "main"]).await.unwrap();
@@ -1447,7 +1387,6 @@ mod tests {
         assert_eq!(parents, format!("{merged} {old} {main}"), "a real merge commit with both parents reached the forge");
         assert_eq!(git(&forge, &["rev-parse", "main"]).await.unwrap(), main, "main itself is untouched");
 
-        // The run's branch is its own: rewriting it (here onto main) is pushed too, and the next run builds on it.
         let after_merge = forge_lease(&url, Some(&merged));
         let rewriting = prepare_git_worktree(&config, "ws_1", &after_merge, "main", None, &credential, quiet, quiet).await.unwrap();
         git(&rewriting.path, &["reset", "-q", "--hard", "origin/main"]).await.unwrap();
@@ -1514,7 +1453,6 @@ mod tests {
             push_git_worktree(&prepared, &lease, None, &ForgeCredential::leased(None), false).await.unwrap();
             assert_eq!(refs(seed).await, before, "nothing is pushed to the seed");
 
-            // The cache has the base now, so a later lease does not read the checkout again.
             let config = GitTransport { data_dir: root.path().join(data), control_base: "http://127.0.0.1:1".into() };
             let said = std::sync::Mutex::new(Vec::new());
             let record = |message: &str| said.lock().unwrap().push(message.to_owned());
@@ -1565,7 +1503,6 @@ mod tests {
         let head = push_git_worktree(&prepared, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
         assert_eq!(git(&forge, &["ls-tree", "-r", "--name-only", &head]).await.unwrap(), "README.md\nfeature.txt");
 
-        // The clean leaves ignored files; an agent's own commit of one fails the push.
         let next = forge_lease(&url, Some(&head));
         let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         restore(&running.path, &files, &key).await.unwrap();
@@ -1578,7 +1515,6 @@ mod tests {
         assert_eq!(forge_head(&forge).await.unwrap(), head);
     }
 
-    /// Leftovers over the file limit: dropped without approval, committed (minus the generated directory) under an approved override.
     #[tokio::test]
     async fn leftovers_over_the_file_limit_are_kept_only_under_an_approved_override() {
         use autopilot_contracts::commit_limit::DEFAULT_MAX_COMMIT_FILES;
@@ -1684,7 +1620,6 @@ mod tests {
         commit(&first.path, "one.txt", "1\n").await;
         let pushed = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
 
-        // A run commits and cannot push; meanwhile the branch moves on the forge.
         let next = forge_lease(&url, Some(&pushed));
         let (second, _) = prepare_saying(&config, &next).await;
         commit(&second.path, "local.txt", "only here\n").await;
@@ -1720,7 +1655,6 @@ mod tests {
         commit(&prepared.path, "one.txt", "1\n").await;
         let head = git(&prepared.path, &["rev-parse", "HEAD"]).await.unwrap();
 
-        // The control plane refuses: the failure says so, in the forge's words, and names no token.
         let refusing = FakeControlPlane::answering(401, serde_json::json!({ "ok": false, "error": "This run token is invalid or expired" })).await;
         let credential = ForgeCredential::renewable(stale(), renewal(&refusing), Box::new(|_| {}));
         let error = push_git_worktree(&prepared, &lease, None, &credential, false).await.unwrap_err().to_string();
@@ -1729,7 +1663,6 @@ mod tests {
         assert!(!error.contains("stale-token-value") && !error.contains("run-token"), "{error}");
         assert_eq!(refusing.count(), 1);
 
-        // The forge refuses the leased token: one renewal, then the push lands.
         let control = FakeControlPlane::issuing(&access(TOKEN_VAR, "fresh"), &identity.public_key).await;
         let credential = ForgeCredential::renewable(stale(), renewal(&control), Box::new(|_| {}));
         let report = push_git_worktree(&prepared, &lease, None, &credential, false).await.unwrap();
@@ -1737,7 +1670,6 @@ mod tests {
         assert_eq!(forge_head(&forge).await.as_deref(), Some(head.as_str()));
         assert_eq!(control.count(), 1);
 
-        // A credential older than the threshold is renewed before the forge is asked at all.
         let next = forge_lease(&url, Some(&head));
         let (again, _) = prepare_saying(&config, &next).await;
         commit(&again.path, "two.txt", "2\n").await;
@@ -1748,14 +1680,12 @@ mod tests {
         assert_eq!(forge_head(&forge).await, git(&again.path, &["rev-parse", "HEAD"]).await.ok());
     }
 
-    /// Logs git's own trace2 events to `log`, so a test sees every command that reached the forge.
     fn counting(log: &Path, extra: Option<ForgeGitAccess>) -> ForgeCredential {
         let mut access = extra.unwrap_or_else(|| access("GIT_TRACE2_EVENT", ""));
         access.env.insert("GIT_TRACE2_EVENT".into(), log.display().to_string());
         ForgeCredential::leased(Some(access))
     }
 
-    /// Local commands, from git or a wrapper on the PATH, don't count; the log starts over.
     async fn forge_commands(log: &Path) -> Vec<String> {
         let text = tokio::fs::read_to_string(log).await.unwrap_or_default();
         let _ = tokio::fs::remove_file(log).await;
@@ -1782,7 +1712,6 @@ mod tests {
         let head = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
         let _ = forge_commands(&log).await;
 
-        // The next turn on the same workstream: nothing moved, so nothing is fetched.
         let next = forge_lease(&url, Some(&head));
         let resumed = prepare_git_worktree(&config, "ws_1", &next, "main", None, &counting(&log, None), quiet, quiet).await.unwrap();
         assert_eq!(forge_commands(&log).await, ["ls-remote"]);
@@ -1790,7 +1719,6 @@ mod tests {
         assert_eq!(resumed.forge_head.as_deref(), Some(head.as_str()));
         assert_eq!(resumed.fetched_refs, Some(2), "the base and the branch");
 
-        // The base moved on: only that is fetched.
         let elsewhere = root.path().join("elsewhere");
         git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
         commit(&elsewhere, "main-moved.txt", "m\n").await;
@@ -1801,7 +1729,6 @@ mod tests {
         assert_eq!(git(&moved.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
     }
 
-    /// Manual: set `AUTOPILOT_REPRO_FORGE_URL`, `AUTOPILOT_REPRO_FORGE_TOKEN`, `AUTOPILOT_REPRO_BRANCH`, optionally `AUTOPILOT_REPRO_SEED`, and run with `--ignored`.
     #[tokio::test]
     #[ignore = "needs a real forge and a token"]
     async fn resuming_against_a_real_forge() {

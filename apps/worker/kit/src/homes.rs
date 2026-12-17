@@ -1,11 +1,8 @@
-//! Never the user's home: concurrent runs would share one database, and a read-only home makes harnesses die on startup.
-
 use std::path::{Path, PathBuf};
 
 use crate::context::AdapterContext;
 use crate::git::{absolute_git_dir, common_git_dir};
 
-/// Anchored on the common git dir so every run worktree of the workstream resolves to the same place.
 pub async fn session_home(ctx: &AdapterContext, name: &str) -> anyhow::Result<PathBuf> {
     if ctx.is_scratch() {
         let dir = ctx.worktree.join(".autopilot").join(name);
@@ -42,7 +39,6 @@ pub async fn run_dir(ctx_worktree: &Path, scratch: bool) -> anyhow::Result<PathB
 #[derive(Debug, Clone)]
 pub struct Link {
     pub from: PathBuf,
-    /// The source's own name when `None`.
     pub name: Option<String>,
 }
 
@@ -56,14 +52,12 @@ impl Link {
     }
 }
 
-/// Credential files are linked back so a token refresh writes through to the original.
 pub async fn isolated_home(ctx: &AdapterContext, name: &str, links: &[Link]) -> anyhow::Result<(PathBuf, Vec<String>)> {
     let home = session_home(ctx, name).await?;
     let linked = link_into(&home, links).await?;
     Ok((home, linked))
 }
 
-/// Missing sources are skipped.
 pub async fn link_into(dir: &Path, links: &[Link]) -> anyhow::Result<Vec<String>> {
     tokio::fs::create_dir_all(dir).await?;
     let mut linked = Vec::new();

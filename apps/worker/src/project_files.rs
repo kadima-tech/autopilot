@@ -1,5 +1,3 @@
-//! Project vault files (`.env`, keys) are kept out of commits by `info/exclude`, the platform's staging, and [`assert_no_project_files_pushed`].
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail};
@@ -8,9 +6,7 @@ use autopilot_worker_kit::git::{exclude_from_commits, git, literal_exclude_patte
 use autopilot_worker_kit::project_files::{record_project_files, recorded_project_files, RecordedProjectFile};
 use sha2::{Digest, Sha256};
 
-/// A value shorter than this is too likely to be an ordinary word to redact.
 const MIN_SECRET_CHARS: usize = 8;
-/// A non-dotenv file larger than this is not redacted as one value.
 const MAX_WHOLE_FILE_SECRET: usize = 16 * 1024;
 
 fn is_dotenv(path: &str) -> bool {
@@ -18,7 +14,6 @@ fn is_dotenv(path: &str) -> bool {
     name == ".env" || name.starts_with(".env.") || name.ends_with(".env")
 }
 
-/// Every value of a dotenv file, or the whole of another small text file (a key).
 pub fn project_file_secrets(path: &str, bytes: &[u8]) -> Vec<String> {
     let Ok(text) = std::str::from_utf8(bytes) else { return Vec::new() };
     let long_enough = |value: &str| value.chars().count() >= MIN_SECRET_CHARS;
@@ -52,7 +47,6 @@ async fn tracked(worktree: &Path, path: &str) -> bool {
     git(worktree, &["ls-files", "--error-unmatch", "--", path]).await.is_ok()
 }
 
-/// Refuses anything that would write outside the worktree, also through a symlinked directory.
 async fn contained_target(worktree: &Path, real_root: &Path, path: &str, refused: &str) -> anyhow::Result<PathBuf> {
     if let Some(error) = project_vault_path_error(path) {
         bail!("{refused}: {error}.");
@@ -84,7 +78,6 @@ async fn write_with_mode(target: &Path, bytes: &[u8], mode: i64) -> std::io::Res
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    // A read-only copy from an earlier run cannot be written over.
     let _ = tokio::fs::remove_file(target).await;
     tokio::fs::write(target, bytes).await?;
     #[cfg(unix)]
@@ -97,7 +90,6 @@ async fn write_with_mode(target: &Path, bytes: &[u8], mode: i64) -> std::io::Res
     Ok(())
 }
 
-/// A file git tracks at the same path wins; files the vault no longer holds are removed; `redact` sees every secret before anything is written.
 pub async fn restore_project_files(
     worktree: &Path,
     files: &[LeaseProjectFile],
@@ -155,7 +147,6 @@ pub async fn restore_project_files(
     Ok(())
 }
 
-/// Mode 0600 and kept out of commits like a vault file; a tracked path is never written, and the next run's restore removes it.
 pub async fn write_credential_file(worktree: &Path, path: &str, bytes: &[u8]) -> anyhow::Result<()> {
     let refused = format!("the credential was not written into \"{path}\"");
     let real_root = tokio::fs::canonicalize(worktree).await.map_err(|_| anyhow!("{refused}: the run's checkout is gone."))?;
@@ -173,7 +164,6 @@ pub async fn write_credential_file(worktree: &Path, path: &str, bytes: &[u8]) ->
     Ok(())
 }
 
-/// The path and the blob it has afterwards.
 fn changed_blobs(raw: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut tokens = raw.split('\0');
@@ -193,7 +183,6 @@ fn changed_blobs(raw: &str) -> Vec<(&str, &str)> {
     out
 }
 
-/// Checks HEAD's commits in neither `already_there` nor `base_ref`; content the base holds at the same path is let through.
 pub async fn assert_no_project_files_pushed(worktree: &Path, already_there: Option<&str>, base_ref: &str) -> anyhow::Result<()> {
     let recorded = recorded_project_files(worktree).await;
     if recorded.is_empty() {
@@ -239,7 +228,6 @@ pub(crate) mod testing {
     pub const PROJECT: &str = "proj_1";
     pub const REPO: &str = "repo_1";
 
-    /// Encrypted for its own path.
     pub fn lease_file(vault_key: &str, path: &str, bytes: &[u8], mode: i64) -> LeaseProjectFile {
         let stored = ProjectVaultFileRef { project_id: PROJECT, repo_id: REPO, path };
         LeaseProjectFile {
@@ -346,7 +334,6 @@ mod tests {
         assert_eq!(recorded.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), [".env", "apps/web/.env.local", "certs/[dev]*.p12"]);
         assert!(work.join(".git/autopilot-project-files.json").exists());
 
-        // A second restore rewrites the read-only file and adds nothing twice.
         restore(&work, &files, &key).await.unwrap();
         assert_eq!(tokio::fs::read_to_string(work.join(".git/info/exclude")).await.unwrap(), exclude);
     }
@@ -402,7 +389,6 @@ mod tests {
         let file = lease_file(&key, ".env", b"API_KEY=sk-live-1234567890\n", 0o600);
         let rejected = "project file rejected: .env could not be decrypted for this run. Rotate the vault, or remove the file and add it again in the project's Vault settings.";
 
-        // A ciphertext stored for another path, repository or project does not open here.
         let moved = LeaseProjectFile { ciphertext: lease_file(&key, ".env.local", b"API_KEY=sk-live-1234567890\n", 0o600).ciphertext, ..file.clone() };
         let other_repo = LeaseProjectFile { repo_id: "repo_2".into(), ..file.clone() };
         let other_project = LeaseProjectFile { project_id: "proj_2".into(), ..file.clone() };
@@ -456,7 +442,6 @@ mod tests {
         assert!(!work.join(".env.local").exists());
         assert_eq!(notes, ["Restored 1 project file from the vault: .env"]);
 
-        // With nothing left in the vault the record goes too, without a key.
         let quiet = |_: &str| {};
         restore_project_files(&work, &[], None, "no key", &quiet, &quiet).await.unwrap();
         assert!(!work.join(".env").exists());
@@ -494,7 +479,6 @@ mod tests {
         assert_no_project_files_pushed(&work, None, BASE).await.unwrap();
         let clean = git(&work, &["rev-parse", "HEAD"]).await.unwrap();
 
-        // An agent's own commit of the vault path fails, and still does after a later commit removes it.
         git(&work, &["add", "-f", ".env"]).await.unwrap();
         git(&work, &["commit", "-q", "-m", "oops"]).await.unwrap();
         let bad = git(&work, &["rev-parse", "HEAD"]).await.unwrap();
@@ -509,7 +493,6 @@ mod tests {
         git(&work, &["rm", "-q", "--cached", ".env"]).await.unwrap();
         git(&work, &["commit", "-q", "-m", "remove it again"]).await.unwrap();
         assert!(assert_no_project_files_pushed(&work, None, BASE).await.is_err());
-        // What the destination already has is not checked again.
         assert_no_project_files_pushed(&work, Some("HEAD"), BASE).await.unwrap();
 
         git(&work, &["reset", "-q", "--hard", &clean]).await.unwrap();
@@ -531,7 +514,6 @@ mod tests {
         tokio::fs::write(work.join("feature.txt"), "work\n").await.unwrap();
         commit_worktree_changes(&work, "Add the feature").await.unwrap().unwrap();
 
-        // Meanwhile the base gains a file with the vault file's bytes; the run merges the base.
         git(&work, &["checkout", "-q", "main"]).await.unwrap();
         tokio::fs::write(work.join("sample.env"), body).await.unwrap();
         git(&work, &["add", "-f", "sample.env"]).await.unwrap();

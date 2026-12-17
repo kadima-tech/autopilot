@@ -1,5 +1,3 @@
-//! Installs a checkout's dependencies before the agent starts; reruns only when the lockfile or command changes.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -11,7 +9,6 @@ use tokio::io::AsyncReadExt;
 const SETUP_LIMIT: Duration = Duration::from_secs(15 * 60);
 const OUTPUT_TAIL: usize = 1500;
 
-/// First match wins.
 const DETECTED: &[(&str, &str)] = &[
     ("pnpm-lock.yaml", "pnpm install --frozen-lockfile --prefer-offline"),
     ("bun.lock", "bun install --frozen-lockfile"),
@@ -30,7 +27,6 @@ pub enum Setup {
 }
 
 impl Setup {
-    /// `None` when there is nothing to say.
     pub fn note(&self) -> Option<String> {
         match self {
             Setup::Nothing => None,
@@ -63,7 +59,6 @@ fn fingerprint(worktree: &Path, command: &str) -> String {
     hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// In the worktree's own git dir, never in the checkout.
 async fn marker(worktree: &Path) -> Option<PathBuf> {
     let dir = autopilot_worker_kit::git::git(worktree, &["rev-parse", "--absolute-git-dir"]).await.ok()?;
     Some(PathBuf::from(dir.trim()).join("autopilot-setup"))

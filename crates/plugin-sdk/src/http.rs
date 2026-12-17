@@ -68,7 +68,6 @@ impl Response {
     }
 }
 
-/// `https://host:port/path?query` as its parts.
 fn split(url: &str) -> Result<(Scheme, &str, &str)> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| format!("\"{url}\" is not an absolute URL"))?;
     let scheme = match scheme.to_ascii_lowercase().as_str() {

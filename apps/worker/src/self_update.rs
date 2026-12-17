@@ -1,12 +1,9 @@
-//! Exits for a supervisor-prepared update only when no run is in flight; a run is never cut short.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::state::Shared;
 
-/// The exit code that asks the supervisor to update and restart the worker.
 pub const UPDATE_EXIT_CODE: i32 = 75;
 pub const FILE_ENV: &str = "AUTOPILOT_WORKER_UPDATE_FILE";
 pub const COMMIT_ENV: &str = "AUTOPILOT_WORKER_COMMIT";
@@ -14,12 +11,10 @@ pub const NOTE_ENV: &str = "AUTOPILOT_WORKER_UPDATE_NOTE";
 
 const CHECK_EVERY: Duration = Duration::from_secs(15);
 
-/// None when the worker runs unsupervised.
 pub fn update_file() -> Option<PathBuf> {
     autopilot_worker_kit::env::raw_var(FILE_ENV).filter(|path| !path.trim().is_empty()).map(PathBuf::from)
 }
 
-/// Resolves once an update is waiting and no run is in flight.
 pub async fn idle_with_update(shared: Arc<Shared>, file: PathBuf) {
     let mut announced = false;
     loop {

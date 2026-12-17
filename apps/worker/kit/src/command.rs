@@ -17,7 +17,6 @@ pub struct CommandOptions<'a> {
     pub stdin: Option<&'a [u8]>,
 }
 
-/// A command that could not be started, or was killed, reports code 1 and says why in `stderr`.
 #[derive(Debug, Clone, Default)]
 pub struct CommandOutput {
     pub code: i32,
@@ -33,7 +32,6 @@ impl CommandOutput {
     }
 }
 
-/// Displays as `Command failed: git …\n<stderr>`.
 #[derive(Debug, Clone)]
 pub struct CommandError {
     pub command: String,

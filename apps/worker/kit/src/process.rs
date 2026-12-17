@@ -1,5 +1,3 @@
-//! A stuck harness shows as silence, not age, so runs stop after `idle` without output; `max` is only a backstop.
-
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -13,7 +11,6 @@ use crate::buffers::{append_tail, LineBuffer, MAX_STDERR_CHARS};
 use crate::env::Env;
 
 pub const APPROVAL_WAIT_MS: u64 = 25 * 60 * 1000;
-/// Room for a long tool call and an approval wait.
 pub const DEFAULT_HARNESS_IDLE_MS: u64 = APPROVAL_WAIT_MS + 5 * 60_000;
 pub const DEFAULT_HARNESS_MAX_MS: u64 = 8 * 60 * 60_000;
 pub const HARNESS_KILL_GRACE: Duration = Duration::from_secs(10);
@@ -73,7 +70,6 @@ pub fn timeout_message(harness: &str, timeout: HarnessTimeout, limits: HarnessLi
 pub const WINDOWS_COMMAND_LINE_MAX: usize = 32_767;
 pub const WINDOWS_BATCH_COMMAND_LINE_MAX: usize = 8_191;
 
-/// Quoting is counted generously.
 pub fn fits_command_line(binary: &str, args: &[String]) -> bool {
     !cfg!(windows) || fits_windows_command_line(binary, args)
 }

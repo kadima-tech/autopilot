@@ -1,5 +1,3 @@
-//! The deterministic adapter: proves the platform side end to end without an LLM.
-
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -126,7 +124,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         let test_path = format!("test/{slug}.test.js");
         tokio::fs::create_dir_all(worktree.join("src/features")).await?;
         tokio::fs::write(worktree.join(&module_path), &module).await?;
-        // Not every repository has a test/ directory.
         tokio::fs::create_dir_all(worktree.join("test")).await?;
         tokio::fs::write(worktree.join(&test_path), &test).await?;
         ctx.emit("tool.call", json!({ "name": "file.write", "args": { "path": module_path }, "ok": true, "output": "" }));
@@ -173,7 +170,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         bail!("test suite failed:\n{}", tail(15));
     }
 
-    // Failing to record the copy is not a run failure.
     if let Some((url, token)) = ctx.tools.as_ref().and_then(|tools| Some((tools.open_change_url.clone()?, tools.token.clone()))) {
         let body = json!({ "title": title, "body": format!("## {title}\n\n{objective}\n\nDeterministic scripted run on `{}`.", ctx.branch) });
         match autopilot_worker_kit::http::client().post(&url).bearer_auth(token).json(&body).send().await {

@@ -15,11 +15,9 @@ pub async fn apply_profile(worktree: &Path, profile: &LeaseProfile, scratch: boo
         Some(subdir) if !subdir.is_empty() => root.join(subdir),
         _ => root.clone(),
     };
-    // A settings-only profile still points the harness at the directory.
     tokio::fs::create_dir_all(&dir).await?;
     let base = normalize(&dir);
     for (rel, content) in &profile.files {
-        // A snapshot is data from the control plane: refuse a refresh-token login again here.
         if refresh_token_login_file(rel).is_some() || looks_like_refresh_token_login(content) {
             bail!("{REFRESH_TOKEN_REFUSAL} (refused {rel})");
         }
