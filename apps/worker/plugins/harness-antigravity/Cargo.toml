@@ -14,3 +14,6 @@ async-trait = "0.1"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

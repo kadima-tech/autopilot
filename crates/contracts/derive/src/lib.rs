@@ -303,12 +303,11 @@ fn docs_tokens(mode: Mode, name: &syn::Ident, build: TokenStream2, has_schema: b
     let k = krate();
     let kind = if mode == Mode::Contract { quote!(#k::docs::Kind::Contract) } else { quote!(#k::docs::Kind::View) };
     let schema = if has_schema { quote!(::core::option::Option::Some(<#name as #k::schema::Contract>::schema)) } else { quote!(::core::option::Option::None) };
-    let build_fn = format_ident!("__docs_build_{}", name);
+    let build_fn = format_ident!("__docs_build_{}", variant_wire_name(&name.to_string(), "snake_case"));
     quote! {
         #[cfg(feature = "docs")]
         const _: () = {
             const PATH: &str = ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#name));
-            #[allow(non_snake_case)]
             fn #build_fn(docs: &mut #k::docs::Docs) -> ::serde_json::Value {
                 #build
             }
@@ -512,11 +511,10 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         }
         let default_value = match &opts.default {
             Some(Some(expr)) => {
-                let helper = format_ident!("__contract_default_{}_{}", name, ident.to_string().trim_start_matches("r#"));
+                let helper = format_ident!("__contract_default_{}_{}", variant_wire_name(&name.to_string(), "snake_case"), ident.to_string().trim_start_matches("r#"));
                 let ty = &field.ty;
                 helpers.push(quote! {
                     #[doc(hidden)]
-                    #[allow(non_snake_case)]
                     fn #helper() -> #ty { ::core::convert::Into::into(#expr) }
                 });
                 let path = helper.to_string();
@@ -617,6 +615,8 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
         #(#helpers)*
     };
     let type_doc = doc_tokens(&input.attrs);
+    let mutable = |pushes: &[TokenStream2]| if pushes.is_empty() { quote!() } else { quote!(mut) };
+    let (view_mut, schema_mut) = (mutable(&view_fields), mutable(&schema_fields));
     if mode == Mode::View && options.schema {
         let docs = docs_tokens(mode, &name, quote!(#k::docs::documented_input(docs, <#name as #k::schema::Contract>::schema(), &#type_doc, &[#(#doc_fields),*])), true);
         return Ok(quote!(#header #docs));
@@ -626,8 +626,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             mode,
             &name,
             quote! {
-                #[allow(unused_mut)]
-                let mut fields: ::std::vec::Vec<(::std::string::String, ::serde_json::Value, bool, ::std::string::String)> = ::std::vec::Vec::new();
+                let #view_mut fields: ::std::vec::Vec<(::std::string::String, ::serde_json::Value, bool, ::std::string::String)> = ::std::vec::Vec::new();
                 #(#view_fields)*
                 #k::docs::object(&#type_doc, fields, #loose)
             },
@@ -650,8 +649,7 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             fn schema() -> &'static #k::schema::Schema {
                 static SCHEMA: ::std::sync::OnceLock<#k::schema::Schema> = ::std::sync::OnceLock::new();
                 SCHEMA.get_or_init(|| {
-                    #[allow(unused_mut)]
-                    let mut fields: ::std::vec::Vec<#k::schema::Field> = ::std::vec::Vec::new();
+                    let #schema_mut fields: ::std::vec::Vec<#k::schema::Field> = ::std::vec::Vec::new();
                     #(#schema_fields)*
                     let schema = #object;
                     #refine

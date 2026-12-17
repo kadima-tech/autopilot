@@ -546,7 +546,7 @@ pub async fn investigation_task(db: &PgPool, project_id: &str, asker: &str, titl
     Ok(payload)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct column of the investigation exchange")]
 pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker, workstream_id: &str, title: &str, question: &str, run_id: &str, turn_id: Option<&str>) -> anyhow::Result<()> {
     let db = hub.db();
     let answerer = Answerer { kind: "workstream", id: workstream_id.to_string(), name: investigation_name(title) };

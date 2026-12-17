@@ -9,7 +9,11 @@ const RULES = [
   { pattern: /\b(?:PR|pull request|issue) #\d+/i, why: "a ticket or pull request number" },
   { pattern: /\bGH-\d+\b/, why: "a ticket or pull request number" },
   { pattern: /(?:^|[\s(])#\d{2,5}(?![\w-])/, why: "a ticket or pull request number" },
+  { pattern: /\b(?:TODO|FIXME|XXX|HACK)\b/, why: "a to-do marker; file the work or do it" },
 ];
+
+const PLAIN = /^\/\/(?![\/!])/;
+const CODE = /^\/\/\s*(?:(?:let|fn|use|pub|impl|struct|enum|match|return|const|import|export|await|if|for|while)\b.*[;{}(]\s*$|[\w.:]+\(.*\);\s*$|[}\])];?\s*$)/;
 
 const files = execFileSync("git", ["ls-files", "-z", "*.rs", "*.ts", "*.tsx", "*.mjs"], { encoding: "utf8" })
   .split("\0")
@@ -30,7 +34,13 @@ for (const file of files) {
   } catch {
     continue;
   }
-  text.split("\n").forEach((line, index) => {
+  const lines = text.split("\n");
+  let run = 0;
+  lines.forEach((line, index) => {
+    const trimmed = line.trimStart();
+    run = PLAIN.test(trimmed) ? run + 1 : 0;
+    if (run === 2) problems.push(`${file}:${index}: a plain comment longer than one line: ${lines[index - 1].trim()}`);
+    if (PLAIN.test(trimmed) && CODE.test(trimmed)) problems.push(`${file}:${index + 1}: commented-out code: ${trimmed}`);
     const found = comment(line);
     if (!found) return;
     for (const rule of RULES) {
@@ -42,7 +52,7 @@ for (const file of files) {
 
 if (problems.length) {
   console.error(problems.join("\n"));
-  console.error(`\n${problems.length} comment(s) narrate history. Delete them, or keep only the fact the code cannot show.`);
+  console.error(`\n${problems.length} comment problem(s). Delete the comment, or keep one line with the fact the code cannot show. See "Comments" in AGENTS.md.`);
   process.exit(1);
 }
 console.log(`comments: ${files.length} files checked`);

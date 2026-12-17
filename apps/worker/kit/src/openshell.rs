@@ -1,5 +1,4 @@
-//! OpenShell has no Windows build: there only detection is reachable.
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+#![cfg_attr(not(unix), expect(dead_code, unused_imports, reason = "OpenShell has no Windows build, so only detection is reachable there"))]
 
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};

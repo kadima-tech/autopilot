@@ -80,6 +80,7 @@ async fn pump(pipe: impl AsyncRead + Unpin, buffer: Arc<Mutex<String>>, on_line:
 #[cfg(unix)]
 fn kill_group(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
+        // SAFETY: the child was spawned with process_group(0), so -pid names the group it leads.
         unsafe {
             libc::kill(-(pid as i32), libc::SIGKILL);
         }

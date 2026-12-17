@@ -532,7 +532,6 @@ async fn create_note(p: &Planning<'_>, client: &McpClient, project_id: &str, tit
     Ok(json!({ "ok": true, "projectId": project_id, "projectName": project_name, "existed": existed, "note": note, "message": message }))
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn propose_work(p: &Planning<'_>, client: &McpClient, task_id: &str, objective: Option<&str>, risk: &str, reason: &str, request_key: &str) -> Result<Value> {
     let db = p.db();
     let task = project_tasks::get_project_task_view(db, task_id).await?.ok_or_else(|| refusal("Unknown ticket."))?;

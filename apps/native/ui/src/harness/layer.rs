@@ -16,6 +16,7 @@ static LAST_TEXTURE: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
 const RECORDING_CLASS: &str = "AutopilotRecordingMetalLayer";
 
 extern "C" fn next_drawable(this: &Object, _: Sel) -> *mut Object {
+    // SAFETY: this runs as the nextDrawable method of a CAMetalLayer subclass, so this is a CAMetalLayer, and the texture is retained before it is stored.
     unsafe {
         let drawable: *mut Object = msg_send![super(this, class!(CAMetalLayer)), nextDrawable];
         if drawable.is_null() {
@@ -39,6 +40,7 @@ fn recording_class() -> Result<&'static Class, String> {
     static REGISTER: Once = Once::new();
     REGISTER.call_once(|| {
         if let Some(mut decl) = ClassDecl::new(RECORDING_CLASS, class!(CAMetalLayer)) {
+            // SAFETY: next_drawable has the signature of nextDrawable, and the class is not registered yet.
             unsafe {
                 decl.add_method(
                     sel!(nextDrawable),
@@ -52,10 +54,12 @@ fn recording_class() -> Result<&'static Class, String> {
 }
 
 fn layer_of(view: usize) -> Result<*mut Object, String> {
+    // SAFETY: view is the live NSView from content_view.
     let layer: *mut Object = unsafe { msg_send![view as *mut Object, layer] };
     if layer.is_null() {
         return Err("the window's view has no layer".to_owned());
     }
+    // SAFETY: layer is the view's non-null layer.
     let is_metal: BOOL = unsafe { msg_send![layer, isKindOfClass: class!(CAMetalLayer)] };
     if is_metal == NO {
         return Err("the window's layer is not a CAMetalLayer".to_owned());
@@ -66,6 +70,7 @@ fn layer_of(view: usize) -> Result<*mut Object, String> {
 pub fn arm(view: usize) -> Result<(), String> {
     let layer = layer_of(view)?;
     let class = recording_class()?;
+    // SAFETY: layer is a CAMetalLayer, and the recording class subclasses CAMetalLayer without adding ivars.
     unsafe {
         // A framebuffer-only drawable cannot be the source of a blit.
         let _: () = msg_send![layer, setFramebufferOnly: NO];
@@ -82,6 +87,7 @@ pub fn arm(view: usize) -> Result<(), String> {
 /// Must run on the main thread outside any GPUI update, and after `Window::refresh` since a clean window is not redrawn.
 pub fn draw_frame(view: usize) -> Result<(), String> {
     let layer = layer_of(view)?;
+    // SAFETY: view is the live NSView that owns layer, and this runs on the main thread.
     unsafe {
         let _: () = msg_send![view as *mut Object, displayLayer: layer];
     }
@@ -99,6 +105,7 @@ pub fn read(view: usize) -> Result<image::RgbaImage, String> {
         .as_ref()
         .and_then(|textures| textures.get(&(layer as usize)).copied())
         .ok_or("GPUI drew no frame: the layer handed out no drawable")?;
+    // SAFETY: the texture was retained in next_drawable and stays retained until the layer's next frame replaces it.
     let texture = unsafe { metal::TextureRef::from_ptr(raw as *mut metal::MTLTexture) };
     if texture.framebuffer_only() {
         return Err("the frame was drawn before its layer was made readable".to_owned());

@@ -493,12 +493,6 @@ impl VoiceService {
         );
     }
 
-    #[allow(dead_code)]
-    pub fn prompt(&mut self, question: &str, target: VoiceTarget, cx: &mut Context<Self>) {
-        let actions = self.machine.prompt(question, target);
-        self.perform(actions, cx);
-    }
-
     pub fn set_scene(&mut self, scene: Scene) {
         self.scene = scene;
     }

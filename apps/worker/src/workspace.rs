@@ -633,7 +633,7 @@ fn discarded_changes_line(count: usize) -> String {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to preserving unpushed commits")]
 async fn keep_unpushed_commits(
     repo: &Path,
     worktree: Option<&Path>,
@@ -707,7 +707,7 @@ pub fn lease_forge(lease: &LeaseGit) -> Option<&LeaseGitForge> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to preparing the worktree")]
 pub async fn prepare_git_worktree(
     config: &GitTransport,
     workstream_id: &str,

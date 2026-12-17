@@ -928,7 +928,7 @@ impl Investigate<'_> {
         Ok(Gate::Go { mode, decision: InvestigationBehavior::Allow, write: false })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct part of the write being gated")]
     async fn live_write_gate(&self, run: &AgentRun, target: &Target, op: &str, subject: &str, approval_id: &str, check: &InvestigationCheck, mode: InvestigationMode) -> Result<Gate> {
         let target_id = target.id();
         let waiting_write = "Waiting for the user's decision on this write in Autopilot.";
@@ -1049,7 +1049,7 @@ impl Investigate<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct part of the command being executed")]
     async fn execute(&self, run: &AgentRun, target: &Target, op: &str, subject: &str, command: &str, mode: InvestigationMode, decision: InvestigationBehavior, write: bool) -> Result<ToolAnswer> {
         let options = match self.exec_options(target, write).await? {
             Ok(options) => options,
@@ -1420,7 +1420,7 @@ fn binds(scope: &Map<String, Value>, target_id: &str, op: &str, subject: &str) -
     scope.get("targetId").and_then(Value::as_str) == Some(target_id) && scope.get("command").and_then(Value::as_str) == Some(subject) && scope_op == op
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct field of the recorded investigation step")]
 async fn record(db: &PgPool, hub: &WorkerHub, run: &RunIds, target: &Target, op: &str, subject: &str, mode: InvestigationMode, decision: InvestigationBehavior, outcome: Outcome) -> Result<()> {
     let mut tx = db.begin().await?;
     if mode == InvestigationMode::Bypass && hub.investigations.note_bypass(&run.run_id) {

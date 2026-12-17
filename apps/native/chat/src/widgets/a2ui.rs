@@ -430,7 +430,7 @@ impl SurfaceView {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct property of the choice component")]
     fn choice_picker(
         &mut self,
         node: &Node,
@@ -523,7 +523,7 @@ impl SurfaceView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct property of the slider component")]
     fn slider(
         &mut self,
         key: &str,
@@ -606,7 +606,7 @@ impl SurfaceView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct property of the date-time component")]
     fn date_time(
         &mut self,
         key: &str,
@@ -698,7 +698,7 @@ impl SurfaceView {
         field(label, control.into_any_element(), &problems, input.binding.is_none())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each argument is a distinct piece of the picker's calendar state")]
     fn picker(
         &mut self,
         key: &str,

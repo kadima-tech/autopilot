@@ -404,11 +404,13 @@ mod native {
                 action: &WKNavigationAction,
                 handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
             ) {
+                // SAFETY: plain getters on the live navigation action WebKit passes for this call.
                 let url = unsafe { action.request() }
                     .URL()
                     .and_then(|url| url.absoluteString())
                     .map(|url| url.to_string())
                     .unwrap_or_default();
+                // SAFETY: plain getters on the live navigation action WebKit passes for this call.
                 let link = unsafe { action.navigationType() } == WKNavigationType::LinkActivated
                     || unsafe { action.targetFrame() }.is_none();
                 let policy = match preview_navigation(&url, link) {
@@ -429,6 +431,7 @@ mod native {
     impl Navigation {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(());
+            // SAFETY: this is a freshly allocated Navigation, and NSObject's init returns it initialised.
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -445,12 +448,15 @@ mod native {
             fn key_down(&self, event: &NSEvent) {
                 if event.keyCode() == ESCAPE_KEY_CODE {
                     let host = self.ivars().get() as *mut NSView;
+                    // SAFETY: the ivar holds the host NSView, which the owning View retains for as long as this web view is in its window.
                     if let (Some(window), Some(host)) = (self.window(), unsafe { host.as_ref() }) {
                         window.makeFirstResponder(Some(host));
+                        // SAFETY: host is a live NSView, and keyDown: takes the NSEvent AppKit passed in.
                         let _: () = unsafe { msg_send![host, keyDown: event] };
                         return;
                     }
                 }
+                // SAFETY: forwards the NSEvent AppKit passed in to WKWebView's own keyDown:.
                 let _: () = unsafe { msg_send![super(self), keyDown: event] };
             }
         }
@@ -478,6 +484,7 @@ mod native {
             // SAFETY: GPUI's AppKit handle is its live NSView, retained here.
             let host: Retained<NSView> =
                 unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }?;
+            // SAFETY: a plain getter on the retained host view, on the main thread.
             let parent = unsafe { host.superview() }?;
 
             let zero = rect(0., 0., 0., 0.);
@@ -485,7 +492,9 @@ mod native {
             container.setClipsToBounds(true);
             container.setHidden(true);
 
+            // SAFETY: creates a configuration on the main thread, as the marker proves.
             let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+            // SAFETY: the configuration is live and not yet handed to a web view, on the main thread.
             unsafe {
                 configuration.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
                 configuration
@@ -494,10 +503,12 @@ mod native {
             }
             let web =
                 PreviewWebView::alloc(mtm).set_ivars(Cell::new(Retained::as_ptr(&host) as usize));
+            // SAFETY: web is freshly allocated with its ivar set, and initWithFrame:configuration: is WKWebView's designated initialiser.
             let web: Retained<PreviewWebView> = unsafe {
                 msg_send![super(web), initWithFrame: zero, configuration: &*configuration]
             };
             let navigation = Navigation::new(mtm);
+            // SAFETY: the delegate is retained by View for as long as the web view, and is cleared in Drop.
             unsafe {
                 web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*navigation)));
             }
@@ -517,6 +528,7 @@ mod native {
         }
 
         pub fn load(&self, html: &str) {
+            // SAFETY: a live web view on the main thread, given an owned NSString.
             unsafe {
                 self.web
                     .loadHTMLString_baseURL(&NSString::from_str(html), None);
@@ -530,6 +542,7 @@ mod native {
                 self.hide();
                 return;
             }
+            // SAFETY: a plain getter on the retained container view, on the main thread.
             let Some(parent) = (unsafe { self.container.superview() }) else {
                 return;
             };
@@ -572,6 +585,7 @@ mod native {
         }
 
         pub fn loading(&self) -> bool {
+            // SAFETY: a plain getter on the retained web view, on the main thread.
             unsafe { self.web.isLoading() }
         }
 
@@ -579,8 +593,10 @@ mod native {
             let snapshot = super::Snapshot::default();
             let sink = snapshot.clone();
             let answer = RcBlock::new(move |image: *mut AnyObject, error: *mut AnyObject| {
+                // SAFETY: WebKit passes an NSImage and an NSError, each valid or null, alive for the call.
                 *sink.borrow_mut() = Some(unsafe { png_of(image, error) });
             });
+            // SAFETY: a nil configuration is allowed, and the completion block takes the NSImage and NSError WebKit passes.
             let _: () = unsafe {
                 msg_send![
                     &*self.web,
@@ -654,6 +670,7 @@ mod native {
     impl Drop for View {
         fn drop(&mut self) {
             self.release_focus();
+            // SAFETY: the web view is still retained here, on the main thread.
             unsafe {
                 self.web.stopLoading();
                 self.web.setNavigationDelegate(None);

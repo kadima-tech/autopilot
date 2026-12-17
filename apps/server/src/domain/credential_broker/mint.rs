@@ -473,7 +473,7 @@ async fn refresh_under_lease(db: &PgPool, access: &LeaseAccess, account_id: &str
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct input to the stored refresh outcome")]
 async fn persist_refresh(
     db: &PgPool,
     access: &LeaseAccess,

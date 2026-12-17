@@ -75,6 +75,15 @@ history carries what it used to do and why it changed.
   comment asking for it. Prefer a clippy lint or a test; for comment text,
   extend `scripts/check-comments.mjs` (`pnpm lint:comments`, run in CI).
 
+These are enforced:
+
+- `[workspace.lints]` in `Cargo.toml`, which every crate opts into with
+  `[lints] workspace = true`: `#[allow]` is refused, so write
+  `#[expect(lint, reason = "…")]`, which also fails once the lint stops
+  firing; every `unsafe` block needs a `// SAFETY:` line above it.
+- `scripts/check-comments.mjs`: history, ticket numbers, TODO/FIXME/XXX/HACK,
+  commented-out code, and plain `//` comments longer than one line.
+
 ## Platform before user
 
 Before an error, a prompt or a screen asks the user to configure, choose or

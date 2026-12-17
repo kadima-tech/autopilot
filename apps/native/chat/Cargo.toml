@@ -17,3 +17,6 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 [dev-dependencies]
 autopilot-contracts = { path = "../../../crates/contracts" }
 gpui = { version = "=0.2.2", features = ["runtime_shaders", "test-support"] }
+
+[lints]
+workspace = true

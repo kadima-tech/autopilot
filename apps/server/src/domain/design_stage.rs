@@ -339,7 +339,6 @@ pub async fn has_active_turn(db: &PgPool, review_id: &str) -> sqlx::Result<bool>
     Ok(active.is_some())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn insert_version(
     conn: &mut PgConnection,
     (id, review_id, stage, version): (&str, &str, &str, i64),

@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test binary uses a different subset of the shared support")]
 
 pub mod git;
 pub mod http_stub;

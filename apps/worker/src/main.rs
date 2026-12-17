@@ -355,6 +355,7 @@ mod tests {
             .expect("the supervisor named no worker")
             .parse()
             .unwrap();
+        // SAFETY: signal 0 only checks that the process exists.
         let alive = || unsafe { libc::kill(worker, 0) } == 0;
         std::thread::sleep(Duration::from_millis(300));
         assert!(alive(), "the worker exited while its supervisor was alive");

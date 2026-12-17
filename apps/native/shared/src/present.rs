@@ -315,7 +315,9 @@ pub fn clock_at_offset(utc_seconds: i64, offset_seconds: i64) -> String {
 #[cfg(unix)]
 pub fn local_offset_seconds(utc_seconds: i64) -> i64 {
     let time = utc_seconds as libc::time_t;
+    // SAFETY: libc::tm is plain integers and a nullable pointer, for which all-zero is valid.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live locals, and localtime_r is the thread-safe variant.
     let converted = unsafe { libc::localtime_r(&time, &mut tm) };
     if converted.is_null() {
         0
