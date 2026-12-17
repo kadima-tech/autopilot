@@ -509,7 +509,7 @@ mod tests {
     use serde_json::json;
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs a signed-in Claude Code CLI"]
     async fn a_live_run_commits_what_claude_wrote() {
         let dir = std::env::temp_dir().join(format!("autopilot-claude-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -571,7 +571,7 @@ rl.on("line", (line) => {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs a signed-in Claude Code CLI and node"]
     async fn a_live_run_sees_the_granted_mcp_servers_tools() {
         let dir = repository("mcp-live").await;
         let server = dir.with_extension("probe.js");

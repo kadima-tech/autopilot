@@ -44,6 +44,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-cli
 [workspace.lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+ignore_without_reason = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [workspace.package]

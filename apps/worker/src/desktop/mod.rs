@@ -672,7 +672,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs a live desktop host and AUTOPILOT_DESKTOP_LIVE naming a checkout"]
     async fn live_desktop() {
         let checkout = PathBuf::from(std::env::var("AUTOPILOT_DESKTOP_LIVE").expect("AUTOPILOT_DESKTOP_LIVE names a checkout"));
         let kind = DesktopKind::parse(&std::env::var("AUTOPILOT_DESKTOP_KIND").unwrap_or_else(|_| "macos".into())).expect("a kind");
@@ -752,7 +752,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs Tart and the macOS desktop image"]
     async fn live_guest_limit() {
         let image = std::env::var("AUTOPILOT_DESKTOP_IMAGE").unwrap_or_else(|_| VIRTUAL_DESKTOP_MACOS_IMAGE.into());
         let tart = Tart::find().unwrap();
