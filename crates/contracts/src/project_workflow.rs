@@ -1,6 +1,3 @@
-//! A project's workflow, stored at `configuration.workflow`; one never saved reads `project-workflow.defaults.json`.
-//! The entry point and the Project Lead are one node.
-
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
@@ -12,12 +9,10 @@ use crate::{contract, view};
 
 const DEFAULTS_JSON: &str = include_str!("../data/project-workflow.defaults.json");
 
-/// Where a project's workflow is kept in its configuration.
 pub const PROJECT_WORKFLOW_KEY: &str = "workflow";
 pub const PROJECT_WORKFLOW_MAX_NODES: usize = 32;
 pub const PROJECT_WORKFLOW_MAX_LINKS: usize = 128;
 
-/// A dotted event type, such as `design.requested`.
 fn event_type_schema() -> Schema {
     Schema::string()
         .trim()
@@ -25,7 +20,6 @@ fn event_type_schema() -> Schema {
         .max(80usize)
 }
 
-/// A node option's value: a toggle, a number or a choice.
 fn node_config_value_schema() -> Schema {
     Schema::union(vec![Schema::boolean(), Schema::number(), Schema::string().max(400usize)])
 }
@@ -94,7 +88,6 @@ pub struct ProjectWorkflowLink {
     pub rest: Map<String, Value>,
 }
 
-/// At most one Project Lead. The entry point is that same node.
 pub fn project_workflow_lead_error<'a>(nodes: impl IntoIterator<Item = (&'a str, bool)>) -> Option<String> {
     let leads: Vec<&str> = nodes.into_iter().filter(|(_, lead)| *lead).map(|(id, _)| id).collect();
     match leads.len() {
@@ -181,12 +174,10 @@ pub struct ProjectWorkflow {
 }
 
 impl ProjectWorkflow {
-    /// The node marked `lead`. The entry point is this node when `entry` is absent.
     pub fn lead(&self) -> Option<&ProjectWorkflowNode> {
         self.nodes.iter().find(|node| node.lead)
     }
 
-    /// The nodes in navigation order (by `order`, then as listed).
     pub fn ordered_nodes(&self) -> Vec<&ProjectWorkflowNode> {
         let mut nodes: Vec<&ProjectWorkflowNode> = self.nodes.iter().collect();
         nodes.sort_by_key(|node| node.order);
@@ -194,7 +185,6 @@ impl ProjectWorkflow {
     }
 }
 
-/// The workflow a project reads until it saves its own.
 pub fn default_project_workflow() -> &'static ProjectWorkflow {
     static DEFAULT: OnceLock<ProjectWorkflow> = OnceLock::new();
     DEFAULT.get_or_init(|| {
@@ -217,7 +207,6 @@ pub struct ProjectWorkflowView {
     pub source: ProjectWorkflowSource,
 }
 
-/// Nothing stored, or a document this build cannot read, is the default.
 pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     let configuration = match configuration {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
@@ -229,7 +218,6 @@ pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     }
 }
 
-/// A configuration saved through `project.update` keeps the stored workflow, which only its own route changes.
 pub fn keep_project_workflow(previous: &Value, next: Map<String, Value>) -> Map<String, Value> {
     let previous = match previous {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),

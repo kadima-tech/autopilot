@@ -1,5 +1,3 @@
-//! The operator's portfolio: consolidates PM reports and routes instructions, granting no runtime or PM access.
-
 use crate::pm_reports::PmReport;
 use crate::schema::Issue;
 use crate::{contract, view};
@@ -70,7 +68,6 @@ pub struct SupervisorInitiative {
     pub updated_at: String,
 }
 
-/// How long an initiative's summary is in the portfolio; the PM holds the whole text.
 pub const SUPERVISOR_INITIATIVE_SUMMARY_MAX: usize = 280;
 
 #[view]
@@ -122,7 +119,6 @@ pub struct SupervisorOverview {
     pub delegations: Vec<SupervisorDelegation>,
 }
 
-/// Health and lifecycle stage are separate; decision and blocked may coexist.
 pub fn project_conditions(
     reports: &[SupervisorReport],
     blocked: bool,

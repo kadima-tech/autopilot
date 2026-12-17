@@ -1,5 +1,3 @@
-//! A workstream's stages, as `GET /api/workstreams/:id/stages` answers them; the server words every state.
-
 use crate::{contract, view};
 
 /// Which step of the work a stage is.
@@ -8,7 +6,6 @@ pub enum WorkStageKind {
     Discovery,
     Implementation,
     Review,
-    /// The technical debt check that follows the merge.
     TechDebt,
 }
 
@@ -23,7 +20,6 @@ pub enum WorkStageState {
 }
 
 impl WorkStageState {
-    /// The state in words, one wording for every place that shows it.
     pub const fn label(self) -> &'static str {
         match self {
             WorkStageState::Pending => "Pending",
@@ -34,7 +30,6 @@ impl WorkStageState {
         }
     }
 
-    /// Whether the stage has started: running or concluded.
     pub const fn started(self) -> bool {
         !matches!(self, WorkStageState::Pending)
     }

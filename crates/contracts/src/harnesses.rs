@@ -1,5 +1,3 @@
-//! What a harness is, and the registry of the harnesses in effect; the contracts know no harness by name.
-
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
@@ -242,7 +240,6 @@ impl HarnessDefinition {
         self.aliases.as_deref().unwrap_or(&[])
     }
 
-    /// Whether a project can grant this harness its MCP servers.
     pub fn takes_mcp_servers(&self) -> bool {
         self.mcp_servers == Some(true)
     }
@@ -253,20 +250,16 @@ fn registry() -> &'static RwLock<Arc<Vec<HarnessDefinition>>> {
     &REGISTRY
 }
 
-/// A snapshot in catalog order; a later [`set_harness_definitions`] does not change it.
 pub fn harness_definitions() -> Arc<Vec<HarnessDefinition>> {
     registry().read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Catalog order is each definition's `catalogOrder`, then the order given.
 pub fn set_harness_definitions(definitions: Vec<HarnessDefinition>) {
     let mut ordered = definitions;
-    // A stable sort keeps the given order among equal (and absent) ranks.
     ordered.sort_by(|a, b| a.catalog_order.unwrap_or(f64::INFINITY).total_cmp(&b.catalog_order.unwrap_or(f64::INFINITY)));
     *registry().write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(ordered);
 }
 
-/// What is wrong with a set of definitions: ids, names and adapters must be unique.
 pub fn harness_definitions_problem(definitions: &[HarnessDefinition]) -> Option<String> {
     let mut names = BTreeSet::new();
     let mut adapters = BTreeSet::new();
@@ -285,7 +278,6 @@ pub fn harness_definitions_problem(definitions: &[HarnessDefinition]) -> Option<
     None
 }
 
-/// The catalog: the registry itself, as the specs every surface lists.
 pub fn harness_catalog() -> Vec<HarnessSpec> {
     harness_definitions().iter().map(|definition| definition.spec.clone()).collect()
 }
@@ -294,7 +286,6 @@ pub fn harness_definition(id: &str) -> Option<HarnessDefinition> {
     harness_definitions().iter().find(|definition| definition.id() == id).cloned()
 }
 
-/// The harness an id or one of its aliases names (case-insensitive).
 pub fn harness_by_name(name: &str) -> Option<HarnessDefinition> {
     let wanted = name.trim().to_lowercase();
     harness_definitions()
@@ -303,7 +294,6 @@ pub fn harness_by_name(name: &str) -> Option<HarnessDefinition> {
         .cloned()
 }
 
-/// "Codex" for codex; the full name when a harness declares no short one.
 pub fn harness_short_name(id: &str) -> String {
     match harness_definition(id) {
         Some(definition) => definition.short_name.clone().unwrap_or_else(|| definition.spec.name.clone()),
@@ -311,7 +301,6 @@ pub fn harness_short_name(id: &str) -> String {
     }
 }
 
-/// Every way to add an account, with the harness it belongs to.
 pub fn harness_credential_methods() -> Vec<(String, HarnessCredentialMethod)> {
     harness_definitions()
         .iter()
@@ -319,12 +308,10 @@ pub fn harness_credential_methods() -> Vec<(String, HarnessCredentialMethod)> {
         .collect()
 }
 
-/// The broker method of a harness, if it has one.
 pub fn harness_broker_method(id: &str) -> Option<HarnessCredentialMethod> {
     harness_definition(id)?.credentials().iter().find(|method| method.storage == CredentialStorage::Broker).cloned()
 }
 
-/// Ranked harnesses first, then the rest of the catalog in order.
 pub fn harness_fallback_order() -> Vec<String> {
     let definitions = harness_definitions();
     let driven: Vec<_> = definitions.iter().filter(|definition| definition.spec.adapter.is_some()).collect();
@@ -339,12 +326,10 @@ pub fn harness_fallback_order() -> Vec<String> {
         .collect()
 }
 
-/// Read definitions from JSON (a plugin's declarations, or a test fixture).
 pub fn harness_definitions_from_json(json: &str) -> Result<Vec<HarnessDefinition>, serde_json::Error> {
     serde_json::from_str(json)
 }
 
-/// A harness plugin's `definition.json` holds one definition or a list of them.
 pub fn plugin_harness_definitions(json: &str) -> Result<Vec<HarnessDefinition>, serde_json::Error> {
     match serde_json::from_str::<Value>(json)? {
         Value::Array(items) => items.into_iter().map(serde_json::from_value).collect(),
@@ -352,7 +337,6 @@ pub fn plugin_harness_definitions(json: &str) -> Result<Vec<HarnessDefinition>, 
     }
 }
 
-/// Settings every harness accepts, because Autopilot maps them itself.
 pub fn common_harness_settings() -> Vec<HarnessSettingField> {
     let field = |key: &str, label: &str, kind, placeholder: Option<&str>, default: Option<Value>, help: &str| HarnessSettingField {
         key: key.to_string(),
@@ -415,11 +399,9 @@ pub fn common_harness_settings() -> Vec<HarnessSettingField> {
     ]
 }
 
-/// The built-in plugins' definitions, frozen, for tests that need real harness data.
 #[cfg(test)]
 pub(crate) const FIXTURE_DEFINITIONS_JSON: &str = include_str!("../data/fixtures/harness-definitions.json");
 
-/// Register the built-in plugins' frozen definitions.
 #[cfg(test)]
 pub(crate) fn register_fixture_definitions() {
     set_harness_definitions(harness_definitions_from_json(FIXTURE_DEFINITIONS_JSON).expect("the definitions fixture parses"));
@@ -434,7 +416,6 @@ mod tests {
         let parsed = harness_definitions_from_json(FIXTURE_DEFINITIONS_JSON).unwrap();
         let reparsed: Value = serde_json::to_value(&parsed).unwrap();
         let source: Value = serde_json::from_str(FIXTURE_DEFINITIONS_JSON).unwrap();
-        // Equal as values; the declarations order their keys freely.
         assert!(reparsed == source, "the Rust definition types drop or change a field");
     }
 

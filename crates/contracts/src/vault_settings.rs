@@ -1,5 +1,3 @@
-//! The credential vault's Settings view: metadata only.
-
 use serde_json::{Map, Value};
 
 use crate::computers::ComputerView;
@@ -8,7 +6,6 @@ use crate::project_vault::VaultRotationProjectFile;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::view;
 
-/// Where a client device sits in the approval lifecycle, as a runtime does.
 pub type ClientDeviceApprovalState = RuntimeApprovalState;
 
 /// One stored credential, without its value or ciphertext.
@@ -66,11 +63,8 @@ pub enum VaultAuditSubjectKind {
     Credential,
     Vault,
     Broker,
-    /// An investigation target approved, re-reached or revoked.
     InvestigationTarget,
-    /// An investigation permission rule added, re-reached or revoked.
     InvestigationRule,
-    /// A project's investigation mode.
     Project,
 }
 

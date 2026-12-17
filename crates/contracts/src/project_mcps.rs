@@ -1,5 +1,3 @@
-//! A project's own MCP servers. Credential values are never part of these types; a lease carries them sealed to the runtime.
-
 use crate::harness_credentials::SealedBoxEnvelope;
 use crate::schema::js_is_whitespace;
 use crate::{contract, view};
@@ -29,7 +27,6 @@ pub enum ProjectMcpStatus {
 }
 
 pub const PROJECT_MCP_STATUSES: &[&str] = ProjectMcpStatus::WIRE;
-/// The agent key for the project manager and its breakouts.
 pub const PROJECT_MCP_PM_AGENT: &str = "pm";
 pub const PROJECT_MCP_NAME_MAX: usize = 80;
 pub const PROJECT_MCP_DESCRIPTION_MAX: usize = 200;
@@ -76,7 +73,6 @@ pub struct ProjectMcpFields {
     pub access: Vec<String>,
 }
 
-/// Why these fields cannot be saved, or `None`.
 pub fn project_mcp_problem(fields: &ProjectMcpFields) -> Option<String> {
     let command = fields.command.as_deref().map(str::trim).unwrap_or("");
     if fields.transport == ProjectMcpTransport::Stdio && command.is_empty() {
@@ -100,14 +96,12 @@ pub fn project_mcp_problem(fields: &ProjectMcpFields) -> Option<String> {
     None
 }
 
-/// `/^https?:\/\/\S+$/i`.
 fn is_http_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
     rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(js_is_whitespace))
 }
 
-/// The agent key a turn's servers are granted to: the project manager for planning and breakout turns, else its harness.
 pub fn project_mcp_agent(purpose: Option<&str>, adapter: &str) -> String {
     match purpose {
         Some("planning" | "breakout") => PROJECT_MCP_PM_AGENT.to_string(),
@@ -115,17 +109,14 @@ pub fn project_mcp_agent(purpose: Option<&str>, adapter: &str) -> String {
     }
 }
 
-/// The credential store key for one of a server's credentials.
 pub fn project_mcp_credential_key(mcp_id: &str, env_var: &str) -> String {
     format!("mcp:{mcp_id}:{env_var}")
 }
 
-/// The credential store key for a server's OAuth tokens and client registration.
 pub fn project_mcp_oauth_key(mcp_id: &str) -> String {
     format!("mcp:{mcp_id}:oauth")
 }
 
-/// A server's state: missing credentials or a sign-in first, then the last run's error.
 pub fn project_mcp_status(missing_credentials: usize, needs_sign_in: bool, last_error: Option<&str>) -> ProjectMcpStatus {
     if missing_credentials > 0 {
         ProjectMcpStatus::MissingCredentials

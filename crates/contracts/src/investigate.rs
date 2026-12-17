@@ -1,6 +1,3 @@
-//! Investigation: an agent looks where the user's problem happens, a computer or an app on one.
-//! Commands follow Claude Code's permission model: deny beats ask beats allow, compound commands are checked part by part.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -12,7 +9,6 @@ use crate::constant_table;
 use crate::restricted_operations::{credential_path, restricted_operation, restriction_message, target_restriction, Restriction, CREDENTIAL_ACCESS};
 use crate::tool_approval::parse_shell;
 
-/// The approval actions investigation adds to `approvals.action`. Never decided by auto-approve.
 pub const INVESTIGATE_APPROVAL_ACTIONS: &[&str] = &["investigate_target", "investigate_command"];
 
 pub fn is_investigate_approval_action(action: &str) -> bool {
@@ -22,10 +18,8 @@ pub fn is_investigate_approval_action(action: &str) -> bool {
 /// Where an approval applies.
 #[crate::contract(derive(Default))]
 pub enum InvestigationReach {
-    /// The computer it was asked for.
     #[default]
     Computer,
-    /// Every computer the project uses, including ones added later.
     Project,
 }
 
@@ -52,7 +46,6 @@ pub fn investigation_reach_labels() -> BTreeMap<&'static str, &'static str> {
     INVESTIGATION_REACHES.iter().map(|reach| (reach.as_str(), reach.label())).collect()
 }
 
-/// Who a rule belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum InvestigationRuleLevel {
@@ -133,8 +126,6 @@ pub fn investigation_behavior_labels() -> BTreeMap<&'static str, &'static str> {
     INVESTIGATION_BEHAVIORS.iter().map(|behavior| (behavior.as_str(), behavior.label())).collect()
 }
 
-/// The project-wide default for commands no rule decides. The default asks once, when the target is requested;
-/// the approval covers the commands and reads on it. Bypass is never the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum InvestigationMode {
@@ -184,7 +175,6 @@ pub fn project_investigation_hook(configuration: &Value) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// What a hook's exit status means: 0 allows, 2 denies, anything else asks.
 pub fn investigation_hook_decision(exit_code: Option<i64>) -> InvestigationBehavior {
     match exit_code {
         Some(0) => InvestigationBehavior::Allow,
@@ -238,7 +228,6 @@ pub fn parse_investigation_rule(pattern: &str) -> Option<ParsedInvestigationRule
     Some(ParsedInvestigationRule { tool, specifier })
 }
 
-/// A rule as the user reads it: the command or path without the tool.
 pub fn investigation_rule_label(pattern: &str) -> String {
     let Some(parsed) = parse_investigation_rule(pattern) else { return pattern.to_owned() };
     match (parsed.tool, parsed.specifier) {
@@ -287,7 +276,6 @@ fn run_rule_matches(specifier: Option<&str>, words: &[String]) -> bool {
     command_glob(specifier).is_match(&words.join(" "))
 }
 
-/// Normalise a path: `.` and `..` resolved, no trailing slash; relative paths join `cwd`.
 pub fn normalize_investigation_path(path: &str, cwd: Option<&str>) -> String {
     let raw = path.trim();
     let absolute = raw.starts_with('/') || raw.starts_with('~');
@@ -377,7 +365,6 @@ fn read_only_kind(words: &[String]) -> Option<ReadOnly> {
     None
 }
 
-/// Flags of the file readers that take the next word as their value, not a file.
 fn value_flags(program: &str) -> &'static [&'static str] {
     match program {
         "head" | "tail" => &["-n", "-c"],
@@ -390,7 +377,6 @@ fn value_flags(program: &str) -> &'static [&'static str] {
     }
 }
 
-/// The words after the program that are not a flag, a flag's value, a count, or a pattern.
 fn file_arguments(words: &[String]) -> Vec<String> {
     let program = words.first().map(String::as_str).unwrap_or_default();
     let valued = value_flags(program);
@@ -416,7 +402,6 @@ fn file_arguments(words: &[String]) -> Vec<String> {
     out
 }
 
-/// What a command does to a live system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LiveEffect {
@@ -424,12 +409,10 @@ pub enum LiveEffect {
     Write,
 }
 
-/// The login a program signs in with, by program name.
 pub fn investigation_login_programs() -> &'static BTreeMap<String, String> {
     constant_table!("INVESTIGATION_LOGIN_PROGRAMS", BTreeMap<String, String>)
 }
 
-/// Every login a command can run under.
 pub fn investigation_logins() -> Vec<String> {
     investigation_login_programs().values().cloned().collect::<BTreeSet<_>>().into_iter().collect()
 }
@@ -477,18 +460,15 @@ fn has(table: &[String], word: &str) -> bool {
     table.iter().any(|entry| entry == word)
 }
 
-/// The program a command runs, without its folder.
 fn program_name(words: &[String]) -> &str {
     let program = words.first().map(String::as_str).unwrap_or_default();
     program.rsplit('/').next().unwrap_or(program)
 }
 
-/// The login of the user's that one command of a compound uses.
 pub fn investigation_login(words: &[String]) -> Option<String> {
     investigation_login_programs().get(program_name(words)).cloned()
 }
 
-/// The logins a whole command uses, each once, in order.
 pub fn investigation_logins_of(command: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for words in parse_shell(command).segments {
@@ -519,7 +499,6 @@ fn verb_effect(words: &[String]) -> LiveEffect {
     }
 }
 
-/// The values a flag carries; None when it is absent.
 fn flag_values(words: &[String], short: &[&str], long: &[&str]) -> Option<Vec<String>> {
     let mut out = Vec::new();
     let mut seen = false;
@@ -563,7 +542,6 @@ fn sql_patterns() -> &'static SqlPatterns {
     })
 }
 
-/// Whether every statement starts like a read and no writing word appears outside a literal or comment.
 pub fn sql_is_read(sql: &str) -> bool {
     let p = sql_patterns();
     let trimmed = sql.trim();
@@ -679,7 +657,6 @@ fn gh_api_effect(words: &[String]) -> LiveEffect {
     methods_read(flag_values(words, &["-X"], &["--method"]))
 }
 
-/// What one command of a compound does to a live system; None for a client this module does not know.
 pub fn live_command_effect(words: &[String]) -> Option<LiveEffect> {
     let program = program_name(words);
     Some(match program {
@@ -715,7 +692,6 @@ pub fn live_command_effect(words: &[String]) -> Option<LiveEffect> {
 
 pub const INVESTIGATION_CREDENTIAL_ENV: &str = "AUTOPILOT_ACCESS_CREDENTIAL";
 
-/// Whether a name can be an environment variable a credential is put in.
 pub fn is_investigation_env_var(name: &str) -> bool {
     let mut chars = name.chars();
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_uppercase() || c == '_');
@@ -725,7 +701,6 @@ pub fn is_investigation_env_var(name: &str) -> bool {
         && !["PATH", "HOME", "SHELL", "USER", "PWD"].contains(&name)
 }
 
-/// How a run proposes an agent identity of its own for an environment no grant covers yet.
 pub const PROPOSE_ACCESS_COMMAND: &str = r#"autopilot investigate propose --environment "<org / project / environment>" --kind "<a database, an API, a cloud project>" --identity "<agent identity to create>" --setup <manual|pull_request|both> [--step "<owner>: <what they do>"]... [--found "<how access is managed today>"]"#;
 
 pub const CONTROL_PLANE_TARGET_NAME: &str = "Autopilot control plane";
@@ -764,7 +739,6 @@ pub struct InvestigationCheckInput {
     pub cwd: Option<String>,
     #[serde(default)]
     pub hook: Option<InvestigationBehavior>,
-    /// The target is a live system reached through a grant.
     #[serde(default)]
     pub live_system: bool,
 }
@@ -775,10 +749,8 @@ pub struct InvestigationPart {
     pub decision: InvestigationBehavior,
     pub reason: String,
     pub rule: Option<String>,
-    /// The part writes to a live system: it always asks, and nothing remembers it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub write: bool,
-    /// The part is a restricted operation (`docs/agent-permissions.md`): no rule or approval allows it, and `reason` is the refusal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
 }
@@ -810,7 +782,6 @@ fn rule_reason(behavior: InvestigationBehavior) -> String {
     format!("{} rule", behavior.label())
 }
 
-/// The program plus its subcommand when there is one: what "don't ask again" covers.
 pub fn investigation_command_prefix(words: &[String]) -> String {
     match (words.first(), words.get(1)) {
         (Some(program), Some(next)) if patterns().subcommand.is_match(next) => format!("{program} {next}"),
@@ -831,7 +802,6 @@ fn restricted_part(restriction: &Restriction) -> InvestigationPart {
     InvestigationPart { restricted: true, ..part(&restriction.part, InvestigationBehavior::Deny, restriction_message(restriction), Some(restriction.rule.id.clone())) }
 }
 
-/// The reason a read or command covered only by the approved target gives.
 pub const COVERED_BY_TARGET_REASON: &str = "Covered by the approved target";
 
 fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
@@ -869,7 +839,6 @@ fn check_path(input: &InvestigationCheckInput, raw: &str) -> InvestigationPart {
     part(raw, Ask, if url { "Not covered by a rule" } else { "Outside the approved target" }, None)
 }
 
-/// What a command of a compound does to a live system, or None when it reaches none.
 fn live_effect_of(input: &InvestigationCheckInput, words: &[String]) -> Option<LiveEffect> {
     if investigation_login(words).is_some() {
         return Some(live_command_effect(words).unwrap_or(LiveEffect::Write));
@@ -988,7 +957,6 @@ pub fn check_investigation(input: &InvestigationCheckInput) -> InvestigationChec
 }
 
 pub const INVESTIGATION_OUTPUT_LIMIT: usize = 16_000;
-/// Command output is redacted by the shared [`crate::redaction`] rules.
 pub use crate::redaction::{redact_secrets, REDACTED};
 
 /// The tail of `text` within `limit` UTF-16 units, marked when cut.
@@ -1006,17 +974,14 @@ pub fn investigation_target_kind_labels() -> BTreeMap<&'static str, &'static str
     [("computer", "Computer"), ("app", "App"), ("system", "Live system"), ("control_plane", "Control plane"), ("login", "Your login")].into_iter().collect()
 }
 
-/// A target kind as the user reads it.
 pub fn investigation_target_kind_label(kind: &str) -> &'static str {
     investigation_target_kind_labels().get(kind).copied().unwrap_or("App")
 }
 
-/// A stored target kind, or `app` for anything else.
 pub fn investigation_target_kind(value: &str) -> &'static str {
     INVESTIGATION_TARGET_KINDS.iter().copied().find(|kind| *kind == value).unwrap_or("app")
 }
 
-/// A stored reach, read leniently: anything but `project` is `computer`.
 pub fn investigation_reach(value: Option<&str>) -> InvestigationReach {
     if value == Some("project") {
         InvestigationReach::Project
@@ -1025,7 +990,6 @@ pub fn investigation_reach(value: Option<&str>) -> InvestigationReach {
     }
 }
 
-/// The paths a target covers, which its reads stay inside.
 pub fn investigation_target_paths(logs: &[String], data_dir: Option<&str>) -> Vec<String> {
     logs.iter().map(String::as_str).chain(data_dir).filter(|path| !path.trim().is_empty()).map(str::to_owned).collect()
 }
@@ -1086,12 +1050,10 @@ pub struct InvestigationRuleView {
     pub created_at: String,
 }
 
-/// The name a login target has: "gcloud login".
 pub fn investigation_login_target_name(login: &str) -> String {
     format!("{login} login")
 }
 
-/// What a login approval asks, in one line.
 pub fn investigation_login_question(login: &str, computer: &str) -> String {
     format!("Let agents use your {login} login on {computer}")
 }
@@ -1107,18 +1069,15 @@ pub fn investigation_target_state_labels() -> BTreeMap<&'static str, &'static st
     .collect()
 }
 
-/// A target state as the user reads it.
 pub fn investigation_target_state_label(state: &str) -> &'static str {
     investigation_target_state_labels().get(state).copied().unwrap_or("Unknown")
 }
 
-/// "User rule · This computer".
 pub fn investigation_rule_line(level: InvestigationRuleLevel, runtime_id: Option<&str>) -> String {
     let reach = if runtime_id.is_some_and(|id| !id.is_empty()) { InvestigationReach::Computer } else { InvestigationReach::Project };
     format!("{} · {}", level.label(), reach.label())
 }
 
-/// What the agent is told when the user says no, with their instructions.
 pub fn investigation_declined_message(note: Option<&str>) -> String {
     match note.map(str::trim).filter(|text| !text.is_empty()) {
         Some(text) => format!("The user declined this and said what to do instead: {text}"),
@@ -1126,12 +1085,10 @@ pub fn investigation_declined_message(note: Option<&str>) -> String {
     }
 }
 
-/// The watching bar's label.
 pub fn investigation_watch_label(stream: &str, computer: &str) -> String {
     format!("The agent is watching · {stream} · {computer}")
 }
 
-/// The line a stopped watch leaves in the conversation.
 pub fn investigation_watch_stopped_label(stream: &str, reason: &str) -> String {
     let reason = reason.trim();
     if reason.is_empty() {
@@ -1208,7 +1165,6 @@ mod tests {
         assert_eq!(investigation_watch_stopped_label("App log", ""), "Watching stopped · App log");
     }
 
-    /// The check's answer as JSON, from an input built on the approved app's target.
     fn run(subject: &str, more: Value) -> Value {
         let mut input = json!({ "op": "run", "subject": subject, "rules": [], "mode": "ask", "scope": ["~/Library/Logs/MyApp"], "cwd": "~/Library/Logs/MyApp" });
         input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());

@@ -1,31 +1,12 @@
-//! Redaction: credentials never reach a log, an error or an export.
-//!
-//! One implementation for every boundary a secret could cross by accident:
-//!
-//! - [`redact_secrets`] for command output a person reads (investigations):
-//!   known values, credential shapes, `Bearer …` and `password=…`-style
-//!   assignments.
-//! - [`redact_credentials`] for a run's own output (events, logs, errors):
-//!   known values, credential shapes, `Authorization:` headers and
-//!   `Bearer …`, but not assignments,
-//!   which would also eat ordinary text such as `max_tokens: 4096`.
-//! - [`redact_value`] for a record leaving the control plane (an export, a
-//!   debug dump): a field whose name says it holds a secret loses its value,
-//!   and every other string is passed through [`redact_credentials`].
-
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::Value;
 
-/// What a redacted secret reads as.
 pub const REDACTED: &str = "[redacted]";
 
-/// Known values shorter than this are not redacted: they would match
-/// ordinary words.
 const MIN_KNOWN: usize = 6;
 
-/// How deep [`redact_value`] walks.
 const MAX_DEPTH: usize = 12;
 
 struct Patterns {
@@ -61,8 +42,6 @@ fn patterns() -> &'static Patterns {
     })
 }
 
-/// Known values first, longest first, so a value that contains another is
-/// redacted whole.
 fn redact_known(text: &str, known: &[String]) -> String {
     let mut known: Vec<&String> = known.iter().filter(|value| value.encode_utf16().count() >= MIN_KNOWN).collect();
     known.sort_by_key(|value| std::cmp::Reverse(value.encode_utf16().count()));
@@ -70,9 +49,6 @@ fn redact_known(text: &str, known: &[String]) -> String {
     known.into_iter().fold(text.to_owned(), |out, value| out.replace(value.as_str(), REDACTED))
 }
 
-/// Credentials in a run's output, log or error: the values this process
-/// knows are secret, anything shaped like a credential, an
-/// `Authorization:` header's value, and `Bearer …`.
 pub fn redact_credentials(text: &str, known: &[String]) -> String {
     let p = patterns();
     let mut out = redact_known(text, known);
@@ -83,15 +59,11 @@ pub fn redact_credentials(text: &str, known: &[String]) -> String {
     p.bearer.replace_all(&out, |caps: &regex::Captures| format!("{} {REDACTED}", &caps[1])).into_owned()
 }
 
-/// Secrets in command output a person reads: [`redact_credentials`] and
-/// `password=…`-style assignments.
 pub fn redact_secrets(text: &str, known: &[String]) -> String {
     let out = redact_credentials(text, known);
     patterns().assignment.replace_all(&out, |caps: &regex::Captures| format!("{}{REDACTED}", &caps[1])).into_owned()
 }
 
-/// The lower-case words of a field name: `tool_token`, `toolToken` and
-/// `tool-token` are all `["tool", "token"]`.
 fn field_words(key: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut previous_lower = false;
@@ -113,11 +85,6 @@ fn field_words(key: &str) -> Vec<String> {
     words
 }
 
-/// Whether a record's field holds a secret by its name: its last word is
-/// a token, a secret, a password, a ciphertext, a credential, an
-/// authorization or a cookie, or it is an API, private or access key. A
-/// count, prefix, hash, endpoint or expiry of one (`input_tokens`,
-/// `token_prefix`, `access_expires_at`) is not.
 pub fn is_secret_field(key: &str) -> bool {
     const SECRET: &[&str] = &["token", "secret", "password", "passwd", "ciphertext", "credential", "authorization", "cookie"];
     const KEYS: &[&str] = &["api", "private", "access", "secret"];
@@ -129,8 +96,6 @@ pub fn is_secret_field(key: &str) -> bool {
     }
 }
 
-/// A record as it may leave the control plane: secret fields emptied, every
-/// other string passed through [`redact_credentials`].
 pub fn redact_value(value: &Value, known: &[String]) -> Value {
     walk(value, known, 0)
 }

@@ -8,7 +8,6 @@ pub const NODE_ROLES: [&str; 42] = [
     "screen", "section", "header", "footer", "nav", "sidebar", "toolbar", "card", "list", "listItem", "grid", "heading", "paragraph", "label", "link", "button", "iconButton", "input", "textarea", "select", "checkbox", "radio",
     "toggle", "slider", "tabs", "tab", "badge", "chip", "avatar", "divider", "image", "icon", "dialog", "menu", "menuItem", "toast", "tooltip", "table", "row", "cell", "progress", "spacer",
 ];
-/// Which edges a stroke draws: all, one, or a pair (`x` left and right, `y` top and bottom).
 pub const STROKE_SIDES: [&str; 7] = ["all", "top", "right", "bottom", "left", "x", "y"];
 pub const TEXT_STYLES: [&str; 7] = ["display", "title", "heading", "subheading", "body", "label", "caption"];
 pub const LAYOUTS: [&str; 3] = ["column", "row", "free"];
@@ -16,7 +15,6 @@ pub const ALIGNS: [&str; 3] = ["start", "center", "end"];
 pub const JUSTIFIES: [&str; 4] = ["start", "center", "end", "between"];
 pub const SHADOWS: [&str; 4] = ["none", "sm", "md", "lg"];
 
-/// The default screen size of a design frame: the app's 1280×960 window.
 pub const DESIGN_WIDTH: f64 = 1280.0;
 pub const DESIGN_HEIGHT: f64 = 960.0;
 pub const MAX_NODES: usize = 1_500;
@@ -24,7 +22,6 @@ pub const MAX_DEPTH: usize = 24;
 pub const MAX_NODE_TEXT: usize = 2_000;
 const MAX_CHILDREN: usize = 500;
 
-/// Colour roles, type scale, spacing grid, radii and target sizes the app draws and checks token names with.
 pub fn design_tokens() -> Value {
     json!({
         "colors": {
@@ -57,7 +54,6 @@ pub fn design_tokens() -> Value {
     })
 }
 
-/// The element model, worded once for the agent's instructions and the tools' usage.
 pub fn design_guide() -> String {
     let tokens = design_tokens();
     let colours: Vec<&str> = tokens["colors"].as_object().map(|colours| colours.keys().map(String::as_str).collect()).unwrap_or_default();
@@ -71,7 +67,6 @@ pub fn design_guide() -> String {
     .join(" ")
 }
 
-/// A refusal worded for whoever changed the design.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesignError(pub String);
 
@@ -81,7 +76,6 @@ impl std::fmt::Display for DesignError {
     }
 }
 
-/// One way a value did not match its schema, at a path like `ops.0.node.width`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Issue {
     pub path: Vec<String>,
@@ -111,7 +105,6 @@ pub(crate) fn child(path: &[String], key: &str) -> Vec<String> {
     next
 }
 
-/// `id`: 1 to 64 letters, digits, '.', '_', ':' or '-', trimmed.
 pub(crate) fn parse_id(value: &Value, path: &[String]) -> Result<String, Issue> {
     let text = value.as_str().ok_or_else(|| Issue::new(path, "Expected a string"))?.trim();
     if text.is_empty() || text.encode_utf16().count() > 64 {
@@ -170,7 +163,6 @@ fn boolean(value: &Value, path: &[String]) -> Result<Value, Issue> {
     value.as_bool().map(Value::Bool).ok_or_else(|| Issue::new(path, "Expected a boolean"))
 }
 
-/// Every property an element may carry, checked and normalised; `None` for a key that is not one.
 fn node_prop(key: &str, value: &Value, path: &[String]) -> Option<Result<Value, Issue>> {
     Some(match key {
         "name" => string_max(value, path, 80, true),
@@ -206,7 +198,6 @@ fn node_prop(key: &str, value: &Value, path: &[String]) -> Option<Result<Value, 
     })
 }
 
-/// Keys that are not element properties are dropped.
 pub fn parse_node(value: &Value, path: &[String]) -> Result<Value, Issue> {
     let object = value.as_object().ok_or_else(|| Issue::new(path, "Expected an element object"))?;
     let mut node = Map::new();
@@ -231,7 +222,6 @@ pub fn parse_node(value: &Value, path: &[String]) -> Result<Value, Issue> {
     Ok(Value::Object(node))
 }
 
-/// What `node.update` may change: any property, `null` to clear it; any other key is refused.
 pub fn parse_changes(value: &Value, path: &[String]) -> Result<Map<String, Value>, Issue> {
     let object = value.as_object().ok_or_else(|| Issue::new(path, "Expected an object"))?;
     let mut changes = Map::new();
@@ -243,7 +233,6 @@ pub fn parse_changes(value: &Value, path: &[String]) -> Result<Map<String, Value
     Ok(changes)
 }
 
-/// Parents before children.
 fn walk<'a>(node: &'a Value, depth: usize, visit: &mut dyn FnMut(&'a Value, usize)) {
     visit(node, depth);
     for item in node.get("children").and_then(Value::as_array).into_iter().flatten() {
@@ -264,7 +253,6 @@ fn id_of(node: &Value) -> Option<&str> {
     node.get("id").and_then(Value::as_str)
 }
 
-/// Gives every element a unique id and checks size and depth; `taken` holds ids the target tree already uses.
 pub fn normalise(root: &Value, taken: &mut HashSet<String>) -> Result<Value, DesignError> {
     let mut problem = None;
     let mut count = 0;
@@ -305,7 +293,6 @@ pub fn normalise(root: &Value, taken: &mut HashSet<String>) -> Result<Value, Des
     Ok(tree)
 }
 
-/// A frame's design as stored: an element tree whose root is a box with a fixed screen size.
 pub fn design_root(node: &Value) -> Result<Value, DesignError> {
     if node["type"] != "box" {
         return Err(DesignError("A design's root element is a box: the screen.".into()));
@@ -314,7 +301,6 @@ pub fn design_root(node: &Value) -> Result<Value, DesignError> {
     if !root["width"].is_number() {
         root["width"] = json!(DESIGN_WIDTH as i64);
     }
-    // A page may be any height, or "hug" to be as tall as its content (a scrolling page).
     if !root["height"].is_number() && root["height"] != "hug" {
         root["height"] = json!(DESIGN_HEIGHT as i64);
     }
@@ -331,7 +317,6 @@ fn ids(root: &Value) -> HashSet<String> {
     found
 }
 
-/// The path of child indexes to the element `id`, or the refusal.
 fn locate(root: &Value, id: &str) -> Result<Vec<usize>, DesignError> {
     fn go(node: &Value, id: &str, trail: &mut Vec<usize>) -> bool {
         if id_of(node) == Some(id) {
@@ -380,7 +365,6 @@ fn count_check(root: &Value) -> Result<(), DesignError> {
     Ok(())
 }
 
-/// Add `node` (and its children) into `parent` at `index`, or last.
 pub fn add_node(root: &Value, parent: &str, node: &Value, index: Option<usize>) -> Result<Value, DesignError> {
     let mut tree = root.clone();
     let added = normalise(node, &mut ids(&tree))?;
@@ -391,7 +375,6 @@ pub fn add_node(root: &Value, parent: &str, node: &Value, index: Option<usize>) 
     Ok(tree)
 }
 
-/// Change an element's properties; `null` clears one.
 pub fn update_node(root: &Value, id: &str, changes: &Map<String, Value>) -> Result<Value, DesignError> {
     let mut tree = root.clone();
     let trail = locate(&tree, id)?;
@@ -421,7 +404,6 @@ pub fn remove_node(root: &Value, id: &str) -> Result<Value, DesignError> {
     Ok(tree)
 }
 
-/// Move an element into `parent` at `index` (or last), keeping its children.
 pub fn move_node(root: &Value, id: &str, parent: &str, index: Option<usize>) -> Result<Value, DesignError> {
     let mut tree = root.clone();
     let trail = locate(&tree, id)?;

@@ -1,6 +1,3 @@
-//! The PM planning surface: settings, focus, proposed actions,
-//! note refinement, breakouts and the context file a PM turn reads.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -84,7 +81,6 @@ pub enum DesignDecision {
 pub const DESIGN_DECISION_HEADING: &str = "## Design decision";
 pub const DESIGN_DECISION_MAX_REASON: usize = 2000;
 
-/// The human-readable decision recorded on the feature ticket.
 pub fn design_decision_note(decision: DesignDecision, reason: &str) -> String {
     let verdict = match decision {
         DesignDecision::Required => "Required",
@@ -93,7 +89,6 @@ pub fn design_decision_note(decision: DesignDecision, reason: &str) -> String {
     [DESIGN_DECISION_HEADING, "", &format!("{verdict} — {}", crate::js::trim(reason))].join("\n")
 }
 
-/// Put the latest design decision on a ticket objective, replacing an older one.
 pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &str) -> String {
     static SECTION: OnceLock<Regex> = OnceLock::new();
     let section = SECTION.get_or_init(|| Regex::new(r"(?:^|\n\n)## Design decision\n[\s\S]*$").unwrap());
@@ -107,7 +102,6 @@ pub fn with_design_decision(objective: &str, decision: DesignDecision, reason: &
     }
 }
 
-/// A decision is only meaningful with a reason.
 fn validate_design_decision(value: &Value) -> Vec<Issue> {
     let Some(object) = value.as_object() else { return Vec::new() };
     if !object.contains_key("designDecision") {
@@ -476,7 +470,6 @@ pub struct RefineNoteProposal {
     pub design_reason: String,
 }
 
-/// The ticket objective carries the high-level proposal; never implementation steps.
 pub fn refinement_ticket_objective(
     outcome: &str,
     boundaries: &str,
@@ -506,9 +499,7 @@ pub enum PlanningConversationKind {
     Pm,
     Mcp,
     Breakout,
-    /// The design canvas's own agent: a project conversation outside the PM's threads.
     Canvas,
-    /// Where the PM answers another agent's questions (`agent_threads`); never listed.
     Agent,
 }
 

@@ -1,7 +1,3 @@
-//! What an agent may not run. Everything else runs without asking: builds, tests, inspection, local servers and
-//! installs into the workspace. The list and the reason for each entry are in `docs/agent-permissions.md`.
-//! It guards against mistakes; the workspace (and OpenShell where it is on) is the boundary, not this parser.
-
 use std::sync::OnceLock;
 
 use crate::github_access::{expanded_commands, gh_only_reads, WRAPPERS};
@@ -21,7 +17,6 @@ pub struct RestrictedOperation {
     pub examples: Vec<String>,
 }
 
-/// What a run is for: changing its own branch, or only reading (review, discovery, investigation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RunRole {
     #[default]
@@ -29,18 +24,15 @@ pub enum RunRole {
     ReadOnly,
 }
 
-/// Where a run may write: its workspace and the extra folders the worker names (temporary files, the toolchain home).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunScope {
     pub workspace: Option<String>,
     pub cwd: Option<String>,
     pub writable: Vec<String>,
     pub role: RunRole,
-    /// A command on an approved investigate target: logins, grants and live writes have their own gates there.
     pub on_target: bool,
 }
 
-/// A refused call: the rule that fired and the part of the command it fired on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Restriction {
     pub rule: &'static RestrictedOperation,
@@ -65,7 +57,6 @@ fn rule(id: &str, label: &str, why: &str, instead: &str, examples: &[&str]) -> R
     }
 }
 
-/// Every restricted operation, in the order a command is checked against them.
 pub fn restricted_operations() -> &'static [RestrictedOperation] {
     static RULES: OnceLock<Vec<RestrictedOperation>> = OnceLock::new();
     RULES.get_or_init(|| {
@@ -231,7 +222,6 @@ const CREDENTIAL_PATHS: &[&[&str]] = &[
     &["Library", "Keychains"],
 ];
 
-/// Whether a path is a store of the user's credentials (`~/.ssh`, `~/.aws`, a keychain, …).
 pub fn credential_path(word: &str) -> bool {
     let word = word.split_once('=').map_or(word, |(_, value)| value);
     if !(word.contains('/') || word.starts_with('~')) {
@@ -288,7 +278,6 @@ fn production_change(words: &[String]) -> bool {
     }
 }
 
-/// The git subcommands a read-only run may use: they read history, the diff, or fetch.
 pub(crate) const READ_ONLY_GIT_COMMANDS: &[&str] = &[
     "status", "diff", "log", "show", "blame", "rev-parse", "ls-files", "grep", "rev-list", "merge-base", "merge-tree", "cat-file", "show-ref", "describe", "shortlog", "range-diff", "fetch",
     "ls-remote", "ls-tree", "clone", "help", "version", "--version", "for-each-ref", "name-rev", "count-objects", "check-ignore", "var",
@@ -303,10 +292,8 @@ fn read_only_run_write(words: &[String]) -> bool {
 }
 
 const TEMP_ROOTS: &[&str] = &["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/fd", "/dev/tty"];
-/// Where a run never writes even when its workspace is unknown.
 const SYSTEM_ROOTS: &[&str] = &["/etc", "/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/Applications", "/var", "/private/etc", "/boot", "/lib"];
 
-/// A path, lexically normalised; `~` stays a symbolic home.
 fn normalise(path: &str) -> String {
     let absolute = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
@@ -336,7 +323,6 @@ fn under(path: &str, root: &str) -> bool {
     !root.is_empty() && (path == root || path.starts_with(&format!("{root}/")))
 }
 
-/// A path written to as the run sees it: `~` and `$HOME` are home, other variables are unknown (`None`).
 fn resolve(path: &str, cwd: Option<&str>) -> Option<String> {
     let path = path.trim();
     for home in ["$HOME", "${HOME}"] {
@@ -372,7 +358,6 @@ fn outside_workspace(path: &str, cwd: Option<&str>, scope: &RunScope) -> bool {
     workspace.is_some() || resolved == "/" || SYSTEM_ROOTS.iter().any(|root| under(&resolved, root))
 }
 
-/// The files a command writes or deletes, as it names them.
 fn written_paths(words: &[String]) -> Vec<String> {
     let name = program(words);
     let operands: Vec<&str> = operands(words);
@@ -390,7 +375,6 @@ fn written_paths(words: &[String]) -> Vec<String> {
     picked.into_iter().map(str::to_owned).collect()
 }
 
-/// `sudo …`, or a wrapper running it (`env sudo …`, `timeout 5 sudo …`).
 fn elevates(segment: &[String]) -> bool {
     let basename = |word: &str| word.rsplit('/').next().unwrap_or(word).to_owned();
     segment
@@ -434,7 +418,6 @@ fn next_cwd(words: &[String], cwd: Option<String>) -> Option<String> {
     }
 }
 
-/// The first restricted operation a shell command performs, if any.
 pub fn shell_restriction(command: &str, scope: &RunScope) -> Option<Restriction> {
     let ShellCommand { segments, redirects, .. } = parse_shell(command);
     let mut cwd = scope.cwd.clone().or_else(|| scope.workspace.clone());
@@ -466,12 +449,10 @@ pub fn shell_restriction(command: &str, scope: &RunScope) -> Option<Restriction>
     None
 }
 
-/// The first restricted operation a command on an approved investigate target performs; the target has no workspace.
 pub fn target_restriction(command: &str) -> Option<Restriction> {
     shell_restriction(command, &RunScope { on_target: true, ..RunScope::default() })
 }
 
-/// Whether a shell command names a file it writes or deletes outside the temporary folder.
 pub fn shell_writes_files(command: &str) -> bool {
     let lasting = |path: &str| {
         let path = path.trim();
@@ -485,7 +466,6 @@ pub fn shell_writes_files(command: &str) -> bool {
         || segments.iter().flat_map(|segment| expanded_commands(segment)).any(|words| written_paths(&words).iter().any(|path| lasting(path)))
 }
 
-/// What the run is told when a call is refused: the rule, why, and another route.
 pub fn restriction_message(restriction: &Restriction) -> String {
     let rule = restriction.rule;
     format!(
@@ -498,14 +478,12 @@ pub fn restriction_message(restriction: &Restriction) -> String {
     )
 }
 
-/// What an unattended turn (a review or discovery) is told when a call would need a person: nobody is there to ask.
 pub fn unattended_refusal(what: &str, why: &str) -> String {
     format!(
         "Nobody watches this turn to approve {what}: {why}. Continue without it and take another route; it is not a reason to report the review blocked. Builds, tests, inspection and local servers run without asking."
     )
 }
 
-/// The line a read-only turn keeps for its verdict: what was refused and under which rule.
 pub fn restriction_note(restriction: &Restriction) -> String {
     format!("`{}` (restricted operation {})", crate::js::truncate(&restriction.part, 200), restriction.rule.id)
 }

@@ -1,5 +1,3 @@
-//! Repository providers and change requests: the one reading of a forge's mergeability the UI and merge command share.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -68,7 +66,6 @@ pub enum ChangeRequestReadiness {
     Unknown,
 }
 
-/// A draft is not a reviewable change yet, regardless of mergeability.
 pub fn is_change_request_draft(change: Option<&ChangeRequestStatus>) -> bool {
     change.is_some_and(|change| is_draft_state(change.draft == Some(true), &change.mergeable_state))
 }
@@ -77,7 +74,6 @@ fn is_draft_state(draft: bool, mergeable_state: &str) -> bool {
     draft || mergeable_state.to_lowercase() == "draft"
 }
 
-/// For clients that keep their own lenient copy of a change request.
 pub fn readiness_of(merged: bool, draft: bool, mergeable: Option<bool>, mergeable_state: &str) -> ChangeRequestReadiness {
     if merged {
         return ChangeRequestReadiness::Merged;
@@ -101,7 +97,6 @@ pub fn readiness_of(merged: bool, draft: bool, mergeable: Option<bool>, mergeabl
     ChangeRequestReadiness::Blocked
 }
 
-/// Deliberately conservative: only a state the provider calls mergeable is ready.
 pub fn change_request_readiness(change: Option<&ChangeRequestStatus>) -> ChangeRequestReadiness {
     match change {
         Some(change) => readiness_of(change.merged, change.draft == Some(true), change.mergeable, &change.mergeable_state),
@@ -113,13 +108,11 @@ pub fn is_change_request_mergeable(change: Option<&ChangeRequestStatus>) -> bool
     change_request_readiness(change) == ChangeRequestReadiness::Ready
 }
 
-/// Why the merge action is unavailable, or `None` when it may proceed.
 pub fn change_request_blocker(change: Option<&ChangeRequestStatus>, noun: &str) -> Option<String> {
     let change = change?;
     blocker_for(change_request_readiness(Some(change)), &change.provider, &change.mergeable_state, noun)
 }
 
-/// The blocker sentence for a readiness, from the fields it names.
 pub fn blocker_for(readiness: ChangeRequestReadiness, provider: &str, mergeable_state: &str, noun: &str) -> Option<String> {
     match readiness {
         ChangeRequestReadiness::Merged | ChangeRequestReadiness::Ready | ChangeRequestReadiness::Unknown => None,
@@ -136,7 +129,6 @@ pub fn blocker_for(readiness: ChangeRequestReadiness, provider: &str, mergeable_
     }
 }
 
-/// The number of a linked PR/MR, preferring the stored number over the URL.
 pub fn change_request_number(pr_number: Option<f64>, pr_url: Option<&str>) -> Option<i64> {
     if let Some(number) = pr_number {
         if number.is_finite() && number > 0.0 {

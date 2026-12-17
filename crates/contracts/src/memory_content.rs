@@ -1,6 +1,3 @@
-//! The memory write-path boundary: transcripts, ticket text, repository contents, code and secrets
-//! are refused before any row is written. Lengths are UTF-16 units and `\d`/`\w` are ASCII.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -14,7 +11,6 @@ pub const MAX_MEMORY_TITLE: usize = 160;
 pub const MAX_MEMORY_EVIDENCE: usize = 800;
 pub const MAX_MEMORY_TAGS: usize = 8;
 
-/// The search vector expression, kept identical on insert, correction and rebuild.
 pub const MEMORY_SEARCH_VECTOR_SQL: &str =
     "to_tsvector('english', coalesce(title,'') || ' ' || statement || ' ' || tags::text)";
 
@@ -26,7 +22,6 @@ pub struct SanitizedMemory {
     pub evidence: String,
 }
 
-/// Why a statement was refused; the message is what the caller is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryContentError(pub String);
 
@@ -104,7 +99,6 @@ fn has_control_character(text: &str) -> bool {
     text.chars().any(|c| matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}'))
 }
 
-/// A long mixed token with no word breaks is more likely a credential than prose.
 fn looks_high_entropy(token: &str) -> bool {
     let length = js::length(token);
     if !(32..=200).contains(&length) {
@@ -119,7 +113,6 @@ fn looks_high_entropy(token: &str) -> bool {
     token.chars().all(|c| c.is_ascii_alphanumeric() || "_+/=-".contains(c))
 }
 
-/// `String(value ?? "")`.
 fn text_of(value: Option<&Value>) -> String {
     js::to_string(value).unwrap_or_default()
 }
@@ -128,7 +121,6 @@ fn lines(text: &str) -> usize {
     text.split('\n').count()
 }
 
-/// Clean a memory's statement, title, evidence and tags, or refuse it.
 pub fn sanitize_memory_statement(
     raw: Option<&Value>,
     title: Option<&Value>,
@@ -150,7 +142,6 @@ pub fn sanitize_memory_statement(
     if has_control_character(&statement) || has_control_character(&evidence) {
         return refuse(BINARY);
     }
-    // A claim may be two or three lines, but a pasted block is not a claim.
     if lines(&statement) > 6 || (length > 900 && lines(&statement) > 3) {
         return refuse(MULTI_LINE);
     }
@@ -173,7 +164,6 @@ pub fn sanitize_memory_statement(
     Ok(SanitizedMemory { title, statement, tags: normalize_tags(tags), evidence })
 }
 
-/// Lower-case words and hyphens, at most 40 characters each, no repeats, at most eight.
 pub fn normalize_tags(tags: Option<&Value>) -> Vec<String> {
     let Some(Value::Array(raw)) = tags else { return Vec::new() };
     let mut out: Vec<String> = Vec::new();

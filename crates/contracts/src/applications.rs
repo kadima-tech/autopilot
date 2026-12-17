@@ -1,5 +1,3 @@
-//! A project's applications: the products it contains, named by id wherever they appear.
-
 use crate::contract;
 
 pub const APPLICATION_NAME_MAX: usize = 60;
@@ -16,7 +14,6 @@ pub struct ProjectApplication {
     pub repo_id: Option<String>,
 }
 
-/// The applications stored in a project's configuration, dropping anything malformed.
 pub fn project_applications(configuration: &serde_json::Value) -> Vec<ProjectApplication> {
     let Some(serde_json::Value::Array(raw)) = configuration.get("applications") else { return Vec::new() };
     let mut found: Vec<ProjectApplication> = Vec::new();
@@ -28,7 +25,6 @@ pub fn project_applications(configuration: &serde_json::Value) -> Vec<ProjectApp
     found
 }
 
-/// An id for a new application named `name`, unused among `taken`.
 pub fn new_application_id(name: &str, taken: &[ProjectApplication]) -> String {
     let mut base = String::new();
     for ch in name.to_lowercase().chars() {

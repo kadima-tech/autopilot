@@ -1,26 +1,19 @@
-//! Runtime identity and approval: key format, fingerprint, approval state and the first-hello transition.
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
-/// The only key algorithm this protocol accepts.
 pub const RUNTIME_KEY_ALGORITHM: &str = "x25519";
-/// `x25519:` + unpadded base64url of the raw 32-byte public key.
 pub const RUNTIME_PUBLIC_KEY_PREFIX: &str = "x25519:";
 /// Raw X25519 public keys are 32 bytes.
 pub const RUNTIME_PUBLIC_KEY_BYTES: usize = 32;
-/// A domain separator keeps these fingerprints from colliding with other SHA-256 uses.
 pub const RUNTIME_FINGERPRINT_DOMAIN: &str = "autopilot.runtime-key.v1";
 /// How many digest bytes the short, human-readable fingerprint keeps.
 pub const RUNTIME_FINGERPRINT_BYTES: usize = 10;
-/// `rtfp-1234-abcd-…`.
 pub const RUNTIME_FINGERPRINT_PREFIX: &str = "rtfp";
 pub const RUNTIME_FINGERPRINT_GROUP_SIZE: usize = 4;
 
 const BASE64URL_32_BYTES_LEN: usize = 43;
 
-/// Normalise a public key to `x25519:<base64url>`; a bare body is accepted, anything not exactly 32 canonical bytes is rejected.
 pub fn normalize_runtime_public_key(value: &str) -> Option<String> {
     let mut body = value.trim();
     if body.is_empty() {
@@ -45,19 +38,16 @@ pub fn normalize_runtime_public_key(value: &str) -> Option<String> {
     if raw.len() != RUNTIME_PUBLIC_KEY_BYTES {
         return None;
     }
-    // Reject non-canonical trailing bits by requiring a byte-for-byte round trip.
     if URL_SAFE_NO_PAD.encode(&raw) != body {
         return None;
     }
     Some(format!("{RUNTIME_PUBLIC_KEY_PREFIX}{body}"))
 }
 
-/// Whether `value` is one canonical X25519 public key.
 pub fn is_runtime_public_key(value: &str) -> bool {
     normalize_runtime_public_key(value).is_some()
 }
 
-/// The short human fingerprint shown by the worker, the API and the app.
 pub fn runtime_fingerprint(public_key: &str) -> Option<String> {
     let normalized = normalize_runtime_public_key(public_key)?;
     let raw = URL_SAFE_NO_PAD
@@ -80,7 +70,6 @@ pub fn runtime_fingerprint(public_key: &str) -> Option<String> {
     Some(format!("{RUNTIME_FINGERPRINT_PREFIX}-{}", groups.join("-")))
 }
 
-/// Whether two hello keys name the same key. Two absent keys never match.
 pub fn same_runtime_key(a: Option<&str>, b: Option<&str>) -> bool {
     match (normalize_runtime_public_key(a.unwrap_or("")), normalize_runtime_public_key(b.unwrap_or(""))) {
         (Some(left), Some(right)) => left == right,
@@ -98,7 +87,6 @@ pub enum RuntimeApprovalState {
     Removed,
 }
 
-/// Every approval state, in lifecycle order.
 pub const RUNTIME_APPROVAL_STATES: &[&str] = RuntimeApprovalState::WIRE;
 
 impl RuntimeApprovalState {
@@ -106,17 +94,14 @@ impl RuntimeApprovalState {
         Self::from_wire(value)
     }
 
-    /// Only an approved key may receive leases.
     pub fn can_receive_leases(self) -> bool {
         self == Self::Approved
     }
 
-    /// A pending runtime is the one a user still has to decide about.
     pub fn needs_decision(self) -> bool {
         self == Self::Pending
     }
 
-    /// The label the native Runtimes screen uses.
     pub fn label(self) -> &'static str {
         match self {
             Self::Pending => "Pending approval",

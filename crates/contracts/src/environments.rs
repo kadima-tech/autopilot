@@ -1,5 +1,3 @@
-//! Environment inventory and guarded production releases; missing readings stay `unknown`, old ones `stale`.
-
 use crate::{contract, view};
 
 pub const ENVIRONMENT_NAME_MAX: usize = 80;
@@ -9,7 +7,6 @@ pub const ENVIRONMENT_LABEL_MAX: usize = 120;
 pub const ENVIRONMENT_REQUIREMENTS_MAX: usize = 20;
 pub const ENVIRONMENT_VERSION_MAX: usize = 120;
 pub const ENVIRONMENT_FLOW_VALUE_MAX: usize = 120;
-/// How long a reading stays fresh before the surface calls it stale.
 pub const ENVIRONMENT_STALE_AFTER_MS: f64 = 15.0 * 60.0 * 1000.0;
 
 #[contract]
@@ -354,7 +351,6 @@ pub struct EnvironmentLedger {
     pub runbook: bool,
 }
 
-/// `a1b2c3d` for a full sha, unchanged for an ordinary version string.
 pub fn short_commit(commit: Option<&str>, length: usize) -> Option<String> {
     let value = crate::js::trim(commit?);
     if value.is_empty() {
@@ -372,7 +368,6 @@ pub fn environment_is_stale(checked_at: Option<&str>, now_ms: f64, stale_after_m
     }
 }
 
-/// Deployed identity first, health second; missing values are named.
 pub fn environment_state_line(state: &EnvironmentStateView) -> String {
     let identity = short_commit(state.commit.as_deref(), 7)
         .or_else(|| state.version.clone())
@@ -385,7 +380,6 @@ pub fn environment_state_line(state: &EnvironmentStateView) -> String {
     format!("{identity} · {health}")
 }
 
-/// A production candidate's identity, or the reason there is none.
 pub fn candidate_label(candidate: &ReleaseCandidateView) -> String {
     candidate.version.clone().filter(|version| !version.is_empty()).unwrap_or_else(|| "No merged change is ready".to_string())
 }
@@ -394,7 +388,6 @@ pub fn environment_blocker_line(blocker: &EnvironmentBlocker) -> String {
     format!("{}: {}", blocker.label, blocker.detail)
 }
 
-/// The short sentence under an environment's name.
 pub fn environment_summary(environment: &EnvironmentView) -> String {
     let kind = environment.kind.label();
     if environment.state.source == EnvironmentStateSource::Unknown {
@@ -408,7 +401,6 @@ pub fn environment_summary(environment: &EnvironmentView) -> String {
     }
 }
 
-/// One line for an entry of a release's record: `Check · Tests: Passed — 212 passed`.
 pub fn release_step_line(step: &ReleaseStep) -> String {
     let head = format!("{} · {}: {}", step.kind.label(), step.name, step.state.label());
     match step.detail.as_deref().map(crate::js::trim).filter(|detail| !detail.is_empty()) {
@@ -417,7 +409,6 @@ pub fn release_step_line(step: &ReleaseStep) -> String {
     }
 }
 
-/// The confirmation a release needs before the server will send it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseConfirmationInput {
     pub environment_name: String,
@@ -444,7 +435,6 @@ pub fn release_blocked(blockers: &[EnvironmentBlocker]) -> bool {
     !blockers.is_empty()
 }
 
-/// Newest first, then by id so two releases in one millisecond stay stable.
 pub fn sort_releases(releases: &mut [ReleaseView]) {
     releases.sort_by(|a, b| {
         if a.created_at == b.created_at {
@@ -553,7 +543,6 @@ mod tests {
         assert_eq!(issue(&|_| {}), None);
         assert!(issue(&|input| input.confirmed = false).unwrap().contains("confirm the release"));
         assert!(issue(&|input| input.confirm_environment = "production".into()).unwrap().contains("environment name"));
-        // Surrounding whitespace is forgiven; a different name is not.
         assert_eq!(issue(&|input| input.confirm_environment = " Production ".into()), None);
         assert!(issue(&|input| input.confirm_environment = "Staging".into()).unwrap().contains("environment name"));
         assert!(issue(&|input| input.confirm_version = "v1.4.0".into()).unwrap().contains("version"));

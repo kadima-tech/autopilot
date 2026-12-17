@@ -1,6 +1,3 @@
-//! Messages published through Postgres `NOTIFY` for the server's `/api/stream`, sent inside the writing
-//! transaction so a rolled-back write is never announced; stored rows travel as pointers to their `seq`.
-
 use serde_json::{json, Map, Value};
 
 use crate::contract;
@@ -26,14 +23,12 @@ pub enum StreamHintKind {
 
 pub const STREAM_HINT_KINDS: &[&str] = StreamHintKind::WIRE;
 
-/// One kind of message `/api/stream` sends a client: its `kind`, its other fields and what it means.
 pub struct StreamMessageDoc {
     pub kind: &'static str,
     pub fields: &'static [&'static str],
     pub doc: &'static str,
 }
 
-/// Every message a client receives, as the docs portal lists them.
 pub const STREAM_MESSAGES: &[StreamMessageDoc] = &[
     StreamMessageDoc { kind: "event", fields: &["seq", "event"], doc: "A stored workstream row." },
     StreamMessageDoc {
@@ -56,32 +51,26 @@ pub const STREAM_MESSAGES: &[StreamMessageDoc] = &[
     StreamMessageDoc { kind: "ready", fields: &[], doc: "" },
 ];
 
-/// A stored chat row, for the listener to read back by `seq` and publish.
 pub fn chat_pointer(seq: i64) -> Value {
     json!({ "kind": "chat", "seq": seq })
 }
 
-/// A stored workstream row, for the listener to read back by `seq` and publish as `kind: "event"`.
 pub fn event_pointer(seq: i64) -> Value {
     json!({ "kind": "event", "seq": seq })
 }
 
-/// A workstream whose projection changed, for the listener to publish its view as `kind: "workstream"`.
 pub fn workstream_pointer(workstream_id: &str) -> Value {
     json!({ "kind": "workstream", "workstreamId": workstream_id })
 }
 
-/// A note capture that changed, for the listener to publish its view as `kind: "note-capture"`.
 pub fn note_capture_pointer(capture_id: &str) -> Value {
     json!({ "kind": "note-capture", "captureId": capture_id })
 }
 
-/// A client message sent whole, when it fits: the listener publishes it as it is.
 pub fn whole_message(message: Value) -> Value {
     json!({ "kind": "message", "message": message })
 }
 
-/// A refresh hint with the fields its kind carries (`{ kind: "planning", projectId, conversationId }`).
 pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     let mut message = Map::new();
     message.insert("kind".into(), json!(kind.as_str()));
@@ -89,7 +78,6 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     Value::Object(message)
 }
 
-/// `{ kind: "chat", surface, id }`: one chat changed without a new row.
 pub fn chat_hint(surface: &str, id: &str) -> Value {
     json!({ "kind": "chat", "surface": surface, "id": id })
 }
@@ -97,42 +85,30 @@ pub fn chat_hint(surface: &str, id: &str) -> Value {
 /// What the worker hub tells the workers after a change that committed.
 #[contract(rename_all = "kebab-case")]
 pub enum RuntimeControlAction {
-    /// Tell the worker holding a cancelled run's lease to stop (names a run, no runtime).
     CancelRun,
-    /// Remove finished workstreams' checkouts and kept desktops from the workers (names workstreams, no runtime).
     ReleaseWorkspaces,
 }
 
 pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
 
-/// A run was cancelled: the worker holding its lease is told to stop.
 pub fn cancel_run(run_id: &str) -> Value {
     json!({ "kind": "runtime-control", "action": RuntimeControlAction::CancelRun.as_str(), "runId": run_id })
 }
 
-/// Finished workstreams: the workers that keep their own checkouts or desktops remove theirs.
 pub fn release_workspaces(workstream_ids: &[String]) -> Value {
     json!({ "kind": "runtime-control", "action": RuntimeControlAction::ReleaseWorkspaces.as_str(), "workstreamIds": workstream_ids })
 }
 
-/// A notification's payload as the listener reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgedMessage {
-    /// For the worker hub, never for clients; the normalised message.
     RuntimeControl(Value),
-    /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
-    /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
     EventRow(i64),
-    /// A workstream's projection changed: publish its view as `kind: "workstream"`.
     WorkstreamView(String),
-    /// A note capture changed: publish its view as `kind: "note-capture"`.
     NoteCaptureView(String),
-    /// A chat hint, a refresh hint or a whole client message, published as it is.
     Publish(Value),
 }
 
-/// JavaScript's `Number.isSafeInteger(value) && value > 0`.
 fn seq(value: Option<&Value>) -> Option<i64> {
     let number = value?.as_f64()?;
     (number > 0.0 && number.fract() == 0.0 && number <= 9_007_199_254_740_991.0).then_some(number as i64)
@@ -146,7 +122,6 @@ fn id(message: &Map<String, Value>, key: &str) -> Option<String> {
     text(message, key).filter(|value| !value.is_empty()).map(str::to_string)
 }
 
-/// A notification's payload as a message to act on, or `None` for anything else.
 pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
     let value: Value = serde_json::from_str(payload).ok()?;
     let message = value.as_object()?;
@@ -181,32 +156,26 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
     }
 }
 
-/// A stored workstream row.
 pub fn event_message(event: &crate::events::StoredEvent) -> Value {
     json!({ "kind": "event", "seq": event.seq as i64, "event": event })
 }
 
-/// A stored row of another chat (a `ChatStoredEvent`), with its seq, surface and chat id beside it.
 pub fn chat_message(event: Value) -> Value {
     json!({ "kind": "chat", "seq": event["seq"], "surface": event["surface"], "id": event["chatId"], "event": event })
 }
 
-/// A workstream's refreshed view.
 pub fn workstream_message(workstream: Value) -> Value {
     json!({ "kind": "workstream", "workstream": workstream })
 }
 
-/// One note capture's view.
 pub fn note_capture_message(capture: Value) -> Value {
     json!({ "kind": "note-capture", "capture": capture })
 }
 
-/// What the stream sends once the replay is done.
 pub fn snapshot_message(snapshot: Value) -> Value {
     json!({ "kind": "snapshot", "snapshot": snapshot })
 }
 
-/// A message's SSE id: the seq of the stored row it carries, which a client resumes after.
 pub fn message_seq(message: &Value) -> Option<i64> {
     let carries_row = match message["kind"].as_str() {
         Some("event") => true,

@@ -2,7 +2,6 @@ use serde_json::Value;
 
 use crate::contract;
 
-/// Images per new task or steering message.
 pub const MAX_ATTACHMENTS: usize = 6;
 pub const MAX_ATTACHMENT_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 16 * 1024 * 1024;
@@ -39,7 +38,6 @@ pub fn parse_image_output(value: &Value) -> Option<ImageOutput> {
     crate::parse_opt(value)
 }
 
-/// Malformed entries and duplicate ids are dropped.
 pub fn parse_image_outputs(value: &Value) -> Vec<ImageOutput> {
     let Some(items) = value.as_array() else { return Vec::new() };
     let mut seen = std::collections::HashSet::new();

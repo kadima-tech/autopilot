@@ -1,11 +1,8 @@
-//! Subscription credential broker vocabulary; only the broker in the API spends a vendor refresh token, workers get short-lived access tokens.
-
 use serde_json::Value;
 
 use crate::harnesses::{harness_broker_method, harness_definitions, harness_short_name, CredentialStorage, HarnessBrokerProvider};
 use crate::{contract, view};
 
-/// Harnesses in effect with a broker sign-in method.
 pub fn subscription_harnesses() -> Vec<String> {
     harness_definitions()
         .iter()
@@ -46,7 +43,6 @@ impl BillingMode {
     }
 }
 
-/// Parse a stored setting without guessing: an unknown value is not billing.
 pub fn normalize_billing_mode(value: &Value) -> Option<BillingMode> {
     BillingMode::from_wire(&value.as_str()?.trim().to_lowercase())
 }
@@ -75,12 +71,10 @@ fn billing_field(settings: &Value) -> Option<BillingMode> {
     normalize_billing_mode(value)
 }
 
-/// A profile's explicit choice; an unknown value never becomes subscription spend.
 pub fn profile_billing_mode(settings: &Value) -> Option<BillingMode> {
     billing_field(settings)
 }
 
-/// A project's explicit choice, tolerating a hand-edited legacy alias.
 pub fn project_billing_mode(configuration: &Value) -> Option<BillingMode> {
     billing_field(configuration)
 }
@@ -100,7 +94,6 @@ impl BillingEvidence {
         }
     }
 
-    /// The label a run or harness row shows for a subscription account.
     pub fn subscription_label(self) -> &'static str {
         match self {
             BillingEvidence::Recorded => "Subscription usage",
@@ -126,7 +119,6 @@ impl BrokerAccountStatus {
     }
 }
 
-/// The in-app instruction after a refused or failed refresh; it never suggests API credits.
 pub fn reconnect_instruction(harness_id: &str) -> String {
     let name = subscription_harness_name(harness_id);
     format!(
@@ -134,7 +126,6 @@ pub fn reconnect_instruction(harness_id: &str) -> String {
     )
 }
 
-/// Why the account needs a reconnect, when the broker knows.
 pub fn reconnect_reason_label(code: Option<&str>) -> &'static str {
     match code {
         Some("refresh_token_reused") => "The refresh token was already used (a second refresher spent it).",
@@ -282,21 +273,16 @@ pub fn broker_error_message(code: BrokerErrorCode, detail: Option<&str>) -> Stri
 
 /// Unless the harness asks for less; a harness waits about ten seconds for a refresh reply.
 pub const BROKER_REFRESH_BUDGET_MS: u64 = 8_000;
-/// A minted access token is used for at most this long if the vendor omits `expires_in`.
 pub const DEFAULT_ACCESS_TOKEN_TTL_MS: u64 = 45 * 60_000;
-/// Refresh a little before the vendor's expiry rather than racing it.
 pub const ACCESS_TOKEN_SAFETY_MARGIN_MS: u64 = 60_000;
-/// The AAD used when a refresh token is encrypted under the install vault key.
 pub const BROKER_REFRESH_AAD: &str = "autopilot.harness-credential.v1";
 
-/// The public client a harness's broker refreshes with (the CLI's own).
 pub type BrokerProviderDefaults = HarnessBrokerProvider;
 
 pub fn broker_provider_defaults(harness_id: &str) -> Option<BrokerProviderDefaults> {
     harness_broker_method(harness_id)?.broker
 }
 
-/// Vendor error codes that are terminal: the account must reconnect.
 pub const TERMINAL_REFRESH_ERROR_CODES: &[&str] =
     &["refresh_token_reused", "refresh_token_expired", "refresh_token_invalidated", "invalid_grant"];
 
@@ -304,7 +290,6 @@ pub fn is_terminal_refresh_error(code: Option<&str>) -> bool {
     code.is_some_and(|code| TERMINAL_REFRESH_ERROR_CODES.contains(&code))
 }
 
-/// A stable, non-secret reason code from a vendor response body.
 pub fn vendor_refresh_error_code(body: &Value) -> String {
     if let Some(record) = body.as_object() {
         let nested = record.get("error").and_then(Value::as_object);

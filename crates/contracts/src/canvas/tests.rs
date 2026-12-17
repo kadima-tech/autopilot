@@ -37,7 +37,6 @@ fn page(height: i64) -> Value {
     json!({ "type": "box", "width": 1320, "height": height, "children": [{ "type": "text", "text": "Hi" }] })
 }
 
-/// Whether any two frames are drawn over each other, as the Canvas view draws them.
 fn overlapping(frames: &[CanvasFrame]) -> Vec<String> {
     let mut found = Vec::new();
     for (i, a) in frames.iter().enumerate() {

@@ -1,29 +1,3 @@
-//! `#[contract]` and `#[view]`: one definition per contract type.
-//!
-//! A contract type is written once, as a Rust struct or enum. The attribute
-//! gives it its serde shape (camelCase fields, optional/null rules) and, for
-//! `#[contract]`, a zod-compatible [`Schema`] that validates and normalises
-//! untrusted JSON.
-//!
-//! Field rules (`#[contract(...)]` on a field):
-//!
-//! - strings: `trim`, `lowercase`, `id` (`min = 1`), `min = N`, `min(N, "msg")`,
-//!   `max = N`, `max(N, "msg")`, `regex("pattern")`, `regex("pattern", "flags")`,
-//!   `starts_with = "x"`; numbers: `min`, `max`, `positive`, `nonnegative`;
-//!   arrays: `min`/`max` on the array, `items(...)` for each element; records:
-//!   `values(...)` for each value.
-//! - presence: `Option<T>` is `.optional()`; `nullable` makes it `.nullable()`
-//!   (required, may be null); `nullish` is `.nullable().optional()` where the
-//!   two absences need not be told apart; `Option<Option<T>>` keeps them apart.
-//!   `default` / `default = expr` is `.default(...)`. `literal = expr` is
-//!   `z.literal(...)`. `schema = expr` replaces the derived base schema.
-//! - shape: `rename = "wire"`, `flatten` (merge another contract's fields).
-//!
-//! In `#[view]` (a read model the API returns) `Option<T>` is `T | null`, always
-//! serialised; `optional` marks a field omitted when absent. Views have no schema.
-//!
-//! [`Schema`]: ../autopilot_contracts/schema/enum.Schema.html
-
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote, ToTokens};
@@ -70,10 +44,7 @@ struct ContainerOptions {
     refine: Option<Path>,
     tag: Option<String>,
     untagged: bool,
-    /// A view documented by its hand-written `Contract` schema.
     schema: bool,
-    /// Extra derives the type needs (`Eq`, `Default`, `Hash`), so the macro
-    /// stays the one place that lists the standard ones.
     derives: Vec<Path>,
 }
 
@@ -178,7 +149,6 @@ fn parse_check(meta: &syn::meta::ParseNestedMeta, checks: &mut Vec<Check>) -> sy
     Ok(true)
 }
 
-/// `min = N` or `min(N, "message")`.
 fn bound(meta: &syn::meta::ParseNestedMeta) -> syn::Result<(Expr, Option<LitStr>)> {
     if meta.input.peek(Token![=]) {
         return Ok((meta.value()?.parse()?, None));
@@ -329,7 +299,6 @@ fn option_inner(ty: &Type) -> Option<&Type> {
     generic_args(segment).first().copied()
 }
 
-/// The component registration and `DocType` impl every documented type gets.
 fn docs_tokens(mode: Mode, name: &syn::Ident, build: TokenStream2, has_schema: bool) -> TokenStream2 {
     let k = krate();
     let kind = if mode == Mode::Contract { quote!(#k::docs::Kind::Contract) } else { quote!(#k::docs::Kind::View) };
@@ -510,7 +479,6 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             serde_attrs.push(quote!(rename = #wire));
         }
         if opts.rest {
-            // Unknown keys, kept as written (`z.looseObject`); not part of the schema.
             loose = true;
             field.attrs.push(syn::parse_quote!(#[serde(flatten)]));
             continue;
@@ -542,7 +510,6 @@ fn expand_struct(mode: Mode, options: ContainerOptions, mut input: DeriveInput) 
             }
             _ => {}
         }
-        // A named function so serde and the schema share the one default expression.
         let default_value = match &opts.default {
             Some(Some(expr)) => {
                 let helper = format_ident!("__contract_default_{}_{}", name, ident.to_string().trim_start_matches("r#"));
@@ -710,10 +677,6 @@ fn field_base(kind: &Kind, opts: &FieldOptions, span: Span) -> syn::Result<Token
     Ok(base)
 }
 
-/* ------------------------------------------------------------------ */
-/* Enums                                                               */
-/* ------------------------------------------------------------------ */
-
 fn expand_enum(mode: Mode, options: ContainerOptions, mut input: DeriveInput) -> syn::Result<TokenStream2> {
     let k = krate();
     let name = input.ident.clone();
@@ -749,17 +712,13 @@ fn expand_enum(mode: Mode, options: ContainerOptions, mut input: DeriveInput) ->
             #vis enum #name { #variants }
 
             impl #name {
-                /// Every value, in declaration order.
                 pub const ALL: &'static [#name] = &[#(#name::#idents),*];
-                /// The wire spelling of every value, in declaration order.
                 pub const WIRE: &'static [&'static str] = &[#(#names),*];
 
-                /// The value as it travels on the wire.
                 pub const fn as_str(self) -> &'static str {
                     match self { #(#name::#idents => #names),* }
                 }
 
-                /// The value a wire string names, if any.
                 pub fn from_wire(value: &str) -> ::core::option::Option<Self> {
                     match value { #(#names => ::core::option::Option::Some(#name::#idents),)* _ => ::core::option::Option::None }
                 }
@@ -782,7 +741,6 @@ fn expand_enum(mode: Mode, options: ContainerOptions, mut input: DeriveInput) ->
         });
     }
 
-    // A union of contracts: newtype variants, each wrapping a contract struct.
     let mut arms = Vec::new();
     let mut members = Vec::new();
     let mut doc_members = Vec::new();

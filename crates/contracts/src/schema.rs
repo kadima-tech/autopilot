@@ -1,6 +1,3 @@
-//! A zod-compatible schema runtime: validates and normalises a [`serde_json::Value`] and reports
-//! [`Issue`]s with zod's codes, paths and messages, as recorded in `data/fixtures/conformance.json`.
-
 use std::fmt;
 use std::sync::Arc;
 
@@ -9,18 +6,15 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// A type with a zod-compatible schema. Implemented by `#[contract]`.
 pub trait Contract: DeserializeOwned {
     fn schema() -> &'static Schema;
 }
 
-/// Validate and normalise `value`, then read it as `T`.
 pub fn parse<T: Contract>(value: &Value) -> Result<T, ContractError> {
     let normalized = T::schema().parse(value)?;
     serde_json::from_value(normalized).map_err(|err| ContractError::single(IssueCode::Custom, Vec::new(), err.to_string()))
 }
 
-/// Like [`parse`], for a value that may be absent (read as `{}`).
 pub fn parse_or_empty<T: Contract>(value: Option<&Value>) -> Result<T, ContractError> {
     match value {
         Some(value) if !value.is_null() => parse(value),
@@ -28,7 +22,6 @@ pub fn parse_or_empty<T: Contract>(value: Option<&Value>) -> Result<T, ContractE
     }
 }
 
-/// `safeParse(...).success ? data : null`.
 pub fn parse_opt<T: Contract>(value: &Value) -> Option<T> {
     parse(value).ok()
 }
@@ -61,7 +54,6 @@ impl IssueCode {
     }
 }
 
-/// One segment of an issue path: an object key or an array index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum PathSegment {
@@ -81,13 +73,11 @@ impl From<usize> for PathSegment {
     }
 }
 
-/// One validation failure, as zod reports it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Issue {
     pub code: IssueCode,
     pub path: Vec<PathSegment>,
     pub message: String,
-    /// zod aborts a schema after a type-level failure but not after a failed check, so a refinement still runs after the latter.
     #[serde(skip)]
     pub fatal: bool,
 }
@@ -98,7 +88,6 @@ impl Issue {
     }
 }
 
-/// Every issue a value failed with, in zod's order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractError {
     pub issues: Vec<Issue>,
@@ -109,7 +98,6 @@ impl ContractError {
         ContractError { issues: vec![Issue { code, path, message: message.into(), fatal: true }] }
     }
 
-    /// The first issue's message, which is what a 400 response carries.
     pub fn message(&self) -> &str {
         self.issues.first().map(|issue| issue.message.as_str()).unwrap_or("invalid input")
     }
@@ -125,7 +113,6 @@ impl std::error::Error for ContractError {}
 
 type Refinement = Arc<dyn Fn(&Value) -> Vec<Issue> + Send + Sync>;
 
-/// A length or value bound with zod's optional custom message.
 #[derive(Debug, Clone)]
 #[doc(hidden)]
 pub struct Bound<T> {
@@ -172,7 +159,6 @@ impl Field {
     }
 }
 
-/// A zod schema, as data.
 #[derive(Clone)]
 pub enum Schema {
     String(Vec<StringCheck>),
@@ -184,7 +170,6 @@ pub enum Schema {
     Array { item: Box<Schema>, min: Option<Bound<usize>>, max: Option<Bound<usize>> },
     Record { key: Option<Box<Schema>>, value: Box<Schema> },
     Object(Vec<Field>),
-    /// `z.looseObject`: unknown keys are kept, after the declared ones.
     LooseObject(Vec<Field>),
     Optional(Box<Schema>),
     Nullable(Box<Schema>),
@@ -192,7 +177,6 @@ pub enum Schema {
     DiscriminatedUnion { key: String, variants: Vec<(String, &'static Schema)> },
     Union(Vec<Schema>),
     Refine(Box<Schema>, Refinement),
-    /// `z.coerce.number()`: `Number(input)` before the number checks.
     Coerce(Box<Schema>),
     Ref(&'static Schema),
 }
@@ -231,7 +215,6 @@ impl fmt::Debug for Schema {
     }
 }
 
-/// `Number.MAX_SAFE_INTEGER`, the bound zod puts on `.int()`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 impl Schema {
@@ -272,7 +255,6 @@ impl Schema {
         Schema::Record { key: None, value: Box::new(value) }
     }
 
-    /// `z.record(keySchema, value)`: every key is validated (and normalised) too.
     pub fn record_keyed(key: Schema, value: Schema) -> Self {
         Schema::Record { key: Some(Box::new(key)), value: Box::new(value) }
     }
@@ -305,7 +287,6 @@ impl Schema {
         Schema::Union(members)
     }
 
-    /// `z.discriminatedUnion(key, ...)`: each variant is an object schema without the key, which this union checks and writes first.
     pub fn discriminated_union<S: Into<String>>(key: &str, variants: Vec<(S, &'static Schema)>) -> Self {
         Schema::DiscriminatedUnion {
             key: key.to_string(),
@@ -313,7 +294,6 @@ impl Schema {
         }
     }
 
-    /// `z.coerce.number()` (or `.int()` on it): the input goes through JavaScript's `Number()` first.
     pub fn coerce(inner: Schema) -> Self {
         Schema::Coerce(Box::new(inner))
     }
@@ -322,14 +302,12 @@ impl Schema {
         Schema::Refine(Box::new(inner), Arc::new(check))
     }
 
-    /// One variant of a discriminated union on its own, with the discriminator as a literal first field.
     pub fn with_tag(key: &str, tag: &str, variant: &'static Schema) -> Self {
         let mut fields = vec![Field::new(key, Schema::literal(Value::String(tag.to_string())))];
         fields.extend(Schema::object_fields(variant));
         Schema::Object(fields)
     }
 
-    /// The fields of an object schema, for `flatten` (zod's `.extend`).
     pub fn object_fields(schema: &Schema) -> Vec<Field> {
         match schema {
             Schema::Object(fields) | Schema::LooseObject(fields) => fields.clone(),
@@ -367,7 +345,6 @@ impl Schema {
         self.push_string(StringCheck::StartsWith(prefix.to_string()))
     }
 
-    /// `.regex(/pattern/flags)`; the message quotes the pattern exactly as zod does.
     pub fn regex(self, pattern: &str, flags: &str, message: Option<&str>) -> Self {
         let compiled = if flags.contains('i') { format!("(?i){pattern}") } else { pattern.to_string() };
         let regex = Regex::new(&compiled).expect("contract regex compiles");
@@ -413,7 +390,6 @@ impl Schema {
         }
     }
 
-    /// `None` input is an absent key (`undefined`); a `None` output omits it.
     fn run(&self, input: Option<&Value>, path: &mut Vec<PathSegment>, issues: &mut Vec<Issue>) -> Option<Value> {
         match self {
             Schema::Ref(inner) => inner.run(input, path, issues),
@@ -490,7 +466,6 @@ impl Schema {
                     length_checks_after_abort(input, min.as_ref(), max.as_ref(), path, issues);
                     return None;
                 };
-                // zod checks the upper bound before reading the elements and stops there.
                 if let Some(max) = max {
                     if items.len() > max.value {
                         issues.push(Issue {
@@ -632,7 +607,6 @@ impl Schema {
             Schema::Refine(inner, check) => {
                 let before = issues.len();
                 let output = inner.run(input, path, issues);
-                // Like zod, a refinement still runs after failed checks, but not after a type-level failure.
                 if !issues[before..].iter().any(|issue| issue.fatal) {
                     if let Some(value) = &output {
                         for mut issue in check(value) {
@@ -730,7 +704,6 @@ fn string_bounds(checks: &[StringCheck]) -> (Option<&Bound<usize>>, Option<&Boun
     (min, max)
 }
 
-/// zod's length checks still run after a failed type check on any raw input with a `length`, worded by that input's own type.
 fn length_checks_after_abort(
     input: Option<&Value>,
     min: Option<&Bound<usize>>,
@@ -785,7 +758,6 @@ fn run_number(
                 message: "Invalid input: expected int, received number".to_string(), fatal: true });
             return None;
         }
-        // Out of the safe range is reported but does not stop the bounds below.
         if value > MAX_SAFE_INTEGER {
             issues.push(Issue {
                 code: IssueCode::TooBig,
@@ -829,7 +801,6 @@ fn run_number(
     Some(Value::Number(number.clone()))
 }
 
-/// Bounds for strings and arrays are lengths; for numbers they are values.
 pub trait IntoBound {
     fn apply_min(self, schema: Schema, message: Option<String>) -> Schema;
     fn apply_max(self, schema: Schema, message: Option<String>) -> Schema;
@@ -892,7 +863,6 @@ fn invalid_type(issues: &mut Vec<Issue>, path: &[PathSegment], expected: &str, i
     });
 }
 
-/// `Number(value)` for a JSON value (`undefined` is a missing key).
 pub fn js_to_number(value: Option<&Value>) -> f64 {
     match value {
         None => f64::NAN,
@@ -909,7 +879,6 @@ pub fn js_to_number(value: Option<&Value>) -> f64 {
     }
 }
 
-/// `Number(text)`: whitespace-trimmed, empty is 0, `0x`/`0o`/`0b` prefixes and `Infinity`, else a whole decimal literal.
 pub fn js_string_to_number(text: &str) -> f64 {
     let text = js_trim(text);
     if text.is_empty() {
@@ -939,7 +908,6 @@ pub fn js_string_to_number(text: &str) -> f64 {
     text.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-/// Integral floats as JavaScript writes them (`0`, not `0.0`), throughout a value.
 fn js_numbers(value: Value) -> Value {
     match value {
         Value::Number(number) if number.is_f64() => json_number(number.as_f64().unwrap_or(f64::NAN)),
@@ -949,7 +917,6 @@ fn js_numbers(value: Value) -> Value {
     }
 }
 
-/// A JavaScript number as `JSON.stringify` writes it: integral values without a fraction, NaN and infinities as `null`.
 pub fn json_number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
         Value::from(value as i64)
@@ -972,12 +939,10 @@ pub fn js_is_whitespace(ch: char) -> bool {
     )
 }
 
-/// `String.prototype.trim`.
 pub fn js_trim(value: &str) -> &str {
     value.trim_matches(js_is_whitespace)
 }
 
-/// A number as JavaScript prints it (`1`, `0.5`, `1e+21`).
 pub fn js_number(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e21 {
         format!("{}", value as i64)
@@ -1010,7 +975,6 @@ mod tests {
 
     #[test]
     fn trims_before_checking_length_and_counts_code_points() {
-        // zod 4 measures string bounds in code points, not UTF-16 units.
         let schema = Schema::string().trim().min(1).max(3);
         assert_eq!(first(&schema, json!("   ")).1, "Too small: expected string to have >=1 characters");
         assert_eq!(schema.parse(&json!("  ab ")).unwrap(), json!("ab"));

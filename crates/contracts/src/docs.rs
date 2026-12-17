@@ -1,6 +1,3 @@
-//! JSON Schema for every `#[contract]` and `#[view]` type, read by the docs portal
-//! from `tools/dev-portal/contracts.json` (`pnpm contracts:docs` writes it).
-
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Map, Value};
@@ -24,7 +21,6 @@ pub struct Entry {
 
 inventory::collect!(Entry);
 
-/// A Rust type as JSON Schema: inline, or a `$ref` to its component.
 pub trait DocType {
     fn doc_type(docs: &mut Docs) -> Value;
 }
@@ -52,9 +48,6 @@ impl Default for Docs {
 }
 
 impl Docs {
-    /// A name taken by a view and a contract goes to the view, as the type a
-    /// reader meets; the contract becomes `<Name>Input`. Two types of one kind
-    /// and name are told apart by their module.
     pub fn new() -> Self {
         let all: Vec<&'static Entry> = inventory::iter::<Entry>.into_iter().collect();
         let mut by_name: BTreeMap<&str, Vec<&'static Entry>> = BTreeMap::new();
@@ -80,12 +73,10 @@ impl Docs {
         Docs { names, entries, by_schema, schemas: BTreeMap::new() }
     }
 
-    /// Every component's name, by the Rust path of its type.
     pub fn component_names(&self) -> impl Iterator<Item = &str> {
         self.names.values().map(String::as_str)
     }
 
-    /// The `$ref` to a type's component, building it on first use.
     pub fn reference(&mut self, path: &'static str) -> Value {
         let name = self.names.get(path).cloned().unwrap_or_else(|| panic!("{path} is not a documented type"));
         if !self.schemas.contains_key(&name) {
@@ -97,7 +88,6 @@ impl Docs {
         component_ref(&name)
     }
 
-    /// Builds the component of that name, if a type has it.
     pub fn request(&mut self, name: &str) -> bool {
         let Some((path, _)) = self.names.iter().find(|(_, component)| component.as_str() == name) else {
             return false;
@@ -115,7 +105,6 @@ impl Docs {
         &self.schemas
     }
 
-    /// The properties and required list of the object a schema is or refers to.
     pub fn object_parts(&mut self, schema: Value) -> (Map<String, Value>, Vec<Value>) {
         let resolved = match schema.get("$ref").and_then(Value::as_str) {
             Some(reference) => self.schemas.get(reference.trim_start_matches("#/components/schemas/")).cloned().unwrap_or(Value::Null),
@@ -126,7 +115,6 @@ impl Docs {
         (properties, required)
     }
 
-    /// What a contract schema accepts, as zod's `toJSONSchema` with `io: "input"` writes it.
     pub fn input(&mut self, schema: &Schema) -> Value {
         match schema {
             Schema::String(checks) => {
@@ -240,7 +228,6 @@ fn json_type(value: &Value) -> &'static str {
     }
 }
 
-/// A doc comment as one paragraph per blank-line-separated block.
 pub fn doc_text(lines: &[&str]) -> String {
     let mut paragraphs: Vec<String> = vec![String::new()];
     for line in lines {
@@ -261,7 +248,6 @@ pub fn doc_text(lines: &[&str]) -> String {
     paragraphs.join("\n\n")
 }
 
-/// Adds a description to a schema; a `$ref` is wrapped, since siblings of `$ref` are ignored.
 pub fn described(schema: Value, doc: &str) -> Value {
     if doc.is_empty() {
         return schema;
@@ -276,7 +262,6 @@ pub fn described(schema: Value, doc: &str) -> Value {
     schema
 }
 
-/// A view or contract struct: `{ type: object, properties, required }`.
 pub fn object(doc: &str, fields: Vec<(String, Value, bool, String)>, rest: bool) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
@@ -296,7 +281,6 @@ pub fn object(doc: &str, fields: Vec<(String, Value, bool, String)>, rest: bool)
     described(out, doc)
 }
 
-/// A contract struct's input schema with its doc comments on the fields.
 pub fn documented_input(docs: &mut Docs, schema: &Schema, doc: &str, field_docs: &[(&str, String)]) -> Value {
     let mut out = docs.input(schema);
     if let Some(properties) = out.get_mut("properties").and_then(Value::as_object_mut) {
@@ -390,7 +374,6 @@ impl<A: DocType, B: DocType> DocType for (A, B) {
     }
 }
 
-/// Everything the docs portal reads from the contracts, as `tools/dev-portal/contracts.json` holds it.
 pub fn export() -> Value {
     use crate::{commands, mcp, stream, workspace};
     let mut docs = Docs::new();

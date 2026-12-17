@@ -1,6 +1,3 @@
-//! Every frozen constant in `data/fixtures/constants.json` has a Rust value that serialises to the same JSON;
-//! tables are decoded into their Rust types and serialised again, so a field the type drops or renames fails.
-
 use autopilot_contracts::constants;
 use autopilot_contracts::registry::constant;
 

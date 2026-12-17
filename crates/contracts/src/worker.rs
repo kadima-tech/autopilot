@@ -1,5 +1,3 @@
-//! The worker wire protocol's messages: what a runtime and the control plane send each other.
-
 use serde_json::{Map, Value};
 
 use crate::attachments::AttachmentData;
@@ -277,7 +275,6 @@ pub struct ModelsRefreshResult {
     pub detail: Option<String>,
 }
 
-/// Everything a runtime sends the control plane.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum WorkerToControl {
@@ -325,7 +322,6 @@ pub enum WorkerToControl {
     WorkspaceExecResult(WorkspaceExecResult),
     #[serde(rename = "workspace.exec.progress")]
     WorkspaceExecProgress(WorkspaceExecProgress),
-    /// A project's services on this computer and their state, never a credential.
     #[serde(rename = "services.report")]
     ServicesReport(crate::project_services::ProjectServicesView),
 }
@@ -436,7 +432,6 @@ pub struct LeaseWorkspace {
     pub repo_path: String,
 }
 
-/// The folder a repository is checked out in: its name as one safe path segment.
 pub fn repository_folder(name: &str) -> String {
     let mapped: String = name.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-') { ch } else { '-' }).collect();
     let trimmed = mapped.trim_start_matches('.');
@@ -565,19 +560,12 @@ pub struct WorkspaceCheckout {
 /// Where a `workspace.exec` ran, or why it did not.
 #[contract]
 pub enum ExecCheckout {
-    /// In the checkout this runtime already had.
     Existing,
-    /// In a checkout prepared for this request, at the recorded tip.
     Prepared,
-    /// This runtime has no checkout and was not asked to prepare one.
     NoCheckout,
-    /// The forge credential in the checkout lease was missing, could not be opened, or was refused.
     CredentialUnavailable,
-    /// The prepared checkout does not hold the recorded branch tip.
     Stale,
-    /// The workstream's checkout is in use by a run on this runtime.
     Busy,
-    /// Preparing the checkout failed.
     Error,
 }
 
@@ -696,7 +684,6 @@ pub struct PluginsUpdate {
     pub plugins: Vec<crate::workspace::WorkerPluginPackage>,
 }
 
-/// Everything the control plane sends a runtime.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum ControlToWorker {

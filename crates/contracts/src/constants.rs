@@ -1,5 +1,3 @@
-//! Long constants read from `data/fixtures/constants.json`; small ones live in their modules, checked by `tests/constants.rs`.
-
 use std::sync::OnceLock;
 
 use serde::de::DeserializeOwned;
@@ -7,13 +5,11 @@ use serde_json::{Map, Value};
 
 const CONSTANTS_JSON: &str = include_str!("../data/fixtures/constants.json");
 
-/// Every frozen constant, by its wire name.
 pub fn all() -> &'static Map<String, Value> {
     static ALL: OnceLock<Map<String, Value>> = OnceLock::new();
     ALL.get_or_init(|| serde_json::from_str(CONSTANTS_JSON).expect("constants.json parses"))
 }
 
-/// Panics on an unknown name.
 pub fn value(name: &str) -> &'static Value {
     all().get(name).unwrap_or_else(|| panic!("constants.json has no {name}; regenerate the fixtures"))
 }

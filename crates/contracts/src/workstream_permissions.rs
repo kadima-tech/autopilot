@@ -1,5 +1,3 @@
-//! What a workstream may read and write across the system, set per workstream type.
-
 use indexmap::IndexMap;
 use serde_json::Value;
 
@@ -56,10 +54,8 @@ pub struct KindPermissions {
     pub areas: Option<IndexMap<String, AreaPermission>>,
 }
 
-/// Per workstream type, keyed by the type's wire name; a type that is absent allows everything.
 pub type WorkstreamPermissions = IndexMap<String, KindPermissions>;
 
-/// Where an effective permission comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionSource {
     Area,
@@ -128,7 +124,6 @@ impl PermissionDefault {
     }
 }
 
-/// The permission a setting names, for a type that has none stored: everything is allowed.
 pub fn decide(settings: Option<&WorkstreamPermissions>, kind: WorkstreamKind, area: PermissionArea, access: PermissionAccess) -> Decision {
     let Some(stored) = settings.and_then(|settings| settings.get(kind.as_str())) else {
         return Decision { allowed: true, source: PermissionSource::Unchanged };
@@ -143,7 +138,6 @@ pub fn decide(settings: Option<&WorkstreamPermissions>, kind: WorkstreamKind, ar
     }
 }
 
-/// The refusal a blocked action carries: which permission blocked it and where it is changed.
 pub fn refusal(kind: WorkstreamKind, area: PermissionArea, access: PermissionAccess) -> String {
     format!(
         "Blocked by the {} workstream permission {}.{}: {} workstreams may not {} {}. Change it in Settings → Access.",
@@ -159,7 +153,6 @@ pub fn refusal(kind: WorkstreamKind, area: PermissionArea, access: PermissionAcc
     )
 }
 
-/// Sets one area's read or write in `settings`, dropping an entry that no longer differs from the type's default.
 pub fn set_area(settings: &mut WorkstreamPermissions, kind: WorkstreamKind, area: PermissionArea, access: PermissionAccess, allowed: Option<bool>) {
     let stored = settings.entry(kind.as_str().to_owned()).or_default();
     let areas = stored.areas.get_or_insert_with(IndexMap::new);
@@ -174,7 +167,6 @@ pub fn set_area(settings: &mut WorkstreamPermissions, kind: WorkstreamKind, area
     tidy(settings, kind);
 }
 
-/// Sets a type's default and clears its area settings, so the default applies to every area.
 pub fn set_default(settings: &mut WorkstreamPermissions, kind: WorkstreamKind, default: PermissionDefault) {
     let stored = settings.entry(kind.as_str().to_owned()).or_default();
     stored.default = Some(default);
@@ -195,7 +187,6 @@ fn tidy(settings: &mut WorkstreamPermissions, kind: WorkstreamKind) {
     }
 }
 
-/// The permission an agent tool call needs, from the route it calls; `None` for a route that only reports on the run itself.
 pub fn route_requirement(path: &str, body: &Value) -> Option<(PermissionArea, PermissionAccess)> {
     use PermissionAccess::{Read, Write};
     use PermissionArea::{Credentials, Desktop, Environments, Investigation, Memory, Repositories};
@@ -218,7 +209,6 @@ pub fn route_requirement(path: &str, body: &Value) -> Option<(PermissionArea, Pe
     }
 }
 
-/// An agent's own shell command reads when a read-only run may make it and it names no file it writes; any other call writes.
 pub fn approval_access(body: &Value) -> PermissionAccess {
     let tool = body.get("tool").and_then(Value::as_str).map(str::trim).unwrap_or_default();
     let input = body.get("input").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -232,7 +222,6 @@ pub fn approval_access(body: &Value) -> PermissionAccess {
     }
 }
 
-/// A library tool reads when its permission scope says so, and otherwise writes.
 pub fn tool_access(permission: &str) -> PermissionAccess {
     if permission.ends_with(":read") {
         PermissionAccess::Read
@@ -241,7 +230,6 @@ pub fn tool_access(permission: &str) -> PermissionAccess {
     }
 }
 
-/// Validates a saved setting: known types and areas, and a boolean for each read and write.
 pub fn parse_workstream_permissions(value: &Value) -> Result<WorkstreamPermissions, String> {
     let Some(object) = value.as_object() else {
         return Err("workstreamPermissions must be an object".to_string());

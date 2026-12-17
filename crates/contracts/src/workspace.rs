@@ -1,6 +1,3 @@
-//! The workspace configuration: which plugins are installed and how their contributions are laid out.
-//! `crates/contracts/data/workspace.defaults.json` is the default setup.
-
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
@@ -22,7 +19,6 @@ pub(crate) fn local_id() -> Schema {
     Schema::string().trim().regex(ID_PATTERN, "", Some("An id is lowercase words joined by dots or dashes")).max(80usize)
 }
 
-/// `<plugin id>/<contribution id>`.
 pub(crate) fn contribution_ref_schema() -> Schema {
     Schema::string().trim().regex(r"^[a-z0-9.-]+\/[a-z0-9.-]+$", "", Some("A contribution is named <plugin>/<id>")).max(161usize)
 }
@@ -31,10 +27,8 @@ fn kind_schema() -> Schema {
     Schema::string().trim().regex(ID_PATTERN, "", Some("A kind is lowercase words joined by dots or dashes")).max(40usize)
 }
 
-/// The manifest format this build writes and fully understands.
 pub const MANIFEST_VERSION: i64 = 1;
 
-/// The contribution kinds this build knows what to do with; others are kept and served untouched.
 pub const CONTRIBUTION_KINDS: &[&str] = &["view", "node", "tab", "panel", "widgets", "command", "status", "settings"];
 
 /// One thing a plugin adds: a view, a tab in a slot, a command, …
@@ -119,11 +113,8 @@ pub struct PluginClient {
 /// Where a plugin's server half runs. Absent means `node`.
 #[contract]
 pub enum PluginServerRuntime {
-    /// A module the Node plugin host loads (`entry`).
     Node,
-    /// Code compiled into the server. Only a built-in plugin can be native.
     Native,
-    /// A WebAssembly component (`entry`, built with `autopilot-plugin-sdk`) the plugin runner runs in its sandbox.
     Wasm,
 }
 
@@ -167,26 +158,16 @@ pub struct PluginWorker {
     pub rest: Map<String, Value>,
 }
 
-/// What a plugin with a worker half must ask for: it runs programs on worker computers.
 pub const PERMISSION_WORKER_EXECUTE: &str = "worker:execute";
-/// What an installed plugin must ask for to add to an agent's instructions.
 pub const PERMISSION_AGENTS_EXTEND: &str = "agents:extend";
-/// What an installed plugin must ask for to register a tracker (its tickets become cards).
 pub const PERMISSION_TASKS_WRITE: &str = "tasks:write";
-/// What a plugin whose server half sends HTTP requests (`server.network`) must ask for.
 pub const PERMISSION_NETWORK_FETCH: &str = "network:fetch";
-/// Permissions the person installing a plugin must approve by name.
 pub const APPROVED_PERMISSIONS: &[&str] = &[PERMISSION_WORKER_EXECUTE, PERMISSION_NETWORK_FETCH];
-/// The worker plugin API this build runs.
 pub const WORKER_PLUGIN_API_VERSION: i64 = 1;
-/// The server plugin API this build runs: the WebAssembly interface in `crates/plugin-sdk/wit/plugin.wit`.
 pub const SERVER_PLUGIN_API_VERSION: i64 = 2;
-/// The file at the root of a plugin's source that holds its manifest.
 pub const PLUGIN_MANIFEST_FILE: &str = "autopilot-plugin.json";
-/// The slot a tracker's connection panel fills, in a project's Integrations tab.
 pub const INTEGRATIONS_SLOT: &str = "autopilot.projects/integrations";
 
-/// The permissions a manifest asks for that still need approving.
 pub fn unapproved_permissions(manifest: &PluginManifest, approved: &[String]) -> Vec<String> {
     manifest
         .permissions
@@ -265,18 +246,15 @@ pub struct PluginManifest {
 }
 
 impl PluginServer {
-    /// Whether its code is compiled into the server rather than loaded by the plugin host.
     pub fn is_native(&self) -> bool {
         self.runtime == Some(PluginServerRuntime::Native)
     }
 
-    /// Whether it is a WebAssembly component the plugin runner runs.
     pub fn is_wasm(&self) -> bool {
         self.runtime == Some(PluginServerRuntime::Wasm)
     }
 }
 
-/// Why a manifest cannot be installed on this build, or `None` when it can.
 pub fn manifest_problem(manifest: &PluginManifest) -> Option<String> {
     let name = &manifest.name;
     if manifest.manifest_version > MANIFEST_VERSION {
@@ -437,7 +415,6 @@ fn defaults() -> &'static Value {
     DEFAULTS.get_or_init(|| serde_json::from_str(DEFAULTS_JSON).expect("workspace.defaults.json parses"))
 }
 
-/// The plugins that ship with the app.
 pub fn builtin_plugins() -> &'static [PluginManifest] {
     static PLUGINS: OnceLock<Vec<PluginManifest>> = OnceLock::new();
     PLUGINS.get_or_init(|| {
@@ -450,7 +427,6 @@ pub fn builtin_plugins() -> &'static [PluginManifest] {
     })
 }
 
-/// The layout a fresh workspace opens with.
 pub fn default_layout() -> &'static Layout {
     static LAYOUT: OnceLock<Layout> = OnceLock::new();
     LAYOUT.get_or_init(|| crate::parse(&defaults()["layout"]).expect("the default layout is valid"))
@@ -460,7 +436,6 @@ pub fn contribution_ref(plugin_id: &str, contribution_id: &str) -> String {
     format!("{plugin_id}/{contribution_id}")
 }
 
-/// The plugins in effect: enabled, with everything they require in effect too.
 pub fn active_plugins(plugins: &[InstalledPlugin]) -> Vec<&InstalledPlugin> {
     let mut active: Vec<&InstalledPlugin> = plugins.iter().filter(|plugin| plugin.enabled).collect();
     loop {
@@ -474,7 +449,6 @@ pub fn active_plugins(plugins: &[InstalledPlugin]) -> Vec<&InstalledPlugin> {
     }
 }
 
-/// Every contribution the plugins in effect provide, by reference.
 pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &PluginContribution> {
     let mut available = IndexMap::new();
     for plugin in active_plugins(plugins) {
@@ -485,10 +459,8 @@ pub fn enabled_contributions(plugins: &[InstalledPlugin]) -> IndexMap<String, &P
     available
 }
 
-/// Every default slot entry a saved layout has been offered, so one the user removed stays removed.
 pub const OFFERED_DEFAULTS_KEY: &str = "offeredDefaults";
 
-/// A saved layout with the default slot entries it has not been offered yet, each after its nearest predecessor in the default order.
 pub fn with_new_defaults(layout: &Layout) -> Layout {
     let offered: BTreeSet<String> = layout
         .rest
@@ -518,7 +490,6 @@ pub fn with_new_defaults(layout: &Layout) -> Layout {
     Layout { slots, rest, ..layout.clone() }
 }
 
-/// The layout a client renders: entries of a disabled or gone plugin are dropped; with no main view left it falls back to the default views still available.
 pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
     let available = enabled_contributions(plugins);
     let provides = |view: &LayoutView| available.get(&view.contribution).is_some_and(|contribution| contribution.kind == "view");
@@ -542,7 +513,6 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
         .map(|(slot, entries)| (slot.clone(), entries.iter().filter(|entry| available.contains_key(*entry)).cloned().collect()))
         .collect();
 
-    // A target that no longer declares the intent is dropped like a missing one.
     let declares = |intent: &str, view_id: &str| {
         views
             .iter()
@@ -552,7 +522,6 @@ pub fn resolve_layout(layout: &Layout, plugins: &[InstalledPlugin]) -> Layout {
     };
     let mut intents: IndexMap<String, String> =
         layout.intents.iter().filter(|(intent, view)| declares(intent, view)).map(|(k, v)| (k.clone(), v.clone())).collect();
-    // An intent whose view went away moves to the first view that declares it.
     for view in &views {
         for intent in available.get(&view.contribution).map(|contribution| contribution.handles.as_slice()).unwrap_or_default() {
             intents.entry(intent.clone()).or_insert_with(|| view.id.clone());
@@ -696,7 +665,6 @@ mod tests {
         }))
     }
 
-    /// The default layout with `change` applied to its JSON, parsed back.
     fn layout_with(change: impl FnOnce(&mut Value)) -> Layout {
         let mut value = serde_json::to_value(default_layout()).unwrap();
         change(&mut value);
@@ -707,7 +675,6 @@ mod tests {
         layout.views.iter().map(|view| view.id.as_str()).collect()
     }
 
-    /// A manifest written for a later Autopilot.
     fn future() -> Value {
         json!({
             "id": "acme.future", "name": "Future", "version": "2.0.0",
@@ -776,7 +743,6 @@ mod tests {
         assert_eq!(resolved.intents.get("task.open").map(String::as_str), Some("kanban"));
         assert_eq!(resolved.intents.get("notes.open"), None);
 
-        // A layout saved when the Head of Product lived in Planning.
         let stale = layout_with(|value| value["intents"]["supervisor.open"] = json!("planning"));
         let resolved = resolve_layout(&stale, &builtins(&[]));
         assert_eq!(resolved.intents.get("supervisor.open").map(String::as_str), Some("projects"));

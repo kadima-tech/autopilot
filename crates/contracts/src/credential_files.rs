@@ -1,17 +1,11 @@
-//! A credential from the project store written into one file of a run's checkout once the user approves; no answer, event, log or audit entry carries the value.
-
 use crate::project_vault::project_vault_path_error;
 
-/// The run-scoped tool that requests and performs a credential file write.
 pub const CREDENTIAL_FILE_TOOL: &str = "credential.file";
 
-/// Never remembered, never auto-approved; covers one write.
 pub const CREDENTIAL_FILE_ACTION: &str = "credential_file";
 
-/// The longest credential name a request may carry.
 pub const MAX_CREDENTIAL_NAME: usize = 200;
 
-/// The longest reason a request may carry.
 pub const MAX_CREDENTIAL_REASON: usize = 500;
 
 pub const CREDENTIAL_FILE_TITLE: &str = "Write a credential into a file";
@@ -19,7 +13,6 @@ pub const CREDENTIAL_FILE_TITLE: &str = "Write a credential into a file";
 pub const CREDENTIAL_FILE_APPROVE: &str = "Write it once";
 pub const CREDENTIAL_FILE_DECLINE: &str = "Don't write";
 
-/// A name is the credential store key, such as `CM_IDIN_MERCHANT_TOKEN`.
 pub fn credential_name_error(name: &str) -> Option<&'static str> {
     if name.is_empty() {
         return Some("A credential write needs the credential's name");
@@ -33,21 +26,16 @@ pub fn credential_name_error(name: &str) -> Option<&'static str> {
     None
 }
 
-/// `path` must be a plain relative path inside the checkout, outside `.git` and `.autopilot`.
 pub fn credential_file_path_error(path: &str) -> Option<String> {
     project_vault_path_error(path).map(|error| format!("{path:?} cannot receive a credential: {error}"))
 }
 
-/// What the approval shows the user; none of it is the value.
 pub struct CredentialFileRequest<'a> {
     pub credential: &'a str,
     pub path: &'a str,
-    /// The work the run belongs to, as the board names it.
     pub run_label: &'a str,
     pub run_id: &'a str,
-    /// The computer the run is on, by name.
     pub computer: &'a str,
-    /// Why the agent needs it, in its own words; may be empty.
     pub reason: &'a str,
 }
 
@@ -68,7 +56,6 @@ pub fn credential_file_approval_detail(request: &CredentialFileRequest<'_>) -> S
     .join("\n\n")
 }
 
-/// The run's activity line once the file is written. Names, never the value.
 pub fn credential_file_written_note(credential: &str, path: &str) -> String {
     format!("Wrote credential {credential} into {path} · approved for this one write, not retained")
 }

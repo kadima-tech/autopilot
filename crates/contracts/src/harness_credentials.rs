@@ -1,5 +1,3 @@
-//! Harness credentials: the vault key travels in a libsodium sealed box; credentials and recovery wraps are XChaCha20-Poly1305.
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use blake2::digest::consts::U24;
@@ -45,7 +43,6 @@ pub struct HarnessCredentialSpec {
     pub max_length: u32,
 }
 
-/// The vault credentials each harness in effect declares, one per harness, in catalog order.
 pub fn harness_credential_specs() -> Vec<HarnessCredentialSpec> {
     harness_definitions()
         .iter()
@@ -87,15 +84,12 @@ fn credential_kind_in_effect(value: &Value) -> Vec<crate::schema::Issue> {
     }
 }
 
-/// A credential kind some harness in effect declares, checked when a value is parsed.
 pub fn harness_credential_kind_schema() -> Schema {
     Schema::refine(Schema::string(), credential_kind_in_effect)
 }
 
-/// Why a stored sign-in cannot be attached: a headless run cannot renew a refresh token.
 pub const REFRESH_TOKEN_REFUSAL: &str = "Claude keychain logins and Codex auth.json hold refresh tokens that a headless run cannot renew. Enter CLAUDE_CODE_OAUTH_TOKEN or an API key instead.";
 
-/// The first harness that declares the file a refresh-token login in `configLayout.loginFiles`.
 pub fn refresh_token_login_file(file_path: &str) -> Option<String> {
     let base = file_path.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     if base.is_empty() {
@@ -118,7 +112,6 @@ fn login_field_pattern() -> &'static regex::Regex {
     PATTERN.get_or_init(|| regex::Regex::new(r#""?(claudeAiOauth|refresh_token|refreshToken|access_token|accessToken)"?\s*:"#).unwrap())
 }
 
-/// The JSON login shapes Claude Code and Codex write, rather than a headless token.
 pub fn looks_like_refresh_token_login(value: &str) -> bool {
     let text = crate::js::trim(value);
     if text.is_empty() {
@@ -132,7 +125,6 @@ pub fn looks_like_refresh_token_login(value: &str) -> bool {
     }
     match serde_json::from_str::<Value>(text) {
         Ok(parsed) => is_refresh_login_object(&parsed),
-        // Malformed JSON that names the fields is still a login blob.
         Err(_) => {
             let lower = text.to_lowercase();
             ["claudeaioauth", "refresh_token", "refreshtoken"].iter().any(|needle| lower.contains(needle))
@@ -150,7 +142,6 @@ fn is_refresh_login_object(value: &Value) -> bool {
         || record.contains_key("accessToken")
 }
 
-/// The refusal sentence, or `None` when `value` is safe to treat as a token.
 pub fn refresh_token_refusal(value: &str) -> Option<&'static str> {
     looks_like_refresh_token_login(value).then_some(REFRESH_TOKEN_REFUSAL)
 }
@@ -170,7 +161,6 @@ pub struct SealedBoxEnvelope {
 }
 
 impl SealedBoxEnvelope {
-    /// Well-formed down to the bytes.
     pub fn valid(&self) -> bool {
         self.v == 1
             && self.alg == SEALED_BOX_ALGORITHM
@@ -381,12 +371,10 @@ fn seal_nonce(ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Nonce {
     *Nonce::from_slice(&hasher.finalize())
 }
 
-/// 32 random bytes, base64url. Stored in the OS secure store, never uploaded.
 pub fn create_vault_key() -> Result<String, String> {
     Ok(encode(&random_bytes::<VAULT_KEY_BYTES>()?))
 }
 
-/// `VRK-XXXXXXXX-…`, the one-time key a user writes down.
 pub fn create_recovery_key() -> Result<String, String> {
     Ok(format_recovery_key(&random_bytes::<RECOVERY_KEY_BYTES>()?))
 }
@@ -401,7 +389,6 @@ pub fn format_recovery_key(raw: &[u8]) -> String {
     format!("{RECOVERY_KEY_PREFIX}-{}", groups.join("-"))
 }
 
-/// Parse a recovery key, tolerating case, spaces and hyphens.
 pub fn parse_recovery_key(value: &str) -> Option<[u8; RECOVERY_KEY_BYTES]> {
     let mut body = value.trim();
     if body.len() >= 3 && body.as_bytes()[..3].eq_ignore_ascii_case(RECOVERY_KEY_PREFIX.as_bytes()) {
@@ -433,17 +420,14 @@ pub fn is_vault_key(value: &str) -> bool {
     decode_exact(value, VAULT_KEY_BYTES).is_some()
 }
 
-/// The canonical public key (`x25519:…`) for a raw X25519 secret key.
 pub fn sealed_box_public_key(secret: &[u8; VAULT_KEY_BYTES]) -> String {
     format!("x25519:{}", encode(SecretKey::from_bytes(*secret).public_key().as_bytes()))
 }
 
-/// The same for a base64url secret key.
 pub fn sealed_box_public_key_for(secret_key_text: &str) -> Result<String, String> {
     Ok(format!("x25519:{}", encode(secret_key(secret_key_text)?.public_key().as_bytes())))
 }
 
-/// `ephemeral_secret` exists for the fixed test vectors; production passes `None` for an OS-random key.
 pub fn seal_bytes_for_recipient(
     plaintext: &[u8],
     recipient_public_key: &str,
@@ -467,7 +451,6 @@ pub fn seal_bytes_for_recipient(
     })
 }
 
-/// Seal the vault key to one runtime public key.
 pub fn seal_vault_key_for_recipient(
     vault_key: &str,
     recipient_public_key: &str,
@@ -478,7 +461,6 @@ pub fn seal_vault_key_for_recipient(
     seal_bytes_for_recipient(&key, recipient_public_key, ephemeral_secret)
 }
 
-/// Open a sealed envelope to its raw bytes with the recipient's raw secret key.
 pub fn open_sealed_value(envelope: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<Vec<u8>, String> {
     if !envelope.valid() {
         return Err("the sealed box is malformed".to_owned());
@@ -500,7 +482,6 @@ pub fn open_sealed_value(envelope: &SealedBoxEnvelope, recipient_secret_key: &st
         .map_err(|_| "the sealed value was not sealed to this key".to_owned())
 }
 
-/// Open a sealed vault key with the runtime's raw 32-byte secret key.
 pub fn open_sealed_vault_key(envelope: &SealedBoxEnvelope, recipient_secret_key: &str) -> Result<String, String> {
     let opened = open_sealed_value(envelope, recipient_secret_key)?;
     if opened.len() != VAULT_KEY_BYTES {
@@ -509,7 +490,6 @@ pub fn open_sealed_vault_key(envelope: &SealedBoxEnvelope, recipient_secret_key:
     Ok(encode(&opened))
 }
 
-/// Encrypt one credential under the vault key.
 pub fn encrypt_harness_credential(
     vault_key: &str,
     plaintext: &str,
@@ -518,7 +498,6 @@ pub fn encrypt_harness_credential(
     encrypt_harness_credential_with_aad(vault_key, plaintext, nonce, CREDENTIAL_AAD)
 }
 
-/// [`encrypt_harness_credential`] under another AAD (the broker's refresh tokens).
 pub fn encrypt_harness_credential_with_aad(
     vault_key: &str,
     plaintext: &str,
@@ -553,12 +532,10 @@ pub fn encrypt_harness_credential_with_aad(
     })
 }
 
-/// Decrypt one credential envelope; the runtime does this for each lease.
 pub fn decrypt_harness_credential(vault_key: &str, envelope: &CredentialCiphertext) -> Result<String, String> {
     decrypt_credential_with_aad(vault_key, envelope, CREDENTIAL_AAD)
 }
 
-/// [`decrypt_harness_credential`] under another AAD.
 pub fn decrypt_credential_with_aad(
     vault_key: &str,
     envelope: &CredentialCiphertext,

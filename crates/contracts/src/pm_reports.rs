@@ -1,5 +1,3 @@
-//! What the PM tells the user about work it does not run itself; a worker event becomes at most one report.
-
 use serde_json::{Map, Value};
 
 use crate::attachments::{parse_image_outputs, ImageOutput};
@@ -57,7 +55,6 @@ pub enum PmOperation {
     ChangeProjectState,
 }
 
-/// The PM escalation boundary: the only operations the PM may carry out alone.
 pub const PM_HANDLED_OPERATIONS: &[PmOperation] =
     &[PmOperation::Report, PmOperation::FileNote, PmOperation::UpdatePlan, PmOperation::ProposeFollowUp];
 
@@ -81,7 +78,6 @@ impl PmOperation {
     }
 }
 
-/// The boundary and the report contract, as the PM prompt states them.
 pub fn pm_report_rules() -> &'static str {
     constants::text("PM_REPORT_RULES")
 }
@@ -90,7 +86,6 @@ pub fn pm_may_handle(operation: PmOperation) -> bool {
     PM_HANDLED_OPERATIONS.contains(&operation)
 }
 
-/// Split requested operations along the boundary; anything else is escalated.
 pub fn apply_escalation_boundary(operations: &[PmOperation]) -> (Vec<PmOperation>, Vec<PmOperation>) {
     let mut unique: Vec<PmOperation> = Vec::new();
     for operation in operations {
@@ -149,11 +144,9 @@ pub struct PmReport {
 
 pub const PM_REPORT_EVENT: &str = "pm.report";
 
-/// Worker events that can produce a report.
 pub const PM_REPORTABLE_EVENT_TYPES: &[&str] =
     &["run.completed", "run.failed", "run.stalled", "change.failed", "approval.requested"];
 
-/// The event a report is built from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PmReportSource {
     pub seq: f64,
@@ -167,7 +160,6 @@ pub struct PmReportSubject {
     pub workstream_id: String,
     pub workstream_title: String,
     pub project_task_id: Option<String>,
-    /// Files the run changed, when the event itself carries no diffstat.
     pub changed_files: Option<f64>,
 }
 
@@ -175,7 +167,6 @@ fn text(payload: &Map<String, Value>, key: &str) -> String {
     payload.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// The first meaningful line, bounded so one report never carries a raw log.
 fn first_line(payload: &Map<String, Value>, key: &str) -> String {
     let max = 240;
     let value = text(payload, key);
@@ -195,7 +186,6 @@ fn count(value: f64, noun: &str) -> String {
     format!("{} {noun}{}", crate::js::number(value), if value == 1.0 { "" } else { "s" })
 }
 
-/// The dedupe key for one event; a run reports its first terminal outcome only.
 pub fn pm_report_dedupe_key(kind: &str, payload: &Map<String, Value>) -> Option<String> {
     let run_id = text(payload, "runId");
     let keyed = |prefix: &str, id: String| (!id.is_empty()).then(|| format!("{prefix}{id}"));
@@ -354,7 +344,6 @@ pub fn pm_report_title(kind: PmReportKind, disposition: PmReportDisposition) -> 
     format!("{} · {}", disposition.label(), kind.label())
 }
 
-/// The report as plain text. A terse report is one line.
 pub fn pm_report_text(report: &PmReport) -> String {
     if report.terse {
         return format!("{}: {}", report.title, report.happened);
@@ -378,7 +367,6 @@ pub fn pm_report_text(report: &PmReport) -> String {
     lines.join("\n")
 }
 
-/// Map one worker event to a report, or `None` when it is not reportable.
 pub fn pm_report_for_event(source: &PmReportSource, subject: &PmReportSubject) -> Option<PmReport> {
     if !PM_REPORTABLE_EVENT_TYPES.contains(&source.kind.as_str()) {
         return None;

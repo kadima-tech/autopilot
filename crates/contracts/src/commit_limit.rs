@@ -1,14 +1,9 @@
-//! The per-run commit file limit, which keeps generated trees out of commits; an approval lets one run commit past it.
-/// Overridden by `AUTOPILOT_MAX_COMMIT_FILES` on the runtime.
 pub const DEFAULT_MAX_COMMIT_FILES: usize = 1000;
 
-/// Approving it lets the next run of that workstream commit beyond the limit, once.
 pub const COMMIT_LIMIT_ACTION: &str = "commit_limit";
 
-/// How many of the largest directories a refusal names.
 pub const LARGEST_DIRECTORIES_SHOWN: usize = 5;
 
-/// Untracked directories with these names stay out of the commit even under an approved override.
 pub const GENERATED_DIRECTORY_NAMES: [&str; 16] = [
     "node_modules",
     "target",
@@ -38,22 +33,18 @@ const ADVICE: &str = ". Remove generated, cache or data directories from the wor
 pub struct CommitLimitRefusal {
     pub files: usize,
     pub limit: usize,
-    /// The directories holding the most changed files, largest first.
     pub largest: Vec<(String, usize)>,
 }
 
 impl CommitLimitRefusal {
-    /// The refusal for `paths` (the staged files) over `limit`.
     pub fn for_paths<S: AsRef<str>>(paths: &[S], limit: usize) -> Self {
         Self { files: paths.len(), limit, largest: largest_directories(paths, LARGEST_DIRECTORIES_SHOWN) }
     }
 
-    /// The run's error: the count, the limit, the largest directories and what to do.
     pub fn message(&self) -> String {
         format!("{LEAD}{}{MORE_THAN}{}{MAY_COMMIT}{}{ADVICE}", self.files, self.limit, directory_list(&self.largest))
     }
 
-    /// The refusal inside a run's error, wherever the error wraps it.
     pub fn parse(error: &str) -> Option<Self> {
         let rest = &error[error.find(LEAD)? + LEAD.len()..];
         let (files, rest) = rest.split_once(MORE_THAN)?;
@@ -66,7 +57,6 @@ impl CommitLimitRefusal {
         format!("Commit {} files, over the {}-file limit?", self.files, self.limit)
     }
 
-    /// The approval card's detail: why it was refused and what approving does.
     pub fn approval_detail(&self) -> String {
         let generated: Vec<&str> = self.largest.iter().map(|(dir, _)| dir.as_str()).filter(|dir| has_generated_directory(dir)).collect();
         let mut lines = vec![
@@ -89,7 +79,6 @@ fn directory_list(largest: &[(String, usize)]) -> String {
     largest.iter().map(|(dir, count)| format!("{dir} ({count})")).collect::<Vec<_>>().join(", ")
 }
 
-/// An entry ends at the first ` (<digits>)` followed by `, ` or the end, so names with parentheses or commas survive.
 fn parse_directory_list(list: &str) -> Vec<(String, usize)> {
     let mut entries = Vec::new();
     let mut rest = list;
@@ -114,7 +103,6 @@ fn parse_directory_list(list: &str) -> Vec<(String, usize)> {
     entries
 }
 
-/// The directory a changed file is counted under: its first two levels.
 fn directory_of(path: &str) -> String {
     let parts: Vec<&str> = path.split('/').collect();
     match parts.len() {
@@ -124,7 +112,6 @@ fn directory_of(path: &str) -> String {
     }
 }
 
-/// The `shown` directories holding the most of `paths`, largest first; ties keep first-seen order.
 pub fn largest_directories<S: AsRef<str>>(paths: &[S], shown: usize) -> Vec<(String, usize)> {
     let mut by_dir: Vec<(String, usize)> = Vec::new();
     for path in paths {
@@ -143,7 +130,6 @@ fn has_generated_directory(dir: &str) -> bool {
     dir.split('/').any(|segment| GENERATED_DIRECTORY_NAMES.contains(&segment))
 }
 
-/// The generated directory `path` sits in, up to and including it (`crates/app/target/`).
 pub fn generated_directory(path: &str) -> Option<String> {
     let segments: Vec<&str> = path.split('/').collect();
     let (_, dirs) = segments.split_last()?;

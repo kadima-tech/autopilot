@@ -1,5 +1,3 @@
-//! Whether a finished run owes the user a screenshot and delivered it; the API records the decision on `run.completed`.
-
 use regex::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -8,13 +6,9 @@ use crate::contract;
 
 #[contract]
 pub enum VisualEvidenceStatus {
-    /// A visual change with at least one screenshot attached.
     Attached,
-    /// A visual change without a screenshot: the evidence is missing.
     Missing,
-    /// The change has no user-visible effect; no screenshot is expected.
     NotVisual,
-    /// The run changed nothing; nothing is attached.
     NoChanges,
 }
 
@@ -35,9 +29,7 @@ pub struct VisualEvidence {
     pub text: String,
 }
 
-/// How many visual paths a record keeps.
 const MAX_VISUAL_PATHS: usize = 5;
-/// Longest capture-failure note kept on the record.
 pub const MAX_CAPTURE_NOTE: usize = 300;
 
 const VISUAL_EXTENSIONS: &[&str] = &[
@@ -63,7 +55,6 @@ fn patterns() -> &'static [Regex; 4] {
     })
 }
 
-/// Paths that never change what the user sees, even inside a visual directory.
 fn excluded(path: &str, segments: &[&str], file: &str) -> bool {
     let [docs, tests, locks, dirs] = patterns();
     docs.is_match(file)
@@ -74,7 +65,6 @@ fn excluded(path: &str, segments: &[&str], file: &str) -> bool {
         || path.starts_with('.')
 }
 
-/// True when a changed path plausibly alters a user-visible surface.
 pub fn is_visual_path(path: &str) -> bool {
     let normalized = crate::js::trim(path).replace('\\', "/");
     if normalized.is_empty() {
@@ -90,7 +80,6 @@ pub fn is_visual_path(path: &str) -> bool {
     if VISUAL_EXTENSIONS.contains(&extension.as_str()) {
         return true;
     }
-    // The native app's crates draw the product; `shared` is the rules and payload layer.
     if normalized.starts_with("apps/native/") && !normalized.starts_with("apps/native/shared/") {
         return true;
     }
@@ -101,7 +90,6 @@ fn plural(count: i64, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
-/// Decide and word a finished run's visual evidence.
 pub fn visual_evidence_for(changed_paths: &[String], images: f64, capture_note: Option<&str>) -> VisualEvidence {
     let mut paths: Vec<String> = Vec::new();
     for path in changed_paths {
@@ -160,15 +148,12 @@ pub fn visual_evidence_for(changed_paths: &[String], images: f64, capture_note: 
     }
 }
 
-/// Read a recorded decision from an untrusted payload.
 pub fn parse_visual_evidence(value: &Value) -> Option<VisualEvidence> {
     crate::parse_opt(value)
 }
 
-/// Longest caption the image tool and the run capture keep.
 pub const MAX_IMAGE_CAPTION: usize = 300;
 
-/// The caption that makes a run screenshot inspectable: what surface it shows, at which viewport, and how it was captured.
 pub fn screenshot_caption(input: &[&str]) -> String {
     let parts: Vec<&str> = input.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect();
     crate::js::truncate(&parts.join(" · "), MAX_IMAGE_CAPTION)
@@ -243,7 +228,6 @@ mod tests {
         assert_eq!(evidence.status, VisualEvidenceStatus::Attached);
         assert!(evidence.visual);
         assert_eq!(evidence.visual_paths, vec!["src/components/Nav.tsx".to_string()]);
-        // A screenshot the agent attached counts even when the paths look backend-only.
         let backend = visual_evidence_for(&["apps/server/src/domain/commands.rs".into()], 1.0, None);
         assert_eq!(backend.status, VisualEvidenceStatus::Attached);
         assert!(backend.visual_paths.is_empty());

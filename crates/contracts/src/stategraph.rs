@@ -1,5 +1,3 @@
-//! State graphs of the formal-verification plugin: the Mermaid charts and reports the upstream statechart command writes, read into charts, and what a contribution adds, changes or removes against its base.
-
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,7 +6,6 @@ use std::sync::OnceLock;
 
 use crate::{contract, view};
 
-/// The upstream statechart skill the stategraph agent runs (MIT, Lauren Tan), pinned to one commit of its repository.
 pub const UPSTREAM_REPOSITORY: &str = "https://github.com/cursor/plugins";
 pub const UPSTREAM_COMMIT: &str = "0a7e681e52d45436846fd182ca728e7d5b5f7435";
 pub const UPSTREAM_SCRIPT: &str = "pstack/skills/statechart/scripts/statechart";
@@ -22,11 +19,8 @@ const MAX_RULES: usize = 40;
 
 #[contract]
 pub enum ChartKind {
-    /// A TLA+ model's states and the steps between them (`chart.mmd`).
     States,
-    /// A Lean 4 theorem's lemma dependencies (`lemmas.mmd`).
     Lemmas,
-    /// A Lean 4 proof tree (`proof.mmd`).
     Proof,
 }
 
@@ -35,7 +29,6 @@ pub enum ChartChange {
     #[default]
     Same,
     Added,
-    /// At both sides, but it breaks a different set of rules.
     Changed,
     Removed,
 }
@@ -52,7 +45,6 @@ pub enum EdgeStyle {
 pub enum RuleOutcome {
     Holds,
     Breaks,
-    /// TLC stopped or hit its bound before it checked the rule; it may hold or break.
     NotChecked,
 }
 
@@ -252,7 +244,6 @@ fn decode_regex() -> &'static [Regex; 2] {
     DECODE.get_or_init(|| [Regex::new(r"#(\d{1,7});").unwrap(), Regex::new("\u{FB02}\u{B0}\u{B0}(\\d{1,7})\u{B6}\u{DF}").unwrap()])
 }
 
-/// Undoes the upstream escapes: `#60;` in labels and `ﬂ°°60¶ß` in titles; a word joiner is dropped.
 pub fn decode_label(text: &str) -> String {
     let [label, title] = decode_regex();
     let char_of = |caps: &regex::Captures| caps[1].parse::<u32>().ok().and_then(char::from_u32).map(String::from).unwrap_or_default();
@@ -387,7 +378,6 @@ fn front_matter_title(lines: &mut std::iter::Peekable<std::str::Lines<'_>>) -> O
     title
 }
 
-/// Reads the subset of Mermaid the upstream command writes: `stateDiagram-v2` for TLA+ and `flowchart TD` for Lean.
 pub fn parse_mermaid(text: &str) -> Result<Chart, String> {
     let patterns = mermaid_patterns();
     let mut lines = text.lines().peekable();
@@ -451,7 +441,6 @@ pub fn parse_mermaid(text: &str) -> Result<Chart, String> {
     reader.finish()
 }
 
-/// A Lean proof tree is a flowchart too; it is told apart by the file it came from.
 pub fn parse_proof(text: &str) -> Result<Chart, String> {
     let mut chart = parse_mermaid(text)?;
     chart.kind = ChartKind::Proof;
@@ -474,7 +463,6 @@ fn report_patterns() -> &'static [Regex; 4] {
     })
 }
 
-/// Reads the rules, state count and shortest bug paths out of a TLA+ `report.md`.
 pub fn parse_report(text: &str) -> TlcReport {
     let [reached, over, breaks, step] = report_patterns();
     let mut report = TlcReport { states: None, steps: None, over_budget: false, bugs: Vec::new(), holds: Vec::new(), not_checked: Vec::new() };
@@ -562,7 +550,6 @@ fn edge_key(edge: &ChartEdge) -> (String, String, String) {
     (edge.from.clone(), edge.to.clone(), edge.label.clone().unwrap_or_default())
 }
 
-/// The head with every state, group and arrow marked against the base, and what the base had that the head dropped.
 pub fn diff_charts(base: &Chart, head: &Chart) -> Chart {
     let base_nodes: BTreeMap<&str, &ChartNode> = base.nodes.iter().map(|node| (node.key.as_str(), node)).collect();
     let head_keys: BTreeSet<&str> = head.nodes.iter().map(|node| node.key.as_str()).chain(head.groups.iter().map(|group| group.key.as_str())).collect();
@@ -598,7 +585,6 @@ pub fn diff_charts(base: &Chart, head: &Chart) -> Chart {
     chart
 }
 
-/// One line per state and arrow the head adds, changes or removes; arrows are named by their label, else by their ends.
 pub fn change_lines(diff: &Chart) -> Vec<ChangeLine> {
     let label_of = |key: &str| diff.nodes.iter().find(|node| node.key == key).map(|node| node.label.clone()).unwrap_or_else(|| key.rsplit(KEY_JOIN).next().unwrap_or(key).to_string());
     let mut lines: Vec<ChangeLine> = Vec::new();
@@ -670,7 +656,6 @@ fn rules(raw: &[RawRule], base: Option<&ChartSide>, head: Option<&ChartSide>) ->
         .collect()
 }
 
-/// One chart from the agent's `stategraph.json`: its Mermaid and reports read, its rules numbered, and its base and head compared.
 pub fn read_chart(value: &Value) -> Result<StategraphChart, String> {
     let raw: RawChart = serde_json::from_value(value.clone()).map_err(|error| format!("A chart entry is not readable: {error}"))?;
     let title = raw.title.trim().to_string();
@@ -711,7 +696,6 @@ pub fn read_chart(value: &Value) -> Result<StategraphChart, String> {
     })
 }
 
-/// Every readable chart in the agent's list, and why each other one was dropped.
 pub fn read_charts(values: &[Value]) -> (Vec<StategraphChart>, Vec<String>) {
     let (mut charts, mut problems) = (Vec::new(), Vec::new());
     for value in values.iter().take(MAX_CHARTS) {
@@ -725,22 +709,18 @@ pub fn read_charts(values: &[Value]) -> (Vec<StategraphChart>, Vec<String>) {
 }
 
 impl StategraphChart {
-    /// The side the reader sees by default: the head when there is one.
     pub fn current(&self) -> Option<&ChartSide> {
         self.head.as_ref().or(self.base.as_ref())
     }
 
-    /// Rules that break at the head (or at the only side drawn).
     pub fn broken(&self) -> Vec<&ChartRule> {
         self.rules.iter().filter(|rule| if self.head.is_some() { rule.head == Some(RuleOutcome::Breaks) } else { rule.base == Some(RuleOutcome::Breaks) }).collect()
     }
 
-    /// Rules that hold at the base and break at the head: what the contribution broke.
     pub fn newly_broken(&self) -> Vec<&ChartRule> {
         self.rules.iter().filter(|rule| rule.head == Some(RuleOutcome::Breaks) && rule.base != Some(RuleOutcome::Breaks) && self.base.is_some()).collect()
     }
 
-    /// Lean nodes that are not proven: `sorry`, a failing step, a custom axiom or unchecked native code.
     pub fn gaps(&self) -> Vec<&ChartNode> {
         self.current().map(|side| side.chart.nodes.iter().filter(|node| node.marks.iter().any(|mark| ["sorry", "error", "axiom", "native"].contains(&mark.as_str()))).collect()).unwrap_or_default()
     }

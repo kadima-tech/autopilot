@@ -1,5 +1,3 @@
-//! The workstream event log's payload schemas, and the caps applied at every boundary.
-
 use serde_json::{Map, Value};
 
 use crate::agent_threads::{AgentAuthorInput, AgentThreadRef};
@@ -140,17 +138,11 @@ pub struct DiscoveryDecided {
 /// What the workflow did on its own after a review, shown in the timeline.
 #[contract]
 pub enum ReviewAutomationAction {
-    /// A changes-requested review started another engineering round.
     Retrigger,
-    /// The round limit was reached; a person decides what happens next.
     RoundLimit,
-    /// An approved change was merged.
     Merge,
-    /// An approved change was not merged, and why.
     MergeBlocked,
-    /// A changes-requested review sent its comments back along the workflow's link from Review to Engineering.
     Returned,
-    /// The comments did not reach the workstream along that link, and why.
     ReturnFailed,
 }
 
@@ -815,7 +807,6 @@ pub struct InvestigateWatchStopped {
 }
 
 payloads! {
-    /// One workstream event: `{ type, payload }`.
     EventPayload, schema: event_payload_schema, parse: parse_event_payload, unknown: "Unknown event type: {}",
     {
         "workstream.created" => WorkstreamCreated(WorkstreamCreated),
@@ -876,7 +867,6 @@ payloads! {
     }
 }
 
-/// An event as it is appended, with its optional context.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventInput {
@@ -886,7 +876,6 @@ pub struct EventInput {
     pub workstream_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
-    /// Historical timestamp for events adopted from another tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
 }
@@ -919,11 +908,6 @@ pub struct WorkstreamEventPage {
     pub has_more: bool,
 }
 
-/* ------------------------------------------------------------------ */
-/* Caps                                                                */
-/* ------------------------------------------------------------------ */
-
-/// How much text each high-volume event field may carry, by event type.
 pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("task.created", &[("objective", 1_000_000)]),
     ("project_task.started", &[("message", 2_000)]),
@@ -956,7 +940,6 @@ fn event_text_limits(kind: &str) -> &'static [(&'static str, usize)] {
     EVENT_TEXT_LIMITS.iter().find(|(name, _)| *name == kind).map(|(_, limits)| *limits).unwrap_or(&[])
 }
 
-/// Deep strings in a tool call's arguments: file contents, patches, prompts.
 const TOOL_ARGS_TEXT_LIMIT: usize = 8_000;
 const TOOL_ARGS_TOTAL_LIMIT: usize = 64_000;
 
@@ -992,7 +975,6 @@ fn cap_tool_args(value: &Value) -> Value {
     if !value.is_object() && !value.is_array() {
         return value.clone();
     }
-    // Most tool calls have tiny arguments.
     if json_length(value) <= TOOL_ARGS_TEXT_LIMIT {
         return value.clone();
     }
@@ -1008,7 +990,6 @@ fn cap_tool_args(value: &Value) -> Value {
     serde_json::json!({ "truncated": true, "keys": keys })
 }
 
-/// Bound an event payload before it is stored, streamed or rendered.
 pub fn cap_event_payload(kind: &str, payload: &Map<String, Value>) -> Map<String, Value> {
     let limits = event_text_limits(kind);
     let tool = kind == "tool.call";
@@ -1037,7 +1018,6 @@ pub fn cap_event_payload(kind: &str, payload: &Map<String, Value>) -> Map<String
     next
 }
 
-/// The same bound applied to an already-stored event.
 pub fn cap_stored_event(event: &StoredEvent) -> StoredEvent {
     StoredEvent { payload: cap_event_payload(&event.kind, &event.payload), ..event.clone() }
 }

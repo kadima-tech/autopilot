@@ -1,6 +1,3 @@
-//! Worker protocol versions and the lease's `chat` block: v1 messages are prefixed by `purpose`, v2 messages
-//! name their `surface`. Absent means 1.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -61,17 +58,14 @@ pub enum WorkspaceTransport {
     Git,
 }
 
-/// How many changed paths a `complete` message lists at most.
 pub const MAX_REPORTED_CHANGED_PATHS: i64 = 500;
 
 const OUTPUT_UNUSABLE: &str = "The output file could not be used: ";
 
-/// A turn's error when the harness wrote its output file but the file is not usable JSON; the turn's owner can ask the harness to correct it.
 pub fn output_unusable(problem: &str) -> String {
     format!("{OUTPUT_UNUSABLE}{problem}")
 }
 
-/// What was wrong with the output file, when a turn failed because of it.
 pub fn output_unusable_in(error: &str) -> Option<&str> {
     error.split_once(OUTPUT_UNUSABLE).map(|(_, problem)| problem.trim()).filter(|problem| !problem.is_empty())
 }
@@ -83,7 +77,6 @@ pub enum LeaseGitMode {
     Forge,
 }
 
-/// What a `git` transport worker needs to check a workstream out and hand its commits back; without `mode` it is a mirror lease.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum LeaseGit {
@@ -213,31 +206,24 @@ fn surface_lease(surface: &str) -> Option<SurfaceLease> {
     })
 }
 
-/// Options for [`lease_chat`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LeaseChatOptions<'a> {
     pub conflict_fix: bool,
     pub tools: Option<&'a LeaseToolUrls>,
-    /// Resolved grants from the shared tool library; they replace the surface's static defaults.
     pub tool_grants: Option<Vec<LeaseToolGrant>>,
-    /// What plugins add to the agent's instructions for this role.
     pub instructions: Option<Vec<String>>,
-    /// The supervisor surface's voice chat: the voice role, which works through its tool grants.
     pub voice: bool,
 }
 
-/// The `chat` block for one built-in surface; a tool is granted only when the run has an endpoint for it.
 pub fn lease_chat(surface: ChatSurface, options: &LeaseChatOptions) -> LeaseChat {
     lease_chat_for(surface.as_str(), options).expect("a built-in chat surface is in the catalog")
 }
 
-/// The `chat` block for a built-in surface or a registered plugin node; `None` when nothing in the catalog addresses `surface`.
 pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> Option<LeaseChat> {
     use PromptPartId as P;
     let mut lease = surface_lease(surface)?;
     let voice = surface == "supervisor" && options.voice;
     if voice {
-        // A voice turn's context is small and arrives in the objective, saving the model a file read before it can answer.
         lease.context_file = None;
     }
     let mut parts: Vec<PromptPartId> = if surface == "workstream" && options.conflict_fix {
@@ -261,7 +247,6 @@ pub fn lease_chat_for(surface: &str, options: &LeaseChatOptions) -> Option<Lease
             .collect(),
     };
     let granted = |id: &str| tool_grants.iter().any(|grant| grant.id == id);
-    // A tool prompt part is advertised only when the run holds that tool family.
     if options.tool_grants.is_some() {
         parts.retain(|part| match part {
             P::ToolPr => granted("pr.open"),
@@ -311,7 +296,6 @@ pub fn purpose_for_surface(surface: ChatSurface) -> Option<LeasePurpose> {
     }
 }
 
-/// A lease's `chat`, derived from v1 fields when the control plane predates v2.
 pub fn chat_for_lease(chat: Option<&LeaseChat>, purpose: Option<LeasePurpose>, conflict_fix: bool, tools: Option<&LeaseToolUrls>) -> LeaseChat {
     match chat {
         Some(chat) => chat.clone(),
@@ -326,7 +310,6 @@ pub enum LeaseMessageKind {
     Complete,
 }
 
-/// The `type` (and for v2, `surface`) on a lease message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LeaseMessageHeader {
     #[serde(rename = "type")]
@@ -338,7 +321,6 @@ pub struct LeaseMessageHeader {
 fn legacy_prefix(surface: &str) -> Option<&'static str> {
     Some(match surface {
         "workstream" => "",
-        // A canvas turn shares the planning turn store, so a v1 message about one is a planning message.
         "planning" | "breakout" | "canvas" => "planning.",
         "design" => "design.",
         "supervisor" => "supervisor.",
@@ -356,7 +338,6 @@ fn agent_wire(name: &str) -> (Option<ChatSurface>, Option<String>) {
     (None, None)
 }
 
-/// The header a worker puts on a lease message for a control plane speaking `protocol`.
 pub fn lease_message_header(kind: LeaseMessageKind, surface: &str, protocol: i64) -> LeaseMessageHeader {
     if protocol >= 2 || legacy_prefix(surface).is_none() {
         LeaseMessageHeader { kind: kind.as_str().to_string(), surface: Some(surface.to_string()) }
@@ -365,18 +346,14 @@ pub fn lease_message_header(kind: LeaseMessageKind, surface: &str, protocol: i64
     }
 }
 
-/// A lease message read in either protocol.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeaseMessage {
     pub kind: LeaseMessageKind,
-    /// A built-in surface. `None` when the message names a plugin node, or a name this build does not know.
     pub surface: Option<ChatSurface>,
-    /// The built-in surface or the plugin node container id. `None` when the name is neither.
     pub agent: Option<String>,
     pub protocol: u8,
 }
 
-/// Read a lease message; `None` for messages that are not about a lease.
 pub fn read_lease_message(kind: Option<&serde_json::Value>, surface: Option<&serde_json::Value>) -> Option<LeaseMessage> {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     let pattern = PATTERN.get_or_init(|| Regex::new(r"^(?:(planning|design|supervisor)\.)?(heartbeat|event|complete)$").unwrap());
@@ -481,7 +458,6 @@ mod tests {
         let grant = LeaseToolGrant { id: "image.add".into(), url: "http://api/image".into(), version: Some(4), usage: None };
         let chat = lease_chat(ChatSurface::Workstream, &LeaseChatOptions { tools: Some(&tools), tool_grants: Some(vec![grant.clone()]), ..Default::default() });
         assert_eq!(chat.tool_grants, vec![grant]);
-        // The prompt advertises only the granted verb.
         assert!(chat.prompt_parts.contains(&PromptPartId::ToolImage));
         assert!(!chat.prompt_parts.contains(&PromptPartId::ToolPr));
     }

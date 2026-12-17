@@ -1,43 +1,28 @@
-//! A run's virtual desktop: a throwaway sandbox on the run's computer where the agent drives the app
-//! under test instead of the user's own screen. Opt-in per project.
-
 use serde_json::Value;
 
-/// The project configuration key that turns the virtual desktop on.
 pub const VIRTUAL_DESKTOP_CONFIG_KEY: &str = "virtualDesktop";
 
-/// The macOS guest a `macos` desktop starts from when the project names none.
 pub const VIRTUAL_DESKTOP_MACOS_IMAGE: &str = "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest";
 
-/// The Linux desktop image both Linux kinds boot when the project names none; the worker builds it from its own recipe.
 pub const VIRTUAL_DESKTOP_LINUX_IMAGE: &str = "autopilot-desktop-linux";
 
 /// How many macOS guests one Mac may run at once (Apple's licence; Virtualization.framework refuses a third).
 pub const MACOS_GUEST_LIMIT: usize = 2;
 
-/// The kinds of virtual desktop, lightest first.
 pub const VIRTUAL_DESKTOP_KINDS: &[&str] = &["container", "microvm", "macos"];
 
-/// The kind a project gets when it names none: the lightest.
 pub const VIRTUAL_DESKTOP_DEFAULT_KIND: &str = "container";
 
-/// What `autopilot desktop` can do, as the `op` of a `desktop.exec` request.
 pub const VIRTUAL_DESKTOP_OPS: &[&str] = &["start", "status", "screenshot", "click", "type", "key", "exec", "open", "stop"];
 
-/// What the user's viewer can do with a workstream's kept desktop, as the `op` of a `desktop.exec` request; never the agent's tool.
 pub const VIRTUAL_DESKTOP_VIEWER_OPS: &[&str] = &["state", "resume", "frame", "input", "suspend", "release"];
 
-/// How many suspended desktops one computer keeps at once; the oldest is deleted for a new one.
 pub const MAX_KEPT_DESKTOPS: usize = 3;
 
-/// One kind of virtual desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DesktopKind {
-    /// A Linux desktop in a container (Docker): the lightest; shares the container engine's kernel.
     Container,
-    /// The same Linux desktop in its own lightweight virtual machine (Apple's `container`), one per run.
     MicroVm,
-    /// A full macOS virtual machine (Tart): for macOS apps; at most two per Mac.
     MacOs,
 }
 
@@ -52,17 +37,14 @@ impl DesktopKind {
         }
     }
 
-    /// A kind by name; `None` for anything else.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 
-    /// Whether the desktop runs Linux (both Linux kinds share one image and its handling).
     pub fn is_linux(self) -> bool {
         self != DesktopKind::MacOs
     }
 
-    /// The image a desktop of this kind starts from when the project names none.
     pub fn default_image(self) -> &'static str {
         if self.is_linux() {
             VIRTUAL_DESKTOP_LINUX_IMAGE
@@ -72,16 +54,13 @@ impl DesktopKind {
     }
 }
 
-/// A project's virtual desktop setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualDesktopSetting {
     pub enabled: bool,
     pub kind: DesktopKind,
-    /// The image the chosen kind boots: `image` for macOS, `linuxImage` for the Linux kinds, else the kind's default.
     pub image: String,
 }
 
-/// The virtual desktop setting in a project's configuration: off unless the project turned it on.
 pub fn project_virtual_desktop(configuration: &Value) -> VirtualDesktopSetting {
     let entry = configuration.get(VIRTUAL_DESKTOP_CONFIG_KEY).filter(|entry| entry.is_object());
     let enabled = entry.and_then(|entry| entry.get("enabled")).and_then(Value::as_bool) == Some(true);
@@ -101,12 +80,10 @@ pub fn project_virtual_desktop(configuration: &Value) -> VirtualDesktopSetting {
     VirtualDesktopSetting { enabled, kind, image }
 }
 
-/// Whether a string names a desktop operation.
 pub fn is_virtual_desktop_op(value: &str) -> bool {
     VIRTUAL_DESKTOP_OPS.contains(&value)
 }
 
-/// Whether a string names an operation of the user's viewer.
 pub fn is_viewer_op(value: &str) -> bool {
     VIRTUAL_DESKTOP_VIEWER_OPS.contains(&value)
 }

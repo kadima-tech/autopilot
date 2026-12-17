@@ -1,33 +1,3 @@
-//! A project's supporting services (a database, first of all), declared in
-//! the regular docker-compose file committed in its repository.
-//!
-//! The file stays a plain compose file: it works unchanged with
-//! `docker compose`, which ignores every `x-` key. What Autopilot needs to
-//! know is kept in that same file, in one extension key on a service:
-//!
-//! ```yaml
-//! services:
-//!   db:
-//!     image: postgres:17-alpine
-//!     environment:
-//!       POSTGRES_PASSWORD: dev
-//!     ports: ["5432:5432"]
-//!     x-autopilot:
-//!       share: true        # one container for every workstream (the default for postgres, mysql and mariadb)
-//!       env: DATABASE_URL  # the variable a run's connection URL is put in (the default)
-//! ```
-//!
-//! A service without the key is listed but not run by Autopilot. A shared
-//! service runs once per project on a runner; each workstream gets its own
-//! assignment in it (a database and a login of its own), so workstreams
-//! running at once never see each other's data. `share: false` gives each
-//! workstream a container of its own instead, for any image.
-//!
-//! This module is pure: it reads the file and says what it declares. The
-//! worker runs the services (`apps/worker/src/services`), the control plane
-//! shows them (`GET /api/projects/{id}/services`). See
-//! `docs/architecture/08-project-services.md`.
-
 use indexmap::IndexMap;
 use serde_json::Value;
 
@@ -39,15 +9,12 @@ pub const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-com
 /// The service key that holds Autopilot's settings; plain `docker compose` ignores it.
 pub const EXTENSION_KEY: &str = "x-autopilot";
 
-/// The variable a database's connection URL is put in when the service names none.
 pub const DEFAULT_URL_ENV: &str = "DATABASE_URL";
 
-/// How long a service no run uses keeps running before it is stopped, so back-to-back runs reuse it.
 pub const IDLE_STOP_SECONDS: u64 = 60;
 
 /// The host a service the run cannot have is pointed at: `.invalid` never resolves
 /// (RFC 2606), so a tool that reads the variable fails instead of reaching
-/// anything else, such as the user's own database.
 pub const UNAVAILABLE_HOST: &str = "service-unavailable.invalid";
 
 /// A database engine Autopilot can give each workstream its own database in.
@@ -66,8 +33,6 @@ impl Engine {
         }
     }
 
-    /// The engine an image runs, from its name: `postgres:17`, `docker.io/library/mariadb`,
-    /// `pgvector/pgvector:pg17`, `postgis/postgis`. `None` for anything else.
     pub fn from_image(image: &str) -> Option<Engine> {
         let without_tag = image.rsplit_once('@').map_or(image, |(name, _)| name);
         let last = without_tag.rsplit('/').next().unwrap_or(without_tag);
@@ -79,7 +44,6 @@ impl Engine {
         }
     }
 
-    /// The port the engine listens on in its container.
     pub fn port(self) -> u16 {
         match self {
             Engine::Postgres => 5432,
@@ -87,7 +51,6 @@ impl Engine {
         }
     }
 
-    /// The URL scheme of a connection to it.
     pub fn scheme(self) -> &'static str {
         match self {
             Engine::Postgres => "postgres",
@@ -95,73 +58,56 @@ impl Engine {
         }
     }
 
-    /// A connection URL. Names and passwords are generated from `[a-z0-9_]`, so nothing needs escaping.
     pub fn url(self, user: &str, password: &str, host: &str, port: u16, database: &str) -> String {
         format!("{}://{user}:{password}@{host}:{port}/{database}", self.scheme())
     }
 
-    /// The URL a run gets when the service could not start: it names a host that never resolves.
     pub fn unavailable_url(self) -> String {
         format!("{}://unavailable@{UNAVAILABLE_HOST}:{}/unavailable", self.scheme(), self.port())
     }
 }
 
-/// Autopilot's settings for one service, read from its `x-autopilot` key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceSettings {
-    /// One running container for every workstream, each with its own database in it.
     pub share: bool,
-    /// The database engine, named by `engine:` or read from the image.
     pub engine: Option<Engine>,
-    /// The variable a database's connection URL is put in.
     pub env: String,
 }
 
-/// A named volume a service mounts, or a path from the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceVolume {
     pub source: String,
     pub target: String,
-    /// A compose named volume (Autopilot gives it a name of its own); otherwise a bind mount, which Autopilot does not use.
     pub named: bool,
 }
 
-/// One service of a compose file, as Autopilot reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposeService {
     pub name: String,
     pub image: Option<String>,
-    /// The ports the service listens on inside its container.
     pub ports: Vec<u16>,
-    /// The environment the file gives it, interpolated.
     pub environment: IndexMap<String, String>,
     pub command: Option<Vec<String>>,
     pub entrypoint: Option<Vec<String>>,
     pub volumes: Vec<ServiceVolume>,
-    /// Autopilot's settings; `None` when the service has no `x-autopilot` key (Autopilot does not run it).
     pub settings: Option<ServiceSettings>,
-    /// Why Autopilot cannot run a service whose settings ask it to.
     pub problem: Option<String>,
 }
 
 impl ComposeService {
-    /// Autopilot runs this service for the project's workstreams.
     pub fn managed(&self) -> bool {
         self.settings.is_some() && self.problem.is_none()
     }
 
-    /// The port a run connects to, inside the container: the first the file publishes, else the engine's.
     pub fn port(&self) -> Option<u16> {
         self.ports.first().copied().or_else(|| self.settings.as_ref().and_then(|settings| settings.engine).map(Engine::port))
     }
 
-    /// The service's name as an environment variable prefix: `my-cache` is `MY_CACHE`.
     pub fn env_prefix(&self) -> String {
         env_name(&self.name)
     }
 }
 
-/// A name as an environment variable: upper case, anything but letters and digits an underscore.
 pub fn env_name(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()
 }
@@ -174,13 +120,10 @@ pub enum ServiceState {
     #[default]
     Stopped,
     Failed,
-    /// Declared in the file without `x-autopilot`: Autopilot does not run it.
     Unused,
 }
 
 impl ServiceState {
-    /// Which of two computers' states the app shows: one that runs the
-    /// service says more than one that stopped it.
     fn rank(self) -> u8 {
         match self {
             ServiceState::Running => 4,
@@ -231,7 +174,6 @@ pub struct ProjectServicesView {
 }
 
 impl ProjectServicesView {
-    /// Autopilot runs at least one of the services, so the project's workstreams need a computer with working Docker.
     pub fn declares_services(&self) -> bool {
         self.services.iter().any(|service| service.managed)
     }
@@ -269,7 +211,6 @@ impl DockerCheck {
         self.installed && self.running && self.loopback == Some(true)
     }
 
-    /// Why it is not ready; `Ok` when it is.
     pub fn readiness(&self) -> Result<(), String> {
         if self.ready() {
             Ok(())
@@ -279,18 +220,14 @@ impl DockerCheck {
     }
 }
 
-/// How to get Docker onto a computer, for a check that found it missing.
 pub const DOCKER_INSTALL_FIX: &str = "Install Docker Desktop, OrbStack or Colima (`brew install colima docker && colima start`) on macOS, \
      or Docker Engine on Linux (https://docs.docker.com/engine/install/), then restart the worker";
 
-/// How to start Docker, for a check that found it installed but not answering.
 pub const DOCKER_START_FIX: &str =
     "Start Docker Desktop, OrbStack or Colima (`colima start`), or the Docker service on Linux (`sudo systemctl enable --now docker`), and make sure the worker's user may use it";
 
-/// Why a computer's worker reported no Docker check.
 pub const DOCKER_NOT_REPORTED: &str = "Its worker does not check Docker yet; update the worker to the latest version";
 
-/// Whether a computer can run project services, from the capabilities its worker reported: `Err` says why not and how to fix it.
 pub fn docker_readiness(capabilities: &Value) -> Result<(), String> {
     match capabilities.get("docker").and_then(|value| serde_json::from_value::<DockerCheck>(value.clone()).ok()) {
         Some(check) => check.readiness(),
@@ -298,7 +235,6 @@ pub fn docker_readiness(capabilities: &Value) -> Result<(), String> {
     }
 }
 
-/// One line on a computer's Docker readiness, for the PM, discovery and the worker's log.
 pub fn docker_line(readiness: &Result<(), String>) -> String {
     match readiness {
         Ok(()) => "Docker ready (project services can run)".to_owned(),
@@ -306,7 +242,6 @@ pub fn docker_line(readiness: &Result<(), String>) -> String {
     }
 }
 
-/// A service as declared, before any computer runs it.
 pub fn declared_view(service: &ComposeService) -> ProjectServiceView {
     let settings = service.settings.as_ref();
     let managed = service.managed();
@@ -331,8 +266,6 @@ pub fn declared_view(service: &ComposeService) -> ProjectServiceView {
     }
 }
 
-/// A compose file's services as the app shows them before anything runs,
-/// with the services read from it. A broken file is a `problem` and no services.
 pub fn declaration(project_id: &str, file: &str, text: &str, dotenv: Option<&str>) -> (ProjectServicesView, Vec<ComposeService>) {
     let variables = dotenv.map(parse_dotenv).unwrap_or_default();
     let (services, problem) = match parse_compose(text, &variables) {
@@ -349,15 +282,10 @@ pub fn declaration(project_id: &str, file: &str, text: &str, dotenv: Option<&str
     (view, services)
 }
 
-/// What the app says about a service without the extension key.
 pub const NOT_RUN: &str = "Not run by Autopilot: add `x-autopilot: true` to this service to run it for workstreams";
 
-/// The project's services: the declaration read from its repository (when
-/// the control plane holds a copy of it) with what each computer reported.
-/// A service only a computer reported (declared on a branch) is listed too.
 pub fn merge_reports(project_id: &str, declared: Option<ProjectServicesView>, reports: &[(String, ProjectServicesView)]) -> ProjectServicesView {
     let mut view = declared.unwrap_or_else(|| {
-        // Without a copy of the repository, the declaration is the newest report's (the first).
         let newest = reports.first().map(|(_, report)| report);
         ProjectServicesView {
             project_id: project_id.to_owned(),
@@ -398,7 +326,6 @@ pub fn merge_reports(project_id: &str, declared: Option<ProjectServicesView>, re
     view
 }
 
-/// The state a service declared in a report has before any computer's state is laid over it.
 fn rest_state(service: &ProjectServiceView) -> ServiceState {
     if !service.managed {
         return if service.state == ServiceState::Unused { ServiceState::Unused } else { ServiceState::Failed };
@@ -410,9 +337,6 @@ fn rest_detail(service: &ProjectServiceView) -> Option<String> {
     (!service.managed).then(|| service.detail.clone()).flatten()
 }
 
-/// Read a compose file. `variables` are the values `${NAME}` interpolates
-/// (the `.env` file beside it); `${NAME:-default}` falls back as compose does.
-/// An error names what is wrong with the file itself.
 pub fn parse_compose(text: &str, variables: &IndexMap<String, String>) -> Result<Vec<ComposeService>, String> {
     let value: Value = serde_yaml::from_str(text).map_err(|error| format!("the compose file is not valid YAML: {error}"))?;
     let Some(services) = value.get("services") else { return Ok(Vec::new()) };
@@ -420,7 +344,6 @@ pub fn parse_compose(text: &str, variables: &IndexMap<String, String>) -> Result
     Ok(services.iter().map(|(name, service)| read_service(name, service, variables)).collect())
 }
 
-/// The variables of a `.env` file: `NAME=value` lines; `#` comments, `export` and quotes are allowed.
 pub fn parse_dotenv(text: &str) -> IndexMap<String, String> {
     text.lines()
         .filter_map(|line| {
@@ -440,8 +363,6 @@ pub fn parse_dotenv(text: &str) -> IndexMap<String, String> {
         .collect()
 }
 
-/// Compose interpolation: `$NAME`, `${NAME}`, `${NAME:-default}`, `${NAME-default}`,
-/// `${NAME:?error}` (empty when unset), and `$$` for a literal `$`.
 pub fn interpolate(text: &str, variables: &IndexMap<String, String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -472,7 +393,6 @@ pub fn interpolate(text: &str, variables: &IndexMap<String, String>) -> String {
     out
 }
 
-/// Where the `}` that closes an expression is, past any `${…}` nested in its default.
 fn closing_brace(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (at, c) in text.char_indices() {
@@ -512,7 +432,6 @@ fn scalar(value: &Value) -> Option<String> {
     }
 }
 
-/// A command or entrypoint: a list, or a string split as compose splits it (on white space, honouring quotes).
 fn command(value: Option<&Value>, variables: &IndexMap<String, String>) -> Option<Vec<String>> {
     match value? {
         Value::Array(items) => Some(items.iter().filter_map(scalar).map(|item| interpolate(&item, variables)).collect()),
@@ -521,7 +440,6 @@ fn command(value: Option<&Value>, variables: &IndexMap<String, String>) -> Optio
     }
 }
 
-/// `environment` as a map or a `NAME=value` list; a bare `NAME` takes the variable's value.
 fn environment(value: Option<&Value>, variables: &IndexMap<String, String>) -> IndexMap<String, String> {
     match value {
         Some(Value::Object(map)) => map
@@ -540,7 +458,6 @@ fn environment(value: Option<&Value>, variables: &IndexMap<String, String>) -> I
     }
 }
 
-/// The container side of each `ports` entry: `"5432"`, `"5432:5432"`, `"127.0.0.1:5432:5432/tcp"`, `{ target: 5432 }`.
 fn ports(value: Option<&Value>, variables: &IndexMap<String, String>) -> Vec<u16> {
     let Some(Value::Array(items)) = value else { return Vec::new() };
     items
@@ -552,13 +469,11 @@ fn ports(value: Option<&Value>, variables: &IndexMap<String, String>) -> Vec<u16
         .filter_map(|text| {
             let text = text.split('/').next().unwrap_or_default();
             let container = text.rsplit(':').next().unwrap_or_default();
-            // A range (`8000-8010`) publishes its first port here.
             container.split('-').next().unwrap_or_default().trim().parse::<u16>().ok()
         })
         .collect()
 }
 
-/// `volumes` entries: `name:/path`, `./dir:/path:ro`, or the long form.
 fn volumes(value: Option<&Value>, variables: &IndexMap<String, String>) -> Vec<ServiceVolume> {
     let Some(Value::Array(items)) = value else { return Vec::new() };
     items
@@ -587,7 +502,6 @@ fn volumes(value: Option<&Value>, variables: &IndexMap<String, String>) -> Vec<S
         .collect()
 }
 
-/// `x-autopilot`: absent or `false` is not run; `true` or a map is run with these settings.
 fn settings(service: &Value, image: Option<&str>) -> Result<Option<ServiceSettings>, String> {
     let entry = match service.get(EXTENSION_KEY) {
         None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok(None),

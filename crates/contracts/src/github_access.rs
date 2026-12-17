@@ -1,5 +1,3 @@
-//! GitHub access for a worker: allowed by default, except the intercepted operations; see `docs/github-access.md`.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -37,7 +35,6 @@ pub struct GithubInterceptMatch {
     pub instead: Option<String>,
 }
 
-/// Ordered: the first matching entry decides `platform` (refused), `approval` (always asks) or `allow` (a carve-out).
 pub fn github_intercepts() -> &'static [GithubIntercept] {
     constant_table!("GITHUB_INTERCEPTS", Vec<GithubIntercept>)
 }
@@ -75,7 +72,6 @@ fn patterns() -> &'static Patterns {
     })
 }
 
-/// The compiled `path` of each entry, by position in the table.
 fn entry_paths() -> &'static [Option<Regex>] {
     static PATHS: OnceLock<Vec<Option<Regex>>> = OnceLock::new();
     PATHS.get_or_init(|| github_intercepts().iter().map(|entry| entry.path.as_deref().map(|path| Regex::new(path).expect("an intercept path compiles"))).collect())
@@ -85,13 +81,11 @@ fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// One command as the table reads it, and the repository `gh`'s `--repo` named.
 struct ReadCommand {
     words: Vec<String>,
     repo: Option<String>,
 }
 
-/// The commands a segment runs, as the table reads them.
 fn commands_of(words: &[String], depth: usize) -> Vec<ReadCommand> {
     let p = patterns();
     let mut rest = words;
@@ -145,12 +139,10 @@ fn commands_of(words: &[String], depth: usize) -> Vec<ReadCommand> {
     vec![ReadCommand { words: out, repo: None }]
 }
 
-/// The commands one shell segment runs once wrappers (`env`, `timeout`, `sh -c`, …) are unwrapped.
 pub(crate) fn expanded_commands(segment: &[String]) -> Vec<Vec<String>> {
     commands_of(segment, 0).into_iter().map(|command| command.words).collect()
 }
 
-/// Whether an unwrapped `gh` command only reads.
 pub(crate) fn gh_only_reads(words: &[String]) -> bool {
     let group = words.get(1).map(String::as_str).unwrap_or_default();
     if group == "api" {
@@ -160,7 +152,6 @@ pub(crate) fn gh_only_reads(words: &[String]) -> bool {
     GH_READS.contains(&group) || GH_READS.contains(&verb) || (group == "auth" && verb == "status") || group.is_empty() || group.starts_with('-')
 }
 
-/// Every command a shell command runs; with a substitution, also each `gh`/`git` run of words in it.
 fn commands_in(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Vec<ReadCommand> {
     let mut commands: Vec<ReadCommand> = segments.iter().flat_map(|segment| commands_of(segment, 0)).collect();
     if unsafe_ {
@@ -186,7 +177,6 @@ fn argument_matches(pattern: &str, word: &str) -> bool {
     word == pattern
 }
 
-/// The method and endpoint of a `gh api` call; a GraphQL call is `QUERY` or `MUTATION`.
 pub fn gh_api_request(args: &[String]) -> (String, String) {
     let p = patterns();
     let mut method: Option<String> = None;
@@ -258,7 +248,6 @@ fn intercept_of(words: &[String]) -> Option<GithubInterceptMatch> {
     Some(GithubInterceptMatch { operation: rule.operation.clone(), handling: rule.handling, why: rule.why.clone(), instead: rule.instead.clone() })
 }
 
-/// `gh` and `git` invocations hidden inside a substitution: every run of words from one to the next.
 fn substituted_commands(command: &str) -> Vec<Vec<String>> {
     let tokens: Vec<&str> = command.split(|c: char| c.is_whitespace() || ";&|()`'\"<>".contains(c)).filter(|token| !token.is_empty()).collect();
     let starts: Vec<usize> = tokens.iter().enumerate().filter(|(_, token)| matches!(basename(token), "gh" | "git")).map(|(index, _)| index).collect();
@@ -269,14 +258,12 @@ fn substituted_commands(command: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Whether a shell command is an intercepted GitHub operation; `platform` wins over `approval`.
 pub fn github_intercept(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Option<GithubInterceptMatch> {
     let found: Vec<GithubInterceptMatch> = commands_in(segments, command, unsafe_).iter().filter_map(|command| intercept_of(&command.words)).collect();
     let platform = found.iter().position(|found| found.handling == GithubInterceptHandling::Platform);
     platform.or(if found.is_empty() { None } else { Some(0) }).map(|index| found[index].clone())
 }
 
-/// What the run is told when a platform-tracked operation is refused.
 pub fn github_platform_message(found: &GithubInterceptMatch) -> String {
     let instead = found.instead.as_deref().filter(|instead| !instead.is_empty()).map(|instead| format!("Instead: {instead}."));
     [Some(format!("Autopilot does not let a run perform `{}`: {}", found.operation, found.why)), instead, Some("Do not retry it another way.".to_string())]
@@ -286,18 +273,14 @@ pub fn github_platform_message(found: &GithubInterceptMatch) -> String {
         .join(" ")
 }
 
-/// The reach line on an approval-gated GitHub operation's approval.
 pub fn github_approval_reach(found: &GithubInterceptMatch) -> String {
     format!("This GitHub operation always asks ({}) Approve allows this one call; Always allow and auto-approve do not apply.", found.why)
 }
 
 
 const OWNER_NAME: &str = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?";
-/// `gh` groups and verbs that only read.
 const GH_READS: &[&str] = &["view", "list", "diff", "checks", "status", "clone", "download", "watch", "browse", "get", "check", "verify", "search"];
-/// `gh` groups whose writes are not work in the repository: an issue and its comments.
 const GH_NOT_REPOSITORY_WORK: &[&str] = &["issue"];
-/// `gh repo` verbs that change the repository they are given as an argument.
 const GH_REPO_VERBS_WITH_ARGUMENT: &[&str] = &["edit", "archive", "unarchive", "delete", "sync"];
 const API_WRITE_METHODS: &[&str] = &["POST", "PUT", "PATCH", "DELETE"];
 
@@ -324,7 +307,6 @@ fn owner_name(pattern: &Regex, value: &str) -> Option<String> {
     pattern.captures(value.trim()).map(|found| format!("{}/{}", &found[1], &found[2]).to_lowercase())
 }
 
-/// `owner/name` (lower case) of the github.com repository a clone URL points at.
 pub fn github_repository_of_remote(remote_url: Option<&str>) -> Option<String> {
     owner_name(&repository_patterns().github_url, remote_url.unwrap_or_default())
 }
@@ -333,7 +315,6 @@ fn github_repository_of_option(value: &str) -> Option<String> {
     owner_name(&repository_patterns().gh_repo_option, value).or_else(|| github_repository_of_remote(Some(value)))
 }
 
-/// The repositories one command changes, as far as it names them.
 fn repository_writes_of(command: &ReadCommand) -> Vec<String> {
     let words = &command.words;
     let program = words.first().map(String::as_str);
@@ -370,7 +351,6 @@ fn repository_writes_of(command: &ReadCommand) -> Vec<String> {
     named
 }
 
-/// The GitHub repositories (`owner/name`, lower case) a shell command would change.
 pub fn github_repository_writes(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Vec<String> {
     let mut writes: Vec<String> = Vec::new();
     for repository in commands_in(segments, command, unsafe_).iter().flat_map(repository_writes_of) {
@@ -381,13 +361,11 @@ pub fn github_repository_writes(segments: &[Vec<String>], command: &str, unsafe_
     writes
 }
 
-/// The first repository in `writes` that is none of the project's (`linked_remotes`, its repositories' remote URLs).
 pub fn unlinked_github_repository(writes: &[String], linked_remotes: &[Option<&str>]) -> Option<String> {
     let linked: Vec<String> = linked_remotes.iter().filter_map(|remote| github_repository_of_remote(*remote)).collect();
     writes.iter().find(|repository| !linked.contains(repository)).cloned()
 }
 
-/// What the run is told when it would change a repository outside the project.
 pub fn github_unlinked_repository_message(repository: &str) -> String {
     [
         format!("Autopilot does not let a run change `{repository}`: it is not one of this project's repositories."),

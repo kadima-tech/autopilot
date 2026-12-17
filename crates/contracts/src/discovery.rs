@@ -1,24 +1,17 @@
-//! Discovery: what a ticket's discovery reads as, and the record an agent writes with `autopilot discovery record`.
-
 use serde_json::{json, Value};
 
 use crate::bug_report::{BUG_REPORT_LABEL, BUG_REPORT_MARKER};
 use crate::investigate::PROPOSE_ACCESS_COMMAND;
 use crate::{contract, js, view, PathSegment};
 
-/// The approval a blocked discovery opens for the access it named; the run holds until the user answers.
 pub const DISCOVERY_ACCESS_ACTION: &str = "discovery_access";
 
-/// The approval an options record opens; the run holds until the user chooses one or writes their own.
 pub const DISCOVERY_CHOICE_ACTION: &str = "discovery_choice";
 
-/// The most approaches one discovery offers to choose from.
 pub const DISCOVERY_OPTIONS_MAX: i64 = 6;
 
-/// The longest text an option field, or the user's own approach, may be.
 pub const DISCOVERY_OPTION_TEXT_MAX: i64 = 2000;
 
-/// A choice needs at least two approaches; one clear approach simply proceeds.
 pub const DISCOVERY_OPTIONS_MIN: usize = 2;
 pub const DISCOVERY_REPOSITORY_MAX: usize = 200;
 pub const DISCOVERY_REPOSITORIES_MAX: usize = 10;
@@ -31,7 +24,6 @@ pub const DISCOVERY_SUMMARY_MAX: usize = 4000;
 pub const REPRODUCTION_COMMAND_MAX: usize = 2000;
 pub const REPRODUCTION_OUTPUT_MAX: usize = 8000;
 
-/// What the workstream asks of the user while discovery waits on them: `(title, detail)`.
 pub fn discovery_attention(status: &str) -> Option<(&'static str, &'static str)> {
     match status {
         "blocked" => Some((
@@ -54,7 +46,6 @@ pub fn discovery_attention(status: &str) -> Option<(&'static str, &'static str)>
     }
 }
 
-/// States in which nothing may be implemented: the run waits on the user.
 pub const DISCOVERY_OPEN_STATUSES: &[&str] = &["blocked", "split_proposed", "needs_human", "options_proposed"];
 
 /// How a failure was observed: an `autopilot investigate run`, a tool call, or a test that fails before the change.
@@ -66,7 +57,6 @@ pub enum ReproductionHow {
 }
 
 impl ReproductionHow {
-    /// The words for each way, as the ticket, the conversation and the hand-off say it.
     pub fn label(self) -> &'static str {
         match self {
             ReproductionHow::Investigate => "an investigate run",
@@ -84,7 +74,6 @@ pub enum DiscoveryOptionSize {
     Large,
 }
 
-/// The words the ticket, the board and the conversation share for a state.
 pub fn discovery_state_label(status: &str) -> Option<&'static str> {
     Some(match status {
         "discovering" => "Discovering",
@@ -100,7 +89,6 @@ pub fn discovery_state_label(status: &str) -> Option<&'static str> {
     })
 }
 
-/// A ticket in discovery whose run or investigation waits on an approval: the person, not the run, holds it up.
 pub const DISCOVERY_WAITING_LABEL: &str = "Needs you · Discovery waits on your approval";
 
 /// One materially different approach discovery found.
@@ -148,7 +136,6 @@ fn option_size_label(size: &str) -> &'static str {
     }
 }
 
-/// What an option leaves for a person, in one line, either way.
 pub fn discovery_option_manual_line(option: &DiscoveryOption) -> String {
     if option.manual_steps.is_empty() {
         "No manual steps: nothing is left for a person to do by hand.".to_string()
@@ -157,7 +144,6 @@ pub fn discovery_option_manual_line(option: &DiscoveryOption) -> String {
     }
 }
 
-/// The constraints an option breaks, in one line, or `None` when it breaks none.
 pub fn discovery_option_violation_line(option: &DiscoveryOption) -> Option<String> {
     (!option.violates.is_empty())
         .then(|| format!("Breaks your constraint: {}", option.violates.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join("; ")))
@@ -180,7 +166,6 @@ pub fn discovery_option_card(option: &DiscoveryOption, index: usize) -> Discover
     }
 }
 
-/// One option as the conversation and the agent read it.
 pub fn discovery_option_text(option: &DiscoveryOption, index: usize) -> String {
     let card = discovery_option_card(option, index);
     let facts = [Some(card.changes), Some(card.manual), Some(card.repositories), card.risk, card.breaks];
@@ -190,7 +175,6 @@ pub fn discovery_option_text(option: &DiscoveryOption, index: usize) -> String {
         .join("\n")
 }
 
-/// `option` is the chosen number, `None` for the user's own approach.
 pub fn discovery_choice_brief(options: &[DiscoveryOption], constraints: &[String], option: Option<f64>, text: &str) -> String {
     let chosen = option.and_then(|number| {
         let index = number - 1.0;
@@ -210,7 +194,6 @@ pub fn discovery_choice_brief(options: &[DiscoveryOption], constraints: &[String
     lines.join("\n\n")
 }
 
-/// Why a choice among `options` cannot be taken, or `None`.
 pub fn discovery_choice_problem(options: &[DiscoveryOption], option: Option<i64>, text: Option<&str>) -> Option<String> {
     let Some(option) = option else {
         return text.map(crate::js::trim).filter(|text| !text.is_empty()).is_none().then(|| "Choose one of the approaches, or write your own.".to_string());
@@ -218,7 +201,6 @@ pub fn discovery_choice_problem(options: &[DiscoveryOption], option: Option<i64>
     (option < 1 || option > options.len() as i64).then(|| format!("There is no option {option}; choose 1 to {}.", options.len()))
 }
 
-/// The choice the user made, as the ticket keeps it.
 pub fn discovery_choice(options: &[DiscoveryOption], option: Option<i64>, text: Option<&str>, decided_by: &str, decided_at: &str) -> ProjectTaskDiscoveryChoice {
     let chosen = option.filter(|option| *option >= 1).and_then(|option| options.get(option as usize - 1).map(|chosen| (option, chosen)));
     ProjectTaskDiscoveryChoice {
@@ -230,7 +212,6 @@ pub fn discovery_choice(options: &[DiscoveryOption], option: Option<i64>, text: 
     }
 }
 
-/// `option` is the chosen number, written without a fraction when whole.
 pub fn discovery_choice_line(option: Option<&str>, title: &str, text: &str) -> String {
     let Some(option) = option else { return format!("Your own approach: {text}") };
     let head = format!("{option}. {title}");
@@ -333,7 +314,6 @@ pub struct ProjectTaskDiscovery {
 }
 
 impl ProjectTaskDiscovery {
-    /// The record as `project_tasks.discovery` stores it: without its label and open state.
     pub fn stored(&self) -> Value {
         let mut value = serde_json::to_value(self).expect("a discovery serialises");
         if let Some(map) = value.as_object_mut() {
@@ -344,7 +324,6 @@ impl ProjectTaskDiscovery {
     }
 }
 
-/// A record in a state, with nothing found yet.
 pub fn fresh_discovery(status: &str, workstream_id: Option<&str>, bug: bool, updated_at: &str) -> ProjectTaskDiscovery {
     ProjectTaskDiscovery {
         status: status.to_string(),
@@ -379,7 +358,6 @@ fn non_empty(text: &Option<String>) -> Option<&str> {
     text.as_deref().filter(|text| !text.is_empty())
 }
 
-/// How the reproduction was made, in one line: "an investigate run on MyApp".
 pub fn reproduction_source(reproduction: &ProjectTaskReproduction) -> String {
     let how = ReproductionHow::from_wire(&reproduction.how).map_or("undefined", ReproductionHow::label);
     match non_empty(&reproduction.target) {
@@ -388,7 +366,6 @@ pub fn reproduction_source(reproduction: &ProjectTaskReproduction) -> String {
     }
 }
 
-/// Why the reproduction's output passed with a pull request does not prove the failure gone.
 pub fn reproduction_after_problem(reproduction: &ProjectTaskReproduction, after: Option<&str>) -> Option<String> {
     let output = crate::js::trim(after.unwrap_or_default());
     if output.is_empty() {
@@ -403,7 +380,6 @@ pub fn reproduction_after_problem(reproduction: &ProjectTaskReproduction, after:
     None
 }
 
-/// A code fence longer than any backtick run inside the text, so output never breaks out of it.
 fn fenced(text: &str) -> String {
     let mut longest = 0;
     let mut run = 0;
@@ -415,7 +391,6 @@ fn fenced(text: &str) -> String {
     format!("{fence}\n{}\n{fence}", crate::js::trim(text))
 }
 
-/// The pull request's Reproduction section, the same reproduction failing before and passing after.
 pub fn reproduction_handoff(reproduction: &ProjectTaskReproduction, after: &str) -> String {
     [
         "## Reproduction".to_string(),
@@ -429,7 +404,6 @@ pub fn reproduction_handoff(reproduction: &ProjectTaskReproduction, after: &str)
     .join("\n\n")
 }
 
-/// The conversation's account of a recorded discovery.
 pub fn discovery_message(discovery: &ProjectTaskDiscovery) -> String {
     let status = discovery.status.as_str();
     let mut lines = vec![format!("Discovery · {}", discovery_state_label(status).unwrap_or("undefined"))];
@@ -477,7 +451,6 @@ pub fn discovery_message(discovery: &ProjectTaskDiscovery) -> String {
     lines.join("\n")
 }
 
-/// A tracker label naming a bug, or a report filed from the app; labels are strings or `{ name }` objects.
 pub fn ticket_is_bug(labels: Option<&Value>, objective: Option<&Value>) -> bool {
     if objective.and_then(Value::as_str).is_some_and(|objective| objective.contains(BUG_REPORT_MARKER)) {
         return true;
@@ -490,12 +463,10 @@ pub fn ticket_is_bug(labels: Option<&Value>, objective: Option<&Value>) -> bool 
 }
 
 pub const DISCOVERY_RECORD_COMMAND: &str = "autopilot discovery record";
-/// Keeps an agent waiting on its access request; the record command names the request's id.
 pub const DISCOVERY_WAIT_COMMAND: &str = "autopilot discovery wait";
 
 const CONSTRAINTS_HEADING: &str = "## Constraints you stated\n";
 
-/// The constraints a brief carries, as [`with_user_constraints`] wrote them.
 pub fn user_constraints(objective: &str) -> Vec<String> {
     let start = if objective.starts_with(CONSTRAINTS_HEADING) {
         Some(0)
@@ -516,7 +487,6 @@ pub fn user_constraints(objective: &str) -> Vec<String> {
         .collect()
 }
 
-/// The user's constraints become their own section, each quoted on one line, replacing an earlier one.
 pub fn with_user_constraints(objective: &str, constraints: &[String]) -> String {
     let (start, heading) = if objective.starts_with(CONSTRAINTS_HEADING) {
         (Some(0), 0)
@@ -624,7 +594,6 @@ pub struct DiscoveryRecordContext {
     pub can_ask: bool,
 }
 
-/// `current` is the ticket's discovery as `(status, label)`.
 pub fn discovery_record_block(applies: bool, current: Option<(&str, &str)>) -> Option<String> {
     if !applies {
         return Some("Discovery applies to engineering tickets only; this run is not on one.".into());
@@ -636,14 +605,12 @@ pub fn discovery_record_block(applies: bool, current: Option<(&str, &str)>) -> O
     }
 }
 
-/// The key a constraint is matched by: trimmed, one surrounding quote dropped, lower case.
 fn constraint_key(text: &str) -> String {
     let text = js::trim(text);
     let text = text.strip_prefix('"').unwrap_or(text);
     text.strip_suffix('"').unwrap_or(text).to_lowercase()
 }
 
-/// Why an options record is not usable.
 pub fn discovery_options_problem(options: &[DiscoveryOptionInput], constraints: &[String]) -> Option<String> {
     if options.len() < DISCOVERY_OPTIONS_MIN {
         return Some("Options need at least two materially different approaches. With one clear approach, record proceed.".into());
@@ -663,7 +630,6 @@ pub fn discovery_options_problem(options: &[DiscoveryOptionInput], constraints: 
     })
 }
 
-/// The constraints quoted the way the brief states them.
 pub fn normalized_violations(option: &DiscoveryOptionInput, constraints: &[String]) -> Vec<String> {
     option
         .violates
@@ -675,7 +641,6 @@ pub fn normalized_violations(option: &DiscoveryOptionInput, constraints: &[Strin
         .collect()
 }
 
-/// An option as the ticket stores it, its violations quoted as the brief states them.
 pub fn discovery_option(option: &DiscoveryOptionInput, constraints: &[String]) -> DiscoveryOption {
     DiscoveryOption {
         title: option.title.clone(),
@@ -688,7 +653,6 @@ pub fn discovery_option(option: &DiscoveryOptionInput, constraints: &[String]) -
     }
 }
 
-/// The rule behind "never judge an unverified picture".
 pub fn discovery_record_problem(input: &DiscoveryRecordInput, constraints: &[String]) -> Option<String> {
     if input.recommendation == DiscoveryRecommendation::Blocked {
         return non_empty(&input.missing_access).is_none().then(|| "A blocked discovery must name the missing access (missingAccess).".into());
@@ -708,7 +672,6 @@ pub fn discovery_record_problem(input: &DiscoveryRecordInput, constraints: &[Str
     None
 }
 
-/// Why a bug's record is missing its reproduction.
 pub fn reproduction_problem(input: &DiscoveryRecordInput, bug: bool) -> Option<String> {
     if !bug || input.recommendation == DiscoveryRecommendation::Blocked || input.reproduction.is_some() {
         return None;
@@ -716,7 +679,6 @@ pub fn reproduction_problem(input: &DiscoveryRecordInput, bug: bool) -> Option<S
     Some("This ticket is a bug: reproduce the failure before recommending anything. Add reproduction {how, target?, command, observed} with the output that shows it (an investigate run, a tool call, or a test that fails before the change). If you cannot reproduce it, record recommendation \"blocked\" and name in missingAccess the access you need to.".into())
 }
 
-/// Why a block is refused because the agent never asked for the access.
 pub fn unasked_block_problem(input: &DiscoveryRecordInput, asked: &[String]) -> Option<String> {
     if input.recommendation != DiscoveryRecommendation::Blocked || !asked.is_empty() || non_empty(&input.unrequestable).is_some() {
         return None;
@@ -735,7 +697,6 @@ pub fn unasked_block_problem(input: &DiscoveryRecordInput, asked: &[String]) -> 
     )
 }
 
-/// The agent's record, parsed and checked: the input, or the refusal.
 pub fn check_discovery_record(raw: &Value, context: &DiscoveryRecordContext) -> Result<DiscoveryRecordInput, String> {
     let input: DiscoveryRecordInput = crate::parse(raw).map_err(|err| {
         let issue = err.issues.first();
@@ -758,7 +719,6 @@ pub fn check_discovery_record(raw: &Value, context: &DiscoveryRecordContext) -> 
     problem.map_or(Ok(input), Err)
 }
 
-/// What a checked record puts on the ticket.
 pub fn recorded_discovery(input: DiscoveryRecordInput, context: &DiscoveryRecordContext, workstream_id: &str, updated_at: &str) -> ProjectTaskDiscovery {
     let recommendation = input.recommendation;
     let blocked = recommendation == DiscoveryRecommendation::Blocked;
@@ -806,7 +766,6 @@ pub fn recorded_discovery(input: DiscoveryRecordInput, context: &DiscoveryRecord
     }
 }
 
-/// What the agent is told to do once its record is on the ticket.
 pub fn discovery_record_next(status: &str) -> &'static str {
     match status {
         "proceed" => "Recorded. Continue into implementation.",
@@ -826,7 +785,6 @@ pub struct DiscoveryRequest {
     pub scope: Value,
 }
 
-/// The access request a block asks, or the choice options ask.
 pub fn discovery_request(project_task_id: &str, discovery: &ProjectTaskDiscovery) -> Option<DiscoveryRequest> {
     match discovery.status.as_str() {
         "blocked" => {
@@ -871,7 +829,6 @@ pub fn discovery_request(project_task_id: &str, discovery: &ProjectTaskDiscovery
     }
 }
 
-/// What the agent is told while its access request or choice of approach waits on the user.
 pub fn discovery_waiting(action: &str, approval_id: &str) -> String {
     let what = if action == DISCOVERY_CHOICE_ACTION { "Nobody has chosen an approach yet." } else { "Nobody has answered the access request yet." };
     format!("{what} Keep the run open: run `{DISCOVERY_WAIT_COMMAND} {approval_id}` to keep waiting.")

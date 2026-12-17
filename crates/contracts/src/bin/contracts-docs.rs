@@ -1,5 +1,3 @@
-//! Writes `tools/dev-portal/contracts.json`, or with `--check` fails when it is out of date.
-
 use std::path::PathBuf;
 
 fn main() {

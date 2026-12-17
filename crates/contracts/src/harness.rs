@@ -1,5 +1,3 @@
-//! Harnesses as observed on a machine: detection, live model catalogs, subscription usage, instances, profiles.
-
 use serde_json::{Map, Value};
 
 use crate::harness_credentials::{HarnessCredentialStatus, HarnessCredentialSummary};
@@ -45,10 +43,8 @@ pub struct HarnessModelCatalog {
     pub detail: Option<String>,
 }
 
-/// The explicit "use whatever this harness is configured with" choice.
 pub const HARNESS_DEFAULT_MODEL: &str = "default";
 
-/// True for an explicit harness-default choice, as opposed to no choice at all.
 pub fn is_harness_default_model(value: Option<&str>) -> bool {
     let raw = crate::js::trim(value.unwrap_or_default());
     if raw.is_empty() {
@@ -58,7 +54,6 @@ pub fn is_harness_default_model(value: Option<&str>) -> bool {
     tail == HARNESS_DEFAULT_MODEL || tail == "harness-default"
 }
 
-/// `<adapter>/<model>` equals the native id, defaults collapse to [`HARNESS_DEFAULT_MODEL`], empty is "not chosen".
 pub fn normalize_harness_model(value: Option<&str>, adapter: Option<&str>) -> Option<String> {
     let raw = crate::js::trim(value.unwrap_or_default());
     if raw.is_empty() {
@@ -75,7 +70,6 @@ pub fn normalize_harness_model(value: Option<&str>, adapter: Option<&str>) -> Op
     Some(raw.to_string())
 }
 
-/// The value stored on a run/lease for a choice made for `adapter`.
 pub fn qualified_harness_model(adapter: &str, value: Option<&str>) -> String {
     match normalize_harness_model(value, Some(adapter)) {
         None => String::new(),
@@ -84,7 +78,6 @@ pub fn qualified_harness_model(adapter: &str, value: Option<&str>) -> String {
     }
 }
 
-/// An empty catalog, used when a runtime old enough to predate discovery reports.
 pub fn empty_harness_model_catalog(detail: Option<&str>, status: Option<HarnessModelStatus>) -> HarnessModelCatalog {
     HarnessModelCatalog {
         status: status.unwrap_or(HarnessModelStatus::Unavailable),
