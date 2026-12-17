@@ -1,5 +1,3 @@
-//! Images are served by id so the timeline renders them without a browser object URL that dies on reload.
-
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;

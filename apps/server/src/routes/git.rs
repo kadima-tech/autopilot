@@ -1,5 +1,3 @@
-//! Outside the operator-token check: each request is authorised by its lease token.
-
 use axum::extract::{Path, Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};

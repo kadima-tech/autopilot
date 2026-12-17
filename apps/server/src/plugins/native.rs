@@ -1,5 +1,3 @@
-//! Built-in plugins whose server half is compiled in (`"server": { "runtime": "native" }`); one with nothing to handle is not listed.
-
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -20,11 +18,9 @@ pub struct WorkflowCall<'a> {
     pub event: &'a str,
     pub project_id: &'a str,
     pub payload: &'a Value,
-    /// The link, the nodes and their config.
     pub delivery: &'a Value,
 }
 
-/// Its library key is `<plugin id>.<id>`.
 pub struct NativeTool {
     pub id: &'static str,
     pub name: &'static str,
@@ -32,9 +28,7 @@ pub struct NativeTool {
     pub usage: &'static str,
     pub permission: &'static str,
     pub parameters: Value,
-    /// The agent roles it is granted to the first time it is seen.
     pub roles: &'static [&'static str],
-    /// Whether it answers `tool_available` per project.
     pub checks_availability: bool,
 }
 
@@ -75,7 +69,6 @@ pub trait NativePlugin: Sync {
         Box::pin(async move { anyhow::bail!("This plugin has no tool \"{tool_id}\".") })
     }
 
-    /// `(role, instructions)`.
     fn agents(&self) -> Vec<(String, String)> {
         Vec::new()
     }
@@ -89,7 +82,6 @@ pub trait NativePlugin: Sync {
     }
 }
 
-/// `notified`: the method changed the board.
 pub struct TrackerAnswer {
     pub result: Value,
     pub notified: bool,
@@ -102,20 +94,15 @@ impl TrackerAnswer {
 }
 
 pub trait NativeTracker: Sync {
-    /// The `project_integrations.provider` its connections are stored under.
     fn provider(&self) -> &'static str;
     fn label(&self) -> &'static str;
-    /// How its ticket is named in a refusal ("The Linear ticket").
     fn ticket_noun(&self) -> &'static str;
-    /// Whether cards from no tracker follow it.
     fn governs_local_cards(&self) -> bool {
         false
     }
 
-    /// The public config and whether it is configured; `Err` when the config does not parse.
     fn view(&self, raw: &Value) -> Result<(Value, bool), String>;
 
-    /// `None` means connected exactly when configured; a revocable credential reads the stored `needs_reauth` marker here.
     fn auth(&self, _raw: &Value, _status: &serde_json::Map<String, Value>, _now_ms: f64) -> Option<ProjectIntegrationAuth> {
         None
     }
@@ -125,19 +112,16 @@ pub trait NativeTracker: Sync {
         None
     }
 
-    /// Fills in any credential kept outside the project row, so the view reports the connection the project will actually use.
     fn with_shared_credential<'a>(&'a self, _db: &'a sqlx::PgPool, raw: serde_json::Map<String, Value>) -> BoxFuture<'a, serde_json::Map<String, Value>> {
         Box::pin(async move { raw })
     }
 
-    /// A method it does not have fails as `It has no <method>`.
     fn call<'a>(&'a self, reach: &'a Reach<'a>, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<TrackerAnswer, CallError>>;
 }
 
 pub trait NativeForge: Sync {
     fn descriptor(&self) -> Forge;
 
-    /// `method` is a dotted path (`ci.runs`); one it does not have fails as `It has no <method>`.
     fn call<'a>(&'a self, reach: &'a Reach<'a>, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value, CallError>>;
 }
 
@@ -155,7 +139,6 @@ pub async fn project_node(db: &sqlx::PgPool, project_id: &str, agent: &str) -> R
     Ok(view.workflow.nodes.into_iter().find(|node| autopilot_contracts::workflow_events::node_agent_ref(node) == Some(agent)))
 }
 
-/// The same rows an installed plugin's `host.storage` writes.
 pub struct NativeStorage<'a> {
     pub db: &'a sqlx::PgPool,
     pub plugin_id: &'a str,
@@ -178,7 +161,6 @@ impl NativeStorage<'_> {
         self.call("storage.delete", serde_json::json!({ "collection": collection, "key": key })).await.map(drop)
     }
 
-    /// Ordered by key.
     pub async fn list(&self, collection: &str) -> Result<Vec<(String, Value)>> {
         let rows = self.call("storage.list", serde_json::json!({ "collection": collection })).await?;
         Ok(rows
@@ -200,7 +182,6 @@ pub fn native_tracker(provider: &str) -> Option<&'static dyn NativeTracker> {
     NATIVE.iter().flat_map(|plugin| plugin.trackers()).find(|tracker| tracker.provider() == provider)
 }
 
-/// In or out of effect.
 pub fn native_tracker_providers() -> Vec<&'static str> {
     NATIVE.iter().flat_map(|plugin| plugin.trackers()).map(|tracker| tracker.provider()).collect()
 }

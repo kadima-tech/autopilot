@@ -15,12 +15,10 @@ pub fn is_generated(text: &str) -> bool {
     id || timestamp
 }
 
-/// Numbers compare by value, and with `mask` generated ids and timestamps compare as equal.
 pub fn normalize(value: &Value, mask: bool) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),
         Value::String(text) if mask && is_generated(text) => json!("<generated>"),
-        // A credential store key embeds its server's id (`mcp:pmcp_…:TOKEN`).
         Value::String(text) if mask && text.split(':').any(is_generated) => {
             json!(text.split(':').map(|part| if is_generated(part) { "<generated>" } else { part }).collect::<Vec<_>>().join(":"))
         }
@@ -34,7 +32,6 @@ pub fn normalize(value: &Value, mask: bool) -> Value {
                         let mut parts: Vec<_> = citation.split(" · ").collect();
                         let date = *parts.get(3)?;
                         chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-                        // Keep checking the date against the row; only its generated value varies.
                         if let Some(assessed) = map.get("assessedAt").and_then(Value::as_str).filter(|at| is_generated(at)) {
                             assert_eq!(date, &assessed[..10], "a memory citation must use its assessment date");
                         }
@@ -51,7 +48,6 @@ pub fn normalize(value: &Value, mask: bool) -> Value {
     }
 }
 
-/// `PARITY_RECORD=rust` rewrites the recordings; `PARITY_RECORD_GROUPS=a,b` limits that to those groups.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
     Verify,
@@ -74,7 +70,6 @@ pub fn fixture(group: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/parity/{group}.json"))
 }
 
-/// `os` and `arch` of `rt_local`, masked as `<host>` so a recording made on one machine holds on another.
 pub fn is_host_platform(object: &serde_json::Map<String, Value>, key: &str) -> bool {
     (key == "os" || key == "arch") && object.get("id").and_then(Value::as_str) == Some("rt_local")
 }
@@ -101,7 +96,6 @@ impl<'a> Check<'a> {
                 let path = fixture(group);
                 let text = std::fs::read_to_string(&path)
                     .unwrap_or_else(|err| panic!("{}: {err}; record it with PARITY_RECORD=rust", path.display()));
-                // Generated dates also appear inside memory citations.
                 let mut entries: Vec<Value> = serde_json::from_str(&text).unwrap();
                 for entry in &mut entries {
                     entry["request"] = normalize(&entry["request"], true);

@@ -1,5 +1,3 @@
-//! What a step runs is read from the project's playbook, never from the request.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};

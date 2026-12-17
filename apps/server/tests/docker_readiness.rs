@@ -1,5 +1,3 @@
-//! A computer without working Docker is not leased the workstreams of a project whose compose file declares services.
-
 mod support;
 
 use serde_json::{json, Value};

@@ -18,7 +18,6 @@ use crate::domain::planning_actions::Planning;
 use crate::http::{json_response, ok, ApiError, ApiResult, JsonBody, BODY_LIMIT};
 use crate::state::AppState;
 
-/// A refusal or invalid input is a 400; anything else is a failure, a 500.
 fn failed(err: anyhow::Error) -> ApiError {
     match err.downcast_ref::<McpRefusal>() {
         Some(refusal) => ApiError::bad_request(refusal.0.clone()),
@@ -83,7 +82,6 @@ async fn revoke_grant(State(state): State<AppState>, Path((id, project_id)): Pat
     Ok(ok(&json!({ "ok": true })))
 }
 
-/// Blank filters are ignored.
 async fn list_calls(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
     let filter = |name: &str| {
         query.get(name).map(|value| autopilot_contracts::js::trim(value).to_string()).filter(|value| !value.is_empty())

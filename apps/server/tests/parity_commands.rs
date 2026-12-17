@@ -93,7 +93,6 @@ async fn vault_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     send(&mut check, "harness.vault.save", json!({ "recoveryWrap": recovery_wrap("c2FsdA"), "recipients": [] })).await;
     send(&mut check, "harness.vault.save", json!({ "recoveryWrap": good_wrap, "recipients": [recipient("runtime", "rt_vault", json!("rtfp-vault"))] })).await;
-    // The device is approved but holds no copy yet, so a secret would not reach it.
     send(&mut check, "harness.credential.save", claude.clone()).await;
     send(
         &mut check,
@@ -138,7 +137,6 @@ async fn vault_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     send(&mut check, "project.vault.file.remove", json!({ "projectId": "proj_notes", "fileId": second_id })).await;
     send(&mut check, "project.vault.file.remove", json!({ "projectId": "proj_notes", "fileId": second_id })).await;
 
-    // Known ids, so a refusal naming a stored row reads the same on both sides.
     let valid = ciphertext("Y2lwaGVy").to_string();
     run(db, &[
         "update harness_credentials set id = 'hcred_vault' where profile_id = 'prof_vclaude'",

@@ -1,5 +1,3 @@
-//! "Not installed" is a state, not a 404.
-
 use axum::extract::State;
 use axum::routing::get;
 use axum::Router;

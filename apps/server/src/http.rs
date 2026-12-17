@@ -24,9 +24,6 @@ pub fn ok(value: &impl Serialize) -> Response {
     json_response(StatusCode::OK, value)
 }
 
-/// `{ ok: false, error }`, the shape every API error has. A credential an
-/// error happens to quote (a vendor's echo, a failed command line) never
-/// leaves in it ([`redact_credentials`]).
 pub fn error(status: StatusCode, message: &str) -> Response {
     json_response(status, &json!({ "ok": false, "error": redact_credentials(message, &[]) }))
 }
@@ -104,7 +101,6 @@ pub fn query_project_id(query: &std::collections::HashMap<String, String>) -> Op
     query.get("projectId").map(|value| autopilot_contracts::js::trim(value).to_string()).filter(|value| !value.is_empty())
 }
 
-/// No body is `null`, never an error.
 pub struct JsonBody(pub Value);
 
 impl<S: Send + Sync> FromRequest<S> for JsonBody {
@@ -122,5 +118,4 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
     }
 }
 
-/// Attachments travel inline.
 pub const BODY_LIMIT: usize = 24 * 1024 * 1024;

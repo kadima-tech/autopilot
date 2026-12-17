@@ -1,5 +1,3 @@
-//! Public: a call is allowed only while the bearer token's lease holds a live grant for the tool.
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;

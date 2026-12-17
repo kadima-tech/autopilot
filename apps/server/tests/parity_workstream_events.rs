@@ -146,7 +146,6 @@ async fn projected(db: &sqlx::PgPool, id: &str, prefix: &str) -> Value {
             "select type, payload, actor_id, run_id, chat_surface, chat_id, turn_id from events where workstream_id = '{id}' order by seq"
         )).await,
     });
-    // An item's id derives from its dedupe key, which carries the prefix.
     let mut rows = rows;
     for item in rows["attention"].as_array_mut().unwrap() {
         assert_eq!(item["id"].as_str().unwrap(), attention_id(item["dedupe_key"].as_str().unwrap()), "{item}");
@@ -155,7 +154,6 @@ async fn projected(db: &sqlx::PgPool, id: &str, prefix: &str) -> Value {
     serde_json::from_str(&rows.to_string().replace(prefix, "P")).unwrap()
 }
 
-/// Ids carry the prefix `P`, so the two workstreams never share a key.
 fn scenarios(p: &str) -> Vec<(&'static str, Vec<Vec<Value>>)> {
     let e = |kind: &str, payload: Value| json!({ "type": kind, "payload": payload });
     let r = |n: u8| format!("{p}_r{n}");

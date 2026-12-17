@@ -1,10 +1,7 @@
-//! Compiles in every `plugins/*/plugin.json` and its `definition.json`, so the binary needs no checkout.
-
 use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
-    // Read at run time, not via `env!`: another checkout may share the target directory.
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR for build scripts");
     let plugins = Path::new(&manifest_dir).join("../../plugins").canonicalize().expect("plugins/ exists");
     println!("cargo:rerun-if-changed={}", plugins.display());

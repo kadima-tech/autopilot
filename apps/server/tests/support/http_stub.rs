@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// `(status, body)` for `(method, target, body)`; a body starting with `{` or `[` is sent as JSON.
 pub type Answer = fn(&str, &str, &str) -> (u16, String);
 
 pub struct Stub {
@@ -18,7 +17,6 @@ impl Stub {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    /// Every request so far as `{ method, target, body }`, the body parsed when it is JSON.
     pub fn received(&self) -> Vec<Value> {
         self.received.lock().unwrap().clone()
     }

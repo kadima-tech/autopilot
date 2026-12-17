@@ -1,5 +1,3 @@
-//! Device codes are short-lived and per-user, so the flows live in process memory, not the database.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -120,7 +118,6 @@ fn token_config(granted: &Granted, login: Option<&str>, now_ms: f64) -> Map<Stri
         "oauthLogin": login,
         "oauthScopes": granted.scopes,
         "oauthConnectedAt": js::iso_from_ms(now_ms),
-        // A GitHub App user token expires; without these the stored token would be retried until GitHub answered "Bad credentials".
         "oauthExpiresAt": at(granted.expires_in),
         "oauthRefreshToken": granted.refresh_token,
         "oauthRefreshTokenExpiresAt": at(granted.refresh_token_expires_in),
@@ -175,7 +172,6 @@ impl OAuth<'_> {
         };
         let existing = integration.as_ref().map(|row| config_object(row.get("config").unwrap_or(&Value::Null))).unwrap_or_default();
         let merged = config.map_or_else(|| existing.clone(), |config| merge_integration_config(&existing, config));
-        // Validate the form first, so a malformed repository is a save error rather than a token for nothing.
         let parsed = parse_config(&Value::Object(merged.clone()), self.env)?;
         let settings = parse_oauth_settings(self.env, Some(&parsed.api_base_url))?;
         let reply = post_form(self.http, format!("{}/login/device/code", settings.base_url), &[("client_id", &settings.client_id), ("scope", &settings.scope)]).await?;
@@ -240,7 +236,6 @@ impl OAuth<'_> {
         Ok(json!({ "state": "complete", "login": login, "scopes": granted.scopes, "integration": view }))
     }
 
-    /// The credential belongs to the GitHub account; the project row keeps only its repository settings.
     async fn store_token(&self, flow: &Flow, granted: &Granted, login: Option<&str>) -> Result<String, String> {
         save_account(self.db, &flow.api_base_url, &token_config(granted, login, self.now_ms)).await.map_err(|err| err.message)?;
         let config = without_credential(&flow.config);
@@ -265,7 +260,6 @@ impl OAuth<'_> {
         if let Some(id) = &flow.integration_id {
             return update(id.clone(), config).await?.ok_or_else(|| "The integration was removed before authorization completed".to_string());
         }
-        // A connection created while the browser flow was open is updated, not duplicated.
         if let Some(raced) = one(self.db, FIRST_GITHUB, &[&flow.project_id]).await? {
             let mut merged = config_object(raced.get("config").unwrap_or(&Value::Null));
             merged.extend(config.clone());
@@ -284,7 +278,6 @@ impl OAuth<'_> {
         created.ok_or_else(|| "Could not save the GitHub Issues connection".to_string())
     }
 
-    /// The browser never sends a repository string (or a token) itself.
     pub async fn list_repositories(&self, project_id: &str, integration_id: Option<&str>, query: Option<&str>) -> Result<RepositoryList, super::api::GithubError> {
         let error = |message: &str| super::api::GithubError::new(message);
         let integration = match integration_id {
@@ -313,7 +306,6 @@ impl OAuth<'_> {
         }
     }
 
-    /// Without its token.
     pub async fn account(&self) -> Result<Value, String> {
         let Some(account) = load_account(self.db, GITHUB_API_URL).await.map_err(|err| err.message)? else { return Ok(Value::Null) };
         let config = parse_config(&Value::Object(account), self.env)?;

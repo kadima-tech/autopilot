@@ -1,5 +1,3 @@
-//! The CI plugin (`autopilot.ci-responder`): detects red CI, deduplicates and dispatches; the workflow decides whether anything happens.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -21,15 +19,12 @@ use crate::domain::providers::parse_repo_slug;
 use crate::domain::workflow_dispatch::{builtin_agent, deliver_workflow_event, open_engineering, WorkflowEvent};
 use crate::plugin_host::PluginHost;
 
-/// Installing the plugin does not add its node.
 pub const CI_PLUGIN_ID: &str = "autopilot.ci-responder";
-/// The CI fix node of workflows saved before Engineering took `ci.status_changed` itself.
 pub const CI_AGENT: &str = "autopilot.ci-responder/fix";
 pub const CI_MAIN_TRIGGER: &str = "autopilot.ci-responder/main";
 pub const CI_ATTEMPTS_OPTION: &str = "ci-attempts";
 pub const CI_STATUS_EVENT: &str = "ci.status_changed";
 pub const CI_RESPONDER_ACTOR: &str = "ci-responder";
-/// `CI_RESPONDER_POLL_MS` overrides it; `0` turns the poll off.
 pub const CI_POLL_MS: u64 = 15 * 60 * 1000;
 
 const WATCHES: &str = "watches";
@@ -52,12 +47,10 @@ pub fn ci_poll_interval_ms(raw: Option<&str>) -> u64 {
     }
 }
 
-/// One reading of a branch head: `failed`, `passed`, `running` or `pending`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CiSignal {
     pub status: String,
     pub sha: String,
-    /// `{ id, name, conclusion, url, log }`.
     pub runs: Vec<Value>,
 }
 
@@ -65,7 +58,6 @@ fn signal_status(status: &str) -> bool {
     matches!(status, "failed" | "passed" | "running" | "pending")
 }
 
-/// A skipped or cancelled rollup is neither failed nor passed.
 pub fn signal_from_scope(scope: &Value) -> Option<CiSignal> {
     let status = scope.get("status").and_then(Value::as_str).filter(|status| signal_status(status))?;
     let runs = scope
@@ -112,7 +104,6 @@ pub fn logs_from_detail(detail: &Value) -> Option<String> {
     (!jobs.is_empty()).then(|| jobs.join("\n\n"))
 }
 
-/// A green or failed head wins; a webhook failure is kept while the head is still running.
 pub fn combine_signals(webhook: Option<CiSignal>, read: Option<CiSignal>) -> Option<CiSignal> {
     if read.as_ref().is_some_and(|read| read.status == "passed" || read.status == "failed") {
         return read;
@@ -134,7 +125,6 @@ pub struct Flight {
     pub task_id: String,
     pub workstream_id: Option<String>,
     pub sha: String,
-    /// `ended` once the workstream finished while the branch was still red.
     pub phase: String,
 }
 
@@ -246,7 +236,6 @@ pub struct BriefInput<'a> {
     pub runs: &'a [Value],
     pub escalated: bool,
     pub culprit: Option<&'a MergeCulprit>,
-    /// No merge explains the red head, so no fix is started.
     pub unattributed: bool,
 }
 
@@ -304,7 +293,6 @@ pub fn branch_escalation_brief(title: &str, branch: &str, sha: &str, workstream_
     (title_clip(format!("Needs you: {title} CI is still red ({})", short(sha))), clip(&objective, OBJECTIVE_CHARS))
 }
 
-/// A success asks for a fresh read; it is not proof the branch is green.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HookNotice {
     Ignore,
@@ -434,7 +422,6 @@ pub fn attribution_from(configs: &[Option<&Value>]) -> CiAttribution {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CiTarget {
-    /// One fix in flight per key.
     pub key: String,
     pub project_id: String,
     pub repository_id: String,
@@ -478,7 +465,6 @@ pub fn ci_status_payload(target: &CiTarget, signal: &CiSignal) -> Value {
 pub struct OpenedWork {
     pub task_id: Option<String>,
     pub workstream_id: Option<String>,
-    /// `started`, `approval`, `already_running` or `refused`.
     pub state: String,
     pub message: String,
 }
@@ -507,7 +493,6 @@ pub struct FixWork {
     pub node_id: Option<String>,
 }
 
-/// It does not start an engineer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersonWork {
     pub project_id: String,
@@ -643,9 +628,7 @@ pub struct BranchFailure {
     pub repository_id: String,
     pub branch: String,
     pub title: String,
-    /// The Engineering node it is published from.
     pub node_id: String,
-    /// How many times it is sent on (the node's `ci-attempts`).
     pub attempts: u32,
 }
 
@@ -673,7 +656,6 @@ pub enum BranchAction {
     Ignore,
 }
 
-/// One failing commit goes back to the engineer once; after `max` sends the next new failure goes to a person, once.
 pub fn decide_branch(signal: Option<&CiSignal>, watch: &BranchWatch, max: u32) -> BranchAction {
     let Some(signal) = signal.filter(|signal| signal.status == "failed") else { return BranchAction::Ignore };
     if signal.sha.trim().is_empty() || watch.sha.as_deref() == Some(signal.sha.as_str()) {
@@ -757,7 +739,6 @@ pub fn pull_request_ci_payload(workstream_id: &str, task_id: Option<&str>, numbe
     })
 }
 
-/// Publishing needs no CI plugin; with no link out of Engineering nothing is sent.
 pub async fn on_pull_request_ci(reach: &Reach<'_>, workstream_id: &str, passed: bool) -> Result<()> {
     let row = sqlx::query(
         "select w.project_id, w.project_task_id, w.pr_number::bigint as pr_number, w.pr_url, w.branch, w.archived, r.remote_url, p.configuration
@@ -789,7 +770,6 @@ pub async fn on_pull_request_ci(reach: &Reach<'_>, workstream_id: &str, passed: 
 
 pub struct Live<'a> {
     pub reach: &'a Reach<'a>,
-    /// False for a CI fix node saved before Engineering took `ci.status_changed`; it hands on along `ticket.ready`.
     pub direct: bool,
 }
 
@@ -829,7 +809,6 @@ impl Live<'_> {
         signal_from_scope(&scope)
     }
 
-    /// The first three runs only.
     async fn attach_logs(&self, repository_id: &str, runs: Vec<Value>) -> Vec<Value> {
         let Ok(Some((forge, target, _))) = self.ci_source(repository_id).await else { return runs };
         let mut enriched = Vec::with_capacity(runs.len());
@@ -1195,7 +1174,6 @@ fn truthy(value: Option<&Value>) -> bool {
     autopilot_contracts::js::truthy(value)
 }
 
-/// JavaScript `String(value)`.
 fn js_string(value: Option<&Value>) -> String {
     autopilot_contracts::js::to_string(value).unwrap_or_default()
 }
@@ -1319,7 +1297,6 @@ mod tests {
         }
     }
 
-    /// A distinct key per test, so the per-key lock is not shared between tests.
     fn keyed(key: &str) -> CiTarget {
         CiTarget { key: key.into(), ..target() }
     }

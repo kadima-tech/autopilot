@@ -62,7 +62,6 @@ async fn seed(db: &PgPool) {
     .await;
 }
 
-/// Running turns for the tools' tokens, written once the control plane runs: a boot fails running turns.
 async fn turns(db: &PgPool) {
     run(
         db,

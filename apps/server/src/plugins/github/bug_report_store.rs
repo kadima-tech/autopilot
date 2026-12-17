@@ -1,5 +1,3 @@
-//! Issues are public, so screenshots live in a private store; wire contract in docs/bug-report-store.md.
-
 use autopilot_contracts::js;
 use serde_json::{json, Value};
 
@@ -8,14 +6,12 @@ use crate::domain::ticket_images::ImageRequest;
 
 pub const STORE_PATH: &str = "/v1/bug-reports/screenshots";
 
-/// The base URL has no trailing slash; only reading needs the read key.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BugReportStore {
     pub url: Option<String>,
     pub read_key: Option<String>,
 }
 
-/// An `http:` URL is accepted only for a loopback host.
 pub fn store_from_env(url: Option<&str>, read_key: Option<&str>) -> BugReportStore {
     let raw = js::trim(url.unwrap_or_default()).trim_end_matches('/').to_string();
     let read_key = Some(js::trim(read_key.unwrap_or_default()).to_string()).filter(|key| !key.is_empty());
@@ -42,7 +38,6 @@ fn store_origin(raw: &str) -> Option<url::Origin> {
     (url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url))).then(|| url.origin())
 }
 
-/// A URL the store answered with is used only when it is a screenshot under the store's own base URL.
 fn is_store_screenshot_url(raw: &str, base: &str) -> bool {
     let (Some(origin), Ok(base), Ok(url)) = (store_origin(base), url::Url::parse(base), url::Url::parse(raw)) else { return false };
     let prefix = format!("{}{STORE_PATH}/", base.path().trim_end_matches('/'));
@@ -68,7 +63,6 @@ pub async fn submit(http: &dyn Http, store: &BugReportStore, repository: &str, t
     Ok((id, url))
 }
 
-/// The read key is sent nowhere else; `None` for any other URL, or without a key.
 pub fn image_request(raw: &str, store: &BugReportStore) -> Option<ImageRequest> {
     let (base, key) = (store.url.as_deref()?, store.read_key.as_deref()?);
     is_store_screenshot_url(raw, base).then(|| ImageRequest { url: raw.to_string(), headers: vec![("authorization".into(), format!("Bearer {key}")), ("accept".into(), "image/*".into())] })

@@ -206,7 +206,6 @@ async fn transcript() -> Vec<Value> {
 
     let design = |extra: Value| with(&with(&fence(&lease), json!({ "surface": "design" })), extra);
     worker.send(design(json!({ "type": "heartbeat" }))).await;
-    // A worker's frames are handled concurrently, so each waits for the one before.
     for (event, stored) in [
         (json!({ "type": "agent.message", "payload": { "text": "Sketching" } }), 3),
         (json!({ "type": "run.progress", "payload": { "message": "Drafting the brief" } }), 4),

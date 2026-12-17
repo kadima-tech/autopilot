@@ -13,7 +13,6 @@ use crate::domain::memory;
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
 
-/// Every failure answers `{ ok: false, error }` with the status its message implies.
 fn status_for(message: &str) -> StatusCode {
     let lower = message.to_lowercase();
     if lower.contains("not found") {
@@ -108,7 +107,6 @@ async fn workstream_context(State(state): State<AppState>, Path(id): Path<String
     Ok(ok(&json!({ "ok": true, "context": context })))
 }
 
-/// A candidate learning, never a durable memory.
 async fn propose_candidate(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let body = if body.is_null() { json!({}) } else { body };
     let token = super::agent_tools::bearer(&headers).unwrap_or_else(|| js::trim(&js::to_string(body.get("token")).unwrap_or_default()).to_string());

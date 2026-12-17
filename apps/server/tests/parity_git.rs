@@ -9,7 +9,6 @@ use support::parity::{rows_json, Check};
 use autopilot_server::domain::repo_manager::with_mirror_lock;
 use support::{start, Database, Server, TOKEN};
 
-/// What `ensure_mirror_config` leaves, so the mirror is answered without a write.
 fn configure_mirror(mirror: &Path) {
     git(mirror, &["config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
     for (key, value) in [
@@ -144,7 +143,6 @@ async fn seed(db: &sqlx::PgPool, data_dir: &Path, root: &Path, repos: &Repos) {
         .execute(db)
         .await
         .unwrap();
-    // id, repo, branch, base, status, repo_ready, mode, external, fork point
     type Ws<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, &'a str, bool, Option<&'a str>, Option<&'a str>, Option<&'a str>);
     let workstreams: [Ws; 19] = [
         ("ws_feature", Some("repo_m"), "ws/feature", "main", "queued", true, None, None, None),
@@ -241,7 +239,6 @@ async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> 
     ] {
         steps.read(&format!("/api/workstreams/{id}/diff")).await;
     }
-    // Made after the clone, so the next read fetches the branch and its base from the remote.
     git(source, &["checkout", "-q", "-b", "later-base", "main"]);
     commit(source, "l.txt", "l\n", "a later base");
     git(source, &["checkout", "-q", "-b", "ws/late"]);
@@ -313,7 +310,6 @@ async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Pat
         .await
         .unwrap();
     }
-    // The hub may expire `lease_exp` at any moment; that is not the git endpoint's doing.
     let lease_rows = "select id, status, epoch, expires_at, git from leases where id <> 'lease_exp' order by id";
     let leases_before = rows_json(db, lease_rows).await;
 

@@ -26,12 +26,10 @@ pub(super) fn bearer(headers: &HeaderMap) -> Option<String> {
     header.strip_prefix("Bearer ").map(|token| js::trim(token).to_string())
 }
 
-/// A bearer header, or `token` in the body for simple clients.
 pub(super) fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
     bearer(headers).unwrap_or_else(|| body.get("token").and_then(Value::as_str).map(|token| js::trim(token).to_string()).unwrap_or_default())
 }
 
-/// A refusal naming the token is a 401, any other a 400.
 fn answer(result: anyhow::Result<ToolAnswer>) -> ApiResult {
     let answer = result?;
     let status = match &answer {
@@ -134,7 +132,6 @@ async fn investigate(State(state): State<AppState>, Path(op): Path<String>, head
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
-/// Only the run token's own refusals are a 401: a credential's name often says "token".
 async fn credential_file(state: &AppState, headers: &HeaderMap, op: &str, body: Map<String, Value>, approval_id: Option<String>) -> ApiResult {
     use crate::domain::credential_files;
     let finished = "The run has already finished; nothing was written";
@@ -191,7 +188,6 @@ async fn forge_access(State(state): State<AppState>, headers: HeaderMap, JsonBod
     }
 }
 
-/// One dispatcher for clients that model tools as a name and arguments.
 async fn dispatch(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let body = object(body);
     let name = autopilot_contracts::js::to_string(body.get("tool").filter(|tool| !tool.is_null()).or_else(|| body.get("name")))

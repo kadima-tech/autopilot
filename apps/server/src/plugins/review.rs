@@ -1,5 +1,3 @@
-//! The review plugin (`autopilot.review`): a worker turn reviews a pull request and the router (`review_route`) acts on its verdict.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
@@ -17,27 +15,22 @@ use crate::domain::workflow_dispatch::{deliver_workflow_event_on, return_to_engi
 use crate::plugin_host::Provider;
 
 pub const REVIEW_PLUGIN_ID: &str = "autopilot.review";
-/// Installing the plugin does not add this node.
 pub const REVIEW_AGENT: &str = "autopilot.review/agent";
 const REVIEW_SUBSCRIBES: [&str; 3] = ["pr.opened", "pr.updated", "ci.status_changed"];
 
-/// Node options start off, so a project that has not opted in keeps merging and re-running engineering as a person's step.
 pub const AUTO_MERGE_OPTION: &str = "auto-merge";
 pub const RETRIGGER_OPTION: &str = "retrigger";
 pub const MAX_ROUNDS_OPTION: &str = "max-rounds";
 pub const DEFAULT_MAX_ROUNDS: i64 = 3;
 
 const POLICY: &str = "policies";
-/// Keyed by `<project>:<package>`.
 const ROUNDS: &str = "rounds";
 const LOG: &str = "log";
 const PENDING: &str = "pending";
-/// Keyed by `<project>:<package>`; a CI status names no files, so its package is classified from these.
 const PATHS: &str = "paths";
 const LOG_LIMIT: usize = 100;
 const DIFF_CHARS: usize = 12_000;
 
-/// What the worker must write to `verdict.json`.
 const REVIEW_VERDICT_INSTRUCTIONS: [&str; 4] = [
     "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout (it is the pull request's head), run the project's tests and build, read git history, and check the pull request's CI with the forge's read-only commands (`gh pr view`, `gh pr checks`, `gh run view`) when it is installed. Commands run without asking, including test suites, process and port inspection and starting the app or a preview stack; only a short list of restricted operations is refused (installing for the whole computer, writing outside your checkout, reading stored credentials, deploying, and changing the repository or the forge). The objective's diff may be truncated; your checkout has all of it.",
     r#"Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes"|"blocked","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}."#,
@@ -45,15 +38,11 @@ const REVIEW_VERDICT_INSTRUCTIONS: [&str; 4] = [
     r#"Use "blocked" only when access you need is missing, such as a computer, a credential or a service you could not reach (name each one in the summary). A refused command is not that: its refusal names the rule and another route, so take that route. Do not request changes for what you could not check; request changes only for what you verified is wrong."#,
 ];
 
-/// What a review that could not verify something for want of access is told apart by.
 const BLOCKED_OUTCOME: &str = "blocked";
 
-/// What the project's review node asks the workflow to do on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReviewSettings {
-    /// Merge an approved change when CI is green and it is mergeable.
     pub auto_merge: bool,
-    /// Start another engineering run when a review requests changes.
     pub retrigger: bool,
     pub max_rounds: i64,
 }
@@ -86,7 +75,6 @@ pub struct Emission {
     pub kind: &'static str,
     pub source_node_id: Option<String>,
     pub payload: Value,
-    /// The decision record and a request for changes name no workstream themselves.
     pub workstream_id: Option<String>,
 }
 
@@ -115,13 +103,10 @@ pub trait ReviewPorts: Sync {
     fn enqueue<'a>(&'a self, project_id: &'a str, turn: PreparedTurn) -> BoxFuture<'a, Result<String, String>>;
     fn emit<'a>(&'a self, project_id: &'a str, emission: Emission) -> BoxFuture<'a, Result<Vec<Value>>>;
     fn returns_to_engineering<'a>(&'a self, project_id: &'a str, source_node_id: Option<&'a str>) -> BoxFuture<'a, Result<bool>>;
-    /// True when the ticket moved.
     fn board<'a>(&'a self, project_id: &'a str, payload: &'a Value, status: BoardStatus) -> BoxFuture<'a, Result<bool>>;
-    /// The board ticket's title and objective, else the workstream's.
     fn ticket<'a>(&'a self, project_id: &'a str, payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>>;
     fn settings<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<ReviewSettings>>;
     fn ci<'a>(&'a self, payload: &'a Value) -> BoxFuture<'a, Option<PackageCi>>;
-    /// Merges only when mergeable and nothing the project asked for is still waiting, as the Merge button does.
     fn integrate<'a>(&'a self, workstream_id: &'a str) -> BoxFuture<'a, Result<Option<String>, String>>;
     fn retrigger<'a>(&'a self, workstream_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>>;
     fn note<'a>(&'a self, workstream_id: &'a str, event: Value) -> BoxFuture<'a, Result<()>>;
@@ -157,7 +142,6 @@ fn package_of(id: &str, payload: &Value) -> WorkPackage {
     WorkPackage { id: id.to_string(), title: text(payload, "title"), paths: paths_of(payload), ci: ci_of(payload) }
 }
 
-/// On `ci.status_changed` the router keeps the previous verdict.
 pub fn signal_from_workflow_event(event: &str, payload: &Value) -> Result<ReviewSignal, String> {
     let id = text(payload, "id").or_else(|| text(payload, "packageId")).ok_or("A review event needs a package id.")?;
     let package = package_of(&id, payload);
@@ -205,7 +189,6 @@ fn ticket_text(payload: &Value, linked: Option<String>) -> String {
     }
     let mut seen = Vec::new();
     for part in std::mem::take(&mut parts) {
-        // The ticket repeats the title the event carried.
         if seen.iter().any(|earlier: &String| earlier.contains(&part)) {
             continue;
         }
@@ -220,7 +203,6 @@ fn ticket_text(payload: &Value, linked: Option<String>) -> String {
     }
 }
 
-/// Does not wait for a verdict.
 async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, project_id: &str, payload: &Value) -> Result<PreparedTurn, String> {
     let (diff, _) = ports.read(project_id, payload).await?;
     let linked = ports.ticket(project_id, payload).await.map_err(|error| error.to_string())?;
@@ -233,7 +215,6 @@ async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, p
     })
 }
 
-/// A review that lacked access to verify leaves the package with a person, not with engineering.
 fn blocked_on_access(record: ReviewDecisionRecord, why: &str) -> ReviewDecisionRecord {
     ReviewDecisionRecord {
         state: ReviewState::HumanReview,
@@ -246,7 +227,6 @@ fn blocked_on_access(record: ReviewDecisionRecord, why: &str) -> ReviewDecisionR
     }
 }
 
-/// Why a finished turn could not verify the change, when the worker said it was blocked; a refused command alone never makes it so.
 fn access_blocked(result: &Value) -> Option<String> {
     let output = result.get("output").unwrap_or(&Value::Null);
     if output.get("outcome").and_then(Value::as_str) != Some(BLOCKED_OUTCOME) {
@@ -258,7 +238,6 @@ fn access_blocked(result: &Value) -> Option<String> {
     Some(format!("{summary}{denied}"))
 }
 
-/// Any failure leaves the package with a person and claims no merge.
 fn person_has_it(record: ReviewDecisionRecord, error: &str) -> ReviewDecisionRecord {
     ReviewDecisionRecord {
         state: ReviewState::HumanReview,
@@ -274,14 +253,12 @@ fn person_has_it(record: ReviewDecisionRecord, error: &str) -> ReviewDecisionRec
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReviewRound {
     pub workstream: String,
-    /// The `<project>:<package>` the rounds are counted under.
     pub key: String,
     pub round: i64,
     pub max: i64,
     pub message: String,
 }
 
-/// `None` at the round limit, after handing the review to a person.
 async fn plan_round(ports: &impl ReviewPorts, workstream: Option<&str>, key: &str, settings: &ReviewSettings, record: &mut ReviewDecisionRecord, body: &str) -> Result<Option<ReviewRound>, String> {
     let Some(workstream) = workstream else { return Err("The review names no workstream, so engineering cannot be re-run automatically.".into()) };
     let used = number_of(Some(&ports.get(ROUNDS, key).await.map_err(|error| error.to_string())?)).unwrap_or(0);
@@ -309,7 +286,6 @@ async fn count_round(ports: &impl ReviewPorts, round: &ReviewRound, action: &str
     ports.note(&round.workstream, automated(action, message, Some((round.round, round.max)))).await
 }
 
-/// For a node whose retrigger setting is on but no link returns the review to Engineering.
 async fn retrigger_round(ports: &impl ReviewPorts, round: &ReviewRound) -> Result<(), String> {
     ports.retrigger(&round.workstream, &round.message).await?;
     let message = format!("The review requested changes, so engineering runs again on this workstream with the review's comments (automatic round {} of {}).", round.round, round.max);
@@ -370,7 +346,6 @@ async fn settle(
         if let Some(verdict) = verdict {
             let mut package = package_of(&record.package_id, payload);
             if verdict.outcome == VerdictOutcome::Approve && policy.auto_merge {
-                // The event carries no CI; the merge waits on what the forge says now.
                 if let Some(ci) = ports.ci(payload).await {
                     package.ci = Some(ci);
                 }
@@ -387,7 +362,6 @@ async fn settle(
                     workstream_id: None,
                     payload: json!({ "id": record.package_id, "paths": paths_of(payload), "title": format!("Address review on {}", record.package_id), "objective": body, "reason": "request_changes" }),
                 });
-                // Without a link back to Engineering, the node's retrigger setting is the way back.
                 let linked = ports.returns_to_engineering(project_id, source_node_id).await.map_err(|error| error.to_string())?;
                 if linked || settings.retrigger {
                     if let Some(round) = plan_round(ports, workstream.as_deref(), &key, settings, &mut record, &body).await? {
@@ -400,7 +374,6 @@ async fn settle(
                 }
             } else if verdict.outcome == VerdictOutcome::Approve {
                 ports.delete(ROUNDS, &key).await.map_err(|error| error.to_string())?;
-                // A forge that cannot comment does not hold the merge.
                 if let Ok((_, change)) = ports.read(project_id, payload).await {
                     if let Err(error) = ports.comment(&change, &approval_comment(verdict)).await {
                         ports.log(&format!("{}: the approval could not be posted: {error}", record.package_id));
@@ -444,7 +417,6 @@ async fn settle(
     }
 }
 
-/// A project merges on its own only when both its policy and the node's `auto-merge` allow it.
 async fn read_policy(ports: &impl ReviewPorts, project_id: &str) -> Result<(ReviewPolicy, ReviewSettings)> {
     let policy = parse_review_policy(&ports.get(POLICY, project_id).await?).map_err(anyhow::Error::msg)?;
     let settings = ports.settings(project_id).await?;
@@ -469,7 +441,6 @@ impl Sender {
     }
 }
 
-/// A round going back to engineering rides on the announcement (`returnTo`).
 async fn record_step(ports: &impl ReviewPorts, project_id: &str, key: &str, mut log: Vec<ReviewDecisionRecord>, record: ReviewDecisionRecord, settled: Settled, sender: Sender) -> Result<Value> {
     let stored = json!(record);
     log.push(record);
@@ -549,14 +520,12 @@ async fn with_known_paths(ports: &impl ReviewPorts, event: &str, project_id: &st
     Ok(known)
 }
 
-/// `verified` comes from the worker's `appRunPassed`.
 pub async fn complete_review_turn(ports: &impl ReviewPorts, result: &Value, now: &str) -> Result<Value> {
     let no_package = || json!({ "ok": false, "error": "This review turn has no package." });
     let project_id = text(result, "projectId").unwrap_or_default();
     let pending_key = format!("{project_id}:{}", text(result, "turnId").unwrap_or_default());
     let pending = ports.get(PENDING, &pending_key).await?;
     let Some(package_id) = text(&pending, "packageId") else { return Ok(no_package()) };
-    // A cancelled turn was stopped on purpose (its change request merged or closed).
     if result.get("status").and_then(Value::as_str) == Some("cancelled") {
         ports.delete(PENDING, &pending_key).await?;
         return Ok(json!({ "ok": true, "cancelled": true, "packageId": package_id }));
@@ -603,7 +572,6 @@ fn number_of(value: Option<&Value>) -> Option<i64> {
 
 pub struct Live<'a> {
     pub reach: &'a Reach<'a>,
-    /// The review node the event was delivered to, for its harness.
     pub node: Option<ProjectWorkflowNode>,
 }
 
@@ -619,7 +587,6 @@ impl Live<'_> {
     }
 }
 
-/// Ticket title and objective, then the workstream's.
 type TicketRow = (Option<String>, Option<String>, Option<String>, Option<String>);
 
 impl ReviewPorts for Live<'_> {
@@ -790,7 +757,6 @@ impl ReviewPorts for Live<'_> {
 
     fn integrate<'a>(&'a self, workstream_id: &'a str) -> BoxFuture<'a, Result<Option<String>, String>> {
         async move {
-            // A choice the project still waits on (a design or pull request checkpoint) is not the review's to skip.
             let waiting: i64 = sqlx::query_scalar("select count(*) from approvals where workstream_id = $1 and status = 'pending'")
                 .bind(workstream_id)
                 .fetch_one(self.reach.db)
@@ -955,7 +921,6 @@ mod tests {
             async move { Ok(ticket) }.boxed()
         }
         fn settings<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, Result<ReviewSettings>> {
-            // Unset means a node with merging on.
             let settings = self.state().settings.unwrap_or(ReviewSettings { auto_merge: true, ..ReviewSettings::default() });
             async move { Ok(settings) }.boxed()
         }

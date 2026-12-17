@@ -15,7 +15,6 @@ const DEPLOYMENTS_READ: usize = 30;
 const DEPLOYMENT_STATUS_READS: usize = 6;
 const RAW: &str = "application/vnd.github.raw+json";
 
-/// The newest status decides; with none it is still pending.
 pub fn deployment_state(status: Option<&str>) -> &'static str {
     match status {
         Some("success") => "success",
@@ -47,7 +46,6 @@ impl GitHub<'_> {
         self.http.send(request).await.map_err(|err| CallError::new(format!("GitHub could not be reached: {err}")))
     }
 
-    /// A read that may legitimately answer "nothing here": a 404 (or 403) is `fallback`.
     async fn optional(&self, path: String, fallback: Value) -> Result<Value, CallError> {
         let reply = self.deployment_get(&path, "application/vnd.github+json").await?;
         match reply.status {
@@ -68,7 +66,6 @@ impl GitHub<'_> {
         let query = environment.filter(|environment| !environment.is_empty()).map(|environment| format!("&environment={}", encode_uri_component(environment))).unwrap_or_default();
         let listed = rows(self.optional(format!("/repos/{target}/deployments?per_page={DEPLOYMENTS_READ}{query}"), json!([])).await?);
         let mut records = Vec::new();
-        // A deployment's state lives on its statuses; the newest few are enough to name each environment's current state.
         for (ix, row) in listed.iter().enumerate() {
             let (Some(sha), Some(environment)) = (text(row, "sha").filter(|sha| !sha.is_empty()), text(row, "environment").filter(|environment| !environment.is_empty())) else { continue };
             let mut state = "pending";

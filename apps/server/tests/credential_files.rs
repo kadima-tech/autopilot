@@ -66,11 +66,9 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
     let (status, missing) = tool(&server, "", json!({ "name": "NOT_STORED", "path": "secrets/token" })).await;
     assert_eq!(status, 400, "{missing}");
     assert!(missing["needsYou"].as_str().unwrap().contains("NOT_STORED"), "{missing}");
-    // Not granted: the refusal says what to ask for and what is stored, not a generic "no access".
     let refusal = missing["error"].as_str().unwrap();
     assert!(refusal.contains("Stored: CM_IDIN_MERCHANT_TOKEN") && refusal.contains("store NOT_STORED"), "{missing}");
     assert!(!missing.to_string().contains(VALUE), "{missing}");
-    // A name that says "token" is still a refusal of the request, not of the run's token.
     let (status, named) = tool(&server, "", json!({ "name": "MISSING_TOKEN", "path": "secrets/token" })).await;
     assert_eq!(status, 400, "{named}");
     for path in ["../outside", "/etc/passwd", ".git/config"] {
@@ -166,7 +164,6 @@ async fn a_credential_reaches_the_file_only_after_the_user_approves_that_write()
         .unwrap();
     assert_eq!(note, 1, "the run's activity says what was written, by name");
 
-    // Revoked: once the user removes the credential, a request is refused and names what is left.
     sqlx::query("delete from project_integrations where id = 'int_cred'").execute(&db).await.unwrap();
     let (status, revoked) = tool(&server, "", request.clone()).await;
     assert_eq!(status, 400, "{revoked}");
@@ -206,12 +203,10 @@ async fn an_approved_write_to_an_older_worker_writes_nothing_and_is_audited_as_f
     ] {
         sqlx::query(&statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
-    // No `credentialFiles`: a worker from before this request existed.
     let mut worker = Worker::connect_as(&server, RUNTIME, public, json!({ "protocol": 2, "adapters": ["scripted"], "workspaces": ["git"] })).await;
     worker.hello_listing("inc_old", Some(&["run_cred"]), Some(&["lease_cred"])).await;
     worker.until(Some("hello.ok")).await;
 
-    // The shared account value is a credential the project's work can ask for.
     let (status, asked) = tool(&server, "", json!({ "name": "SHARED_TOKEN", "path": "token.txt" })).await;
     assert_eq!(status, 200, "{asked}");
     let approval_id = asked["result"]["approvalId"].as_str().unwrap().to_string();

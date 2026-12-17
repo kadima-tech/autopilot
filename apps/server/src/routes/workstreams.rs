@@ -1,5 +1,3 @@
-//! Events page back newest first with `before` (a seq) and `limit` (1–2000, default 500).
-
 use std::collections::HashMap;
 
 use autopilot_contracts::schema::js_string_to_number;
@@ -26,7 +24,6 @@ async fn one(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult
     })
 }
 
-/// Kept only when finite, truncated.
 fn finite(text: &str) -> Option<f64> {
     let value = js_string_to_number(text);
     value.is_finite().then(|| value.trunc())

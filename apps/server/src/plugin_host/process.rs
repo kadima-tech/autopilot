@@ -1,5 +1,3 @@
-//! One JSON message per line on fd 3; a process that does not answer in time is killed and the next call starts it again.
-
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdUnixStream;
@@ -61,9 +59,7 @@ impl Connection {
 pub struct Launch {
     pub name: String,
     pub command: Box<dyn Fn() -> Result<Command, String> + Send + Sync>,
-    /// Inherit stdout and stderr (trusted code) rather than drop stdout and log stderr.
     pub inherit_output: bool,
-    /// Wait for the process's `{ kind: "ready" }` before the first request.
     pub announces_ready: bool,
 }
 
@@ -87,7 +83,6 @@ impl PluginProcess {
         self.current.lock().await.as_ref().is_some_and(|connection| connection.alive.load(Ordering::SeqCst))
     }
 
-    /// `true` when this call started it.
     pub async fn connection(&self) -> Result<bool, CallError> {
         let mut current = self.current.lock().await;
         if current.as_ref().is_some_and(|connection| connection.alive.load(Ordering::SeqCst)) {
@@ -302,7 +297,6 @@ mod tests {
 
     use super::*;
 
-    /// `echo` asks the control plane `double` first, `fail` refuses with a typed error, `crash` exits, `hang` never answers.
     const SCRIPT: &str = r#"
 let next = 1; const waiting = new Map();
 const ask = (method, params) => new Promise((resolve, reject) => { const id = next++; waiting.set(id, { resolve, reject }); process.send({ kind: "request", id, method, params }); });

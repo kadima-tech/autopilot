@@ -15,7 +15,6 @@ fn host(state: &AppState) -> &PluginHost {
     &state.plugin_host
 }
 
-/// 401 is never used: a client reads it as "your token is gone".
 fn ci_error(failure: CiFailure) -> Response {
     let status = match failure.failure.as_deref() {
         Some("denied") => StatusCode::FORBIDDEN,

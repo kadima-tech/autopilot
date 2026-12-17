@@ -22,7 +22,6 @@ pub const AUTH_REQUIRED_HEADER: &str = "x-autopilot-auth";
 
 #[derive(Debug, Clone, Default)]
 pub struct AuthConfig {
-    /// Operator token for the native app and API clients. `None` disables auth.
     pub api_token: Option<String>,
     pub worker_token: Option<String>,
 }
@@ -85,7 +84,6 @@ pub fn random_secret() -> String {
     base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
 }
 
-/// Constant time for equal lengths.
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -104,7 +102,6 @@ pub fn session_value(api_token: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
-/// `decodeURIComponent` semantics: `None` for input it rejects.
 pub fn decode_uri_component(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -136,7 +133,6 @@ fn bearer(value: Option<&str>) -> Option<&str> {
     value?.strip_prefix("Bearer ").map(str::trim)
 }
 
-/// Routes reachable without the operator token; the tool, MCP and git endpoints check their own scoped tokens.
 pub fn is_public_route(method: &Method, uri: &str) -> bool {
     let pathname = uri.split('?').next().unwrap_or("");
     if !pathname.starts_with("/api/") && pathname != "/api" {
@@ -148,13 +144,10 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         || pathname.starts_with("/api/agent/tools/")
         || (pathname == "/api/planning/tools" && method == Method::POST)
         || (pathname.starts_with("/api/voice/tools/") && method == Method::POST)
-        // The broker mint carries its own lease-bound capability, checked on every call.
         || (pathname == "/api/broker/mint" && method == Method::POST)
         || pathname == "/api/mcp"
-        // The browser returning from an MCP server's OAuth sign-in; its single-use state is the proof.
         || (pathname == "/api/mcp-oauth/callback" && method == Method::GET)
         || pathname.starts_with("/api/git/")
-        // Forge CI hooks sign the body. They do not carry the operator token.
         || (pathname == "/api/hooks/ci" && method == Method::POST)
 }
 
@@ -179,7 +172,6 @@ fn origin_host(origin: &str) -> Option<String> {
         "https" | "wss" => Some("443"),
         _ => None,
     };
-    // The port is what follows the last `:` outside an IPv6 literal's brackets.
     let port_at = authority.rfind(':').filter(|&at| !authority[at..].contains(']'));
     Some(match port_at {
         Some(at) if authority[at + 1..].is_empty() || Some(&authority[at + 1..]) == default_port => {
@@ -189,7 +181,6 @@ fn origin_host(origin: &str) -> Option<String> {
     })
 }
 
-/// Cookie-authenticated writes must come from this origin, since cookies ride along cross-site.
 fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = header_str(headers, "origin") else { return true };
     let host = header_str(headers, "x-forwarded-host").or_else(|| header_str(headers, "host"));
@@ -254,7 +245,6 @@ fn session_cookie(headers: &HeaderMap, value: &str, max_age: u64) -> String {
     parts.join("; ")
 }
 
-/// `encodeURIComponent`.
 pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -303,7 +293,6 @@ pub async fn require_operator(
     if let Some(response) = refusal(decision) {
         return response;
     }
-    // A scoped token's route acts as what its token names, not the profile the client chose.
     if acting_profile(decision).is_some() && !is_public_route(request.method(), request.uri().path()) {
         match requested_profile(&state, request.headers()).await {
             Ok(profile) => {
@@ -402,7 +391,6 @@ mod tests {
 
     #[test]
     fn the_session_value_matches_the_typescript_derivation() {
-        // createHmac("sha256", TOKEN).update("autopilot-session-v1").digest("base64url")
         assert_eq!(session_value(TOKEN), "VM1mFJfIhSyeGbO4aH1bk4j9Q1XweDoXQ7SJ9wjU784");
     }
 

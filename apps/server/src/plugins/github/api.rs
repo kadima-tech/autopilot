@@ -26,7 +26,6 @@ impl Request {
         Request { method, url: url.into(), headers: Vec::new(), body: None }
     }
 
-    /// Lower-case name; replaces one already set.
     pub fn header(mut self, name: &'static str, value: impl Into<String>) -> Request {
         self.headers.retain(|(key, _)| *key != name);
         self.headers.push((name, value.into()));
@@ -60,7 +59,6 @@ impl Request {
     }
 }
 
-/// Header names are lower-case.
 #[derive(Debug, Clone, Default)]
 pub struct Reply {
     pub status: u16,
@@ -77,12 +75,10 @@ impl Reply {
         (200..300).contains(&self.status)
     }
 
-    /// `{}` when the body is not JSON.
     pub fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|_| json!({}))
     }
 
-    /// `{}` when empty, `{ message }` when it is not JSON.
     pub fn payload(&self) -> Value {
         if self.body.is_empty() {
             return json!({});
@@ -124,9 +120,6 @@ impl Http for LiveHttp {
     }
 }
 
-/// `redactGithubSecrets`: never put a credential into a user-visible message,
-/// even if GitHub (or a proxy in front of it) echoes one back (the shared
-/// [`autopilot_contracts::redaction`] rules).
 pub fn redact_secrets(value: &str) -> String {
     autopilot_contracts::redaction::redact_secrets(value, &[])
 }
@@ -143,7 +136,6 @@ pub fn reauthorization_message(detail: Option<&str>) -> String {
     format!("GitHub rejected the saved credential{reason}. Reconnect GitHub to authorize this project again.")
 }
 
-/// `auth` when only a reconnect (or refresh) fixes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GithubError {
     pub message: String,
@@ -212,7 +204,6 @@ pub async fn api_request(http: &dyn Http, credential: &Credential, path: &str, m
         let when = reply.header("x-ratelimit-reset").map_or_else(|| "later".to_string(), |reset| js::iso_from_ms(js::parse_int(reset) * 1000.0));
         return Err(GithubError::new(format!("GitHub API rate limit reached; retry after {when}")));
     }
-    // A rejected credential, revoked authorization or missing scope only the project owner can repair.
     let scope_hint = reply.header("x-accepted-oauth-scopes").is_some_and(|hint| !hint.is_empty());
     if reply.status == 401 || (reply.status == 403 && (scope_hint || AUTH_FAILURE.is_match(&detail))) {
         return Err(GithubError::auth(reauthorization_message(Some(&detail))));

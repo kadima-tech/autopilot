@@ -1,7 +1,3 @@
-//! `GET /api/projects/:id/services`: the services the project's committed
-//! compose file declares, each with its state on the computers that run it
-//! (`domain::project_services`). Read only: the file is the configuration.
-
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::Router;

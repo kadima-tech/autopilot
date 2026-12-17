@@ -28,7 +28,6 @@ fn bad_request(message: &str) -> Response {
     error(StatusCode::BAD_REQUEST, message)
 }
 
-/// The account's login and scopes, never the token.
 async fn oauth_status(State(state): State<AppState>) -> Response {
     if !enabled(&state).await {
         return plugin_turned_off();
@@ -42,7 +41,6 @@ async fn oauth_status(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The repositories the connected account can link, searched before they are sent.
 async fn repositories(State(state): State<AppState>, Path(project_id): Path<String>, Query(query): Query<HashMap<String, String>>) -> Response {
     if !enabled(&state).await {
         return plugin_turned_off();
@@ -56,7 +54,6 @@ async fn repositories(State(state): State<AppState>, Path(project_id): Path<Stri
     }
 }
 
-/// Start the device flow for one project connection; the browser receives only the user code.
 async fn oauth_start(State(state): State<AppState>, Path(project_id): Path<String>, JsonBody(body): JsonBody) -> Response {
     if !enabled(&state).await {
         return plugin_turned_off();
@@ -71,7 +68,6 @@ async fn oauth_start(State(state): State<AppState>, Path(project_id): Path<Strin
     }
 }
 
-/// Ask GitHub whether the user has approved the code yet; the open panel drives the polling.
 async fn oauth_poll(State(state): State<AppState>, Path((project_id, flow_id)): Path<(String, String)>) -> Response {
     if !enabled(&state).await {
         return plugin_turned_off();
@@ -83,7 +79,6 @@ async fn oauth_poll(State(state): State<AppState>, Path((project_id, flow_id)): 
         Err(message) => return bad_request(&message),
     };
     if polled["state"] == "complete" {
-        // The project tab and the board both read the connection.
         if let Ok(mut conn) = state.db.acquire().await {
             let _ = crate::stream::publish_hint(&mut conn, StreamHintKind::Projects).await;
             let _ = crate::stream::publish_hint(&mut conn, StreamHintKind::Board).await;
@@ -122,7 +117,6 @@ async fn dev_build(State(state): State<AppState>) -> Response {
     }
 }
 
-/// One asset's bytes, streamed through with the credential.
 async fn asset(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     if !enabled(&state).await {
         return plugin_turned_off();

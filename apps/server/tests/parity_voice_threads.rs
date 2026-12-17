@@ -200,7 +200,6 @@ async fn threads() -> Value {
     let (status, answer) = server.call("POST", "/api/commands", Some(&json!({ "type": "run.cancel", "payload": { "runId": "run_login" } }))).await;
     wait_for(&db, "select exists (select 1 from agent_exchanges where id = 'aex_waiting' and status <> 'waiting')").await;
     wait_for(&db, "select exists (select 1 from agent_exchanges where id = 'aex_asked' and status <> 'asked')").await;
-    // Waking the asking PM fails: no computer offers a PM harness here.
     tokio::time::sleep(SETTLE).await;
     let transcript = json!({
         "answer": { "status": status, "answer": answer },

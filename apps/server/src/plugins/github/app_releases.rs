@@ -1,5 +1,3 @@
-//! Dev builds are prereleases of a private repository, so the app reads them through the control plane.
-
 use autopilot_contracts::js;
 use serde_json::{json, Value};
 
@@ -8,10 +6,8 @@ use super::api::{api_request, redact_secrets, GithubError, Http, Request, API_VE
 use super::AUTOPILOT_REPOSITORY;
 
 pub const DEV_TAG_PREFIX: &str = "dev-";
-/// The build's facts follow this marker as JSON, written by `scripts/native-release.mjs`.
 pub const DEV_BUILD_MARKER: &str = "<!-- autopilot:dev-build ";
 
-/// `AUTOPILOT_APP_RELEASE_REPO`, else Autopilot's own repository.
 pub fn repository_from_env(configured: Option<&str>) -> String {
     configured.map(js::trim).filter(|repository| !repository.is_empty()).unwrap_or(AUTOPILOT_REPOSITORY).to_string()
 }
@@ -29,7 +25,6 @@ fn integer(value: Option<&Value>) -> Option<i64> {
     (number.is_finite() && number.fract() == 0.0).then_some(number as i64)
 }
 
-/// None when it is not one this app can install.
 pub fn parse_dev_build(release: &Value) -> Option<Value> {
     let tag = js::to_string(release.get("tag_name")).unwrap_or_default();
     if !js::truthy(release.get("prerelease")) || js::truthy(release.get("draft")) || !tag.starts_with(DEV_TAG_PREFIX) {
@@ -77,9 +72,7 @@ pub fn config(token: Option<String>, repository: &str) -> Result<GithubConfig, G
     parse_config(&json!({ "repository": repository, "token": token }), &Env::default()).map_err(GithubError::new)
 }
 
-/// Runs on workers never stop for an app update.
 pub async fn latest_dev_build(http: &dyn Http, config: &GithubConfig) -> Result<Value, GithubError> {
-    // Newest first; a page of 30 always reaches past the dev builds the workflow keeps.
     let releases = api_request(http, &config.credential(), &format!("/repos/{}/{}/releases?per_page=30", config.owner, config.repo), "GET", None).await?;
     let listed = releases.as_array().cloned().unwrap_or_default();
     Ok(json!({ "release": newest_dev_build(&listed) }))

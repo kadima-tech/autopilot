@@ -151,7 +151,6 @@ async fn finished_work_left_in_the_live_list_from_before_signals_is_archived_at_
     let server = start_with(&database.data_dir(), &database.url, ENV).await;
     let db = database.pool().await;
     seed_project(&db, "proj_old").await;
-    // As an older server left them: merged but never archived, with its review still waiting.
     for id in ["ws_old_merged", "ws_old_open"] {
         workstream(&db, "proj_old", id, "work").await;
     }

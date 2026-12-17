@@ -1,5 +1,3 @@
-//! A stored value is at most 256 KB, so a large one is kept as parts: the key holds `{parts: n}` and `key.part0…` the JSON in pieces.
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -13,12 +11,9 @@ use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
 
 const DOCS: &str = "canvas";
-/// Per canvas: the version list (summaries); each version's rooms and frames are their own value in VERSIONS.
 const HISTORY: &str = "history";
 const VERSIONS: &str = "version";
-/// Per isolated canvas: the design ticket's link (its view and the chosen proposal).
 const TICKETS: &str = "ticket";
-/// 60 000 characters stay under the limit even when every one is escaped or multi-byte.
 const PART_CHARS: usize = 60_000;
 
 pub const STALE_MESSAGE: &str = "The canvas changed. Refresh the proposal before applying.";
@@ -35,11 +30,8 @@ pub trait CanvasBackend: Send + Sync {
 
 #[derive(Debug)]
 pub enum StoreError {
-    /// The canvas's own sentence (400).
     Refused(String),
-    /// A pending change made against an earlier revision (409, the app offers a refresh).
     Stale,
-    /// The operations did not parse (400).
     Invalid(Issue),
     Failed(anyhow::Error),
 }
@@ -89,7 +81,6 @@ pub enum Decision {
     Refresh,
 }
 
-/// `None` keeps a field.
 #[derive(Default)]
 pub struct LinkChange {
     pub view: Option<Option<String>>,
@@ -102,7 +93,6 @@ fn parts_of(value: &Value) -> Option<usize> {
     object.get("parts").and_then(Value::as_u64).map(|parts| parts as usize)
 }
 
-/// Writes for one canvas run one at a time, so two batches never read the same revision and both write.
 fn lock_for(key: &str) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
     let mut locks = LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -164,7 +154,6 @@ impl CanvasStore<'_> {
         Ok(read_canvas(key, &self.read_large(DOCS, key).await?, &self.backend.now()))
     }
 
-    /// History stored as a list of whole versions reads the same.
     pub async fn history(&self, key: &str) -> Result<Vec<Value>> {
         Ok(self.backend.get(HISTORY, key).await?.as_array().map(|entries| entries.iter().map(summary).collect()).unwrap_or_default())
     }
@@ -187,13 +176,11 @@ impl CanvasStore<'_> {
         }))
     }
 
-    /// The document with its pending change applied, for comparing before accepting.
     pub fn preview(doc: &CanvasDoc) -> Option<CanvasDoc> {
         let pending = doc.pending.as_ref()?;
         apply_ops(doc, &pending.ops, pending.by()).ok()
     }
 
-    /// On an isolated ticket canvas every batch applies at once, and an app room or a merge is refused.
     pub async fn apply(&self, key: &str, input: &Value, author: &str, title: Option<&str>, draft: bool, isolated: bool) -> StoreResult<ApplyOutcome> {
         let ops = parse_ops(input).map_err(StoreError::Invalid)?;
         if isolated {
@@ -233,12 +220,10 @@ impl CanvasStore<'_> {
         Ok(ApplyOutcome::Pending { canvas: next, summary })
     }
 
-    /// None before the ticket is picked up.
     pub async fn link(&self, key: &str) -> Result<Option<TicketLink>> {
         Ok(read_link(&self.backend.get(TICKETS, key).await?))
     }
 
-    /// The first change picks the ticket up.
     pub async fn set_link(&self, key: &str, change: LinkChange) -> Result<TicketLink> {
         let lock = lock_for(key);
         let _held = lock.lock().await;
@@ -255,7 +240,6 @@ impl CanvasStore<'_> {
         Ok(next)
     }
 
-    /// A new version, so history keeps what was there; a document that no longer reads starts from an empty one.
     pub async fn reset_ticket(&self, key: &str) -> Result<CanvasDoc> {
         let canvas = {
             let lock = lock_for(key);
@@ -268,7 +252,6 @@ impl CanvasStore<'_> {
         Ok(canvas)
     }
 
-    /// History is never rewritten.
     pub async fn restore(&self, key: &str, revision: i64, title: Option<&str>) -> StoreResult<CanvasDoc> {
         let lock = lock_for(key);
         let _held = lock.lock().await;
@@ -314,12 +297,10 @@ impl CanvasStore<'_> {
         let key = before.project_id.clone();
         let next = CanvasDoc { revision: before.revision + 1, updated_at: at.clone(), ..after };
         let listed = self.backend.get(HISTORY, &key).await?.as_array().cloned().unwrap_or_default();
-        // History from before versions were kept one per value moves to them now.
         for old in listed.iter().filter(|old| old.get("frames").is_some()) {
             self.keep(&key, old["revision"].as_i64().unwrap_or_default(), old).await?;
         }
         let mut history: Vec<Value> = listed.iter().map(summary).collect();
-        // The first edit also keeps where the canvas started, so it can be undone.
         if history.is_empty() {
             let start = version_of(before, if before.revision == 0 { "Empty canvas" } else { "Before history was kept" }, "user", &at);
             history.push(self.keep_version(&key, &start).await?);
@@ -346,7 +327,6 @@ impl CanvasStore<'_> {
     }
 }
 
-/// JavaScript `n.toString(36)`.
 fn radix36(mut n: i64) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     if n <= 0 {
@@ -361,7 +341,6 @@ fn radix36(mut n: i64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// A change is a `canvas` stream hint for its project.
 pub struct LiveBackend<'a> {
     pub storage: crate::plugins::native::NativeStorage<'a>,
 }
@@ -381,7 +360,6 @@ impl CanvasBackend for LiveBackend<'_> {
 
     fn changed<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            // A design ticket's isolated canvas announces itself as its project's canvas.
             let fields = serde_json::Map::from_iter([("projectId".to_string(), json!(model::canvas_project(key)))]);
             let message = autopilot_contracts::stream::hint(autopilot_contracts::stream::StreamHintKind::Canvas, fields);
             let published = async {

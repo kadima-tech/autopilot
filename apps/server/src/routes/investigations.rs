@@ -1,5 +1,3 @@
-//! A watch lives in the connection to the worker that runs it.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

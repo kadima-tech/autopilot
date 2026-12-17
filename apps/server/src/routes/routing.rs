@@ -1,5 +1,3 @@
-//! Validation and dry runs go through the shared contract engine, so the clients and the control plane cannot drift.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -44,7 +42,6 @@ async fn project_exists(state: &AppState, id: &str) -> Result<(), ApiError> {
     }
 }
 
-/// Accept both `{ projectId, policy: {...} }` and a flat policy payload.
 fn policy_body(value: &Value) -> (String, Value) {
     let body = config_record(value);
     let project_id = project_id_from(body.get("projectId"));

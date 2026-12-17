@@ -91,7 +91,6 @@ async fn refusals(server: &Server) -> Vec<String> {
         verify("ws_v", "test", None),
     ] {
         check.call("POST", "/api/commands", Some(body)).await;
-        // Only this server serves the status; it reads what either side's command wrote.
         let path = "/api/workstreams/ws_v/verify-status";
         let status = server.call("GET", path, None).await;
         check.observe(&format!("GET {path}"), None, status);
@@ -174,7 +173,6 @@ async fn live(server: &Server, db: &PgPool, t: &mut Transcript) {
     let capabilities = json!({
         "protocol": 2, "adapters": ["scripted", "claude"], "maxConcurrent": 2, "workspaces": ["git", "shared"],
         "checkoutOnDemand": true, "desktop": true, "desktopKinds": ["container"],
-        // A design review starts only where a harness is installed.
         "harnesses": [{ "id": "claude", "adapter": "claude", "status": "ready" }],
     });
     let mut worker = Worker::connect_as(server, RUNTIME, KEY, capabilities).await;

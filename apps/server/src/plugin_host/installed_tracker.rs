@@ -1,5 +1,3 @@
-//! An installed plugin's tracker only imports: it lists tickets, and never claims them or pushes board changes back.
-
 use autopilot_contracts::domain::ProjectTaskStatus;
 use autopilot_contracts::js;
 use serde_json::{json, Map, Value};
@@ -61,7 +59,6 @@ pub fn tickets(value: &Value) -> Result<Vec<Ticket>, String> {
         .collect())
 }
 
-/// A card is never deleted, and its column follows the tracker only when the tracker's state changes, so a user's move sticks.
 pub async fn import_tickets(db: &PgPool, project_id: &str, provider: &str, list: &[Ticket]) -> anyhow::Result<(u32, u32)> {
     let (mut imported, mut updated) = (0, 0);
     for ticket in list {
@@ -105,7 +102,6 @@ pub async fn import_tickets(db: &PgPool, project_id: &str, provider: &str, list:
         let url: Option<String> = existing.try_get("external_url")?;
         let identifier: Option<String> = existing.try_get("external_identifier")?;
         let state: Option<String> = existing.try_get("external_state_id")?;
-        // Adopt the current state without moving: the column may be the user's choice.
         let remote_moved = state.as_deref().is_some_and(|state| state != ticket.status);
         let next = if remote_moved { ticket.status.clone() } else { status.clone() };
         let changed = title.as_deref() != Some(&ticket.title)
@@ -148,7 +144,6 @@ impl InstalledTracker<'_> {
         format!("The {} ticket", self.label)
     }
 
-    /// `list` asks the plugin for one connection's tickets.
     pub async fn call<L, F>(&self, db: &PgPool, method: &str, args: &[Value], list: L) -> Result<TrackerAnswer, CallError>
     where
         L: Fn(String, Value) -> F,
@@ -200,7 +195,6 @@ impl InstalledTracker<'_> {
         }
     }
 
-    /// Whether one connection's pass changed the board.
     async fn sync_one<L, F>(&self, db: &PgPool, row: &sqlx::postgres::PgRow, list: &L) -> anyhow::Result<(Value, bool)>
     where
         L: Fn(String, Value) -> F,

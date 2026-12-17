@@ -224,7 +224,6 @@ async fn full_run_transcript() -> Vec<Value> {
         ("GIT_CONFIG_COUNT", "1"),
         ("GIT_CONFIG_KEY_0", instead_of.as_str()),
         ("GIT_CONFIG_VALUE_0", FORGE_REMOTE),
-        // No poller may read the forge between the steps.
         ("AUTOPILOT_CHANGE_SYNC_MS", "0"),
         ("CI_RESPONDER_POLL_MS", "0"),
     ];
@@ -253,7 +252,6 @@ async fn full_run_transcript() -> Vec<Value> {
 
     let fenced = fence(&lease);
     let event = |kind: &str, payload: Value| with(&fenced, json!({ "type": "event", "event": { "type": kind, "payload": payload } }));
-    // One at a time: a worker's frames are handled concurrently, so their stored order is fixed only by waiting.
     for (kind, payload) in [
         ("run.started", json!({ "adapter": "scripted", "model": "", "baseSha": base_sha })),
         ("session.started", json!({ "sessionId": "harness-session-1", "resumable": true })),
@@ -364,7 +362,6 @@ const RUNTIME_A: &str = "rt_dispatch_a";
 const RUNTIME_B: &str = "rt_dispatch_b";
 const KEY_B: &str = "x25519:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
 
-/// Queued in one transaction, oldest first: `(id, adapter, the runtime holding its unpushed commits)`.
 async fn queue_runs(db: &PgPool, runs: &[(&str, &str, Option<&str>)]) {
     let mut tx = db.begin().await.unwrap();
     for (index, (id, adapter, unpushed)) in runs.iter().enumerate() {

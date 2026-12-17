@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 const PROFILE: &str = "x-autopilot-profile";
 const B: &str = "profile_bravo";
 
-// The default profile has the seed project `proj_notes`.
 const B_PROJECT: &str = "proj_bbbbbbbbbb";
 const B_TICKET: &str = "ptask_bbbbbbbbbb";
 const B_NOTE: &str = "pnote_bbbbbbbbbb";
@@ -18,7 +17,6 @@ const B_TASK: &str = "task_bbbbbbbbbb";
 const B_RUN: &str = "run_bbbbbbbbbb";
 const B_CONVERSATION: &str = "pconv_bbbbbbbbbb";
 const B_TOKEN: &str = "bravo-run-tool-token";
-/// A word only profile B's rows contain, to find it anywhere in an answer.
 const B_SECRET: &str = "Zanzibar";
 
 const A_PROJECT: &str = "proj_notes";
@@ -125,7 +123,6 @@ async fn one_profile_cannot_reach_another_profiles_data() {
         if status != 404 || body.contains(B_SECRET) {
             failures.push(format!("default → B {path_kind} {path}: {status} {body}"));
         }
-        // The owner reaches it: the denial is about the profile, not the route.
         let (status, body) = get(&server, B, &path).await;
         if status == 404 && body.contains(profile_not_found()) {
             failures.push(format!("B → B {path_kind} {path}: refused its own data"));

@@ -36,7 +36,6 @@ pub fn is_websocket(headers: &HeaderMap) -> bool {
         && headers.contains_key(header::SEC_WEBSOCKET_KEY)
 }
 
-/// Answer the handshake; the socket is ready once the client has switched.
 pub fn accept(mut request: Request) -> (Response, impl std::future::Future<Output = Option<Socket>>) {
     let key = request.headers().get(header::SEC_WEBSOCKET_KEY).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
     let upgrade = hyper::upgrade::on(&mut request);

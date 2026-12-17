@@ -1,5 +1,3 @@
-//! Public: the signature is the check.
-
 use axum::body::Bytes;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};

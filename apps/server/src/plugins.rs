@@ -1,5 +1,3 @@
-//! Built-in plugins, compiled in by `build.rs` from the repository's `plugins/` folder.
-
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -67,7 +65,6 @@ fn builtin_server_plugin(id: &str) -> Option<&'static BuiltinServerPlugin> {
     builtin_server_plugins().iter().find(|plugin| plugin.manifest.id == id)
 }
 
-/// A plugin whose harnesses clash with an earlier plugin's is left out as a whole.
 pub fn harnesses_in_effect(installed: &[autopilot_contracts::workspace::InstalledPlugin]) -> Vec<HarnessDefinition> {
     let mut harnesses: Vec<HarnessDefinition> = Vec::new();
     for plugin in active_plugins(installed) {

@@ -1,5 +1,3 @@
-//! What a discovery turn reads from the control plane: the playbook, this ticket and its earlier discovery, other tickets, workstreams with their latest run, and the computers.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use serde_json::Value;
@@ -11,13 +9,10 @@ use crate::domain::project_playbook::{playbook_prompt, playbook_records, project
 pub const PROJECT_STATE_HEADING: &str = "## Project state (from the control plane)";
 const ROWS_MAX: i64 = 15;
 
-/// A workstream: id, title, kind, status, ticket, its latest run's status and that run's error or summary.
 type WorkRow = (String, String, String, String, Option<String>, Option<String>, Option<String>);
-/// A computer: id, name, os, arch, approval and when it was last seen.
 type ComputerRow = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
 /// Characters of one run's summary or error.
 const NOTE_MAX: usize = 240;
-/// The digest's share of a turn objective, which holds at most 16000 characters.
 pub const PROJECT_STATE_MAX: usize = 7000;
 
 fn one_line(text: &str, max: usize) -> String {
@@ -46,7 +41,6 @@ fn earlier_discovery(stored: Option<&Value>) -> Vec<String> {
     lines
 }
 
-/// The digest, cut at `PROJECT_STATE_MAX`.
 pub async fn project_state(db: &PgPool, project_id: &str, task_id: &str) -> Result<String> {
     let stored: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?.flatten();
     let configuration = Value::Object(effective_configuration(db, &stored.unwrap_or(Value::Null)).await?);

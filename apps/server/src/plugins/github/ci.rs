@@ -8,7 +8,6 @@ use crate::auth::encode_uri_component;
 use crate::domain::forge_ci::{ci_error, ci_failure_for_status, log_state_for_status, rollup_status, run_seconds, BRANCH_RUNS, COMMIT_RUNS_PAGE, COMMIT_RUNS_PAGES, RUN_LOG_JOBS};
 use crate::plugin_host::process::CallError;
 
-/// Events whose runs belong to the branch's pull request rather than a push to it.
 const CHANGE_EVENTS: &[&str] = &["pull_request", "pull_request_target", "pull_request_review"];
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -23,7 +22,6 @@ fn or_null(value: Option<&Value>) -> Value {
     value.cloned().unwrap_or(Value::Null)
 }
 
-/// GitHub splits a check's state into a status and, once complete, a conclusion.
 pub fn check_status(status: Option<&str>, conclusion: Option<&str>) -> &'static str {
     match status {
         Some("in_progress") => return "running",
@@ -39,7 +37,6 @@ pub fn check_status(status: Option<&str>, conclusion: Option<&str>) -> &'static 
     }
 }
 
-/// A conclusion worth naming beside the status: anything but plain success while the run is done.
 pub fn conclusion_word(status: Option<&str>, conclusion: Option<&str>) -> Value {
     match conclusion {
         Some(conclusion) if status == Some("completed") && !conclusion.is_empty() && conclusion != "success" => json!(conclusion),
@@ -110,7 +107,6 @@ impl GitHub<'_> {
         serde_json::from_str(&reply.body).map_err(|err| CallError::new(err.to_string()))
     }
 
-    /// One that cannot be read says why instead of failing the run.
     async fn job_log(&self, target: &str, job: &Value) -> Result<(Value, &'static str), CallError> {
         let id = encode_uri_component(&js::to_string(job.get("id")).unwrap_or_else(|| "undefined".into()));
         let reply = self.ci_get(&format!("/repos/{target}/actions/jobs/{id}/logs")).await?;
@@ -128,13 +124,11 @@ impl GitHub<'_> {
         Ok(json!({ "branch": default_branch, "sha": or_null(head.get("sha")), "status": rollup_status(&checks), "checks": checks }))
     }
 
-    /// A pull request's runs are on its head branch, so one read covers the branch's history and its change request's.
     pub(super) async fn ci_runs(&self, target: &str, branch: &str) -> Result<Value, CallError> {
         let body = self.ci_json(&format!("/repos/{target}/actions/runs?branch={}&per_page={BRANCH_RUNS}", encode_uri_component(branch))).await?;
         Ok(Value::Array(list(&body, "workflow_runs").iter().map(|run| github_run(run, self.now_ms)).collect()))
     }
 
-    /// Filtered by commit, not branch: a run is found whichever branch or event filed it.
     pub(super) async fn ci_commit_runs(&self, target: &str, sha: &str) -> Result<Value, CallError> {
         let mut all: Vec<Value> = Vec::new();
         for page in 1..=COMMIT_RUNS_PAGES {

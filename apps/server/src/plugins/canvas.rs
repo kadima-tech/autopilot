@@ -1,5 +1,3 @@
-//! The design canvas (`autopilot.canvas`): every change is announced as a `canvas` stream hint so open views re-read.
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -20,9 +18,7 @@ use crate::plugin_host::ToolCaller;
 
 pub const CANVAS_PLUGIN_ID: &str = "autopilot.canvas";
 pub const AGENT_TITLE: &str = "Design canvas";
-/// How long a capture call waits for the screenshot before it finishes in the background.
 const CAPTURE_WAIT: Duration = Duration::from_secs(45);
-/// How long a finished render is kept for the agent to collect after a capture call timed out.
 const RENDER_KEEP: Duration = Duration::from_secs(10 * 60);
 /// Characters of a frame's HTML the read tool returns.
 const HTML_PREVIEW: usize = 1_500;
@@ -57,7 +53,6 @@ const OPERATIONS: [&str; 13] = [
     "node.remove {frame, node}",
 ];
 
-/// The agent places frames freely; the canvas only keeps them apart.
 fn placement() -> String {
     let screen = json!({ "id": "root", "type": "box", "width": DESIGN_WIDTH, "height": DESIGN_HEIGHT });
     let (_, tall) = autopilot_contracts::canvas::frame_size("design", Some(&screen));
@@ -70,7 +65,6 @@ fn placement() -> String {
     .join(" ")
 }
 
-/// Every screen is rebuilt from canvas elements; the screenshot is only a reference.
 fn app_discovery() -> String {
     [
         r#"Mapping the app: the app room shows the product as it is, each screen rebuilt as a design frame from canvas elements so every part can be selected; never put a screenshot or HTML page in it. Create it with room.add id "app", role "app" when missing. One app room per application; a proposal gives its app room id as app."#.to_string(),
@@ -82,7 +76,6 @@ fn app_discovery() -> String {
     .join(" ")
 }
 
-/// The canvas agent's instructions are at the host's limit, so the read tool returns this as the ticket's note.
 pub fn ticket_rounds() -> String {
     let read = read_tool();
     [
@@ -139,7 +132,6 @@ impl TicketRow {
         }
     }
 
-    /// What the ticket's design context names, for finding the screens it affects on the app canvas.
     pub fn hints(&self) -> Vec<String> {
         ticket_hints(&self.context, &self.title, self.feature.as_deref())
     }
@@ -165,7 +157,6 @@ pub async fn canvas_target(db: &PgPool, project_id: &str, conversation_id: Optio
     Ok(CanvasTarget { key: ticket_canvas_key(project_id, &row.id), ticket: Some(TargetTicket { hints: row.hints(), id: row.id, title: row.title }) })
 }
 
-/// HTML pages and data URIs are shortened.
 fn shown(frame: &CanvasFrame) -> Value {
     let mut value = serde_json::to_value(frame).unwrap_or(Value::Null);
     let html = frame.html.encode_utf16().count();
@@ -178,7 +169,6 @@ fn shown(frame: &CanvasFrame) -> Value {
     value
 }
 
-/// Affected and requested screens whole; every other app screen by id and name.
 pub async fn app_grounding(store: &CanvasStore<'_>, target: &CanvasTarget, requested: &[String]) -> Result<Value> {
     let doc = store.read(canvas_project(&target.key)).await?;
     let frames = app_frames(&doc.rooms, &doc.frames);
@@ -254,7 +244,6 @@ pub async fn apply_as_agent(store: &CanvasStore<'_>, target: &CanvasTarget, ops:
 
 type Rendered = Option<Result<Arc<Vec<u8>>, String>>;
 
-/// Shared by calls that ask for the same screen while it runs, and kept a while after.
 pub struct Render {
     result: watch::Receiver<Rendered>,
     done: Option<Instant>,
@@ -277,7 +266,6 @@ pub fn reference_name(screen: &str) -> String {
     format!("{}.png", if slug.is_empty() { "screen" } else { &slug })
 }
 
-/// The PNG goes as a file the `autopilot tool` command writes beside the agent.
 fn reference_result(screen: &str, png: &[u8]) -> Value {
     json!({
         "screen": screen,

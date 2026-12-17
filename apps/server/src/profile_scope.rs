@@ -1,5 +1,3 @@
-//! Ownership is read from the live schema (`owner_index`), so a new table with `owner_profile_id` or an owned parent column is covered unchanged.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -20,24 +18,16 @@ use crate::state::AppState;
 
 pub use autopilot_contracts::profiles::PROFILE_HEADER;
 
-/// What another profile's id answers: the same as an id nobody has.
 pub const NOT_FOUND: &str = "Not found";
 
-/// Tables with an owner that names no profile's data: the profiles
-/// themselves, and the install's one credential vault (its key is the
-/// install's; what is sealed under it is each profile's own row). Harness
-/// accounts, their credentials and broker accounts are owned like data, so a
-/// request naming another profile's account is refused the same way.
 const NOT_DATA: &[&str] = &["profiles", "credential_vaults"];
 
-/// A body naming more ids is refused rather than checked in part.
 const MAX_IDS: usize = 500;
 
 tokio::task_local! {
     static ACTING: String;
 }
 
-/// The default profile outside a request.
 pub fn current() -> String {
     ACTING.try_with(Clone::clone).unwrap_or_else(|_| DEFAULT_PROFILE_ID.to_owned())
 }
@@ -46,10 +36,6 @@ pub async fn acting<F: std::future::Future>(profile: String, future: F) -> F::Ou
     ACTING.scope(profile, future).await
 }
 
-/// `tokio::spawn`, still acting as the profile that spawned it: a task does
-/// not inherit its spawner's task-locals, so work a request starts in the
-/// background (a step, a sync, a note's routing) would otherwise act as the
-/// default profile and read its harness accounts and settings.
 pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: std::future::Future + Send + 'static,
@@ -58,25 +44,16 @@ where
     tokio::spawn(acting(current(), future))
 }
 
-/// The profile that owns `id` (a project, workstream, run, turn, review…),
-/// or the default profile for an id nobody owns.
 pub async fn owner_of(db: &PgPool, id: &str) -> sqlx::Result<String> {
     let id = id.to_owned();
     Ok(owners(db, std::slice::from_ref(&id)).await?.remove(&id).unwrap_or_else(|| DEFAULT_PROFILE_ID.to_owned()))
 }
 
-/// Run `future` acting as the profile that owns `id`: work the server does
-/// on its own (a lease, a signal, a workflow step) for one profile's data
-/// reads that profile's harness accounts, credentials and settings, never
-/// another's. Inside a request for the same profile this changes nothing.
 pub async fn for_owner<F: std::future::Future>(db: &PgPool, id: &str, future: F) -> sqlx::Result<F::Output> {
     let owner = owner_of(db, id).await?;
     Ok(acting(owner, future).await)
 }
 
-/// Whether `text` has the shape of a stored id (`proj_1a2b3c4d5e`,
-/// `proj_notes`): a lowercase prefix, `_`, and a short token. Free text, URLs
-/// and natural keys with spaces never do.
 fn looks_like_id(text: &str) -> bool {
     static SHAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9]{0,15}_[A-Za-z0-9_-]{1,64}$").expect("static pattern"));
     SHAPE.is_match(text)
@@ -227,7 +204,6 @@ fn has_json_body(request: &Request) -> bool {
             .is_some_and(|kind| kind.to_ascii_lowercase().contains("json"))
 }
 
-/// A JSON body, read once and put back so the handler still receives it.
 pub async fn buffered_json(request: Request) -> Result<(Request, Option<Value>), Box<Response>> {
     if !has_json_body(&request) {
         return Ok((request, None));
@@ -240,13 +216,11 @@ pub async fn buffered_json(request: Request) -> Result<(Request, Option<Value>),
     Ok((Request::from_parts(parts, Body::from(bytes)), value))
 }
 
-/// The token a tool call carries: a bearer header, or `token` in the body.
 pub fn run_token(request: &Request, body: Option<&Value>) -> Option<String> {
     let bearer = request.headers().get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer ")).map(str::to_owned);
     bearer.or_else(|| body.and_then(|body| body.get("token")).and_then(Value::as_str).map(str::to_owned))
 }
 
-/// A run's tool token acts as its run's profile, a PM turn's as its project's, the voice agent's as the Head of Product's.
 async fn token_profile(db: &PgPool, path: &str, token: Option<&str>) -> sqlx::Result<Option<String>> {
     if path.starts_with("/api/voice/tools/") {
         return Ok(Some(crate::domain::supervisor::SUPERVISOR_PROFILE.to_owned()));
@@ -305,7 +279,6 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     }
 }
 
-/// Slugs are unique across profiles, so another profile's slug gets a suffix rather than an error revealing it.
 pub async fn free_slug(db: &PgPool, slug: &str) -> sqlx::Result<String> {
     let taken: HashSet<String> = sqlx::query_scalar("select slug from projects where slug = $1 or slug like $1 || '-%'")
         .bind(slug)
@@ -316,7 +289,6 @@ pub async fn free_slug(db: &PgPool, slug: &str) -> sqlx::Result<String> {
     Ok((1..).map(|n| if n == 1 { slug.to_owned() } else { format!("{slug}-{n}") }).find(|candidate| !taken.contains(candidate)).expect("an unused suffix"))
 }
 
-/// Empty for a message about no profile's data, which everyone gets.
 pub async fn audience(db: &PgPool, messages: &[&Value]) -> sqlx::Result<Vec<Vec<String>>> {
     let named: Vec<Vec<String>> = messages
         .iter()

@@ -32,13 +32,11 @@ struct Remote {
     creates: Vec<Value>,
 }
 
-/// An issue whose update is held, and who to tell when it is reached.
 type UpdateHook = Arc<Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>>;
 
 #[derive(Clone)]
 struct FakeLinear {
     remote: Arc<Mutex<Remote>>,
-    /// Runs before an update of this issue is answered: the board changing mid-sync.
     before_update: UpdateHook,
 }
 
@@ -270,7 +268,6 @@ async fn a_card_moved_while_a_sync_is_talking_to_linear_keeps_its_move() {
     sync(&db, &linear).await;
     let second = task(&db, "select id from project_tasks where external_id = 'issue_2'").await["id"].as_str().unwrap().to_string();
 
-    // While ENG-1's push is in flight the user drags ENG-2's card.
     sqlx::query("update project_tasks set title = 'Renamed here', updated_at = now() where external_id = 'issue_1'").execute(&db).await.unwrap();
     linear.edit(1, |issue| {
         issue["title"] = json!("Renamed in Linear");

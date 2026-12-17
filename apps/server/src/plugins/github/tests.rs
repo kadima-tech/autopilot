@@ -340,7 +340,6 @@ fn github_remotes_are_recognised_in_https_and_ssh_form() {
 fn git_with(extra: &indexmap::IndexMap<String, String>, args: &[&str], input: Option<&str>) -> String {
     use std::io::Write;
     let home = tempfile::tempdir().unwrap();
-    // A pre-existing helper stands in for a developer's keychain with another account.
     std::fs::write(home.path().join(".gitconfig"), "[credential \"https://github.com\"]\n\thelper = \"!f() { echo username=someone-else; echo password=keychain-token; }; f\"\n").unwrap();
     let mut child = std::process::Command::new("git")
         .args(args)
@@ -756,11 +755,8 @@ fn missing_scopes_names_requested_scopes_a_connection_was_not_granted() {
     let env = Env::default();
     assert_eq!(missing_scopes(&scopes(&["repo", "workflow"]), &env), ["read:packages"]);
     assert_eq!(missing_scopes(&scopes(&["repo", "workflow", "read:packages"]), &env), none);
-    // A broader scope covers the narrower one.
     assert_eq!(missing_scopes(&scopes(&["repo", "workflow", "write:packages"]), &env), none);
-    // Unknown grants (a pasted token) are not flagged.
     assert_eq!(missing_scopes(&[], &env), none);
-    // An install that requests fewer scopes is not nagged about the default ones.
     assert_eq!(missing_scopes(&scopes(&["repo"]), &Env::of(&[("GITHUB_OAUTH_SCOPE", "repo")])), none);
     assert_eq!(missing_scopes(&scopes(&["public_repo"]), &Env::of(&[("GITHUB_OAUTH_SCOPE", "repo,read:org")])), ["repo", "read:org"]);
     assert_eq!(missing_scopes(&scopes(&["admin:org"]), &Env::of(&[("GITHUB_OAUTH_SCOPE", "read:org")])), none);
@@ -892,7 +888,6 @@ fn the_symptom_key_ignores_ids_times_and_numbers_but_not_the_tool_or_caller() {
 
 const REPO: &str = "/repos/kadima-tech/autopilot";
 
-/// GitHub keyed by "METHOD /path"; unknown routes 404 like the real API.
 fn routes(table: Vec<(String, u16, Value)>) -> FakeGitHub {
     FakeGitHub::new(move |sent| {
         let key = format!("{} {}", sent.method, sent.path());

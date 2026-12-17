@@ -13,7 +13,6 @@ use crate::domain::chat;
 use crate::http::{json_response, ok, ApiError};
 use crate::state::AppState;
 
-/// This route's refusals carry only `{ error }`.
 fn refused(status: StatusCode, message: &str) -> Response {
     json_response(status, &json!({ "error": message }))
 }

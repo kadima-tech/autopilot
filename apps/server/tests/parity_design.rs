@@ -1,5 +1,3 @@
-//! Reviews are seeded already linked to a design ticket, so the reads' legacy migration does nothing.
-
 mod support;
 
 use serde_json::{json, Value};

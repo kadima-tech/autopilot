@@ -1,5 +1,3 @@
-//! The stategraph node of the formal verification plugin: an agent draws a codebase's states and arrows with the pinned upstream statechart command, and the server reads, diffs and keeps what it drew.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
@@ -47,7 +45,6 @@ pub fn instructions(task: &str) -> Vec<String> {
     lines
 }
 
-/// What the agent wrote in `stategraph.json`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StategraphOutput {
@@ -70,7 +67,6 @@ pub fn parse_output(output: Option<&Value>) -> Option<StategraphOutput> {
 pub struct StategraphRun {
     pub id: String,
     pub project_id: String,
-    /// `drawn`, `incomplete` (a chart or a tool was missing) or `failed`.
     pub state: String,
     pub summary: String,
     pub source: FormalSource,
@@ -81,7 +77,6 @@ pub struct StategraphRun {
 }
 
 impl StategraphRun {
-    /// Rules the contribution breaks that held at its base, across every chart.
     pub fn newly_broken(&self) -> Vec<(&StategraphChart, &ChartRule)> {
         self.charts.iter().flat_map(|chart| chart.newly_broken().into_iter().map(move |rule| (chart, rule))).collect()
     }
@@ -90,7 +85,6 @@ impl StategraphRun {
         self.charts.iter().flat_map(|chart| chart.broken().into_iter().map(move |rule| (chart, rule))).collect()
     }
 
-    /// `broken`, `holds` or `drawn`.
     pub fn verdict(&self) -> &'static str {
         if !self.broken().is_empty() {
             "broken"
@@ -102,7 +96,6 @@ impl StategraphRun {
     }
 }
 
-/// A chart in a listing: everything but the Mermaid, reports and diff, which a reader fetches one run at a time.
 pub fn chart_summary(chart: &StategraphChart) -> Value {
     json!({
         "id": chart.id,
@@ -137,7 +130,6 @@ pub fn run_summary(run: &StategraphRun) -> Value {
     })
 }
 
-/// The pull request check as a plain-English sentence for the Activity feed and the PM.
 pub fn verdict_sentence(run: &StategraphRun) -> String {
     let newly = run.newly_broken();
     if !newly.is_empty() {
@@ -203,7 +195,6 @@ pub async fn queue_run(db: &PgPool, project_id: &str, task: String, source: Form
     Ok(Ok(id))
 }
 
-/// A pull request event: draw the base and the head of the change.
 pub async fn on_change(db: &PgPool, project_id: &str, payload: &Value, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let title = text(payload, "title").unwrap_or_else(|| "the change".into());
     let number = payload.get("number").and_then(Value::as_i64);
@@ -233,7 +224,6 @@ pub async fn on_change(db: &PgPool, project_id: &str, payload: &Value, node: Opt
     queue_run(db, project_id, task, source, &format!("Statechart of {title}"), node).await
 }
 
-/// A request for the codebase as it is, or for one branch against its base.
 pub async fn on_request(db: &PgPool, project_id: &str, input: &Value, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let arg = |name: &str| text(input, name);
     let scope = arg("scope");
@@ -260,7 +250,6 @@ pub async fn on_request(db: &PgPool, project_id: &str, input: &Value, node: Opti
     queue_run(db, project_id, lines.join("\n"), source, &title, node).await
 }
 
-/// A failed or unreadable turn is a failed run and nothing else.
 pub async fn record_turn(db: &PgPool, result: &Value, now: &str) -> Result<Option<StategraphRun>> {
     let store = FormalStore::new(db);
     let (project_id, turn_id) = (text(result, "projectId").unwrap_or_default(), text(result, "turnId").unwrap_or_default());
@@ -314,7 +303,6 @@ fn filter_runs(runs: Vec<StategraphRun>, workstream: Option<&str>, number: Optio
         .collect()
 }
 
-/// The runs of a project, newest first, narrowed to one workstream or pull request on request.
 pub async fn runs(db: &PgPool, project_id: &str, workstream: Option<&str>, number: Option<i64>) -> Result<Vec<StategraphRun>> {
     Ok(filter_runs(FormalStore::new(db).stategraphs(project_id).await?, workstream, number))
 }
@@ -323,7 +311,6 @@ pub async fn run_of(db: &PgPool, project_id: &str, id: &str) -> Result<Option<St
     FormalStore::new(db).stategraph(project_id, id).await
 }
 
-/// The `graphs` tool: summaries, or one run in full with its charts, diff and bug paths.
 pub async fn graphs_tool(db: &PgPool, project_id: &str, input: &Value) -> Result<Value> {
     let arg = |name: &str| text(input, name);
     if let Some(id) = arg("id") {

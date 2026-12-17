@@ -21,7 +21,6 @@ struct UsageParams {
     period: Option<String>,
 }
 
-/// Only a finite instant after the epoch counts.
 fn since_ms(value: Option<&str>) -> Option<DateTime<Utc>> {
     let ms: f64 = value?.trim().parse().ok()?;
     if !ms.is_finite() || ms <= 0.0 {

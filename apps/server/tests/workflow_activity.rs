@@ -19,7 +19,6 @@ async fn seed(db: &PgPool) {
     }
 }
 
-/// As the server registers them from their manifests, so this process opens step workstreams for their turns.
 fn register_review() {
     let manifests = [("autopilot.review", include_str!("../../../plugins/review/plugin.json")), ("autopilot.discovery", include_str!("../../../plugins/discovery/plugin.json"))];
     let nodes = manifests
@@ -154,7 +153,6 @@ async fn a_review_decision_and_a_discovery_outcome_are_recorded_where_they_belon
     assert_eq!(lease["runId"], json!(turn));
     let fenced = json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": REVIEW });
     worker.send(with(&fenced, json!({ "type": "complete", "status": "failed", "error": "The harness stopped." }))).await;
-    // The decision record names no workstream; it is recorded on the reviewed one.
     wait_for(&db, "select exists (select 1 from events where workstream_id = 'ws_work' and type = 'workflow.delivered')").await;
     assert_eq!(delivered_on(&db, "ws_work").await, vec!["work.state_changed".to_string()]);
 

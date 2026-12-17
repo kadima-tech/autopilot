@@ -1,5 +1,3 @@
-//! The only note list not scoped to a project: it holds intake records.
-
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::Router;

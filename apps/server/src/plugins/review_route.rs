@@ -53,7 +53,6 @@ pub enum SignalKind {
     Human,
 }
 
-/// An existing board column, not a new one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardStatus {
@@ -69,7 +68,6 @@ pub enum VerdictOutcome {
     Comment,
 }
 
-/// CI as the caller knows it. `None` means the caller did not report any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageCi {
@@ -107,7 +105,6 @@ pub struct ReviewReason {
     pub paths: Vec<String>,
 }
 
-/// One changed work package: a pull request, or the branch that will become one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkPackage {
     pub id: String,
@@ -118,7 +115,6 @@ pub struct WorkPackage {
     pub ci: Option<PackageCi>,
 }
 
-/// `verified`: it ran the product and checked the change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewVerdict {
     pub outcome: VerdictOutcome,
@@ -135,7 +131,6 @@ impl ReviewVerdict {
     }
 }
 
-/// Red CI parks the package; green lets the risk rules continue.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewSignal {
@@ -162,7 +157,6 @@ impl ReviewSignal {
     }
 }
 
-/// One auditable step. `merge` is true only when this step itself merges.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewDecisionRecord {
@@ -204,7 +198,6 @@ fn yes() -> bool {
     true
 }
 
-/// Missing fields default to: review on, the agent merges low and medium risk, and no file list fails closed to high risk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewPolicy {
@@ -226,7 +219,6 @@ impl Default for ReviewPolicy {
     }
 }
 
-/// A missing policy is the default; a corrupt one is refused.
 pub fn parse_review_policy(value: &serde_json::Value) -> Result<ReviewPolicy, String> {
     if value.is_null() {
         return Ok(ReviewPolicy::default());
@@ -250,7 +242,6 @@ pub fn parse_review_policy(value: &serde_json::Value) -> Result<ReviewPolicy, St
 
 pub use crate::domain::path_glob::path_matches;
 
-/// The package takes the highest matching risk.
 pub struct RiskRule {
     pub id: &'static str,
     pub risk: Risk,
@@ -258,7 +249,6 @@ pub struct RiskRule {
     pub reason: &'static str,
 }
 
-/// Most specific high-risk groups first, so a tie keeps the earlier reason; an unmatched file is medium.
 pub const DEFAULT_RISK_RULES: &[RiskRule] = &[
     RiskRule {
         id: "auth",
@@ -365,7 +355,6 @@ struct FileHit<'a> {
     reason: String,
 }
 
-/// At equal risk a project rule's wording wins, then the earlier rule; the last matching override replaces the result.
 pub fn classify_change(paths: &[String], policy: &ReviewPolicy) -> Classification {
     if paths.is_empty() {
         let risk = if policy.fail_closed { Risk::High } else { Risk::Medium };
@@ -383,7 +372,6 @@ fn classify_path<'a>(path: &'a str, policy: &ReviewPolicy) -> FileHit<'a> {
     if let Some(entry) = policy.overrides.iter().rev().find(|entry| path_matches(&entry.pattern, path)) {
         return FileHit { path, risk: entry.risk, rule_id: "override".into(), reason: entry.reason.clone() };
     }
-    // (risk, project rule first, index): the best candidate sorts first.
     let project = policy.rules.iter().enumerate().filter(|(_, rule)| rule.patterns.iter().any(|pattern| path_matches(pattern, path))).map(|(index, rule)| (rule.risk, 0, index, rule.id.clone(), rule.reason.clone()));
     let builtin = DEFAULT_RISK_RULES.iter().enumerate().filter(|(_, rule)| rule.patterns.iter().any(|pattern| path_matches(pattern, path))).map(|(index, rule)| (rule.risk, 1, index, rule.id.to_string(), rule.reason.to_string()));
     let best = project.chain(builtin).min_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
@@ -407,7 +395,6 @@ fn group(hits: Vec<FileHit>) -> Vec<ReviewReason> {
     groups
 }
 
-/// One line, at most 2000 characters.
 pub fn clip_summary(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.encode_utf16().count() <= 2000 {
@@ -430,7 +417,6 @@ fn step(state: ReviewState, action: ReviewAction, summary: String, verdict: Opti
     Step { state, action, summary, merge: false, verdict, verified }
 }
 
-/// A new `package_ready` starts again, so an earlier approval does not cover a new push.
 pub fn route_review(project_id: &str, policy: &ReviewPolicy, signal: &ReviewSignal, prior: Option<&ReviewDecisionRecord>, now: &str, id: &str) -> ReviewDecisionRecord {
     let package = signal.package();
     let classification = classify_change(&package.paths, policy);
@@ -480,7 +466,6 @@ fn decide(signal: &ReviewSignal, policy: &ReviewPolicy, classification: &Classif
     if ci == PackageCi::Red {
         return step(S::WaitingOnCi, A::WaitForCi, format!("{lead} CI is red, so nothing is merged. A green CI signal continues review."), verdict, verified);
     }
-    // A person's decision is recorded whatever the risk or policy.
     if let ReviewSignal::Human { outcome, summary, .. } = signal {
         return human(*outcome, summary);
     }

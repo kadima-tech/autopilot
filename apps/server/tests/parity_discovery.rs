@@ -32,7 +32,6 @@ async fn record(check: &mut Check<'_>, db: &sqlx::PgPool, token: Option<&str>, b
 
 async fn left(check: &mut Check<'_>, db: &sqlx::PgPool, label: &str) {
     let mut rows = serde_json::Map::new();
-    // The PM's report on an approval lands in its own chat whenever its process gets to it.
     for (name, sql) in [
         ("discovery", "select id, discovery from project_tasks where discovery is not null order by id"),
         ("approvals", "select workstream_id, task_id, run_id, action, scope, status from approvals order by action"),

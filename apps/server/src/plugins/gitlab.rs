@@ -20,7 +20,6 @@ use crate::plugins::native::{no_such_method, NativeForge, NativePlugin, Workflow
 
 pub const GITLAB_PLUGIN_ID: &str = "autopilot.gitlab";
 const NOT_AUTHENTICATED: &str = "GitLab is not authenticated";
-/// GitLab returns at most this many files for a comparison and pages the rest.
 const COMPARE_FILE_LIMIT: usize = 300;
 
 pub struct GitLabPlugin;
@@ -64,7 +63,6 @@ impl NativeForge for GitLabForge {
     }
 }
 
-/// `GITLAB_HOST` as a URL, gitlab.com when unset.
 fn base_url(host: Option<&str>) -> String {
     let host = host.unwrap_or("gitlab.com");
     if host.starts_with("http") {
@@ -74,7 +72,6 @@ fn base_url(host: Option<&str>) -> String {
     }
 }
 
-/// `GITLAB_TOKEN`, `GL_TOKEN`, else what `glab auth status --show-token` prints.
 async fn token() -> Option<String> {
     for name in ["GITLAB_TOKEN", "GL_TOKEN"] {
         if let Some(token) = std::env::var(name).ok().filter(|token| !token.is_empty()) {
@@ -104,7 +101,6 @@ impl Reply {
         (200..300).contains(&self.status)
     }
 
-    /// `{}` when the body is not JSON.
     fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|_| json!({}))
     }
@@ -131,7 +127,6 @@ impl Http for LiveHttp {
     }
 }
 
-/// `message`, `error`, else the HTTP status.
 fn refusal(payload: &Value, status: u16) -> String {
     ["message", "error"].iter().find_map(|key| js::to_string(payload.get(*key))).unwrap_or_else(|| format!("HTTP {status}"))
 }
@@ -162,7 +157,6 @@ fn arg_text(args: &[Value], index: usize) -> String {
 
 static DRAFT_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:(?:draft|wip)\s*:|\[(?:draft|wip)\]|\((?:draft|wip)\))\s*").unwrap());
 
-/// GitLab marks a draft by a flag or by its title's prefix.
 pub fn gitlab_draft(mr: &Value) -> bool {
     flag(mr, "draft") || flag(mr, "work_in_progress") || DRAFT_PREFIX.is_match(text(mr, "title").unwrap_or_default())
 }
@@ -208,7 +202,6 @@ fn diff_status(diff: &Value) -> &'static str {
     }
 }
 
-/// GitLab sends hunks without counts; added and removed lines are the ones a hunk marks.
 fn changed_lines(hunks: &str) -> (usize, usize) {
     let lines = || hunks.split('\n');
     let additions = lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")).count();
@@ -370,7 +363,6 @@ impl GitLab<'_> {
         }))
     }
 
-    /// GitLab keeps a draft in the title, so marking one ready is a title update without the prefix.
     async fn mark_ready(&self, input: &Value) -> Result<Value, String> {
         let (repo, number) = (&input["repo"], js::to_number(input.get("number")));
         let slug = repo_slug(repo);
@@ -416,7 +408,6 @@ impl GitLab<'_> {
         Ok(json!({ "merged": true, "sha": or_null(sha), "message": if state == Some("merged") { "merged" } else { "merge accepted" } }))
     }
 
-    /// The reason is a note on the merge request; the close is a `state_event`.
     async fn close(&self, input: &Value) -> Result<Value, String> {
         let (repo, number) = (&input["repo"], js::to_number(input.get("number")));
         let url = self.merge_request_url(&repo_slug(repo), number);
@@ -457,7 +448,6 @@ impl GitLab<'_> {
         Ok(comparison(&diffs, commits.len(), listed, truncated, url))
     }
 
-    /// GitLab's comparison is empty once the target contains the source, and refuses a deleted source branch; capped at 300 files.
     async fn change_request_diff(&self, remote_url: &str, number: f64) -> Result<Value, String> {
         let slug = parse_repo_slug(Some(remote_url)).ok_or_else(|| format!("Cannot parse the GitLab project from \"{remote_url}\""))?;
         let mut diffs: Vec<Value> = Vec::new();

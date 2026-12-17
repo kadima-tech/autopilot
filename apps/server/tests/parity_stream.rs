@@ -11,12 +11,10 @@ use tokio::sync::mpsc;
 use support::parity::{command, compare_transcript, is_host_platform, mode, normalize, recorded_transcript, Mode};
 use support::{start, Database, Server, TOKEN};
 
-/// How long a step's messages may keep arriving after the last one.
 const QUIET: Duration = Duration::from_millis(1500);
 const BURST: usize = 40;
 const WORKSTREAMS: usize = 4;
 
-/// One SSE frame: its id is `"seq"` when it is the message's own seq.
 fn frame_value(id: Option<&str>, data: &str) -> Value {
     let message: Value = serde_json::from_str(data).unwrap_or_else(|_| Value::String(data.to_string()));
     let id = match id {
@@ -127,7 +125,6 @@ impl Stream {
             match tokio::time::timeout(wait, self.frames.recv()).await {
                 Ok(Some(frame)) => {
                     seen |= done(&frame);
-                    // Keepalives come on a timer, not from a write.
                     if frame.get("comment").and_then(Value::as_str) != Some(": ping") {
                         frames.push(frame);
                     }
@@ -240,7 +237,6 @@ async fn record() -> Option<Vec<(String, Value)>> {
         let view = frames.iter().position(|frame| frame["message"]["workstream"]["id"] == id.as_str()).unwrap();
         assert!(row < view, "{id}'s view overtook its row");
     }
-    // Concurrent transactions commit in any order: compare what each sent, not how they interleave.
     let mut sorted: Vec<Value> = frames.iter().map(without_seqs).collect();
     sorted.sort_by_key(|frame| {
         let message = &frame["message"];
@@ -249,14 +245,12 @@ async fn record() -> Option<Vec<(String, Value)>> {
     });
     steps.push(("typescript burst".into(), json!(sorted)));
 
-    // Sequential writes again, so a reconnect has known rows to resume after.
     let mut frames = Vec::new();
     for index in 0..WORKSTREAMS {
         ok(&server, "POST", "/api/commands", Some(command("workstream.unarchive", json!({ "workstreamId": format!("ws_burst_{index}") })))).await;
         frames.extend(stream.until("the restored workstream", |frame| frame["message"]["workstream"]["id"] == format!("ws_burst_{index}").as_str()).await);
     }
     let last = frames.iter().rev().find_map(|frame| frame["message"]["seq"].as_i64()).expect("a stored row");
-    // A row stored in the background (a PM report) shifts every later seq and may interleave.
     let restored: Vec<Value> = frames
         .iter()
         .filter(|frame| {
@@ -300,7 +294,6 @@ async fn record() -> Option<Vec<(String, Value)>> {
     Some(steps.into_iter().map(|(step, value)| (step, masked(&value, &data_dir))).collect())
 }
 
-/// How many intermediate capture snapshots arrive depends on timing, so only the last is kept.
 fn last_capture(frames: Vec<Value>) -> Vec<Value> {
     let is_capture = |frame: &Value| frame["message"]["kind"] == "note-capture";
     let last = frames.iter().rposition(is_capture);

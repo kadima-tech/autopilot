@@ -36,7 +36,6 @@ impl Repository {
     }
 }
 
-/// `truncated` when the page cap stopped the read before GitHub ran out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RepositoryList {
     pub repositories: Vec<Repository>,
@@ -69,7 +68,6 @@ fn repository(node: &Value) -> Option<Repository> {
     })
 }
 
-/// Up to 1,000, filtered by `query` (name or description) on the server.
 pub async fn list(http: &dyn Http, credential: &Credential, query: Option<&str>, max: Option<usize>) -> Result<RepositoryList, GithubError> {
     let query = js::trim(query.unwrap_or_default()).to_lowercase();
     let max = max.map_or(MAX_REPOSITORIES, |max| max.clamp(1, MAX_REPOSITORIES));
@@ -121,7 +119,6 @@ impl NewRepository {
     }
 }
 
-/// GitHub's own refusal is passed on as given.
 pub async fn create(http: &dyn Http, credential: &Credential, input: &NewRepository) -> Result<Repository, GithubError> {
     let mut endpoint = "/user/repos".to_string();
     if !input.owner.is_empty() {
@@ -138,7 +135,6 @@ pub async fn create(http: &dyn Http, credential: &Credential, input: &NewReposit
     repository(&payload).ok_or_else(|| GithubError::new("GitHub created the repository but returned an unexpected answer"))
 }
 
-/// The connected login first, then its organisations.
 pub async fn owners(http: &dyn Http, credential: &Credential) -> Result<Vec<String>, GithubError> {
     let viewer = api_request(http, credential, "/user", "GET", None).await?;
     let organisations = api_request(http, credential, "/user/orgs?per_page=100", "GET", None).await?;

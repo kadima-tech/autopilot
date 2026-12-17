@@ -34,7 +34,6 @@ create table attachments (
 );
 ";
 
-/// A PNG signature and a few bytes: what the reader recognises an image by.
 const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0];
 
 fn assistant(text: &str) -> String {
@@ -174,7 +173,6 @@ async fn conductor_imports_answer_as_recorded() {
     checkout(&root, "lima", false);
     std::fs::create_dir_all(root.join("main-checkout/.git")).unwrap();
     let fixture = Fixture { db: root.join("conductor.db"), root: root.clone() };
-    // A home of its own, so a Conductor installed on this machine is never read.
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let home = home.display().to_string();

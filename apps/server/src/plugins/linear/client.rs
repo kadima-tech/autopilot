@@ -4,7 +4,6 @@ use serde_json::{json, Map, Value};
 
 pub const LINEAR_API_URL: &str = "https://api.linear.app/graphql";
 
-/// The parsed body is `{}` when it is not JSON.
 pub trait Graphql: Sync {
     fn post<'a>(&'a self, api_key: &'a str, body: Value) -> BoxFuture<'a, Result<(u16, Value), String>>;
 }
@@ -62,7 +61,6 @@ pub struct Issue {
     pub priority: Option<f64>,
     pub state: Option<State>,
     pub assignee: Option<User>,
-    /// `{ id, key, name }`.
     pub team: Value,
 }
 
@@ -201,7 +199,6 @@ impl LinearClient<'_> {
         Ok(issue_of(&updated["issue"]))
     }
 
-    /// A field left `None` is not sent.
     pub async fn create_issue(&self, team_id: &str, title: &str, description: Option<&str>, state_id: Option<&str>, assignee_id: Option<&str>) -> Result<Issue, String> {
         let mut input = json!({ "teamId": team_id, "title": title });
         for (key, value) in [("description", description), ("stateId", state_id), ("assigneeId", assignee_id)] {

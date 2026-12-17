@@ -30,14 +30,11 @@ pub async fn publish_planning(tx: &mut PgConnection, project_id: &str, conversat
     publish(tx, &hint(StreamHintKind::Planning, fields)).await
 }
 
-/// How far an open stream may fall behind before it is closed to reconnect and replay.
 const BACKLOG: usize = 8192;
 
 #[derive(Clone, Debug)]
 pub enum Outgoing {
-    /// `seq` is the SSE id, for a stored row; a stream acting as a profile not in `audience` skips it.
     Message { seq: Option<i64>, data: Arc<str>, audience: Arc<[String]> },
-    /// Announcements may be missing: every stream ends so its client reconnects and replays.
     Reset,
 }
 
@@ -46,7 +43,6 @@ pub struct StreamHub {
 }
 
 impl StreamHub {
-    /// Listen before any stream opens, so nothing committed after start is missed.
     pub async fn listen(url: &str, db: PgPool) -> anyhow::Result<Arc<StreamHub>> {
         let mut listener = PgListener::connect(url).await?;
         listener.listen(STREAM_NOTIFY_CHANNEL).await?;
@@ -86,7 +82,6 @@ async fn relay(mut listener: PgListener, db: PgPool, sender: broadcast::Sender<O
     }
 }
 
-/// `None` for a message not meant for clients or a row that is gone.
 async fn resolve(db: &PgPool, payload: &str) -> Option<Outgoing> {
     let message: anyhow::Result<Option<Value>> = match read_bridged_message(payload)? {
         BridgedMessage::RuntimeControl(_) => return None,

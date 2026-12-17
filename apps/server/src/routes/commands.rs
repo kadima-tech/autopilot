@@ -42,7 +42,6 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     Ok(if succeeded { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
 }
 
-/// A body without a type is the unknown command `undefined`.
 async fn command(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
     let kind = match body.get("type") {
         Some(Value::String(kind)) => kind.clone(),

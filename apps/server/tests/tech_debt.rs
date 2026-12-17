@@ -218,20 +218,17 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
     assert!(filed[0].1.contains("Hard-coded retries") && filed[0].1.contains("1 of 1 still open"));
     assert_eq!(filed[0].2, "raw", "it waits in the inbox for triage");
 
-    // The same finding again is not reported again; a check that finds nothing reports nothing.
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s1" })).await;
     record_debt_turn(&db, &result("proj_rep", "s1", one_finding("Hard-coded retries"), "completed", None), "existing", NOW).await.unwrap();
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s2" })).await;
     record_debt_turn(&db, &result("proj_rep", "s2", json!({ "checked": true, "summary": "clean", "findings": [] }), "completed", None), "existing", NOW).await.unwrap();
     assert_eq!(notes(&db, "proj_rep").await.len(), 1);
 
-    // A failed check records a failed check and files nothing; a debt problem never throws.
     pending(&db, "proj_rep", json!({ "kind": "merge", "turnId": "f1" })).await;
     let failed = record_debt_turn(&db, &result("proj_rep", "f1", Value::Null, "failed", Some("lease ran out")), "code_change", NOW).await.unwrap().unwrap();
     assert_eq!(failed.state, "failed");
     assert_eq!(notes(&db, "proj_rep").await.len(), 1);
 
-    // Only the new item of a mixed check is listed.
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s3" })).await;
     let mixed = json!({ "checked": true, "summary": "ok", "findings": [
         { "title": "Hard-coded retries", "description": "d", "location": "src/x.ts", "whyItMatters": "Cost.", "priority": "high" },
@@ -241,7 +238,6 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
     assert_eq!(filed.len(), 2);
     assert!(filed[1].1.contains("No dead-letter queue") && !filed[1].1.contains("Hard-coded retries"));
 
-    // Dismissing through ask and act closes the item and files an archived note.
     let id = item_id("proj_rep", "src/y.ts", "No dead-letter queue");
     sqlx::query("insert into planning_conversations (id, project_id, title) values ('conv_rep', 'proj_rep', 'PM')").execute(&db).await.unwrap();
     let call = |tool: &'static str, input: Value| {
@@ -260,14 +256,12 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
     assert!(closed[1].1.contains("[dismissed] No dead-letter queue") && closed[1].1.contains("0 of 1 still open"), "{:?}", closed[1]);
     assert_eq!(closed[1].2, "archived", "a note with nothing left open leaves the inbox");
 
-    // A dismissed item found again stays dismissed and is not reported.
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s4" })).await;
     let again = json!({ "checked": true, "summary": "ok", "findings": [{ "title": "No dead-letter queue", "description": "d", "location": "src/y.ts", "whyItMatters": "Lost jobs.", "priority": "medium" }] });
     record_debt_turn(&db, &result("proj_rep", "s4", again, "completed", None), "existing", NOW).await.unwrap();
     assert_eq!(store.item("proj_rep", &id).await.unwrap().unwrap().status, "dismissed");
     assert_eq!(notes(&db, "proj_rep").await.len(), 2);
 
-    // The flow the Project Lead follows: ask, the user says yes, act hands back a brief, the ticket made from it is merged through another workstream.
     let solving = item_id("proj_rep", "src/x.ts", "Hard-coded retries");
     assert_eq!(call("ask", json!({ "id": solving, "kind": "solve", "question": "Start a ticket?" })).await["ok"], true);
     user_says(&db, "conv_rep", "yes please").await;
@@ -282,10 +276,8 @@ async fn new_debt_is_reported_once_to_the_note_inbox_and_closed_items_are_closed
     assert!(merged[0].1.contains("[done] Hard-coded retries"));
     assert_eq!(merged[0].2, "archived");
 
-    // A merge with nothing being solved changes nothing.
     queue_merged(&db, "proj_rep", &json!({ "workstreamId": "proj_rep_ws", "title": "Unrelated" }), None, Some(&harness_node(json!({ "adapter": "scripted" })))).await.unwrap().unwrap();
 
-    // Found again after being solved, it is open again and reported again.
     pending(&db, "proj_rep", json!({ "kind": "scan", "turnId": "s5" })).await;
     record_debt_turn(&db, &result("proj_rep", "s5", one_finding("Hard-coded retries"), "completed", None), "existing", "2026-12-05T00:00:00.000Z").await.unwrap();
     assert_eq!(store.item("proj_rep", &solving).await.unwrap().unwrap().status, "open");

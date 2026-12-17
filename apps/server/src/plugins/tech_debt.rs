@@ -1,5 +1,3 @@
-//! The technical debt plugin (`autopilot.tech-debt`): never emits an event and handlers catch their own failures, so a debt node cannot hold up a ticket or a merge.
-
 use anyhow::Result;
 use autopilot_contracts::js;
 use futures_util::future::BoxFuture;
@@ -20,7 +18,6 @@ pub const TECH_DEBT_PLUGIN_ID: &str = "autopilot.tech-debt";
 pub const POST_MERGE_AGENT: &str = "autopilot.tech-debt/post-merge";
 pub const SCANNER_AGENT: &str = "autopilot.tech-debt/scanner";
 const MERGED_EVENT: &str = "pr.merged";
-/// A workflow link or the Project Lead sends it.
 const SCAN_EVENT: &str = "debt.scan_requested";
 
 const ITEMS: &str = "items";
@@ -62,7 +59,6 @@ fn priority_rank(priority: &str) -> usize {
 pub struct DebtFinding {
     pub title: String,
     pub description: String,
-    /// A file path, a directory or an area of the product.
     pub location: String,
     pub why_it_matters: String,
     pub priority: String,
@@ -70,7 +66,6 @@ pub struct DebtFinding {
     pub origin: Option<String>,
 }
 
-/// `checked` is true when the agent read what it was given.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DebtOutput {
     pub checked: bool,
@@ -122,7 +117,6 @@ pub struct DebtItem {
     pub proposal: Option<DebtProposal>,
 }
 
-/// `checked` read everything, `incomplete` some, `failed` none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebtCheck {
@@ -164,7 +158,6 @@ pub fn parse_output(value: &Value) -> Option<DebtOutput> {
     })
 }
 
-/// The same finding at the same place is the same item, however often a scan finds it.
 pub fn item_id(project_id: &str, location: &str, title: &str) -> String {
     node_kit::digest_id("debt", &format!("{project_id}\n{}\n{}", location.to_lowercase(), title.to_lowercase()))
 }
@@ -180,7 +173,6 @@ pub fn debt_ticket_brief(item: &DebtItem) -> Value {
     json!({ "title": js::truncate(&format!("Resolve technical debt: {}", item.title), 300), "objective": objective })
 }
 
-/// Keyed `<project>:<id>`.
 pub struct DebtStore<'a>(NativeStorage<'a>);
 
 impl<'a> DebtStore<'a> {
@@ -196,7 +188,6 @@ impl<'a> DebtStore<'a> {
         PendingTurns(NativeStorage { db: self.0.db, plugin_id: TECH_DEBT_PLUGIN_ID })
     }
 
-    /// Most urgent first, then newest; entries that no longer parse are skipped.
     pub async fn items(&self, project_id: &str) -> Result<Vec<DebtItem>> {
         let mut items: Vec<DebtItem> = self.entries(ITEMS, project_id).await?;
         items.sort_by(|a, b| priority_rank(&a.priority).cmp(&priority_rank(&b.priority)).then_with(|| b.created_at.cmp(&a.created_at)));
@@ -211,7 +202,6 @@ impl<'a> DebtStore<'a> {
         self.0.put(ITEMS, &format!("{}:{}", item.project_id, item.id), serde_json::to_value(item)?).await
     }
 
-    /// Newest first.
     pub async fn checks(&self, project_id: &str) -> Result<Vec<DebtCheck>> {
         let mut checks: Vec<DebtCheck> = self.entries(CHECKS, project_id).await?;
         checks.sort_by(|a, b| b.at.cmp(&a.at));
@@ -259,7 +249,6 @@ pub async fn on_merged(reach: &Reach<'_>, project_id: &str, payload: &Value, nod
     queue_merged(reach.db, project_id, payload, diff, node).await
 }
 
-/// `diff` is none when the change names no remote.
 pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: Option<std::result::Result<Value, String>>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let workstream_id = text(payload, "workstreamId");
     if let Some(id) = &workstream_id {
@@ -309,7 +298,6 @@ pub async fn queue_merged(db: &PgPool, project_id: &str, payload: &Value, diff: 
     queue_debt_turn(db, turn, node, source).await
 }
 
-/// Runs outside any ticket run; `scope` narrows it to an area.
 pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node: Option<&ProjectWorkflowNode>) -> Result<std::result::Result<String, String>> {
     let readable = node_kit::project_remotes(db, project_id).await?;
     if readable.is_empty() {
@@ -332,7 +320,6 @@ pub async fn start_scan(db: &PgPool, project_id: &str, scope: Option<&str>, node
     queue_debt_turn(db, turn, node, source).await
 }
 
-/// A failed or unreadable turn is a failed check and nothing else.
 pub async fn record_debt_turn(db: &PgPool, result: &Value, default_origin: &str, now: &str) -> Result<Option<DebtCheck>> {
     let store = DebtStore::new(db);
     let (project_id, turn_id) = (text(result, "projectId").unwrap_or_default(), text(result, "turnId").unwrap_or_default());
@@ -370,9 +357,7 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
     let mut reported: Vec<DebtItem> = Vec::new();
     for finding in &output.findings {
         let id = item_id(project_id, &finding.location, &finding.title);
-        // A finding already on record keeps its priority, status and any question put to the user.
         let item = match store.item(project_id, &id).await? {
-            // Found again after it was solved: it came back, so it is open again and reported again. A dismissed item stays dismissed.
             Some(existing) if existing.status == "done" => {
                 let item = DebtItem { description: finding.description.clone(), why_it_matters: finding.why_it_matters.clone(), status: "open".into(), source: source.clone(), updated_at: now.to_string(), ..existing };
                 reported.push(item.clone());
@@ -415,12 +400,10 @@ async fn record_with(store: &DebtStore<'_>, result: &Value, project_id: &str, tu
     Ok(saved)
 }
 
-/// The note a check files, keyed by the check's turn so a replay files it once.
 fn report_key(turn_id: &str) -> String {
     format!("debt-check:{turn_id}")
 }
 
-/// The report note for the items one check recorded: each item's status shows, so the note stays true as they close.
 fn report_note(source: &DebtSource, items: &[DebtItem]) -> (String, String) {
     let from = match (source.kind.as_str(), source.title.as_deref()) {
         ("merge", Some(title)) => format!("after merging {title}"),
@@ -443,7 +426,6 @@ fn report_note(source: &DebtSource, items: &[DebtItem]) -> (String, String) {
     (title, lines.join("\n"))
 }
 
-/// One note in the project's note inbox per check, listing only the items not reported before: the Project Lead reads that inbox and the user sees it. A failure to file it is logged and never fails the check.
 async fn report_new_items(db: &PgPool, project_id: &str, turn_id: &str, source: &DebtSource, items: &[DebtItem]) {
     if items.is_empty() {
         return;
@@ -454,7 +436,6 @@ async fn report_new_items(db: &PgPool, project_id: &str, turn_id: &str, source: 
     }
 }
 
-/// An item changed status: the note that reported it says so, and leaves the inbox once none of its items is open.
 async fn refresh_report(db: &PgPool, item: &DebtItem) {
     let refreshed = async {
         let reported: Vec<DebtItem> = DebtStore::new(db).items(&item.project_id).await?.into_iter().filter(|other| other.source.turn_id == item.source.turn_id).collect();
@@ -469,12 +450,10 @@ async fn refresh_report(db: &PgPool, item: &DebtItem) {
     }
 }
 
-/// The marker a solving ticket carries, so merging it finds the item whatever workstream does the work.
 fn ticket_marker(item_id: &str) -> String {
     format!("Technical debt item: {item_id}")
 }
 
-/// A merged change solves the items being solved through it: by the workstream or ticket recorded on the item, or by the marker in the ticket's objective. Never fails the merge.
 async fn close_solved_by(db: &PgPool, project_id: &str, workstream_id: &str, task_id: Option<&str>, now: &str) {
     let store = DebtStore::new(db);
     let Ok(items) = store.items(project_id).await else { return };
@@ -522,13 +501,11 @@ async fn opted_in(db: &PgPool, project_id: &str) -> Result<bool> {
     Ok(project_node(db, project_id, POST_MERGE_AGENT).await?.is_some() || project_node(db, project_id, SCANNER_AGENT).await?.is_some())
 }
 
-/// Scanning needs the scan node; the other tools either debt node.
 pub async fn debt_tool_available(db: &PgPool, tool_id: &str, project_id: &str) -> bool {
     let answer = if tool_id == "scan" { project_node(db, project_id, SCANNER_AGENT).await.map(|node| node.is_some()) } else { opted_in(db, project_id).await };
     answer.unwrap_or(false)
 }
 
-/// Solving or prioritising refuses until the user answered the recorded question, and then only hands back a ticket brief for `planning.action`.
 pub async fn call_debt_tool(db: &PgPool, tool: &str, input: &Value, caller: &ToolCaller, now: &str) -> Result<Value> {
     let store = DebtStore::new(db);
     let project_id = caller.project_id.as_str();

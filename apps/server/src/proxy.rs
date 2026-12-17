@@ -31,7 +31,6 @@ pub async fn unrouted(State(state): State<AppState>, request: Request) -> Respon
     served_by(route_not_found(&request), "rust")
 }
 
-/// With auth off any origin is reflected; with auth on CORS is off and a preflight finds no route.
 fn preflight(request: &Request, state: &AppState) -> Response {
     if state.config.auth.api_token.is_some() {
         return route_not_found(request);

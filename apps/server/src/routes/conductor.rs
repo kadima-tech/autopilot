@@ -1,5 +1,3 @@
-//! Read fresh on every call so the user can keep working in Conductor.
-
 use axum::extract::State;
 use axum::routing::get;
 use axum::Router;

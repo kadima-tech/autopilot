@@ -1,5 +1,3 @@
-//! A run that ends by handing its ticket on starts the successor at once, and a ticket reads as in discovery only while discovery works.
-
 mod support;
 
 use std::path::Path;
@@ -37,7 +35,6 @@ fn mirror(data_dir: &Path, name: &str) -> String {
     mirror.display().to_string()
 }
 
-/// A ticket in the `web` repository of a project whose workflow runs discovery, with one run of it under way.
 async fn seed(db: &PgPool, data_dir: &Path, discovery: Value) {
     let configuration = json!({ "planning": { "workerAdapter": "scripted", "autonomy": "delegate" }, "workflow": discovering_workflow() });
     sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_ho', 'Handoff', 'handoff', $1::jsonb)").bind(configuration.to_string()).execute(db).await.unwrap();

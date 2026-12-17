@@ -1,5 +1,3 @@
-//! An exported variable always wins over `.env`, except an empty one (the shape Finder and launchd leave behind).
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -21,7 +19,6 @@ pub fn parse_env_file(contents: &str) -> BTreeMap<String, String> {
         }
         let mut value = stripped[eq + 1..].trim();
         if (value.starts_with('"') && value.ends_with('"')) || (value.starts_with('\'') && value.ends_with('\'')) {
-            // A lone quote is both the opening and the closing one.
             value = value.get(1..value.len() - 1).unwrap_or("");
         }
         values.insert(key.to_string(), value.to_string());
@@ -56,7 +53,6 @@ pub fn env_file_candidates(cwd: &Path, repo_root: Option<&Path>) -> Vec<PathBuf>
     candidates
 }
 
-/// Call before any other thread starts.
 pub fn load_project_env(repo_root: Option<&Path>) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
     let mut first = None;

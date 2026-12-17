@@ -26,7 +26,6 @@ async fn a_pm_starts_an_investigation_and_hears_how_it_ended() {
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     for statement in [
-        // The project has a repository: the investigation must still get none of it.
         r#"insert into projects (id, name, slug, configuration) values ('proj_inv', 'Render', 'render', '{"planning":{"autonomy":"delegate","adapter":"scripted"}}'::jsonb)"#,
         "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch) values ('repo_inv', 'proj_inv', 'render', '/nowhere', 'https://example.test/render.git', 'main')",
         "insert into planning_conversations (id, project_id, title, kind) values ('pconv_inv', 'proj_inv', 'Project manager', 'pm')",
@@ -121,11 +120,9 @@ async fn a_replaced_paused_run_does_not_answer_for_the_investigation() {
     };
     let exchange_status = || async { sqlx::query_scalar::<_, String>("select status from agent_exchanges").fetch_one(&db).await.unwrap() };
 
-    // A paused run replaced by a retry of the same task: the retry's report is the answer.
     pause(first.clone()).await;
     command("task.retry", json!({ "runId": first })).await;
     let retry: String = sqlx::query_scalar("select id from runs where workstream_id = $1 and id <> $2").bind(&workstream_id).bind(&first).fetch_one(&db).await.unwrap();
-    // It pauses too, then a follow-up replaces it: the superseded pause is cancelled, which answers nothing.
     pause(retry.clone()).await;
     command("workstream.message", json!({ "workstreamId": workstream_id, "text": "Look at the render queue as well" })).await;
     wait_for(&db, "select exists (select 1 from events where type = 'run.cancelled' and payload->>'reason' like 'Superseded%')").await;
@@ -135,7 +132,6 @@ async fn a_replaced_paused_run_does_not_answer_for_the_investigation() {
     assert_eq!(replies, 0, "the PM heard nothing yet");
 
     let mut worker = Worker::connect(&server).await;
-    // Admitted by hand: the lease comes while it settles, and `admit` would discard it.
     worker.hello("inc_dispatch").await;
     let ok = worker.until(Some("hello.ok")).await;
     let (status, approved) = server.call("POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
@@ -318,7 +314,6 @@ async fn an_investigation_runs_on_the_harness_and_account_the_pm_names() {
     let recorded: Value = sqlx::query_scalar("select action from planning_actions where request_key = 'inv-named'").fetch_one(&db).await.unwrap();
     assert_eq!(recorded["adapter"], "scripted", "the card records the choice: {recorded}");
 
-    // The fallback is on by default, but no other harness is online to fall back to.
     for (key, question, choice, reason) in [
         ("inv-gone-harness", "No harness?", json!({ "adapter": "claude", "profileId": "prof_nope" }), "No other allowed harness is available to fall back to"),
         ("inv-gone-account", "No account?", json!({ "adapter": "scripted", "profileId": "prof_nope" }), "Unknown harness profile"),
