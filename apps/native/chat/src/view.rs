@@ -831,13 +831,10 @@ impl<S: ChatSource> ChatView<S> {
             entry: shown,
             text: typed,
             images: std::mem::take(&mut self.images),
-            users,
+            users: if running { usize::MAX } else { users },
             pending,
             acked: false,
         });
-        if running {
-            self.outgoing.as_mut().map(|o| o.users = usize::MAX);
-        }
         self.input.update(cx, |input, cx| input.clear(cx));
         self.scroll.scroll_to_bottom();
         self.run_then(mode.key().to_owned(), task, Self::delivered, Self::roll_back, cx);
@@ -1287,12 +1284,14 @@ impl<S: ChatSource> Render for ChatView<S> {
             timeline::render(
                 &model,
                 &ctx,
-                scroll,
-                self.status.as_ref(),
-                &self.arrivals,
-                timeline::Reads {
-                    older: load_older,
-                    newest: reload,
+                timeline::Live {
+                    scroll,
+                    status: self.status.as_ref(),
+                    arrivals: &self.arrivals,
+                    reads: timeline::Reads {
+                        older: load_older,
+                        newest: reload,
+                    },
                 },
                 window,
                 cx,

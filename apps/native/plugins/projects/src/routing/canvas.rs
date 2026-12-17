@@ -109,6 +109,7 @@ fn summary(node: &Node, kind: Option<&NodeKind>) -> String {
     }
 }
 
+#[derive(Clone)]
 struct Line {
     points: Vec<(f64, f64)>,
     label: String,
@@ -480,10 +481,7 @@ impl RoutingPanel {
                     "Drag from an output to connect · right-click to add · Delete removes the selection.",
                 ));
 
-        let paint_lines: Vec<(Vec<(f64, f64)>, bool, bool)> = lines
-            .iter()
-            .map(|line| (line.points.clone(), line.selected, line.provisional))
-            .collect();
+        let paint_lines = lines.clone();
         let bounds_cell = self.canvas_bounds.clone();
         let (ink, selected_ink, pending_ink): (gpui::Hsla, gpui::Hsla, gpui::Hsla) = (
             color(base.accent_dim).into(),
@@ -493,29 +491,31 @@ impl RoutingPanel {
         let ground = canvas(
             move |bounds, _, _| bounds_cell.set(Some(bounds)),
             move |bounds, _, window, _| {
-                for (points, is_selected, provisional) in &paint_lines {
-                    let points: Vec<Point<Pixels>> = points
+                for line in &paint_lines {
+                    let (is_selected, provisional) = (line.selected, line.provisional);
+                    let points: Vec<Point<Pixels>> = line
+                        .points
                         .iter()
                         .map(|(x, y)| {
                             let (sx, sy) = view.to_screen(*x, *y);
                             point(bounds.left() + px(sx as f32), bounds.top() + px(sy as f32))
                         })
                         .collect();
-                    let line_ink = if *provisional {
+                    let line_ink = if provisional {
                         pending_ink
-                    } else if *is_selected {
+                    } else if is_selected {
                         selected_ink
                     } else {
                         ink
                     };
-                    let width = px(if *is_selected {
+                    let width = px(if is_selected {
                         2.4
-                    } else if *provisional {
+                    } else if provisional {
                         1.2
                     } else {
                         1.6
                     });
-                    if *provisional {
+                    if provisional {
                         paint_dashed(window, &points, width, line_ink);
                         continue;
                     }

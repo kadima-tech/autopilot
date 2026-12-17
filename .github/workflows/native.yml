@@ -1,0 +1,43 @@
+name: Native
+
+# The native app's crates (apps/native) link against AppKit and Metal, so this
+# runs on a GitHub-hosted Apple Silicon macOS runner, like native-dev.yml.
+# A pull request runs it when it touches something the crates build from.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "apps/native/**"
+      - "crates/**"
+      - "plugins/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "package.json"
+      - "scripts/native-cargo.mjs"
+      - ".github/workflows/native.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-rust:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm native:clippy
+      - run: pnpm native:test
