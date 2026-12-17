@@ -18,7 +18,6 @@ use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::store::append_workstream;
 use crate::domain::vault::INSTALL_VAULT_ID;
 
-/// The ciphertext is deleted, so no later run can read. `None` for an unknown grant.
 pub async fn revoke_access(db: &PgPool, grant_id: &str) -> sqlx::Result<Option<AccessGrantView>> {
     let mut tx = db.begin().await?;
     let Some(row) = load_grant_row(&mut *tx, grant_id).await? else { return Ok(None) };
@@ -81,7 +80,6 @@ async fn open_followups(tx: &mut PgConnection, grant_id: &str, next: &str) -> sq
     Ok(open)
 }
 
-/// The "Verify setup" cards have nothing left to ask once setup finished by itself.
 async fn close_setup_followups(tx: &mut PgConnection, grant_id: &str) -> Result<()> {
     for approval in open_followups(tx, grant_id, "verify_setup").await? {
         let approval_id: String = approval.try_get("id")?;
@@ -95,7 +93,6 @@ async fn close_setup_followups(tx: &mut PgConnection, grant_id: &str) -> Result<
     Ok(())
 }
 
-/// A grant is ready only when every step, including the credential, is done.
 async fn settle_setup(tx: &mut PgConnection, grant_id: &str) -> Result<AccessGrantView> {
     let grant = load_grant(tx, grant_id).await?;
     if grant.state != "setup_pending" || !remaining_setup_steps(&grant.setup).is_empty() {
@@ -107,7 +104,6 @@ async fn settle_setup(tx: &mut PgConnection, grant_id: &str) -> Result<AccessGra
     Ok(load_grant(tx, grant_id).await?)
 }
 
-/// The user marks a manual step they performed (a merged PR, a console step).
 pub async fn complete_setup_step(db: &PgPool, grant_id: &str, step_id: &str) -> Result<Result<AccessGrantView, String>> {
     let mut tx = db.begin().await?;
     let Some(row) = load_grant_row(&mut *tx, grant_id).await? else { return Ok(Err("Unknown access grant".into())) };
@@ -116,7 +112,6 @@ pub async fn complete_setup_step(db: &PgPool, grant_id: &str, step_id: &str) -> 
         return Ok(Err("This grant is not waiting for setup".into()));
     }
     let Some(step) = grant.setup.iter().find(|candidate| candidate.id == step_id) else { return Ok(Err("Unknown setup step".into())) };
-    // The credential step is satisfied by the vault, never by a claim.
     if step.kind == AccessSetupStepKind::Credential {
         return Ok(Err("Store the credential in the vault to finish this step".into()));
     }
@@ -128,7 +123,6 @@ pub async fn complete_setup_step(db: &PgPool, grant_id: &str, step_id: &str) -> 
     Ok(Ok(settled))
 }
 
-/// The native app's ciphertext under the vault key, never plaintext.
 pub async fn store_access_credential(db: &PgPool, grant_id: &str, ciphertext: &Value) -> Result<Result<AccessGrantView, String>> {
     let mut tx = db.begin().await?;
     let Some(row) = load_grant_row(&mut *tx, grant_id).await? else { return Ok(Err("Unknown access grant".into())) };
@@ -232,7 +226,6 @@ pub async fn insert_approval(tx: &mut PgConnection, run: &AgentRun, approval_id:
     Ok(())
 }
 
-/// What is done, what remains and the exact commands, so the card says how to finish and not only that setup is waiting.
 fn verify_card_body(grant: &AccessGrantView) -> String {
     let mut body = format!("{}\n\nSetup checklist:\n{}", fields(grant), setup_report(&setup_checks(&grant.setup)));
     if let Some(commands) = gcp_setup_commands(&grant.identity) {
@@ -242,7 +235,6 @@ fn verify_card_body(grant: &AccessGrantView) -> String {
     body
 }
 
-/// A needs-you card with exactly one action; a blocked setup or a declined request stays visible with what remains.
 async fn request_followup(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, next: &str, extra: Map<String, Value>) -> Result<String> {
     let (title, approve, body) = match next {
         "verify_setup" => (
@@ -290,7 +282,6 @@ fn identity_scope(grant: &AccessGrantView, explanation: &str) -> Value {
     })
 }
 
-/// One write, approved once and never retained; `extra` binds an investigation command.
 pub(crate) async fn request_write_approval(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, target: &str, operation: &str, extra: Map<String, Value>) -> Result<String> {
     let detail = [
         fields(grant),
@@ -312,7 +303,6 @@ pub(crate) async fn request_write_approval(tx: &mut PgConnection, run: &AgentRun
     request_approval(tx, run, "access_write", "Approve one write", &detail, scope).await
 }
 
-/// An environment that already has a live grant reuses it, so a later run never asks again.
 pub async fn propose_access(db: &PgPool, run: &AgentRun, input: &Map<String, Value>) -> Result<ToolAnswer> {
     let environment = text(input.get("environment"), 200);
     let identity = text(input.get("identity"), 200);
@@ -438,7 +428,6 @@ pub(crate) fn grant_remaining_step(grant: &AccessGrantView) -> String {
     }
 }
 
-/// A ready grant needs no new approval; anything else stops with the remaining step, and the user's own credentials are never a fallback.
 pub async fn read_access(db: &PgPool, run: &AgentRun, selector: &Map<String, Value>) -> Result<ToolAnswer> {
     let mut tx = db.begin().await?;
     let Some(row) = pick_grant(&mut tx, run, selector).await? else {
@@ -471,7 +460,6 @@ pub async fn read_access(db: &PgPool, run: &AgentRun, selector: &Map<String, Val
     Ok(Ok(json!({ "grant": grant, "credential": { "ciphertext": ciphertext } })))
 }
 
-/// Always a new approval; nothing earlier covers it.
 pub async fn request_write(db: &PgPool, run: &AgentRun, input: &Map<String, Value>) -> Result<ToolAnswer> {
     let target = text(input.get("target"), 300);
     let operation = text(input.get("operation"), 1000);
@@ -529,7 +517,6 @@ pub async fn write_status(db: &PgPool, run: &AgentRun, approval_id: &str) -> Res
     Ok(Ok(answer))
 }
 
-/// A write is authorized once, only for an approval the user approved.
 pub async fn authorize_write(db: &PgPool, run: &AgentRun, approval_id: &str) -> Result<ToolAnswer> {
     let mut tx = db.begin().await?;
     let Some((approval, mut scope)) = write_approval(&mut tx, run, approval_id).await? else { return Ok(Err(Refusal::new("Unknown write approval"))) };
@@ -564,7 +551,6 @@ pub async fn complete_write(db: &PgPool, run: &AgentRun, approval_id: &str, resu
 }
 
 
-/// What a write approval is bound to besides its grant: an investigation command's target and exact command.
 const WRITE_BINDING_KEYS: &[&str] = &["targetId", "op", "command", "computerId", "computer", "investigation"];
 
 fn write_binding(scope: &Map<String, Value>) -> Map<String, Value> {
@@ -578,7 +564,6 @@ fn scope_of(approval: &Map<String, Value>) -> Map<String, Value> {
     }
 }
 
-/// `None` once its workstream is gone.
 async fn run_of_approval(db: &PgPool, approval: &Map<String, Value>) -> sqlx::Result<Option<AgentRun>> {
     let workstream_id = js_string(approval.get("workstream_id"));
     let project: Option<Option<String>> = sqlx::query_scalar("select project_id from workstreams where id = $1").bind(&workstream_id).fetch_optional(db).await?;
@@ -595,7 +580,6 @@ async fn run_of_approval(db: &PgPool, approval: &Map<String, Value>) -> sqlx::Re
     }))
 }
 
-/// A follow-up is the user's own action, so it has no decline; "Verify setup" resolves only once setup is finished.
 pub async fn precheck_access_approval(db: &PgPool, approval: &Map<String, Value>, approved: bool) -> Result<Result<(), String>> {
     if approval.get("action").and_then(Value::as_str) != Some("access_followup") {
         return Ok(Ok(()));
@@ -612,7 +596,6 @@ pub async fn precheck_access_approval(db: &PgPool, approval: &Map<String, Value>
     if load_grant_row(&mut *tx, &grant_id).await?.is_none() {
         return Ok(Err("Unknown access grant".into()));
     }
-    // Pressing "Verify setup" is the person's word that the manual steps are done; the credential is the one thing checked.
     let grant = load_grant(&mut tx, &grant_id).await?;
     if grant.state == "setup_pending" {
         let steps: Vec<AccessSetupStep> =
@@ -664,7 +647,6 @@ async fn decide_identity(db: &PgPool, approval: &Map<String, Value>, scope: &Map
     Ok(())
 }
 
-/// `None` when it is not an access approval.
 pub async fn resolve_access_approval(db: &PgPool, approval: &Map<String, Value>, approved: bool, actor_id: &str) -> Result<Option<Result<(), String>>> {
     let action = js_string(approval.get("action"));
     let scope = scope_of(approval);

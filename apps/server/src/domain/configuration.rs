@@ -1,8 +1,3 @@
-//! A project value is an entry in the project credential store
-//! (`project_integrations`, provider `config`), an account value a setting of
-//! the acting profile (`profile_settings`), never another's; a value never
-//! appears in a request row, a chat event, a log or an error.
-
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope, ConfigurationStatus, MAX_CONFIGURATION_VALUE};
 use autopilot_contracts::js;
 use autopilot_contracts::schema::{js_length, js_trim};
@@ -72,7 +67,6 @@ struct Presence {
     set_at: Option<String>,
 }
 
-/// Project first, the shared account value second.
 async fn configuration_presence(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<Presence>> {
     let project = sqlx::query(
         "select config, updated_at from project_integrations
@@ -113,7 +107,6 @@ pub struct NewConfigurationRequest<'a> {
     pub scope: ConfigurationScope,
 }
 
-/// A value that already exists is reported as set.
 pub async fn create_configuration_request(
     tx: &mut PgConnection,
     input: &NewConfigurationRequest<'_>,
@@ -226,7 +219,6 @@ pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &s
     Ok(config.map(|config| crate::db::stored_json(&config)).as_ref().and_then(stored_value).map(str::to_string))
 }
 
-/// The names of the values this project can use, never the values: its own first, then the shared account's. Sorted, without repeats.
 pub async fn stored_credential_names(db: &sqlx::PgPool, project_id: &str) -> sqlx::Result<Vec<String>> {
     let project: Vec<(String, Value)> = sqlx::query_as("select name, config from project_integrations where project_id = $1 and provider = $2 and enabled = true")
         .bind(project_id)
@@ -257,7 +249,6 @@ async fn load_request(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<O
     row.as_ref().map(map_configuration_request).transpose()
 }
 
-/// Replacing at another scope removes the old copy, so revocation cannot leave a stale value behind.
 pub async fn save_configuration_value(
     tx: &mut PgConnection,
     request_id: &str,

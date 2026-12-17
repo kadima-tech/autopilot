@@ -1,5 +1,3 @@
-//! The event log; every row is announced through the stream bridge in the transaction that stored it.
-
 use anyhow::{anyhow, Result};
 use autopilot_contracts::chat::{continues_streamed_message, ChatEventRow, ChatSurface};
 use autopilot_contracts::events::{cap_event_payload, cap_stored_event, event_payload_schema, StoredEvent, WorkstreamEventPage};
@@ -13,7 +11,6 @@ use crate::domain::projector::refresh_workstream;
 use crate::domain::signals;
 use crate::stream::publish;
 
-/// Parsed by its type's schema, then capped.
 fn bounded_payload(kind: &str, payload: &Value) -> Result<Map<String, Value>> {
     let schema = event_payload_schema(kind).ok_or_else(|| anyhow!("Unknown event type: {kind}"))?;
     let input = if payload.is_null() { Value::Object(Map::new()) } else { payload.clone() };
@@ -21,23 +18,19 @@ fn bounded_payload(kind: &str, payload: &Value) -> Result<Map<String, Value>> {
     Ok(cap_event_payload(kind, parsed.as_object().unwrap_or(&Map::new())))
 }
 
-/// Agent output and step-less progress cannot change the projection.
 fn affects_projection(kind: &str, payload: &Map<String, Value>) -> bool {
     match kind {
-        // A delivery record may be written inside the caller's transaction while plugin handlers write the same workstream.
         "agent.message" | "agent.image" | "tool.call" | "user.message" | "workflow.delivered" => false,
         "run.progress" => payload.get("step").is_some_and(Value::is_number) || payload.get("total").is_some_and(Value::is_number),
         _ => true,
     }
 }
 
-/// Under the workstream's lock when one projects; answers the rows' `seq`s.
 pub async fn append_workstream(tx: &mut PgConnection, workstream_id: &str, inputs: &[(&str, Value)], actor_id: &str) -> Result<Vec<i64>> {
     let dated: Vec<(&str, Value, Option<String>)> = inputs.iter().map(|(kind, payload)| (*kind, payload.clone(), None)).collect();
     append_workstream_at(tx, workstream_id, &dated, actor_id).await
 }
 
-/// Imported history keeps when it happened.
 pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, inputs: &[(&str, Value, Option<String>)], actor_id: &str) -> Result<Vec<i64>> {
     let events = inputs
         .iter()
@@ -47,7 +40,6 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
     if projects {
         crate::domain::projector::lock_workstream(tx, workstream_id).await?;
     }
-    // A forge reading that first says merged or closed is a user action: signal it.
     if events.iter().any(|(kind, ..)| *kind == "change.observed") {
         let mut before: Option<Value> = sqlx::query_scalar::<_, Option<Value>>("select pr_status from workstreams where id = $1")
             .bind(workstream_id)
@@ -107,7 +99,6 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
     Ok(seqs)
 }
 
-/// A streaming harness resends the text so far with `partial: true`; a continuation rewrites the turn's open row, so history holds the text once.
 async fn revise_streamed_message(tx: &mut PgConnection, surface: ChatSurface, chat_id: &str, turn_id: &str, payload: &Map<String, Value>) -> Result<Option<i64>> {
     const KIND: &str = "agent.message";
     let open = sqlx::query(
@@ -139,7 +130,6 @@ async fn revise_streamed_message(tx: &mut PgConnection, surface: ChatSurface, ch
     Ok(Some(seq))
 }
 
-/// Boot sweep, including change requests the forge reports merged whose mirror never caught up; work restored after it finished stays.
 pub async fn archive_finished_workstreams(pool: &PgPool) -> Result<u32> {
     let ids: Vec<String> = sqlx::query_scalar(
         "select id from workstreams
@@ -163,7 +153,6 @@ pub async fn archive_finished_workstreams(pool: &PgPool) -> Result<u32> {
     Ok(archived)
 }
 
-/// Answers whether this call archived it.
 pub async fn archive_if_finished(pool: &PgPool, id: &str) -> Result<bool> {
     let mut tx = pool.begin().await?;
     let Some(seq) = refresh_workstream(&mut tx, id).await? else {
@@ -192,8 +181,6 @@ fn stored_event(row: &PgRow) -> sqlx::Result<StoredEvent> {
     }))
 }
 
-/// One page of a workstream's events, oldest first, ending just before
-/// `before` (or at the newest).
 pub async fn workstream_page(db: &PgPool, workstream_id: &str, before: Option<i64>, limit: i64) -> sqlx::Result<WorkstreamEventPage> {
     let limit = limit.clamp(1, 2000);
     let rows = sqlx::query(
@@ -211,7 +198,6 @@ pub async fn workstream_page(db: &PgPool, workstream_id: &str, before: Option<i6
     Ok(WorkstreamEventPage { events, has_more })
 }
 
-/// The row and its announcement commit together; a streamed `agent.message` grows its turn's open row instead.
 pub async fn append_chat(
     tx: &mut PgConnection,
     surface: ChatSurface,
@@ -254,7 +240,6 @@ pub async fn append_chat(
 const EVENT_COLUMNS: &str = "seq, workstream_id, run_id, type, payload, actor_id, created_at";
 const CHAT_COLUMNS: &str = "seq, chat_surface, chat_id, turn_id, type, payload, actor_id, created_at";
 
-/// A row of a chat other than a workstream, as a `ChatStoredEvent`.
 fn chat_stored_event(row: &PgRow) -> sqlx::Result<Value> {
     let kind: String = row.try_get("type")?;
     let payload = match row.try_get::<Option<Value>, _>("payload")? {
@@ -288,7 +273,6 @@ fn chat_row(row: &PgRow) -> sqlx::Result<ChatEventRow> {
     })
 }
 
-/// With `align`, a page whose oldest row is an activity type grows back to the start of its burst, so a burst is never split across pages.
 pub async fn read_chat(
     db: &PgPool,
     surface: ChatSurface,
@@ -321,7 +305,6 @@ pub async fn read_chat(
     Ok((page, has_more))
 }
 
-/// Oldest first, with whether a row older than the burst remains.
 async fn activity_burst_start(
     db: &PgPool,
     surface: ChatSurface,
@@ -364,7 +347,6 @@ async fn activity_burst_start(
     }
 }
 
-/// As `/api/stream` sends it.
 pub async fn event_message_at(db: &PgPool, seq: i64) -> sqlx::Result<Option<Value>> {
     let row = sqlx::query(&format!(
         "select {EVENT_COLUMNS} from events where seq = $1 and workstream_id is not null and (chat_surface is null or chat_surface = 'workstream')"
@@ -375,7 +357,6 @@ pub async fn event_message_at(db: &PgPool, seq: i64) -> sqlx::Result<Option<Valu
     row.as_ref().map(|row| stored_event(row).map(|event| stream::event_message(&event))).transpose()
 }
 
-/// As `/api/stream` sends it.
 pub async fn chat_message_at(db: &PgPool, seq: i64) -> sqlx::Result<Option<Value>> {
     let row = sqlx::query(&format!(
         "select {CHAT_COLUMNS} from events where seq = $1 and chat_surface is not null and chat_surface <> 'workstream'"
@@ -386,7 +367,6 @@ pub async fn chat_message_at(db: &PgPool, seq: i64) -> sqlx::Result<Option<Value
     row.as_ref().map(|row| chat_stored_event(row).map(stream::chat_message)).transpose()
 }
 
-/// Workstream rows as `kind: "event"`, other chats' as `kind: "chat"`.
 pub async fn replay_since(db: &PgPool, cursor: i64, limit: i64) -> sqlx::Result<Vec<(i64, Value)>> {
     let rows = sqlx::query(&format!(
         "select {EVENT_COLUMNS}, chat_surface, chat_id, turn_id from events where seq > $1 order by seq asc limit $2"

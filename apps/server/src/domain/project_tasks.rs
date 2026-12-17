@@ -1,5 +1,3 @@
-//! The board read model and the ticket commands that only write the row; delivery comes from each connection's published view, so no tracker code runs here.
-
 use std::collections::{HashMap, HashSet};
 
 use autopilot_contracts::attachments::parse_image_outputs;
@@ -72,7 +70,6 @@ fn parse_run_result(payload: Option<Value>) -> RunResult {
     }
 }
 
-/// One query for the whole board, so a refresh never reads per card.
 async fn load_run_results(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, RunResult>> {
     if workstream_ids.is_empty() {
         return Ok(HashMap::new());
@@ -130,7 +127,6 @@ fn task_assignee(row: &Row) -> Value {
     json!({ "id": id, "name": shown, "email": email })
 }
 
-/// Objects and arrays are never strictly equal.
 fn strictly_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
@@ -191,7 +187,6 @@ struct DesignMeta {
     review_by_feature: HashMap<String, Row>,
     design_ticket_by_feature: HashMap<String, Row>,
     feature_by_id: HashMap<String, Row>,
-    /// `(stage, version)` of each review's versions.
     versions_by_review: HashMap<String, Vec<String>>,
     approved_gates_by_review: HashMap<String, HashSet<String>>,
     spec_version_by_id: HashMap<String, Row>,
@@ -270,7 +265,6 @@ impl DesignMeta {
         self.approved_gates_by_review.get(review_id).is_some_and(|gates| gates.contains(gate))
     }
 
-    /// The gate the review waits on, in the design engine's order.
     fn awaiting_gate(&self, review: &Row) -> Option<&'static str> {
         if text(review, "status").as_deref() == Some("handed_off") {
             return None;
@@ -322,7 +316,6 @@ impl DesignMeta {
         })
     }
 
-    /// Only a feature with a design ticket is blocked, until its design is approved, handed off or pinned, the ticket cancelled, or a person skips it.
     fn block_for(&self, feature: &Row, ticket: Option<&Row>, review: Option<&Row>) -> Value {
         let Some(ticket) = ticket else { return Value::Null };
         if ticket_kind(feature) == "design" || text(ticket, "status").as_deref() == Some("cancelled") {
@@ -366,7 +359,6 @@ impl DesignMeta {
     }
 }
 
-/// Per-project worker settings and harness policy, all checked against one fleet snapshot.
 struct WorkerContexts {
     fleet: TaskWorkerAvailability,
     by_project: HashMap<String, (PlanningSettings, ProjectHarnessPolicy)>,
@@ -482,7 +474,6 @@ fn map_task(row: &Row, page: Page<'_>, origin_note: Value) -> Map<String, Value>
     }
 }
 
-/// A board card: the ticket without its objective, origin note and spec body.
 fn map_task_summary(row: &Row, page: Page<'_>) -> Value {
     let mut summary = map_task(row, page, Value::Null);
     summary.remove("objective");
@@ -529,11 +520,9 @@ fn workstream_ids(workstreams: &[Value]) -> Vec<String> {
     workstreams.iter().filter_map(|ws| ws["id"].as_str().map(str::to_string)).collect()
 }
 
-/// Ordered by status column, then priority, then creation time.
 pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Vec<Value>> {
     ensure_legacy_design_reviews_migrated(db).await?;
     let tickets = if project_ids.is_empty() {
-        // Every ticket the acting profile owns; never another profile's.
         sqlx::query("select * from project_tasks where owner_profile_id = $1 order by created_at asc")
             .bind(crate::profile_scope::current())
             .fetch_all(db)
@@ -597,9 +586,7 @@ pub async fn task_result(db: &PgPool, task_id: &str, project_id: &str) -> anyhow
 }
 
 pub enum TicketWrite<'a> {
-    /// Display state only: status, sync snapshot and `updated_at` stay.
     Ignore(&'a ProjectTaskIgnore),
-    /// Only a choice: it never starts, approves, retries or merges anything.
     Worker(&'a ProjectTaskWorker),
     Assign(&'a ProjectTaskAssign),
 }
@@ -663,7 +650,6 @@ pub async fn write_ticket(db: &PgPool, write: TicketWrite<'_>) -> anyhow::Result
 
 const UNKNOWN_TASK: &str = "Unknown planning task";
 
-/// Its workstreams stay, unlinked; a note it was the last ticket of returns to shaping.
 pub async fn delete_ticket(db: &PgPool, task_id: &str) -> anyhow::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let exists: Option<String> = sqlx::query_scalar("select id from project_tasks where id = $1 for update").bind(task_id).fetch_optional(&mut *tx).await?;
@@ -733,7 +719,6 @@ pub async fn delete_ticket(db: &PgPool, task_id: &str) -> anyhow::Result<Result<
     Ok(Ok(result))
 }
 
-/// The client's order merged with the column as it is now: a card that left is dropped, one that entered keeps its place after the card it followed.
 pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str) -> Vec<String> {
     let in_column = |id: &str| id == moving || current.iter().any(|known| known == id);
     let mut merged: Vec<String> = Vec::new();
@@ -759,7 +744,6 @@ pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str
     }
     merged
 }
-/// By internal id or tracker identifier (COR-12); the internal id wins.
 pub async fn find_project_task_row(db: &PgPool, project_id: &str, id_or_identifier: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let row = sqlx::query("select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1)) order by (id=$1) desc limit 1")
         .bind(js::trim(id_or_identifier))
@@ -803,7 +787,6 @@ fn body_excerpt(body: &str, terms: &[String]) -> Option<String> {
     Some(format!("{}{text}{}", if start > 0 { "…" } else { "" }, if more { "…" } else { "" }))
 }
 
-/// Every word must appear in the id, tracker identifier, title, body or labels.
 pub async fn search_project_tasks(db: &PgPool, project_id: &str, query: &str) -> anyhow::Result<Value> {
     let whole = js::trim(query).to_string();
     let mut terms: Vec<String> = Vec::new();

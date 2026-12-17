@@ -1,7 +1,6 @@
 use autopilot_contracts::js;
 use sqlx::PgPool;
 
-/// `change_request` or `ci`.
 pub async fn record_repository_reading(db: &PgPool, workstream_id: &str, kind: &str, error: Option<&str>) -> sqlx::Result<()> {
     let at = crate::db::iso(chrono::Utc::now());
     sqlx::query(

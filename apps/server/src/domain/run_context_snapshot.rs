@@ -1,5 +1,3 @@
-//! Recorded once when the control plane leases a run; credentials by presence, never a value.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -14,7 +12,6 @@ use crate::domain::project_playbook::{playbook_records, project_playbook, LABELS
 use crate::domain::tool_approval_policy::tool_approval_policy;
 use crate::domain::tools::ResolvedLeaseTools;
 
-/// The engineering tools a workstream run can expect the shared library to offer.
 const EXPECTED_WORKSTREAM_TOOLS: &[(&str, &str)] = &[
     ("pr.open", "Open pull request"),
     ("image.add", "Publish image"),
@@ -25,7 +22,6 @@ const EXPECTED_WORKSTREAM_TOOLS: &[(&str, &str)] = &[
 ];
 
 pub struct RunContextRepository<'a> {
-    /// The `repos` row, as JSON; `Value::Null` without a repository.
     pub repo: &'a Value,
     pub provider_id: Option<&'a str>,
     pub provider_label: Option<&'a str>,
@@ -42,12 +38,10 @@ pub struct RunContextInput<'a> {
     pub run_id: &'a str,
     pub project_id: &'a str,
     pub configuration: &'a Value,
-    /// The lease's `task`: `title`, `objective`, `risk`.
     pub task: &'a Value,
     pub prompt_parts: &'a Value,
     pub tools: &'a ResolvedLeaseTools,
     pub attachments: &'a Value,
-    /// A `DesignHandoffReference`, or null.
     pub design: &'a Value,
     pub adapter: &'a str,
     pub model: Option<&'a str>,
@@ -55,11 +49,8 @@ pub struct RunContextInput<'a> {
     pub runtime_id: Option<&'a str>,
     pub resume_session: bool,
     pub conflict_fix: bool,
-    /// `LeaseBilling` or null.
     pub billing: &'a Value,
-    /// `LeaseCredential` or null.
     pub credential: &'a Value,
-    /// `LeaseBrokerCapability` or null.
     pub broker: &'a Value,
     pub repository: RunContextRepository<'a>,
 }
@@ -68,7 +59,6 @@ fn text(value: &Value, key: &str) -> Value {
     value.get(key).cloned().unwrap_or(Value::Null)
 }
 
-/// The inline body, else the file at an absolute path; null when unreadable.
 async fn design_body(file: &str, inline: Option<&Value>) -> Value {
     if let Some(Value::String(body)) = inline {
         return json!(body);
@@ -132,12 +122,10 @@ fn instructions(configuration: &Value) -> (Vec<Value>, Vec<String>) {
     (entries, missing)
 }
 
-/// The weekday, month and day of a timestamp in local time, as `Date#toString` starts.
 fn date_string_prefix(at: DateTime<Utc>) -> String {
     at.with_timezone(&Local).format("%a %b %d").to_string()
 }
 
-/// What the library held but this run did not get, each with a reason.
 async fn withheld_tools(db: &PgPool, input: &RunContextInput<'_>) -> Result<Vec<Value>> {
     let advertised: HashSet<&str> = input.tools.grants.iter().map(|grant| grant.id.as_str()).collect();
     let mut out: HashMap<String, Value> = HashMap::new();
@@ -237,7 +225,6 @@ async fn name_of(db: &PgPool, sql: &str, id: Option<&str>) -> Result<Option<Opti
     Ok(name.map(|name| name.filter(|name| !name.is_empty())))
 }
 
-/// A re-lease of the same run keeps the first capture.
 pub async fn capture_run_context_snapshot(db: &PgPool, input: &RunContextInput<'_>) -> Result<()> {
     let profile = name_of(db, "select name from harness_profiles where id = $1", input.profile_id).await?;
     let runtime = name_of(db, "select name from runtimes where id = $1", input.runtime_id).await?;

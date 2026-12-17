@@ -1,5 +1,3 @@
-//! A run stopped by its harness account's usage limit, and whether it pauses.
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::js;
@@ -15,7 +13,6 @@ pub const MAX_AUTO_CONTINUES: i64 = 3;
 const RESET_GRACE_MS: i64 = 60_000;
 const UNKNOWN_RESET_BACKOFF_MS: i64 = 30 * 60_000;
 const CREDIT_LIMIT: &str = "credit balance";
-/// How a run on a harness the broker does not serve pays.
 const OWN_SIGN_IN_LABEL: &str = "Harness sign-in";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -59,18 +56,15 @@ fn limit_label(text: &str) -> Option<&'static str> {
     }
 }
 
-/// An ISO time with a zone, as the reset texts and the usage windows carry it.
 fn parse_time(text: &str) -> Option<DateTime<Utc>> {
     let text = text.trim();
     if let Ok(at) = DateTime::parse_from_rfc3339(text) {
         return Some(at.with_timezone(&Utc));
     }
-    // `+0000` without the colon.
     let (head, tail) = text.split_at(text.len().checked_sub(5)?);
     if tail.starts_with(['+', '-']) && tail[1..].chars().all(|c| c.is_ascii_digit()) {
         return DateTime::parse_from_rfc3339(&format!("{head}{}:{}", &tail[..3], &tail[3..])).ok().map(|at| at.with_timezone(&Utc));
     }
-    // A date-time without seconds or fraction is accepted too.
     chrono::NaiveDateTime::parse_from_str(text.trim_end_matches('Z'), "%Y-%m-%dT%H:%M").ok().filter(|_| text.ends_with('Z')).map(|at| at.and_utc())
 }
 
@@ -120,7 +114,6 @@ fn detect_usage_limit(error: Option<&str>, now: DateTime<Utc>) -> Option<UsageLi
     Some(UsageLimitHit { limit: limit.map(str::to_string), exhaustion: Exhaustion::Window, resets_at: parse_reset(text, now) })
 }
 
-/// The window at 100% that resets latest in the future.
 fn exhausted_window(windows: &[Value], now: DateTime<Utc>) -> Option<(Option<String>, DateTime<Utc>)> {
     let mut found: Option<(Option<String>, DateTime<Utc>)> = None;
     for window in windows {
@@ -195,7 +188,6 @@ fn pause_hold(facts: &PauseFacts) -> Option<PauseHold> {
     (!facts.auto_continue).then_some(PauseHold::Off)
 }
 
-/// An ISO time without seconds, as the pause's wording names it.
 fn clock(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
@@ -224,7 +216,6 @@ fn pause_reason(facts: &PauseFacts) -> String {
     format!("Paused on the {} ({when}). {next}", plan.limit)
 }
 
-/// The `run.paused` payload (less the run) and when the sweep continues it.
 pub struct RunPause {
     pub payload: Value,
     pub paused_until: Option<DateTime<Utc>>,
@@ -249,7 +240,6 @@ fn billed_to_api_credits(run: &Map<String, Value>) -> bool {
     run.get("billing_mode").and_then(Value::as_str) == Some("credits") && run.get("billing_label").and_then(Value::as_str) != Some(OWN_SIGN_IN_LABEL)
 }
 
-/// On unless the project switched it off.
 async fn auto_continue_enabled(db: &PgPool, project_id: &str) -> sqlx::Result<bool> {
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?.flatten();
     let planning = stored_object(configuration).get("planning").cloned();
@@ -257,7 +247,6 @@ async fn auto_continue_enabled(db: &PgPool, project_id: &str) -> sqlx::Result<bo
     Ok(match planning.get("autoContinue") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(on)) => *on,
-        // A malformed setting fails the schema, and the default applies.
         Some(_) => true,
     })
 }

@@ -1,5 +1,3 @@
-//! A phase or an item is checked off only with evidence verified against the control plane's own records; a linked ticket's state is always read from the ticket.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use autopilot_contracts::initiatives::{
@@ -19,7 +17,6 @@ use crate::domain::ids::new_id;
 use crate::domain::views::parse_stored_change;
 use crate::stream;
 
-/// Who changed an initiative. A command's actor is a person.
 pub struct InitiativeActor {
     pub kind: &'static str,
     pub id: String,
@@ -28,7 +25,6 @@ pub struct InitiativeActor {
 }
 
 impl InitiativeActor {
-    /// A single-user install: the person at this app is "You".
     pub fn user(actor_id: &str) -> InitiativeActor {
         let name = if actor_id == "local-user" { "You".to_string() } else { actor_id.to_string() };
         InitiativeActor { kind: "user", id: actor_id.to_string(), name, conversation_id: None }
@@ -50,7 +46,6 @@ struct StoredItem {
     evidence: Vec<InitiativeEvidence>,
 }
 
-/// A state this build does not know reads as cancelled, so one odd item never empties the list.
 fn stored_state<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<InitiativeItemState, D::Error> {
     let state = String::deserialize(deserializer)?;
     Ok(InitiativeItemState::from_wire(&state).unwrap_or(InitiativeItemState::Cancelled))
@@ -78,7 +73,6 @@ fn ticket_status_label(status: &str) -> Option<&'static str> {
     })
 }
 
-/// The state an item starts in, and returns to when reopened.
 fn initial_state(kind: InitiativeItemKind) -> InitiativeItemState {
     match kind {
         InitiativeItemKind::Flag => InitiativeItemState::Active,
@@ -99,7 +93,6 @@ fn from_stored<T: for<'de> Deserialize<'de> + Default>(value: Option<Value>) -> 
     value.map(|value| stored_json(&value)).filter(|value| !value.is_null()).and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default()
 }
 
-/// A change the rules refuse; the message says what is missing.
 type Refusal = String;
 
 
@@ -112,7 +105,6 @@ async fn workstream_in_project(tx: &mut PgConnection, project_id: &str, id: &str
     Ok(row.ok_or_else(|| format!("Workstream {id} is not in this project, so it cannot be evidence.")))
 }
 
-/// Check one piece of claimed evidence against the control plane's records.
 async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &InitiativeEvidenceInput, actor: &InitiativeActor) -> anyhow::Result<Result<InitiativeEvidence, Refusal>> {
     let reference = &input.r#ref;
     let stored = |label: String, url: Option<String>| InitiativeEvidence {
@@ -213,7 +205,6 @@ async fn verify_evidence(tx: &mut PgConnection, project_id: &str, input: &Initia
             if actor.kind != "user" {
                 Err("Only a person can confirm something themselves. Link a run, PR, check, brief or Done ticket instead.".into())
             } else {
-                // The confirmation is the claim itself, so the label is not suffixed again.
                 let confirmed = if input.note.is_empty() { reference } else { &input.note };
                 Ok(InitiativeEvidence { label: format!("{} confirmed · {confirmed}", actor.name), ..stored(String::new(), None) })
             }
@@ -381,7 +372,6 @@ fn initiative_view(record: &Record, tickets: &HashMap<String, (String, String)>,
 
 const EVENTS_SHOWN: i64 = 30;
 
-/// Open ones first, then the recently signed off.
 pub async fn list_initiatives(db: &mut PgConnection, project_id: &str) -> anyhow::Result<Vec<InitiativeView>> {
     let rows = sqlx::query("select * from project_initiatives where project_id = $1 order by (signed_off is not null), updated_at desc limit 200")
         .bind(project_id)
@@ -732,7 +722,6 @@ async fn apply(change: &mut Change<'_>, operation: &InitiativeOperation) -> anyh
     }
 }
 
-/// One transaction; answers the initiative and a sentence on what changed, or the refusal.
 pub async fn apply_initiative_operation(
     db: &PgPool,
     project_id: &str,

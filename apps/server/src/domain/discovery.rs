@@ -32,7 +32,6 @@ pub fn as_list(value: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// JSON text is parsed; `null` when it is not JSON.
 fn as_json(value: Option<&Value>) -> Value {
     value.map_or(Value::Null, crate::db::stored_json)
 }
@@ -100,7 +99,6 @@ fn as_decision(value: Option<&Value>) -> Value {
     })
 }
 
-/// Null when the ticket has none or is a design ticket.
 pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
     if js_text(row.get("kind")).as_str() == "design" {
         return Value::Null;
@@ -149,10 +147,8 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
     })
 }
 
-/// Ticket, workstream, its title, approval, card title and detail.
 type WaitRow = (String, String, String, Option<String>, String, Option<String>);
 
-/// By ticket: the first approval the run or investigation a discovering ticket waits on has pending.
 pub async fn discovery_waits(db: &PgPool, task_ids: &[String]) -> sqlx::Result<HashMap<String, Value>> {
     let mut waits = HashMap::new();
     if task_ids.is_empty() {
@@ -177,7 +173,6 @@ pub async fn discovery_waits(db: &PgPool, task_ids: &[String]) -> sqlx::Result<H
     Ok(waits)
 }
 
-/// A discovery waiting on an approval is shown as needing the user, with the approval it waits on, wherever the ticket is read.
 pub fn with_discovery_wait(mut view: Value, wait: Option<&Value>) -> Value {
     if let (Some(map), Some(wait)) = (view.as_object_mut(), wait) {
         map.insert("waitingOn".into(), wait.clone());
@@ -197,7 +192,6 @@ pub fn discovery_choice_brief_from_row(row: &Map<String, Value>) -> Option<Strin
     Some(discovery_choice_brief(&as_options(raw.get("options")), &as_list(raw.get("constraints")), option, &js_text(choice.get("text"))))
 }
 
-/// A block or options open an approval and answer "pending"; the agent waits with `autopilot discovery wait`.
 pub async fn record_discovery(db: &PgPool, run: &AgentRun, raw: &Value, can_ask: bool) -> Result<ToolAnswer> {
     let project_task_id = js_text(run.ws.get("project_task_id"));
     let task = match truthy_text(run.ws.get("project_task_id")) {
@@ -276,7 +270,6 @@ pub async fn record_discovery(db: &PgPool, run: &AgentRun, raw: &Value, can_ask:
     }))
 }
 
-/// Only engineering (feature) tickets are discovered.
 fn discovery_applies(task: &Map<String, Value>) -> bool {
     task.get("kind").filter(|kind| !kind.is_null()).is_none_or(|kind| js_text(Some(kind)) != "design")
 }
@@ -292,7 +285,6 @@ pub fn discovery_from_row(row: &Map<String, Value>) -> Option<ProjectTaskDiscove
     serde_json::from_value(view).ok()
 }
 
-/// A bug label from its tracker, or a report filed from the app.
 pub fn task_is_bug(task: &Map<String, Value>) -> bool {
     let metadata = as_json(task.get("external_metadata"));
     ticket_is_bug(metadata.get("labels"), task.get("objective"))
@@ -401,7 +393,6 @@ pub struct DiscoveryRun {
     pub superseded_workstream_id: Option<String>,
 }
 
-/// With `node_judges` the run is told what was decided but never discovers itself: the node is the only judge.
 pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str, brief: &str, node_judges: bool) -> sqlx::Result<DiscoveryRun> {
     let none = DiscoveryRun::default();
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(none) };
@@ -448,7 +439,6 @@ pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, w
     Ok(DiscoveryRun { prompt: format!("\n\n{}", discovery_prompt(bug, &constraints)), superseded_workstream_id: superseded, ..none })
 }
 
-/// When discovery reproduced the failure, the pull request must carry the same reproduction passing.
 pub async fn prove_reproduction(db: &PgPool, project_task_id: Option<&str>, after: Option<&str>) -> sqlx::Result<Result<Option<String>, String>> {
     let task = match project_task_id {
         Some(id) => sqlx::query("select * from project_tasks where id = $1").bind(id).fetch_optional(db).await?.map(|row| node_row(&row)),
@@ -495,7 +485,6 @@ pub fn access_request_line(body: &Map<String, Value>, result: &ToolAnswer) -> St
     format!("{what} · {outcome}")
 }
 
-/// Nothing is noted once discovery is recorded.
 pub async fn note_access_request(db: &PgPool, project_task_id: &str, workstream_id: &str, line: &str) -> sqlx::Result<()> {
     let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(project_task_id).fetch_optional(db).await? else { return Ok(()) };
     let Some(mut current) = discovery_from_row(&node_row(&task)) else { return Ok(()) };

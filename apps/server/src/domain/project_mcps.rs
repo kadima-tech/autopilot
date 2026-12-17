@@ -1,5 +1,3 @@
-//! Credentials are never part of a server row: each is a configuration request in the project's PM conversation.
-
 use std::collections::HashSet;
 
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope};
@@ -48,7 +46,6 @@ fn strings(value: &Value) -> Vec<String> {
     list(value).into_iter().filter_map(|item| item.as_str().map(str::to_string)).collect()
 }
 
-/// The project manager, then every harness whose worker half can hand a run MCP servers, in catalog order.
 pub fn project_mcp_agents() -> Vec<ProjectMcpAgentView> {
     let mut agents: Vec<ProjectMcpAgentView> = harness_definitions()
         .iter()
@@ -59,7 +56,6 @@ pub fn project_mcp_agents() -> Vec<ProjectMcpAgentView> {
     agents
 }
 
-/// In one read.
 async fn stored_keys(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<HashSet<String>> {
     let rows: Vec<(String, Value)> = sqlx::query_as(
         "select name, config from project_integrations
@@ -172,7 +168,6 @@ async fn server_row(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sq
     row.as_ref().map(ServerRow::read).transpose()
 }
 
-/// `None` for an unknown project.
 pub async fn list_project_mcps(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<Option<ProjectMcpsView>> {
     if !project_exists(tx, project_id).await? {
         return Ok(None);
@@ -191,7 +186,6 @@ pub async fn load_project_mcp(tx: &mut PgConnection, project_id: &str, mcp_id: &
     Ok(Some(server.view(&stored_keys(tx, project_id).await?)))
 }
 
-/// Why `access` names an agent the project cannot grant, or `None`.
 fn access_problem(access: &[String]) -> Option<String> {
     let known: Vec<String> = project_mcp_agents().into_iter().map(|agent| agent.key).collect();
     let unknown: Vec<&str> = access.iter().filter(|key| !known.contains(key)).map(String::as_str).collect();
@@ -201,7 +195,6 @@ fn access_problem(access: &[String]) -> Option<String> {
     Some(format!("{} cannot use MCP servers. Choose from: {}.", unknown.join(", "), known.join(", ")))
 }
 
-/// Add (no `mcp_id`) or change a server; returns the view and whether it was created.
 pub async fn save_project_mcp(
     tx: &mut PgConnection,
     project_id: &str,
@@ -263,9 +256,7 @@ pub async fn save_project_mcp(
         return Ok(Ok((saved, true)));
     };
     let Some(before) = server_row(tx, project_id, mcp_id).await? else { return Ok(Err("Unknown MCP server".into())) };
-    // A changed way to reach it clears the last run's report, which was about the old one.
     let reached = before.transport != fields.transport.as_str() || before.command != command || before.url != url;
-    // A sign-in belongs to one server, client and way of signing in; any change asks for a new one.
     let sign_in = reached || before.auth != fields.auth.as_str() || before.oauth_client_id != client_id;
     sqlx::query(
         "update project_mcp_servers
@@ -293,7 +284,6 @@ pub async fn save_project_mcp(
     if sign_in && before.auth == "oauth" {
         forget_mcp_oauth(tx, project_id, mcp_id).await?;
     }
-    // Credentials it no longer reads leave the store with it.
     let kept: HashSet<&str> = fields.credentials.iter().map(|credential| credential.env_var.as_str()).collect();
     for old in credentials_of(&before.credentials) {
         if !kept.contains(old.env_var.as_str()) {
@@ -318,7 +308,6 @@ async fn forget_credential(tx: &mut PgConnection, project_id: &str, mcp_id: &str
     Ok(())
 }
 
-/// Also removes every credential and token stored for it; returns its name.
 pub async fn remove_project_mcp(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Result<String, String>> {
     let Some(server) = server_row(tx, project_id, mcp_id).await? else { return Ok(Err("Unknown MCP server".into())) };
     for credential in credentials_of(&server.credentials) {
@@ -329,7 +318,6 @@ pub async fn remove_project_mcp(tx: &mut PgConnection, project_id: &str, mcp_id:
     Ok(Ok(server.name))
 }
 
-/// Disconnect an OAuth server: its tokens leave the credential store and it waits for a new sign-in.
 pub async fn disconnect_project_mcp_oauth(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Result<ProjectMcpView, String>> {
     let Some(mcp) = load_project_mcp(tx, project_id, mcp_id).await? else { return Ok(Err("Unknown MCP server".into())) };
     if mcp.auth != ProjectMcpAuth::Oauth {
@@ -339,7 +327,6 @@ pub async fn disconnect_project_mcp_oauth(tx: &mut PgConnection, project_id: &st
     Ok(Ok(load_project_mcp(tx, project_id, mcp_id).await?.expect("the server was just read")))
 }
 
-/// Opened when it has none yet.
 async fn pm_conversation(tx: &mut PgConnection, project_id: &str) -> sqlx::Result<String> {
     const FIND: &str = "select id from planning_conversations where project_id = $1 and kind = 'pm' order by created_at asc, id asc limit 1";
     if let Some(id) = sqlx::query_scalar::<_, String>(FIND).bind(project_id).fetch_optional(&mut *tx).await? {
@@ -354,7 +341,6 @@ async fn pm_conversation(tx: &mut PgConnection, project_id: &str) -> sqlx::Resul
     sqlx::query_scalar(FIND).bind(project_id).fetch_one(&mut *tx).await
 }
 
-/// The protected reply fills it with `config.value.save`.
 pub async fn request_project_mcp_credential(
     tx: &mut PgConnection,
     project_id: &str,
@@ -384,7 +370,6 @@ pub async fn request_project_mcp_credential(
 
 const REPORT_MAX: usize = 300;
 
-/// Credentials sealed to the claiming runtime; `None` when the project manages no servers, so the harness keeps its own.
 pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agents: &[&str], public_key: Option<&str>) -> anyhow::Result<Option<Value>> {
     let Some(project_id) = project_id.filter(|id| !id.is_empty()) else { return Ok(None) };
     let mut tx = db.acquire().await?;
@@ -454,7 +439,6 @@ pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agen
     Ok(Some(Value::Object(lease)))
 }
 
-/// From a raw `run.progress` payload's `mcp` list.
 pub fn mcp_reports_from(payload: &Value) -> Option<Vec<(String, Option<String>)>> {
     let raw = payload.get("mcp")?.as_array()?;
     Some(
@@ -468,7 +452,6 @@ pub fn mcp_reports_from(payload: &Value) -> Option<Vec<(String, Option<String>)>
     )
 }
 
-/// An error makes a server unavailable; none clears it. True when a server changed.
 pub async fn record_project_mcp_report(db: &sqlx::PgPool, project_id: &str, reports: &[(String, Option<String>)]) -> sqlx::Result<bool> {
     let mut changed = false;
     for (id, error) in reports {

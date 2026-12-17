@@ -1,5 +1,3 @@
-//! A workstream's linked change request read live from its forge: a changed reading is appended as `change.observed`, and every attempt is recorded in `repository_readings`.
-
 use anyhow::Result;
 use autopilot_contracts::change_request::change_request_number;
 use autopilot_contracts::js;
@@ -13,7 +11,6 @@ use crate::domain::store::append_workstream;
 use crate::domain::views::parse_stored_change;
 use crate::plugin_host::{PluginHost, Provider};
 
-/// Why a read has no change request, with the status the route answers.
 #[derive(Debug, Clone)]
 pub struct ChangeError {
     pub code: u16,
@@ -30,7 +27,6 @@ fn repo_ref(repo: &Map<String, Value>) -> Value {
     json!({ "slug": slug, "remoteUrl": remote_url })
 }
 
-/// A missing field differs from `null`.
 fn same_field(left: &Map<String, Value>, right: &Map<String, Value>, key: &str) -> bool {
     match (left.get(key), right.get(key)) {
         (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
@@ -38,7 +34,6 @@ fn same_field(left: &Map<String, Value>, right: &Map<String, Value>, key: &str) 
     }
 }
 
-/// Whether two readings describe the same state.
 pub fn same_change_request(left: Option<&Map<String, Value>>, right: Option<&Map<String, Value>>) -> bool {
     let (Some(left), Some(right)) = (left, right) else { return left.is_none() && right.is_none() };
     let draft = |map: &Map<String, Value>| js::truthy(map.get("draft"));
@@ -54,7 +49,6 @@ pub struct Linked {
     pub number: i64,
 }
 
-/// Once the forge can answer for it.
 pub async fn linked_change_request(db: &PgPool, host: &PluginHost, ws: &Map<String, Value>) -> Result<Result<Linked, ChangeError>> {
     if !js::truthy(ws.get("pr_url")) && ws.get("pr_number").is_none_or(Value::is_null) {
         return Ok(fail(404, "no change request linked"));
@@ -90,14 +84,12 @@ pub async fn linked_change_request(db: &PgPool, host: &PluginHost, ws: &Map<Stri
     Ok(Ok(Linked { provider: provider.id().to_string(), repo: repo_ref(&repo), number }))
 }
 
-/// Cached for every view.
 pub async fn read_change(db: &PgPool, host: &PluginHost, workstream_id: &str) -> Result<Result<Value, ChangeError>> {
     let Some(ws) = sqlx::query("select * from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await?.map(|row| node_row(&row))
     else {
         return Ok(fail(404, "not found"));
     };
     let result = read_linked(db, host, &ws).await?;
-    // Nothing linked is not a failed read: there is nothing to be fresh about.
     match &result {
         Ok(_) => record_repository_reading(db, workstream_id, "change_request", None).await?,
         Err(failure) if failure.code != 404 => record_repository_reading(db, workstream_id, "change_request", Some(&failure.error)).await?,

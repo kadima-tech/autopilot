@@ -1,6 +1,3 @@
-//! One delivery at a time per chat: a delivery holds a Postgres advisory lock on the chat for its whole length.
-
-
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -25,13 +22,11 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::planning_actions::{self, Planning};
 use crate::domain::{board_start, planning_refinement};
 
-/// Recorded on a turn a steering message stopped.
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
 const STOPPED: &str = "Stopped by user";
 const BUSY: &str = "The PM is still responding. Wait or stop this turn before sending another message.";
 const DESIGN_BUSY: &str = "Wait for the design agent to finish before sending another message.";
 const PENDING_WAIT: Duration = Duration::from_secs(10);
-/// A pending request older than this was abandoned by a crashed process.
 const PENDING_STALE_MS: f64 = 120_000.0;
 const WAITING: &str = "('pending','delivering','failed')";
 const ORDER: &str = "(mode = 'steer') desc, position asc, created_at asc, id asc";
@@ -46,7 +41,6 @@ pub fn owns_supervisor(hub: Option<&WorkerHub>) -> bool {
     hub.is_some()
 }
 
-/// The supervisor chats keep no pending messages, so only a send and a stop.
 pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bool {
     let surface = payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str).unwrap_or_default();
     let engine = match kind {
@@ -65,7 +59,6 @@ fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
     anyhow::Error::new(ChatError::new(status, message))
 }
 
-/// `{ ok, result }` or `{ ok: false, error }` with the refusal's message.
 pub async fn execute(hub: &WorkerHub, command: &CommandInput, actor_id: &str) -> Result<Value> {
     let outcome = match command {
         CommandInput::ChatSend(input) => send(hub, input, actor_id).await,
@@ -109,14 +102,11 @@ pub struct Outgoing {
     pub profile_id: Option<String>,
     pub request_key: Option<String>,
     pub actor_id: String,
-    /// The supervisor chats only: the project (and escalation) an instruction is for.
     pub supervisor_target: Option<(String, Option<i64>)>,
-    /// The voice chat only: who raised the message, what it is about and what the app showed.
     pub voice: Option<Value>,
 }
 
 impl Outgoing {
-    /// No harness of its own and no request key.
     pub fn message(text: String, attachments: Vec<Value>, interrupt: bool, actor_id: &str) -> Outgoing {
         Outgoing { text, attachments, interrupt, actor_id: actor_id.to_string(), ..Outgoing::default() }
     }
@@ -234,7 +224,6 @@ fn duplicate(mut result: Value) -> Value {
     result
 }
 
-/// The Head of Product's instructions say they are its, not the user's (`headOfProductAuthor`).
 fn head_of_product(request_key: &str) -> Option<Value> {
     request_key.starts_with("supervisor:").then(|| json!({ "kind": "agent", "role": "head_of_product", "name": "Head of Product" }))
 }
@@ -274,7 +263,6 @@ async fn planning_enqueue(hub: &WorkerHub, id: &str, text: &str, attachments: &[
     Ok(json!({ "turnId": turn }))
 }
 
-/// A free chat with nothing waiting starts the turn now; otherwise the message waits as pending and a steer stops the running turn.
 async fn send_pending(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Outgoing, active: bool) -> Result<Value> {
     let db = hub.db();
     let mode = input.mode.unwrap_or(if input.interrupt { ChatDeliveryMode::Steer } else { ChatDeliveryMode::Queue });
@@ -344,7 +332,6 @@ async fn send_pending(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Ou
     Ok(json!({ "pendingId": pending_id, "mode": row.try_get::<String, _>("mode")?, "queued": true, "pending": pending_view(&row)? }))
 }
 
-/// Stop the running turn for a steering message; its end delivers the steer.
 async fn steer(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<()> {
     if let Some(active) = turn_store::active_turn(hub.db(), surface.as_str(), id).await? {
         stop_turn(hub, surface, id, &active, STEER_REASON).await?;
@@ -352,7 +339,6 @@ async fn steer(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// A workstream's steer keeps the run's partial work; its Stop cancels the run outright.
 async fn stop_turn(hub: &WorkerHub, surface: ChatSurface, id: &str, active: &turn_store::TurnRow, reason: &str) -> Result<()> {
     if surface == ChatSurface::Workstream {
         let run_id = turn_store::text(active, "id").unwrap_or_default();
@@ -425,7 +411,6 @@ fn pending_view(row: &sqlx::postgres::PgRow) -> Result<Value> {
     }))
 }
 
-/// Dropping the connection mid-delivery (a crash) releases the lock with the session.
 struct DeliveryLock(Option<sqlx::pool::PoolConnection<sqlx::Postgres>>);
 
 const LOCK_KEY: &str = "hashtextextended('chat-delivery:' || $1 || ':' || $2, 0)";
@@ -455,7 +440,6 @@ impl Drop for DeliveryLock {
     }
 }
 
-/// Steer first, then send order; a failed message holds the ones behind it until the user retries, edits or removes it.
 pub async fn deliver_next(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_only: bool) -> Result<()> {
     if !ENGINE_SURFACES.contains(&surface.as_str()) {
         return Ok(());
@@ -529,7 +513,6 @@ async fn deliver_locked(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_o
     }
 }
 
-/// A completed turn hands the chat to the next message; a failed or stopped one only to a steer.
 pub async fn turn_ended(hub: &WorkerHub, surface: ChatSurface, id: &str, status: &str) -> Result<()> {
     deliver_next(hub, surface, id, status != "completed").await
 }
@@ -543,7 +526,6 @@ async fn not_waiting(db: &PgPool, id: &str) -> Result<anyhow::Error> {
     })
 }
 
-/// Switching a message to steer stops the running turn.
 async fn update_pending(hub: &WorkerHub, input: &ChatPendingUpdate) -> Result<Value> {
     let db = hub.db();
     let surface = surface_of(input.r#ref.surface.as_str());
@@ -570,7 +552,6 @@ async fn update_pending(hub: &WorkerHub, input: &ChatPendingUpdate) -> Result<Va
     Ok(json!({ "pending": pending_view(current.as_ref().unwrap_or(&updated))? }))
 }
 
-/// With `id`, retry that failed message first.
 async fn deliver_pending(hub: &WorkerHub, surface: ChatSurface, chat: &str, id: Option<&str>) -> Result<Value> {
     let db = hub.db();
     exists(db, surface, chat).await?;
@@ -594,7 +575,6 @@ async fn deliver_pending(hub: &WorkerHub, surface: ChatSurface, chat: &str, id: 
     Ok(json!({ "delivering": true, "waiting": waiting(db, surface, chat).await?, "head": head.as_ref().map(pending_view).transpose()? }))
 }
 
-/// At boot: deliver what waited behind turns that completed.
 pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
     let db = hub.db();
     sqlx::query("update chat_pending_messages set status = 'pending', updated_at = now() where status = 'delivering' and surface = any($1::text[])")
@@ -616,7 +596,6 @@ pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
 }
 
 
-/// `None` when this call owns the key, or the stored result of the request that already used it.
 async fn claim_request(db: &PgPool, surface: ChatSurface, id: &str, key: &str) -> Result<Option<Value>> {
     let deadline = Instant::now() + PENDING_WAIT;
     loop {
@@ -671,7 +650,6 @@ async fn finish_request(db: &PgPool, surface: ChatSurface, id: &str, key: &str, 
 }
 
 
-/// A refusal becomes the chat's error.
 fn unwrap_command(result: Value) -> Result<Value> {
     if result["ok"] != Value::Bool(true) {
         return Err(chat_error(StatusCode::BAD_REQUEST, &js::to_string(result.get("error")).unwrap_or_else(|| "The command failed".into())));
@@ -679,7 +657,6 @@ fn unwrap_command(result: Value) -> Result<Value> {
     Ok(result.get("result").filter(|result| !result.is_null()).cloned().unwrap_or_else(|| json!({})))
 }
 
-/// Approve or deny an approval card that belongs to this chat (`decideApproval`).
 async fn decide_approval(reach: &Reach<'_>, input: &ChatDecide, owner: &str) -> Result<Value> {
     let column = if owner == "conversation" { "scope->'chat'->>'id'" } else { owner };
     let found: Option<Option<String>> =

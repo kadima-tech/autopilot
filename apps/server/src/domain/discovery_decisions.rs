@@ -97,7 +97,6 @@ async fn create_package(reach: &Reach<'_>, packages: &Packages<'_>, task: &Map<S
     }
 }
 
-/// The caller starts the work for an accepted risk.
 pub async fn decide_discovery(
     reach: &Reach<'_>,
     task_id: &str,
@@ -258,7 +257,6 @@ pub async fn decide(reach: &Reach<'_>, payload: &ProjectTaskDecideDiscovery, act
     Ok(Ok(start_after(reach, &payload.task_id, actor).await?))
 }
 
-/// The caller tells the run.
 async fn choose_option(reach: &Reach<'_>, task_id: &str, option: Option<i64>, text: Option<&str>, actor: &str) -> Result<Result<(ProjectTaskDiscovery, String), String>> {
     let task = sqlx::query("select * from project_tasks where id = $1").bind(task_id).fetch_optional(reach.db).await?;
     let current = task.as_ref().map(crate::db::node_row).and_then(|row| discovery_from_row(&row));
@@ -296,7 +294,6 @@ pub(crate) async fn message_workstream(reach: &Reach<'_>, workstream_id: &str, t
     Ok(if sent["ok"] == Value::Bool(true) { Ok(()) } else { Err(js::to_string(sent.get("error")).unwrap_or_default()) })
 }
 
-/// When the run ended without an approved choice, the choice continues the work as the user's message.
 pub(crate) async fn answer_choice(
     reach: &Reach<'_>,
     approval: &sqlx::postgres::PgRow,

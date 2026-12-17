@@ -38,7 +38,6 @@ fn either<'a>(row: &'a Map<String, Value>, first: &str, second: &str) -> Option<
     row.get(first).filter(|value| !value.is_null()).or_else(|| row.get(second))
 }
 
-/// The same catalog the harness/model picker uses; no second registry exists.
 pub async fn load_routing_catalog(db: &PgPool) -> anyhow::Result<RoutingCatalog> {
     refresh_harness_registry(db).await?;
     let rows = sqlx::query("select capabilities from runtimes where status = 'online' order by last_seen desc")
@@ -122,7 +121,6 @@ fn graph_of(row: &Map<String, Value>) -> (Vec<RoutingNode>, Vec<RoutingEdge>) {
     (nodes, edges)
 }
 
-/// `jsonb`, or a string an old row double-encoded.
 fn stored_definition(value: Value) -> Map<String, Value> {
     match value {
         Value::String(text) => serde_json::from_str::<Value>(&text).map(|v| config_record(&v)).unwrap_or_default(),
@@ -169,7 +167,6 @@ pub async fn get_routing_policy(db: &PgPool, id: &str) -> sqlx::Result<Option<Ro
     Ok(live_row(db, id).await?.as_ref().map(policy_from_row))
 }
 
-/// An unknown node kind is caught by validation rather than trusted here.
 pub fn parse_policy_draft(value: &Value) -> RoutingPolicyDefinition {
     let row = config_record(value);
     let (nodes, edges) = graph_of(&row);
@@ -363,7 +360,6 @@ pub async fn archive_routing_policy(db: &PgPool, id: &str) -> Outcome<()> {
     Ok(Ok(()))
 }
 
-/// `{ ...report, policy }`.
 pub async fn validate_policy_draft(db: &PgPool, project_id: &str, body: &Value) -> anyhow::Result<Value> {
     let policy = parse_policy_draft(body);
     let report = match project_configuration(db, project_id).await? {
@@ -417,7 +413,6 @@ pub struct PolicyRoute {
     pub reasons: Vec<String>,
 }
 
-/// `Ok(None)` with automatic routing, `Err` when the policy cannot route it.
 pub async fn resolve_policy_route(db: &PgPool, project_id: &str, sample: &RoutingSample) -> anyhow::Result<Result<Option<PolicyRoute>, String>> {
     let Some(configuration) = project_configuration(db, project_id).await? else { return Ok(Err("Unknown project.".into())) };
     let selection = project_routing_selection(&configuration);
@@ -487,7 +482,6 @@ pub async fn save_routing_selection(
         .clone()
         .flatten()
         .and_then(|account| optional_text(Some(&Value::String(account)), 80));
-    // The configuration written back is the effective one, with the global harness defaults resolved into it.
     let next = with_project_routing_selection(
         &configuration,
         &RoutingSelection { mode: selection.mode, policy_id: chosen, account_id: account.map(Some) },

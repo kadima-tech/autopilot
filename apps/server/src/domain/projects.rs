@@ -13,7 +13,6 @@ pub async fn exists(db: &PgPool, id: &str) -> sqlx::Result<bool> {
     Ok(found.is_some())
 }
 
-/// `{}` when the stored configuration is not an object.
 pub async fn stored_configuration(db: &PgPool, id: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let stored: Option<Option<Value>> =
         sqlx::query_scalar("select configuration from projects where id = $1").bind(id).fetch_optional(db).await?;
@@ -28,7 +27,6 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// The given ids first (unknown and repeated ones skipped), then the profile's other projects in their current order.
 pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Result<Value, String>> {
     let existing: Vec<String> = sqlx::query_scalar("select id from projects where owner_profile_id = $1 order by sort_order asc, created_at asc")
         .bind(crate::profile_scope::current())
@@ -52,7 +50,6 @@ pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Resu
     Ok(Ok(json!({ "projects": crate::domain::views::list_project_views(db, &[], Some(&crate::profile_scope::current())).await? })))
 }
 
-/// Add (no `application_id`), rename, relink or remove; answers the project's applications after the change.
 pub async fn save_application(db: &PgPool, input: &ProjectApplicationSave) -> sqlx::Result<Result<Value, String>> {
     let project_id = input.project_id.as_str();
     let Some(mut configuration) = stored_configuration(db, project_id).await? else { return Ok(Err("Unknown project".into())) };
@@ -123,7 +120,6 @@ pub async fn save_application(db: &PgPool, input: &ProjectApplicationSave) -> sq
     Ok(Ok(json!({ "applications": listed })))
 }
 
-/// Moves its workstreams too; a planning link into the old project is cleared, and an imported placeholder project left empty is removed.
 pub async fn assign_repository(db: &PgPool, input: &ProjectRepositoryRef) -> anyhow::Result<Result<Value, String>> {
     let (project_id, repo_id) = (&input.project_id, &input.repo_id);
     if !exists(db, project_id).await? {
@@ -176,7 +172,6 @@ pub async fn assign_repository(db: &PgPool, input: &ProjectRepositoryRef) -> any
     .bind(project_id)
     .execute(&mut *tx)
     .await?;
-    // A project created empty takes its organisation from the first repository it is given.
     if total == 0 {
         sqlx::query("update projects set organization = coalesce($2, organization), updated_at = now() where id = $1")
             .bind(project_id)
@@ -212,7 +207,6 @@ pub async fn assign_repository(db: &PgPool, input: &ProjectRepositoryRef) -> any
     })))
 }
 
-/// Only a repository no work ever used.
 pub async fn remove_repository(db: &PgPool, input: &ProjectRepositoryRef) -> anyhow::Result<Result<Value, String>> {
     let (project_id, repo_id) = (&input.project_id, &input.repo_id);
     if !exists(db, project_id).await? {

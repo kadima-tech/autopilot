@@ -1,6 +1,5 @@
 use sqlx::PgPool;
 
-/// Only for the same workstream and adapter, on the runtime that recorded it.
 pub async fn resume_session_id(db: &PgPool, workstream_id: &str, adapter: &str, runtime_id: &str) -> sqlx::Result<Option<String>> {
     let session: Option<Option<String>> = sqlx::query_scalar(
         "select s.harness_session_id as session_id

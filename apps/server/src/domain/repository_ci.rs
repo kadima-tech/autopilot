@@ -1,5 +1,3 @@
-//! Nothing here names a provider, and nothing here re-runs, cancels or merges.
-
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -20,11 +18,9 @@ use crate::plugin_host::process::CallError;
 use crate::plugin_host::{Forge, PluginHost, Provider};
 
 const UNCONFIGURED: &str = "CI is not configured for this repository. Choose a provider and target in CI source.";
-/// How long an answer that may still change is reused before the provider is asked again.
 const LIVE: Duration = Duration::from_secs(15);
 const STORE_ENTRIES: usize = 500;
 
-/// A provider's refusal, or anything else, which the route answers by its wording.
 #[derive(Debug, Clone)]
 pub struct CiFailure {
     pub message: String,
@@ -53,7 +49,6 @@ struct Entry {
     used: u64,
 }
 
-/// Least recently used entries are dropped past `STORE_ENTRIES`.
 #[derive(Default)]
 struct Held {
     entries: HashMap<String, Entry>,
@@ -88,7 +83,6 @@ impl Held {
     }
 }
 
-/// What is already held of CI, so a read asks the provider only for what it lacks.
 #[derive(Default)]
 struct CiStore {
     commits: Held,
@@ -113,14 +107,12 @@ fn as_runs(value: Value) -> Vec<Value> {
     }
 }
 
-/// The head of the workstream's change request as the sync last stored it, or "".
 fn stored_change_head(ws: &Map<String, Value>) -> String {
     parse_stored_change(ws.get("pr_status").cloned())
         .and_then(|change| change.get("headSha").and_then(Value::as_str).map(|sha| js::trim(sha).to_string()))
         .unwrap_or_default()
 }
 
-/// The change request's head and the pushed head, each once.
 fn workstream_commits(ws: &Map<String, Value>, change_head: &str) -> Vec<String> {
     let pushed = ws.get("head_sha").and_then(Value::as_str).map(js::trim).unwrap_or_default();
     let mut commits: Vec<String> = Vec::new();
@@ -132,7 +124,6 @@ fn workstream_commits(ws: &Map<String, Value>, change_head: &str) -> Vec<String>
     commits
 }
 
-/// The runs of the newest commit in `runs` (newest first); none when there are none.
 fn latest_commit_runs(runs: &[Value]) -> Vec<Value> {
     match runs.first().and_then(|run| run.get("sha")).filter(|sha| js::truthy(Some(sha))) {
         Some(sha) => runs.iter().filter(|run| run.get("sha") == Some(sha)).cloned().collect(),
@@ -190,7 +181,6 @@ impl<'a> RepositoryCi<'a> {
         forge.ci_label.clone().unwrap_or_else(|| forge.label.clone())
     }
 
-    /// The providers a repository's CI can be assigned to, with a starting target.
     async fn choices(&self, repo: &Map<String, Value>) -> std::result::Result<Vec<Value>, CiFailure> {
         let slug = parse_repo_slug(text(repo, "remote_url")).unwrap_or_default();
         let mut choices = Vec::new();
@@ -201,7 +191,6 @@ impl<'a> RepositoryCi<'a> {
         Ok(choices)
     }
 
-    /// The assigned provider and target, else the host's own.
     async fn resolve(&self, repo: &Map<String, Value>) -> std::result::Result<Option<Chosen>, CiFailure> {
         let remote_url = text(repo, "remote_url").filter(|url| !url.is_empty());
         let slug = parse_repo_slug(remote_url);
@@ -217,7 +206,6 @@ impl<'a> RepositoryCi<'a> {
         Ok(Some(Chosen { forge: forge.clone(), target, assigned: false }))
     }
 
-    /// The change request's head: as stored, else asked of the forge (held for a while); "" when it cannot answer.
     async fn change_head(&self, ws: &Map<String, Value>, repo: &Map<String, Value>, change: Option<&Value>) -> String {
         let stored = stored_change_head(ws);
         let remote_url = text(repo, "remote_url").filter(|url| !url.is_empty());
@@ -239,7 +227,6 @@ impl<'a> RepositoryCi<'a> {
         head
     }
 
-    /// `ok` with what `read` returned, or the state that says why there is none.
     async fn read<F, Fut>(&self, repo: &Map<String, Value>, read: F) -> std::result::Result<(Map<String, Value>, Option<Value>), CiFailure>
     where
         F: FnOnce(Forge, String) -> Fut,
@@ -281,7 +268,6 @@ impl<'a> RepositoryCi<'a> {
         }
     }
 
-    /// `None` when no run is known for the newest commit or CI cannot be read.
     pub async fn latest_status(&self, workstream_id: &str) -> Result<Option<&'static str>> {
         let Ok(view) = self.view(workstream_id).await? else { return Ok(None) };
         let runs = view.get("runs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -289,7 +275,6 @@ impl<'a> RepositoryCi<'a> {
         Ok((!latest.is_empty()).then(|| rollup_status(&latest)))
     }
 
-    /// The runs of the workstream's branch and its change request, newest first.
     pub async fn view(&self, workstream_id: &str) -> Result<CiAnswer> {
         let (ws, repo) = match self.workstream(workstream_id).await? {
             Ok(found) => found,
@@ -303,7 +288,6 @@ impl<'a> RepositoryCi<'a> {
             .read(&repo, |forge, target| {
                 let (branch, commits, change) = (branch.clone(), commits.clone(), change.clone());
                 async move {
-                    // A workstream with no branch yet has no history of its own; asking for "" would answer every branch's.
                     if branch.is_empty() && commits.is_empty() {
                         return Ok(json!([]));
                     }
@@ -345,7 +329,6 @@ impl<'a> RepositoryCi<'a> {
         Ok(Ok(Value::Object(view)))
     }
 
-    /// Records the reading, and a changed one as `ci.observed`.
     async fn observe(&self, workstream_id: &str, view: &Map<String, Value>) -> Result<()> {
         let runs = view.get("runs").and_then(Value::as_array).cloned().unwrap_or_default();
         let latest = latest_commit_runs(&runs);
@@ -416,7 +399,6 @@ impl<'a> RepositoryCi<'a> {
         Ok(Ok(detail))
     }
 
-    /// The default branch's CI of every repository a project owns.
     pub async fn project(&self, project_id: &str) -> Result<CiAnswer> {
         let repos: Vec<Map<String, Value>> = sqlx::query("select * from repos where project_id = $1 order by created_at, name")
             .bind(project_id)
@@ -445,7 +427,6 @@ impl<'a> RepositoryCi<'a> {
         Ok(reads.into_iter().collect::<std::result::Result<Vec<_>, _>>().map(|repositories| json!({ "repositories": repositories })))
     }
 
-    /// No provider goes back to the code host's own.
     pub async fn assign(&self, workstream_id: &str, provider: Option<&str>, target: Option<&str>) -> Result<std::result::Result<(), CiFailure>> {
         let repo = match self.workstream(workstream_id).await? {
             Ok((_, repo)) => repo,
@@ -474,7 +455,6 @@ impl<'a> RepositoryCi<'a> {
     }
 }
 
-/// A commit with no runs yet is not final: its CI may not have started.
 async fn commit_runs(host: &PluginHost, forge: &str, target: &str, sha: &str) -> std::result::Result<Vec<Value>, CiFailure> {
     let key = place_key(forge, target, sha);
     if let Some(held) = store().commits.get(&key) {

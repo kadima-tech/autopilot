@@ -1,17 +1,11 @@
-//! Stale means covered code changed while neither the model's files nor its pin did; none of it blocks a ticket or a merge.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::path_glob::path_matches;
 
-/// The registry file, at the root of each repository that has models.
 pub const REGISTRY_PATH: &str = "verification/models.json";
-/// The capability of the node that checks the models after a run.
 pub const AFTER_RUN: &str = "formal.after_run";
-/// The plugin whose storage keeps dismissals, checks, candidates and upkeep.
 pub const FORMAL_PLUGIN_ID: &str = "autopilot.formal-verification";
-/// Where a dismissed drift is kept, keyed `<project>:<workstream>:<model>`.
 pub const DISMISSALS: &str = "dismissals";
 /// The upkeep a model may cost per pull request before it is flagged, in minutes.
 pub const UPKEEP_BUDGET_MINUTES: f64 = 60.0;
@@ -23,20 +17,14 @@ pub struct FormalModel {
     pub title: String,
     #[serde(default = "tla")]
     pub kind: String,
-    /// Globs of the code the model describes.
     pub covers: Vec<String>,
-    /// Globs of the model's own files (spec, configs, check script, README).
     #[serde(default)]
     pub files: Vec<String>,
-    /// The command, run from the repository root, that checks the model.
     pub check: String,
-    /// What the check needs installed, in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<String>,
-    /// The file that states the model's assumptions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assumptions: Option<String>,
-    /// The commit the model was last confirmed against.
     pub pin: String,
 }
 
@@ -55,7 +43,6 @@ impl FormalModel {
         self.files.iter().any(|glob| path_matches(glob, path))
     }
 
-    /// Code the model covers, excluding the model's own files.
     pub fn covers_path(&self, path: &str) -> bool {
         !self.owns(path) && self.covers.iter().any(|glob| path_matches(glob, path))
     }
@@ -69,7 +56,6 @@ fn pin(value: &str) -> bool {
     (7..=40).contains(&value.len()) && value.chars().all(|char| char.is_ascii_hexdigit())
 }
 
-/// Every model needs an id, a title, covered paths, a check command and a pinned commit; ids are unique.
 pub fn parse_registry(value: &Value) -> Result<Registry, String> {
     let registry: Registry = serde_json::from_value(value.clone()).map_err(|error| format!("{REGISTRY_PATH} is not a registry: {error}"))?;
     if registry.version != 1 {
@@ -101,7 +87,6 @@ pub fn parse_registry(value: &Value) -> Result<Registry, String> {
     Ok(registry)
 }
 
-/// The models a change to `paths` concerns: its covered code or its own files changed.
 pub fn touched<'a>(registry: &'a Registry, paths: &[String]) -> Vec<&'a FormalModel> {
     registry.models.iter().filter(|model| paths.iter().any(|path| model.covers_path(path) || model.owns(path))).collect()
 }
@@ -120,7 +105,6 @@ pub struct CheckLine {
 #[serde(rename_all = "camelCase", default)]
 pub struct AssumptionCheck {
     pub assumption: String,
-    /// `holds`, `broken` or `unclear`.
     pub status: String,
     pub evidence: String,
 }
@@ -140,7 +124,6 @@ pub struct ModelRun {
     pub upkeep_how: String,
 }
 
-/// Code the agent proposes for a model of its own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CandidateFinding {
@@ -148,9 +131,7 @@ pub struct CandidateFinding {
     pub paths: Vec<String>,
     pub rule_at_risk: String,
     pub evidence: Vec<String>,
-    /// `high`, `medium` or `low`.
     pub risk: String,
-    /// `small`, `medium` or `large`.
     pub cost: String,
 }
 
@@ -170,7 +151,6 @@ pub struct FormalOutput {
 pub const RISKS: [&str; 3] = ["high", "medium", "low"];
 pub const COSTS: [&str; 3] = ["small", "medium", "large"];
 
-/// None when it has no summary.
 pub fn parse_output(output: Option<&Value>) -> Option<FormalOutput> {
     let value = match output? {
         Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
@@ -200,9 +180,7 @@ pub fn parse_output(output: Option<&Value>) -> Option<FormalOutput> {
 #[serde(rename_all = "snake_case")]
 pub enum CheckState {
     Pass,
-    /// The check ran and something differed from what it must give.
     Warn,
-    /// The check could not run.
     NotRun,
 }
 
@@ -231,17 +209,12 @@ pub struct ModelVerdict {
     pub title: String,
     pub status: ModelStatus,
     pub check: CheckState,
-    /// Covered code the change touched.
     pub covered_changed: Vec<String>,
-    /// The change edited the model's files or moved its pin.
     pub model_updated: bool,
-    /// Covered code changed while the model and its pin did not.
     pub stale: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<String>,
-    /// Check lines that gave something other than they must: a mutation no longer caught is drift.
     pub drift: Vec<String>,
-    /// Stated assumptions the change breaks or puts in doubt.
     pub assumptions: Vec<String>,
     pub note: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +226,6 @@ pub struct ModelVerdict {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Assessment {
     pub verdicts: Vec<ModelVerdict>,
-    /// Why the registry at the change's head could not be used.
     pub registry_problem: Option<String>,
 }
 
@@ -269,9 +241,6 @@ fn run_check(run: Option<&ModelRun>) -> (CheckState, Vec<String>) {
     (state, drift)
 }
 
-/// Pass, warn or stale for every registered model the change concerns.
-/// `dismissed` is `(model id, reason)` for drift a person said does not
-/// affect the model.
 pub fn assess(output: &FormalOutput, dismissed: &[(String, String)]) -> Assessment {
     let parsed = |value: &Option<Value>| value.as_ref().map(parse_registry);
     let base = parsed(&output.registry_at_base).and_then(Result::ok);
@@ -291,9 +260,7 @@ pub fn assess(output: &FormalOutput, dismissed: &[(String, String)]) -> Assessme
             let base_pin = base.as_ref().map(|base| base.models.iter().find(|known| known.id == model.id).map(|known| known.pin.as_str()));
             let pin_moved = match base_pin {
                 Some(Some(pin)) => pin != model.pin,
-                // A model the base did not register is registered by this change.
                 Some(None) => true,
-                // No registry at the base, or none readable: the change wrote it.
                 None => paths.iter().any(|path| path == REGISTRY_PATH),
             };
             let model_updated = files_changed || pin_moved;
@@ -341,12 +308,10 @@ pub fn assess(output: &FormalOutput, dismissed: &[(String, String)]) -> Assessme
 }
 
 
-/// What keeping one model in step has cost over the changes that updated it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Upkeep {
     pub model: String,
-    /// Changes that updated the model and said what it took.
     pub changes: usize,
     pub total_minutes: f64,
     pub mean_minutes: f64,
@@ -354,7 +319,6 @@ pub struct Upkeep {
     pub over_budget: bool,
 }
 
-/// Upkeep per model from the verdicts of past changes, models in first-seen order.
 pub fn upkeep_summary<'a>(verdicts: impl IntoIterator<Item = &'a ModelVerdict>) -> Vec<Upkeep> {
     let mut minutes: Vec<(String, Vec<f64>)> = Vec::new();
     for verdict in verdicts {
@@ -393,7 +357,6 @@ fn position(order: &[&str], value: &str) -> usize {
         .unwrap_or(order.len())
 }
 
-/// Sort key for a shortlist: highest risk first, then the cheapest to build.
 pub fn candidate_rank(candidate: &CandidateFinding) -> (usize, usize) {
     (
         position(&RISKS, &candidate.risk),
@@ -409,8 +372,6 @@ pub fn already_modelled(registry: &Registry, candidate: &CandidateFinding) -> bo
 }
 
 
-/// Words that mark protocol-shaped code: leases, locks, epochs, retries,
-/// idempotency keys, state machines, queues and recovery.
 const PROTOCOL_WORDS: [(&str, &str); 12] = [
     ("lease", r"\blease"),
     ("lock", r"\b(lock|locks|locked|locking|mutex|rwlock|advisory)\b"),
@@ -432,7 +393,6 @@ fn code_path(path: &str) -> bool {
     !NOT_CODE.iter().any(|glob| path_matches(glob, path))
 }
 
-/// Each word once, as `(word, path)`, from added or removed code lines and named code paths.
 pub fn protocol_screen(paths: &[String], patch: &str) -> Vec<(String, String)> {
     let patterns: Vec<(&str, regex::Regex)> =
         PROTOCOL_WORDS.iter().map(|(word, pattern)| (*word, regex::RegexBuilder::new(pattern).case_insensitive(true).build().expect("valid pattern"))).collect();
@@ -526,13 +486,11 @@ mod tests {
         assert_eq!((verdict.status, verdict.check, verdict.stale), (ModelStatus::Stale, CheckState::Pass, true));
         assert_eq!(verdict.covered_changed, ["apps/worker/src/lease.rs"]);
 
-        // Updating the model, or moving its pin, keeps it in step.
         let updated = output(&["apps/worker/src/lease.rs", "verification/leases/WorkerLease.tla"], registry(PIN), registry(PIN), Some(passed()));
         assert_eq!(assess(&updated, &[]).verdicts[0].status, ModelStatus::Pass);
         let pinned = output(&["apps/worker/src/lease.rs", REGISTRY_PATH], registry("abcdef1"), registry(PIN), Some(passed()));
         assert!(assess(&pinned, &[]).verdicts[0].model_updated);
 
-        // A person can say the change does not affect the model.
         let dismissed = assess(&out, &[("worker-lease".into(), "Only the forge auth note changed.".into())]);
         assert_eq!((dismissed.verdicts[0].status, dismissed.verdicts[0].dismissed.as_deref()), (ModelStatus::Pass, Some("Only the forge auth note changed.")));
     }

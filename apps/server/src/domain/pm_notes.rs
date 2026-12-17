@@ -1,5 +1,3 @@
-//! A retry with the same request key replays the notes it already filed.
-
 use autopilot_contracts::domain::{NoteRouteCandidate, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE};
 use autopilot_contracts::js;
 use autopilot_contracts::note_text::project_note_title;

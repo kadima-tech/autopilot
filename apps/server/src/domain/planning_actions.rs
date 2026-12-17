@@ -1,5 +1,3 @@
-//! Applications serialize, so two turns cannot both pass the agent-slot check; the row's `applying` claim keeps two applications of the same one apart.
-
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex as StdMutex};
 
@@ -53,12 +51,10 @@ impl<'a> Planning<'a> {
     }
 }
 
-/// The planning routes answer it by its message.
 pub fn thrown(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::msg(message.into())
 }
 
-/// The running PM, breakout or canvas turn a tool token belongs to.
 pub struct Turn {
     pub id: String,
     pub project_id: String,
@@ -113,7 +109,6 @@ fn is_repository_action(kind: &str) -> bool {
     kind == "add_repository" || kind == "create_repository"
 }
 
-/// Linking an application to a repository or removing one always waits for the user.
 fn application_needs_approval(action: &Map<String, Value>) -> bool {
     kind_of(action) == "save_application" && (action.contains_key("repoId") || action.get("remove") == Some(&Value::Bool(true)))
 }
@@ -168,7 +163,6 @@ fn action_not_live(status: &str, result: Option<&Value>) -> anyhow::Error {
     })
 }
 
-/// Refused unless the matching manual control is offered.
 async fn workstream_action_target(db: &PgPool, action: &Map<String, Value>, project_id: &str) -> Result<(Map<String, Value>, String)> {
     let kind = kind_of(action);
     let row = sqlx::query("select id,title,archived,status from workstreams where id=$1 and project_id=$2")
@@ -186,7 +180,6 @@ async fn workstream_action_target(db: &PgPool, action: &Map<String, Value>, proj
         return Ok((ws, String::new()));
     }
     let ws = match archived {
-        // A message for an archived workstream continued elsewhere reaches its live successor.
         true if kind == "message_workstream" => match crate::domain::ticket_history::live_successor(db, &text(&ws, "id")).await? {
             Some(successor) => {
                 let row = sqlx::query("select id,title,archived,status from workstreams where id=$1").bind(&successor).fetch_one(db).await?;
@@ -251,7 +244,6 @@ fn named(repos: &[(String, String)]) -> String {
     repos.iter().map(|(id, name)| format!("{name} ({id})")).collect::<Vec<_>>().join(", ")
 }
 
-/// With several repositories, the PM must name one.
 async fn delegation_repo(db: &PgPool, project_id: &str, requested: Option<&str>, task_id: &str) -> Result<Option<String>> {
     let requested = match requested.filter(|requested| !js::trim(requested).is_empty()) {
         Some(requested) => Some(requested.to_string()),
@@ -323,7 +315,6 @@ fn require_repository_forge(p: &Planning<'_>, forge: &str) -> Result<()> {
     }
 }
 
-/// Only a repository the connected account can see is proposed.
 pub(crate) async fn resolve_repository_proposal(p: &Planning<'_>, project_id: &str, forge: &str, full_name: &str) -> Result<Map<String, Value>> {
     require_repository_forge(p, forge)?;
     let found = p.reach.host.forge_call(forge, "repositories.list", json!([project_id, full_name])).await.map_err(|err| thrown(err.message))?;
@@ -448,7 +439,6 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             None => action.remove("repoId"),
         };
     }
-    // A model or account means nothing without its harness; refuse rather than drop it.
     if (kind == "delegate" || kind == "start_investigation") && names_choice_without_adapter(&action) {
         return Err(thrown(WORKER_CHOICE_NEEDS_ADAPTER));
     }
@@ -458,7 +448,6 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             None => js::truncate(js::trim(&text(&action, "question")), 80),
         };
         action.insert("title".into(), json!(title));
-        // A named computer becomes the one id the runs are limited to; the card names it.
         action.remove("runtimeId");
         if let Some(computer) = action.get("computer").and_then(Value::as_str).map(str::trim).filter(|computer| !computer.is_empty()).map(str::to_string) {
             let found: Vec<(String, String)> = sqlx::query_as("select id, name from runtimes where id = $1 or lower(name) = lower($1) order by (id = $1) desc")
@@ -557,7 +546,6 @@ fn proposal_answer(action_id: &str, automatic: bool, outcome: Option<Value>) -> 
     })
 }
 
-/// Older pending proposals for the ticket become superseded.
 async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: &str, reason: &str, action: Map<String, Value>, task: &Map<String, Value>) -> Result<Value> {
     let _one = PROPOSING.lock().await;
     let db = p.db();
@@ -604,7 +592,6 @@ async fn propose_delegation(p: &Planning<'_>, t: &Turn, c: &Conversation, reques
     Ok(proposal_answer(&action_id, automatic, outcome))
 }
 
-/// Resolves a delegation the apply path refused before claiming it, so it is no live card.
 #[allow(clippy::too_many_arguments)]
 async fn fail_unstarted_delegation(
     db: &PgPool,
@@ -642,7 +629,6 @@ pub struct ExternalWork<'a> {
     pub request_key: &'a str,
 }
 
-/// The project's one "External agents" conversation, where external proposals wait.
 async fn external_conversation(db: &PgPool, project_id: &str) -> Result<Conversation> {
     let find = || sqlx::query_scalar::<_, String>("select id from planning_conversations where project_id=$1 and kind='mcp' and design_task_id is null").bind(project_id);
     if let Some(id) = find().fetch_optional(db).await? {
@@ -760,7 +746,6 @@ pub async fn propose_external_work(p: &Planning<'_>, input: &ExternalWork<'_>) -
 }
 
 
-/// One application at a time.
 pub async fn apply_action(p: &Planning<'_>, id: &str) -> Result<Value> {
     let _one = APPLYING.lock().await;
     {
@@ -799,7 +784,6 @@ fn present(map: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
     }
 }
 
-/// The project's worker default (harness and model) as a `task.create` choice, when it has one.
 fn insert_project_worker(payload: &mut Map<String, Value>, settings: &PlanningSettings) {
     if let Some(adapter) = settings.worker_adapter.as_deref().filter(|adapter| !adapter.is_empty()) {
         payload.insert("adapter".into(), json!(adapter));
@@ -814,7 +798,6 @@ fn names_choice_without_adapter(action: &Map<String, Value>) -> bool {
     !named("adapter") && (named("model") || named("profileId"))
 }
 
-/// `false` when the action names no harness; `task.create` refuses an unavailable choice.
 fn insert_named_worker(payload: &mut Map<String, Value>, action: &Map<String, Value>) -> bool {
     if !action.get("adapter").is_some_and(|adapter| js::truthy(Some(adapter))) {
         return false;
@@ -825,7 +808,6 @@ fn insert_named_worker(payload: &mut Map<String, Value>, action: &Map<String, Va
     true
 }
 
-/// `None` for creating a repository.
 async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action: &Map<String, Value>, task: Option<&Map<String, Value>>, target: Option<&(Map<String, Value>, String)>) -> Result<Option<(&'static str, Value)>> {
     let project_id = text(a, "project_id");
     let workstream = || json!({ "workstreamId": text(action, "workstreamId") });
@@ -899,7 +881,6 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
                     None => task.map(|task| js::to_string(task.get("objective")).unwrap_or_default()).unwrap_or_default(),
                 };
                 payload.insert("objective".into(), json!(with_design_decision(&base, decision, reason)));
-                // The decision sets the flag both ways: "not required" clears Needs design and its gate.
                 payload.insert("needsDesign".into(), json!(decision == DesignDecision::Required));
             }
             ("projectTask.update", Value::Object(payload))
@@ -1185,7 +1166,6 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
     Ok(result)
 }
 
-/// The started investigation's first run is the PM's open question: its final message comes back as the reply.
 async fn open_investigation(p: &Planning<'_>, c: &Conversation, turn_id: Option<&str>, project_id: &str, action: &Map<String, Value>, result: &Value) -> Result<()> {
     let created = result.get("result").unwrap_or(result);
     let (Some(workstream_id), Some(run_id)) = (created.get("workstreamId").and_then(Value::as_str), created.get("runId").and_then(Value::as_str)) else {
@@ -1196,7 +1176,6 @@ async fn open_investigation(p: &Planning<'_>, c: &Conversation, turn_id: Option<
     agent_threads::open_investigation(p.hub, project_id, &asker, workstream_id, &text(action, "title"), &text(action, "question"), run_id, turn_id).await
 }
 
-/// Asks for each missing credential through the protected reply in the PM conversation.
 async fn ask_for_mcp_credentials(db: &PgPool, c: &Conversation, turn_id: Option<&str>, project_id: &str, mcp: &Value) -> Result<()> {
     if c.kind() != "pm" {
         return Ok(());
@@ -1234,7 +1213,6 @@ pub async fn resume_requested_tickets(p: &Planning<'_>, project_id: &str) -> Res
     Ok(())
 }
 
-/// The proposal stays in history as dismissed.
 pub async fn dismiss(p: &Planning<'_>, id: &str) -> Result<Value> {
     let db = p.db();
     let current = sqlx::query("select status,result from planning_actions where id=$1").bind(id).fetch_optional(db).await?.ok_or_else(|| thrown("Pending action not found"))?;

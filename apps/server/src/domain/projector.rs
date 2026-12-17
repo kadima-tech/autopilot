@@ -14,10 +14,8 @@ use sqlx::{PgConnection, Row};
 
 use crate::domain::signals::{reaction, Reaction, Role, SignalKind};
 
-/// What a pause that waits for a person asks of them; the pause itself says the rest.
 pub const PAUSE_ATTENTION_DETAIL: &str = "Nothing continues this run by itself. Resume it when you are ready.";
 
-/// Agent output is stream-only, and progress counts only with a step.
 pub const PROJECTION_EVENT_FILTER: &str = "type not in (
           'agent.message', 'agent.thinking', 'agent.image', 'tool.call', 'user.message'
         )
@@ -96,15 +94,12 @@ pub struct ChangeLink {
 pub struct Projection {
     pub status: &'static str,
     pub archived: bool,
-    /// Whether the log holds an archive decision; without one the stored flag stays.
     pub archived_changed: bool,
-    /// Finished (merged or integrated) after the last archive decision, so a restore made before the merge no longer holds.
     pub finished_since_decision: bool,
     pub attentions: Vec<DerivedAttention>,
     pub stats: WorkstreamStats,
     pub change_request: Option<ChangeLink>,
     pub workspace: WorkspaceState,
-    /// Each run's status as the `runs` table stores it, in first-seen order.
     pub run_statuses: Vec<(String, String)>,
 }
 
@@ -117,7 +112,6 @@ struct Run {
     status: String,
 }
 
-/// Ids are strings; any other value is kept apart by its JSON.
 fn key(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -161,7 +155,6 @@ fn workspace_mode(value: Option<&Value>) -> Option<WorkspaceMode> {
     value.and_then(Value::as_str).and_then(WorkspaceMode::from_wire)
 }
 
-/// An existing key keeps its position.
 fn touch_run(runs: &mut IndexMap<String, Run>, task_runs: &mut IndexMap<String, Vec<String>>, run_id: String, task_id: Option<String>, status: &str) {
     if let Some(run) = runs.get_mut(&run_id) {
         run.status = status.to_string();
@@ -173,7 +166,6 @@ fn touch_run(runs: &mut IndexMap<String, Run>, task_runs: &mut IndexMap<String, 
     }
 }
 
-/// The pure fold over a workstream's log that both a live append and a rebuild run.
 pub fn project(events: &[LoggedEvent]) -> Projection {
     let mut runs: IndexMap<String, Run> = IndexMap::new();
     let mut task_runs: IndexMap<String, Vec<String>> = IndexMap::new();
@@ -206,7 +198,6 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
     };
     let mut discoveries: IndexMap<String, DerivedAttention> = IndexMap::new();
     let mut tool_approvals: HashSet<String> = HashSet::new();
-    // A workflow step workstream's node turn, as `step.status` last said.
     let mut step: Option<String> = None;
 
     let end_run = |runs: &mut IndexMap<String, Run>,
@@ -334,7 +325,6 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
             "workstream.imported" => {
                 imported = true;
                 if let Some(status) = p.get("status").and_then(Value::as_str) {
-                    // The retired "in_progress" stays parseable for rebuilds; the live status is "running".
                     imported_status = WorkstreamStatus::from_wire(status)
                         .map(|parsed| if parsed == WorkstreamStatus::InProgress { WorkstreamStatus::Running } else { parsed })
                         .map(WorkstreamStatus::as_str);
@@ -377,7 +367,6 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
             "change.observed" => {
                 let was_merged = reading_merged(workspace.pr_status.as_ref());
                 workspace.pr_status = object_like(p.get("status"));
-                // Only the reading that first says merged finishes the work again.
                 if !was_merged && reading_merged(workspace.pr_status.as_ref()) {
                     finished_since_decision = true;
                 }
@@ -443,7 +432,6 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
         }
     }
 
-    // A failure counts only while its run is the workstream's latest one.
     let latest_run_id = runs.keys().last().cloned();
     let mut failures = Vec::new();
     for (task_id, run_ids) in &task_runs {
@@ -505,7 +493,6 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
 
     let some = |status: &str| runs.values().any(|run| run.status == status);
 
-    // While a run works, that computer is already bringing the commits along.
     let held_elsewhere: Vec<DerivedAttention> = match &workspace.unpushed {
         Some(unpushed) if !some("running") && !some("leased") => vec![match unpushed.refused {
             Some(refused) => {
@@ -544,12 +531,10 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
         .chain(discoveries.values().filter(|item| !resolved.contains(&item.dedupe_key)).cloned())
         .collect();
 
-    // A pause holds the workstream only while nothing ran after it.
     let waiting_on_pause = runs.values().last().is_some_and(|run| run.status == "paused");
 
     let mut status = if imported { imported_status.unwrap_or("running") } else { "queued" };
     if let Some(step) = step.as_deref() {
-        // A step has no runs: its node turn's state is the workstream's.
         status = match step {
             "running" => "running",
             "completed" => "done",
@@ -594,7 +579,6 @@ pub fn project(events: &[LoggedEvent]) -> Projection {
         stats,
         change_request,
         workspace,
-        // A continued pause is still a paused run; its continuation is the next attempt.
         run_statuses: runs
             .into_iter()
             .map(|(id, run)| (id, if run.status == "continued" { "paused".to_string() } else { run.status }))
@@ -608,13 +592,11 @@ pub fn attention_id(dedupe_key: &str) -> String {
     format!("att_{}", &hex[..12])
 }
 
-/// Held until the transaction ends; every append takes it before it inserts.
 pub async fn lock_workstream(tx: &mut PgConnection, workstream_id: &str) -> sqlx::Result<()> {
     sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))").bind(workstream_id).execute(tx).await?;
     Ok(())
 }
 
-/// A link the forge reported without a `change.opened` event.
 fn observed_change_link(status: Option<&Value>) -> Option<ChangeLink> {
     let status = status?;
     let url = status.get("url").and_then(Value::as_str).unwrap_or("").to_string();
@@ -647,7 +629,6 @@ fn finish_archive_reason(projection: &Projection, kind: Option<&str>, stored_arc
         status: status.to_owned(),
         archived,
         archive_decided: projection.archived_changed && !projection.finished_since_decision,
-        // The workstream's type says what its own merge means (`signals::reaction`).
         change_merged: reading_merged(projection.workspace.pr_status.as_ref())
             && reaction(WorkstreamKind::from_stored(kind), Role::Subject, SignalKind::PrMerged) == Reaction::Archive,
         live_run: projection.run_statuses.iter().any(|(_, status)| run_is_live(status)),
@@ -697,7 +678,6 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
         }
     }
 
-    // An investigation has no change request to merge: a completed run is its finished state.
     sqlx::query(
         "update workstreams
             set status = case when kind = 'investigation' and $2::text = 'ready_to_merge' then 'done' else $2::text end, stats = $3::jsonb, updated_at = now(),
@@ -836,14 +816,11 @@ mod tests {
         let merged_work = project(&events(&log));
         assert_eq!(merged_work.status, "ready_to_merge", "not integrated yet");
         assert_eq!(finish_archive_reason(&merged_work, None, false, true), Some("finished: merged"));
-        // Only a type whose reaction to its own merge is to archive is archived.
         assert_eq!(finish_archive_reason(&merged_work, Some("discovery"), false, true), None);
 
-        // A live run is never archived, even when its change merged.
         let live = project(&events(&[("run.queued", json!({ "runId": "r", "taskId": "t" })), ("run.started", json!({ "runId": "r" })), merged()]));
         assert_eq!(finish_archive_reason(&live, None, false, true), None);
 
-        // A restore before the merge does not hold merged work; one after it does.
         let restored_then_merged = project(&events(&[completed[0].clone(), completed[1].clone(), ("workstream.unarchived", json!({})), merged()]));
         assert_eq!(finish_archive_reason(&restored_then_merged, None, false, true), Some("finished: merged"));
         let merged_then_restored = project(&events(&[completed[0].clone(), completed[1].clone(), merged(), ("workstream.archived", json!({})), ("workstream.unarchived", json!({}))]));

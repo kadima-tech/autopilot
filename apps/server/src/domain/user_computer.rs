@@ -1,5 +1,3 @@
-//! "My computer" means the machine the app named with the user's last action, not the one the agent runs on.
-
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -11,10 +9,8 @@ use sqlx::PgPool;
 
 use crate::state::AppState;
 
-/// Defined by `apps/native/shared/src/api.rs`.
 pub const MACHINE_HEADER: &str = "x-autopilot-machine";
 const KEY: &str = "client.user_machine";
-/// An unchanged machine is written again at most this often.
 const REFRESH: Duration = Duration::from_secs(60);
 
 static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
@@ -42,14 +38,12 @@ pub async fn record_user_machine(db: &PgPool, value: Option<&str>) -> sqlx::Resu
     Ok(())
 }
 
-/// Empty when no app has said.
 pub async fn user_machine(db: &PgPool) -> sqlx::Result<String> {
     let value: Option<Value> = sqlx::query_scalar("select value from app_settings where key = $1").bind(KEY).fetch_optional(db).await?;
     let value = value.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);
     Ok(value.get("machineId").and_then(Value::as_str).unwrap_or_default().to_string())
 }
 
-/// As its id and name.
 pub async fn user_runtime(db: &PgPool) -> sqlx::Result<Option<(String, String)>> {
     let machine_id = user_machine(db).await?;
     if machine_id.is_empty() {
@@ -65,7 +59,6 @@ pub async fn user_runtime(db: &PgPool) -> sqlx::Result<Option<(String, String)>>
     Ok(row.map(|(id, name)| (id.clone(), name.unwrap_or(id))))
 }
 
-/// The user's own actions say which computer they are on; agents and workers never do.
 pub async fn remember(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let agent = ["/api/agent/", "/api/worker/", "/api/git/"].iter().any(|prefix| path.starts_with(prefix));

@@ -1,5 +1,3 @@
-//! A clone can take minutes, so it runs in the background, once per workstream at a time.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,7 +10,6 @@ use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_grant::fail_unleased_run;
 use crate::domain::workstream_lifecycle::{append, detect};
 
-/// Unless it is already being prepared.
 pub fn prepare(hub: Arc<WorkerHub>, workstream_id: String) {
     if !hub.start_preparing(&workstream_id) {
         return;
@@ -25,7 +22,6 @@ pub fn prepare(hub: Arc<WorkerHub>, workstream_id: String) {
     });
 }
 
-/// After a restart; a workstream no runtime has claimed yet is left alone, so nothing is cloned for one that lives on its forge.
 pub async fn prepare_pending(hub: &Arc<WorkerHub>, db: &PgPool) -> sqlx::Result<()> {
     let waiting: Vec<String> = sqlx::query_scalar(
         "select w.id from workstreams w
@@ -85,7 +81,6 @@ async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id
     let mirrors = Mirrors { db, data_dir: &context.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
     let name = text(&repo, "name").unwrap_or_default();
     let remote_url = text(&repo, "remote_url");
-    // Imported Conductor projects point at a checkout that already has the objects, so the first task does not re-download.
     let source_path = text(&repo, "source_path").filter(|path| !path.is_empty() && Path::new(path).exists());
     let mirror = match mirrors.prepare_mirror(&repo_id, source_path.as_deref(), remote_url.as_deref()).await {
         Ok(mirror) => mirror,
@@ -96,7 +91,6 @@ async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id
             return Err(format!("Could not prepare repository \"{name}\": {detail}.{advice}"));
         }
     };
-    // Enforced here, not only promised in the prompt: the mirror's own branch can be arbitrarily old.
     let base_branch = text(&ws, "base_branch").unwrap_or_else(|| "main".into());
     let branch = text(&ws, "branch").unwrap_or_default();
     let remote = remote_url.as_deref().map(autopilot_contracts::schema::js_trim).filter(|url| !url.is_empty());
@@ -114,19 +108,15 @@ async fn prepare_repository(hub: &WorkerHub, context: &RunContext, workstream_id
             }
         }
     }
-    // A branch that already exists keeps the base it was created from; only a
-    // new branch records its fork point, which the Changes panel diffs from.
     let existed = has_ref(&mirror, &format!("refs/heads/{branch}")).await;
     mirrors.create_branch(&mirror, &branch, &base_ref).await.map_err(|err| err.message())?;
     Ok(if existed { None } else { rev_parse(&mirror, &base_ref).await.ok() })
 }
 
-/// Empty when the failure is local and git's own words are all there is.
 async fn clone_advice(context: &RunContext, error: &str, remote_url: Option<&str>) -> String {
     let Some(remote_url) = remote_url.filter(|url| !url.is_empty()) else {
         return "Give the repository a remote URL the control plane can reach and retry.".into();
     };
-    // As `git_with` words a stopped clone or fetch.
     if error.contains(" did not finish within ") && error.contains(" and was stopped;") {
         return "Retry the run once the remote is reachable.".into();
     }

@@ -1,5 +1,3 @@
-//! Preparing a `mirror` workstream's repository (a clone that can take minutes) runs in the background and wakes dispatch when done.
-
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};
 
@@ -54,7 +52,6 @@ use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_brief::run_kickoff_brief;
 use crate::stream::publish;
 
-/// `dispatch.rs` selects from the same rows.
 const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
         w.repo_id as ws_repo_id, w.project_id as ws_project_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
@@ -64,25 +61,20 @@ const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch
    join tasks t on t.id = r.task_id
   where r.status in ('queued','recovering')";
 
-/// Why a queued run waits when its repository's vault files cannot be opened by the connected computers.
 pub const PROJECT_VAULT_WAIT: &str =
     "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
 
 pub struct ClaimOptions<'a> {
     pub runtime_id: &'a str,
-    /// The `git` transport: the worker fetches its own checkout.
     pub git: bool,
     pub forge_workspace: bool,
     pub fleet_forge: bool,
     pub fleet_mirror: bool,
-    /// Why Docker does not work on this computer; such a computer runs no project's services.
     pub docker_problem: Option<&'a str>,
-    /// A connected computer that takes leases has working Docker.
     pub fleet_docker: bool,
     pub incarnation: Option<&'a str>,
 }
 
-/// Runs being granted now, so two passes never validate and grant one candidate.
 static IN_FLIGHT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
 type Row = Map<String, Value>;
@@ -111,7 +103,6 @@ async fn row_of(db: &PgPool, sql: &str, bind: &str) -> sqlx::Result<Option<Row>>
     }))
 }
 
-/// Why a grant failed: a design-gated ticket without its design is a named state, anything else a lease fault.
 enum GrantError {
     DesignMissing { message: String, code: String },
     Failed(String),
@@ -133,7 +124,6 @@ fn fail(message: impl Into<String>) -> GrantError {
     GrantError::Failed(message.into())
 }
 
-/// A granted lease's frame is returned to send; the workstream's chat hears about it.
 pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str) -> Result<Option<Value>> {
     let context = hub.run_context();
     let db = hub.db();
@@ -151,7 +141,6 @@ pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str
     Ok(lease)
 }
 
-/// A run that cannot be leased at all fails.
 async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>, run: &Row) -> Result<Option<Value>> {
     let db = hub.db();
     let run_id = text_or(run, "id", "");
@@ -166,7 +155,6 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         }
     }
     let outcome = async {
-        // A question reads the conversation only, so nothing about the branch, the vault or the workspace can hold it back.
         if text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE) {
             let resolved = lease_credential_for(db, options.runtime_id, id(run, "profile_id").as_deref()).await?;
             if !resolved.ok {
@@ -187,7 +175,6 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
             note_waiting(db, run, Some(&unpushed_refused_wait_reason(&name.flatten().unwrap_or_else(|| holder.clone()), &refused))).await?;
             return Ok(None);
         }
-        // A run limited to one computer (it needs a login or tool only that computer has) waits for it.
         if let Some(required) = id(run, "required_runtime_id").filter(|required| required != options.runtime_id) {
             let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(&required).fetch_optional(db).await?;
             note_waiting(db, run, Some(&format!("Waiting for {}: this workstream needs something only that computer has", name.flatten().unwrap_or(required)))).await?;
@@ -265,7 +252,6 @@ fn identity(run: &Row) -> RunIdentity {
     }
 }
 
-/// Fail a run that never reached a worker, and say why on its workstream.
 pub async fn fail_unleased_run(db: &PgPool, run: &Row, error: &str, shown: &str, code: Option<&str>) -> Result<()> {
     let workstream_id = text_or(run, "workstream_id", "");
     let run_id = text_or(run, "id", "");
@@ -287,8 +273,6 @@ pub async fn fail_unleased_run(db: &PgPool, run: &Row, error: &str, shown: &str,
     Ok(())
 }
 
-/// A `None` reason means it can be leased again; the chat hears it when that is news.
-/// Why a run of a project with services waits when no connected computer has working Docker.
 pub fn docker_wait_reason(computer: &str, problem: &str) -> String {
     format!("Waiting for a computer with working Docker: this project's services run in it. {computer}: {problem}")
 }
@@ -313,13 +297,11 @@ async fn note_waiting(db: &PgPool, run: &Row, reason: Option<&str>) -> Result<()
     Ok(())
 }
 
-/// False when the repository has vault files this runtime could not decrypt.
 async fn can_open_project_files(db: &PgPool, runtime_id: &str, repo_id: &str) -> Result<bool, GrantError> {
     let stored: Option<i32> = sqlx::query_scalar("select 1 from project_vault_files where repo_id = $1 limit 1").bind(repo_id).fetch_optional(db).await?;
     Ok(stored.is_none() || runtime_vault_access_ok(db, runtime_id).await?)
 }
 
-/// Whether a runtime that pushes to forges could work on this repository from its forge.
 async fn forge_access(db: &PgPool, context: &RunContext, options: &ClaimOptions<'_>, repo_id: &str) -> Result<(bool, bool), GrantError> {
     if !options.git || !options.forge_workspace {
         return Ok((false, false));
@@ -336,7 +318,6 @@ fn provider(context: &RunContext, remote_url: Option<&str>, explicit: Option<&st
     (provider.id().to_string(), provider.label().to_string())
 }
 
-/// Null `access` without a key or credential; `None` when the repository has no network remote.
 async fn forge_remote(db: &PgPool, context: &RunContext, runtime_id: &str, remote_url: Option<&str>) -> Result<Option<Value>, GrantError> {
     let url = remote_url.map(str::trim).unwrap_or_default();
     if url.is_empty() || remote_host(Some(url)).is_none() {
@@ -348,7 +329,6 @@ async fn forge_remote(db: &PgPool, context: &RunContext, runtime_id: &str, remot
     Ok(Some(json!({ "url": url, "access": access, "refreshUrl": FORGE_ACCESS_PATH })))
 }
 
-/// The previous attempt's title when it ended without finishing on its own terms, so its leftovers are kept.
 async fn interrupted_attempt(db: &PgPool, workstream_id: &str, run_id: &str) -> Result<Option<String>, GrantError> {
     let previous = sqlx::query(
         "select r.status, r.mode, t.title
@@ -384,7 +364,6 @@ async fn project_configuration(db: &PgPool, workstream_id: &str) -> Result<Value
     Ok(Value::Object(effective_configuration(db, &stored.flatten().unwrap_or(Value::Null)).await?))
 }
 
-/// The harness may have been unassigned or its account deleted while the run waited.
 async fn assert_still_runnable(db: &PgPool, run: &Row) -> Result<(), GrantError> {
     let configuration = project_configuration(db, &text_or(run, "workstream_id", "")).await?;
     let adapter = text_or(run, "adapter", "");
@@ -406,12 +385,10 @@ async fn assert_still_runnable(db: &PgPool, run: &Row) -> Result<(), GrantError>
     Ok(())
 }
 
-/// A question's chat: a scratch directory, no tools and no prompt parts (a worktree's rules do not apply), and no resumed session.
 fn question_chat(chat: LeaseChat) -> LeaseChat {
     LeaseChat { prompt_parts: Vec::new(), tool_grants: Vec::new(), instructions: None, workspace: ChatWorkspace::Scratch, session: Some(ChatSession::None), context_file: None, output: None, ..chat }
 }
 
-/// What a question is answered from: the workstream's conversation, which outlives its branch.
 async fn question_transcript(db: &PgPool, workstream_id: &str) -> sqlx::Result<String> {
     let transcript = workstream_transcript(db, workstream_id, TRANSCRIPT_CHARS).await?;
     Ok(if transcript.is_empty() {
@@ -430,7 +407,6 @@ fn truncate_120(text: &str) -> String {
     autopilot_contracts::js::truncate(text, 120)
 }
 
-/// The `git` block for a worker that cannot see the mirror.
 async fn git_lease(
     hub: &WorkerHub,
     context: &RunContext,
@@ -483,7 +459,6 @@ async fn git_lease(
     Ok(lease)
 }
 
-/// A missing credential fails the lease.
 async fn forge_lease(
     db: &PgPool,
     context: &RunContext,
@@ -534,7 +509,6 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let adapter = text_or(run, "adapter", "");
     let conflict_fix = text(run, "mode").as_deref() == Some("conflict_fix");
     let question = text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE);
-    // A question has no branch: the run is not on one, and the forge's copy may be gone.
     let branch = if question { String::new() } else { text_or(run, "ws_branch", "") };
     let base_branch = text_or(run, "ws_base", "main");
     let checkpoint = read_run_checkpoint(&mut *db.acquire().await?, &run_id).await?;
@@ -556,7 +530,6 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 Some(truncate_120(&format!("Interrupted: {}", text_or(run, "task_title", "previous attempt"))))
             } else {
                 match (&approved, interrupted) {
-                    // The refused run's work, committed under its own name this time.
                     (Some((_, subject)), Some(_)) => Some(truncate_120(subject)),
                     (_, interrupted) => interrupted.map(|title| truncate_120(&format!("Interrupted: {title}"))),
                 }
@@ -661,12 +634,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         Some(project_id) => project_repos(db, project_id).await?,
         None => Vec::new(),
     };
-    // An investigation reports findings in its final message: it records no discovery, opens no change request and switches no repository.
     let investigating = text(&project, "kind").as_deref() == Some("investigation");
-    // A release checks and follows the runbook: it reports on the release, and changes nothing in the repository itself.
     let releasing = text(&project, "kind").as_deref() == Some(WorkstreamKind::Release.as_str());
     let engineering = !investigating && !releasing;
-    // A project whose workflow sends tickets to a Discovery node has that node judge them; the run does not discover itself.
     crate::plugins::refresh_harness_registry(db).await?;
     let node_judges = crate::domain::workflow_dispatch::entry_reaches(&configuration, "ticket.ready", "discovery");
     let switchable = !conflict_fix && engineering && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
@@ -695,7 +665,6 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         },
     )
     .await?;
-    // A question is answered, not worked: it holds no tool.
     let resolved_tools = if question { ResolvedLeaseTools { grants: Vec::new(), instructions: Vec::new(), ..resolved_tools } } else { resolved_tools };
     let granted: HashSet<String> = resolved_tools.grants.iter().map(|grant| grant.id.clone()).collect();
     let has = |id: &str| granted.contains(id);
@@ -709,7 +678,6 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         agent_tools["memoryUrl"] = json!(memory_url);
     }
 
-    // The harness's own session lives in a checkout this run does not have, so a question reads the transcript instead.
     let resume = if question { None } else { resume_session_id(db, &ws_id, &adapter, runtime_id).await? };
     let profile = match id(run, "profile_id") {
         Some(profile_id) => profile_payload(db, &profile_id).await?,
@@ -877,7 +845,6 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let chat = if question { question_chat(chat) } else { chat };
     let mut chat = chat;
     if investigating {
-        // No checkout: the run works in a scratch directory, so there is nothing of a repository to change.
         chat.workspace = autopilot_contracts::chat::ChatWorkspace::Scratch;
     }
     let chat = serde_json::to_value(&chat).map_err(|err| fail(err.to_string()))?;
@@ -1060,11 +1027,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let scratch = (investigating && !options.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
     let mut workspace = json!({ "path": worktree_path.clone().or(scratch).unwrap_or_default() });
     if releasing {
-        // The checkout is for running the checks; nothing the release run leaves is committed or pushed.
         lease["readOnly"] = json!(true);
     }
     if question {
-        // A computer without the git transport needs a directory from here; one with it makes its own scratch directory.
         workspace["path"] = json!(context.data_dir.join("scratch").join("question").join(&ws_id).display().to_string());
         lease["readOnly"] = json!(true);
     }

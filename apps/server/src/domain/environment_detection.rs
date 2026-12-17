@@ -1,5 +1,3 @@
-//! Pure: a signal that is absent is never guessed. Workflow files are read line by line to avoid a YAML dependency.
-
 use std::sync::LazyLock;
 
 use autopilot_contracts::environments::{EnvironmentConfidence, EnvironmentKind, EnvironmentReadFrom, EnvironmentReleaseFlow};
@@ -15,7 +13,6 @@ pub struct DeploymentRecord {
     pub sha: String,
     #[serde(rename = "ref")]
     pub git_ref: String,
-    /// `success`, `failure`, `pending` or `inactive`.
     pub state: String,
     pub created_at: String,
     pub url: Option<String>,
@@ -42,23 +39,19 @@ pub struct RepoRelease {
     pub tag: String,
 }
 
-/// Missing signals are empty.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeploymentSignals {
     pub default_branch: String,
     pub branches: Vec<String>,
     pub environments: Vec<String>,
-    /// Newest first.
     pub deployments: Vec<DeploymentRecord>,
     pub workflows: Vec<RepoWorkflowFile>,
-    /// Newest first.
     pub tags: Vec<RepoTag>,
     pub releases: Vec<RepoRelease>,
     pub config_files: Vec<String>,
 }
 
-/// Hosting and deploy config a repository's root can carry, by file name.
 pub fn hosting_for(file: &str) -> Option<&'static str> {
     Some(match file {
         "vercel.json" => "Vercel",
@@ -89,7 +82,6 @@ pub struct DetectedEnvironment {
 
 struct Candidate {
     kind: EnvironmentKind,
-    /// Higher wins as the primary reading of the environment.
     priority: u32,
     source: String,
     evidence: String,
@@ -115,7 +107,6 @@ static DEPLOY_STEPS: LazyLock<Regex> = LazyLock::new(|| {
 });
 const DEFAULT_BRANCHES: &[&str] = &["main", "master"];
 
-/// `None` for an unrecognised name.
 pub fn environment_kind_for_name(name: &str) -> Option<EnvironmentKind> {
     let trimmed = js::trim(name);
     if PRODUCTION_NAME.is_match(trimmed) {
@@ -136,10 +127,8 @@ pub fn environment_kind_for_name(name: &str) -> Option<EnvironmentKind> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkflowReading {
     pub path: String,
-    /// The workflow's display name, else its file name.
     pub name: String,
     pub deploys: bool,
-    /// Environments named by `environment:` on a job.
     pub environments: Vec<String>,
     pub push_branches: Vec<String>,
     pub push_tags: Vec<String>,
@@ -162,7 +151,6 @@ fn split_list(text: &str) -> Vec<String> {
     text.split(',').map(unquote).filter(|item| !item.is_empty()).collect()
 }
 
-/// List items under a YAML key, in either flow (`[a, b]`) or block (`- a`) form.
 fn list_under(lines: &[&str], from: usize) -> Vec<String> {
     static INLINE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?R)\[(.*)\]"));
     static ITEM: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?R)^\s*-\s*(.+)$"));
@@ -290,7 +278,6 @@ fn rank(confidence: EnvironmentConfidence) -> usize {
 
 const BY_RANK: [EnvironmentConfidence; 3] = [EnvironmentConfidence::Low, EnvironmentConfidence::Medium, EnvironmentConfidence::High];
 
-/// Most reliable first, at most one per kind: the strongest signal is primary, the others its evidence.
 pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironment> {
     let mut candidates: Vec<Candidate> = Vec::new();
     let workflows: Vec<WorkflowReading> = signals.workflows.iter().map(read_workflow).filter(|reading| reading.deploys).collect();
@@ -327,7 +314,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         });
     }
 
-    // Deployment workflows: their triggers say what marks a release.
     for reading in &workflows {
         let file = file_name(&reading.path);
         let source = format!("{} workflow", reading.name);
@@ -453,7 +439,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
         } else {
             EnvironmentConfidence::Low
         };
-        // Two independent signals that agree are worth a step; one signal alone stays where it was.
         let step = usize::from(sources.len() >= 2 && base != EnvironmentConfidence::High);
         let confidence = BY_RANK[(rank(base) + step).min(2)];
         let url = primary.url.clone().or_else(|| of.iter().find_map(|candidate| candidate.url.clone().filter(|url| !url.is_empty())));
@@ -470,7 +455,6 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
     found
 }
 
-/// Patterns are `v*`, `release-*`, or an exact name.
 pub fn tag_matches(pattern_text: Option<&str>, tag: &str) -> bool {
     let value = pattern_text.map(js::trim).unwrap_or_default();
     if value.is_empty() {

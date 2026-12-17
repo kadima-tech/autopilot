@@ -23,9 +23,7 @@ pub struct IdentityClaim {
     pub state: RuntimeApprovalState,
     pub fingerprint: Option<String>,
     pub key_changed: bool,
-    /// Only an approved key may be admitted to lease dispatch.
     pub approved: bool,
-    /// Says why a pending runtime is not leased.
     pub log: Option<String>,
 }
 
@@ -39,7 +37,6 @@ fn identity_from_row(row: &PgRow) -> sqlx::Result<RuntimeIdentityRecord> {
     })
 }
 
-/// `Err` carries why the device is refused; `runtime` is its row before the hello, if any.
 pub async fn claim_runtime_identity(
     db: &PgPool,
     runtime: Option<&PgRow>,

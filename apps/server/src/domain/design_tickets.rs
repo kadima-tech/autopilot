@@ -28,12 +28,10 @@ pub fn normalize_design_mode(value: Option<&Value>) -> &'static str {
     design_mode_definitions().iter().map(|mode| mode.id.as_str()).find(|id| Some(*id) == wanted).unwrap_or("annotated-spec")
 }
 
-/// Reviews not yet owned by a design ticket: from before tickets, or linked to a feature.
 const LEGACY_REVIEWS: &str = "from design_reviews r
   left join project_tasks t on t.id = r.project_task_id
  where r.project_task_id is null or t.kind is null or t.kind <> 'design'";
 
-/// Run on read, so a deep link before the boot pass still sees tickets.
 pub async fn ensure_legacy_design_reviews_migrated(db: &PgPool) -> anyhow::Result<()> {
     let legacy: i64 = sqlx::query_scalar(&format!("select count(*) {LEGACY_REVIEWS}")).fetch_one(db).await?;
     if legacy > 0 {
@@ -42,7 +40,6 @@ pub async fn ensure_legacy_design_reviews_migrated(db: &PgPool) -> anyhow::Resul
     Ok(())
 }
 
-/// Idempotent: migrated rows no longer match. Returns how many moved.
 pub async fn migrate_legacy_design_reviews(db: &PgPool) -> anyhow::Result<usize> {
     let rows = sqlx::query(&format!("select r.*, t.kind as linked_kind {LEGACY_REVIEWS} order by r.created_at asc")).fetch_all(db).await?;
     for row in &rows {
@@ -55,14 +52,12 @@ async fn task_row(db: &PgPool, id: &str) -> sqlx::Result<Option<Map<String, Valu
     Ok(sqlx::query("select * from project_tasks where id = $1").bind(id).fetch_optional(db).await?.as_ref().map(node_row))
 }
 
-/// `None` when the linked ticket is itself a design ticket.
 async fn feature_ticket(db: &PgPool, id: Option<&Value>) -> sqlx::Result<Option<Map<String, Value>>> {
     let Some(id) = js::to_string(id) else { return Ok(None) };
     let candidate = task_row(db, &id).await?;
     Ok(candidate.filter(|task| ticket_kind(task) != "design"))
 }
 
-/// Defaults to `"feature"`.
 pub fn ticket_kind(row: &Map<String, Value>) -> String {
     js::to_string(row.get("kind")).unwrap_or_else(|| "feature".to_string())
 }
@@ -166,7 +161,6 @@ async fn migrate_legacy_review(db: &PgPool, review: &Map<String, Value>) -> anyh
     Ok(())
 }
 
-/// Only a feature that is actually blocked can be skipped, so an approved or pinned design is never overwritten.
 pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor: &str) -> sqlx::Result<Result<Value, String>> {
     let mut tx = db.begin().await?;
     let Some(task) = sqlx::query("select * from project_tasks where id = $1 for update").bind(&input.task_id).fetch_optional(&mut *tx).await? else {
@@ -194,7 +188,6 @@ pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor:
     Ok(Ok(json!({ "taskId": input.task_id })))
 }
 
-/// Last in that column.
 pub async fn set_design_ticket_status(conn: &mut sqlx::PgConnection, task_id: &str, status: &str) -> sqlx::Result<()> {
     let Some(task) = sqlx::query("select kind, status from project_tasks where id = $1").bind(task_id).fetch_optional(&mut *conn).await? else {
         return Ok(());
@@ -219,7 +212,6 @@ pub struct PinnedSpec<'a> {
     pub mode: &'a str,
 }
 
-/// Creates the implementation ticket once when the review predates the link.
 pub async fn attach_pinned_spec_to_implementation(conn: &mut sqlx::PgConnection, review: &Map<String, Value>, spec: &PinnedSpec<'_>) -> sqlx::Result<String> {
     let review_id = js_text(review.get("id"));
     let mut target: Option<Map<String, Value>> = None;

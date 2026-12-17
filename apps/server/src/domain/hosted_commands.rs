@@ -22,13 +22,10 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineUpdate",
 ];
 
-/// These need the worker hub.
 pub const APPROVING_COMMANDS: &[&str] = &["project.update", "workstream.forkTranscript", "workstream.verify"];
 
-/// The board's start counts the connected computers' slots, so these need the worker hub.
 pub const BOARD_START_COMMANDS: &[&str] = &["projectTask.update", "projectTask.reorder", "projectTask.decideDiscovery", "projectTask.chooseDiscoveryOption"];
 
-/// With this server's hub owning the runs, board start, design and here-granted chat commands run here too.
 pub fn runs_here(kind: &str, payload: Option<&Value>, hub: Option<&WorkerHub>) -> bool {
     if COMMANDS.contains(&kind) {
         return true;
@@ -48,7 +45,6 @@ pub struct Reach<'a> {
     pub hub: Option<&'a WorkerHub>,
 }
 
-/// For work that outlives one request: a plugin handler's call back into this server.
 #[derive(Clone)]
 pub struct Core {
     pub db: PgPool,
@@ -70,7 +66,6 @@ fn answer(outcome: Result<Value, String>) -> Value {
     }
 }
 
-/// A failure is answered as a refusal.
 fn answer_or_refuse(outcome: anyhow::Result<Result<Value, String>>) -> Value {
     match outcome {
         Ok(outcome) => answer(outcome),

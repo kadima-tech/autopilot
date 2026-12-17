@@ -13,7 +13,6 @@ use crate::domain::attachments::attachment_payloads;
 use crate::domain::checkout_provisioning as provisioning;
 use crate::domain::worker_hub::{ExecRequest, WorkerHub, WORKSPACE_EXEC_TIMEOUT_MS};
 
-/// `None` for an empty or corrupted pack.
 pub fn normalize_design_grounding(value: &Value) -> Option<Value> {
     let raw = crate::db::stored_json(value);
     if raw.as_object().is_none_or(|map| map.is_empty()) {
@@ -22,13 +21,11 @@ pub fn normalize_design_grounding(value: &Value) -> Option<Value> {
     DesignGrounding::schema().parse(&raw).ok()
 }
 
-/// The pack's screenshots as model input, and the prompt text naming them.
 pub struct GroundingDelivery {
     pub images: Vec<Value>,
     pub note: String,
 }
 
-/// A screen that cannot be read is named as missing.
 pub async fn deliver_design_grounding(db: &PgPool, data_dir: &Path, grounding: Option<&Value>, exclude: &HashSet<String>) -> sqlx::Result<GroundingDelivery> {
     let Some(grounding) = grounding else {
         return Ok(GroundingDelivery {
@@ -79,7 +76,6 @@ pub async fn deliver_design_grounding(db: &PgPool, data_dir: &Path, grounding: O
     Ok(GroundingDelivery { images: payloads, note })
 }
 
-/// Trimmed, first spelling kept, case-insensitively distinct.
 fn unique<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -105,7 +101,6 @@ fn strings(value: &Value) -> Vec<&str> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// The deterministic pack for when nothing can be captured.
 pub fn unavailable_design_grounding(title: &str, missing: Vec<Value>, notes: &[&str]) -> Value {
     let note = format!("Grounding was not captured for \"{title}\".");
     json!({
@@ -122,7 +117,6 @@ pub fn unavailable_design_grounding(title: &str, missing: Vec<Value>, notes: &[&
     })
 }
 
-/// The pack a stage runs on when none could be attached to its review.
 pub fn no_pack_grounding(title: &str) -> Value {
     unavailable_design_grounding(title, vec![json!({ "kind": "commit", "detail": "No grounding pack could be attached to this design review." })], &[])
 }
@@ -130,12 +124,10 @@ pub fn no_pack_grounding(title: &str) -> Value {
 struct RequestedScreen {
     name: String,
     route: String,
-    /// Button labels to click after navigating, for state-routed apps.
     clicks: Vec<String>,
     missing: Option<String>,
 }
 
-/// An optional trailing click recipe: `name -> /route [Design > Open]`.
 fn split_click_recipe(value: &str) -> (String, Vec<String>) {
     static RECIPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\s*$").expect("pattern"));
     match RECIPE.captures(value) {
@@ -147,7 +139,6 @@ fn split_click_recipe(value: &str) -> (String, Vec<String>) {
     }
 }
 
-/// A route is capturable; a named state without one is a missing entry.
 fn requested_grounding_screens(context: &Value) -> Vec<RequestedScreen> {
     static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(https?://|/)").expect("pattern"));
     static SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)\s*(?:->|:|\|)\s*(/.*|https?://.*)$").expect("pattern"));
@@ -196,7 +187,6 @@ fn requested_json(requested: &[RequestedScreen]) -> Value {
     Value::Array(requested.iter().map(|screen| json!({ "name": screen.name, "route": screen.route })).collect())
 }
 
-/// A missing screen entry, with its route when it has one.
 fn missing_screen(detail: String, route: &str) -> Value {
     let mut entry = json!({ "kind": "screen", "detail": detail });
     if !route.is_empty() {
@@ -235,7 +225,6 @@ fn missing_collector_grounding(context: &Value) -> Value {
     })
 }
 
-/// The commit entry, each requested screen's (its own reason, else `Screen "…" <fallback>`), and the inventory's.
 fn missing_with_screens(commit: Value, requested: &[RequestedScreen], fallback: &str) -> Vec<Value> {
     let mut missing = vec![commit];
     for screen in requested {
@@ -245,7 +234,6 @@ fn missing_with_screens(commit: Value, requested: &[RequestedScreen], fallback: 
     missing
 }
 
-/// With `collector`, a pack that captured nothing is collected again; without one a missing pack names what is missing.
 pub async fn ensure_design_grounding(db: &PgPool, review_id: &str, collector: Option<&WorkerHub>) -> anyhow::Result<Option<Value>> {
     let Some(row) = sqlx::query("select project_id, title, grounding, context from design_reviews where id = $1").bind(review_id).fetch_optional(db).await? else {
         return Ok(None);
@@ -291,11 +279,9 @@ pub async fn ensure_design_grounding(db: &PgPool, review_id: &str, collector: Op
 const SCREEN_WIDTH: u32 = 1440;
 const SCREEN_HEIGHT: u32 = 900;
 const MAX_TREE_FILES: usize = 20000;
-/// A first build of a native app can take minutes before its frame is captured.
 const RUNTIME_CAPTURE_TIMEOUT_MS: u64 = 10 * 60_000;
 const COMMAND_CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Unset by default, so a pass with no sources reports missing evidence instead of assuming a product.
 fn configured_source(name: &str) -> String {
     std::env::var(name).map(|value| js::trim(&value).to_string()).unwrap_or_default()
 }
@@ -304,7 +290,6 @@ fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("static pattern")
 }
 
-/// Layout and interaction conventions, each with the evidence a component's source shows for it.
 type Signal = Box<dyn Fn(&str) -> Option<&'static str> + Send + Sync>;
 
 static CONVENTION_SIGNALS: LazyLock<Vec<(&'static str, Signal)>> = LazyLock::new(|| {
@@ -331,14 +316,12 @@ fn component_name_from_path(file: &str) -> String {
     EXTENSION.replace(basename(file), "").into_owned()
 }
 
-/// The usual component layouts, when none is configured.
 fn discover_component_files(tree: &[String]) -> Vec<String> {
     static FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:^|/)(?:components|ui/src)/[^/]+\.(?:tsx|rs)$"));
     static SKIP: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:^|/)(?:lib|mod|main|theme|tests?)\.rs$|\.(?:test|spec)\.tsx$"));
     tree.iter().filter(|file| FILE.is_match(file) && !SKIP.is_match(file) && !file.contains("node_modules/")).cloned().collect()
 }
 
-/// A tokens stylesheet first, else a theme or styles one.
 fn discover_token_source(tree: &[String]) -> String {
     static FILE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(?:tokens?|theme|styles?|variables)\.css$"));
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)tokens?\.css$"));
@@ -481,7 +464,6 @@ async fn collect_inventory(repo: &Path, commit: &str, context: &Value) -> Invent
     inventory
 }
 
-/// The primary repository's merged default-branch commit, with the mirror it is in.
 async fn resolve_commit(repo: &sqlx::postgres::PgRow) -> anyhow::Result<Result<(Value, String), Value>> {
     let text = |column: &str| repo.try_get::<Option<String>, _>(column).ok().flatten();
     let repo_path = js::trim(&text("mirror_path").unwrap_or_default()).to_string();
@@ -519,13 +501,9 @@ async fn resolve_commit(repo: &sqlx::postgres::PgRow) -> anyhow::Result<Result<(
 }
 
 enum Capture {
-    /// The playbook's command, run here in a checkout this server can see.
     Command { argv: Vec<String>, cwd: String },
-    /// The playbook's command, on a connected computer in a checkout recorded there.
     Runtime { runtime_id: String, runtime_name: String, workstream_id: String, path: String, command: String },
-    /// The playbook's command, in a checkout of the base branch an online computer prepares.
     BaseCheckout { repo_id: String, remote_url: String, base_branch: String, command: String },
-    /// Headless Chrome on a running product's URL.
     Chrome(String),
 }
 
@@ -535,7 +513,6 @@ impl Capture {
     }
 }
 
-/// The checkout this server sees, else one recorded on an online computer, else a base-branch one an online computer prepares.
 async fn playbook_capture(hub: &WorkerHub, project_id: &str, repo_id: &str, source_path: Option<&str>, command: &str) -> anyhow::Result<(Option<Capture>, Option<String>)> {
     let db = hub.db();
     if let Some(source) = source_path.filter(|path| !path.is_empty() && Path::new(path).exists()) {
@@ -570,7 +547,6 @@ async fn playbook_capture(hub: &WorkerHub, project_id: &str, repo_id: &str, sour
     }
     for runtime in &online {
         if let Some((path, ..)) = recorded.iter().find(|(_, id, _)| *id == runtime.runtime_id) {
-            // No workstream owns a recorded checkout; the project names the request.
             let capture = Capture::Runtime {
                 runtime_id: runtime.runtime_id.clone(),
                 runtime_name: runtime.name.clone(),
@@ -588,7 +564,6 @@ async fn playbook_capture(hub: &WorkerHub, project_id: &str, repo_id: &str, sour
     missing(&format!("the computers with a checkout of the repository ({}) are not online, so it cannot run. Start Autopilot on one of them and try again.", names.join(", ")))
 }
 
-/// The first headless Chrome found.
 fn chrome_capture() -> Option<Capture> {
     let configured = std::env::var("AUTOPILOT_CHROME_PATH").ok().filter(|path| !path.is_empty());
     let candidates = configured.into_iter().chain(
@@ -605,7 +580,6 @@ fn chrome_capture() -> Option<Capture> {
     candidates.into_iter().find(|candidate| Path::new(candidate).exists()).map(Capture::Chrome)
 }
 
-/// The error is a sentence the agent can act on.
 pub async fn render_screen(hub: &WorkerHub, project_id: &str, screen: &str) -> Result<Vec<u8>, String> {
     let db = hub.db();
     let failed = |error: anyhow::Error| format!("{error:#}");
@@ -631,7 +605,6 @@ struct Shot<'a> {
 }
 
 impl Capture {
-    /// The PNG for one screen, or why there is none.
     async fn capture(&self, hub: &WorkerHub, shot: &Shot<'_>) -> Result<Vec<u8>, String> {
         match self {
             Capture::Command { argv, cwd } => command_capture(argv, cwd, shot.url).await,
@@ -644,7 +617,6 @@ impl Capture {
         }
     }
 
-    /// The screen's PNG, refused when it holds no usable picture.
     async fn checked_png(&self, hub: &WorkerHub, shot: &Shot<'_>) -> Result<Vec<u8>, String> {
         let png = self.capture(hub, shot).await?;
         match crate::domain::png_evidence::png_problem(&png) {
@@ -674,7 +646,6 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Run without a shell; `{out}` is the PNG it writes, `{route}` and `{url}` the screen.
 async fn command_capture(argv: &[String], cwd: &str, url: &str) -> Result<Vec<u8>, String> {
     let dir = ScratchDir::new("autopilot-grounding-").map_err(|err| err.to_string())?;
     let out = dir.path().join("screen.png");
@@ -752,7 +723,6 @@ async fn capture_on_runtime(hub: &WorkerHub, target: &CaptureTarget<'_>, command
     }
 }
 
-/// Read with the forge's credential.
 async fn forge_branch_tip(host: &crate::plugin_host::PluginHost, remote_url: &str, branch: &str) -> Result<Option<String>, String> {
     let mut env: Vec<(String, String)> = host.forge_git_env(remote_url).await.into_iter().collect();
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
@@ -760,12 +730,10 @@ async fn forge_branch_tip(host: &crate::plugin_host::PluginHost, remote_url: &st
     Ok(js::trim(&out).split_whitespace().next().filter(|sha| !sha.is_empty()).map(str::to_string))
 }
 
-/// One checkout per repository, kept between captures so builds stay warm.
 fn base_capture_workspace_id(repo_id: &str) -> String {
     format!("capture_{repo_id}")
 }
 
-/// At the tip the forge reports now.
 async fn base_checkout_capture(hub: &WorkerHub, repo_id: &str, remote_url: &str, base_branch: &str, command: &str, url: &str) -> Result<Vec<u8>, String> {
     let context = hub.run_context();
     if let Some(error) = provisioning::provisioner_refusal() {
@@ -808,7 +776,6 @@ async fn base_checkout_capture(hub: &WorkerHub, repo_id: &str, remote_url: &str,
     captured
 }
 
-/// One short-lived headless Chrome per screen, driven over its debugging protocol.
 async fn chrome_screenshot(chrome: &str, url: &str, clicks: &[String]) -> anyhow::Result<Vec<u8>> {
     let mut seed = [0u8; 2];
     getrandom::getrandom(&mut seed)?;
@@ -907,7 +874,6 @@ fn screen_url(runtime_url: &str, route: &str) -> String {
     }
 }
 
-/// Stored as an attachment no workstream owns.
 async fn insert_grounding_attachment(db: &PgPool, name: &str, bytes: &[u8]) -> sqlx::Result<String> {
     let id = crate::domain::ids::new_id("att");
     sqlx::query("insert into attachments (id, workstream_id, task_id, run_id, name, mime_type, size, data) values ($1,null,null,null,$2,'image/png',$3,$4)")
@@ -920,7 +886,6 @@ async fn insert_grounding_attachment(db: &PgPool, name: &str, bytes: &[u8]) -> s
     Ok(id)
 }
 
-/// A screen that was not captured, for the pack.
 fn uncaptured(screen: &RequestedScreen, reason: &str, alt_route: &str) -> Value {
     let mut entry = json!({
         "id": screen_id(screen), "name": screen.name, "route": screen.route, "url": null, "attachmentId": null,
@@ -932,7 +897,6 @@ fn uncaptured(screen: &RequestedScreen, reason: &str, alt_route: &str) -> Value 
     entry
 }
 
-/// A screenshot is taken only at a named commit; every failure becomes a `missing` entry with its reason.
 async fn collect(hub: &WorkerHub, project_id: &str, context: &Value) -> anyhow::Result<Value> {
     let db = hub.db();
     let requested = requested_grounding_screens(context);
@@ -1290,7 +1254,6 @@ fn current_state_markdown(state: &Value) -> String {
     lines.join("\n")
 }
 
-/// Refuses claims the current product cannot support; with `prepend_body` the section also goes into the markdown.
 pub fn attach_grounding_to_artifact(artifact: &Value, grounding: &Value, context: &Value, prepend_body: bool) -> Result<Value, String> {
     validate_impacts(artifact, grounding, context)?;
     if let (Some(cited), Some(short)) = (artifact["currentState"]["provenance"]["commit"].as_str(), grounding["provenance"]["shortCommit"].as_str()) {

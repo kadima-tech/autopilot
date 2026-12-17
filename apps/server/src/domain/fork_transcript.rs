@@ -1,6 +1,3 @@
-//! A new workstream that starts from an old one's transcript, on its branch and with its change request, and the old one archived.
-//! An investigation's continuation or fork stays an investigation: no repository, branch, checkout or change request.
-
 use autopilot_contracts::commands::{ImageAttachmentInput, TaskCreate, WorkstreamForkTranscript};
 use autopilot_contracts::domain::Risk;
 use autopilot_contracts::js;
@@ -12,7 +9,6 @@ use crate::domain::tasks::{create_task_continuing, Continuing};
 use crate::domain::views::parse_imported_session;
 use crate::domain::workstream_lifecycle::{archive_keeping_change, row, text};
 
-/// `"null"` for SQL null, as a template literal writes it.
 fn written(row: &Map<String, Value>, key: &str) -> String {
     match row.get(key) {
         Some(Value::Null) => "null".into(),
@@ -28,7 +24,6 @@ fn truthy_text(payload: &Value, key: &str) -> Option<String> {
     payload.get(key).filter(|value| js::truthy(Some(value))).and_then(|value| js::to_string(Some(value)))
 }
 
-/// The branch, and the change request when the workstream has one.
 fn continuation_of(ws: &Map<String, Value>) -> Continuing {
     let number = ws.get("pr_number").filter(|number| !number.is_null());
     let change = match (number, optional(ws, "pr_url").filter(|url| !url.is_empty())) {
@@ -102,7 +97,6 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
     lines.extend(tail(&commits, 20).into_iter().map(|line| format!("- {line}")));
     lines.push(String::new());
     lines.push(if investigation {
-        // An investigation has no branch or checkout: its continuation stays read-only too.
         "This continues the investigation: read and report as before, with no branch, checkout or change request.".into()
     } else {
         format!(
@@ -115,7 +109,6 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
     lines.push("Continue the work from here.".into());
     let transcript = lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
 
-    // The previous run, else an imported Conductor session, is what the continuation keeps unless the payload overrides it.
     let (previous_adapter, previous_model) = match &last_run {
         Some((adapter, model, _)) => (adapter.clone(), model.clone()),
         None => (imported.get("adapter").and_then(Value::as_str).map(str::to_string), imported.get("model").and_then(Value::as_str).map(str::to_string)),
@@ -143,7 +136,6 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         attachments,
         project_task_id: if investigation { None } else { optional(&ws, "project_task_id") },
         investigation,
-        // An investigation reads on the computer it was pinned to; its continuation stays there.
         runtime_id: if investigation { optional(&ws, "required_runtime_id") } else { None },
         ticket: false,
     };

@@ -1,5 +1,3 @@
-//! Investigation targets, rules and project modes; every change is audited. The agent's tool is `investigate.rs`.
-
 use std::collections::HashMap;
 
 use autopilot_contracts::investigate::{
@@ -17,7 +15,6 @@ use crate::db::{iso_opt, stored_object as object};
 use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput};
 
-/// A refusal is answered with its message; success with the JSON to send.
 pub type Outcome = Result<Value, String>;
 
 /// A trimmed string field cut to `max` UTF-16 units; anything else is empty.
@@ -34,7 +31,6 @@ pub(crate) async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::R
     Ok(rows.into_iter().map(|(id, name)| (id.clone(), name.unwrap_or(id))).collect())
 }
 
-/// Where relative paths resolve: what the agent named, else the first log's folder, else the data folder.
 pub(crate) fn target_cwd(cwd: Option<String>, logs: &[String], data_dir: Option<String>) -> Option<String> {
     if cwd.is_some() {
         return cwd;
@@ -147,13 +143,11 @@ async fn rules(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationRul
         .collect()
 }
 
-/// As `owner` sees them: nothing about another profile's projects.
 pub async fn overview(db: &PgPool, owner: &str) -> sqlx::Result<Value> {
     let target_rows = sqlx::query("select * from investigation_targets where state <> 'revoked' order by created_at desc").fetch_all(db).await?;
     let rule_rows = sqlx::query("select * from investigation_rules order by created_at asc, id asc").fetch_all(db).await?;
     let projects: Vec<(String, String, Option<Value>)> =
         sqlx::query_as("select id, name, configuration from projects where owner_profile_id = $1 order by name asc").bind(owner).fetch_all(db).await?;
-    // The worker hub marks a runtime online while its connection is open.
     let computers: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "select id, name, status from runtimes where approval_state = 'approved' and removed_at is null order by name asc",
     )
@@ -179,7 +173,6 @@ fn list(value: serde_json::Result<Value>) -> Vec<Value> {
     }
 }
 
-/// Appended without failing the change it records.
 pub(crate) async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
     let _ = settings_audit::record(db, AuditInput { action, subject_kind, subject_id, subject_label: label, actor_id: actor, detail }).await;
 }
@@ -202,7 +195,6 @@ pub async fn set_target_reach(db: &PgPool, id: &str, reach: Option<&Value>, acto
     Ok(Ok(done()))
 }
 
-/// The next read asks for approval again, including in a running run.
 pub async fn revoke_target(db: &PgPool, id: &str, actor: &str) -> sqlx::Result<Outcome> {
     let name: Option<String> = sqlx::query_scalar("select name from investigation_targets where id = $1").bind(id).fetch_optional(db).await?;
     let Some(name) = name else { return Ok(Err("Unknown target".into())) };
@@ -248,7 +240,6 @@ pub async fn add_rule(db: &PgPool, body: &Value, actor: &str) -> sqlx::Result<Ou
     Ok(Ok(json!({ "ok": true, "id": id })))
 }
 
-/// Narrow a rule to the computer it was written for, or widen it to every computer of its project.
 pub async fn set_rule_reach(db: &PgPool, id: &str, reach: Option<&Value>, actor: &str) -> sqlx::Result<Outcome> {
     let Some(reach) = reach_of(reach) else { return Ok(Err("Reach is computer or project".into())) };
     let Some(row) = sqlx::query("select level, behavior, pattern, runtime_id, origin_runtime_id from investigation_rules where id = $1")
@@ -299,7 +290,6 @@ pub async fn set_mode(db: &PgPool, project_id: &str, mode: Option<&Value>, actor
     Ok(Ok(done()))
 }
 
-/// Offered only when the run holds the tool.
 pub fn investigate_prompt() -> String {
     use autopilot_contracts::investigate::{investigation_logins, CONTROL_PLANE_TARGET_NAME, CONTROL_PLANE_VIEWS, INVESTIGATION_CREDENTIAL_ENV, PROPOSE_ACCESS_COMMAND};
     format!(
@@ -337,7 +327,6 @@ Whenever something you need is out of reach (a computer or a file on it, a netwo
     )
 }
 
-/// A command approved with "don't ask again" becomes the user's rule at that reach; answers the rule it stored.
 pub async fn resolve_approval(
     db: &PgPool,
     approval: &serde_json::Map<String, Value>,
@@ -353,7 +342,6 @@ pub async fn resolve_approval(
         let target_id = field("targetId");
         let target: Option<(String, String)> = sqlx::query_as("select kind, name from investigation_targets where id = $1").bind(&target_id).fetch_optional(db).await?;
         let Some((kind, name)) = target else { return Ok(Err("The target no longer exists".into())) };
-        // The control plane runs on no computer: its approval covers the project.
         let target_reach = if kind == "control_plane" || kind == "system" { "project" } else { reach.as_str() };
         if approved {
             sqlx::query("update investigation_targets set state = 'approved', reach = $2, approved_by = $3, approved_at = now(), revoked_at = null where id = $1")

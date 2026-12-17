@@ -57,7 +57,6 @@ pub fn unavailable_usage(detail: &str) -> HarnessUsage {
     }
 }
 
-/// Runtime capabilities are JSON from another process, so every field is checked.
 pub fn safe_usage(value: Option<&Value>) -> HarnessUsage {
     let Some(row) = value.and_then(Value::as_object) else {
         return unavailable_usage("No usage was reported by the runtime.");
@@ -74,7 +73,6 @@ pub fn safe_usage(value: Option<&Value>) -> HarnessUsage {
     }
 }
 
-/// An allowance from a runtime that is offline: the last report, no longer live.
 pub fn offline_usage(usage: HarnessUsage) -> HarnessUsage {
     if usage.status != HarnessUsageStatus::Ok {
         return usage;
@@ -86,7 +84,6 @@ pub fn offline_usage(usage: HarnessUsage) -> HarnessUsage {
     }
 }
 
-/// A live reading beats a stale one, any reading beats none, and the newer of two alike wins.
 pub fn preferred_usage(a: Option<HarnessUsage>, b: HarnessUsage) -> HarnessUsage {
     let Some(a) = a else { return b };
     let rank = |usage: &HarnessUsage| match usage.status {
@@ -225,7 +222,6 @@ pub struct BuiltInstances {
     pub found: Vec<HarnessInstance>,
 }
 
-/// Only a configured account is offered for a run; a machine's default sign-in or config folder is a candidate, listed apart.
 pub fn build_harness_instances(
     harness: &HarnessRef,
     reported: &[Value],
@@ -264,7 +260,6 @@ pub fn build_harness_instances(
             None => found.push(row),
         }
     }
-    // A vault or broker account has no folder on a machine, so no machine reports it.
     for profile in profiles {
         if !is_configured_account(profile.account.as_ref()) || reported_for.contains(&profile.id) {
             continue;
@@ -284,7 +279,6 @@ pub fn build_harness_instances(
         });
     }
     instances.sort_by(|a, b| js::locale_compare(&a.name, &b.name));
-    // The machine's default sign-in leads the candidates, then its other folders.
     let rank = |instance: &HarnessInstance| instance.config_path.as_deref().is_some_and(|path| !path.is_empty());
     found.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| js::locale_compare(&a.name, &b.name)));
     BuiltInstances { instances, found }

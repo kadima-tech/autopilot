@@ -18,17 +18,13 @@ pub struct HarnessReport {
     pub has_adapter: bool,
 }
 
-/// What the online fleet reported, most recently seen runtime first.
 pub struct HarnessAvailability {
-    /// Harnesses a run can use, with the runtime that drives each.
     pub ready: IndexMap<String, String>,
     pub without_account: HashSet<String>,
-    /// Keyed by harness id and adapter id.
     pub reported: IndexMap<String, HarnessReport>,
     pub catalogs: IndexMap<String, HarnessModelCatalog>,
 }
 
-/// `runtimes` are `(name, capabilities)` pairs.
 pub fn harness_availability(runtimes: &[(String, Value)], accounts: &HarnessAccounts) -> HarnessAvailability {
     let mut availability = HarnessAvailability {
         ready: IndexMap::new(),
@@ -98,7 +94,6 @@ fn model_invalid(requested: bool, error: &str) -> String {
     format!("{source} cannot be used: {error}. Choose a supported model in the harness settings.")
 }
 
-/// With the project's harness fallback on, it may run on another allowed harness; `Ok` is the adapter.
 pub fn resolve_workstream_override(
     policy: &ProjectHarnessPolicy,
     adapter: &str,
@@ -108,7 +103,6 @@ pub fn resolve_workstream_override(
     resolve_workstream_harness(policy, Some(adapter), model, availability, &[]).map(|resolved| resolved.adapter)
 }
 
-/// Where a resolved harness came from; its wording is the run's routing reason.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HarnessSource {
     Override,
@@ -118,7 +112,6 @@ pub enum HarnessSource {
     ScriptedFallback,
 }
 
-/// Where the model came from. `Default` is the only one a router may replace.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModelSource {
     Request,
@@ -132,11 +125,9 @@ pub struct HarnessResolution {
     pub reason: String,
     pub model_source: ModelSource,
     pub catalog: Option<HarnessModelCatalog>,
-    /// Which harness the fallback skipped and why, in words the run and the user see.
     pub fell_back: Option<String>,
 }
 
-/// Every surface records and shows this sentence.
 pub fn harness_fallback_note(ran_on: &str, why: &str) -> String {
     format!("Fell back to \"{ran_on}\": {}.", why.trim().trim_end_matches('.'))
 }
@@ -145,7 +136,6 @@ fn no_fallback_available(why: &str) -> String {
     format!("{}. No other allowed harness is available to fall back to.", why.trim().trim_end_matches('.'))
 }
 
-/// The harness's reported default, else its first live model, else the explicit default.
 pub fn default_model_for(adapter: &str, catalog: &HarnessModelCatalog) -> String {
     if adapter == "scripted" {
         return "scripted/deterministic".into();
@@ -187,7 +177,6 @@ fn unavailable_reason(adapter: &str, policy: &ProjectHarnessPolicy, availability
     Some(override_unavailable(adapter, policy, availability))
 }
 
-/// `candidates` are the allowed, ready ones; the bool says the project default was taken.
 fn automatic_choice<'a, T>(policy: &ProjectHarnessPolicy, fallback_order: &[String], candidates: &'a [T], adapter_of: impl Fn(&T) -> &str) -> Option<(&'a T, bool)> {
     let find = |adapter: &str| candidates.iter().find(|candidate| adapter_of(candidate) == adapter);
     let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
@@ -197,7 +186,6 @@ fn automatic_choice<'a, T>(policy: &ProjectHarnessPolicy, fallback_order: &[Stri
     fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first()).map(|candidate| (candidate, false))
 }
 
-/// The scripted double runs only for a project that restricts nothing and asked for no harness.
 pub fn resolve_workstream_harness(
     policy: &ProjectHarnessPolicy,
     adapter: Option<&str>,
@@ -246,7 +234,6 @@ pub fn resolve_workstream_harness(
         if !policy.harness_fallback {
             return Err(why);
         }
-        // The requested model and account belong to the skipped harness, so the fallback uses its own.
         let Some((candidate, _)) = automatic() else { return Err(no_fallback_available(&why)) };
         let mut resolved = pick(*candidate, HarnessSource::Fallback, None)?;
         let note = harness_fallback_note(&resolved.adapter, &why);
@@ -294,7 +281,6 @@ pub struct AccessMessages {
     pub not_allowed: fn(&str) -> String,
     pub account_missing: fn(&str, bool) -> String,
     pub account_mismatch: fn(&str, &str, bool) -> String,
-    /// Refuses an account that asks for an OpenShell sandbox; `None` allows it.
     pub open_shell_refused: Option<&'static str>,
 }
 
@@ -328,7 +314,6 @@ pub const DESIGN_ACCESS: AccessMessages = AccessMessages {
     open_shell_refused: Some("Design stages require a native harness account. Choose a native account in project Harnesses settings."),
 };
 
-/// An explicit profile, then the project's account for the harness, then its first configured one.
 pub async fn resolve_harness_account(
     db: &PgPool,
     adapter: &str,
@@ -429,7 +414,6 @@ pub struct PlanningResolution {
     pub fell_back: Option<String>,
 }
 
-/// Never the scripted double; a chosen or pinned harness that cannot run is refused unless harness fallback is on.
 pub fn resolve_planning_harness(
     policy: &ProjectHarnessPolicy,
     request: &PlanningHarnessRequest<'_>,
@@ -456,7 +440,6 @@ pub fn resolve_planning_harness(
         Ok(PlanningResolution { adapter, model, fell_back: None })
     };
     let automatic = || automatic_choice(policy, fallback_order, &candidates, |adapter| adapter.as_str()).map(|(adapter, _)| adapter.to_string());
-    // The chosen harness's model belongs to it, so the fallback uses its own.
     let unavailable = |why: String| -> Result<PlanningResolution, String> {
         if !policy.harness_fallback {
             return Err(why);
@@ -486,7 +469,6 @@ pub fn resolve_planning_harness(
     }
 }
 
-/// `None` only for the scripted double.
 pub async fn check_planning_access(
     db: &PgPool,
     policy: &ProjectHarnessPolicy,

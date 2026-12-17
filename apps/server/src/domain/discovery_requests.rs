@@ -1,5 +1,3 @@
-//! Requests are linked to the ticket, which `planning_actions::resume_requested_tickets` starts once all are granted.
-
 use anyhow::Result;
 use autopilot_contracts::configuration::ConfigurationScope;
 use serde_json::{json, Value};
@@ -8,13 +6,11 @@ use crate::domain::configuration::{create_configuration_request, NewConfiguratio
 use crate::domain::ids::new_id;
 use crate::domain::planning_actions::{changed, conversation, event, resolve_repository_proposal, Planning};
 
-/// One thing the user can grant, as discovery's blocker names it.
 pub enum TicketRequest {
     Repository { forge: String, full_name: String },
     Config { key: String, name: String, purpose: String, scope: ConfigurationScope, secret: bool },
 }
 
-/// Read leniently.
 pub fn requests_of(blockers: &Value) -> Vec<TicketRequest> {
     let Some(blockers) = blockers.as_array() else { return Vec::new() };
     let mut found = Vec::new();
@@ -43,7 +39,6 @@ pub fn requests_of(blockers: &Value) -> Vec<TicketRequest> {
     found
 }
 
-/// Ask the user for what a blocked ticket lacks and record what was asked on its discovery.
 pub async fn request_for_ticket(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[TicketRequest]) -> Result<Vec<String>> {
     if requests.is_empty() {
         return Ok(Vec::new());
@@ -146,7 +141,6 @@ async fn request(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[
     Ok(asked)
 }
 
-/// Starts the tickets a saved value unblocked, when this server runs the planning flows.
 pub async fn after_command(hub: Option<&crate::domain::worker_hub::WorkerHub>, kind: &str, result: &Value) {
     let Some(hub) = hub else { return };
     if kind != "config.value.save" || result["ok"] != Value::Bool(true) {

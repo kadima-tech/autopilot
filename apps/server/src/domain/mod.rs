@@ -1,5 +1,3 @@
-//! Contract types and rules come from `autopilot-contracts`, never a copy.
-
 pub mod access_grant_store;
 pub mod access_grants;
 pub mod access_inventory;

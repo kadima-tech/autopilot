@@ -2,14 +2,11 @@ use autopilot_contracts::applications::{project_application, ProjectApplication}
 use serde_json::Value;
 use sqlx::PgPool;
 
-/// An application with the project repository it names, when it names one of the project's.
 pub struct ResolvedApplication {
     pub application: ProjectApplication,
-    /// `(id, name)`.
     pub repo: Option<(String, String)>,
 }
 
-/// The application of a ticket: its own, or for a design ticket without one, its feature's.
 pub async fn ticket_application(db: &PgPool, task_id: &str) -> sqlx::Result<Option<ResolvedApplication>> {
     let row: Option<(String, Option<String>)> = sqlx::query_as(
         "select t.project_id, coalesce(t.application_id, f.application_id) as application_id
@@ -41,12 +38,10 @@ async fn configuration(db: &PgPool, project_id: &str) -> sqlx::Result<Value> {
     Ok(configuration.flatten().map(|configuration| crate::db::stored_json(&configuration)).unwrap_or(Value::Null))
 }
 
-/// Without their repositories.
 pub async fn project_applications_of(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ProjectApplication>> {
     Ok(autopilot_contracts::applications::project_applications(&configuration(db, project_id).await?))
 }
 
-/// Without its repository.
 pub async fn project_application_of(db: &PgPool, project_id: &str, application_id: &str) -> sqlx::Result<Option<ProjectApplication>> {
     if application_id.is_empty() {
         return Ok(None);

@@ -11,7 +11,6 @@ use crate::domain::harness_resolver::{
     account_not_configured, account_required, harness_availability, resolve_workstream_harness, HarnessAccounts, HarnessAvailability,
 };
 
-/// With the schema's defaults for old projects.
 pub fn planning_settings_from(configuration: &Value) -> PlanningSettings {
     let planning = match crate::db::stored_json(configuration) {
         Value::Object(config) => config.get("planning").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| json!({})),
@@ -39,7 +38,6 @@ fn worker_label(adapter: Option<&str>, model: Option<&str>) -> String {
     }
 }
 
-/// The project default a ticket without its own choice runs on.
 pub fn project_worker_default(settings: &PlanningSettings) -> ProjectTaskWorkerDefault {
     let present = |value: &Option<String>| value.as_deref().map(js::trim).filter(|text| !text.is_empty()).map(str::to_string);
     let adapter = present(&settings.worker_adapter);
@@ -47,7 +45,6 @@ pub fn project_worker_default(settings: &PlanningSettings) -> ProjectTaskWorkerD
     ProjectTaskWorkerDefault { label: worker_label(adapter.as_deref(), model.as_deref()), adapter, model, profile_id: None }
 }
 
-/// No project default.
 pub fn default_task_worker_view() -> ProjectTaskWorkerChoice {
     ProjectTaskWorkerChoice {
         explicit: false,
@@ -63,11 +60,9 @@ pub fn default_task_worker_view() -> ProjectTaskWorkerChoice {
 pub struct TaskWorkerAvailability {
     pub availability: HarnessAvailability,
     pub accounts: HarnessAccounts,
-    /// The saved harness fallback order, else the harnesses' own: the order automatic choices and fallbacks follow.
     pub fallback_order: Vec<String>,
 }
 
-/// The one fleet/account snapshot a page of tickets is checked against.
 pub async fn task_worker_availability(db: &PgPool) -> anyhow::Result<TaskWorkerAvailability> {
     let runtimes = sqlx::query("select name, capabilities from runtimes where status = 'online' order by last_seen desc")
         .fetch_all(db)
@@ -86,7 +81,6 @@ pub struct CheckedWorker {
     pub fell_back: Option<String>,
 }
 
-/// A fallback runs on the project's account for its own harness.
 pub fn check_worker_choice(
     adapter: &str,
     model: Option<&str>,
@@ -126,8 +120,6 @@ fn worker_choice_problem(
     policy: &ProjectHarnessPolicy,
     fleet: &TaskWorkerAvailability,
 ) -> Option<String> {
-    // The board names what is wrong with the chosen harness itself; with the project's
-    // fallback on, the run still starts, on another harness, and says so then.
     let own = ProjectHarnessPolicy {
         harness_fallback: false,
         ..policy.clone()
@@ -135,20 +127,13 @@ fn worker_choice_problem(
     check_worker_choice(adapter, model, profile_id, &own, fleet).err()
 }
 
-/// The harness a workflow step's agent turn is queued on.
 pub struct NodeTurnHarness {
     pub adapter: String,
     pub model: Option<String>,
     pub profile_id: Option<String>,
-    /// Why the chosen harness was skipped, when the project's harness fallback ran the step elsewhere.
     pub fell_back: Option<String>,
 }
 
-/// The step's own choice from the workflow screen, else the
-/// project worker default, checked as a ticket's worker choice is. A harness
-/// that cannot run is the sentence the step reports (`step` names it, such as
-/// "Discovery"), never a quiet switch to another harness. Chosen acting as
-/// the project's profile, from its own accounts and defaults.
 pub async fn node_turn_harness(db: &PgPool, project_id: &str, node: Option<&autopilot_contracts::project_workflow::ProjectWorkflowNode>, step: &str) -> anyhow::Result<Result<NodeTurnHarness, String>> {
     crate::profile_scope::for_owner(db, project_id, node_turn_harness_as_owner(db, project_id, node, step)).await?
 }
@@ -203,7 +188,6 @@ pub fn stored_task_worker(row: &Map<String, Value>) -> Option<WorkerChoice> {
     Some(WorkerChoice { adapter, model: trimmed(row, "worker_model"), profile_id: trimmed(row, "worker_profile_id"), source: WorkerChoiceSource::Task })
 }
 
-/// The ticket's choice, else the project worker default.
 pub fn task_worker_request(row: Option<&Map<String, Value>>, settings: &PlanningSettings) -> Option<WorkerChoice> {
     if let Some(stored) = row.and_then(stored_task_worker) {
         return Some(stored);

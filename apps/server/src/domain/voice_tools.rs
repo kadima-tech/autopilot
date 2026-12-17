@@ -1,5 +1,3 @@
-//! Every tool reuses what the app's own controls call, so autonomy, approvals and scoping are decided in one place.
-
 use std::time::Instant;
 
 use anyhow::Result;
@@ -51,16 +49,13 @@ fn text(value: &Value, key: &str) -> String {
     js::to_string(value.get(key)).unwrap_or_default()
 }
 
-/// A turn a tool runs for: the agent's running turn, or the draft of a fast answer.
 pub struct ToolTurn {
     pub id: String,
     pub chat_id: String,
-    /// A draft's request key: what makes a retried instruction the same instruction.
     pub request: String,
     pub draft: Option<Draft>,
 }
 
-/// What a fast answer's handlers added, written with the whole turn once the reply is known.
 #[derive(Default)]
 pub struct Draft {
     events: Vec<(String, Value)>,
@@ -181,7 +176,6 @@ fn parse_input(tool: &str, raw: &Value) -> Result<Map<String, Value>> {
 }
 
 
-/// The running voice or Head of Product turn a token belongs to.
 async fn authorize(db: &PgPool, token: &str) -> Result<ToolTurn> {
     let row: Option<(String, String)> = if token.is_empty() {
         None
@@ -197,7 +191,6 @@ async fn authorize(db: &PgPool, token: &str) -> Result<ToolTurn> {
     }
 }
 
-/// `POST /api/voice/tools/:key`.
 pub async fn tool(hub: &WorkerHub, token: &str, key: &str, body: &Value) -> Result<Value> {
     let mut turn = authorize(hub.db(), token).await?;
     let (_, tools) = supervisor_chat_tools(&turn.chat_id).unwrap_or(("", &[]));
@@ -232,7 +225,6 @@ async fn run(hub: &WorkerHub, tool: &str, turn: &mut ToolTurn, raw: &Value) -> R
     }
 }
 
-/// A handler's addition to the chat: appended now on the agent's turn, kept for the write on a draft.
 async fn emit(db: &PgPool, turn: &mut ToolTurn, kind: &str, payload: Value) -> Result<()> {
     if let Some(draft) = turn.draft.as_mut() {
         draft.events.push((kind.to_string(), payload));
@@ -283,7 +275,6 @@ fn merged(base: Value, extra: Value) -> Value {
     Value::Object(out)
 }
 
-/// The portfolio, one project, a ticket, a workstream, or what a reference names.
 async fn status(db: &PgPool, input: &Map<String, Value>) -> Result<Value> {
     let overview = supervisor::overview(db).await?;
     let field = |key: &str| input.get(key).and_then(Value::as_str);
@@ -364,7 +355,6 @@ fn request_of(turn: &ToolTurn) -> &str {
     if turn.request.is_empty() { &turn.id } else { &turn.request }
 }
 
-/// Under a key stable for this turn and instruction.
 async fn instruct_pm(hub: &WorkerHub, turn: &mut ToolTurn, project_id: &str, said: &str) -> Result<Value> {
     let request_key = keyed(&format!("voice:{}", request_of(turn)), project_id, said);
     let delegated = supervisor_turns::delegate(hub, project_id, said, &request_key, None, None).await?;
@@ -382,7 +372,6 @@ async fn instruct_pm(hub: &WorkerHub, turn: &mut ToolTurn, project_id: &str, sai
     Ok(queued)
 }
 
-/// In the thread between the Head of Product and that PM.
 async fn ask_pm(hub: &WorkerHub, turn: &mut ToolTurn, input: &Map<String, Value>) -> Result<Value> {
     let project_id = input["projectId"].as_str().unwrap_or_default();
     let question = input["question"].as_str().unwrap_or_default();
@@ -524,7 +513,6 @@ async fn decide(hub: &WorkerHub, turn: &mut ToolTurn, input: Map<String, Value>)
 }
 
 
-/// Without a key it issues one; with one it answers `None` (go ahead) only for exactly this action, issued in an earlier voice turn, unused, unexpired, and with the user having spoken since.
 async fn confirm(db: &PgPool, turn: &mut ToolTurn, input: &Map<String, Value>, action: &Value, say: &str) -> Result<Option<Value>> {
     let mut entries: Vec<(String, Value)> = action.as_object().into_iter().flatten().map(|(key, value)| (key.clone(), value.clone())).collect();
     entries.sort_by(|a, b| js::locale_compare(&a.0, &b.0));
@@ -570,7 +558,6 @@ async fn confirm(db: &PgPool, turn: &mut ToolTurn, input: &Map<String, Value>, a
     if issuer_id == turn.id {
         return Err(refuse("the user has to answer first. Say the question and end your turn."));
     }
-    // A draft is the answer to the user's own message, which is written with it.
     if turn.draft.is_none() {
         let answered: Option<i64> = sqlx::query_scalar(
             "select seq from events where chat_surface='supervisor' and chat_id=$1 and type='user.message' and seq>$2
@@ -589,7 +576,6 @@ async fn confirm(db: &PgPool, turn: &mut ToolTurn, input: &Map<String, Value>, a
     Ok(None)
 }
 
-/// NaN when the time does not parse, which passes neither check.
 fn age(issued: &Value) -> f64 {
     js::now_ms() - issued["issuedAt"].as_str().and_then(js::parse_date_ms).unwrap_or(f64::NAN)
 }
@@ -598,7 +584,6 @@ fn expired(issued: &Value) -> bool {
     age(issued) > CONFIRMATION_TTL_MS
 }
 
-/// Locked, with every confirmation it holds.
 async fn issuer(tx: &mut PgConnection, key: &str) -> Result<Option<(String, Vec<Value>)>> {
     let row: Option<(String, Option<Value>)> = sqlx::query_as("select id,data from chat_turns where surface='supervisor' and chat_id=$1 and data->'confirmations' @> $2::jsonb for update")
         .bind(VOICE_CHAT_ID)
@@ -662,7 +647,6 @@ fn escalate(started: Instant, reason: &str, jev: Option<Value>, hint: Vec<Value>
     FastAnswer::Escalated(escalated)
 }
 
-/// Tier 0 answers a pending confirmation without a model; tier 1 lets Jev choose one offered action.
 pub async fn answer(hub: &WorkerHub, input: &Outgoing) -> Result<FastAnswer> {
     let started = Instant::now();
     let db = hub.db();
@@ -734,7 +718,6 @@ pub async fn answer(hub: &WorkerHub, input: &Outgoing) -> Result<FastAnswer> {
     record(db, &turn, input, &scene.projects, reply, started).await.map(FastAnswer::Answered)
 }
 
-/// A refusal a handler raises is the reply; anything else fails the request.
 fn attempt(done: Result<String>) -> Result<(String, Option<String>)> {
     match done {
         Ok(say) => Ok((say, None)),
@@ -786,7 +769,6 @@ async fn perform(hub: &WorkerHub, action: &VoiceAction, turn: &mut ToolTurn, sce
     }
 }
 
-/// The confirmation a bare "yes" or "no" answers: one the newest voice turn asked for, still open.
 async fn waiting_confirmation(db: &PgPool) -> Result<Option<Value>> {
     let latest: Option<Option<Value>> =
         sqlx::query_scalar("select data from chat_turns where surface='supervisor' and chat_id=$1 order by created_at desc, id desc limit 1").bind(VOICE_CHAT_ID).fetch_optional(db).await?;
@@ -800,7 +782,6 @@ async fn waiting_confirmation(db: &PgPool) -> Result<Option<Value>> {
     Ok(open)
 }
 
-/// The user said yes: run the call the key was issued for, through the same handler and gate as the agent's second call.
 async fn confirmed(hub: &WorkerHub, turn: &mut ToolTurn, waiting: &Value, said: &str) -> Result<String> {
     let tool = text(waiting, "tool");
     let mut call = waiting["input"].as_object().cloned().unwrap_or_default();
@@ -839,7 +820,6 @@ async fn record(db: &PgPool, turn: &ToolTurn, input: &Outgoing, projects: &[(Str
     let voice = input.voice.clone().unwrap_or_else(|| json!({ "origin": "user" }));
     let draft = turn.draft.as_ref();
     let mut tx = db.begin().await?;
-    // Entering as running makes the one-active-turn index refuse this answer while another voice turn holds the chat.
     let claimed: Option<String> = sqlx::query_scalar(
         "insert into chat_turns(id,surface,chat_id,request_key,status,adapter,model,started_at)
          values($1,'supervisor',$2,$3,'running','','',now()) on conflict do nothing returning id",
@@ -891,7 +871,6 @@ async fn record(db: &PgPool, turn: &ToolTurn, input: &Outgoing, projects: &[(Str
 }
 
 
-/// Newest first; only the listed fields leave the turn's data, so no confirmation key or token does.
 pub async fn turns(db: &PgPool, limit: Option<&str>) -> Result<Value> {
     let number = limit.map_or(f64::NAN, js_string_to_number).trunc();
     let count = if number.is_nan() || number == 0.0 { 20.0 } else { number }.clamp(1.0, 100.0) as i64;

@@ -1,5 +1,3 @@
-//! Which forge owns a remote, the forge's repository catalog and its git credential are the plugin host's.
-
 use autopilot_contracts::commands::{ForgeRepositoryCreate, ProjectAddRepository, ProjectCreate, ProjectUpdate, RepositoryInput};
 use autopilot_contracts::domain::ProjectStage;
 use autopilot_contracts::project_workflow::keep_project_workflow;
@@ -23,7 +21,6 @@ use crate::domain::views::load_project_view;
 use crate::domain::hosted_commands::Reach;
 use crate::stream;
 
-/// A repository row ready to insert once every repository of the command is prepared.
 struct PreparedRepository {
     id: String,
     project_id: String,
@@ -47,7 +44,6 @@ fn has_identity(input: &RepositoryInput) -> bool {
         || input.local_checkout.is_some()
 }
 
-/// `repository` first, then `repositories`, else the flat form.
 fn project_repository_inputs(payload: &ProjectCreate) -> Vec<RepositoryInput> {
     let mut list: Vec<RepositoryInput> = payload.repository.iter().cloned().chain(payload.repositories.iter().cloned()).collect();
     if list.is_empty() && (present(payload.remote_url.as_deref()).is_some() || present(payload.source_path.as_deref()).is_some()) {
@@ -62,13 +58,11 @@ fn project_repository_inputs(payload: &ProjectCreate) -> Vec<RepositoryInput> {
     list.into_iter().filter(has_identity).collect()
 }
 
-/// Git's failure in the three lines that say why.
 fn last_lines(message: &str) -> String {
     let lines: Vec<&str> = message.split('\n').collect();
     lines[lines.len().saturating_sub(3)..].join(" ")
 }
 
-/// A forge repository is cloned only once a workstream needs it.
 async fn prepare_repository(
     reach: &Reach<'_>,
     project_id: &str,
@@ -126,7 +120,6 @@ async fn prepare_repository(
     })
 }
 
-/// When it was added from a checkout, where that checkout is gets recorded too.
 async fn insert_repository(conn: &mut PgConnection, repo: &PreparedRepository) -> sqlx::Result<()> {
     sqlx::query(
         "insert into repos (id, project_id, name, mirror_path, remote_url, source_path, default_branch, sort_order)
@@ -152,7 +145,6 @@ fn database_message(error: &sqlx::Error) -> String {
     error.as_database_error().map_or_else(|| error.to_string(), |db| db.message().to_string())
 }
 
-/// Keeps the stored workflow and the agent's playbook marks; turning on tool auto-approval releases the project's waiting tool calls.
 pub async fn update_project(reach: &Reach<'_>, payload: &ProjectUpdate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(project) = sqlx::query("select name, description, stage, configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await? else {
@@ -322,7 +314,6 @@ pub async fn add_repository(reach: &Reach<'_>, payload: &ProjectAddRepository) -
     })))
 }
 
-/// Nothing is linked to a project: the app adds the repository once its push has landed.
 pub async fn create_forge_repository(reach: &Reach<'_>, payload: &ForgeRepositoryCreate) -> anyhow::Result<Result<Value, String>> {
     if !reach.host.creates_repositories(&payload.forge) {
         return Ok(Err(format!("The forge \"{}\" cannot create repositories here.", payload.forge)));

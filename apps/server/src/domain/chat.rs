@@ -1,5 +1,3 @@
-//! The chat engine's database half: chat views, pending messages and the harness choice.
-
 use std::collections::HashSet;
 
 use autopilot_contracts::agent_threads::{AgentThreadRef, AGENT_THREAD_EVENT};
@@ -21,7 +19,6 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::db::iso;
 use crate::domain::{agent_threads, design_review, planning, store, supervisor};
 
-/// `status` is the HTTP status for routes.
 #[derive(Debug)]
 pub struct ChatError {
     pub status: StatusCode,
@@ -62,7 +59,6 @@ fn keeps_pending(surface: ChatSurface) -> bool {
     matches!(surface, ChatSurface::Workstream | ChatSurface::Planning | ChatSurface::Breakout | ChatSurface::Canvas)
 }
 
-/// Whether the user picks this chat's harness: it has a picker and takes per-turn overrides.
 fn choosable(surface: ChatSurface) -> bool {
     let spec = chat_spec(surface);
     spec.composer.harness_picker && spec.harness.allow_per_turn_override
@@ -103,7 +99,6 @@ async fn changed(tx: &mut PgConnection, surface: ChatSurface, id: &str) -> sqlx:
 }
 
 
-/// A turn row as a client sees it (`turnState`): a leased run is running.
 fn turn_state(row: &PgRow) -> sqlx::Result<Value> {
     let status: String = row.try_get("status")?;
     let mut turn = json!({
@@ -135,7 +130,6 @@ async fn latest_turn(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Resul
 }
 
 
-/// Rows the user still sees above the composer.
 const WAITING: &str = "('pending','delivering','failed')";
 
 fn pending_attachments(value: Option<Value>) -> Value {
@@ -165,7 +159,6 @@ fn pending_view(row: &PgRow) -> sqlx::Result<Value> {
     }))
 }
 
-/// Waiting messages in delivery order: an explicit steer first, then send order.
 async fn list_pending(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Vec<Value>> {
     sqlx::query(&format!(
         "select * from chat_pending_messages where surface = $1 and chat_id = $2 and status in {WAITING}
@@ -201,7 +194,6 @@ pub fn update_steers(payload: Option<&Value>) -> bool {
     payload.and_then(|payload| payload.get("mode")).and_then(Value::as_str) == Some(ChatDeliveryMode::Steer.as_str())
 }
 
-/// Edit a waiting message's text, or keep it queued (`updatePending` without a steer).
 pub async fn update_pending(db: &PgPool, input: &ChatPendingUpdate) -> anyhow::Result<Result<Value, ChatError>> {
     let surface = command_surface(&input.r#ref);
     if let Err(error) = pending_chat(db, surface, &input.r#ref.id).await? {
@@ -253,7 +245,6 @@ pub async fn remove_pending(db: &PgPool, input: &ChatPendingRemove) -> anyhow::R
 }
 
 
-/// Null for the chat's default routing.
 async fn harness_choice(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Value> {
     let row = sqlx::query("select adapter, profile_id, model from chat_harness_choices where surface = $1 and chat_id = $2")
         .bind(surface.as_str())
@@ -268,7 +259,6 @@ async fn harness_choice(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Re
     }))
 }
 
-/// Stored as chosen even when it cannot run right now, so the next send explains what is wrong.
 pub async fn select_harness(db: &PgPool, input: &ChatHarnessSelect) -> anyhow::Result<Result<Value, ChatError>> {
     let surface = ChatSurface::from_wire(input.r#ref.surface.as_str()).expect("a choice's chat surface is a chat surface");
     let id = &input.r#ref.id;
@@ -308,14 +298,12 @@ pub async fn select_harness(db: &PgPool, input: &ChatHarnessSelect) -> anyhow::R
 }
 
 
-/// A PM's question to the worker is one line; the run that answers it is not shown, since the exchange lives in its agent-to-agent thread.
 async fn workstream_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, live: bool) -> anyhow::Result<(Value, bool)> {
     let (rows, has_older) = store::read_chat(db, ChatSurface::Workstream, id, before, limit, WORKSTREAM_ACTIVITY_TYPES).await?;
     let (answer_runs, answer_tasks) = agent_threads::workstream_threads(db, id).await?;
     let rows: Vec<ChatEventRow> = rows
         .into_iter()
         .filter_map(|row| {
-            // A message's turn is the run before it, so the question is read before the run filter.
             if row.kind == "user.message" {
                 if let Some(question) = row.payload.get("agentThread").and_then(parse_opt::<AgentThreadRef>) {
                     let payload: Map<String, Value> = serde_json::from_value(json!({ "threadId": question.thread_id, "exchangeId": question.exchange_id })).ok()?;
@@ -336,7 +324,6 @@ async fn workstream_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i
     Ok((serde_json::to_value(agent_threads::with_threads(db, entries).await?)?, has_older))
 }
 
-/// The review record with the turns' stored agent stream placed among it.
 async fn design_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, live: bool) -> anyhow::Result<Result<(Value, bool), ChatError>> {
     let Some(review) = design_review::load_design_review_view(db, id).await? else { return Ok(not_found("Unknown design review")) };
     let (rows, has_older) = store::read_chat(db, ChatSurface::Design, id, before, limit, WORKSTREAM_ACTIVITY_TYPES).await?;
@@ -358,7 +345,6 @@ pub async fn view(db: &PgPool, surface: ChatSurface, id: &str, before: Option<i6
     if let Err(error) = assert_exists(db, surface, id).await? {
         return Ok(Err(error));
     }
-    // Read before the page, so the page holds at least this version's events.
     let version = match surface {
         ChatSurface::Workstream => Some(
             sqlx::query_scalar::<_, Option<i64>>("select version::bigint from workstreams where id = $1")

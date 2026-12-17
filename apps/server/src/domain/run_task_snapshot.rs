@@ -11,7 +11,6 @@ fn fingerprint(ticket: &Value) -> String {
     Sha256::digest(content.to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Malformed or absent values are null, never guessed.
 fn stored(value: Option<Value>) -> Value {
     match value {
         Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
@@ -20,7 +19,6 @@ fn stored(value: Option<Value>) -> Value {
     }
 }
 
-/// Never substitutes live state for a missing snapshot.
 pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyhow::Result<Value> {
     let run = sqlx::query(
         "select r.id, r.status, r.error, r.error_code, r.task_snapshot, r.context_snapshot, w.project_task_id
@@ -70,7 +68,6 @@ pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyho
     }))
 }
 
-/// Stored once per run (a re-lease keeps the first capture).
 pub async fn capture_run_task_snapshot(db: &PgPool, run_id: &str, project_task_id: Option<&str>, attachments: &[Value]) -> anyhow::Result<Option<Value>> {
     let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(None) };
     let Some(ticket) = get_project_task_view(db, project_task_id).await? else { return Ok(None) };
@@ -126,7 +123,6 @@ pub async fn capture_run_task_snapshot(db: &PgPool, run_id: &str, project_task_i
     Ok(Some(if kept.is_null() { snapshot } else { kept }))
 }
 
-/// The rest stays on the ticket.
 pub const TICKET_BRIEF_MAX_CHARS: usize = 12_000;
 
 pub fn ticket_brief_prompt(ticket: Option<&Value>, objective: &str) -> String {

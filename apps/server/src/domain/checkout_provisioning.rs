@@ -18,17 +18,13 @@ pub struct CheckoutRequest {
     pub workstream_id: String,
     pub branch: String,
     pub base_branch: String,
-    /// Where the branch lives; `None` before a run claimed the workstream.
     pub mode: Option<&'static str>,
     pub repo: Option<(String, Option<String>)>,
-    /// The forge head the last run pushed, or the mirror's branch.
     pub recorded_head: Option<String>,
     pub mirror_base_ref: Option<String>,
     pub last_runtime_id: Option<String>,
     pub unpushed: Option<UnpushedWork>,
-    /// Runtime names, including offline ones, for what the reviewer reads.
     pub names: Vec<(String, String)>,
-    /// This server's own checkout, which a `shared` runtime sees.
     pub shared_path: String,
 }
 
@@ -40,21 +36,16 @@ pub enum CheckoutPlan {
 pub struct Planned {
     pub runtime_id: String,
     pub runtime_name: String,
-    /// The checkout's path on a runtime that shares this server's disk.
     pub workspace: Option<String>,
-    /// Present when the runtime must prepare the checkout first.
     pub checkout: Option<Value>,
-    /// The checkout lease to end once the step has an answer.
     pub lease_id: Option<String>,
 }
 
-/// Only `local` is installed.
 pub fn provisioner_refusal() -> Option<String> {
     let kind = std::env::var(CHECKOUT_PROVISIONER_SETTING).ok().map(|kind| kind.trim().to_string()).filter(|kind| !kind.is_empty()).unwrap_or_else(|| "local".into());
     (kind != "local").then(|| format!("{CHECKOUT_PROVISIONER_SETTING} names \"{kind}\", which no installed runtime kind provides (local)."))
 }
 
-/// Readable over `/api/git` until it ends or expires.
 async fn open_lease(db: &PgPool, runtime_id: &str, workstream_id: &str, repo_id: &str, read_refs: &[String], ttl_ms: u64) -> sqlx::Result<(String, String)> {
     sqlx::query("delete from checkout_leases where expires_at <= now()").execute(db).await?;
     let id = format!("co_{}", random_uuid());
@@ -83,18 +74,15 @@ pub async fn end_leases_held_by(db: &PgPool, runtime_id: &str) -> sqlx::Result<(
     sqlx::query("delete from checkout_leases where runtime_id = $1").bind(runtime_id).execute(db).await.map(drop)
 }
 
-/// At boot: none of the leases or activity a previous process left survived it.
 pub async fn clear(db: &PgPool) -> sqlx::Result<()> {
     sqlx::query("delete from checkout_leases").execute(db).await?;
     sqlx::query("delete from verify_activity").execute(db).await.map(drop)
 }
 
-/// A ref no checkout lease can write: the grant refuses every push.
 fn verify_push_ref(lease_id: &str) -> String {
     format!("refs/autopilot/verify/{lease_id}")
 }
 
-/// A read-only grant for a held, unexpired lease's token.
 pub async fn authorize_checkout_lease(db: &PgPool, token: &str, repo_id: &str) -> sqlx::Result<Option<GitGrant>> {
     let row = sqlx::query("select id, token, repo_id, read_refs, expires_at > now() as live from checkout_leases where token = $1")
         .bind(token)
@@ -146,7 +134,6 @@ fn credential_unavailable_detail(runtime: &str, remote_url: &str) -> String {
     )
 }
 
-/// The computer that already has the checkout, else another online computer that prepares one under a checkout lease.
 pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, runtimes: &[VerifyRuntime], ttl_ms: u64) -> sqlx::Result<CheckoutPlan> {
     let name = |id: &str| -> String {
         runtimes
@@ -174,7 +161,6 @@ pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, run
         }
         return refused("stale", unpushed_elsewhere_detail(&name(&unpushed.runtime_id), &unpushed.sha));
     }
-    // A forge branch is never in this server's checkout, so a shared runtime holds none of it.
     if let Some(last) = find(request.last_runtime_id.as_deref()) {
         if request.mode != Some("forge") || last.git {
             return Ok(existing(last));
@@ -217,13 +203,11 @@ pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, run
             let what = if url.is_empty() { "this repository" } else { url.as_str() };
             return refused("credential_unavailable", credential_unavailable_detail(&runtime.name, what));
         }
-        // No refresh URL: the credential cannot be renewed outside this lease.
         json!({
             "mode": "forge", "repoId": repo_id, "branch": request.branch, "baseBranch": request.base_branch,
             "expectedHead": recorded_head, "forge": { "url": url, "access": access },
         })
     } else {
-        // Fetched from this server with a read-only token: no forge credential leaves it.
         json!({
             "url": format!("/api/git/{repo_id}.git"), "repoId": repo_id, "branch": request.branch, "headSha": recorded_head,
             "baseRef": request.mirror_base_ref, "pushRef": verify_push_ref(&lease_id), "token": token,
@@ -238,7 +222,6 @@ pub async fn plan(db: &PgPool, host: &PluginHost, request: &CheckoutRequest, run
     }))
 }
 
-/// `None` for an unknown workstream.
 pub async fn load_checkout_request(db: &PgPool, data_dir: &Path, workstream_id: &str) -> sqlx::Result<Option<CheckoutRequest>> {
     let row = sqlx::query(
         "select w.id, w.branch, w.base_branch, w.workspace_mode, w.repo_ready, w.head_sha, w.repo_id,
@@ -317,7 +300,6 @@ pub async fn verify_activity_view(db: &PgPool, workstream_id: &str) -> sqlx::Res
     Ok(view)
 }
 
-/// False when a step already runs for this workstream.
 pub async fn begin_activity(db: &PgPool, workstream_id: &str, action: &str) -> sqlx::Result<bool> {
     let begun: Option<String> = sqlx::query_scalar(
         "insert into verify_activity (workstream_id, state, action) values ($1, 'running', $2)
@@ -330,7 +312,6 @@ pub async fn begin_activity(db: &PgPool, workstream_id: &str, action: &str) -> s
     Ok(begun.is_some())
 }
 
-/// A change to a step's activity row; `None` keeps a column.
 #[derive(Default)]
 pub struct ActivityPatch {
     pub state: Option<&'static str>,
@@ -338,7 +319,6 @@ pub struct ActivityPatch {
     pub detail: Option<String>,
 }
 
-/// Applied in order: progress arrives as callbacks, and a later line must never be overwritten by an earlier one.
 #[derive(Clone)]
 pub struct ActivityWriter {
     writes: mpsc::UnboundedSender<(Option<ActivityPatch>, Option<oneshot::Sender<()>>)>,
@@ -374,12 +354,10 @@ impl ActivityWriter {
         ActivityWriter { writes }
     }
 
-    /// Queue a change without waiting for it.
     pub fn update(&self, patch: ActivityPatch) {
         let _ = self.writes.send((Some(patch), None));
     }
 
-    /// Queue a change and wait until it is written.
     pub async fn write(&self, patch: ActivityPatch) {
         let (done, written) = oneshot::channel();
         if self.writes.send((Some(patch), Some(done))).is_ok() {
@@ -387,7 +365,6 @@ impl ActivityWriter {
         }
     }
 
-    /// After every change queued before it.
     pub async fn end(self) {
         let (done, written) = oneshot::channel();
         if self.writes.send((None, Some(done))).is_ok() {

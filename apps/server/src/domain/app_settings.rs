@@ -1,7 +1,3 @@
-//! The settings a client reads and saves: the install's preferences
-//! (`app_settings`) and the acting profile's harness configuration
-//! (`profile_settings`).
-
 use autopilot_contracts::harness_settings::{effective_project_configuration, parse_harness_defaults};
 use autopilot_contracts::views::AppSettings;
 use autopilot_contracts::workstream_permissions::parse_workstream_permissions;
@@ -11,7 +7,6 @@ use sqlx::{PgPool, Row};
 use crate::domain::profile_settings;
 use crate::profile_scope::current;
 
-/// A double-encoded string is read as its JSON.
 fn parse_value(value: Value) -> Value {
     match value {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -31,9 +26,6 @@ fn harness_order(value: &Value) -> Option<Vec<String>> {
     Some(order)
 }
 
-/// The settings in force for the acting profile: the install's preferences
-/// (`app_settings`) and the profile's own harness configuration
-/// (`profile_settings`). Another profile's defaults never apply.
 pub async fn load_app_settings(db: &PgPool) -> sqlx::Result<AppSettings> {
     let install = sqlx::query("select key, value from app_settings").fetch_all(db).await?;
     let mut settings = AppSettings { auto_update: true, harness_fallback_order: None, harness_defaults: None, workstream_permissions: None, jev: None };
@@ -133,9 +125,6 @@ pub async fn save_app_settings(
     Ok(Ok(app_settings_view(db).await?))
 }
 
-/// A project's configuration with its harness settings resolved against the
-/// acting profile's defaults. Every surface that reads a project's harness setup goes
-/// through here, so no reader sees the stored overrides alone.
 pub async fn effective_configuration(db: &PgPool, stored: &Value) -> sqlx::Result<Map<String, Value>> {
     let settings = load_app_settings(db).await?;
     Ok(effective_project_configuration(settings.harness_defaults.as_ref(), stored).configuration)

@@ -1,5 +1,3 @@
-//! A sync only writes `project_tasks` and never starts anything; the board's own move is the only agent start path.
-
 use std::future::Future;
 
 use anyhow::Result;
@@ -28,7 +26,6 @@ pub async fn task_row(db: &PgPool, sql: &str, binds: &[&str]) -> Result<Option<R
     Ok(query.fetch_optional(db).await?.as_ref().map(node_row))
 }
 
-/// The first one owns the project's tickets.
 pub async fn first_connection(db: &PgPool, provider: &str, project_id: &str) -> Result<Option<Row>> {
     task_row(db, "select * from project_integrations where project_id = $1 and provider = $2 and enabled = true order by created_at asc limit 1", &[project_id, provider]).await
 }
@@ -50,7 +47,6 @@ pub enum Decision {
     Unchanged,
 }
 
-/// A side that changed wins; when both did, `conflict_policy` decides (`local` by default). Also whether it was a conflict.
 pub fn decide(snapshot: &Map<String, Value>, local_now: &Value, remote_now: &Value, remote_keys: &[&str], conflict_policy: &str) -> (Decision, bool) {
     let local_changed = snapshot.get("local").is_some_and(|local| !same(local_now, local, &LOCAL_KEYS));
     let remote_changed = snapshot.get("remote").is_none_or(|remote| !same(remote_now, remote, remote_keys));
@@ -81,12 +77,10 @@ pub struct Ticket<'a> {
     pub state_name: Option<&'a str>,
     pub state_type: Option<&'a str>,
     pub updated_at: Option<&'a str>,
-    /// (id, display name, email).
     pub assignee: Option<(&'a str, &'a str, Option<&'a str>)>,
 }
 
 impl Ticket<'_> {
-    /// Merged into the card's metadata on every write.
     pub fn metadata(&self) -> Value {
         json!({ "provider": self.provider, "issueId": self.id, "syncedAt": js::now_iso() })
     }
@@ -95,7 +89,6 @@ impl Ticket<'_> {
         json!({ "title": self.title, "objective": self.body, "status": status, "assigneeId": self.assignee.map(|(id, ..)| id) })
     }
 
-    /// At the end of its column.
     pub async fn insert(&self, db: &PgPool, project_id: &str, status: &str, metadata: Value, snapshot: Value) -> Result<()> {
         sqlx::query(
             "insert into project_tasks
@@ -132,7 +125,6 @@ impl Ticket<'_> {
         Ok(())
     }
 
-    /// Only over the row the sync compared: a card moved meanwhile keeps its move.
     pub async fn pull(&self, db: &PgPool, task: &Row, status: &str, snapshot: Value) -> Result<()> {
         sqlx::query(
             "update project_tasks
@@ -172,7 +164,6 @@ impl Ticket<'_> {
         Ok(())
     }
 
-    /// `linked` gives a card with no ticket yet this one.
     pub async fn record(&self, db: &PgPool, task_id: &str, snapshot: Value, linked: bool) -> Result<()> {
         let link = if linked { "external_source = $12, external_id = $11," } else { "" };
         let sql = format!(
@@ -202,7 +193,6 @@ impl Ticket<'_> {
         Ok(())
     }
 
-    /// The ticket's number, URL and state still follow the tracker.
     pub async fn refresh(&self, db: &PgPool, task_id: &str) -> Result<()> {
         sqlx::query(
             "update project_tasks
@@ -234,7 +224,6 @@ pub async fn record_sync_error(db: &PgPool, task_id: &str, message: &str) -> Res
     Ok(())
 }
 
-/// Merged over what the connection had, then its view published again.
 pub async fn set_status(db: &PgPool, provider: &str, integration_id: &str, status: Value, synced: bool) -> Result<()> {
     let synced = if synced { ", last_synced_at = now()" } else { "" };
     sqlx::query(&format!("update project_integrations set status = coalesce(status, '{{}}'::jsonb) || $2::jsonb{synced}, updated_at = now() where id = $1"))
@@ -252,7 +241,6 @@ pub struct Summary {
     pub pushed_to_remote: u32,
     pub created_in_remote: u32,
     pub claimed: u32,
-    /// Tickets that are never cards (GitHub's pull requests, excluded labels); `None` for a tracker without any.
     pub skipped: Option<u32>,
     pub unchanged: u32,
     pub conflicts: u32,
@@ -312,7 +300,6 @@ async fn integration_failed(db: &PgPool, provider: &str, integration_id: &str, f
     set_status(db, provider, integration_id, status, false).await
 }
 
-/// One broken connection never stops another.
 pub async fn sync_project<'a, F, Fut>(db: &'a PgPool, provider: &str, project_id: &'a str, integration_id: Option<&str>, sync: F, failure: fn(&anyhow::Error) -> Failure) -> Result<Value>
 where
     F: Fn(String) -> Fut,
@@ -372,7 +359,6 @@ pub fn claim_result(ok: bool, claimed: bool, required: bool, assignee: Option<Va
     json!({ "ok": ok, "claimed": claimed, "required": required, "assignee": assignee, "integrationId": integration_id, "error": error })
 }
 
-/// The rest of the snapshot stays as last synced, so the move behind the claim is pushed on the next sync instead of pulled back.
 pub async fn record_claim(db: &PgPool, provider: &str, task: &Row, assignee: (&str, &str, Option<&str>), remote_assignee: &str, remote_fallback: Value) -> Result<()> {
     let mut snapshot = stored_object(task.get("sync_state").cloned());
     let mut local = match snapshot.get("local") {

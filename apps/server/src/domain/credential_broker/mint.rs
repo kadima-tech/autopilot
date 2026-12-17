@@ -26,7 +26,6 @@ use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::plugins::refresh_harness_registry;
 
 static BROKER_OWNER_ID: LazyLock<String> = LazyLock::new(|| new_id("broker_owner"));
-/// A refresh lease must be renewed before the vendor budget can exceed it.
 const REFRESH_LEASE_SECONDS: i64 = 30;
 const VENDOR_TIMEOUT: Duration = Duration::from_millis(8_000);
 const LEASE_WAIT: Duration = Duration::from_millis(7_000);
@@ -162,10 +161,8 @@ pub async fn mint_broker_token(db: &PgPool, capability: &str, force_refresh: boo
     mint_for(db, access, account, force_refresh).await
 }
 
-/// It holds no lease.
 const USAGE_LEASE: &str = "usage";
 
-/// A worker's `broker.token`.
 pub async fn mint_usage_token(db: &PgPool, runtime_id: &str, profile_id: &str) -> anyhow::Result<Minted> {
     let approval: Option<String> = sqlx::query_scalar("select approval_state from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
     if approval.as_deref() != Some("approved") {
@@ -190,7 +187,6 @@ fn needs_reconnect(reason: Option<&str>, harness_id: &str) -> MintRefusal {
     MintRefusal::new(BrokerErrorCode::AccountNeedsReconnect, format!("{} {}", reconnect_reason_label(reason), reconnect_instruction(harness_id)))
 }
 
-/// Opened in memory from its copy sealed to the broker.
 async fn open_broker_vault_key(db: &PgPool) -> sqlx::Result<Result<String, MintRefusal>> {
     let Some(secret) = broker_secret_key() else { return Ok(Err(MintRefusal::of(BrokerErrorCode::BrokerUnavailable))) };
     let envelope: Option<Value> =
@@ -222,7 +218,6 @@ fn ciphertext(value: Option<&Value>) -> Option<CredentialCiphertext> {
     value.filter(|value| is_credential_ciphertext(value)).and_then(|value| serde_json::from_value(value.clone()).ok())
 }
 
-/// Only while it is good for longer than the safety margin.
 fn read_cached_token(vault_key: &str, account: &Row) -> Option<BrokerMintedToken> {
     let sealed = ciphertext(account.get("access_ciphertext"))?;
     let expires_at = optional_text(account, "access_expires_at")?;
@@ -244,7 +239,6 @@ fn read_cached_token(vault_key: &str, account: &Row) -> Option<BrokerMintedToken
 
 type SharedMint = Shared<BoxFuture<'static, Result<Minted, Arc<anyhow::Error>>>>;
 
-/// Two runs on one account share a single vendor call.
 static INFLIGHT: LazyLock<Mutex<HashMap<String, SharedMint>>> = LazyLock::new(Default::default);
 
 async fn mint_for(db: &PgPool, access: LeaseAccess, account: Option<Row>, force_refresh: bool) -> anyhow::Result<Minted> {
@@ -301,7 +295,6 @@ fn account_label(account: &Row) -> String {
     format!("{} · {}", subscription_harness_name(&text(account, "harness_id")), text(account, "display_name"))
 }
 
-/// Never records the token.
 async fn record_mint(db: &PgPool, access: &LeaseAccess, account: &Row, outcome: &str) -> sqlx::Result<()> {
     settings_audit::record(
         db,
@@ -374,7 +367,6 @@ async fn refresh_and_mint(db: &PgPool, access: &LeaseAccess, account: &Row, vaul
     let account_id = text(account, "id");
     let generation = number(account, "generation", 0);
     while !acquire_refresh_lease(db, &account_id, generation).await? {
-        // Another refresher is spending the lineage: wait for its token rather than race it.
         let current = one(db, "select * from broker_accounts where id = $1", &account_id).await?;
         if let Some(cached) = current.filter(|_| !force_refresh).and_then(|current| read_cached_token(vault_key, &current)) {
             return Ok(Ok(cached));
@@ -393,7 +385,6 @@ async fn refresh_and_mint(db: &PgPool, access: &LeaseAccess, account: &Row, vaul
 }
 
 async fn refresh_under_lease(db: &PgPool, access: &LeaseAccess, account_id: &str, vault_key: &str, force_refresh: bool) -> anyhow::Result<Minted> {
-    // Re-read under the lease: another refresher may have committed while this one waited.
     let latest = one(db, "select * from broker_accounts where id = $1", account_id).await?;
     let Some(latest) = latest.filter(|row| row.get("status").and_then(Value::as_str) != Some("revoked") && !row.get("ciphertext").is_none_or(Value::is_null)) else {
         return Ok(Err(MintRefusal::of(BrokerErrorCode::AccountRevoked)));
@@ -418,7 +409,6 @@ async fn refresh_under_lease(db: &PgPool, access: &LeaseAccess, account_id: &str
     .fetch_optional(db)
     .await?;
     if let Some(stale) = stale {
-        // A refresher died between asking the vendor and persisting the rotated token.
         sqlx::query("update broker_refresh_attempts set outcome = 'abandoned', committed_at = now(), error_code = 'crash_during_refresh' where id = $1")
             .bind(&stale)
             .execute(db)
@@ -477,7 +467,6 @@ async fn refresh_under_lease(db: &PgPool, access: &LeaseAccess, account_id: &str
             .bind(!vendor.terminal)
             .execute(db)
             .await?;
-            // A refused or failed refresh is terminal for the account: no retry storm, no silent fallback.
             mark_needs_reconnect(db, account_id, &vendor.code).await?;
             Ok(Err(needs_reconnect(Some(&vendor.code), &harness_id)))
         }
@@ -598,7 +587,6 @@ fn plan_from_id_token(id_token: Option<&str>, identity: Option<&autopilot_contra
     claims.get(&identity.claim)?.as_object()?.get(&identity.plan_type)?.as_str().map(str::to_string)
 }
 
-/// The only place a refresh token is sent to a vendor; neither request nor response body is ever logged.
 async fn exchange_refresh_token(input: &RefreshExchange) -> Result<Exchanged, VendorRefusal> {
     let form = {
         let mut form = url::form_urlencoded::Serializer::new(String::new());

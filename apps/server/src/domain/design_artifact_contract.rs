@@ -1,10 +1,7 @@
-//! The output contract appended to a design turn's objective.
-
 use autopilot_contracts::design_review::DesignStage;
 use autopilot_contracts::js;
 use serde_json::{json, Value};
 
-/// Only an html-prototype spec is HTML; every other stage writes markdown.
 pub fn expected_artifact_format(stage: DesignStage, mode: &str) -> &'static str {
     if stage == DesignStage::Spec && mode == "html-prototype" { "html" } else { "markdown" }
 }
@@ -21,7 +18,6 @@ fn annotation(id: &str, target: &str, note: &str) -> Value {
     json!({ "id": id, "target": target, "note": note })
 }
 
-/// A filled-in example of the JSON a stage must write.
 fn design_artifact_template(stage: DesignStage, format: &str) -> Value {
     let mut base = json!({
         "kind": stage.as_str(),
@@ -58,7 +54,6 @@ fn design_artifact_template(stage: DesignStage, format: &str) -> Value {
     base
 }
 
-/// An exact template first, then the rules a template cannot show.
 pub fn design_output_contract(stage: DesignStage, format: &str) -> String {
     let mut rules = vec![
         format!(

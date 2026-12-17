@@ -1,5 +1,3 @@
-//! Nothing is estimated: a run that reported no tokens or cost counts in `unavailableRuns` and adds no number to the sums.
-
 use autopilot_contracts::domain::RunStatus;
 use autopilot_contracts::parse_opt;
 use autopilot_contracts::views::{RunUsageSource, UsageHarnessRow, UsageReport, UsageRunRow, UsageTaskRow, UsageTotals};
@@ -12,17 +10,14 @@ use sqlx::{PgPool, Row};
 use crate::db::iso_opt;
 
 pub struct UsageQuery {
-    /// One project; `None` aggregates every project.
     pub project_id: Option<String>,
     pub since: Option<DateTime<Utc>>,
     pub until: DateTime<Utc>,
-    /// Only this profile's runs: a report never counts another's.
     pub owner: String,
 }
 
 struct Run {
     view: UsageRunRow,
-    /// `usage_recorded_at`, else finished, else started: when its usage was last known.
     recorded_at: Option<String>,
 }
 
@@ -39,7 +34,6 @@ fn read(row: &PgRow) -> sqlx::Result<Run> {
     let finished_at: Option<DateTime<Utc>> = row.try_get("finished_at")?;
     let recorded_at: Option<DateTime<Utc>> = row.try_get("usage_recorded_at")?;
     let tokens = |column: &str| -> sqlx::Result<Option<f64>> { Ok(row.try_get::<Option<i64>, _>(column)?.map(|value| value as f64)) };
-    // The worker's recorded duration, else the time between start and finish.
     let duration_ms = match row.try_get::<Option<i64>, _>("duration_ms")? {
         Some(recorded) => Some(recorded.max(0) as f64),
         None => match (started_at, finished_at) {
@@ -47,7 +41,6 @@ fn read(row: &PgRow) -> sqlx::Result<Run> {
             _ => None,
         },
     };
-    // Rows from before the source was recorded: a duration can be derived; tokens and cost cannot.
     let stored_source: Option<String> = row.try_get("usage_source")?;
     let source = stored_source.as_deref().and_then(|text| parse_opt(&json!(text))).unwrap_or(if duration_ms.is_some() {
         RunUsageSource::Platform
@@ -62,7 +55,6 @@ fn read(row: &PgRow) -> sqlx::Result<Run> {
         title: row.try_get::<Option<String>, _>("workstream_title")?.unwrap_or_default(),
         harness: row.try_get::<Option<String>, _>("adapter")?.unwrap_or_default(),
         model: row.try_get("model")?,
-        // A status the contract does not know reads as the column default.
         status: parse_opt::<RunStatus>(&json!(status)).unwrap_or(RunStatus::Queued),
         input_tokens: tokens("input_tokens")?,
         output_tokens: tokens("output_tokens")?,
@@ -92,7 +84,6 @@ fn instant(value: Option<&String>) -> Option<i64> {
     value.and_then(|text| DateTime::parse_from_rfc3339(text).ok()).map(|at| at.timestamp_millis())
 }
 
-/// The group's newest run, by finish (else start); the first one on a tie.
 fn latest<'a>(runs: &[&'a UsageRunRow]) -> Option<&'a UsageRunRow> {
     let at = |run: &UsageRunRow| instant(run.finished_at.as_ref().or(run.started_at.as_ref())).unwrap_or(0);
     let mut newest: Option<&UsageRunRow> = None;
@@ -108,7 +99,6 @@ fn tokens(input: Option<f64>, output: Option<f64>) -> f64 {
     input.unwrap_or(0.0) + output.unwrap_or(0.0)
 }
 
-/// Most tokens first, then most runs; otherwise the order the groups appeared.
 fn most_usage(left: (f64, i64), right: (f64, i64)) -> std::cmp::Ordering {
     right.0.partial_cmp(&left.0).unwrap_or(std::cmp::Ordering::Equal).then(right.1.cmp(&left.1))
 }
@@ -168,7 +158,6 @@ fn by_harness(runs: &[UsageRunRow]) -> Vec<UsageHarnessRow> {
     rows
 }
 
-/// Only when no run recorded its usage time.
 fn newest_timestamp(runs: &[UsageRunRow]) -> Option<String> {
     let mut newest: Option<(i64, &String)> = None;
     for run in runs {

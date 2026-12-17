@@ -20,21 +20,17 @@ use crate::domain::harness_credentials::credential_summaries;
 use crate::domain::ids::new_id;
 use crate::profile_scope::current;
 
-/// The fields a harness accepts: common ones plus its own.
 pub fn setting_fields(harness_id: &str) -> Vec<HarnessSettingField> {
     let own = harness_catalog().into_iter().find(|spec| spec.id == harness_id).and_then(|spec| spec.settings);
     common_harness_settings().into_iter().chain(own.unwrap_or_default()).collect()
 }
 
-/// Approval fields an old profile may still carry; saving drops them instead of refusing.
 const REMOVED_SETTINGS: &[&str] = &["approvalPolicy", "skipPermissions", "alwaysApprove"];
 
-/// Interactive presets a headless run cannot use; an old profile's value falls back to the field's default.
 fn removed_setting_value(key: &str, value: &str) -> bool {
     key == "permissionMode" && matches!(value, "manual" | "auto")
 }
 
-/// Unknown keys are refused: a typo would otherwise silently do nothing.
 pub fn resolve_settings(harness_id: &str, input: Option<&Map<String, Value>>) -> Result<Map<String, Value>, String> {
     let fields = setting_fields(harness_id);
     let mut settings = Map::new();
@@ -111,13 +107,10 @@ fn map_profile(row: &PgRow, credentials: Vec<HarnessCredentialSummary>) -> sqlx:
     })
 }
 
-/// One of the acting profile's harness accounts; another profile's is `None`,
-/// the same as one that does not exist.
 async fn load(db: &PgPool, id: &str) -> sqlx::Result<Option<PgRow>> {
     sqlx::query("select * from harness_profiles where id = $1 and owner_profile_id = $2").bind(id).bind(current()).fetch_optional(db).await
 }
 
-/// The acting profile's account of `harness_id` named `name`, if any.
 async fn named(db: &PgPool, harness_id: &str, name: &str) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2 and owner_profile_id = $3")
         .bind(harness_id)
@@ -127,7 +120,6 @@ async fn named(db: &PgPool, harness_id: &str, name: &str) -> sqlx::Result<Option
         .await
 }
 
-/// Every account of the acting profile, oldest first, with its credentials' metadata.
 pub async fn list_profiles(db: &PgPool) -> sqlx::Result<Vec<HarnessProfile>> {
     let rows = sqlx::query("select * from harness_profiles where owner_profile_id = $1 order by created_at asc, id asc").bind(current()).fetch_all(db).await?;
     let mut credentials = credential_summaries(db).await?;
@@ -139,7 +131,6 @@ pub async fn list_profiles(db: &PgPool) -> sqlx::Result<Vec<HarnessProfile>> {
         .collect()
 }
 
-/// A profile with no files: the machine's ambient config with explicit settings.
 pub async fn create_profile(
     db: &PgPool,
     harness_id: &str,
@@ -200,15 +191,12 @@ const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_FILES: usize = 400;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Never imported, whatever the harness's allowlist says.
 static SECRET_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(credential|secret|token|password|api[_-]?key|\.env$|\.pem$|\.key$|auth\.json|cookie)").expect("static pattern"));
 
-/// Text files worth capturing; binaries and caches are noise.
 const TEXT_EXTENSIONS: &[&str] = &["", ".json", ".jsonc", ".md", ".toml", ".yaml", ".yml", ".txt", ".conf", ".ini", ".sh", ".zsh", ".js", ".mjs", ".cjs", ".ts"];
 const SKIP_DIRS: &[&str] = &["node_modules", ".git", "cache", "downloads", "backups", "chrome", "paste-cache", "file-history", "projects", "sessions", "debug"];
 
-/// Lower-cased; a leading dot names a file, not an extension.
 fn extension(name: &str) -> String {
     let stem = name.trim_start_matches('.');
     stem.rfind('.').map(|at| stem[at..].to_lowercase()).unwrap_or_default()
@@ -227,7 +215,6 @@ impl Collected {
     }
 }
 
-/// Three levels deep at most.
 fn collect(allow: &ProfileFiles, root: &Path, current: &Path, depth: usize, acc: &mut Collected) -> std::io::Result<()> {
     if depth > 3 {
         return Ok(());
@@ -267,7 +254,6 @@ fn collect(allow: &ProfileFiles, root: &Path, current: &Path, depth: usize, acc:
     Ok(())
 }
 
-/// What an import found: the files, how many were skipped, and whether a cap cut it short.
 fn read_config(harness_id: &str, source: &Path) -> Result<(Map<String, Value>, i64, bool), String> {
     let shown = source.display();
     let Ok(info) = std::fs::metadata(source) else { return Err(format!("No such file or directory: {shown}")) };
@@ -298,7 +284,6 @@ fn read_config(harness_id: &str, source: &Path) -> Result<(Map<String, Value>, i
     Ok((files, 0, false))
 }
 
-/// Snapshots a config folder (or one file) on this machine; importing the same name again refreshes it.
 pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Option<&str>, settings: Option<&Map<String, Value>>) -> anyhow::Result<Result<Value, String>> {
     if !harness_catalog().iter().any(|spec| spec.id == harness_id) {
         return Ok(Err(format!("Unknown harness: {harness_id}")));
@@ -359,16 +344,11 @@ pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Opt
     Ok(Ok(json!({ "profile": profile, "skipped": skipped, "truncated": truncated })))
 }
 
-/// `false` when the acting profile has no such account.
 pub async fn delete_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<bool> {
     let deleted = sqlx::query("delete from harness_profiles where id = $1 and owner_profile_id = $2").bind(profile_id).bind(current()).execute(db).await?;
     Ok(deleted.rows_affected() > 0)
 }
 
-/// `profilePayload`: what a worker needs to materialise this account for a
-/// run. Only the acting profile's: a lease is built acting as its work's
-/// owner (`profile_scope::for_owner`), so it never carries another
-/// profile's configuration.
 pub async fn profile_payload(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<Value>> {
     let Some(row) = load(db, profile_id).await? else { return Ok(None) };
     let config = row.try_get::<Option<Value>, _>("config")?.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);

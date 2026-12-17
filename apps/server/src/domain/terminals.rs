@@ -1,5 +1,3 @@
-//! The process is the session: a reconnect replays recent output and a server restart ends the shell.
-
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -123,7 +121,6 @@ impl Terminal {
     }
 }
 
-/// A cut through a surrogate pair keeps U+FFFD in its place.
 fn trim_front(buffer: &mut String, units: &mut usize, max: usize) {
     if *units <= max {
         return;
@@ -151,7 +148,6 @@ fn trim_front(buffer: &mut String, units: &mut usize, max: usize) {
     *units = max;
 }
 
-/// A character split across reads is held until it completes.
 #[derive(Default)]
 struct Utf8Decoder {
     pending: Vec<u8>,
@@ -278,7 +274,6 @@ fn spawn_shell(shell: &str, cwd: &str, cols: i64, rows: i64) -> io::Result<(toki
     Ok((child, controller))
 }
 
-/// How the pty helper exited: the shell's status, or 256 less the signal that ended it.
 fn exit_code(status: std::process::ExitStatus) -> Option<i64> {
     status.code().map(i64::from).or_else(|| status.signal().map(|signal| i64::from((256 - signal) & 0xff)))
 }
@@ -329,7 +324,6 @@ async fn write_input(pty: Pty, mut input: mpsc::UnboundedReceiver<Vec<u8>>) {
                 Err(_would_block) => continue,
                 Ok(Ok(n)) => written += n,
                 Ok(Err(err)) if err.kind() == io::ErrorKind::Interrupted => continue,
-                // The shell can close its end before the process exits.
                 Ok(Err(_)) => return,
             }
         }
@@ -375,7 +369,6 @@ impl TerminalManager {
         Self::views(Self::sorted(&self.map(), |terminal| terminal.repository_id.as_deref() == Some(repository_id)))
     }
 
-    /// `cwd` must be a directory on this machine.
     pub async fn open(&self, scope: TerminalScope, cwd: &str, options: CreateTerminalOptions) -> Result<TerminalView, String> {
         let (workstream_id, repository_id) = match scope {
             TerminalScope::Workstream(id) => (id, None),
@@ -459,7 +452,6 @@ impl TerminalManager {
         Ok(view)
     }
 
-    /// False: gone or exited.
     pub fn resize(&self, id: &str, cols: f64, rows: f64) -> bool {
         let Some(terminal) = self.get(id) else { return false };
         let mut state = terminal.state();
@@ -475,7 +467,6 @@ impl TerminalManager {
         true
     }
 
-    /// False means the terminal is gone or exited.
     pub fn write(&self, id: &str, data: &str) -> bool {
         let Some(terminal) = self.get(id) else { return false };
         let state = terminal.state();
@@ -485,7 +476,6 @@ impl TerminalManager {
         state.input.as_ref().is_some_and(|input| input.send(data.as_bytes().to_vec()).is_ok())
     }
 
-    /// Nothing is lost or repeated between the replay buffer and later messages.
     pub fn subscribe(&self, id: &str) -> Option<Subscription> {
         let terminal = self.get(id)?;
         let mut state = terminal.state();

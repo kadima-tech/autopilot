@@ -5,7 +5,6 @@ use serde_json::{Map, Value};
 
 const SCRIPTED: &str = "scripted";
 
-/// Which harnesses are offered is decided at the control plane; the stored report stays whole for a plugin turned back on.
 pub fn offered_capabilities(reported: &Value) -> Map<String, Value> {
     let parsed = crate::db::stored_json(reported);
     let Value::Object(caps) = parsed else { return Map::new() };

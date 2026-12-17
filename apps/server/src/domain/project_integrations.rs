@@ -1,5 +1,3 @@
-//! A tracker's computed view is plugin code; the plugin host stores it on the row (`published`) and this reads it.
-
 use autopilot_contracts::js;
 use autopilot_contracts::views::{
     IntegrationSyncState, ProjectIntegrationAuth, ProjectIntegrationAuthState, ProjectIntegrationStatus, ProjectIntegrationView,
@@ -13,7 +11,6 @@ use sqlx::{PgPool, Row};
 use crate::db::{iso, iso_opt, stored_object};
 use crate::domain::ids::new_id;
 
-/// Providers that store credentials rather than a tracker connection.
 const INTERNAL_PROVIDERS: &[&str] = &["jev", "config"];
 
 const SECRET_FIELDS: &[&str] = &["apiKey", "api_key", "token", "accessToken", "webhookSecret", "oauthRefreshToken", "value", "secret"];
@@ -40,7 +37,6 @@ fn capitalized(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// A tracker's label, else the provider id capitalized.
 fn default_integration_name(provider: &str, trackers: &[TrackerInEffect]) -> String {
     trackers.iter().rev().find(|tracker| tracker.provider == provider).map_or_else(|| capitalized(provider), |tracker| tracker.label.clone())
 }
@@ -58,7 +54,6 @@ fn non_empty_text(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string)
 }
 
-/// `None` when the row was never published.
 fn published(row: &PgRow) -> sqlx::Result<Option<PublishedIntegration>> {
     let Some(value) = row.try_get::<Option<Value>, _>("published")? else { return Ok(None) };
     let Ok(mut published) = serde_json::from_value::<PublishedIntegration>(value) else { return Ok(None) };
@@ -70,7 +65,6 @@ fn published(row: &PgRow) -> sqlx::Result<Option<PublishedIntegration>> {
     Ok(Some(published))
 }
 
-/// Configured when it has an API key.
 fn unread(raw: &Map<String, Value>) -> (Map<String, Value>, bool) {
     (redact_config(raw), js::truthy(raw.get("apiKey")))
 }
@@ -80,7 +74,6 @@ fn default_auth(configured: bool) -> ProjectIntegrationAuth {
     ProjectIntegrationAuth { state, message: None, reconnectable: false }
 }
 
-/// A connection whose tracker is off, or whose config does not parse, is published unread.
 pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String]) -> anyhow::Result<()> {
     let providers: Vec<String> = crate::plugins::native::native_tracker_providers().into_iter().map(str::to_string).collect();
     let rows = sqlx::query(
@@ -105,7 +98,6 @@ pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String
                 match tracker.view(&raw) {
                     Ok((Value::Object(config), configured)) => {
                         let auth_at = |at: f64| tracker.auth(&raw, &status, at).unwrap_or_else(|| default_auth(configured));
-                        // When the auth will change with nothing written, publish that too.
                         let auth_from = tracker.auth_changes_at(&raw).filter(|at| *at > now).map(|at| PublishedAuthChange { at: js::iso_from_ms(at), auth: auth_at(at) });
                         PublishedIntegration { config, configured, auth: auth_at(now), auth_from }
                     }
@@ -123,7 +115,6 @@ pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String
     Ok(())
 }
 
-/// Native trackers' connections and the internal providers' rows are left alone.
 pub async fn publish_installed_views(db: &PgPool, only: &Value, installed: &[String]) -> anyhow::Result<()> {
     let mut skipped: Vec<String> = crate::plugins::native::native_tracker_providers().into_iter().map(str::to_string).collect();
     skipped.extend(INTERNAL_PROVIDERS.iter().map(|provider| provider.to_string()));
@@ -154,7 +145,6 @@ pub async fn publish_installed_views(db: &PgPool, only: &Value, installed: &[Str
     Ok(())
 }
 
-/// What a connection whose tracker is off, or whose config does not parse, publishes.
 fn unread_published(raw: &Map<String, Value>) -> PublishedIntegration {
     let (config, configured) = unread(raw);
     PublishedIntegration { config, configured, auth: default_auth(configured), auth_from: None }
@@ -191,13 +181,11 @@ fn map_view(row: &PgRow, trackers: &[TrackerInEffect]) -> sqlx::Result<ProjectIn
     })
 }
 
-/// One connection's view, read after its view was published.
 pub async fn load_project_integration_view(db: &PgPool, id: &str, trackers: &[TrackerInEffect]) -> sqlx::Result<Option<ProjectIntegrationView>> {
     let row = sqlx::query("select * from project_integrations where id = $1").bind(id).fetch_optional(db).await?;
     row.as_ref().map(|row| map_view(row, trackers)).transpose()
 }
 
-/// A blank secret keeps the stored one; `clearApiKey: true` removes every credential.
 pub fn merge_integration_config(existing: &Map<String, Value>, patch: &Map<String, Value>) -> Map<String, Value> {
     let mut next = existing.clone();
     for (key, value) in patch {
@@ -227,7 +215,6 @@ pub struct SaveIntegration<'a> {
     pub config: &'a Map<String, Value>,
 }
 
-/// The database's own message.
 fn write_error(err: sqlx::Error) -> sqlx::Result<String> {
     match err.as_database_error() {
         Some(db_error) => Ok(db_error.message().to_string()),
@@ -235,7 +222,6 @@ fn write_error(err: sqlx::Error) -> sqlx::Result<String> {
     }
 }
 
-/// Answers the row's id; the caller publishes its view.
 pub async fn save(db: &PgPool, input: &SaveIntegration<'_>, trackers: &[TrackerInEffect]) -> sqlx::Result<Result<String, String>> {
     let project: Option<String> = sqlx::query_scalar("select id from projects where id = $1").bind(input.project_id).fetch_optional(db).await?;
     if project.is_none() {
@@ -290,7 +276,6 @@ pub async fn save(db: &PgPool, input: &SaveIntegration<'_>, trackers: &[TrackerI
     })
 }
 
-/// False when the project has no such connection.
 pub async fn delete(db: &PgPool, project_id: &str, integration_id: &str) -> sqlx::Result<bool> {
     let deleted = sqlx::query("delete from project_integrations where id = $1 and project_id = $2")
         .bind(integration_id)
@@ -300,7 +285,6 @@ pub async fn delete(db: &PgPool, project_id: &str, integration_id: &str) -> sqlx
     Ok(deleted.rows_affected() > 0)
 }
 
-/// Jev credentials and requested configuration values share the table but are not connections.
 pub async fn list_project_integration_views(
     db: &PgPool,
     project_id: &str,

@@ -1,5 +1,3 @@
-//! No view carries ciphertext.
-
 use autopilot_contracts::access_grants::{access_grant_state_labels, AccessGrantView, AccessSetupStep, AccessSetupStepKind};
 use serde_json::Value;
 use sqlx::postgres::PgRow;

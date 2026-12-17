@@ -32,10 +32,8 @@ struct Run {
     status: &'static str,
     exit_code: Option<i32>,
     started_at: String,
-    /// The process group's leader while the command runs.
     pid: Option<u32>,
     buffer: Vec<u16>,
-    /// Units dropped from the front of `buffer`, so offsets stay absolute.
     dropped: usize,
 }
 
@@ -71,7 +69,6 @@ pub struct StepRuns {
     runs: Mutex<IndexMap<String, Run>>,
 }
 
-/// A sequence split across chunks waits for its rest; an invalid one reads as U+FFFD.
 #[derive(Default)]
 struct Utf8Stream {
     pending: Vec<u8>,
@@ -113,7 +110,6 @@ impl Utf8Stream {
     }
 }
 
-/// Worded `spawn <file> <ERRNO>`.
 fn spawn_error(program: &str, err: &std::io::Error) -> String {
     let code = match err.raw_os_error() {
         Some(libc::ENOENT) => "ENOENT".to_string(),
@@ -148,7 +144,6 @@ fn signal_name(signal: i32) -> String {
     }
 }
 
-/// The whole group, so stopping a step also stops what the command started.
 fn signal_group(pid: u32, signal: i32) {
     // SAFETY: plain signal delivery to a process group this server started; a gone group is ignored.
     unsafe {
@@ -205,7 +200,6 @@ impl StepRuns {
             .env("NO_COLOR", "1")
             .process_group(0);
         let spawned = command.spawn();
-        // A failed spawn is reported after `start` answered, so the answer still says `running`.
         let view = run.view();
         let mut child = match spawned {
             Ok(child) => child,
@@ -236,7 +230,6 @@ impl StepRuns {
         view
     }
 
-    /// Answers what its decoder still held.
     fn pump<R: AsyncRead + Unpin + Send + 'static>(self: Arc<Self>, id: String, mut pipe: R) -> tokio::task::JoinHandle<String> {
         crate::profile_scope::spawn(async move {
             let mut decoder = Utf8Stream::default();
@@ -279,7 +272,6 @@ impl StepRuns {
         }
     }
 
-    /// The output from absolute offset `after`, and the offset to ask for next.
     pub fn read(&self, id: &str, after: usize) -> Option<Value> {
         let runs = self.runs();
         let run = runs.get(id)?;
@@ -291,7 +283,6 @@ impl StepRuns {
         }))
     }
 
-    /// Ask a running step to stop; a step that ignores it is killed.
     pub fn stop(self: &Arc<Self>, id: &str) -> Option<Value> {
         let mut runs = self.runs();
         let run = runs.get_mut(id)?;

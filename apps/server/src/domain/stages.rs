@@ -1,5 +1,3 @@
-//! A node turn's step is its container's capability, never a plugin's name; a workflow capability not yet run is a pending stage.
-
 use autopilot_contracts::stages::{
     WorkStage, WorkStageEntry, WorkStageKind, WorkStageReport, WorkStageSection, WorkStageState, WorkStageTicket,
 };
@@ -21,7 +19,6 @@ pub struct WorkstreamFacts {
     pub pr_number: Option<i64>,
 }
 
-/// Read leniently.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiscoveryRecord {
@@ -56,7 +53,6 @@ pub struct DiscoveryDecision {
 }
 
 impl DiscoveryRecord {
-    /// `None` when absent or not a record.
     pub fn parse(value: Option<&Value>) -> Option<DiscoveryRecord> {
         let value = value?;
         let parsed = match value {
@@ -72,7 +68,6 @@ impl DiscoveryRecord {
 pub struct TicketDiscovery {
     pub title: String,
     pub record: DiscoveryRecord,
-    /// The titles of the tickets its split created, by id.
     pub created: Vec<(String, String)>,
 }
 
@@ -88,7 +83,6 @@ pub struct RunFacts {
 
 #[derive(Debug, Clone)]
 pub struct TurnFacts {
-    /// The container's capability (`discovery`, `review`).
     pub capability: String,
     pub status: String,
     pub error: Option<String>,
@@ -101,14 +95,10 @@ pub struct TurnFacts {
 #[derive(Debug, Clone, Default)]
 pub struct StageFacts {
     pub workstream: WorkstreamFacts,
-    /// This ticket's own discovery.
     pub discovery: Option<TicketDiscovery>,
-    /// The discovery of the ticket whose split created this one.
     pub parent: Option<TicketDiscovery>,
     pub runs: Vec<RunFacts>,
-    /// Node turns on this workstream or its ticket, oldest first.
     pub turns: Vec<TurnFacts>,
-    /// The capabilities the project's workflow has nodes for.
     pub workflow: Vec<String>,
 }
 
@@ -169,7 +159,6 @@ fn turn_changed(turn: &TurnFacts) -> DateTime<Utc> {
     turn.finished_at.or(turn.started_at).unwrap_or(turn.created_at)
 }
 
-/// The log lines of a node turn, with `done` as the line it finished with.
 fn turn_log(turn: &TurnFacts, title: &str, done: Option<String>) -> Vec<WorkStageEntry> {
     let mut log = vec![entry(Some(turn.created_at), format!("{title} queued"))];
     if let Some(started) = turn.started_at {
@@ -190,7 +179,6 @@ fn turn_log(turn: &TurnFacts, title: &str, done: Option<String>) -> Vec<WorkStag
 }
 
 
-/// State, heading, list line and the word the log ends with.
 fn discovery_verdict(record: &DiscoveryRecord, created: usize) -> (WorkStageState, String, String, &'static str) {
     let packages = record.packages.len();
     match record.status.as_str() {
@@ -274,7 +262,6 @@ fn discovery_stage(facts: &StageFacts) -> Option<WorkStage> {
     let title = "Discovery";
     let own = facts.discovery.as_ref();
     let record_at = |discovery: &TicketDiscovery| DateTime::parse_from_rfc3339(&discovery.record.updated_at).ok().map(|at| at.with_timezone(&Utc));
-    // A turn newer than the record is the discovery on show: a re-run.
     let turn_is_newer = turn.is_some_and(|turn| own.and_then(record_at).is_none_or(|at| turn_changed(turn) > at));
 
     if let Some(turn) = turn.filter(|turn| turn_is_newer && turn_active(turn).is_some()) {
@@ -289,8 +276,6 @@ fn discovery_stage(facts: &StageFacts) -> Option<WorkStage> {
     if let Some(discovery) = own {
         let (state, headline, detail, word) = discovery_verdict(&discovery.record, discovery.created.len());
         let report = (state != WorkStageState::Running).then(|| findings(discovery, true));
-        // The turn that wrote the record gives its times; an engineering run
-        // that recorded it in passing has only the record's.
         let log = discovery_log(discovery, word, turn.filter(|turn| turn.status == "completed"));
         let at = (!discovery.record.updated_at.is_empty()).then(|| discovery.record.updated_at.clone());
         return Some(stage(WorkStageKind::Discovery, title, state, headline, Some(detail), at, log, report));
@@ -318,7 +303,6 @@ fn implementation_stage(facts: &StageFacts) -> WorkStage {
     let Some(last) = facts.runs.last() else {
         return stage(WorkStageKind::Implementation, title, WorkStageState::Pending, "Implementation has not started", Some("Waits for a worker".into()), None, Vec::new(), None);
     };
-    // An engineering run inspects first: while its discovery is open, nothing is implemented yet.
     let discovering = facts.discovery.as_ref().is_some_and(|discovery| {
         discovery.record.status == "discovering" && discovery.record.workstream_id.as_deref() == Some(facts.workstream.id.as_str())
     });
@@ -367,7 +351,6 @@ fn implementation_stage(facts: &StageFacts) -> WorkStage {
 }
 
 
-/// The review agent's `verdict.json`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct ReviewOutput {
@@ -459,7 +442,6 @@ fn outcome_word(outcome: &str) -> &'static str {
 }
 
 
-/// The debt agent's `debt.json`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct DebtOutput {
@@ -488,7 +470,6 @@ fn debt_output(output: Option<&Value>) -> Option<DebtOutput> {
     (!output.summary.trim().is_empty()).then_some(output)
 }
 
-/// Most urgent first.
 const DEBT_PRIORITIES: [(&str, &str); 4] = [("critical", "Critical"), ("high", "High"), ("medium", "Medium"), ("low", "Low")];
 
 fn debt_sections(output: &DebtOutput) -> Vec<WorkStageSection> {
@@ -506,7 +487,6 @@ fn debt_sections(output: &DebtOutput) -> Vec<WorkStageSection> {
     sections
 }
 
-/// A failure here never holds up the ticket or the merge.
 fn tech_debt_stage(facts: &StageFacts) -> Option<WorkStage> {
     let title = "Technical debt";
     let pr = change_ref(facts.workstream.pr_number);
@@ -556,7 +536,6 @@ fn tech_debt_stage(facts: &StageFacts) -> Option<WorkStage> {
     Some(stage(WorkStageKind::TechDebt, title, state, headline, Some(detail), at, turn_log(turn, "Debt check", done), Some(report)))
 }
 
-/// In the order the work passes them.
 pub fn assemble(facts: &StageFacts) -> Vec<WorkStage> {
     let mut stages = Vec::new();
     stages.extend(discovery_stage(facts));
@@ -582,7 +561,6 @@ async fn ticket_discovery(db: &PgPool, row: TicketRow) -> sqlx::Result<Option<Ti
     let mut created: Vec<(String, String)> = Vec::new();
     if !ids.is_empty() {
         let rows: Vec<(String, String)> = sqlx::query_as("select id, title from project_tasks where id = any($1)").bind(&ids).fetch_all(db).await?;
-        // In the split's order; a ticket deleted since is left out.
         created = ids.iter().filter_map(|id| rows.iter().find(|(found, _)| found == id).cloned()).collect();
     }
     Ok(Some(TicketDiscovery { title, record, created }))

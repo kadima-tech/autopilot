@@ -1,5 +1,3 @@
-//! A ticket's work can continue across workstreams, so one workstream's latest run says nothing about the ticket.
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -12,11 +10,9 @@ use crate::db::iso_opt;
 use crate::domain::views::parse_stored_change;
 use crate::domain::workstream_steps;
 
-/// Runs still under way (or waiting to start): the chain is still working.
 pub const IN_PROGRESS_RUN_STATUSES: [&str; 5] = ["queued", "leased", "running", "recovering", "pending_approval"];
 const ERROR_EXCERPT: usize = 600;
 const REPLY_EXCERPT: usize = 2000;
-/// A cycle is impossible through forking; this only bounds a hand-edited row.
 const MAX_CHAIN_DEPTH: i32 = 20;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +38,6 @@ pub struct ChainWorkstream {
     pub pr_number: Option<i64>,
     pub pr_url: Option<String>,
     pub change: Option<Map<String, Value>>,
-    /// Oldest first.
     pub runs: Vec<ChainRun>,
 }
 
@@ -59,7 +54,6 @@ impl ChainWorkstream {
         self.change.as_ref().and_then(|change| change.get("state")).and_then(Value::as_str).unwrap_or_default().to_lowercase()
     }
 
-    /// The forge's reading, or `done` on a workstream that opened a change request (the merge signal sets it).
     fn merged(&self) -> bool {
         let reported = self.change.as_ref().is_some_and(|change| change.get("merged") == Some(&Value::Bool(true)) || self.change_state() == "merged");
         let linked = self.pr_number.is_some() || self.pr_url.is_some() || self.change.is_some();
@@ -119,7 +113,6 @@ impl ChainState {
     }
 }
 
-/// Oldest first.
 pub struct TicketChain<'a> {
     workstreams: &'a [ChainWorkstream],
 }
@@ -133,7 +126,6 @@ impl<'a> TicketChain<'a> {
         self.workstreams.iter().filter(|ws| ws.continued_from.as_deref() == Some(id)).collect()
     }
 
-    /// Live ones win over archived ones, so a superseded archived source is not the ticket's state.
     fn heads(&self) -> Vec<&'a ChainWorkstream> {
         let ends: Vec<&ChainWorkstream> = self.workstreams.iter().filter(|ws| self.continued_by(&ws.id).is_empty()).collect();
         let live: Vec<&ChainWorkstream> = ends.iter().copied().filter(|ws| !ws.archived).collect();
@@ -144,12 +136,10 @@ impl<'a> TicketChain<'a> {
         }
     }
 
-    /// Where a question or a message reaches the ticket's worker.
     pub fn live_workstream(&self) -> Option<&'a ChainWorkstream> {
         self.workstreams.iter().rev().find(|ws| !ws.archived)
     }
 
-    /// What the whole chain came to, archived workstreams included, rather than one workstream's latest run.
     pub fn outcome(&self) -> Value {
         let described = |ws: &ChainWorkstream| {
             let run = ws.latest_run();
@@ -256,7 +246,6 @@ impl<'a> TicketChain<'a> {
         Value::Object(out)
     }
 
-    /// `full` adds every run and each workstream's latest reply.
     pub fn view(&self, full: bool, replies: &HashMap<String, String>) -> Value {
         json!({
             "outcome": self.outcome(),
@@ -293,7 +282,6 @@ fn change_entry(ws: &ChainWorkstream) -> Value {
     }
 }
 
-/// By ticket id; oldest workstream and run first.
 pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<String, Vec<ChainWorkstream>>> {
     if task_ids.is_empty() {
         return Ok(HashMap::new());
@@ -349,7 +337,6 @@ pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<Str
     Ok(chains)
 }
 
-/// `continue` links in `workstream_links`: what each continues and what continues it.
 pub async fn links(db: &PgPool, ids: &[String]) -> Result<HashMap<String, (Option<String>, Vec<String>)>> {
     let continued = |ends: Vec<Value>| -> Vec<String> {
         ends.into_iter()
@@ -375,7 +362,6 @@ pub fn put_links(entry: &mut Value, links: Option<&(Option<String>, Vec<String>)
     }
 }
 
-/// Directly or through further continuations: where a message for an archived workstream reaches its worker now.
 pub async fn live_successor(db: &PgPool, workstream_id: &str) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "with recursive chain(id, depth) as (
@@ -426,7 +412,6 @@ mod tests {
         }
     }
 
-    /// A spend-limit cancel continued on another harness that finished there.
     #[test]
     fn a_cancelled_run_continued_on_another_harness_is_in_review() {
         let chain = vec![
@@ -515,7 +500,6 @@ mod tests {
         assert_eq!(outcome["workstreamId"], "ws_b");
     }
 
-    /// An unlinked successor on the ticket (a later delegate) still supersedes an archived workstream.
     #[test]
     fn an_unlinked_successor_on_the_ticket_supersedes_an_archived_workstream() {
         let chain = vec![

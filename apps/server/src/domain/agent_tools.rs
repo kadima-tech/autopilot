@@ -1,5 +1,3 @@
-//! The run-scoped agent tools a harness calls with the bearer token minted for its lease.
-
 use std::path::Path;
 
 use anyhow::Result;
@@ -17,7 +15,6 @@ use crate::domain::{access_grants, attachments, discovery, project_playbook, rep
 use crate::domain::store::append_workstream;
 use crate::stream;
 
-/// A refused tool call: `{ ok: false, error, needsYou? }`.
 #[derive(Debug)]
 pub struct Refusal {
     pub error: String,
@@ -35,7 +32,6 @@ impl Refusal {
 
 pub type ToolAnswer = std::result::Result<Value, Refusal>;
 
-/// `{ ok: true, result }` or the refusal.
 pub fn tool_body(answer: &ToolAnswer) -> Value {
     match answer {
         Ok(result) => json!({ "ok": true, "result": result }),
@@ -53,7 +49,6 @@ pub fn text_field(map: &Map<String, Value>, key: &str) -> String {
     js::to_string(map.get(key)).unwrap_or_default()
 }
 
-/// A missing value reads as `"undefined"`.
 pub fn js_string(value: Option<&Value>) -> String {
     match value {
         None => "undefined".into(),
@@ -77,7 +72,6 @@ pub struct AgentRun {
     pub runtime_id: Option<String>,
 }
 
-/// A harness is attached to the run and can still call run-scoped tools.
 pub(crate) fn run_is_live(status: Option<&str>) -> bool {
     matches!(status, Some("leased" | "running"))
 }
@@ -115,7 +109,6 @@ pub async fn active_run_for_token(db: &PgPool, token: &str, finished_error: &str
     }))
 }
 
-/// A lease from before the shared library has no pinned rows and keeps token-only access.
 pub async fn verify_run_tool_access(db: &PgPool, lease_id: &str, tool_key: &str, project_id: &str) -> sqlx::Result<Option<Refusal>> {
     if !tools::lease_has_pinned_tools(db, lease_id).await? {
         return Ok(None);
@@ -145,7 +138,6 @@ macro_rules! run_or_refuse {
     };
 }
 
-/// `autopilot status`: the run's own workstream as the platform recorded it.
 pub async fn workstream_status(db: &PgPool, token: &str) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot read its state", Some("workstream.status")));
     let Some(state) = workstream_brief::load_workstream_state(db, &run.workstream_id, &run.run_id).await? else {
@@ -155,7 +147,6 @@ pub async fn workstream_status(db: &PgPool, token: &str) -> Result<ToolAnswer> {
     Ok(Ok(json!({ "state": state, "lines": lines })))
 }
 
-/// `autopilot repo switch`: applied when the run ends, so nothing from this checkout is pushed.
 pub async fn switch_repo(db: &PgPool, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot switch repository", Some("repo.switch")));
     let repos = repo_switch::project_repos(db, &run.project_id).await?;
@@ -173,7 +164,6 @@ pub async fn switch_repo(db: &PgPool, token: &str, body: &Map<String, Value>) ->
     Ok(Ok(json!({ "repoId": request.repo_id, "message": repo_switch::repo_switch_accepted(&request) })))
 }
 
-/// `autopilot playbook set`: marked with the run that recorded it.
 pub async fn record_playbook(db: &PgPool, token: &str, body: &Map<String, Value>) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot record a playbook entry", Some("playbook.record")));
     let project = sqlx::query("select id, configuration from projects where id = $1").bind(&run.project_id).fetch_optional(db).await?;
@@ -199,7 +189,6 @@ pub async fn record_playbook(db: &PgPool, token: &str, body: &Map<String, Value>
     })))
 }
 
-/// What `autopilot image add` sends, each field kept only when it is a string.
 #[derive(Default)]
 pub struct ImageInput {
     pub name: Option<String>,
@@ -209,13 +198,11 @@ pub struct ImageInput {
     pub source: Option<String>,
 }
 
-/// Stored like a user attachment and referenced from one `agent.image` event.
 pub async fn attach_image(db: &PgPool, data_dir: &Path, token: &str, input: &ImageInput) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot publish an image", Some("image.add")));
     publish_run_image(db, data_dir, &run.run_id, &run.workstream_id, input).await
 }
 
-/// From its agent or the platform's capture step.
 pub async fn publish_run_image(db: &PgPool, data_dir: &Path, run_id: &str, workstream_id: &str, input: &ImageInput) -> Result<ToolAnswer> {
     let published: i64 = sqlx::query_scalar("select count(*) from events where run_id = $1 and type = 'agent.image'").bind(run_id).fetch_one(db).await?;
     if published >= MAX_RUN_IMAGES as i64 {
@@ -261,7 +248,6 @@ pub async fn publish_run_image(db: &PgPool, data_dir: &Path, run_id: &str, works
     })))
 }
 
-/// `autopilot image unavailable`: why no screenshot of the change was captured.
 pub async fn report_image_unavailable(db: &PgPool, token: &str, reason: &str) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot report a missing screenshot", Some("image.add")));
     let reason = js::truncate(js::trim(reason), MAX_CAPTURE_NOTE);
@@ -288,10 +274,8 @@ pub async fn access_tool(db: &PgPool, token: &str, op: &str, body: &Map<String, 
     }
 }
 
-/// `autopilot discovery record`: the engineering agent's discovery result.
 pub async fn record_discovery_tool(db: &PgPool, token: &str, raw: &Value) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot record discovery", Some("discovery.record")));
-    // A run that can request access must have asked before it records a block.
     let can_ask = verify_run_tool_access(db, &text_field(&run.lease, "id"), "investigate", &run.project_id).await?.is_none();
     discovery::record_discovery(db, &run, raw, can_ask).await
 }
@@ -300,7 +284,6 @@ fn said(note: Option<&str>) -> String {
     note.map(js::trim).filter(|note| !note.is_empty()).map(|note| format!("\n\nThe user said: {note}")).unwrap_or_default()
 }
 
-/// `autopilot discovery wait`: in the tool-approval words (pending, allow, deny).
 pub async fn discovery_access_status(db: &PgPool, token: &str, approval_id: Option<&Value>) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished", None));
     let approval_id = js::to_string(approval_id).unwrap_or_default();
@@ -350,7 +333,6 @@ pub async fn discovery_access_status(db: &PgPool, token: &str, approval_id: Opti
     Ok(Ok(answer))
 }
 
-/// `autopilot investigate status`: the decision on an approval this run asked for.
 pub async fn investigate_status(db: &PgPool, token: &str, approval_id: Option<&Value>) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished", Some("investigate")));
     investigation_decision(db, &run.run_id, &js::to_string(approval_id).unwrap_or_default()).await

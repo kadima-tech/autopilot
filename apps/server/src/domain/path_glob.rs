@@ -1,6 +1,3 @@
-//! One matcher for every rule that names repository files.
-
-/// `**` crosses directories, including none; `*` stays inside one segment; a path escaping its directory (`..`) never matches.
 pub fn path_matches(pattern: &str, file_path: &str) -> bool {
     let path = segments(file_path);
     if path.contains(&"..") {

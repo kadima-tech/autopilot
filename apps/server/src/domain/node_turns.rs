@@ -1,5 +1,3 @@
-//! A plugin node's turns: queueing, leasing, fencing, completion and recovery.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -22,10 +20,8 @@ fn optional(input: &Value, name: &str) -> Option<String> {
     Some(text(input, name)).filter(|value| !value.is_empty())
 }
 
-/// Refuses a turn that names another project's workstream or ticket; the answer is the turn's id.
 pub async fn enqueue_on_harness(db: &PgPool, mut turn: Value, harness: crate::domain::task_worker::NodeTurnHarness) -> Result<String, String> {
     turn["adapter"] = Value::String(harness.adapter);
-    // Never silent: a fallback is stated on the turn itself, which its run and the user read.
     if let Some(note) = harness.fell_back {
         let objective = turn["objective"]
             .as_str()
@@ -127,7 +123,6 @@ pub struct Candidate {
     pub workstream_id: Option<String>,
 }
 
-/// The 20 oldest queued turns, and the workstreams a turn in flight already holds.
 pub async fn candidates(db: &PgPool) -> sqlx::Result<(Vec<Candidate>, HashSet<String>)> {
     let rows = sqlx::query("select id, adapter, agent, workstream_id from node_turns where status = 'queued' order by created_at asc limit 20")
         .fetch_all(db)
@@ -147,7 +142,6 @@ pub async fn candidates(db: &PgPool) -> sqlx::Result<(Vec<Candidate>, HashSet<St
     Ok((queued, busy))
 }
 
-/// Whether the hub claimed the turn before refusing it (it holds a lease id).
 pub async fn was_claimed(db: &PgPool, id: &str) -> sqlx::Result<bool> {
     Ok(sqlx::query_scalar::<_, bool>("select lease_id is not null from node_turns where id = $1").bind(id).fetch_optional(db).await?.unwrap_or(false))
 }
@@ -168,7 +162,6 @@ pub struct NodeTurn {
     pub agent: String,
     pub workstream_id: Option<String>,
     pub runtime_id: Option<String>,
-    /// The step workstream it is listed in (`workstream_steps`), which keeps its agent events.
     pub step_workstream_id: Option<String>,
 }
 
@@ -185,7 +178,6 @@ fn node_turn(row: &sqlx::postgres::PgRow) -> sqlx::Result<NodeTurn> {
 
 const TURN_COLUMNS: &str = "id, project_id, agent, workstream_id, runtime_id, step_workstream_id";
 
-/// `None` means the lease message is stale.
 pub async fn fence(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<NodeTurn>> {
     let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
     sqlx::query(&format!(
@@ -207,7 +199,6 @@ pub async fn heartbeat(db: &PgPool, turn: &NodeTurn) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Agent events are kept on the step workstream so the Engineering view shows them; the harness session is kept so a later turn can resume it.
 pub async fn on_event(db: &PgPool, turn: &NodeTurn, message: &Value) -> sqlx::Result<()> {
     let event = message.get("event").unwrap_or(&Value::Null);
     let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
@@ -237,7 +228,6 @@ pub async fn on_event(db: &PgPool, turn: &NodeTurn, message: &Value) -> sqlx::Re
     Ok(())
 }
 
-/// An event that does not parse, or a write that fails, is logged and dropped: the transcript never stops the turn.
 async fn keep_on_step(db: &PgPool, turn: &NodeTurn, step: &str, kind: &str, reported: &Value) {
     let mut payload = Map::new();
     payload.insert("runId".into(), json!(turn.id));
@@ -256,7 +246,6 @@ async fn keep_on_step(db: &PgPool, turn: &NodeTurn, step: &str, kind: &str, repo
     }
 }
 
-/// Status, error, summary and output.
 pub fn completion(message: &Value) -> (&'static str, Option<String>, Option<String>, Value) {
     let status = match message.get("status").and_then(Value::as_str) {
         Some("completed") => "completed",
@@ -268,7 +257,6 @@ pub fn completion(message: &Value) -> (&'static str, Option<String>, Option<Stri
     (status, text("error"), text("summary"), output)
 }
 
-/// A handler that fails does not unfinish the turn; true when this call ended it.
 pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &str, error: Option<&str>, summary: Option<&str>, output: &Value) -> sqlx::Result<bool> {
     let stored = (!output.is_null()).then(|| output.clone());
     let ended: Option<String> = sqlx::query_scalar(
@@ -308,12 +296,10 @@ pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &st
     Ok(true)
 }
 
-/// A turn of these containers sends each tool call to the control plane with its own token.
 pub fn decides_each_call(agent: &str) -> bool {
     agent == crate::plugins::review::REVIEW_AGENT || agent == crate::plugins::discovery_assess::DISCOVERY_AGENT
 }
 
-/// The running turn a tool token belongs to: its id, project and container.
 pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Option<(String, String, String)>> {
     if token.is_empty() {
         return Ok(None);
@@ -321,7 +307,6 @@ pub async fn running_turn_for_token(db: &PgPool, token: &str) -> sqlx::Result<Op
     sqlx::query_as("select id, project_id, agent from node_turns where tool_token = $1 and status = 'running' order by created_at desc limit 1").bind(token).fetch_optional(db).await
 }
 
-/// Remember a call the turn was refused, for the verdict that reads it.
 pub async fn record_access_denied(db: &PgPool, turn_id: &str, call: &str) -> sqlx::Result<()> {
     sqlx::query("update node_turns set access_denied = access_denied || to_jsonb($2::text) where id = $1").bind(turn_id).bind(call).execute(db).await?;
     Ok(())
@@ -331,7 +316,6 @@ async fn turns_where(db: &PgPool, condition: &str) -> sqlx::Result<Vec<NodeTurn>
     sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where {condition}")).fetch_all(db).await?.iter().map(node_turn).collect()
 }
 
-/// Returns the runtimes whose slots they freed.
 pub async fn expire(db: &PgPool, host: &PluginHost) -> sqlx::Result<Vec<String>> {
     let mut freed = Vec::new();
     for turn in turns_where(db, "status = 'running' and lease_expires_at < now()").await? {
@@ -342,7 +326,6 @@ pub async fn expire(db: &PgPool, host: &PluginHost) -> sqlx::Result<Vec<String>>
     Ok(freed)
 }
 
-/// `condition` is an SQL `where` over `node_turns` with `$1` bound to `bind`; returns the ids of the turns this ended.
 pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::domain::worker_hub::WorkerHub>, condition: &str, bind: &str, reason: &str) -> sqlx::Result<Vec<String>> {
     let turns: Vec<NodeTurn> = sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where status in ('queued','leased','running') and ({condition})"))
         .bind(bind)
@@ -363,7 +346,6 @@ pub async fn cancel_where(db: &PgPool, host: &PluginHost, hub: Option<&crate::do
     Ok(ended)
 }
 
-/// At boot: no worker can still be running a turn the previous process leased.
 pub async fn recover(db: &PgPool, host: &PluginHost) -> sqlx::Result<usize> {
     let turns = turns_where(db, "status in ('leased','running')").await?;
     for turn in &turns {
@@ -395,10 +377,8 @@ pub struct Reaches {
     pub forge_workspace: bool,
 }
 
-/// A workstream's branch, base, head, workspace mode, readiness, repository and remote.
 type CheckoutRow = (String, String, Option<String>, Option<String>, Option<bool>, Option<String>, Option<String>);
 
-/// `None` when the runtime cannot fetch from the forge, the branch does not live on one, or no credential can be sealed to the runtime.
 async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, reaches: Reaches, workstream_id: &str) -> anyhow::Result<Option<(Value, String, String, String)>> {
     use crate::domain::forge_workspace::{fixed_workspace_mode, FORGE_ACCESS_PATH};
     if !reaches.git || !reaches.forge_workspace {
@@ -430,7 +410,6 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
     Ok(Some((git, branch, base, note)))
 }
 
-/// A discovery turn reads every repository of the project: each cloned at its default branch into the workspace. Err names the first repository that cannot be provided.
 async fn discovery_repositories(db: &PgPool, host: &PluginHost, runtime_id: &str, project_id: &str) -> anyhow::Result<Result<(Vec<Value>, String), String>> {
     use crate::plugins::discovery::repository_unavailable;
     let rows: Vec<(String, Option<String>, Option<String>)> =
@@ -457,9 +436,6 @@ async fn discovery_repositories(db: &PgPool, host: &PluginHost, runtime_id: &str
     Ok(Ok((repositories, note)))
 }
 
-/// `NodeTurnSource.claimTurn`: lease the queued turn dispatch chose for this
-/// runtime (its account, credential, billing and frame), or `None` when it
-/// waits or failed.
 pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): (&std::path::Path, &str), runtime_id: &str, reaches: Reaches, turn_id: &str) -> anyhow::Result<Option<Value>> {
     use crate::domain::harness_resolver::check_harness_access;
     use autopilot_contracts::views::{project_harness_account, project_harness_policy};
@@ -548,7 +524,6 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
         }
         let mut chat_block = serde_json::to_value(&chat)?;
         if wants_checkout && checkout.is_none() {
-            // No checkout could be prepared on this computer: the turn works from what its objective carries.
             chat_block["workspace"] = json!("scratch");
         }
         lease.insert("chat".into(), chat_block);
@@ -565,7 +540,6 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, (data_dir, public_url): 
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
-        // Nobody answers for a turn, so the control plane decides each call and refuses what would ask.
         if decides_each_call(&field("agent")) {
             let tool_token = crate::domain::ids::random_uuid();
             sqlx::query("update node_turns set tool_token = $2, access_denied = '[]'::jsonb where id = $1").bind(turn_id).bind(&tool_token).execute(db).await?;

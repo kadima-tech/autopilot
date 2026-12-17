@@ -1,5 +1,3 @@
-//! A running workstream is held to its type's permissions on every agent tool call, and its brief to them at lease time.
-
 use autopilot_contracts::views::WorkstreamKind;
 use autopilot_contracts::workstream_permissions::{
     decide, parse_workstream_permissions, refusal, route_requirement, tool_access, PermissionAccess, PermissionArea, WorkstreamPermissions,
@@ -24,7 +22,6 @@ pub async fn stored(db: &PgPool, owner: &str) -> sqlx::Result<Option<WorkstreamP
     Ok(value.and_then(|value| parse_workstream_permissions(&value).ok()))
 }
 
-/// The refusal for an action the owner's settings deny the workstream type, or `None` when it is allowed.
 pub async fn blocked(db: &PgPool, owner: &str, kind: WorkstreamKind, area: PermissionArea, access: PermissionAccess) -> sqlx::Result<Option<String>> {
     let settings = stored(db, owner).await?;
     Ok((!decide(settings.as_ref(), kind, area, access).allowed).then(|| refusal(kind, area, access)))
@@ -44,7 +41,6 @@ struct Caller {
     node_turn: Option<String>,
 }
 
-/// A run's lease token, or a node turn's: a review turn works in its step workstream and asks with its own token.
 async fn caller_of_token(db: &PgPool, token: &str) -> sqlx::Result<Option<Caller>> {
     let lease: Option<(Option<String>, String)> = sqlx::query_as(
         "select w.kind, r.owner_profile_id from leases l
@@ -78,7 +74,6 @@ async fn requirement(db: &PgPool, path: &str, body: &Value) -> sqlx::Result<Opti
     Ok(Some((PermissionArea::Tools, permission.as_deref().map_or(PermissionAccess::Write, tool_access))))
 }
 
-/// Refuses a run's tool call that its workstream type's permissions deny; a token that names no live run is left to the handler.
 pub async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
     if !path.starts_with("/api/agent/tools") || request.method() == axum::http::Method::GET {

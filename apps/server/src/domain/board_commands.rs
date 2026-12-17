@@ -44,7 +44,6 @@ async fn hint(reach: &Reach<'_>, kinds: &[StreamHintKind], notes: Option<&str>) 
     Ok(())
 }
 
-/// A refused design request removes the feature again, since the two are one planning gesture.
 pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTaskCreate) -> Result<Result<Value, String>> {
     let db = reach.db;
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await?;
@@ -134,7 +133,6 @@ fn refinement_objective(title: &str, outcome: &str, boundaries: &str, criteria: 
     Ok(objective)
 }
 
-/// Inside the refinement's transaction, so a refused request rolls the ticket and the note back with it.
 async fn design_in(reach: &Reach<'_>, tx: &mut PgConnection, project_id: &str, task_id: &str, title: &str) -> Result<Result<(), String>> {
     let input = json!({ "featureTaskId": task_id, "title": format!("Design: {title}"), "context": null, "inTransaction": true });
     let outcome = request_design_ticket(reach, Some(tx), project_id, input).await?;
@@ -148,7 +146,6 @@ async fn answer(reach: &Reach<'_>, project_id: &str, note_id: &str, task_id: &st
     Ok(json!({ "projectId": project_id, "noteId": note_id, "taskId": task_id, "note": note, "task": task }))
 }
 
-/// The note is archived pointing at the new ticket.
 async fn refine_create(reach: &Reach<'_>, payload: &ProjectNoteRefineCreate) -> Result<Result<Value, String>> {
     let (project_id, note_id) = (&payload.project_id, &payload.note_id);
     let title = js::trim(&payload.title).to_string();
@@ -224,7 +221,6 @@ async fn refine_create(reach: &Reach<'_>, payload: &ProjectNoteRefineCreate) -> 
     Ok(Ok(answer(reach, project_id, note_id, &task_id).await?))
 }
 
-/// The ticket already linked to the note changes in place.
 async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> Result<Result<Value, String>> {
     let (project_id, note_id, task_id) = (&payload.project_id, &payload.note_id, &payload.task_id);
     let title = js::trim(&payload.title).to_string();
@@ -268,7 +264,6 @@ async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> 
             return Ok(Err(error));
         }
     } else if needs_design == Some(true) {
-        // "Not required" clears Needs design and its gate.
         if let Err(error) = clear_design_ticket(&mut tx, task_id).await? {
             return Ok(Err(error));
         }
@@ -281,7 +276,6 @@ fn column_text(row: &Map<String, Value>, key: &str) -> Option<String> {
     row.get(key).filter(|value| !value.is_null()).and_then(|value| js::to_string(Some(value)))
 }
 
-/// The trimmed payload field (empty is null), else the stored column.
 fn edited(value: &Option<String>, row: &Map<String, Value>, key: &str) -> Option<String> {
     match value {
         None => column_text(row, key),
@@ -289,7 +283,6 @@ fn edited(value: &Option<String>, row: &Map<String, Value>, key: &str) -> Option
     }
 }
 
-/// For a field whose null clears it.
 fn edited_nullable(value: &Option<Option<String>>, row: &Map<String, Value>, key: &str) -> Option<String> {
     match value {
         None => column_text(row, key),
@@ -468,7 +461,6 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
         ticket_moved(db, &payload.task_id, &previous_status, &status, actor).await?;
     }
 
-    // Only a design ticket starts from its editor; an engineering worker starts from a drag or the Spawn composer.
     let trigger = wire(&payload.trigger).as_str().unwrap_or("board").to_string();
     let starts = !actor.starts_with("planning:") && trigger == "status_edit" && status == "in_progress" && previous_status != "in_progress" && kind == "design";
     let start = if starts { Some(auto_start(reach, &payload.task_id, actor, &trigger, Some(&previous_status), Overrides::default()).await?) } else { None };
@@ -484,7 +476,6 @@ pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate,
     Ok(Ok(Value::Object(result)))
 }
 
-/// A drop into In Progress (or a drag within it, which retries a refused start) starts the ticket.
 pub async fn reorder_project_task(reach: &Reach<'_>, payload: &ProjectTaskReorder, actor: &str) -> Result<Result<Value, String>> {
     let db = reach.db;
     let previous: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(&payload.task_id).fetch_optional(db).await?;
