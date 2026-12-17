@@ -535,14 +535,6 @@ pub fn model_options(
     options
 }
 
-pub fn harness_options(catalog: &[CatalogEntry]) -> Vec<(String, String)> {
-    catalog
-        .iter()
-        .filter(|entry| entry.usable())
-        .map(|entry| (entry.adapter.clone(), entry.adapter.clone()))
-        .collect()
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SampleTask {

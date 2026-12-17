@@ -232,10 +232,6 @@ pub fn is_credential_ciphertext(value: &Value) -> bool {
 }
 
 
-pub fn is_recovery_wrap(value: &Value) -> bool {
-    serde_json::from_value::<RecoveryWrap>(value.clone()).is_ok_and(|wrap| wrap.valid())
-}
-
 #[contract]
 pub enum VaultRecipientKind {
     Runtime,

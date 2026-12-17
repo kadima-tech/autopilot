@@ -14,8 +14,6 @@ pub const INTRO: &str = "The supporting services this project's work needs, such
 pub const NO_FILE: &str = "No compose file on the default branch (compose.yaml or docker-compose.yml). Commit one \
      with the services the work needs, and mark each one Autopilot should run with `x-autopilot: true`.";
 
-pub const LOAD_FAILED: &str = "Could not read the project's services.";
-
 pub fn load(client: &ApiClient, project_id: &str) -> Result<ProjectServicesView, String> {
     client.get_json::<ProjectServicesView>(&format!("/api/projects/{project_id}/services")).map_err(|error| error.panel_message("the services"))
 }

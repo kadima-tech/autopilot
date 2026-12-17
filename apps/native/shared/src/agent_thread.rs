@@ -4,8 +4,6 @@ pub use autopilot_contracts::agent_threads::{AgentExchangeStatus, AgentThreadMes
 
 pub const AGENT_THREAD_HEADER: &str = "Agent-to-agent conversation";
 pub const AGENT_THREAD_NOTE: &str = "Hidden from the main conversation. Only the two agents wrote here.";
-pub const OPEN_THREAD: &str = "Open thread";
-pub const HIDE_THREAD: &str = "Hide thread";
 
 pub fn thread_view(entry: &ChatEntry) -> Option<AgentThreadView> {
     serde_json::from_value(entry.widget.as_ref()?.data.clone()).ok()

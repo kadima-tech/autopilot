@@ -122,7 +122,3 @@ export function title(markdown: string): string | null {
 export function relativePath(fromPage: string, file: string): string {
   return path.posix.relative(path.posix.dirname(fromPage), file);
 }
-
-export function sourceLink(fromPage: string, file: string, label: string): string {
-  return `[${label}](${relativePath(fromPage, file)})`;
-}

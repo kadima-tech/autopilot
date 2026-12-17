@@ -369,25 +369,6 @@ pub fn summary_line(markdown: &str) -> String {
     short(&line, 300)
 }
 
-pub fn session_label(workstream: &Workstream) -> Option<String> {
-    if let Some(run) = &workstream.latest_run {
-        let model = run
-            .model
-            .clone()
-            .unwrap_or_else(|| "default model".to_owned());
-        return Some(format!("{} / {model}", run.adapter));
-    }
-    let session = workstream.imported_session.as_ref()?;
-    let harness = session.harness.clone()?;
-    Some(format!(
-        "{harness} / {} · from Conductor",
-        session
-            .model
-            .clone()
-            .unwrap_or_else(|| "default model".to_owned())
-    ))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Normal,

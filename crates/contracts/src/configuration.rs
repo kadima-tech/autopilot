@@ -67,29 +67,3 @@ pub struct ConfigurationRequestResult {
     pub required: bool,
     pub created: bool,
 }
-
-pub fn configuration_status_label(status: ConfigurationStatus, required: bool) -> &'static str {
-    match status {
-        ConfigurationStatus::Set => "Set",
-        ConfigurationStatus::Revoked => "Revoked",
-        ConfigurationStatus::Pending if required => "Not set — required now",
-        ConfigurationStatus::Pending => "Not set",
-    }
-}
-
-pub fn configuration_indicator(request: &ConfigurationRequestView) -> String {
-    if request.status != ConfigurationStatus::Set {
-        return configuration_status_label(request.status, false).to_string();
-    }
-    let mut parts = vec![if request.secret { CONFIGURATION_MASK } else { "value stored" }.to_string()];
-    if let Some(scope) = request.value_scope {
-        parts.push(scope.label().to_string());
-    }
-    if let Some(by) = request.set_by.as_deref().filter(|by| !by.is_empty()) {
-        parts.push(format!("by {by}"));
-    }
-    if let Some(at) = request.set_at.as_deref().filter(|at| !at.is_empty()) {
-        parts.push(at.to_string());
-    }
-    parts.join(" · ")
-}

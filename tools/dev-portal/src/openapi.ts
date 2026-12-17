@@ -120,8 +120,7 @@ export function bundleOpenApi(): Bundle {
     }
   }
 
-  const { routes, problems: routeProblems } = readRoutes();
-  problems.push(...routeProblems.map((problem) => ({ ...problem, check: "openapi" })));
+  const routes = readRoutes();
   const byShape = new Map<string, RouteFact>(routes.map((route) => [routeKey(route.method, routeShape(route.path)), route]));
   const documented = new Set<string>();
   for (const ref of operations) {
@@ -134,8 +133,8 @@ export function bundleOpenApi(): Bundle {
     }
     documented.add(key);
     const op = ref.operation;
-    op["x-served-by"] = route.rust ? "rust" : "plugins";
-    op["x-source"] = route.rust ?? route.typescript;
+    op["x-served-by"] = "rust";
+    op["x-source"] = route.rust;
     if (route.kind === "websocket") op["x-websocket"] = true;
     if (route.operator && route.kind !== "websocket") {
       if (op.security !== undefined) {
@@ -153,8 +152,7 @@ export function bundleOpenApi(): Bundle {
   }
   for (const route of routes) {
     if (!documented.has(routeKey(route.method, routeShape(route.path)))) {
-      const where = route.typescript ?? route.rust;
-      problems.push({ file: API_DIR, message: `${route.method} ${route.path} (${where}) is not documented. Add it to the area file its path belongs to.`, check: "openapi" });
+      problems.push({ file: API_DIR, message: `${route.method} ${route.path} (${route.rust}) is not documented. Add it to the area file its path belongs to.`, check: "openapi" });
     }
   }
 

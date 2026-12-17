@@ -78,12 +78,6 @@ pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     )
 }
 
-pub fn random_secret() -> String {
-    let mut secret = [0u8; 32];
-    getrandom::getrandom(&mut secret).expect("the OS random source is available");
-    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
-}
-
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0

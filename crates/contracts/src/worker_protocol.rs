@@ -285,17 +285,6 @@ pub fn surface_for_purpose(purpose: Option<LeasePurpose>) -> ChatSurface {
     }
 }
 
-pub fn purpose_for_surface(surface: ChatSurface) -> Option<LeasePurpose> {
-    match surface {
-        ChatSurface::Workstream => None,
-        ChatSurface::Planning => Some(LeasePurpose::Planning),
-        ChatSurface::Breakout => Some(LeasePurpose::Breakout),
-        ChatSurface::Design => Some(LeasePurpose::Design),
-        ChatSurface::Supervisor => Some(LeasePurpose::Supervisor),
-        ChatSurface::Canvas => Some(LeasePurpose::Canvas),
-    }
-}
-
 pub fn chat_for_lease(chat: Option<&LeaseChat>, purpose: Option<LeasePurpose>, conflict_fix: bool, tools: Option<&LeaseToolUrls>) -> LeaseChat {
     match chat {
         Some(chat) => chat.clone(),

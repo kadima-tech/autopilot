@@ -94,15 +94,6 @@ fn model_invalid(requested: bool, error: &str) -> String {
     format!("{source} cannot be used: {error}. Choose a supported model in the harness settings.")
 }
 
-pub fn resolve_workstream_override(
-    policy: &ProjectHarnessPolicy,
-    adapter: &str,
-    model: Option<&str>,
-    availability: &HarnessAvailability,
-) -> Result<String, String> {
-    resolve_workstream_harness(policy, Some(adapter), model, availability, &[]).map(|resolved| resolved.adapter)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HarnessSource {
     Override,

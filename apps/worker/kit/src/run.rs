@@ -183,10 +183,6 @@ pub fn cache_home(fallback: &Path) -> String {
     crate::env::var("XDG_CACHE_HOME").unwrap_or_else(|| fallback.display().to_string())
 }
 
-pub fn event_text(event: &Value, key: &str) -> String {
-    crate::json::str_of(event.get(key))
-}
-
 pub fn subscription_billing(ctx: &AdapterContext) -> anyhow::Result<bool> {
     use autopilot_contracts::credential_broker::BillingMode;
     let subscription = ctx.billing.as_ref().is_some_and(|billing| billing.mode == BillingMode::Subscription);

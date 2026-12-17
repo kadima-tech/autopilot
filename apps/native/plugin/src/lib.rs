@@ -347,10 +347,6 @@ impl Registry {
         Some(self.tabs.get(reference)?(context, window, cx))
     }
 
-    pub fn has_panel(&self, reference: &str) -> bool {
-        self.panels.contains_key(reference)
-    }
-
     pub fn create_panel(
         &self,
         reference: &str,

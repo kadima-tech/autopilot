@@ -73,10 +73,6 @@ impl Docs {
         Docs { names, entries, by_schema, schemas: BTreeMap::new() }
     }
 
-    pub fn component_names(&self) -> impl Iterator<Item = &str> {
-        self.names.values().map(String::as_str)
-    }
-
     pub fn reference(&mut self, path: &'static str) -> Value {
         let name = self.names.get(path).cloned().unwrap_or_else(|| panic!("{path} is not a documented type"));
         if !self.schemas.contains_key(&name) {
