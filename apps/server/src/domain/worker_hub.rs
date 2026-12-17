@@ -36,6 +36,7 @@ const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
 const HEARTBEAT_MS: u64 = 5000;
 const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+const ANSWER_GRACE: Duration = Duration::from_secs(15);
 const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CREDENTIAL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -1359,7 +1360,7 @@ impl WorkerHub {
                 "op": request.op, "kind": request.kind, "image": request.image, "args": request.args, "timeoutMs": request.timeout_ms,
             })
         };
-        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let wait = Duration::from_millis(request.timeout_ms) + ANSWER_GRACE;
         let timeout_detail = format!("The computer did not answer desktop {} within {seconds} seconds.", request.op);
         self.request_runtime(conn, request.runtime_id, &format!("running desktop {}", request.op), wait, timeout_detail, message).await
     }
@@ -1515,7 +1516,7 @@ impl WorkerHub {
             }
             message
         };
-        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let wait = Duration::from_millis(request.timeout_ms) + ANSWER_GRACE;
         let timeout_detail = format!("The computer did not answer within {seconds} seconds.");
         let progress = request.progress.map(|lines| -> Progress {
             Arc::new(move |line| {
