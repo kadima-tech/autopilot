@@ -260,7 +260,7 @@ mod tests {
 
     #[gpui::test]
     fn a_wrapped_caption_is_part_of_the_gallery_tile(cx: &mut TestAppContext) {
-        cx.update(|cx| autopilot_ui::init(cx));
+        cx.update(autopilot_ui::init);
         let tile = Rc::new(RefCell::new(None));
         let (_, cx) = cx.add_window_view(|_, _| Probe { tile: tile.clone() });
         cx.run_until_parked();

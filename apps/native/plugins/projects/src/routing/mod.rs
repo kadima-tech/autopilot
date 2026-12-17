@@ -116,7 +116,8 @@ impl RoutingPanel {
             input.set_text("Refactor checkout", cx);
             input
         });
-        let mut panel = Self {
+        
+        Self {
             client,
             project_id,
             project_name,
@@ -149,8 +150,7 @@ impl RoutingPanel {
             connect_target: None,
             connect_to: None,
             _observers: Vec::new(),
-        };
-        panel
+        }
     }
 
     pub fn preview(kinds: Vec<NodeKind>, policy: Policy, cx: &mut Context<Self>) -> Self {

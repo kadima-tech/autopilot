@@ -322,7 +322,7 @@ impl Render for VerifyInspector {
                         .flex()
                         .flex_col()
                         .gap(px(10.))
-                        .children(reply.unavailable.clone().map(|why| Banner::warning(why)))
+                        .children(reply.unavailable.clone().map(Banner::warning))
                         .child(div().flex().flex_col().gap(px(6.)).children(
                             reply.steps.iter().map(|step| {
                                 let id = step.id.clone();

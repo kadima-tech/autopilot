@@ -3667,7 +3667,7 @@ mod tests {
             std::slice::from_ref(&device),
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
             std::slice::from_ref(&pending),
-            &[device.id.clone()],
+            std::slice::from_ref(&device.id),
         )
         .unwrap();
         let ids: Vec<&str> = recipients.iter().map(|recipient| recipient.id.as_str()).collect();

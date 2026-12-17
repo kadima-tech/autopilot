@@ -402,7 +402,7 @@ mod tests {
         let mut session = Session::default();
         session.sync(entries(&[("a", create("s1", json!([])))]));
         let error = EvalError { code: "EXPRESSION_ERROR", message: "bad".into() };
-        session.report_eval("s1", &[error.clone()]);
+        session.report_eval("s1", std::slice::from_ref(&error));
         session.report_eval("s1", &[error]);
         let out = session.drain_outbound(|entry| entry == "a");
         assert_eq!(out.len(), 1);
@@ -450,7 +450,7 @@ mod agent_reply {
         let action = activation.message.expect("the button sends an action");
         assert_eq!(action["action"]["context"]["priority"], json!(["search"]));
 
-        let text = transport::outbound("", &[action.clone()], None);
+        let text = transport::outbound("", std::slice::from_ref(&action), None);
         assert_eq!(transport::visible_user_text(&text).as_deref(), action["action"]["userMessage"].as_str());
     }
 }

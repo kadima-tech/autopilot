@@ -190,7 +190,7 @@ pub fn arranged(
     let query = query.trim().to_lowercase();
     let mut rows: Vec<AccessEntry> = entries
         .iter()
-        .filter(|entry| only.map_or(true, |status| entry.status() == status))
+        .filter(|entry| only.is_none_or(|status| entry.status() == status))
         .filter(|entry| query.is_empty() || entry.haystack().contains(&query))
         .cloned()
         .collect();

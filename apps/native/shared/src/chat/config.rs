@@ -120,10 +120,8 @@ impl ConfigurationRequestView {
 
     pub fn status_text(&self, now: i64) -> String {
         if self.is_set() {
-            let mut parts = vec![self
-                .secret
-                .then(|| CONFIGURATION_MASK.to_owned())
-                .unwrap_or_else(|| "Value stored".to_owned())];
+            let mut parts = vec![if self
+                .secret { CONFIGURATION_MASK.to_owned() } else { "Value stored".to_owned() }];
             if let Some(scope) = self.value_scope {
                 parts.push(scope.label().to_owned());
             }

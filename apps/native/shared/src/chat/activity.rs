@@ -216,7 +216,7 @@ mod tests {
     fn the_latest_line_is_what_the_agent_did_last_since_the_user_spoke() {
         let asked = text("u", ChatRole::User, "Draft round 1");
         let reply = text("a", ChatRole::Agent, "I will read the **brief** first.\n\nThen draft.");
-        assert_eq!(latest_line(&[asked.clone()]), None, "nothing since the request");
+        assert_eq!(latest_line(std::slice::from_ref(&asked)), None, "nothing since the request");
         assert_eq!(latest_line(&[]), None);
         assert_eq!(
             latest_line(&[asked.clone(), reply.clone()]).as_deref(),

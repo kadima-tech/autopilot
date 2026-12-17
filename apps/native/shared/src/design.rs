@@ -1866,7 +1866,7 @@ mod tests {
             message_payload(
                 "r1",
                 "hi",
-                &RequestFields { adapter: Some("claude".into()), profile_id: Some("prof_work".into()), model: Some("opus".into()), ..Default::default() },
+                &RequestFields { adapter: Some("claude".into()), profile_id: Some("prof_work".into()), model: Some("opus".into()) },
             ),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "profileId": "prof_work", "model": "opus" })
         );

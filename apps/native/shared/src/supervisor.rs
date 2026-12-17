@@ -136,11 +136,9 @@ impl Routing {
             .destination
             .as_ref()
             .is_some_and(|d| !projects.iter().any(|p| p.id == d.project_id))
-        {
-            if self.pending.is_none() {
+            && self.pending.is_none() {
                 self.destination = None;
             }
-        }
     }
 }
 
