@@ -26,7 +26,6 @@ test("memory routes answer as documented", async (t) => {
   assert.equal(context.status, 200);
   assert.equal(context.body.context, null);
 
-  // One memory: refusals only, since only a PM turn writes a memory.
   const id = "mem_missing";
   assert.equal((await api.call("get", "/api/projects/{projectId}/memories/{id}", { params: { projectId, id } })).status, 404);
   assert.equal((await api.call("patch", "/api/projects/{projectId}/memories/{id}", { params: { projectId, id }, body: {} })).status, 400);

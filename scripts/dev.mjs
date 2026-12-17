@@ -7,7 +7,6 @@ import { CHECK_INTERVAL_MS, UPDATE_EXIT_CODE, checkForUpdate, clearUpdate, headC
 
 const root = path.resolve(import.meta.dirname, "..");
 const dataDir = path.resolve(root, process.env.DATA_DIR ?? ".data");
-// PORT=3002 DATA_DIR=.data-test pnpm dev runs a second instance.
 const apiPort = Number(process.env.PORT ?? 3001);
 const restartFile = path.join(dataDir, "restart.request");
 
@@ -29,12 +28,10 @@ function loadEnvFile(file) {
       if (!(key in process.env)) process.env[key] = value;
     }
   } catch {
-    /* no .env is normal */
   }
 }
 loadEnvFile(path.join(root, ".env"));
 
-/** Some hardened Node builds refuse to dlopen ad-hoc-signed native addons; override with AUTOPILOT_NODE. */
 const nodeCandidates = [
   process.env.AUTOPILOT_NODE,
   path.join(os.homedir(), ".n/bin/node"),
@@ -101,7 +98,6 @@ function start({ name, command, args, cwd, env, stdin = "ignore", onUpdateExit }
   return child;
 }
 
-/** The worker stops at EOF on a stdin pipe only this process holds, so the OS ends it however this process dies. */
 function startWorker(env, onUpdateExit) {
   return start({
     name: "worker",
@@ -121,7 +117,6 @@ async function waitForHealth(url, timeoutMs = 45000) {
       const res = await fetch(url);
       if (res.ok) return true;
     } catch {
-      /* not up yet */
     }
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -143,7 +138,6 @@ function stopChild(child) {
       try {
         child.kill("SIGKILL");
       } catch {
-        /* already gone */
       }
       setTimeout(finish, 5000).unref();
     }, 15000);
@@ -186,7 +180,6 @@ function startRemoteWorker() {
   );
 }
 
-/** The worker exited idle for an update: fast-forward, rebuild and start it again. */
 function applyWorkerUpdate() {
   clearUpdate(updateFile);
   const before = headCommit(root);
@@ -217,7 +210,6 @@ function checkWorkerUpdate() {
   }
 }
 
-/** An optional local worker against a control plane on another machine. */
 async function startRemote() {
   const healthy = await waitForHealth(`${remoteUrl}/api/health`, 10000);
   if (!healthy) console.error(`[dev] ${remoteUrl}/api/health did not answer; no worker was started`);
@@ -267,7 +259,6 @@ async function startAll() {
     env: { DATA_DIR: dataDir, PORT: String(apiPort) },
   });
 
-  // Copying a WebAssembly database to the native engine on first start takes longer than a boot.
   const healthy = await waitForHealth(`http://127.0.0.1:${apiPort}/api/health`, 300000);
   if (!healthy) {
     console.error(
@@ -305,7 +296,6 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 process.on("SIGHUP", shutdown);
 
-// Re-parented when the starting shell died without signalling; staying would keep a second API on the data directory.
 const parentPid = process.ppid;
 setInterval(() => {
   if (!shuttingDown && process.ppid !== parentPid) {
@@ -320,7 +310,6 @@ async function checkRestartRequest() {
   try {
     unlinkSync(restartFile);
   } catch {
-    /* another event won the race */
   }
 
   console.log("[dev] update requested; restarting api and worker");
@@ -331,12 +320,10 @@ async function checkRestartRequest() {
 }
 
 mkdirSync(dataDir, { recursive: true });
-// A request older than this supervisor was already applied; restarting would discard the fresh boot.
 if (existsSync(restartFile)) {
   try {
     unlinkSync(restartFile);
   } catch {
-    /* ignore */
   }
 }
 

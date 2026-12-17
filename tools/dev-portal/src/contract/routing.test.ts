@@ -23,10 +23,8 @@ test("routing routes answer as documented", async (t) => {
   const api = await contract(t, ["routing"]);
   const projectId = "proj_notes";
 
-  // With no runtime online the catalog is empty, so a starter policy has no model.
   assert.equal((await api.call("post", "/api/routing/policies", { body: { projectId, name: "Too early" } })).status, 400);
 
-  // A policy can only name a model online runtimes report, so a stand-in worker reports one harness with two models.
   await connectWorker(t, api, {
     approve: false,
     capabilities: {

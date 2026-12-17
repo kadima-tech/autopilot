@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Fails on comments that narrate history; git keeps the history. See "Comments" in AGENTS.md.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 

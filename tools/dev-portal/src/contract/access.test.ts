@@ -10,7 +10,6 @@ const ciphertext = () => ({ v: 1, alg: "xchacha20poly1305-ietf", nonce: base64ur
 test("Credentials, access and investigation routes answer as documented", async (t) => {
   const api = await contract(t, ["access"], { AUTOPILOT_BROKER_SECRET_KEY: base64url(32) });
 
-  // Setup goes through routes of other areas, sent raw so only this area's answers are held to the reference.
   const raw = async (method: string, path: string, body?: unknown, token?: string): Promise<any> => {
     const headers: Record<string, string> = body === undefined ? {} : { "content-type": "application/json" };
     if (token) headers.authorization = `Bearer ${token}`;
@@ -51,7 +50,6 @@ test("Credentials, access and investigation routes answer as documented", async 
   assert.equal((await api.call("post", "/api/broker/accounts/{id}/revoke", account)).body.account.status, "revoked");
   assert.equal((await api.call("post", "/api/broker/accounts/{id}/revoke", unknownAccount)).status, 404);
 
-  // Grants and targets are proposed by an agent in a run, so a stand-in worker takes a run's lease for its token.
   const worker = await connectWorker(t, api, {
     capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2, investigate: true },
   });

@@ -9,7 +9,6 @@ const SECRET = "contract-test-hook-secret";
 test("git transport and CI webhook answer as documented", async (t) => {
   const api = await contract(t, ["transport"], { CI_RESPONDER_WEBHOOK_SECRET: SECRET });
 
-  // Git smart HTTP: every smart path needs a lease token; anything else is not served at all.
   const git = (method: string, repoPath: string, options: { token?: string; headers?: Record<string, string>; query?: Record<string, string>; body?: string } = {}) =>
     api.call(method, "/api/git/{repo}/{path}", { params: { repo: "repo_notes.git", path: repoPath }, ...options });
   const refs = { query: { service: "git-upload-pack" } };

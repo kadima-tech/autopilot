@@ -5,7 +5,6 @@ import { contract } from "./harness";
 test("design and canvas routes answer as documented", async (t) => {
   const api = await contract(t, ["design"]);
   const project = { projectId: "proj_notes" };
-  // Commands set state up. They are sent raw: what they answer is the core area's to document, not this one's.
 
   const designTicket = async (title: string): Promise<string> => {
     const created = await api.run("projectTask.create", { projectId: "proj_notes", title, needsDesign: true });

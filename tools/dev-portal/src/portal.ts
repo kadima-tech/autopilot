@@ -1,4 +1,3 @@
-/** The portal site (`autopilot-web/apps/docs`) renders exactly the files `docs/portal/portal.json` lists. */
 import type { Problem } from "./problem";
 import { exists, read, readJson } from "./repo";
 import { title } from "./markdown";
@@ -6,13 +5,9 @@ import { title } from "./markdown";
 export const PORTAL_FILE = "docs/portal/portal.json";
 
 export interface PortalPage {
-  /** The page's URL path in the portal; "" is the home page. */
   slug: string;
-  /** The Markdown file, relative to the repository root. */
   file?: string;
-  /** Instead of `file`: an OpenAPI document, rendered as one page per tag under this slug. */
   openapi?: string;
-  /** The sidebar label, when it should differ from the page's title. */
   label?: string;
 }
 
@@ -37,7 +32,6 @@ export function portalPages(portal: PortalManifest = readPortal()): PortalPage[]
   return portal.sections.flatMap((section) => section.pages);
 }
 
-/** The manifest's own consistency: unique slugs and files, files that exist, each with a title. */
 export function checkPortal(portal: PortalManifest, contents: (file: string) => string = read): Problem[] {
   const problems: Problem[] = [];
   const slugs = new Set<string>();

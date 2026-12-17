@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contract, type CallOptions } from "./harness";
 
-/** The operator token the API runs with, so the auth routes answer as they do on a shared control plane. */
 const TOKEN = "contract-operator-token-0123456789";
 
-/** A bug report's `context` as the native app sends it. */
 const reportContext = {
   reportedAt: "2026-11-27T10:00:00.000Z",
   view: { name: "board", label: "Board", route: "/board", url: "autopilot://board" },
@@ -33,7 +31,6 @@ test("system and session routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/auth/session", { headers: { cookie } })).body.authenticated, true);
   assert.equal((await api.call("post", "/api/auth/logout")).status, 200);
 
-  // The build and its updates: the checkout is a fresh repository with no origin.
   assert.equal((await call("get", "/api/version")).status, 200);
   const updates = await call("get", "/api/updates");
   assert.equal(updates.status, 200);
@@ -62,7 +59,6 @@ test("system and session routes answer as documented", async (t) => {
   assert.equal(run.body.events[0].type, "run.queued");
   assert.equal((await call("get", "/api/debug/runs/{id}", { params: { id: "run_missing" } })).status, 404);
 
-  // The GitHub-backed routes: the API has no GitHub credential here.
   assert.equal((await call("get", "/api/app-releases/dev")).status, 502);
   assert.equal((await call("get", "/api/app-releases/assets/{id}", { params: { id: "1007" } })).status, 502);
   assert.equal((await call("get", "/api/app-releases/assets/{id}", { params: { id: "latest" } })).status, 400);

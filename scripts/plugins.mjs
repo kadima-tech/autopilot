@@ -1,8 +1,3 @@
-// Only a plugin approved on this computer is fetched and built; `sync` writes a crate outside the repository, so nothing tracked changes.
-//
-//   node scripts/plugins.mjs list            what the control plane has, and where each stands here
-//   node scripts/plugins.mjs approve <id>    agree to build a plugin's client code on this computer
-//   node scripts/plugins.mjs sync            fetch the approved ones and write the build that includes them
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +6,6 @@ import path from "node:path";
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const nativeDir = path.join(repoRoot, "apps/native");
 
-/** The crates of ours a plugin may depend on, by the folder each lives in. */
 const SDK_CRATES = {
   "autopilot-plugin": "plugin",
   "autopilot-ui": "ui",
@@ -20,10 +14,8 @@ const SDK_CRATES = {
   "autopilot-chat": "chat",
 };
 
-/** The binary the generated crate builds; distinct from the plain app's so both fit in one target directory. */
 export const PLUGIN_BUILD_BINARY = "autopilot-with-plugins";
 
-/** Where this computer keeps the app's own files. Mirrors `local_plugins::support_dir` in the app. */
 export function supportDir() {
   if (process.env.AUTOPILOT_NATIVE_SUPPORT_DIR) return path.resolve(process.env.AUTOPILOT_NATIVE_SUPPORT_DIR);
   const home = os.homedir();
@@ -31,7 +23,6 @@ export function supportDir() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "autopilot-native");
 }
 
-/** What an approval is for. Mirrors `local_plugins::approval_key` in the app. */
 export function approvalKey(id, source) {
   if (source?.kind === "git") return `${id}|git|${source.url}|${source.rev}`;
   if (source?.kind === "path") return `${id}|path|${source.path}`;
@@ -56,10 +47,8 @@ function approve(dir, key) {
   fs.writeFileSync(approvalsFile(dir), `${JSON.stringify({ approved: [...approved, key] }, null, 2)}\n`);
 }
 
-/** A folder name for an id or revision: what git allows in a ref is wider than what is safe in a path. */
 const safe = (value) => String(value).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "_").slice(0, 120) || "x";
 
-/** The plugin SDK version this checkout's app provides. */
 function sdkVersion() {
   const source = fs.readFileSync(path.join(nativeDir, "plugin/src/lib.rs"), "utf8");
   const found = /pub const SDK_VERSION: u32 = (\d+);/.exec(source);
@@ -77,7 +66,6 @@ async function installedPlugins(api, token) {
   return Array.isArray(body.plugins) ? body.plugins : [];
 }
 
-/** The installed plugins with client code this computer could build, and what stops each. */
 function candidates(plugins, dir) {
   const sdk = sdkVersion();
   const approved = readApprovals(dir);
@@ -95,11 +83,9 @@ function candidates(plugins, dir) {
     });
 }
 
-/** Make a plugin's source present on this computer and return its folder. */
 function fetchSource(plugin, dir) {
   const { id, source } = plugin;
   if (source.kind === "path") {
-    // A folder on the control plane's disk: only there when this is that computer.
     const folder = path.resolve(String(source.path));
     if (!fs.existsSync(folder)) throw new Error(`its folder ${folder} is on the control plane's computer, not this one`);
     return folder;
@@ -122,7 +108,6 @@ function fetchSource(plugin, dir) {
   return folder;
 }
 
-/** The plugin's crate folder inside its source, checked to be the crate the manifest names. */
 function crateDir(plugin, folder) {
   const root = fs.realpathSync(folder);
   const crate = path.resolve(root, plugin.client.path ?? ".");
@@ -139,7 +124,6 @@ function crateDir(plugin, folder) {
   return { crate, manifest };
 }
 
-/** Write the crate that builds the app with `crates` and return its Cargo.toml. */
 function writeBuild(dir, crates) {
   const build = path.join(dir, "plugins", "build");
   fs.mkdirSync(path.join(build, "src"), { recursive: true });
@@ -162,7 +146,6 @@ function writeBuild(dir, crates) {
     `autopilot-engineering = { path = ${toml(path.join(nativeDir, "engineering"))} }`,
     ...crates.map(({ plugin, crate }) => `${plugin.client.crate} = { path = ${toml(crate)} }`),
     "",
-    // A plugin depends on our crates by version, as if published; they are this checkout's.
     "[patch.crates-io]",
     ...wanted.map((name) => `${name} = { path = ${toml(path.join(nativeDir, SDK_CRATES[name]))} }`),
     "",
@@ -186,13 +169,11 @@ function writeBuild(dir, crates) {
   };
   write(path.join(build, "Cargo.toml"), cargo);
   write(path.join(build, "src/main.rs"), main);
-  // Start from the app's lock file, again whenever it changes, so shared dependencies stay at the versions the app pins.
   const [ours, theirs] = [path.join(nativeDir, "Cargo.lock"), path.join(build, "Cargo.lock")];
   if (!fs.existsSync(theirs) || fs.statSync(theirs).mtimeMs < fs.statSync(ours).mtimeMs) fs.copyFileSync(ours, theirs);
   return path.join(build, "Cargo.toml");
 }
 
-/** The build's Cargo.toml, or null when no plugin is built in; a plugin that cannot be fetched is reported and left out. */
 export async function syncPlugins({ api, token, log = console.log, dir = supportDir() }) {
   const all = candidates(await installedPlugins(api, token), dir);
   const crates = [];

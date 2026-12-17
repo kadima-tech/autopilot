@@ -3,7 +3,6 @@ import test from "node:test";
 import { createServer, type Server } from "node:http";
 import { contract } from "./harness";
 
-/** Its own authorization server (spec metadata, dynamic registration, token endpoint), so sign-in and callback run for real. */
 async function oauthMcpServer(): Promise<{ url: string; close(): Promise<void> }> {
   const server: Server = createServer((req, res) => {
     const path = (req.url ?? "").split("?")[0];
@@ -53,7 +52,6 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}/mcps", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}/mcps", { params: unknown })).status, 404);
-  // Services: a project without a compose file lists none; the file is the configuration.
   const services = await api.call("get", "/api/projects/{id}/services", { params: project });
   assert.equal(services.status, 200);
   assert.deepEqual(services.body.services, []);
@@ -73,7 +71,6 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("put", "/api/projects/{id}/workflow", { params: project, body: {} })).status, 400);
   assert.equal((await api.call("put", "/api/projects/{id}/workflow", { params: unknown, body: { workflow: workflow.body.workflow } })).status, 404);
 
-  // Integrations: a Linear connection without a key syncs with an error, not a failure.
   assert.equal((await api.call("get", "/api/projects/{id}/integrations", { params: unknown })).status, 404);
   const sync = "/api/projects/{id}/integrations/{integrationId}/sync";
   assert.equal((await api.call("post", sync, { params: { ...project, integrationId: "int_missing" } })).status, 400);
@@ -84,7 +81,6 @@ test("project routes answer as documented", async (t) => {
   assert.equal(synced.status, 200);
   assert.equal(synced.body.result.errors.length, 1);
 
-  // GitHub: without an OAuth app or a credential, each route refuses.
   assert.equal((await api.call("get", "/api/integrations/github/oauth/status")).body.available, false);
   assert.equal((await api.call("get", "/api/projects/{id}/integrations/github/repositories", { params: project, query: { query: "notes" } })).status, 400);
   assert.equal((await api.call("post", "/api/projects/{id}/integrations/github/oauth/start", { params: project, body: {} })).status, 400);
@@ -109,17 +105,14 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", one, { params: { projectId: project.id, noteId: "pnote_missing" } })).status, 404);
   assert.equal((await api.call("get", one, { params: { projectId: unknown.id, noteId } })).status, 404);
 
-  // The capture tray: the only project, so the capture is filed there.
   const capture = await api.command("note.capture", { body: "Captured idea" });
   const captureId: string = capture.body.result.capture.id;
   assert.equal((await api.call("get", "/api/note-captures")).body.captures.length, 1);
   assert.equal((await api.call("get", "/api/note-captures/{id}", { params: { id: captureId } })).status, 200);
   assert.equal((await api.call("get", "/api/note-captures/{id}", { params: { id: "ncap_missing" } })).status, 404);
 
-  // Conductor: none on this machine.
   assert.equal((await api.call("get", "/api/import/conductor")).body.available, false);
 
-  // An OAuth MCP server: sign in through the callback, which a used or missing state cannot repeat.
   const oauth = await oauthMcpServer();
   t.after(() => oauth.close());
   const oauthMcp = await api.run("project.mcp.save", { projectId: project.id, name: "OAuth MCP", transport: "http", url: oauth.url, auth: "oauth", access: [] });

@@ -1,4 +1,3 @@
-/** Grouped by the areas in `docs/portal/areas.json`. */
 import { code, generatedBanner, table, relativePath } from "./markdown";
 import type { Problem } from "./problem";
 import { exists, folders, read, readJson } from "./repo";
@@ -11,7 +10,6 @@ export interface Area {
   id: string;
   title: string;
   description: string;
-  /** Folder prefixes whose components belong here; the longest match wins. */
   match: string[];
 }
 
@@ -20,11 +18,9 @@ export interface Component {
   name: string;
   kind: "crate" | "package" | "plugin";
   description: string;
-  /** The file the name and description come from. */
   manifest: string;
 }
 
-/** `[package]` keys from a Cargo.toml, without a TOML dependency: the crates keep them on one line. */
 function cargoPackage(file: string): { name?: string; description?: string } {
   const text = read(file);
   const section = /^\[package\]\s*$([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(text)?.[1] ?? "";
@@ -38,7 +34,6 @@ export function cargoMembers(): string[] {
   return [...members.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 }
 
-/** The pnpm workspace's package folders (`apps/*` style globs expanded one level). */
 export function pnpmPackages(): string[] {
   const globs = [...read("pnpm-workspace.yaml").matchAll(/^\s*-\s*"([^"]+)"/gm)].map((m) => m[1]!);
   const found: string[] = [];
@@ -147,7 +142,6 @@ export function renderComponentsPage(inventory: Inventory): string {
   return lines.join("\n");
 }
 
-/** `<!-- generated:components <area id> -->`: one area's components, for a hand-written page. */
 export function renderComponentsRegion(inventory: Inventory, areaId: string, page: string): string {
   const area = inventory.areas.find((candidate) => candidate.id === areaId);
   if (!area) throw new Error(`No area "${areaId}" in ${AREAS_FILE}`);

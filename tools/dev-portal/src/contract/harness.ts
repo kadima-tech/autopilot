@@ -1,4 +1,3 @@
-/** Starts the real `autopilot-server` and fails when an answer is not documented exactly; the set of `x-unverified` responses only shrinks. */
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -11,7 +10,6 @@ import type { JsonSchema } from "../schema";
 
 let cached: { bundle: Bundle; validator: SpecValidator } | null = null;
 
-/** The reference as the area files say now (not the committed bundle), so a test sees an edit at once. */
 export function reference(): { bundle: Bundle; validator: SpecValidator } {
   if (!cached) {
     const bundle = bundleOpenApi();
@@ -34,14 +32,12 @@ function freePort(): Promise<number> {
 export interface RunningApi {
   base: string;
   dataDir: string;
-  /** What the API printed, for a failure message. */
   output(): string;
   stop(): Promise<void>;
 }
 
 let serverBinary: string | null = null;
 
-/** `autopilot-server`: `AUTOPILOT_SERVER_BIN`, or the debug build, brought up to date once per process. */
 function server(): string {
   if (!serverBinary) {
     serverBinary = process.env.AUTOPILOT_SERVER_BIN?.trim() || null;
@@ -65,7 +61,6 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
     cwd,
     env: {
       PATH: process.env.PATH ?? "",
-      // The checkout whose plugins the server hosts; the working directory stays the throwaway one.
       AUTOPILOT_REPO_ROOT: abs("."),
       HOME: home,
       PORT: String(port),
@@ -82,7 +77,6 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
   child.stdout!.on("data", (chunk) => (log += chunk));
   child.stderr!.on("data", (chunk) => (log += chunk));
   const base = `http://127.0.0.1:${port}`;
-  // The server starts its database before it listens.
   const deadline = Date.now() + 120_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`The API exited while starting:\n${log}`);
@@ -90,7 +84,6 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
       const health = await fetch(`${base}/api/health`);
       if (health.ok) break;
     } catch {
-      /* not listening yet */
     }
     if (Date.now() > deadline) {
       child.kill("SIGKILL");
@@ -115,22 +108,17 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
 }
 
 export interface CallOptions {
-  /** Values for the template's `{name}` segments. */
   params?: Record<string, string>;
   query?: Record<string, string | number | boolean>;
-  /** A JSON body; a string is sent as it is. */
   body?: unknown;
   headers?: Record<string, string>;
-  /** Sent as `Authorization: Bearer …`. */
   token?: string;
-  /** For a server-sent events route: read the first chunk, then hang up; only status and content type are checked. */
   stream?: boolean;
 }
 
 export interface Answer {
   status: number;
   headers: Headers;
-  /** The parsed JSON body, the text when it is not JSON, or null when empty. */
   body: any;
 }
 
@@ -143,17 +131,12 @@ function operation(bundle: Bundle, method: string, template: string): OperationR
 export interface Contract {
   api: RunningApi;
   call(method: string, template: string, options?: CallOptions): Promise<Answer>;
-  /** `POST /api/commands`; returns the parsed answer, checked like any call. */
   command(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<Answer>;
-  /** Runs a command that must succeed, to set up state, and returns its `result`. */
   run(type: string, payload: unknown, options?: Omit<CallOptions, "body">): Promise<any>;
-  /** A documented call that must succeed, to set up state; returns its body. */
   setup(method: string, template: string, options?: CallOptions): Promise<any>;
-  /** Fails unless every response documented for `areas` was seen or is marked `x-unverified`. */
   done(): void;
 }
 
-/** `areas` are the area files whose responses `done()` holds the test to. */
 export async function contract(t: { after(fn: () => Promise<void> | void): void }, areas: string[], env: Record<string, string> = {}): Promise<Contract> {
   const { bundle, validator } = reference();
   for (const area of areas) {

@@ -1,7 +1,3 @@
-/**
- * JSON Schema (a contract's, or an MCP tool's `inputSchema`) turned into the
- * rows of a field table.
- */
 export type JsonSchema = Record<string, any>;
 
 function range(min: unknown, max: unknown, unit: string): string {
@@ -13,7 +9,6 @@ function range(min: unknown, max: unknown, unit: string): string {
   return "";
 }
 
-/** A short type name for a schema: `string`, `"low" \| "high"`, `array of string`, `object`. */
 export function typeName(schema: JsonSchema | undefined): string {
   if (!schema || Object.keys(schema).length === 0) return "any";
   if (schema.const !== undefined) return JSON.stringify(schema.const);
@@ -30,7 +25,6 @@ export function typeName(schema: JsonSchema | undefined): string {
   return String(schema.type ?? "any");
 }
 
-/** Length, size and value limits, in words. */
 export function limits(schema: JsonSchema | undefined): string {
   if (!schema) return "";
   const parts: string[] = [];
@@ -72,7 +66,6 @@ function objectMembers(schema: JsonSchema): JsonSchema | null {
   return null;
 }
 
-/** Nested objects (and arrays of objects) flatten as `parent.child` / `parent[].child` down to `depth` levels. */
 export function fieldRows(
   schema: JsonSchema,
   docs: Map<string, string> = new Map(),

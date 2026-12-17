@@ -5,7 +5,6 @@ import { contract } from "./harness";
 test("planning, supervisor and voice routes answer as documented", async (t) => {
   const api = await contract(t, ["planning"]);
   const projectId = "proj_notes";
-  /** Board state is created with commands, sent directly: commands are the core area's to check. */
 
   assert.equal((await api.call("get", "/api/projects/{projectId}/planning", { params: { projectId } })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{projectId}/planning", { params: { projectId: "nope" } })).status, 404);
@@ -21,7 +20,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await conversation(pm, { before: "soon" })).status, 400);
   assert.equal((await conversation("pconv_missing")).status, 404);
 
-  // A message needs a PM harness on a connected runtime, which this API has none of.
   const message = (id: string, body: unknown) => api.call("post", "/api/planning/conversations/{id}/messages", { params: { id }, body });
   assert.equal((await message(pm, { text: "Plan the export feature", requestId: "msg-1" })).status, 400);
   assert.equal((await message(pm, { text: "", requestId: "msg-2" })).status, 400);
@@ -112,7 +110,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await settings({ autonomy: "wild" })).status, 400);
   assert.equal((await settings({}, "nope")).status, 404);
 
-  // The supervisor. With no supervisor agent it answers with the portfolio report at once.
   assert.equal((await api.call("get", "/api/supervisor")).status, 200);
   const supervise = (body: unknown) => api.call("post", "/api/supervisor/messages", { body });
   assert.deepEqual((await supervise({ text: "How are we doing?", requestKey: "sup-1" })).body, {});
@@ -120,7 +117,6 @@ test("planning, supervisor and voice routes answer as documented", async (t) => 
   assert.equal((await supervise({ text: "", requestKey: "sup-2" })).status, 400);
   assert.equal((await supervise({ text: "Prioritise export", requestKey: "sup-3", projectId: "nope" })).status, 404);
   assert.equal((await supervise({ text: "Yes, go ahead", requestKey: "sup-4", projectId, sourceSeq: 999_999 })).status, 409);
-  // Delegating to the PM fails because no PM harness can run; the PM may have taken it, so it is not a 4xx.
   assert.equal((await supervise({ text: "Prioritise export", requestKey: "sup-5", projectId })).status, 500);
   assert.equal((await api.call("post", "/api/supervisor/stop")).status, 200);
 

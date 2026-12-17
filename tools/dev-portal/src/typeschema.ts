@@ -1,17 +1,10 @@
-/**
- * Components for the types `docs/api` names by `$ref`, from the contracts
- * crate's export: the API reference never restates a type by hand. A
- * component brings the components it refers to with it.
- */
 import { contracts } from "./contracts";
 import type { JsonSchema } from "./schema";
 
 const REF = "#/components/schemas/";
 
 export interface TypeComponents {
-  /** Components produced so far, by name. */
   schemas: Map<string, JsonSchema>;
-  /** Asks for a component; returns false when the contracts have no type of that name. */
   request(name: string): boolean;
 }
 

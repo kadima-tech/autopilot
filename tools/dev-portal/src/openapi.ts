@@ -1,21 +1,3 @@
-/**
- * The HTTP API reference as OpenAPI 3.1.
- *
- * Written by hand, one file per area, in `docs/api/`: `openapi.yaml` holds what
- * every area shares (info, security schemes, common responses) and lists the
- * areas in order; `docs/api/<area>.yaml` documents that area's routes. The
- * code supplies everything else, so it is never restated:
- *
- * - which routes exist (`routes.ts`): every registered route must be
- *   documented, and nothing else;
- * - who may call each (`isPublicRoute`) and which process serves it;
- * - the schemas of named types: a `$ref` to `#/components/schemas/Foo` that
- *   no area defines is the contracts crate's type of that name (`typeschema.ts`).
- *
- * The bundle is written to `docs/portal/reference/openapi.json`, which the
- * portal renders and publishes, and which the contract tests
- * (`src/contract/*.test.ts`) hold the running API to.
- */
 import { readdirSync } from "node:fs";
 import { code, relativePath, table } from "./markdown";
 import { parse as parseYaml } from "yaml";
@@ -31,14 +13,11 @@ export const API_BASE = `${API_DIR}/openapi.yaml`;
 export const OPENAPI_JSON = "docs/portal/reference/openapi.json";
 export const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
-/** The credentials an operator route accepts; added to every route `isPublicRoute` does not exempt. */
 const OPERATOR_SECURITY = [{ operatorToken: [] }, { operatorSession: [] }];
 
 export interface OperationRef {
   method: string;
-  /** The OpenAPI path, `/api/projects/{id}`. */
   path: string;
-  /** The area file it is documented in. */
   file: string;
   area: string;
   operation: JsonSchema;
@@ -65,7 +44,6 @@ function loadYaml<T>(file: string, problems: Problem[]): T | null {
   }
 }
 
-/** Every `$ref` string anywhere in a value. */
 function refsIn(value: unknown, found = new Set<string>()): Set<string> {
   if (Array.isArray(value)) value.forEach((item) => refsIn(item, found));
   else if (value && typeof value === "object") {
@@ -86,7 +64,6 @@ function pointer(spec: JsonSchema, ref: string): unknown {
     .reduce<unknown>((node, key) => (node && typeof node === "object" ? (node as JsonSchema)[key] : undefined), spec);
 }
 
-/** Follows `$ref`s to the object they name. */
 export function resolve<T = JsonSchema>(spec: JsonSchema, value: unknown): T {
   let current = value as JsonSchema;
   for (let i = 0; i < 10 && current && typeof current.$ref === "string"; i++) current = pointer(spec, current.$ref) as JsonSchema;
@@ -143,7 +120,6 @@ export function bundleOpenApi(): Bundle {
     }
   }
 
-  // The routes the code registers: each documented exactly once, with who may call it and who serves it.
   const { routes, problems: routeProblems } = readRoutes();
   problems.push(...routeProblems.map((problem) => ({ ...problem, check: "openapi" })));
   const byShape = new Map<string, RouteFact>(routes.map((route) => [routeKey(route.method, routeShape(route.path)), route]));
@@ -182,7 +158,6 @@ export function bundleOpenApi(): Bundle {
     }
   }
 
-  // Schemas the areas name but do not define come from the code's types.
   const types = typeComponents();
   const pending = [...refsIn(spec)].filter((ref) => ref.startsWith("#/components/schemas/"));
   const missing = new Set<string>();
@@ -204,7 +179,6 @@ export function bundleOpenApi(): Bundle {
     if (pointer(spec, ref) === undefined) problems.push({ file: API_DIR, message: `${ref} does not resolve.`, check: "openapi" });
   }
 
-  // Deterministic output: paths in path order, methods in the usual order, components by name.
   const methodOrder = (a: string, b: string) => METHODS.indexOf(a as never) - METHODS.indexOf(b as never);
   spec.paths = sortObject(
     Object.fromEntries(Object.entries(spec.paths as Record<string, Record<string, JsonSchema>>).map(([path, item]) => [path, sortObject(item, methodOrder)])),
@@ -215,7 +189,6 @@ export function bundleOpenApi(): Bundle {
   return { spec, operations, problems };
 }
 
-/** Each operation is complete and each example fits its schema. */
 function checkOperations(spec: JsonSchema, operations: OperationRef[]): Problem[] {
   const problems: Problem[] = [];
   const validator = specValidator(spec);
@@ -279,7 +252,6 @@ export function renderOpenApi(bundle: Bundle): string {
   return `${JSON.stringify(bundle.spec, null, 2)}\n`;
 }
 
-/** `<!-- generated:routes /api/mcp -->`: links go to the area file, which the portal turns into its reference page. */
 export function renderRoutesRegion(bundle: Bundle, prefix: string, page: string): string {
   const members = bundle.operations.filter((ref) => ref.path === prefix || ref.path.startsWith(`${prefix}/`));
   if (members.length === 0) throw new Error(`No documented routes under ${prefix}`);

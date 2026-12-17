@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// `cargo nextest run` when cargo-nextest is installed, else `cargo test`: `node scripts/cargo-test.mjs -p autopilot-server`.
-
 import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);

@@ -7,9 +7,7 @@ import { connectWorker } from "./worker";
 
 test("workstream routes answer as documented", async (t) => {
   const api = await contract(t, ["workstreams"]);
-  // Commands are the core area's route; sent raw so this test holds only its own area to the reference.
 
-  // A workstream without a worker: its run stays queued, which is enough for the reads.
   const created = await api.command("task.create", { projectId: "proj_notes", title: "Add search" });
   assert.equal(created.status, 200);
   const id: string = created.body.result.workstreamId;
@@ -46,18 +44,15 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await ws("/ci/runs/{runId}", { params: { runId: "1" } })).status, 409);
   assert.equal((await ws("/ci-source", { body: { provider: null } }, "put")).status, 200);
 
-  // Verify steps need a checkout on this machine; there is none before a run is leased.
   await api.command("project.update", { projectId: "proj_notes", configuration: { playbook: { test: "echo verified", build: "sleep 30" } } });
   assert.equal((await ws("/verify-steps", unknown)).status, 404);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { step: "test" } }, "post")).status, 400);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { id: "ws_nope", step: "test" } }, "post")).status, 404);
-  // Autopilot prepares the checkout itself, so a terminal opens even before a lease.
   const early = await ws("/terminals", { body: {} }, "post");
   assert.equal(early.status, 200);
   await api.call("delete", "/api/terminals/{id}", { params: { id: early.body.terminal.id } });
   assert.equal((await ws("/terminals", { ...unknown, body: {} }, "post")).status, 404);
   assert.equal((await ws("/terminals", unknown)).status, 404);
-  // A worker's lease puts the workstream's checkout on this machine.
   const worker = await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2, desktop: true, desktopKinds: ["container"] } });
   await worker.lease(() => true, "the run's lease");
   assert.ok(existsSync(path.join(api.api.dataDir, "worktrees", id, "home")), "the lease prepared the checkout");
@@ -94,7 +89,6 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await api.call("delete", "/api/terminals/{id}", terminal)).status, 200);
   assert.equal((await api.call("delete", "/api/terminals/{id}", terminal)).status, 404);
 
-  // Planning-view terminals work in a repository's main-branch checkout.
   const repo = { params: { id: "repo_notes" } };
   const repoUnknown = { params: { id: "repo_nope" } };
   assert.equal((await api.call("get", "/api/repositories/{id}/terminals", repo)).status, 200);
@@ -104,7 +98,6 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal(mainShell.status, 200);
   await api.call("delete", "/api/terminals/{id}", { params: { id: mainShell.body.terminal.id } });
 
-  // The kept virtual desktop: nothing is kept yet, so the viewer is told so, and the computer answers what it is asked.
   const answerDesktop = async (route: string, op: string, reply: Record<string, unknown>, options: Parameters<typeof api.call>[2] = {}, method = "get") => {
     const seen = worker.messages.length;
     const call = ws(route, options, method);
@@ -134,7 +127,6 @@ test("workstream routes answer as documented", async (t) => {
     ["/desktop/frame", "frame", "get", {}],
     ["/desktop/input", "input", "post", { body: { events: [{ type: "key", key: "return" }] } }],
   ] as const) {
-    // The computer refuses (nothing is kept, or it is suspended): a conflict, with its words.
     const refused = await answerDesktop(route, op, { ok: false, detail: "No desktop is kept for this workstream." }, options, method);
     assert.equal(refused.call.status, 409, route);
     assert.equal(refused.call.body.error, "No desktop is kept for this workstream.");

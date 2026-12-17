@@ -6,21 +6,18 @@ import { abs, exists, isDirectory, readJson } from "./repo";
 import { sourceWords } from "./corpus";
 import { pnpmPackages } from "./components";
 
-/** Top-level folders and files a backticked path may start with. */
 const REPO_ROOTS = /^(apps|packages|plugins|crates|docs|scripts|tools|examples|skills|deploy|\.github)\//;
 const ROOT_FILES = new Set([
   "AGENTS.md", "CLAUDE.md", "README.md", "CONTRIBUTING.md", "DESIGN.md", "MAINTENANCE.md",
   "Cargo.toml", "Cargo.lock", "package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "docker-compose.yml", ".env.example",
 ]);
 
-/** `a/{b,c}/d` → `a/b/d`, `a/c/d`. */
 function expandBraces(value: string): string[] {
   const match = /\{([^{}]+)\}/.exec(value);
   if (!match) return [value];
   return match[1]!.split(",").flatMap((choice) => expandBraces(value.replace(match[0], choice.trim())));
 }
 
-/** True when a path, which may contain `*` segments, names at least one thing in the checkout. */
 export function pathExists(value: string): boolean {
   const parts = value.replace(/\/$/, "").split("/");
   let candidates = [""];
@@ -42,7 +39,6 @@ export function pathExists(value: string): boolean {
   return true;
 }
 
-/** A backticked span that reads as a repository path, cleaned of line numbers and anchors; null otherwise. */
 export function repoPath(span: string): string | null {
   if (/\s/.test(span) || /[<>…$]|\.\.\./.test(span)) return null;
   // JSON-RPC method names (`tools/list`) look like paths under `tools/`.
@@ -52,7 +48,6 @@ export function repoPath(span: string): string | null {
   return REPO_ROOTS.test(cleaned) ? cleaned : null;
 }
 
-/** Declared on the page itself: `<!-- docs-check: external github_repos -->`. */
 export function externalNames(markdown: string): Set<string> {
   const names = new Set<string>();
   for (const match of markdown.matchAll(/<!-- docs-check: external ([^>]*?) -->/g)) {
@@ -83,18 +78,15 @@ export function checkPaths(file: string, markdown: string): Problem[] {
   return problems;
 }
 
-/** Things a span may hold that are identifiers: `MCP_SCOPES`, `resolveLayout`, `HarnessView.found`, `registry::harness`. */
 function identifiers(span: string): string[] {
   if (/\s|\/|["'(){}[\]<>=,`]/.test(span)) return [];
   if (!/^[A-Za-z_][\w]*((\.|::)[A-Za-z_]\w*)*(\(\))?$/.test(span)) return [];
   return span
     .replace(/\(\)$/, "")
     .split(/\.|::/)
-    // Only names that cannot be plain words: SCREAMING_CASE, snake_case, camelCase, PascalCase with a second capital.
     .filter((word) => word.length >= 4 && (/_/.test(word) || /[a-z][A-Z]/.test(word) || /^[A-Z][A-Z0-9]+$/.test(word)));
 }
 
-/** Environment assignments at the start of a shell line: `PORT=3055 DATA_DIR=… pnpm dev`. */
 function assignments(block: string): Array<{ name: string; offset: number }> {
   const found: Array<{ name: string; offset: number }> = [];
   block.split("\n").forEach((line, offset) => {
@@ -105,7 +97,6 @@ function assignments(block: string): Array<{ name: string; offset: number }> {
   return found;
 }
 
-/** Every identifier and environment variable a page names must occur somewhere in the code. */
 export function checkIdentifiers(file: string, markdown: string): Problem[] {
   const words = sourceWords();
   const external = externalNames(markdown);
@@ -148,7 +139,6 @@ function packageScripts(): Map<string, { folder: string; scripts: Set<string> }>
   return byName;
 }
 
-/** Every `pnpm <script>` a page tells you to run must be a script that exists. */
 export function checkScripts(file: string, markdown: string): Problem[] {
   const root = new Set(Object.keys(readJson<{ scripts: Record<string, string> }>("package.json").scripts));
   const packages = packageScripts();

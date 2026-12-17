@@ -1,7 +1,3 @@
-/**
- * The command reference: every `POST /api/commands` type, its payload and
- * its documentation, from the contracts crate.
- */
 import { CONTRACTS_SOURCE, contracts, inline } from "./contracts";
 import { code, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows, type JsonSchema } from "./schema";

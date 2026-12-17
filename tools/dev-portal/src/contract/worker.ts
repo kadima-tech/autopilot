@@ -1,10 +1,8 @@
-/** A stand-in worker: connects as the seeded runtime `rt_local`, collects leases and heartbeats them, and never runs anything. */
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runtimeFingerprint } from "./crypto";
 import type { Contract } from "./harness";
 
-/** The seeded runtime's id and token (apps/server/src/domain/seed.rs). */
 export const SEEDED_RUNTIME = { id: "rt_local", token: "dev-local-token" } as const;
 
 export interface Lease {
@@ -20,25 +18,19 @@ export interface Lease {
 }
 
 export interface StandInWorker {
-  /** Its X25519 public key (`x25519:…`), for sealing a vault key to it. */
   publicKey: string;
   fingerprint: string;
   messages: Array<Record<string, any>>;
   leases: Lease[];
   send(message: Record<string, unknown>): void;
-  /** Waits until `find` returns something, failing with the API's output after 20 seconds. */
   waitFor<T>(find: () => T | undefined, what: string): Promise<T>;
   lease(match: (lease: Lease) => boolean, what: string): Promise<Lease>;
 }
 
 export interface WorkerOptions {
-  /** The `capabilities` of the hello: adapters, models, harnesses, protocol… */
   capabilities: Record<string, unknown>;
-  /** Approve the runtime through `POST /api/runtimes/{id}/approve` so it may hold credentials (default true). */
   approve?: boolean;
-  /** The operator token, when the API was started with one. */
   token?: string;
-  /** Default true; when false the workspace probe answers another install's id, so leases come over git with `git.token` (give it `workspaces: ["git"]`). */
   sharesDataDir?: boolean;
 }
 
@@ -102,7 +94,6 @@ export async function connectWorker(
   if (approve) {
     const approved = await api.call("post", "/api/runtimes/{id}/approve", { params: { id: SEEDED_RUNTIME.id }, token });
     if (approved.status !== 200) throw new Error(`Approving the runtime failed: ${JSON.stringify(approved.body)}`);
-    // Say hello again so the control plane sends what an approved runtime gets.
     const seen = messages.length;
     hello();
     await waitFor(() => messages.slice(seen).find((message) => message.type === "hello.ok" && message.approval?.state === "approved"), "the approved hello.ok");

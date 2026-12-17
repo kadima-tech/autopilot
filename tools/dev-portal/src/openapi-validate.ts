@@ -1,4 +1,3 @@
-/** Hand-written schemas are made strict for checking, so an undocumented field is a documentation bug; `x-generated` components stay as their types say. */
 import Ajv2020 from "ajv/dist/2020.js";
 import type { JsonSchema } from "./schema";
 
@@ -18,7 +17,6 @@ function strict(value: unknown): unknown {
 }
 
 export interface SpecValidator {
-  /** Problems with `instance` against `schema`, empty when it fits. */
   check(schema: JsonSchema, instance: unknown, options?: { strict?: boolean }): string[];
 }
 

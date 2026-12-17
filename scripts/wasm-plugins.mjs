@@ -1,17 +1,14 @@
-// Builds each example's server half into `<example>/server.wasm` and the runner's test probe; needs the wasm32-wasip2 target.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
-/** The repository root of the main checkout: a worktree shares its `.toolchains/`. */
 function mainRoot() {
   const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repoRoot }).toString().trim();
   return path.dirname(common);
 }
 
-/** The project-local toolchain by path when there is one, so a system cargo earlier on PATH is not picked. */
 function toolchain() {
   const local = [repoRoot, mainRoot()].map((root) => path.join(root, ".toolchains")).find((dir) => fs.existsSync(path.join(dir, "cargo/bin/cargo")));
   if (!local) return { cargo: "cargo", env: process.env };
