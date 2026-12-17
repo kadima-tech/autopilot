@@ -5,6 +5,7 @@ use anyhow::Result;
 use autopilot_contracts::chat::{ChatSurface, CHAT_AGENT_STREAM_TYPES};
 use autopilot_contracts::stream::{chat_hint, StreamHintKind};
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
+use autopilot_contracts::worker::LeaseCompletionStatus;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool};
@@ -56,7 +57,7 @@ async fn changed(conn: &mut PgConnection) -> sqlx::Result<()> {
 }
 
 pub async fn fail(conn: &mut PgConnection, turn_id: &str, reason: &str) -> Result<()> {
-    let ended = finish_turn(conn, turn_id, &Finish { status: "failed", error: Some(reason), summary: None, progress: None }).await?;
+    let ended = finish_turn(conn, turn_id, &Finish { status: LeaseCompletionStatus::Failed, error: Some(reason), summary: None, progress: None }).await?;
     if let Some(turn) = ended {
         sqlx::query("update design_reviews set status = 'blocked', last_error = $2, updated_at = now() where id = $1")
             .bind(text(&turn, "chat_id"))
@@ -324,7 +325,7 @@ pub async fn complete(db: &PgPool, data_dir: &Path, runtime_id: &str, message: &
                     match run_design_stage(db, payload, execution).await? {
                         Err(reason) => fail(&mut tx, &turn_id, &reason).await?,
                         Ok(outcome) => {
-                            finish_turn(&mut tx, &turn_id, &Finish { status: "completed", error: None, summary: None, progress: Some("Output ready") }).await?;
+                            finish_turn(&mut tx, &turn_id, &Finish { status: LeaseCompletionStatus::Completed, error: None, summary: None, progress: Some("Output ready") }).await?;
                             let awaiting = outcome.review.as_ref().is_some_and(|review| !review["awaitingGate"].is_null());
                             continuation = stage == Some(DesignStage::Critique) && !awaiting;
                         }
@@ -378,7 +379,7 @@ pub async fn stop(db: &PgPool, hub: &WorkerHub, review_id: &str) -> Result<Resul
     .await?;
     let Some(turn_id) = active else { return Ok(Ok(json!({ "stopped": false }))) };
     let mut tx = db.begin().await?;
-    let ended = finish_turn(&mut tx, &turn_id, &Finish { status: "cancelled", error: Some("Stopped by user"), summary: None, progress: None }).await?;
+    let ended = finish_turn(&mut tx, &turn_id, &Finish { status: LeaseCompletionStatus::Cancelled, error: Some(crate::domain::chat_engine::STOPPED), summary: None, progress: None }).await?;
     if ended.is_some() {
         changed(&mut tx).await?;
     }

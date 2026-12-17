@@ -3,6 +3,7 @@ use autopilot_contracts::agent_threads::{agent_author, AGENT_REPLY_EVENT};
 use autopilot_contracts::chat::{chat_delivery, delivery_note, ChatSurface};
 use autopilot_contracts::harnesses::harness_fallback_order;
 use autopilot_contracts::js;
+use autopilot_contracts::worker::LeaseCompletionStatus;
 use autopilot_contracts::memory::MemoryAudience;
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
 use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
@@ -645,7 +646,7 @@ pub(crate) async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
     }
 }
 
-pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<Option<Row>> {
+pub async fn finish(hub: &WorkerHub, turn_id: &str, status: LeaseCompletionStatus, summary: &str, error: Option<&str>) -> Result<Option<Row>> {
     let db = hub.db();
     let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };
     let Some(turn) = turn_store::finish_turn(&mut *db.acquire().await?, turn_id, &ending).await? else { return Ok(None) };
@@ -673,10 +674,10 @@ pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str,
     }
     event(db, surface, &c.id, Some(turn_id), "turn.status", payload).await?;
     changed(db, &c.project_id, &c.id).await?;
-    if let Err(err) = crate::domain::chat_engine::turn_ended(hub, surface, &c.id, status).await {
+    if let Err(err) = crate::domain::chat_engine::turn_ended(hub, surface, &c.id, status.as_str()).await {
         eprintln!("[server] delivering the next message in {} {} failed: {err:#}", surface.as_str(), c.id);
     }
-    if c.kind() == "breakout" && status == "completed" {
+    if c.kind() == "breakout" && status == LeaseCompletionStatus::Completed {
         let _ = continue_after_approval(hub, &c.id).await;
     }
     if c.kind() == "agent" {
@@ -689,8 +690,8 @@ pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str,
         .fetch_optional(db)
         .await?;
         let text = reply.flatten().unwrap_or_else(|| summary.to_string());
-        let failure = error.map(str::to_string).or_else(|| (status == "cancelled").then(|| "Its turn was stopped before it answered.".to_string()));
-        match agent_threads::answer_from_turn(db, surface, &c.id, turn_id, status == "completed", &text, failure.as_deref()).await {
+        let failure = error.map(str::to_string).or_else(|| (status == LeaseCompletionStatus::Cancelled).then(|| "Its turn was stopped before it answered.".to_string()));
+        match agent_threads::answer_from_turn(db, surface, &c.id, turn_id, status == LeaseCompletionStatus::Completed, &text, failure.as_deref()).await {
             Ok(Some((asker_surface, asker_chat))) => wake_asker(hub, &asker_surface, &asker_chat).await,
             Ok(None) => {}
             Err(err) => eprintln!("[planning] could not record a thread answer {turn_id}: {err:#}"),
@@ -706,7 +707,7 @@ pub async fn cancel(hub: &WorkerHub, conversation_id: &str, reason: &str) -> Res
     let turn: Option<(String, Option<String>)> =
         sqlx::query_as("select id, runtime_id from chat_turns where conversation_id=$1 and status in ('queued','running')").bind(conversation_id).fetch_optional(db).await?;
     if let Some((turn_id, _)) = &turn {
-        finish(hub, turn_id, "cancelled", "", Some(reason)).await?;
+        finish(hub, turn_id, LeaseCompletionStatus::Cancelled, "", Some(reason)).await?;
     }
     changed(db, &c.project_id, conversation_id).await?;
     Ok(turn)
@@ -716,7 +717,7 @@ pub async fn recover(hub: &WorkerHub) -> Result<usize> {
     let mut ended = 0;
     for surface in SURFACES {
         for turn in turn_store::running_turns(hub.db(), surface).await? {
-            finish(hub, &turn.id, "failed", "", Some(RECOVERED)).await?;
+            finish(hub, &turn.id, LeaseCompletionStatus::Failed, "", Some(RECOVERED)).await?;
             ended += 1;
         }
     }
@@ -727,7 +728,7 @@ pub async fn expire(hub: &WorkerHub) -> Result<Vec<(String, String, String)>> {
     let mut ended = Vec::new();
     for surface in SURFACES {
         for turn in turn_store::expired_turns(hub.db(), surface).await? {
-            finish(hub, &turn.id, "failed", "", Some(EXPIRED)).await?;
+            finish(hub, &turn.id, LeaseCompletionStatus::Failed, "", Some(EXPIRED)).await?;
             ended.push((turn.runtime_id.unwrap_or_default(), surface.to_string(), turn.chat_id));
         }
     }
@@ -748,10 +749,10 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
     let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
     let surface = ChatSurface::from_wire(&text(&turn, "surface").unwrap_or_default()).unwrap_or(ChatSurface::Planning);
     if kind == "complete" {
-        let status = js::to_string(message.get("status")).unwrap_or_default();
+        let status = js::to_string(message.get("status")).and_then(|status| LeaseCompletionStatus::from_wire(&status)).unwrap_or(LeaseCompletionStatus::Failed);
         let summary = js::to_string(message.get("summary")).unwrap_or_default();
         let error = js::to_string(message.get("error"));
-        finish(hub, &turn_id, &status, &summary, error.as_deref()).await?;
+        finish(hub, &turn_id, status, &summary, error.as_deref()).await?;
         return Ok(Handled::Completed(surface, conversation_id));
     }
     if kind != "event" {
@@ -852,7 +853,7 @@ async fn claim_one(hub: &WorkerHub, slot: &Slot<'_>, turn: Row, adapter: String)
     let (profile_id, profile) = match check_planning_access(db, &policy, &adapter, account.as_deref(), &accounts::configured(db).await?).await? {
         Ok(found) => found,
         Err(error) => {
-            finish(hub, &turn_id, "failed", "", Some(&format!("Error: {error}"))).await?;
+            finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(&format!("Error: {error}"))).await?;
             return Err(anyhow!(error));
         }
     };
@@ -877,7 +878,7 @@ async fn claim_one(hub: &WorkerHub, slot: &Slot<'_>, turn: Row, adapter: String)
         Ok(None) if canvas => Ok(Next::Stop),
         Ok(None) => Ok(Next::Skip),
         Err(err) => {
-            finish(hub, &turn_id, "failed", "", Some(&thrown(&err))).await?;
+            finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(&thrown(&err))).await?;
             Err(err)
         }
     }
@@ -1036,7 +1037,7 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     let (billing, broker) = match bill(db, claimed, &adapter).await? {
         Ok(billed) => billed,
         Err(error) => {
-            finish(hub, &turn_id, "failed", "", Some(&error)).await?;
+            finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(&error)).await?;
             return Ok(None);
         }
     };
@@ -1238,7 +1239,7 @@ async fn canvas_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> Re
     let (billing, broker) = match bill(db, claimed, &adapter).await? {
         Ok(billed) => billed,
         Err(error) => {
-            finish(hub, &turn_id, "failed", "", Some(&error)).await?;
+            finish(hub, &turn_id, LeaseCompletionStatus::Failed, "", Some(&error)).await?;
             return Ok(None);
         }
     };

@@ -1,3 +1,4 @@
+use autopilot_contracts::worker::LeaseCompletionStatus;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgExecutor};
 
@@ -68,7 +69,7 @@ pub async fn fence_turn_in(conn: &mut PgConnection, surfaces: &[&str], runtime_i
 }
 
 pub struct Finish<'a> {
-    pub status: &'a str,
+    pub status: LeaseCompletionStatus,
     pub error: Option<&'a str>,
     pub summary: Option<&'a str>,
     pub progress: Option<&'a str>,
@@ -80,7 +81,7 @@ pub async fn finish_turn(conn: &mut PgConnection, turn_id: &str, finish: &Finish
         "update chat_turns set status = $2, error = $3, summary = coalesce($4, summary), progress = coalesce($5, progress),
                 token = null, expires_at = null, finished_at = now()
           where id = $1 and status in ('queued','running') returning *",
-        &[Some(turn_id), Some(finish.status), finish.error, finish.summary, finish.progress],
+        &[Some(turn_id), Some(finish.status.as_str()), finish.error, finish.summary, finish.progress],
     )
     .await?;
     if let Some(turn) = &turn {
