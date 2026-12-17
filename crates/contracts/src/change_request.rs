@@ -66,10 +66,6 @@ pub enum ChangeRequestReadiness {
     Unknown,
 }
 
-pub fn is_change_request_draft(change: Option<&ChangeRequestStatus>) -> bool {
-    change.is_some_and(|change| is_draft_state(change.draft == Some(true), &change.mergeable_state))
-}
-
 fn is_draft_state(draft: bool, mergeable_state: &str) -> bool {
     draft || mergeable_state.to_lowercase() == "draft"
 }
@@ -102,10 +98,6 @@ pub fn change_request_readiness(change: Option<&ChangeRequestStatus>) -> ChangeR
         Some(change) => readiness_of(change.merged, change.draft == Some(true), change.mergeable, &change.mergeable_state),
         None => ChangeRequestReadiness::Unknown,
     }
-}
-
-pub fn is_change_request_mergeable(change: Option<&ChangeRequestStatus>) -> bool {
-    change_request_readiness(change) == ChangeRequestReadiness::Ready
 }
 
 pub fn change_request_blocker(change: Option<&ChangeRequestStatus>, noun: &str) -> Option<String> {

@@ -37,11 +37,6 @@ impl PathField {
         &self.input
     }
 
-    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        self.disabled = disabled;
-        cx.notify();
-    }
-
     fn dropped_folder(paths: &[PathBuf]) -> Option<PathBuf> {
         paths
             .iter()

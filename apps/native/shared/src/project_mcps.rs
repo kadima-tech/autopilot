@@ -136,10 +136,6 @@ impl ProjectMcp {
         }
     }
 
-    pub fn can_use(&self, agent: &str) -> bool {
-        self.access.iter().any(|granted| granted == agent)
-    }
-
     pub fn sign_in_line(&self) -> &'static str {
         if self.signed_in() {
             "Signed in. The sign-in is renewed automatically before it expires."

@@ -1,7 +1,5 @@
-import { CONTRACTS_SOURCE, contracts } from "./contracts";
+import { contracts } from "./contracts";
 import { code, table } from "./markdown";
-
-export const STREAM_SOURCE = `${CONTRACTS_SOURCE}/stream.rs`;
 
 export function renderStreamRegion(): string {
   return table(

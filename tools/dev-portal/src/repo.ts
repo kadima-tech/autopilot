@@ -69,7 +69,3 @@ export function folders(dir: string): string[] {
     .map((entry) => `${dir}/${entry.name}`)
     .sort();
 }
-
-export function isTestFile(file: string): boolean {
-  return /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)(test-support|testing|test-setup)\.ts$/.test(file) || /\.fixture\.ts$/.test(file);
-}

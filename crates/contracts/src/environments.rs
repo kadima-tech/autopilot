@@ -431,10 +431,6 @@ pub fn release_confirmation_issue(input: &ReleaseConfirmationInput) -> Option<St
     None
 }
 
-pub fn release_blocked(blockers: &[EnvironmentBlocker]) -> bool {
-    !blockers.is_empty()
-}
-
 pub fn sort_releases(releases: &mut [ReleaseView]) {
     releases.sort_by(|a, b| {
         if a.created_at == b.created_at {

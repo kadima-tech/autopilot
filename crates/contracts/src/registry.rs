@@ -184,8 +184,6 @@ fn value<T: serde::Serialize>(value: T) -> serde_json::Value {
 
 macro_rules! constants {
     ($($name:literal => $value:expr),* $(,)?) => {
-        pub const CONSTANT_NAMES: &[&str] = &[$($name),*];
-
         pub fn constant(name: &str) -> Option<serde_json::Value> {
             match name {
                 $($name => Some(value($value)),)*

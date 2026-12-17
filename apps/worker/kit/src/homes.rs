@@ -22,12 +22,6 @@ pub async fn session_home(ctx: &AdapterContext, name: &str) -> anyhow::Result<Pa
     Ok(dir)
 }
 
-pub async fn state_home(worktree: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    let home = absolute_git_dir(worktree).await?.join("autopilot").join(name);
-    tokio::fs::create_dir_all(&home).await?;
-    Ok(home)
-}
-
 pub async fn run_dir(ctx_worktree: &Path, scratch: bool) -> anyhow::Result<PathBuf> {
     if scratch {
         Ok(ctx_worktree.join(".autopilot"))
