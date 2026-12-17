@@ -13,7 +13,7 @@ pub const MAX_AUTO_CONTINUES: i64 = 3;
 const RESET_GRACE_MS: i64 = 60_000;
 const UNKNOWN_RESET_BACKOFF_MS: i64 = 30 * 60_000;
 const CREDIT_LIMIT: &str = "credit balance";
-const OWN_SIGN_IN_LABEL: &str = "Harness sign-in";
+use crate::domain::credential_broker::OWN_SIGN_IN_LABEL;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Exhaustion {

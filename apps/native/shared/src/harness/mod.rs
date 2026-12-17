@@ -20,7 +20,7 @@ pub use selection::{
 use crate::api::Harness;
 
 pub use autopilot_contracts::harness::HARNESS_DEFAULT_MODEL;
-pub const SCRIPTED: &str = "scripted";
+pub use autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER as SCRIPTED;
 
 pub fn is_harness_default_model(value: &str) -> bool {
     autopilot_contracts::harness::is_harness_default_model(Some(value))

@@ -28,7 +28,7 @@ use crate::domain::{accounts, applications};
 use crate::stream;
 
 const SUPERSEDED_PAUSE_REASON: &str = "Superseded by a later run on this workstream.";
-const MAX_AUTO_CONTINUES: i64 = 3;
+use crate::domain::usage_limit::MAX_AUTO_CONTINUES;
 
 #[derive(Default)]
 pub struct RoutingContext {
@@ -114,7 +114,7 @@ pub async fn choose_routing(
 async fn apply_model_routing(db: &PgPool, resolved: &HarnessResolution, policy: &ProjectHarnessPolicy, context: &RoutingContext) -> RoutingDecision {
     let adapter = resolved.adapter.as_str();
     let requested = resolved.model_source == ModelSource::Request;
-    if adapter == "scripted" {
+    if adapter == autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER {
         let reason = "the scripted adapter is deterministic and does not use a model".to_string();
         return RoutingDecision::via(resolved, reason, if requested { "explicit" } else { "off" }, if requested { "explicit" } else { "default" });
     }
@@ -699,9 +699,9 @@ async fn start_continuation_as_owner(db: &PgPool, workstream_id: &str, text: &st
                 None => imported.get("model").and_then(Value::as_str).map(str::to_string),
             }
             .filter(|model| !model.is_empty());
-            let adapter = previous_adapter.unwrap_or_else(|| "scripted".into());
+            let adapter = previous_adapter.unwrap_or_else(|| autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER.into());
             if project_allows_harness(&policy, &adapter) {
-                let scripted = adapter == "scripted";
+                let scripted = adapter == autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER;
                 let model = previous_model.or_else(|| scripted.then(|| "scripted/deterministic".to_string()));
                 let (model_reason, mode) = if scripted {
                     ("the scripted adapter is deterministic and does not use a model", "off")

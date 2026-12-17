@@ -28,7 +28,7 @@ use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, vo
 
 pub const SUPERVISOR: &str = "supervisor";
 pub const BUSY: &str = "The supervisor is routing your message.";
-const STOPPED: &str = "Stopped by user";
+use crate::domain::chat_engine::STOPPED;
 const RECOVERED: &str = "The platform restarted while the supervisor was responding. Ask again.";
 const EXPIRED: &str = "Supervisor runtime stopped heartbeating. Ask again.";
 const NO_AGENT: &str = "No usable supervisor agent is available. Showing the sourced portfolio report instead.";

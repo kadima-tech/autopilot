@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 
-export const UPDATE_EXIT_CODE = 75;
+export const RESTART_EXIT_CODE = 75;
 export const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
 function git(root, args) {

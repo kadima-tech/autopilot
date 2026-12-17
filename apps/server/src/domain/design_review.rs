@@ -74,7 +74,7 @@ pub async fn load_design_capabilities(db: &PgPool, project_id: &str) -> anyhow::
         if let Some(Value::Array(adapters)) = caps.get("adapters") {
             for adapter in adapters {
                 let value = js::trim(&js::to_string(Some(adapter)).unwrap_or_default()).to_string();
-                if !value.is_empty() && value != "scripted" {
+                if !value.is_empty() && value != autopilot_contracts::worker_protocol::SCRIPTED_ADAPTER {
                     ready.insert(value);
                 }
             }

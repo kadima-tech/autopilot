@@ -3,7 +3,7 @@ use sqlx::{PgPool, Row};
 use crate::domain::agent_tools::{active_run_for_token, text_field};
 use crate::plugin_host::ToolCaller;
 
-const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
+use crate::domain::tool_approvals::PLANNING_SURFACES;
 
 fn conversation_tool_role(kind: Option<&str>) -> &'static str {
     match kind {

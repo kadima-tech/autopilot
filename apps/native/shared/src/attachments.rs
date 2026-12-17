@@ -1,9 +1,7 @@
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub const MAX_ATTACHMENTS: usize = 6;
-pub const MAX_ATTACHMENT_BYTES: usize = 6 * 1024 * 1024;
-pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+pub use autopilot_contracts::attachments::{MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {

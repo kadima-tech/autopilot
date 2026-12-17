@@ -6,7 +6,10 @@ use crate::present::plural;
 pub use autopilot_contracts::bug_report::{
     BugReportCallerKind as CallerKind, BugReportComputer as Computer,
     BugReportComputerRuntime as ComputerRuntime, BugReportEarlierAttempt as EarlierAttempt,
-    BugReportFailingCall as FailingCall, BUG_REPORT_MAX_EARLIER as MAX_EARLIER,
+    BugReportFailingCall as FailingCall, BUG_REPORT_MAX_DESCRIPTION as MAX_DESCRIPTION,
+    BUG_REPORT_MAX_EARLIER as MAX_EARLIER, BUG_REPORT_MAX_ERRORS as MAX_ERRORS,
+    BUG_REPORT_MAX_ERROR_MESSAGE as MAX_MESSAGE, BUG_REPORT_MAX_SCREENSHOT_BYTES as MAX_SCREENSHOT_BYTES,
+    BUG_REPORT_MAX_TITLE as MAX_TITLE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -27,11 +30,6 @@ pub const REPORT_CALL: &str = "Report";
 pub const REPORT_CALL_HINT: &str = "Report this failed call as a bug";
 pub const DRY_RUN: &str =
     "Dry run: nothing was filed on GitHub. This is the issue that would have been created.";
-pub const MAX_TITLE: usize = 200;
-pub const MAX_DESCRIPTION: usize = 20_000;
-pub const MAX_ERRORS: usize = 20;
-pub const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
-const MAX_MESSAGE: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

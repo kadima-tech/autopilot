@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::project_tasks::get_project_task_view;
 
-const DESIGN_MISSING: &str = "design_missing";
+use crate::domain::design_handoff::DESIGN_MISSING;
 
 fn fingerprint(ticket: &Value) -> String {
     let content = json!([ticket["title"], ticket["objective"], ticket["designSpec"].get("versionId").cloned().unwrap_or(Value::Null)]);

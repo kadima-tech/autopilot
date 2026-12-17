@@ -11,6 +11,14 @@ use crate::{contract, view};
 
 pub const WORKER_PROTOCOL_VERSION: i64 = 2;
 
+pub const HEARTBEAT_MS: u64 = 5000;
+
+pub const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
+
+pub const HARNESS_INSTALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(9 * 60);
+
+pub const SCRIPTED_ADAPTER: &str = "scripted";
+
 /// The lease purposes protocol v1 knew; a workstream run has none.
 #[contract]
 pub enum LeasePurpose {

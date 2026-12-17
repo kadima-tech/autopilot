@@ -9,7 +9,7 @@ use sqlx::PgPool;
 
 use crate::state::AppState;
 
-pub const MACHINE_HEADER: &str = "x-autopilot-machine";
+pub use autopilot_contracts::computers::MACHINE_HEADER;
 const KEY: &str = "client.user_machine";
 const REFRESH: Duration = Duration::from_secs(60);
 

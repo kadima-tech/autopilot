@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use autopilot_contracts::database::seed_project;
 use autopilot_worker_kit::env::{raw_var, var, INSIDE_RUN_ENV};
 use autopilot_worker_kit::paths::home_dir;
 
@@ -13,16 +14,15 @@ pub struct Config {
     pub force_git: bool,
 }
 
-pub const HEARTBEAT_MS: u64 = 5000;
 pub const HARNESS_RESCAN_MS: u64 = 45_000;
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let control_url = raw_var("CONTROL_URL").unwrap_or_else(|| "ws://127.0.0.1:3001/api/worker".into());
-        let runtime_id = raw_var("RUNTIME_ID").unwrap_or_else(|| "rt_local".into());
+        let runtime_id = raw_var("RUNTIME_ID").unwrap_or_else(|| seed_project().runtime.id.clone());
         let token = match raw_var("RUNTIME_TOKEN_FILE") {
             Some(file) => std::fs::read_to_string(&file).map_err(|err| anyhow::anyhow!("could not read RUNTIME_TOKEN_FILE {file}: {err}"))?.trim().to_owned(),
-            None => raw_var("RUNTIME_TOKEN").unwrap_or_else(|| "dev-local-token".into()),
+            None => raw_var("RUNTIME_TOKEN").unwrap_or_else(|| seed_project().runtime.token.clone()),
         };
         let max_concurrent = raw_var("AUTOPILOT_MAX_CONCURRENT_RUNS").and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v.floor() as i64).unwrap_or(0);
         let data_dir = data_dir(

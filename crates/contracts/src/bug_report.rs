@@ -1,5 +1,8 @@
 use crate::{contract, view};
 
+pub const BUG_REPORT_MAX_TITLE: usize = 200;
+pub const BUG_REPORT_MAX_DESCRIPTION: usize = 20_000;
+pub const BUG_REPORT_MAX_ERROR_MESSAGE: usize = 2000;
 pub const BUG_REPORT_MAX_ERRORS: usize = 20;
 pub const BUG_REPORT_MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 pub const BUG_REPORT_LABEL: &str = "bug";
@@ -47,7 +50,7 @@ pub struct BugReportClientError {
     #[contract(max = 40)]
     pub at: String,
     pub kind: BugReportErrorKind,
-    #[contract(max = 2000)]
+    #[contract(max = BUG_REPORT_MAX_ERROR_MESSAGE)]
     pub message: String,
     #[contract(max = 4000)]
     pub stack: Option<String>,
@@ -227,9 +230,9 @@ pub struct BugReportContext {
 
 #[contract]
 pub struct BugReportRequest {
-    #[contract(trim, min(1, "A title is required"), max = 200)]
+    #[contract(trim, min(1, "A title is required"), max = BUG_REPORT_MAX_TITLE)]
     pub title: String,
-    #[contract(max = 20_000, default)]
+    #[contract(max = BUG_REPORT_MAX_DESCRIPTION, default)]
     pub description: String,
     pub context: BugReportContext,
     #[contract(regex("^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", "", "The screenshot must be a PNG, JPEG or WebP data URL"))]

@@ -10,7 +10,7 @@ use autopilot_contracts::worker::{
     CredentialsReport, HarnessInstallResult, HelloOk, Lease, ModelsRefreshResult, SandboxInstallResult, VaultDelivery, WorkerCapabilities, WorkerHello,
     WorkerToControl, WorkspaceProbe,
 };
-use autopilot_contracts::worker_protocol::{WorkspaceTransport, WORKER_PROTOCOL_VERSION};
+use autopilot_contracts::worker_protocol::{WorkspaceTransport, DUPLICATE_RUNTIME_CLOSE, SCRIPTED_ADAPTER, WORKER_PROTOCOL_VERSION};
 use autopilot_worker_kit::openshell::{detect_openshell, sandbox_signature};
 use futures::{SinkExt, StreamExt};
 use indexmap::IndexMap;
@@ -72,7 +72,7 @@ async fn scan(shared: &Shared, force: bool, model_only: Option<&str>) -> Scan {
 }
 
 fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
-    let mut adapters = vec!["scripted".to_owned()];
+    let mut adapters = vec![SCRIPTED_ADAPTER.to_owned()];
     for adapter in usable_adapters(&scan.harnesses) {
         if crate::registry::harness(&adapter).is_some() && !adapters.contains(&adapter) {
             adapters.push(adapter);
@@ -493,7 +493,6 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
 
 const RECONNECT: Duration = Duration::from_secs(2);
 const RECONNECT_DUPLICATE: Duration = Duration::from_secs(60);
-const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
 
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
