@@ -1,4 +1,3 @@
-# Search palette: open with cmd-k, find the seeded project, open it.
 {"wait": 3000}
 {"keys": "cmd-k"}
 {"wait": 800}

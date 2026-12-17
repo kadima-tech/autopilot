@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// Drives a disposable Autopilot instance for verification: a private control plane
-// (and optionally a worker) plus the native app, each with its own data, state and port.
-//
-//   verify.mjs up <name> [--port N] [--worker]     foreground; run it in the background
-//   verify.mjs doctor <name>                       read-only: is this instance worth driving?
-//   verify.mjs api <name> <METHOD> <path> [json]   one HTTP call, body printed, exit 1 on >= 400
-//   verify.mjs command <name> <type> [payload]     POST /api/commands, result printed
-//   verify.mjs shot <name> <file.png> [app flags]  one native capture, then the app exits
-//   verify.mjs drive <name> <steps.jsonl>          a scripted native session (see SKILL.md)
-//   verify.mjs down <name>                         stop what `up` started, delete its data
-//
-// Instance state lives in .data-verify/<name>/; evidence in .data-verify-evidence/<name>/,
-// which `down` never touches. Both match .gitignore's `.data-*/`.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -25,8 +12,19 @@ function die(message) {
   process.exit(1);
 }
 
+const USAGE = `Drives a disposable Autopilot instance: a private control plane (and optionally a worker)
+plus the native app, each with its own data, state and port. Instructions: .claude/skills/verify/SKILL.md
+
+  verify.mjs up <name> [--port N] [--worker]     foreground; run it in the background
+  verify.mjs doctor <name>                       read-only: is this instance worth driving?
+  verify.mjs api <name> <METHOD> <path> [json]   one HTTP call, body printed, exit 1 on >= 400
+  verify.mjs command <name> <type> [payload]     POST /api/commands, result printed
+  verify.mjs shot <name> <file.png> [app flags]  one native capture, then the app exits
+  verify.mjs drive <name> <steps.jsonl>          a scripted native session
+  verify.mjs down <name>                         stop what \`up\` started, delete its data`;
+
 if (!verb || verb === "-h" || verb === "--help") {
-  console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  console.log(USAGE);
   process.exit(0);
 }
 if (!name || !/^[a-z0-9][a-z0-9-]{0,30}$/.test(name)) die("give an instance name: lowercase letters, digits and dashes");
@@ -62,9 +60,7 @@ async function call(m, method, route, body) {
   let json = null;
   try {
     json = JSON.parse(text);
-  } catch {
-    /* not JSON */
-  }
+  } catch {}
   return { status: response.status, json, text };
 }
 
@@ -81,12 +77,37 @@ async function waitFor(check, timeoutMs, what) {
   while (Date.now() < deadline) {
     try {
       if (await check()) return;
-    } catch {
-      /* not yet */
-    }
+    } catch {}
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`${what} did not happen within ${timeoutMs / 1000}s`);
+}
+
+const runtimeId = () => `rt_verify_${name.replace(/-/g, "_")}`;
+
+function stackEnvIsolatedFromUserAndMain(port, dataDir) {
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    DATA_DIR: dataDir,
+    RUNTIME_ID: runtimeId(),
+    AUTOPILOT_WORKER_AUTO_UPDATE: "0",
+    AUTOPILOT_RUNTIME_KEY_DIR: path.join(instance, "runtime-identity"),
+    AUTOPILOT_RUNTIME_KEY_STORE: "file",
+  };
+  delete env.AUTOPILOT_API_TOKEN;
+  delete env.AUTOPILOT_API_URL;
+  delete env.AUTOPILOT_REMOTE_URL;
+  return env;
+}
+
+function startDevStackAsItsParent(env) {
+  return spawn(process.execPath, [path.join(root, "scripts/dev.mjs")], { cwd: root, env, stdio: "inherit", detached: true });
+}
+
+function startServerOnly(env) {
+  cargoBuild(["autopilot-server"]);
+  return spawn(bin("autopilot-server"), [], { cwd: root, env, stdio: "inherit", detached: true });
 }
 
 async function up() {
@@ -103,38 +124,15 @@ async function up() {
   const dataDir = path.join(instance, "data");
   const api = `http://127.0.0.1:${port}`;
 
-  // The worker would otherwise follow main (git pull/reset of this checkout), share this
-  // machine's runtime id and keychain identity, and read the repo's .env.
-  const env = {
-    ...process.env,
-    PORT: String(port),
-    DATA_DIR: dataDir,
-    RUNTIME_ID: `rt_verify_${name.replace(/-/g, "_")}`,
-    AUTOPILOT_WORKER_AUTO_UPDATE: "0",
-    AUTOPILOT_RUNTIME_KEY_DIR: path.join(instance, "runtime-identity"),
-    AUTOPILOT_RUNTIME_KEY_STORE: "file",
-  };
-  delete env.AUTOPILOT_API_TOKEN;
-  delete env.AUTOPILOT_API_URL;
-  delete env.AUTOPILOT_REMOTE_URL;
-
-  let child;
-  if (withWorker) {
-    // dev.mjs builds the server and worker itself and stops if its parent exits: this process stays as that parent.
-    child = spawn(process.execPath, [path.join(root, "scripts/dev.mjs")], { cwd: root, env, stdio: "inherit", detached: true });
-  } else {
-    cargoBuild(["autopilot-server"]);
-    child = spawn(bin("autopilot-server"), [], { cwd: root, env, stdio: "inherit", detached: true });
-  }
+  const env = stackEnvIsolatedFromUserAndMain(port, dataDir);
+  const child = withWorker ? startDevStackAsItsParent(env) : startServerOnly(env);
   const record = { name, pid: process.pid, child: child.pid, api, port, dataDir, worker: withWorker, commit: head(), started: new Date().toISOString() };
   writeFileSync(metaFile, JSON.stringify(record, null, 2));
 
   const stop = (signal) => {
     try {
       process.kill(-child.pid, "SIGTERM");
-    } catch {
-      /* gone */
-    }
+    } catch {}
     setTimeout(() => process.exit(signal ? 0 : 1), 3000).unref();
   };
   process.on("SIGTERM", () => stop(true));
@@ -145,7 +143,6 @@ async function up() {
   });
 
   try {
-    // Usable, not just listening: the first boot seeds a project, and the snapshot must show it.
     await waitFor(async () => (await call(record, "GET", "/api/health")).status === 200, 300_000, "the API answering /api/health");
     await waitFor(async () => {
       const projects = (await call(record, "GET", "/api/projects")).json;
@@ -156,8 +153,8 @@ async function up() {
       await waitFor(async () => {
         const runtimes = (await call(record, "GET", "/api/runtimes")).json;
         const list = Array.isArray(runtimes) ? runtimes : runtimes?.runtimes ?? [];
-        return list.some((r) => r.id === env.RUNTIME_ID && r.status === "online");
-      }, 600_000, `the worker ${env.RUNTIME_ID} coming online`);
+        return list.some((r) => r.id === runtimeId() && r.status === "online");
+      }, 600_000, `the worker ${runtimeId()} coming online`);
     }
   } catch (error) {
     console.error(`verify: ${error.message}`);
@@ -185,7 +182,7 @@ async function doctor() {
   if (m.worker) {
     const runtimes = (await call(m, "GET", "/api/runtimes").catch(() => ({ json: null }))).json;
     const rlist = Array.isArray(runtimes) ? runtimes : runtimes?.runtimes ?? [];
-    const self = rlist.find((r) => r.id === `rt_verify_${name.replace(/-/g, "_")}`);
+    const self = rlist.find((r) => r.id === runtimeId());
     if (self?.status !== "online") problems.push(`the instance's worker is ${self?.status ?? "not registered"}`);
   }
   console.log(JSON.stringify({ instance: name, api: m.api, pid: m.pid, worker: m.worker, commit: m.commit.slice(0, 8), dataDir: m.dataDir, projects: list.map((p) => `${p.id} ${p.name}`), evidence }, null, 2));
@@ -219,14 +216,13 @@ function nativeBinary() {
   return bin("autopilot-engineering");
 }
 
-/** The app with its own state file and support dir, so the user's own window state, caches and plugins stay out. */
-function nativeEnv(m, extra = {}) {
+function appEnvKeepingUserStateOut(m, extra = {}) {
   const env = { ...process.env, AUTOPILOT_NATIVE_SUPPORT_DIR: path.join(instance, "native-support"), ...extra };
   delete env.AUTOPILOT_API_TOKEN;
   delete env.AUTOPILOT_API_URL;
   return env;
 }
-const nativeArgs = (m) => ["--api", m.api, "--state", path.join(instance, "native-state.json")];
+const appArgsKeepingUserStateOut = (m) => ["--api", m.api, "--state", path.join(instance, "native-state.json")];
 
 function evidencePath(file) {
   mkdirSync(evidence, { recursive: true });
@@ -240,9 +236,9 @@ function shot() {
   const out = evidencePath(file);
   const binary = nativeBinary();
   const delay = flags.includes("--capture-delay-ms") ? [] : ["--capture-delay-ms", "4000"];
-  const result = spawnSync(binary, [...nativeArgs(m), ...flags, "--capture", out, ...delay, "--exit-after-capture", "--capture-hidden"], {
+  const result = spawnSync(binary, [...appArgsKeepingUserStateOut(m), ...flags, "--capture", out, ...delay, "--exit-after-capture", "--capture-hidden"], {
     cwd: root,
-    env: nativeEnv(m),
+    env: appEnvKeepingUserStateOut(m),
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -255,14 +251,16 @@ function shot() {
   console.log(out);
 }
 
-// steps.jsonl: one JSON object per line.
-//   {"wait": 1500}                         sleep
-//   {"show": "planning"} / {"show": "engineering", "workstream": "ws_…"}
-//   {"keys": "cmd-shift-m"}                GPUI keystrokes
-//   {"text": "hello"}                      typed text
-//   {"click": [x, y]} / {"scroll": [x, y, dy]} / {"drag": [x, y, toX, toY]}   window points; last resort
-//   {"capture": "name.png"}                PNG into the evidence directory
-//   {"api": ["GET", "/api/note-captures"], "save": "captures.json"}   read state mid-session
+const testInput = (input) => ({ type: "test-input", input });
+const CONTROL_STEPS = {
+  show: (s) => ({ type: "show", route: { screen: s.show, ...(s.workstream ? { workstreamId: s.workstream } : {}) } }),
+  keys: (s) => testInput({ kind: "keys", keys: s.keys }),
+  text: (s) => testInput({ kind: "text", text: s.text }),
+  click: ({ click: [x, y] }) => testInput({ kind: "click", x, y }),
+  scroll: ({ scroll: [x, y, dy] }) => testInput({ kind: "scroll", x, y, dy }),
+  drag: ({ drag: [x, y, to_x, to_y] }) => testInput({ kind: "drag", x, y, to_x, to_y }),
+};
+
 async function drive() {
   const m = requireInstance();
   const [stepsFile, ...flags] = rest;
@@ -270,9 +268,9 @@ async function drive() {
   const steps = readFileSync(stepsFile, "utf8").split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).map((l) => JSON.parse(l));
   const binary = nativeBinary();
   mkdirSync(evidence, { recursive: true });
-  const app = spawn(binary, [...nativeArgs(m), "--control", ...flags], {
+  const app = spawn(binary, [...appArgsKeepingUserStateOut(m), "--control", ...flags], {
     cwd: root,
-    env: nativeEnv(m, { AUTOPILOT_NATIVE_TEST_INPUT: "1" }),
+    env: appEnvKeepingUserStateOut(m, { AUTOPILOT_NATIVE_TEST_INPUT: "1" }),
     stdio: ["pipe", "pipe", "pipe"],
   });
   const transcript = [];
@@ -316,13 +314,9 @@ async function drive() {
 
   let failed = null;
   for (const step of steps) {
+    const message = Object.keys(CONTROL_STEPS).find((kind) => kind in step);
     if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
-    else if (step.show) send({ type: "show", route: { screen: step.show, ...(step.workstream ? { workstreamId: step.workstream } : {}) } });
-    else if (step.keys) send({ type: "test-input", input: { kind: "keys", keys: step.keys } });
-    else if (step.text !== undefined) send({ type: "test-input", input: { kind: "text", text: step.text } });
-    else if (step.click) send({ type: "test-input", input: { kind: "click", x: step.click[0], y: step.click[1] } });
-    else if (step.scroll) send({ type: "test-input", input: { kind: "scroll", x: step.scroll[0], y: step.scroll[1], dy: step.scroll[2] } });
-    else if (step.drag) send({ type: "test-input", input: { kind: "drag", x: step.drag[0], y: step.drag[1], to_x: step.drag[2], to_y: step.drag[3] } });
+    else if (message) send(CONTROL_STEPS[message](step));
     else if (step.capture) {
       const out = evidencePath(step.capture);
       rmSync(out, { force: true });
@@ -359,26 +353,19 @@ async function down() {
   if (m && alive(m.pid)) {
     process.kill(m.pid, "SIGTERM");
     await waitFor(async () => !alive(m.pid), 30_000, `instance pid ${m.pid} exiting`).catch(() => {
-      // Only what this instance started: its supervisor and the child's process group.
       try {
         process.kill(-m.child, "SIGKILL");
-      } catch {
-        /* gone */
-      }
+      } catch {}
       try {
         process.kill(m.pid, "SIGKILL");
-      } catch {
-        /* gone */
-      }
+      } catch {}
     });
   }
   if (m) {
     try {
       process.kill(-m.child, 0);
       process.kill(-m.child, "SIGKILL");
-    } catch {
-      /* group already gone */
-    }
+    } catch {}
   }
   rmSync(instance, { recursive: true, force: true });
   const kept = existsSync(evidence) ? readdirSync(evidence) : [];

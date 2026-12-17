@@ -1,4 +1,3 @@
-# New task: open with cmd-n on Engineering, type a title, submit with cmd-enter (plain enter does not submit), read the workstream back.
 {"wait": 3000}
 {"show": "engineering"}
 {"wait": 1500}

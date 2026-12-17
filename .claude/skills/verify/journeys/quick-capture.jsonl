@@ -1,4 +1,3 @@
-# Quick capture: open it from the keyboard, type a note, file it, read it back from the API.
 {"wait": 3000}
 {"api": ["GET", "/api/note-captures"], "save": "quick-capture.before.json"}
 {"keys": "cmd-shift-m"}
