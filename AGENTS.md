@@ -116,8 +116,7 @@ with its doc comments, is exported as JSON Schema to
   which entries moved.
 - Validated input is a `#[contract]` struct or enum: field rules
   (`trim`, `min`, `max`, `default`, `nullable`, …) give it a zod-compatible
-  schema with zod's own issue messages; a `rest` field keeps unknown keys
-  (`z.looseObject`). Read models are `#[view]`.
+  schema with zod's own issue messages; a `rest` field keeps unknown keys. Read models are `#[view]`.
 - Long texts and tables (prompts, rules, skill packs) are read from the
   frozen constants, and the built-in plugins and layout from
   `workspace.defaults.json`, so they exist once. Harnesses are plugins: the

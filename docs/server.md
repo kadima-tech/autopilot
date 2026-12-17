@@ -1064,7 +1064,7 @@ breadth.
 - **Node turns** (`domain/node_turns.rs`): dispatch selects the oldest
   queued `node_turns` row a plugin in effect handles
   (`PluginHost::handles_turns`) and counts running ones against the slot;
-  the server leases it (`node_turns::claim_turn`, a port of `claimTurn`: the
+  the server leases it (`node_turns::claim_turn`: the
   account through `check_harness_access`, the credential for this runtime or
   the turn's `waiting` reason, the claim, the billing and broker capability
   through `credential_broker::bill_turn` on its `node_turns` row, the chat
