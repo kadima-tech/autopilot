@@ -648,9 +648,10 @@ impl EnvironmentDialog {
         };
         window.focus(&focus);
 
-        let mut inputs = Vec::new();
-        inputs.push(cx.observe(&confirm, |_, _, cx| cx.notify()));
-        inputs.push(cx.observe(&name, |_, _, cx| cx.notify()));
+        let inputs = vec![
+            cx.observe(&confirm, |_, _, cx| cx.notify()),
+            cx.observe(&name, |_, _, cx| cx.notify()),
+        ];
 
         Self {
             client,

@@ -29,6 +29,13 @@ pub struct Reads {
     pub newest: Reader,
 }
 
+pub struct Live<'a> {
+    pub scroll: &'a ScrollHandle,
+    pub status: Option<&'a Entity<StatusClock>>,
+    pub arrivals: &'a Arrivals,
+    pub reads: Reads,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusFace(pub StatusFacts);
 
@@ -116,13 +123,16 @@ fn empty_state(model: &ChatViewModel, reload: Reader) -> AnyElement {
 pub fn render(
     model: &ChatViewModel,
     ctx: &WidgetCx,
-    scroll: &ScrollHandle,
-    status: Option<&Entity<StatusClock>>,
-    arrivals: &Arrivals,
-    reads: Reads,
+    live: Live,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Live {
+        scroll,
+        status,
+        arrivals,
+        reads,
+    } = live;
     if model.entries.is_empty() {
         return empty_state(model, reads.newest);
     }

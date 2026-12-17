@@ -844,9 +844,11 @@ mod tests {
     #[test]
     fn a_long_page_stretches_its_frame_to_show_all_of_it() {
         let page = |w: f64, h: f64| {
-            let mut frame = Frame::default();
-            frame.kind = "design".into();
-            frame.height_for(Some((w, h)))
+            Frame {
+                kind: "design".into(),
+                ..Frame::default()
+            }
+            .height_for(Some((w, h)))
         };
         assert_eq!(page(1280., 960.), FRAME_H);
         assert_eq!(page(1320., 600.), FRAME_H);
