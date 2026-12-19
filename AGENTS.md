@@ -209,6 +209,11 @@ generated from and checked against this code.
   a route answers on purpose: re-record (`PARITY_RECORD=rust cargo nextest
   run -p autopilot-server --test parity_<area>`) and review the fixture diff
   (`docs/server.md`, "Changing a route").
+  Each test starts an embedded Postgres, or, with `DATABASE_URL` set, gets
+  its own schema in that database, dropped when it closes. A workstream gets
+  `DATABASE_URL` from `docker-compose.yml`'s `postgres` (`x-autopilot: true`),
+  so the tests also run where a sandbox denies the embedded engine's SysV
+  semaphores (`semctl ... Operation not permitted`).
 - Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the

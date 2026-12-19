@@ -515,7 +515,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn docker_two_workstreams_share_one_container_and_cannot_see_each_others_data() {
+    async fn docker_two_workstreams_share_this_repositorys_postgres_and_cannot_see_each_others_data() {
         if std::env::var("AUTOPILOT_DOCKER_TESTS").as_deref() != Ok("1") {
             eprintln!("skipped: set AUTOPILOT_DOCKER_TESTS=1 to run against Docker");
             return;
@@ -523,11 +523,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("autopilot-services-docker-{}", std::process::id()));
         let checkout = root.join("checkout");
         std::fs::create_dir_all(&checkout).unwrap();
-        std::fs::write(
-            checkout.join("docker-compose.yml"),
-            "services:\n  db:\n    image: postgres:17-alpine\n    environment:\n      POSTGRES_PASSWORD: dev\n    ports: ['5432:5432']\n    volumes: ['pgdata:/var/lib/postgresql/data']\n    x-autopilot: true\nvolumes:\n  pgdata: {}\n",
-        )
-        .unwrap();
+        std::fs::write(checkout.join("docker-compose.yml"), include_str!("../../../../docker-compose.yml")).unwrap();
         let reports: Arc<Mutex<Vec<ProjectServicesView>>> = Arc::default();
         let seen = reports.clone();
         init(&root, move |view| seen.lock().unwrap().push(view));
@@ -539,7 +535,7 @@ mod tests {
         let (url_a, url_b) = (url(&a), url(&b));
         assert!(url_a.contains("/ap_ws_a") && url_b.contains("/ap_ws_b") && url_a != url_b, "{:?}", a.note);
         let docker = Docker::installed().unwrap();
-        let container = container_name(&project, "db", None);
+        let container = container_name(&project, "postgres", None);
         assert_eq!(docker.running_services().await.iter().filter(|name| name.contains(&docker::tests_project_part(&project))).count(), 1, "one container for both");
         let psql = |url: String, sql: &str| {
             let inside = url.rsplit_once('@').map(|(creds, rest)| format!("{creds}@127.0.0.1:5432/{}", rest.rsplit_once('/').unwrap().1)).unwrap();
@@ -565,7 +561,7 @@ mod tests {
         assert_eq!(docker.state(&container).await, Some(false), "stopped once no run holds it");
         assert_eq!(reports.lock().unwrap().last().unwrap().services[0].state, ServiceState::Stopped);
         docker.remove(&container).await;
-        docker.remove_volume(&engine::volume_name(&container, "pgdata")).await;
+        docker.remove_volume(&engine::volume_name(&container, "autopilot-pgdata")).await;
         docker.cli_for_tests(&["network", "rm", &network_name(&project)]).await;
         let _ = std::fs::remove_dir_all(root);
     }

@@ -43,7 +43,7 @@ async fn default_profile_and_upgrade_preserve_identity() {
             "active".into()
         )
     );
-    let columns: Vec<(String, String, String)> = sqlx::query_as("select table_name, is_nullable, column_default from information_schema.columns where column_name = 'owner_profile_id' and table_schema = 'public' and table_name <> 'profile_settings' order by table_name").fetch_all(&pool).await.unwrap();
+    let columns: Vec<(String, String, String)> = sqlx::query_as("select table_name, is_nullable, column_default from information_schema.columns where column_name = 'owner_profile_id' and table_schema = current_schema() and table_name <> 'profile_settings' order by table_name").fetch_all(&pool).await.unwrap();
     let mut expected = OWNED.to_vec();
     expected.sort();
     assert_eq!(

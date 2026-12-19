@@ -1,4 +1,4 @@
-//! macOS's temp cleaner can prune pglite-rs's unpacked runtime but leave its `.extracted` mark; such a runtime is removed so it unpacks again.
+//! macOS's temp cleaner can prune pglite-rs's unpacked runtime, with or without its `.extracted` mark; such a runtime is removed so it unpacks again.
 
 use std::path::{Path, PathBuf};
 
@@ -13,8 +13,13 @@ const REQUIRED: [&str; 6] = [
     "share/postgresql/information_schema.sql",
 ];
 
+/// pglite-rs renames a finished unpack into place, so an unmarked folder with files in it is a pruned one the crate cannot replace.
 pub fn is_pruned(runtime: &Path) -> bool {
-    runtime.join(".extracted").is_file() && REQUIRED.iter().any(|file| !runtime.join(file).is_file())
+    if runtime.join(".extracted").is_file() {
+        REQUIRED.iter().any(|file| !runtime.join(file).is_file())
+    } else {
+        std::fs::read_dir(runtime).is_ok_and(|mut entries| entries.next().is_some())
+    }
 }
 
 /// Runtime folder names carry an archive fingerprint only pglite-rs knows, so every one is checked.
@@ -61,5 +66,14 @@ mod tests {
         assert!(!is_pruned(runtime));
         std::fs::remove_file(runtime.join("share/postgresql/postgres.bki")).unwrap();
         assert!(is_pruned(runtime));
+    }
+
+    #[test]
+    fn an_unmarked_runtime_with_files_left_is_pruned() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
+        assert!(!is_pruned(&runtime), "a missing folder is the crate's to unpack");
+        std::fs::create_dir_all(runtime.join("bin")).unwrap();
+        assert!(is_pruned(&runtime), "the crate's rename cannot replace a folder with files in it");
     }
 }

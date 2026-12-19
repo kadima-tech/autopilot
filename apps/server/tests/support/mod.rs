@@ -143,15 +143,32 @@ impl Server {
 }
 
 
+/// The variable a workstream finds its own database in; when set, each test gets a schema there instead of an embedded Postgres.
+pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
+
+const SCHEMA_PREFIX: &str = "aptest_";
+
 pub struct Database {
     dir: tempfile::TempDir,
-    engine: pglite::PGlite,
+    backend: Backend,
     pub url: String,
+}
+
+enum Backend {
+    Embedded(pglite::PGlite),
+    Schema { server: String, schema: String },
 }
 
 impl Database {
     pub async fn open() -> Option<Database> {
         let dir = tempfile::tempdir().unwrap();
+        match std::env::var(DATABASE_URL_ENV).ok().filter(|url| !url.is_empty()) {
+            Some(server) => Some(Database::in_schema(dir, server).await),
+            None => Some(Database::embedded(dir).await),
+        }
+    }
+
+    async fn embedded(dir: tempfile::TempDir) -> Database {
         static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = OPENING.lock().await;
         autopilot_server::pglite_runtime::repair();
@@ -162,7 +179,24 @@ impl Database {
         .await
         .unwrap();
         let url = engine.unix_uri().await.unwrap();
-        Some(Database { dir, engine, url })
+        Database { dir, backend: Backend::Embedded(engine), url }
+    }
+
+    /// A workstream's login may not create databases, so each test gets its own schema and every connection's `search_path` points at it.
+    async fn in_schema(dir: tempfile::TempDir, server: String) -> Database {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        static SWEPT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        let admin = sqlx::PgPool::connect(&server).await.unwrap_or_else(|err| panic!("connecting to ${DATABASE_URL_ENV}: {err}"));
+        SWEPT.get_or_init(|| drop_abandoned_schemas(&admin)).await;
+        let mut random = [0u8; 4];
+        getrandom::getrandom(&mut random).unwrap();
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let schema = format!("{SCHEMA_PREFIX}{}_{count}_{:08x}", std::process::id(), u32::from_le_bytes(random));
+        sqlx::query(&format!("create schema {schema}")).execute(&admin).await.unwrap();
+        admin.close().await;
+        let mut url = url::Url::parse(&server).unwrap();
+        url.query_pairs_mut().append_pair("options", &format!("-c search_path={schema}"));
+        Database { dir, backend: Backend::Schema { server, schema }, url: url.to_string() }
     }
 
     pub fn data_dir(&self) -> PathBuf {
@@ -174,7 +208,25 @@ impl Database {
     }
 
     pub async fn close(self) {
-        self.engine.close().await.unwrap();
+        match self.backend {
+            Backend::Embedded(engine) => engine.close().await.unwrap(),
+            Backend::Schema { server, schema } => {
+                let admin = sqlx::PgPool::connect(&server).await.unwrap();
+                sqlx::query(&format!("drop schema if exists {schema} cascade")).execute(&admin).await.unwrap();
+                admin.close().await;
+            }
+        }
+    }
+}
+
+/// A test that never closed its database leaves its schema behind; once its process is gone the schema is dropped.
+async fn drop_abandoned_schemas(admin: &sqlx::PgPool) {
+    let schemas: Vec<String> = sqlx::query_scalar("select nspname::text from pg_namespace where starts_with(nspname, $1)").bind(SCHEMA_PREFIX).fetch_all(admin).await.unwrap();
+    for schema in schemas {
+        let pid = schema.trim_start_matches(SCHEMA_PREFIX).split('_').next().and_then(|pid| pid.parse::<i32>().ok());
+        if pid.is_some_and(|pid| pid != std::process::id() as i32 && !autopilot_server::lock::is_process_alive(pid)) {
+            sqlx::query(&format!("drop schema if exists {schema} cascade")).execute(admin).await.unwrap();
+        }
     }
 }
 
