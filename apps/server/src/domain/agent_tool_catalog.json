@@ -277,6 +277,13 @@
             "type": "string",
             "description": "For blocked: exactly what access is missing."
           },
+          "tried": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For blocked: each search, read or command tried before blocking, and what it returned. Required when the block is about a repository."
+          },
           "packages": {
             "type": "array",
             "description": "For split: at least two work packages and the risk each removes.",
@@ -366,6 +373,50 @@
                 "description": "The output that shows the failure."
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "name": "find_repository",
+      "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not. Returns candidates (exact matches first, with whether each is already linked) and what was searched.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/repo-find",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The repository's name, owner/name, or part of either."
+          }
+        }
+      }
+    },
+    {
+      "name": "request_repository_link",
+      "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository. The request counts as asked access for discovery.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/repo-link",
+      "input": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "The repository's owner/name, as the forge names it."
+          },
+          "forge": {
+            "type": "string",
+            "description": "The forge that has it, when the project has more than one."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the work needs it linked."
           }
         }
       }

@@ -134,6 +134,7 @@ pub mod tool_input;
 pub mod tool_approvals;
 pub mod tools;
 pub mod turn_store;
+pub mod unlinked_repos;
 pub mod usage;
 pub mod usage_limit;
 pub mod user_computer;

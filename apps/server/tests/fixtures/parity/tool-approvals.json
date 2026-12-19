@@ -1011,6 +1011,13 @@
               "summary": {
                 "description": "What was found.",
                 "type": "string"
+              },
+              "tried": {
+                "description": "For blocked: each search, read or command tried before blocking, and what it returned. Required when the block is about a repository.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -1020,6 +1027,50 @@
           },
           "method": "POST",
           "name": "record_discovery"
+        },
+        {
+          "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not. Returns candidates (exact matches first, with whether each is already linked) and what was searched.",
+          "endpoint": "/api/agent/tools/repo-find",
+          "input": {
+            "properties": {
+              "query": {
+                "description": "The repository's name, owner/name, or part of either.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "find_repository"
+        },
+        {
+          "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository. The request counts as asked access for discovery.",
+          "endpoint": "/api/agent/tools/repo-link",
+          "input": {
+            "properties": {
+              "forge": {
+                "description": "The forge that has it, when the project has more than one.",
+                "type": "string"
+              },
+              "reason": {
+                "description": "Why the work needs it linked.",
+                "type": "string"
+              },
+              "repo": {
+                "description": "The repository's owner/name, as the forge names it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "request_repository_link"
         },
         {
           "description": "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",

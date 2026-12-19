@@ -31219,6 +31219,300 @@
         "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
+    "/api/agent/tools/repo-find": {
+      "post": {
+        "summary": "Find a repository the work references",
+        "description": "Searches the repositories the project's forge accounts reach for one\nthe work references, linked or not (`autopilot repo find`), so a run\nreads it instead of stopping at its name. Every forge in effect that\nlists repositories is searched with the query as given and, for\nowner/name, by the name alone. A repository matches when its full name\nor description contains the query or every word of it. Exact matches\ncome first; each candidate says whether the project already links it.\n`tried` names each search and what it returned, so a blocker can say\nwhat was tried.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "description": "The repository's name, owner/name, a remote URL, or part of either."
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              },
+              "example": {
+                "query": "veed-sdk"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The candidates, what was searched, and a message for the agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        },
+                        "tried": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "repositories": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "forge": {
+                                "type": "string"
+                              },
+                              "fullName": {
+                                "type": "string"
+                              },
+                              "remoteUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "private": {
+                                "type": "boolean"
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "exact": {
+                                "type": "boolean"
+                              },
+                              "linkedAs": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "The project repository it is already linked as."
+                              }
+                            },
+                            "required": [
+                              "forge",
+                              "fullName",
+                              "private",
+                              "exact"
+                            ]
+                          }
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "query",
+                        "tried",
+                        "repositories",
+                        "truncated",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "query": "veed-sdk",
+                    "tried": [
+                      "GitHub search for \"veed-sdk\": 1 found"
+                    ],
+                    "repositories": [
+                      {
+                        "forge": "github",
+                        "fullName": "veedstudio/veed-public-sdk-generation",
+                        "remoteUrl": "https://github.com/veedstudio/veed-public-sdk-generation.git",
+                        "private": true,
+                        "description": "Builds and publishes the public API SDKs",
+                        "exact": false,
+                        "linkedAs": null
+                      }
+                    ],
+                    "truncated": false,
+                    "message": "Searched: GitHub search for \"veed-sdk\": 1 found."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No query, the tool is not granted to this run, or the run has finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Name the repository to find: its name, owner/name, or part of either."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
+    "/api/agent/tools/repo-link": {
+      "post": {
+        "summary": "Ask the user to link a repository",
+        "description": "Asks the user to link one exact repository to the project\n(`autopilot repo link`). The repository must be one the project's forge\naccounts reach and not already linked. The request is a pending\nadd_repository planning action on the run's ticket, and is added to the\nticket's discovery `asked`, so discovery may block on it. Nothing is\nlinked until the user approves it; asking again keeps one request.\nOffered only to an engineering run on a ticket.\n",
+        "security": [
+          {
+            "leaseToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "The repository's owner/name, or its remote URL."
+                  },
+                  "forge": {
+                    "type": "string",
+                    "description": "The forge that has it",
+                    "when the project has more than one.": null
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why the work needs it linked; shown to the user."
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo"
+                ]
+              },
+              "example": {
+                "repo": "veedstudio/veed-public-sdk-generation",
+                "reason": "Its publish workflow is the SDK release process."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Asked; nothing is linked yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "asked": {
+                          "type": "string"
+                        },
+                        "repository": {
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "asked",
+                        "repository",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "result": {
+                    "asked": "Link repository veedstudio/veed-public-sdk-generation",
+                    "repository": {
+                      "forge": "github",
+                      "fullName": "veedstudio/veed-public-sdk-generation"
+                    },
+                    "message": "Asked the user to link veedstudio/veed-public-sdk-generation to this project. Nothing is linked until they approve it."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No owner/name given, the run is not on a ticket, the forge accounts do\nnot reach the repository, the project already links it, the tool is not\ngranted to this run, or the run has finished.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "veedstudio/veed-api is already linked to this project as veed-api. If the work belongs there, move the ticket with `autopilot repo switch veed-api`."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentRunTokenRefused"
+          }
+        },
+        "tags": [
+          "Agent endpoints"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
+      }
+    },
     "/api/agent/tools/repo-switch": {
       "post": {
         "summary": "Switch the run's ticket to another repository",

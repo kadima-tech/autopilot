@@ -652,17 +652,20 @@ async fn repository_discovery_pages_the_accounts_list_and_filters_before_returni
         if sent.url.contains("page=1&") {
             (200, Value::Array(first.clone()))
         } else {
-            (200, json!([repository("acme/billing", "Invoices and payments"), repository("acme/web", "The billing dashboard"), repository("acme/billing", "duplicate")]))
+            (200, json!([repository("acme/billing", "Invoices and payments"), repository("acme/web", "The billing dashboard"), repository("acme/billing", "duplicate"), repository("veedstudio/veed-public-sdk-generation", "Publishes the SDKs")]))
         }
     });
     let all = repos::list(&github, &credential(), None, None).await.unwrap();
-    assert_eq!(all.repositories.len(), 102);
+    assert_eq!(all.repositories.len(), 103);
     assert!(!all.truncated);
     assert_eq!(github.urls()[0], "https://api.github.com/user/repos?per_page=100&page=1&sort=full_name&direction=asc");
 
     let found = repos::list(&github, &credential(), Some("BILLING"), None).await.unwrap();
     let names: Vec<&str> = found.repositories.iter().map(|repository| repository.full_name.as_str()).collect();
     assert_eq!(names, ["acme/billing", "acme/web"], "matches the name or the description, each once");
+    let found = repos::list(&github, &credential(), Some("veed-sdk"), None).await.unwrap();
+    let names: Vec<&str> = found.repositories.iter().map(|repository| repository.full_name.as_str()).collect();
+    assert_eq!(names, ["veedstudio/veed-public-sdk-generation"], "every word of the name matches, not only the whole name");
 
     let capped = repos::list(&github, &credential(), None, Some(5)).await.unwrap();
     assert_eq!((capped.repositories.len(), capped.truncated), (5, true));

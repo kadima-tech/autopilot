@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use crate::domain::configuration::{create_configuration_request, NewConfigurationRequest};
 use crate::domain::ids::new_id;
 use crate::domain::planning_actions::{changed, conversation, event, resolve_repository_proposal, Planning};
+use crate::domain::planning_turns::Conversation;
 
 pub enum TicketRequest {
     Repository { forge: String, full_name: String },
@@ -54,12 +55,18 @@ pub async fn request_for_ticket(p: &Planning<'_>, project_id: &str, task_id: &st
     Ok(asked)
 }
 
-async fn request(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[TicketRequest]) -> Result<Vec<String>> {
-    let db = p.db();
+async fn pm_conversation(db: &sqlx::PgPool, project_id: &str) -> Result<Option<Conversation>> {
     let pm: Option<String> =
         sqlx::query_scalar("select id from planning_conversations where project_id=$1 and kind='pm' order by created_at limit 1").bind(project_id).fetch_optional(db).await?;
-    let Some(pm) = pm else { return Ok(Vec::new()) };
-    let c = conversation(db, &pm).await?;
+    match pm {
+        Some(pm) => Ok(Some(conversation(db, &pm).await?)),
+        None => Ok(None),
+    }
+}
+
+async fn request(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[TicketRequest]) -> Result<Vec<String>> {
+    let db = p.db();
+    let Some(c) = pm_conversation(db, project_id).await? else { return Ok(Vec::new()) };
     let mut asked = Vec::new();
     for request in requests {
         match request {
@@ -100,45 +107,69 @@ async fn request(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[
                 asked.push(format!("Value requested: {name}"));
             }
             TicketRequest::Repository { forge, full_name } => {
-                let label = format!("Link repository {full_name}");
-                let live: Option<String> = sqlx::query_scalar(
-                    "select id from planning_actions where project_task_id=$1 and status in ('pending','applying') and action->>'kind'='add_repository' and lower(action->>'fullName')=lower($2)",
-                )
-                .bind(task_id)
-                .bind(full_name)
-                .fetch_optional(db)
-                .await?;
-                if live.is_some() {
-                    asked.push(label);
-                    continue;
-                }
-                let action = match resolve_repository_proposal(p, project_id, forge, full_name).await {
-                    Ok(action) => Value::Object(action),
-                    Err(err) => {
-                        asked.push(format!("Could not ask for {full_name}: {err}"));
-                        continue;
-                    }
-                };
-                let action_id = new_id("paction");
                 let reason = format!("Discovery found this ticket needs {full_name}, which the project does not have. The ticket starts once it is linked.");
-                sqlx::query("insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,$7)")
-                    .bind(&action_id)
-                    .bind(&c.id)
-                    .bind(format!("discovery:{task_id}"))
-                    .bind(format!("discovery-{task_id}-{}", new_id("repo")))
-                    .bind(&action)
-                    .bind(&reason)
-                    .bind(task_id)
-                    .execute(db)
-                    .await?;
-                event(db, &c, None, "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
-                event(db, &c, None, "panel.focus", json!({ "panel": "decision", "actionId": action_id, "reason": "Discovery needs this repository before the ticket starts" })).await?;
-                asked.push(label);
+                asked.push(ask_to_link(p, &c, task_id, forge, full_name, &reason).await?);
             }
         }
     }
     changed(db, project_id, &c.id).await?;
     Ok(asked)
+}
+
+fn link_label(full_name: &str) -> String {
+    format!("Link repository {full_name}")
+}
+
+async fn ask_to_link(p: &Planning<'_>, c: &Conversation, task_id: &str, forge: &str, full_name: &str, reason: &str) -> Result<String> {
+    let db = p.db();
+    let label = link_label(full_name);
+    let live: Option<String> = sqlx::query_scalar(
+        "select id from planning_actions where project_task_id=$1 and status in ('pending','applying') and action->>'kind'='add_repository' and lower(action->>'fullName')=lower($2)",
+    )
+    .bind(task_id)
+    .bind(full_name)
+    .fetch_optional(db)
+    .await?;
+    if live.is_some() {
+        return Ok(label);
+    }
+    let action = match resolve_repository_proposal(p, &c.project_id, forge, full_name).await {
+        Ok(action) => Value::Object(action),
+        Err(err) => return Ok(format!("Could not ask for {full_name}: {err}")),
+    };
+    let action_id = new_id("paction");
+    sqlx::query("insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,$7)")
+        .bind(&action_id)
+        .bind(&c.id)
+        .bind(format!("discovery:{task_id}"))
+        .bind(format!("discovery-{task_id}-{}", new_id("repo")))
+        .bind(&action)
+        .bind(reason)
+        .bind(task_id)
+        .execute(db)
+        .await?;
+    event(db, c, None, "action.proposed", json!({ "actionId": action_id, "reason": reason, "action": action })).await?;
+    event(db, c, None, "panel.focus", json!({ "panel": "decision", "actionId": action_id, "reason": "Discovery needs this repository before the ticket starts" })).await?;
+    Ok(label)
+}
+
+pub async fn request_repository_link(p: &Planning<'_>, project_id: &str, task_id: &str, forge: &str, full_name: &str, reason: &str) -> Result<Result<String, String>> {
+    let db = p.db();
+    let Some(c) = pm_conversation(db, project_id).await? else { return Ok(Err("This project has no planning conversation to ask the user in.".into())) };
+    let asked = ask_to_link(p, &c, task_id, forge, full_name, reason).await?;
+    if asked != link_label(full_name) {
+        return Ok(Err(asked));
+    }
+    sqlx::query(
+        "update project_tasks set discovery = jsonb_set(discovery, '{asked}', coalesce(discovery->'asked', '[]'::jsonb) || to_jsonb($2::text)), updated_at = now()
+          where id = $1 and discovery is not null and not coalesce(discovery->'asked', '[]'::jsonb) ? $2",
+    )
+    .bind(task_id)
+    .bind(&asked)
+    .execute(db)
+    .await?;
+    changed(db, project_id, &c.id).await?;
+    Ok(Ok(asked))
 }
 
 pub async fn after_command(hub: Option<&crate::domain::worker_hub::WorkerHub>, kind: &str, result: &Value) {

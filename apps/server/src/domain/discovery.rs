@@ -114,7 +114,8 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
         (option, js_text(choice.get("title")), js_text(choice.get("text")), js_text(choice.get("decidedBy")), js_text(choice.get("decidedAt")))
     });
     let recommendation = raw.get("recommendation").and_then(Value::as_str).filter(|value| ["proceed", "split", "options"].contains(value));
-    json!({
+    let tried = as_list(raw.get("tried"));
+    let mut view = json!({
         "status": status,
         "inspected": as_list(raw.get("inspected")),
         "couldNotInspect": as_list(raw.get("couldNotInspect")),
@@ -144,7 +145,11 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
         "open": DISCOVERY_OPEN_STATUSES.contains(&status),
         "optionCards": options.iter().enumerate().map(|(index, option)| discovery_option_card(option, index)).collect::<Vec<_>>(),
         "choiceLine": choice.as_ref().map(|(option, title, text, ..)| discovery_choice_line(option.map(js::number).as_deref(), title, text)),
-    })
+    });
+    if !tried.is_empty() {
+        view["tried"] = json!(tried);
+    }
+    view
 }
 
 type WaitRow = (String, String, String, Option<String>, String, Option<String>);
@@ -307,7 +312,7 @@ Recommendations:
 - `split`: the ticket should be split into several work packages to de-risk it. Add `packages`: at least two objects `{{"title":"<package>","risk":"<the risk this package removes>"}}`. Record it, then stop: end this run with a short summary. Do not implement anything. You never create the packages and never start them; the user decides whether to split as suggested, adjust the split or accept the risk.
 - `blocked`: you asked for access you need and still cannot inspect it. Add `missingAccess` naming exactly what access is missing and `couldNotInspect` listing what you could not see. Recording it asks the user for that access and waits for their answer with the run still open: do not end your turn. When the command prints the answer, continue with it: inspect what you could not, then record discovery again. If it prints that nobody has answered yet, run the `{a2}` command it names to keep waiting. Stop only when the user declines. Never guess, never judge on an unverified picture, and never use the user's credentials to get further.
 
-Ask before you say you have no access. A computer, an app on it, a live system, a login or Autopilot's own control plane is access you request with `autopilot investigate request` (see "Investigate where it happens"); the user approves it and the command waits for them. Request a target on a computer even when it is offline now. "No target is approved yet" or "the computer is offline" is not missing access until you have asked. Record `blocked` only once the user declined your request, or the access they approved still cannot reach what you need; a block without a request is refused unless `unrequestable` says why no request can give the access.
+Ask before you say you have no access. A computer, an app on it, a live system, a login or Autopilot's own control plane is access you request with `autopilot investigate request` (see "Investigate where it happens"); the user approves it and the command waits for them. Request a target on a computer even when it is offline now. "No target is approved yet" or "the computer is offline" is not missing access until you have asked. A repository the project has not linked is not missing access either: find and read it, or ask to link it (see "Repositories the project has not linked"); a block about a repository is refused unless `tried` says how you searched. Record `blocked` only once the user declined your request, or the access they approved still cannot reach what you need; a block without a request is refused unless `unrequestable` says why no request can give the access.
 
 Record exactly once. The record is the ticket's discovery result; keep `inspected`, `couldNotInspect` and `risks` short and specific."##,
         a0 = DISCOVERY_RECORD_COMMAND,

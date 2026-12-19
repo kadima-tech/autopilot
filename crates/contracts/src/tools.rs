@@ -44,6 +44,8 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "discovery.record",
     "playbook.record",
     "repo.switch",
+    "repo.find",
+    "repo.link",
     "investigate",
     "workstream.status",
     "desktop",

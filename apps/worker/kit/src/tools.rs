@@ -187,6 +187,8 @@ const USAGE: &str = "usage:
   autopilot discovery wait <approvalId>
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot repo switch <repository> [--reason \"...\"]
+  autopilot repo find <name>
+  autopilot repo link <owner/name> [--forge <forge>] [--reason \"...\"]
   autopilot status [--json]
   autopilot planning context|focus|action|plan|refine|note|config|memory|initiative|ask [--input JSON | --input-file FILE]
   autopilot investigate targets
@@ -282,12 +284,12 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             }
             ("playbook.record".into(), rest, Verb::Playbook)
         }
-        ["repo", rest @ ..] => {
-            if rest.first() != Some(&"switch") {
-                return ToolOutcome::usage("repo supports switch");
-            }
-            ("repo.switch".into(), rest, Verb::RepoSwitch)
-        }
+        ["repo", rest @ ..] => match rest.first() {
+            Some(&"switch") => ("repo.switch".into(), rest, Verb::RepoSwitch),
+            Some(&"find") => ("repo.find".into(), rest, Verb::RepoFind),
+            Some(&"link") => ("repo.link".into(), rest, Verb::RepoLink),
+            _ => return ToolOutcome::usage("repo supports switch, find and link"),
+        },
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
                 return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config, memory, initiative and ask");
@@ -310,6 +312,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Discovery => format!("discovery {} is not available on this run", rest[0]),
             Verb::Playbook => "playbook set is not available on this run".to_owned(),
             Verb::RepoSwitch => "repo switch is not available on this run: this project has no other repository to move to".to_owned(),
+            Verb::RepoFind | Verb::RepoLink => format!("repo {} is not available on this run", rest[0]),
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             Verb::Investigate => "investigate is not available on this run".to_owned(),
@@ -333,7 +336,9 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Discovery if rest[0] == "wait" => discovery_wait(&rest[1..], url, &auth, &config).await,
         Verb::Discovery => discovery_record(&rest[1..], url, &auth, &config).await,
         Verb::Playbook => playbook_set(&rest[1..], url, &auth).await,
-        Verb::RepoSwitch => repo_switch(&rest[1..], url, &auth).await,
+        Verb::RepoSwitch => repo_command(repo_request(&rest[1..], "repo switch needs the repository to move to", "repo", &["reason"]), url, &auth, "Repository switch recorded. Stop now.").await,
+        Verb::RepoFind => repo_command(repo_request(&rest[1..], "repo find needs the repository's name", "query", &[]), url, &auth, "No repository found.").await,
+        Verb::RepoLink => repo_command(repo_request(&rest[1..], "repo link needs the repository as owner/name", "repo", &["forge", "reason"]), url, &auth, "Asked the user to link it.").await,
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
         Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
@@ -352,6 +357,8 @@ enum Verb {
     Discovery,
     Playbook,
     RepoSwitch,
+    RepoFind,
+    RepoLink,
     Planning,
     Plugin,
     Investigate,
@@ -710,31 +717,35 @@ fn playbook_entry(args: &[String]) -> Result<Value, ToolOutcome> {
     Ok(json!({ "field": field, "command": command, "note": note }))
 }
 
-async fn repo_switch(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
-    let payload = match repo_switch_request(args) {
+async fn repo_command(payload: Result<Value, ToolOutcome>, url: &str, auth: &Auth, fallback: &str) -> ToolOutcome {
+    let payload = match payload {
         Ok(payload) => payload,
         Err(outcome) => return outcome,
     };
     match post(url, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
-        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| "Repository switch recorded. Stop now.".to_owned())]),
+        Ok(data) => ToolOutcome::print(vec![result_text(&data, "message").unwrap_or_else(|| fallback.to_owned())]),
     }
 }
 
-fn repo_switch_request(args: &[String]) -> Result<Value, ToolOutcome> {
-    let Some(repo) = args.first().filter(|repo| !repo.starts_with("--")) else {
-        return Err(ToolOutcome::usage("repo switch needs the repository to move to"));
+fn repo_request(args: &[String], missing: &str, key: &str, flags: &[&str]) -> Result<Value, ToolOutcome> {
+    let Some(subject) = args.first().filter(|subject| !subject.starts_with("--")) else {
+        return Err(ToolOutcome::usage(missing));
     };
-    let mut reason = String::new();
+    let mut payload = serde_json::Map::new();
+    payload.insert(key.to_owned(), json!(subject));
+    for flag in flags {
+        payload.insert((*flag).to_owned(), json!(""));
+    }
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
-            "--reason" => reason = take_value(args, i, "--reason")?,
-            other => return Err(ToolOutcome::usage(&format!("unknown option {other}"))),
-        }
+        let Some(flag) = args[i].strip_prefix("--").filter(|flag| flags.contains(flag)) else {
+            return Err(ToolOutcome::usage(&format!("unknown option {}", args[i])));
+        };
+        payload.insert(flag.to_owned(), json!(take_value(args, i, &args[i])?));
         i += 2;
     }
-    Ok(json!({ "repo": repo, "reason": reason }))
+    Ok(Value::Object(payload))
 }
 
 async fn planning_tool(args: &[String], url: &str, auth: &Auth) -> ToolOutcome {
@@ -980,12 +991,15 @@ mod tests {
         assert_eq!(refused.code, 2);
         assert!(refused.stderr[0].starts_with("autopilot: repo switch is not available on this run"));
         let other = run_tool_command(["repo", "list"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
-        assert_eq!(other.stderr[0], "autopilot: repo supports switch");
+        assert_eq!(other.stderr[0], "autopilot: repo supports switch, find and link");
+        let link = run_tool_command(["repo", "link", "acme/sdk"].map(String::from).to_vec(), Some(dir.path()), &mut std::io::empty()).await;
+        assert_eq!(link.stderr[0], "autopilot: repo link is not available on this run");
     }
 
     #[test]
     fn a_repo_switch_is_the_repository_and_its_reason() {
         let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let repo_switch_request = |args: &[String]| repo_request(args, "repo switch needs the repository to move to", "repo", &["reason"]);
         assert_eq!(
             repo_switch_request(&args(&["lan-launcher", "--reason", "ticket targets the launcher"])).unwrap(),
             json!({ "repo": "lan-launcher", "reason": "ticket targets the launcher" })
@@ -994,6 +1008,18 @@ mod tests {
         assert!(repo_switch_request(&args(&[])).is_err());
         assert!(repo_switch_request(&args(&["--reason", "x"])).is_err());
         assert!(repo_switch_request(&args(&["web", "--force"])).is_err());
+    }
+
+    #[test]
+    fn a_repo_find_is_the_name_and_a_link_the_exact_repository_its_forge_and_reason() {
+        let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(repo_request(&args(&["veed-sdk"]), "", "query", &[]).unwrap(), json!({ "query": "veed-sdk" }));
+        assert!(repo_request(&args(&["veed-sdk", "--reason", "x"]), "", "query", &[]).is_err());
+        assert_eq!(
+            repo_request(&args(&["veedstudio/veed-public-sdk-generation", "--reason", "release workflow", "--forge", "github"]), "", "repo", &["forge", "reason"]).unwrap(),
+            json!({ "repo": "veedstudio/veed-public-sdk-generation", "forge": "github", "reason": "release workflow" })
+        );
+        assert!(repo_request(&args(&["acme/sdk", "--forge"]), "", "repo", &["forge", "reason"]).is_err());
     }
 
     #[tokio::test]

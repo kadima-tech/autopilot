@@ -198,7 +198,7 @@ pub fn route_requirement(path: &str, body: &Value) -> Option<(PermissionArea, Pe
             matches!(name, "open_pull_request" | "open_change" | "open_pr" | "create_pull_request").then_some((Repositories, Write))
         }
         "open-change" | "open-pull-request" | "open-pr" | "pr" | "repo-switch" => Some((Repositories, Write)),
-        "forge-access" => Some((Repositories, Read)),
+        "forge-access" | "repo-find" | "repo-link" => Some((Repositories, Read)),
         "memory-candidate" | "memory" => Some((Memory, Write)),
         "access" => Some((Environments, if tail == "read" { Read } else { Write })),
         "investigate" => Some((Investigation, if matches!(tail, "targets" | "read" | "watch" | "output" | "stop" | "status") { Read } else { Write })),

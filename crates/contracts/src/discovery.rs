@@ -299,6 +299,9 @@ pub struct ProjectTaskDiscovery {
     pub missing_access: Option<String>,
     pub asked: Vec<String>,
     pub unrequestable: Option<String>,
+    /// What the run tried before it blocked, so the user sees more than a name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<String>,
     pub packages: Vec<DiscoveryPackage>,
     pub bug: bool,
     pub reproduction: Option<ProjectTaskReproduction>,
@@ -335,6 +338,7 @@ pub fn fresh_discovery(status: &str, workstream_id: Option<&str>, bug: bool, upd
         missing_access: None,
         asked: Vec::new(),
         unrequestable: None,
+        tried: Vec::new(),
         packages: Vec::new(),
         bug,
         reproduction: None,
@@ -412,6 +416,9 @@ pub fn discovery_message(discovery: &ProjectTaskDiscovery) -> String {
     }
     if status == "blocked" {
         lines.push(format!("Missing access: {}", discovery.missing_access.as_deref().unwrap_or("not named")));
+        if !discovery.tried.is_empty() {
+            lines.push(format!("Tried: {}", discovery.tried.join("; ")));
+        }
         if !discovery.asked.is_empty() {
             lines.push(format!("Asked for: {}", discovery.asked.join("; ")));
         }
@@ -464,6 +471,8 @@ pub fn ticket_is_bug(labels: Option<&Value>, objective: Option<&Value>) -> bool 
 
 pub const DISCOVERY_RECORD_COMMAND: &str = "autopilot discovery record";
 pub const DISCOVERY_WAIT_COMMAND: &str = "autopilot discovery wait";
+pub const REPO_FIND_COMMAND: &str = "autopilot repo find";
+pub const REPO_LINK_COMMAND: &str = "autopilot repo link";
 
 const CONSTRAINTS_HEADING: &str = "## Constraints you stated\n";
 
@@ -577,6 +586,9 @@ pub struct DiscoveryRecordInput {
     /// For a block without an access request: why no `autopilot investigate request` can give the access.
     #[contract(trim, max = DISCOVERY_ITEM_MAX)]
     pub unrequestable: Option<String>,
+    /// For a block: each thing tried before blocking (a search, a read, a command) and what it returned.
+    #[contract(max = DISCOVERY_LIST_MAX, items(trim, min = 1, max = DISCOVERY_ITEM_MAX))]
+    pub tried: Option<Vec<String>>,
     #[contract(max = DISCOVERY_PACKAGES_MAX, default)]
     pub packages: Vec<DiscoveryPackageInput>,
     #[contract(max = DISCOVERY_OPTIONS_MAX as usize, default)]
@@ -691,10 +703,29 @@ pub fn unasked_block_problem(input: &DiscoveryRecordInput, asked: &[String]) -> 
             "- a database, API or deployment: --kind system --target \"<name>\" --grant <environment> --scope \"<why>\"",
             &format!("- an environment no grant covers yet (a cloud project, a database, an API): {PROPOSE_ACCESS_COMMAND}"),
             "- one of the user's logins: --kind login --login <gcloud|aws|…> --scope \"<why>\"",
+            &format!("- a repository the project has not linked: find it with `{REPO_FIND_COMMAND} <name>`, read it read-only, and if the work needs it linked ask with `{REPO_LINK_COMMAND} <owner/name>`"),
             "Record blocked once the user declined, or the access they approved still cannot reach what you need (for example the computer is still offline). If no request can give this access, say why in unrequestable.",
         ]
         .join("\n"),
     )
+}
+
+fn names_a_repository(text: &str) -> bool {
+    static REPOSITORY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\brepo(s|sitory|sitories)?\b").expect("the repository pattern compiles"));
+    REPOSITORY.is_match(text)
+}
+
+pub fn repository_block_problem(input: &DiscoveryRecordInput) -> Option<String> {
+    if input.recommendation != DiscoveryRecommendation::Blocked || input.tried.as_ref().is_some_and(|tried| !tried.is_empty()) {
+        return None;
+    }
+    let texts = input.missing_access.iter().chain(&input.could_not_inspect).chain(input.unrequestable.iter());
+    if !texts.into_iter().any(|text| names_a_repository(text)) {
+        return None;
+    }
+    Some(format!(
+        "This block is about a repository, and a repository is never missing or unreachable from its name alone. Search for it first: `{REPO_FIND_COMMAND} <name>` lists what the project's forge account reaches, and the forge's own CLI can search further. Read what you find read-only, outside this checkout. If the work needs it linked, ask with `{REPO_LINK_COMMAND} <owner/name>`. Then record blocked again with `tried` listing each search or read and what it returned, and missingAccess naming the exact repository or the access that would reach it."
+    ))
 }
 
 pub fn check_discovery_record(raw: &Value, context: &DiscoveryRecordContext) -> Result<DiscoveryRecordInput, String> {
@@ -714,6 +745,7 @@ pub fn check_discovery_record(raw: &Value, context: &DiscoveryRecordContext) -> 
         js::trim(&format!("Invalid discovery record: {path} {}", issue.map_or("", |issue| issue.message.as_str()))).to_string()
     })?;
     let problem = discovery_record_problem(&input, &context.constraints)
+        .or_else(|| repository_block_problem(&input))
         .or_else(|| reproduction_problem(&input, context.bug))
         .or_else(|| context.can_ask.then(|| unasked_block_problem(&input, &context.asked)).flatten());
     problem.map_or(Ok(input), Err)
@@ -751,6 +783,7 @@ pub fn recorded_discovery(input: DiscoveryRecordInput, context: &DiscoveryRecord
         missing_access: input.missing_access.filter(|_| blocked),
         asked: context.asked.clone(),
         unrequestable: input.unrequestable.filter(|_| blocked),
+        tried: input.tried.filter(|_| blocked).unwrap_or_default(),
         packages,
         options,
         constraints: context.constraints.clone(),
@@ -793,6 +826,9 @@ pub fn discovery_request(project_task_id: &str, discovery: &ProjectTaskDiscovery
                 format!("The agent needs: {missing}"),
                 "The run waits for you: give the access and continue, or answer with what it should know or do instead.".to_string(),
             ];
+            if !discovery.tried.is_empty() {
+                lines.push(format!("It tried: {}", discovery.tried.join("; ")));
+            }
             if !discovery.could_not_inspect.is_empty() {
                 lines.push(format!("It could not inspect: {}", discovery.could_not_inspect.join("; ")));
             }
@@ -956,6 +992,31 @@ mod tests {
             let ticket = &case["ticket"];
             assert_eq!(ticket_is_bug(ticket.get("labels"), ticket.get("objective")), case["bug"].as_bool().unwrap(), "{ticket}");
         }
+    }
+
+    #[test]
+    fn a_block_about_a_repository_says_what_was_tried_and_the_access_card_shows_it() {
+        let context = DiscoveryRecordContext { constraints: vec![], asked: vec!["Link repository veedstudio/veed-public-sdk-generation".into()], bug: false, can_ask: true };
+        let by_name = json!({ "recommendation": "blocked", "missingAccess": "The veed-sdk repo isn't linked to this project, so discovery couldn't see its release process." });
+        let refused = check_discovery_record(&by_name, &context).unwrap_err();
+        assert!(refused.contains("never missing or unreachable from its name alone") && refused.contains("autopilot repo find <name>"), "{refused}");
+        let unrelated = json!({ "recommendation": "blocked", "missingAccess": "Read access to the staging database" });
+        assert!(check_discovery_record(&unrelated, &context).is_ok(), "only a block about a repository needs tried");
+        let searched = json!({
+            "recommendation": "blocked",
+            "missingAccess": "Link veedstudio/veed-public-sdk-generation, which holds the SDK release workflow",
+            "tried": ["autopilot repo find veed-sdk: 7 found, none named exactly veed-sdk", "read .github/workflows/publish-sdks.yml of veedstudio/veed-public-sdk-generation"],
+        });
+        let input = check_discovery_record(&searched, &context).unwrap();
+        let discovery = recorded_discovery(input, &context, "ws_1", "2026-12-19T00:00:00.000Z");
+        assert_eq!(discovery.tried.len(), 2);
+        assert!(discovery_message(&discovery).contains("Tried: autopilot repo find veed-sdk: 7 found"));
+        let card = discovery_request("task_1", &discovery).unwrap();
+        assert!(card.detail.contains("It tried: autopilot repo find veed-sdk"), "{}", card.detail);
+        let unasked = DiscoveryRecordContext { asked: vec![], ..context };
+        assert!(check_discovery_record(&searched, &unasked).unwrap_err().contains("autopilot repo link <owner/name>"));
+        let proceed = json!({ "recommendation": "proceed", "inspected": ["the repo"], "tried": ["x"] });
+        assert!(recorded_discovery(check_discovery_record(&proceed, &unasked).unwrap(), &unasked, "ws_1", "now").tried.is_empty());
     }
 
     fn plain_option(title: &str) -> DiscoveryOption {
