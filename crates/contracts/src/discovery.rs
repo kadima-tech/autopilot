@@ -577,6 +577,9 @@ pub struct DiscoveryRecordInput {
     /// For a block without an access request: why no `autopilot investigate request` can give the access.
     #[contract(trim, max = DISCOVERY_ITEM_MAX)]
     pub unrequestable: Option<String>,
+    /// For a block on a missing command-line tool: which user-space install was tried (where, from what) and why it failed.
+    #[contract(trim, max = DISCOVERY_ITEM_MAX)]
+    pub install_attempt: Option<String>,
     #[contract(max = DISCOVERY_PACKAGES_MAX, default)]
     pub packages: Vec<DiscoveryPackageInput>,
     #[contract(max = DISCOVERY_OPTIONS_MAX as usize, default)]
@@ -697,6 +700,35 @@ pub fn unasked_block_problem(input: &DiscoveryRecordInput, asked: &[String]) -> 
     )
 }
 
+const COMMON_CLIS: &[&str] = &[
+    "aws", "az", "cargo", "curl", "doctl", "flyctl", "gcloud", "gh", "git", "glab", "go", "helm", "java", "jq", "kubectl", "node", "npm", "pip", "pnpm", "python",
+    "python3", "rustc", "rustup", "terraform", "vercel", "wrangler", "yarn", "yq",
+];
+const MISSING_WORDS: &[&str] = &["missing", "not installed", "isn't installed", "not found", "not on path", "not on the path", "not in path", "binary", "executable"];
+const CREDENTIAL_WORDS: &[&str] = &["token", "auth", "login", "logged", "credential", "secret", "key", "permission", "scope", "password", "account"];
+
+/// Whether a block names a command-line tool that is not installed, rather than a credential or access the user grants.
+pub fn names_missing_tool(missing_access: &str) -> bool {
+    let text = missing_access.to_lowercase();
+    if CREDENTIAL_WORDS.iter().any(|word| text.contains(word)) {
+        return false;
+    }
+    let words: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')).filter(|word| !word.is_empty()).collect();
+    let names_cli = words.iter().any(|word| COMMON_CLIS.contains(word) || word.ends_with("-cli"));
+    let says_missing = MISSING_WORDS.iter().any(|word| text.contains(word)) || text.contains("command not found");
+    (says_missing && (names_cli || text.contains("cli") || text.contains("command"))) || (names_cli && words.len() <= 2)
+}
+
+pub fn missing_tool_block_problem(input: &DiscoveryRecordInput) -> Option<String> {
+    let missing = non_empty(&input.missing_access)?;
+    if input.recommendation != DiscoveryRecommendation::Blocked || !names_missing_tool(missing) || non_empty(&input.install_attempt).is_some() {
+        return None;
+    }
+    Some(format!(
+        "\"{missing}\" is a tool that is not installed, which never blocks a run by itself. Install a user-space copy into $AUTOPILOT_TOOLCHAIN_HOME (already on PATH; no sudo, nothing machine-wide) and continue with it. If the tool then needs a credential, block on that credential by name instead, not on the tool. If the install truly fails, add installAttempt saying what you tried and why it failed."
+    ))
+}
+
 pub fn check_discovery_record(raw: &Value, context: &DiscoveryRecordContext) -> Result<DiscoveryRecordInput, String> {
     let input: DiscoveryRecordInput = crate::parse(raw).map_err(|err| {
         let issue = err.issues.first();
@@ -714,6 +746,7 @@ pub fn check_discovery_record(raw: &Value, context: &DiscoveryRecordContext) -> 
         js::trim(&format!("Invalid discovery record: {path} {}", issue.map_or("", |issue| issue.message.as_str()))).to_string()
     })?;
     let problem = discovery_record_problem(&input, &context.constraints)
+        .or_else(|| missing_tool_block_problem(&input))
         .or_else(|| reproduction_problem(&input, context.bug))
         .or_else(|| context.can_ask.then(|| unasked_block_problem(&input, &context.asked)).flatten());
     problem.map_or(Ok(input), Err)
@@ -748,7 +781,10 @@ pub fn recorded_discovery(input: DiscoveryRecordInput, context: &DiscoveryRecord
         risks: input.risks,
         summary: input.summary,
         recommendation: (!blocked).then(|| recommendation.as_str().to_string()),
-        missing_access: input.missing_access.filter(|_| blocked),
+        missing_access: input.missing_access.filter(|_| blocked).map(|missing| match non_empty(&input.install_attempt) {
+            Some(attempt) => js::truncate(&format!("{missing} (install tried: {attempt})"), DISCOVERY_ITEM_MAX),
+            None => missing,
+        }),
         asked: context.asked.clone(),
         unrequestable: input.unrequestable.filter(|_| blocked),
         packages,
@@ -844,6 +880,29 @@ mod tests {
         assert_eq!(user_constraints(brief), vec!["no downtime".to_string(), "keep the API".to_string()]);
         assert_eq!(user_constraints("## Constraints you stated\n- \"one\""), vec!["one".to_string()]);
         assert!(user_constraints("text ## Constraints you stated\n- \"x\"").is_empty());
+    }
+
+    #[test]
+    fn a_missing_tool_is_not_missing_access() {
+        for tool in ["gh", "`gh`", "gh CLI", "gh is not installed", "gh missing on the worker", "jq: command not found", "terraform binary", "the wrangler CLI is not on PATH", "gh is missing, so the failing R2 regression shard 10/15 log could not be read"] {
+            assert!(names_missing_tool(tool), "{tool}");
+        }
+        for access in ["GitHub auth to read Actions logs", "gh token with actions:read", "AWS credentials for prod", "The staging database", "Read access to the R2 bucket", "Sentry"] {
+            assert!(!names_missing_tool(access), "{access}");
+        }
+
+        let context = DiscoveryRecordContext { constraints: vec![], asked: vec!["Control plane".into()], bug: false, can_ask: true };
+        let blocked = json!({ "recommendation": "blocked", "missingAccess": "gh is not installed", "couldNotInspect": ["CI shard 10/15 log"] });
+        let refused = check_discovery_record(&blocked, &context).unwrap_err();
+        assert!(refused.contains("$AUTOPILOT_TOOLCHAIN_HOME") && refused.contains("installAttempt"), "{refused}");
+
+        let tried = json!({ "recommendation": "blocked", "missingAccess": "gh is not installed", "installAttempt": "gh 2.105.0 release download into $AUTOPILOT_TOOLCHAIN_HOME: network blocked", "couldNotInspect": ["CI log"] });
+        let input = check_discovery_record(&tried, &context).unwrap();
+        let recorded = recorded_discovery(input, &context, "ws_1", "now");
+        assert_eq!(recorded.missing_access.as_deref(), Some("gh is not installed (install tried: gh 2.105.0 release download into $AUTOPILOT_TOOLCHAIN_HOME: network blocked)"));
+
+        let credential = json!({ "recommendation": "blocked", "missingAccess": "GitHub auth to read Actions logs", "couldNotInspect": ["CI log"] });
+        assert!(check_discovery_record(&credential, &context).is_ok());
     }
 
     #[test]
