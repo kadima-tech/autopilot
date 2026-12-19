@@ -754,6 +754,14 @@ services:
     }
 
     #[test]
+    fn this_repositorys_postgres_is_run_for_each_workstream() {
+        let (view, _) = declaration("autopilot", "docker-compose.yml", include_str!("../../../docker-compose.yml"), None);
+        assert_eq!(view.problem, None);
+        let services: Vec<_> = view.services.iter().map(|s| (s.name.as_str(), s.managed, s.shared, s.engine, s.env.as_deref(), s.detail.as_deref())).collect();
+        assert_eq!(services, [("postgres", true, true, Some(Engine::Postgres), Some(DEFAULT_URL_ENV), None)]);
+    }
+
+    #[test]
     fn reports_lay_each_computers_state_over_the_declaration() {
         let (declared, _) = declaration("proj_a", "compose.yaml", "services:\n  db:\n    image: postgres:17\n    x-autopilot: true\n", None);
         let mac = ProjectServicesView { services: vec![running("db", &["ws_1", "ws_2"])], ..declared.clone() };
