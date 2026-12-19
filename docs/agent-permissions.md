@@ -10,6 +10,16 @@ tools such as Conductor: agents run with approvals off in an isolated
 workspace (a git worktree per workstream), and only risky operations are held
 back.
 
+A tool that is not installed never blocks a run by itself. The worker puts a
+`gh` bootstrap in `$AUTOPILOT_TOOLCHAIN_HOME/bin`
+(`apps/worker/kit/src/tools/gh-bootstrap.sh`): on a computer without gh, its
+first call downloads the official release, checks its SHA-256 and unpacks it
+there, with no sudo and nothing machine-wide. Other tools the agent installs
+the same way. `autopilot discovery record` refuses a `blocked` record whose
+missing access is only a missing CLI, unless `installAttempt` says what was
+tried and why it failed; a tool that then needs a credential is blocked on
+that credential.
+
 The list guards against mistakes. It is not a sandbox: a script or a
 substitution can hide a command from it. The boundary is the run's workspace,
 and OpenShell where a project turns it on.

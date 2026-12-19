@@ -9896,6 +9896,11 @@
           "maxLength": 1000,
           "description": "For a block without an access request: why no `autopilot investigate request` can give the access."
         },
+        "installAttempt": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "For a block on a missing command-line tool: which user-space install was tried (where, from what) and why it failed."
+        },
         "packages": {
           "type": "array",
           "items": {
