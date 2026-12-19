@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "tools": [
     {
       "key": "pr.open",
@@ -469,6 +469,52 @@
           "name": "reason",
           "type": "string",
           "description": "Why this checkout is the wrong one.",
+          "required": false
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "repo.find",
+      "name": "Find a repository",
+      "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+      "permission": "repository:read",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "The repository's name, owner/name, or part of either.",
+          "required": true
+        }
+      ],
+      "roles": [
+        "engineering"
+      ]
+    },
+    {
+      "key": "repo.link",
+      "name": "Ask to link a repository",
+      "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+      "permission": "repository:request-link",
+      "parameters": [
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "The repository's owner/name, as the forge names it.",
+          "required": true
+        },
+        {
+          "name": "forge",
+          "type": "string",
+          "description": "The forge that has it, when the project has more than one.",
+          "required": false
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why the work needs it linked.",
           "required": false
         }
       ],

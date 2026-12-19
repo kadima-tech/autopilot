@@ -1,3 +1,4 @@
+use autopilot_contracts::discovery::{REPO_FIND_COMMAND, REPO_LINK_COMMAND};
 use autopilot_contracts::js;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -62,7 +63,7 @@ If the ticket targets another of these repositories, do not work around it and d
 
     {REPO_SWITCH_COMMAND} <repository name> --reason \"<why this checkout is the wrong one>\"
 
-Then stop without changing anything: this run opens no pull request, its workstream is closed, and the ticket starts again in that repository. If the repository the ticket needs is not listed, record discovery as blocked and name it.",
+Then stop without changing anything: this run opens no pull request, its workstream is closed, and the ticket starts again in that repository. If the repository the ticket needs is not listed, find and read it as \"Repositories the project has not linked\" below describes.",
         lines.join("\n")
     )
 }
@@ -92,7 +93,7 @@ pub fn check_repo_switch(input: &Map<String, Value>, repos: &[ProjectRepo], run:
     let Some(target) = find_project_repo(repos, wanted) else {
         let names = repos.iter().map(|repo| repo.name.as_str()).collect::<Vec<_>>().join(", ");
         return Err(format!(
-            "\"{}\" is not a repository of this project (it has: {}). If the ticket needs a repository the project does not have, record discovery as blocked and name it.",
+            "\"{}\" is not a repository of this project (it has: {}). If the ticket needs a repository the project does not have, find it with `{REPO_FIND_COMMAND} <name>`, read it read-only, and ask to link it with `{REPO_LINK_COMMAND} <owner/name>`.",
             js::trim(wanted),
             if names.is_empty() { "none" } else { &names }
         ));

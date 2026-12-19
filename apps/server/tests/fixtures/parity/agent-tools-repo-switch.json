@@ -15,7 +15,7 @@
     },
     "status": 400,
     "response": {
-      "error": "\"mobile\" is not a repository of this project (it has: api, Web). If the ticket needs a repository the project does not have, record discovery as blocked and name it.",
+      "error": "\"mobile\" is not a repository of this project (it has: api, Web). If the ticket needs a repository the project does not have, find it with `autopilot repo find <name>`, read it read-only, and ask to link it with `autopilot repo link <owner/name>`.",
       "ok": false
     }
   },

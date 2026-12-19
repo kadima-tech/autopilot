@@ -400,6 +400,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_repo_link",
+              "toolKey": "repo.link",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_repo_link",
+          "key": "repo.link",
+          "name": "Ask to link a repository",
+          "parameters": [
+            {
+              "description": "The repository's owner/name, as the forge names it.",
+              "name": "repo",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The forge that has it, when the project has more than one.",
+              "name": "forge",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Why the work needs it linked.",
+              "name": "reason",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "repository:request-link",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+              "name": "Ask to link a repository",
+              "parameters": [
+                {
+                  "description": "The repository's owner/name, as the forge names it.",
+                  "name": "repo",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The forge that has it, when the project has more than one.",
+                  "name": "forge",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the work needs it linked.",
+                  "name": "reason",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "repository:request-link",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
           "executable": true,
           "grants": [
@@ -1015,6 +1091,58 @@
                 }
               ],
               "permission": "computer:virtual-desktop",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_repo_find",
+              "toolKey": "repo.find",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_repo_find",
+          "key": "repo.find",
+          "name": "Find a repository",
+          "parameters": [
+            {
+              "description": "The repository's name, owner/name, or part of either.",
+              "name": "query",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "repository:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+              "name": "Find a repository",
+              "parameters": [
+                {
+                  "description": "The repository's name, owner/name, or part of either.",
+                  "name": "query",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "repository:read",
               "secretRef": null,
               "version": 1.0
             }
@@ -3461,6 +3589,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_repo_link",
+              "toolKey": "repo.link",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_repo_link",
+          "key": "repo.link",
+          "name": "Ask to link a repository",
+          "parameters": [
+            {
+              "description": "The repository's owner/name, as the forge names it.",
+              "name": "repo",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The forge that has it, when the project has more than one.",
+              "name": "forge",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Why the work needs it linked.",
+              "name": "reason",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "repository:request-link",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+              "name": "Ask to link a repository",
+              "parameters": [
+                {
+                  "description": "The repository's owner/name, as the forge names it.",
+                  "name": "repo",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The forge that has it, when the project has more than one.",
+                  "name": "forge",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the work needs it linked.",
+                  "name": "reason",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "repository:request-link",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
           "executable": true,
           "grants": [
@@ -4076,6 +4280,58 @@
                 }
               ],
               "permission": "computer:virtual-desktop",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_repo_find",
+              "toolKey": "repo.find",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_repo_find",
+          "key": "repo.find",
+          "name": "Find a repository",
+          "parameters": [
+            {
+              "description": "The repository's name, owner/name, or part of either.",
+              "name": "query",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "repository:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+              "name": "Find a repository",
+              "parameters": [
+                {
+                  "description": "The repository's name, owner/name, or part of either.",
+                  "name": "query",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "repository:read",
               "secretRef": null,
               "version": 1.0
             }
@@ -7808,6 +8064,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_repo_link",
+              "toolKey": "repo.link",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_repo_link",
+          "key": "repo.link",
+          "name": "Ask to link a repository",
+          "parameters": [
+            {
+              "description": "The repository's owner/name, as the forge names it.",
+              "name": "repo",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The forge that has it, when the project has more than one.",
+              "name": "forge",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "Why the work needs it linked.",
+              "name": "reason",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "repository:request-link",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask the user to link one exact repository to the project. Nothing is linked until the user approves that repository.",
+              "name": "Ask to link a repository",
+              "parameters": [
+                {
+                  "description": "The repository's owner/name, as the forge names it.",
+                  "name": "repo",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The forge that has it, when the project has more than one.",
+                  "name": "forge",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "Why the work needs it linked.",
+                  "name": "reason",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "repository:request-link",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
           "executable": true,
           "grants": [
@@ -8423,6 +8755,58 @@
                 }
               ],
               "permission": "computer:virtual-desktop",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "engineering",
+              "scopeKind": "role",
+              "scopeLabel": "Engineering worker",
+              "toolId": "tool_repo_find",
+              "toolKey": "repo.find",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_repo_find",
+          "key": "repo.find",
+          "name": "Find a repository",
+          "parameters": [
+            {
+              "description": "The repository's name, owner/name, or part of either.",
+              "name": "query",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "repository:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Search the repositories the project's forge accounts reach for one the work references, linked or not, so the run reads it instead of stopping at its name.",
+              "name": "Find a repository",
+              "parameters": [
+                {
+                  "description": "The repository's name, owner/name, or part of either.",
+                  "name": "query",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "repository:read",
               "secretRef": null,
               "version": 1.0
             }

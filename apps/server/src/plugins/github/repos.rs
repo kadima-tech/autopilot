@@ -68,6 +68,11 @@ fn repository(node: &Value) -> Option<Repository> {
     })
 }
 
+fn matches_query(found: &Repository, query: &str) -> bool {
+    let text = format!("{} {}", found.full_name, found.description.as_deref().unwrap_or_default()).to_lowercase();
+    text.contains(query) || query.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).all(|word| text.contains(word))
+}
+
 pub async fn list(http: &dyn Http, credential: &Credential, query: Option<&str>, max: Option<usize>) -> Result<RepositoryList, GithubError> {
     let query = js::trim(query.unwrap_or_default()).to_lowercase();
     let max = max.map_or(MAX_REPOSITORIES, |max| max.clamp(1, MAX_REPOSITORIES));
@@ -83,8 +88,7 @@ pub async fn list(http: &dyn Http, credential: &Credential, query: Option<&str>,
             if !seen.insert(found.full_name.to_lowercase()) {
                 continue;
             }
-            let matches = found.full_name.to_lowercase().contains(&query) || found.description.as_deref().unwrap_or_default().to_lowercase().contains(&query);
-            if !query.is_empty() && !matches {
+            if !query.is_empty() && !matches_query(&found, &query) {
                 continue;
             }
             repositories.push(found);

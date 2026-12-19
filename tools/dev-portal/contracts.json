@@ -9663,6 +9663,13 @@
             }
           ]
         },
+        "tried": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the run tried before it blocked, so the user sees more than a name."
+        },
         "packages": {
           "type": "array",
           "items": {
@@ -9747,6 +9754,7 @@
         "missingAccess",
         "asked",
         "unrequestable",
+        "tried",
         "packages",
         "bug",
         "reproduction",
@@ -9895,6 +9903,16 @@
           "type": "string",
           "maxLength": 1000,
           "description": "For a block without an access request: why no `autopilot investigate request` can give the access."
+        },
+        "tried": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "maxItems": 20,
+          "description": "For a block: each thing tried before blocking (a search, a read, a command) and what it returned."
         },
         "packages": {
           "type": "array",
