@@ -97,16 +97,31 @@ Lines are approximate (`wc -l`). The core spans four crates and the server.
 
 | Where | What |
 |---|---|
-| `crates/contracts/src/harness_credentials.rs` | Vault crypto: XChaCha20-Poly1305 ciphertexts with associated data that binds project, repository and path; X25519 sealed boxes (`seal_bytes_for_recipient`, `open_sealed_vault_key`, `sealed_box_public_key`). Used by the **native app, the worker and the server**. |
-| `crates/contracts/src/project_vault.rs`, `vault_settings.rs`, `credential_files.rs` | Wire types and rules (limits, paths) |
-| `apps/server/src/domain/vault.rs` (349), `project_vault.rs` (355), `harness_credentials.rs` (464), `credential_files.rs` (314), `credential_broker.rs` + `credential_broker/mint.rs` (1,220) | Control plane: stores and forwards ciphertext only. Refuses absolute or `..` paths, enforces size limits, rotation, audit, and broker accounts and token minting. |
+| `crates/contracts/src/harness_credentials.rs` | Vault crypto: XChaCha20-Poly1305 ciphertexts (`encrypt_harness_credential`, `decrypt_harness_credential`, with the fixed associated data `CREDENTIAL_AAD`, `"autopilot.harness-credential.v1"`); X25519 sealed boxes (`seal_bytes_for_recipient`, `open_sealed_vault_key`, `sealed_box_public_key`). Used by the **native app, the worker and the server**. |
+| `crates/contracts/src/project_vault.rs` | Project-vault files: `project_vault_aad` builds the associated data that binds a file's ciphertext to `PROJECT_VAULT_AAD`, the project id, the repository id and the path. Also wire types and path rules. |
+| `crates/contracts/src/vault_settings.rs`, `credential_files.rs` | Wire types and rules (limits, paths) |
+| `apps/server/src/domain/vault.rs` (349), `project_vault.rs` (355), `harness_credentials.rs` (464), `credential_files.rs` (314), `project_mcps.rs`, `credential_broker.rs` + `credential_broker/mint.rs` (1,220) | Control plane: stores ciphertext, refuses absolute or `..` paths, enforces size limits, rotation, audit, and broker accounts. **It also does crypto with plaintext** (see below). |
 | `apps/worker/src/vault.rs` (174), `credential_files.rs`, `identity.rs` (126) | Worker: unseals the vault key with its X25519 device key, decrypts lease credentials, redacts secrets from output |
 | `apps/worker/src/workspace_vault.rs` (863) | Encrypted workspace volume: `hdiutil` sparsebundle on macOS, gocryptfs on Linux, none on Windows |
 | `crates/platform/src/secret_store.rs` (356) | Keychain, libsecret, DPAPI and file stores for device keys |
 
-The control plane never sees plaintext or the vault key. Encryption and
-decryption happen only on the client machines (the native app and workers),
-which run macOS, Windows and Linux.
+Crypto runs on both sides of the boundary. The native app and the workers
+(macOS, Windows and Linux) encrypt, unseal and decrypt. The control plane does
+too, in three places:
+
+- **Broker minting.** `credential_broker/mint.rs` opens the broker vault key
+  (`open_broker_vault_key`, which calls `open_sealed_vault_key`), then
+  decrypts cached access tokens and refresh tokens (`read_cached_token`,
+  `refresh_under_lease`) and encrypts the rotated tokens
+  (`encrypt_harness_credential`). The server holds the vault key and the
+  token plaintext while it mints.
+- **Credential files.** `credential_files.rs` loads a stored credential value
+  and seals it to the run's computer with `seal_bytes_for_recipient`.
+- **MCP secrets.** `project_mcps.rs` seals MCP secret plaintext to the
+  runtime the same way.
+
+So vault crypto is control-plane code as well as client code. It runs wherever
+`autopilot-server` runs, which under D1 (a) is an x86-64 Linux control plane.
 
 ### 2.2 Permission-granting layer
 
@@ -147,7 +162,10 @@ on the user's machines.
 | `apps/worker/src/lease.rs` (968), `control.rs` (751), `state.rs`, `main.rs` | Worker side: `handle_lease`, the heartbeat ticker, push-then-complete, shutdown and incarnation |
 
 The protocol's safety lives in Postgres atomicity plus a few guards in Rust.
-The TLA+ model (section 5) covers exactly these files.
+The TLA+ model (section 5) covers the files that `verification/models.json`
+lists: the server and worker files above, without `worker_protocol.rs`, which
+is in neither that list nor the action table in `verification/leases/README.md`.
+Of `run_checkpoint.rs`, `WorkerLease.tla` uses only the recovery bound.
 
 ### 2.5 Computer access
 
@@ -216,7 +234,9 @@ copy beside it. That rule is what decides which phases are possible today.
 
 - Decide D1 to D3 (section 6).
 - Build the pinned Rattle compiler once on an x86-64 Linux host (4 to 6 h,
-  32 GiB) and publish it as an internal build image. Add a Bazel module for
+  32 GiB) and publish it as an internal build image. Provision the proof job
+  on a larger runner (at least 16 GB; the standard private `ubuntu-latest`
+  runner has 8 GB) or a self-hosted x86-64 Linux machine (D5). Add a Bazel module for
   sidecars beside the Cargo workspace.
 - Build a hello sidecar and the protocol shell in the server: spawn, frame,
   time out, restart, fail closed. Prove a trivial contract end to end in CI.
@@ -225,10 +245,31 @@ copy beside it. That rule is what decides which phases are possible today.
 
 ### Phase C1: permission decisions (pilot)
 
-- **Moves:** `shell_restriction`, `target_restriction`, `credential_path`,
-  `parse_shell`, the GitHub intercept decisions and `live_command_effect`, and
-  the decision order of `request_tool_approval` as a pure function. Rust keeps
-  the database reads, the approval rows and the HTTP layer.
+- **Moves:** `shell_restriction`, `shell_writes_files`, `target_restriction`,
+  `credential_path`, `parse_shell`, the GitHub intercept decisions and
+  `live_command_effect`, and the decision order of `request_tool_approval` as
+  a pure function. Rust keeps the database reads, the approval rows and the
+  HTTP layer.
+- **Other consumers, rewired in C1.** Two server paths outside tool approval
+  call these functions and stay in Rust after C1:
+  - Permission routing. `approval_access` in
+    `crates/contracts/src/workstream_permissions.rs` calls `shell_restriction`
+    and `shell_writes_files`; `route_requirement` uses it to classify the
+    approval hook as a read or a write, and
+    `apps/server/src/domain/workstream_permissions.rs` calls
+    `route_requirement`.
+  - Investigation. `check_investigation` in `crates/contracts/src/investigate.rs`
+    calls `target_restriction`, `parse_shell` and `live_command_effect`; its
+    production caller is `apps/server/src/domain/investigate.rs`.
+
+  Both are server-only, so C1 rewires them to sidecar calls in the
+  switch-over pull request: the sidecar exposes each moved function as its
+  own operation, and `approval_access` and `check_investigation` stay in Rust
+  but ask the sidecar for those answers. The rest of `check_investigation`
+  moves in C4. Keeping a Rust copy of the functions until the callers move
+  is not an option, because the no-duplication rule forbids two
+  implementations. A sidecar failure in either path fails closed (write
+  access, refusal).
 - **Why first:** pure, server-only, self-contained. It depends on contracts
   alone. A refusal is the safe failure. The value is clear: *proved* "a write
   to a repository outside the project is never allowed", "a restricted
@@ -236,9 +277,11 @@ copy beside it. That rule is what decides which phases are possible today.
   mistakes" of `docs/agent-permissions.md`.
 - **Equivalence:** the per-rule example commands in `restricted_operations.rs`
   tests, `docs/agent-permissions.md` completeness, the tool-approval and
-  `workstream_permissions` server tests, `parity_agent_tools`, and a generated
-  corpus of shell commands.
-- **Switch-over:** the Rust decision functions are deleted. The labels and
+  `workstream_permissions` server tests, `parity_agent_tools`, the
+  `live_command_effect` table and investigation tests, and a generated corpus
+  of shell commands.
+- **Switch-over:** the Rust decision functions are deleted, and
+  `approval_access` and `check_investigation` call the sidecar. The labels and
   constants the native app reads stay in `autopilot-contracts`.
 - **Size:** medium. Shell parsing and the GitHub tables are the bulk.
 - **Needs:** D1 (the server's core runs on x86-64 Linux only).
@@ -249,9 +292,15 @@ copy beside it. That rule is what decides which phases are possible today.
   per-file, per-count and per-repository limits, ciphertext shape checks
   (`stored_ciphertext`), the rotation plan, and which credentials and project
   files a lease may carry.
-- **Stays in Rust:** the crypto itself. Clients encrypt and decrypt on macOS
-  and Windows, and the server only stores ciphertext. A Rattle crypto port
-  (D4) helps only once clients can run Rattle.
+- **Stays in Rust:** the crypto itself, on both sides. The native app and
+  workers encrypt and decrypt on macOS and Windows, which Rattle cannot
+  target. The control plane's own crypto (broker minting in
+  `credential_broker/mint.rs`, sealing in `credential_files.rs` and
+  `project_mcps.rs`) already runs wherever `autopilot-server` runs, so under
+  D1 (a) it could move to a sidecar on x86-64 Linux. That needs a proved
+  XChaCha20-Poly1305 and X25519 in Rattle (D4), and it puts the vault key and
+  token plaintext across the sidecar pipe. C2 leaves it in Rust; D4 decides
+  whether a later phase ports it.
 - **Equivalence:** the `harness_credentials` contract vectors (as fixtures),
   `credential_files` and vault server tests, `parity_projects`.
 - **Switch-over:** the server-side rule functions are deleted.
@@ -304,7 +353,7 @@ unmaintained. The options are in D1.
 | Phase | Depends on | Removes from Rust at switch-over | Possible now? |
 |---|---|---|---|
 | G | — | nothing | yes, after D1–D3 |
-| C1 Permissions | G | server-only tool-approval and restricted-operation decisions | yes, with D1 |
+| C1 Permissions | G | server-only tool-approval and restricted-operation decisions (permission routing and investigation call the sidecar) | yes, with D1 |
 | C2 Vault rules | G | server-side vault path, limit and ciphertext rules | yes, with D1 |
 | C3 Lease/fence | C2 (grant carries vault payloads), C1 (turns call approvals) | server-side lease decisions | yes, with D1 and a prior refactor |
 | C4 Computer access (server) | C1, C3 | server-side identity, investigation and desktop rules | yes, with D1 |
@@ -334,10 +383,15 @@ C3 waits for C2.
 
 **CI.**
 - A new job on x86-64 Linux that runs `bazel test` (proofs and tests) against
-  a prebuilt compiler image. GitHub's standard Ubuntu runners have 16 GB
-  for a public repository (less for a private one), enough to build programs but not to bootstrap. Bootstrap once on a larger
-  runner or a self-hosted machine and cache the result. The Mac Studio runner
-  (macOS arm64) cannot do it.
+  a prebuilt compiler image. This repository is private, and GitHub's
+  standard `ubuntu-latest` runner for private repositories has 2 vCPU and
+  8 GB (public repositories get 4 vCPU and 16 GB). That is under Rattle's
+  16 GiB to build programs, so the existing `ubuntu-latest` jobs cannot build
+  a proved sidecar even with a cached compiler. The proof job needs a larger
+  runner: at least 16 GB to build programs, and 32 GB to bootstrap the
+  compiler (or a self-hosted x86-64 Linux machine), with the bootstrap cached.
+  The macOS job (`macos-latest` in `.github/workflows/native-dev.yml`) runs
+  on Apple Silicon and cannot host the compiler either.
 - Rattle's threat model: never share AnTT or Bazel caches with untrusted
   jobs. Pull requests from forks must not write the proof cache.
 
@@ -444,12 +498,20 @@ vectors (C2), and the investigation and desktop parity recordings (C4).
   real proof, and Rattle must own `main`).
 - **D3. Own the toolchain.** Accept pinning, forking and bootstrapping an
   unmaintained compiler for production, and who maintains it.
-- **D4. Crypto.** Keep RustCrypto on the clients (the Vault crypto is not
-  ported), or write and prove XChaCha20-Poly1305 and X25519 in Rattle. The
-  second is large, and only useful once clients can run Rattle.
+- **D4. Crypto.** Keep RustCrypto for all vault crypto, or write and prove
+  XChaCha20-Poly1305 and X25519 in Rattle. The control plane already does
+  crypto with the vault key and plaintext (broker minting, sealing credential
+  files and MCP secrets to a runtime), and that code runs wherever
+  `autopilot-server` runs, so under D1 (a) a Rattle crypto port could replace
+  it on an x86-64 Linux control plane without waiting for client targets.
+  The client crypto (native app, workers) still could not move. The port is
+  large, and it routes the vault key through the sidecar protocol.
 - **D5. Build host.** Decide where the compiler is bootstrapped and where CI
-  proofs run: a larger GitHub-hosted Linux runner or a new self-hosted x86-64
-  Linux machine. The Mac Studio cannot run the compiler.
+  proofs run. The standard private `ubuntu-latest` runner (2 vCPU, 8 GB) is
+  too small for either. Options: a larger GitHub-hosted Linux runner (at
+  least 16 GB to build programs, 32 GB to bootstrap) or a new self-hosted
+  x86-64 Linux machine. The Mac Studio and the `macos-latest` runner cannot
+  run the compiler.
 - **D6. TLA+ as a gate.** Should the lease model's `fixed` check and mutation
   table be required for the C3 switch-over (they are hand-run and advisory
   today)?
