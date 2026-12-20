@@ -314,6 +314,8 @@ Recommendations:
 
 Ask before you say you have no access. A computer, an app on it, a live system, a login or Autopilot's own control plane is access you request with `autopilot investigate request` (see "Investigate where it happens"); the user approves it and the command waits for them. Request a target on a computer even when it is offline now. "No target is approved yet" or "the computer is offline" is not missing access until you have asked. A repository the project has not linked is not missing access either: find and read it, or ask to link it (see "Repositories the project has not linked"); a block about a repository is refused unless `tried` says how you searched. Record `blocked` only once the user declined your request, or the access they approved still cannot reach what you need; a block without a request is refused unless `unrequestable` says why no request can give the access.
 
+A tool that is not installed (`gh`, `jq`, a runtime) is not missing access: install a user-space copy as the run rules' "Missing tools" says and read on with it. A block on a missing tool is refused unless `installAttempt` says what install you tried and why it failed; when the tool then needs a credential, block on that credential by name.
+
 Record exactly once. The record is the ticket's discovery result; keep `inspected`, `couldNotInspect` and `risks` short and specific."##,
         a0 = DISCOVERY_RECORD_COMMAND,
         a1 = DISCOVERY_WAIT_COMMAND,

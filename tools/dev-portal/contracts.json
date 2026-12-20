@@ -9914,6 +9914,11 @@
           "maxItems": 20,
           "description": "For a block: each thing tried before blocking (a search, a read, a command) and what it returned."
         },
+        "installAttempt": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "For a block on a missing command-line tool: which user-space install was tried (where, from what) and why it failed."
+        },
         "packages": {
           "type": "array",
           "items": {

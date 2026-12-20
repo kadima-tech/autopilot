@@ -41,6 +41,13 @@ Without it, it runs embedded PGlite (the `pglite-rs` crate) in
 multi-process mode: real Postgres sessions on a private unix socket. The files are in
 `DATA_DIR/pgdata-native`.
 
+The server tests (`apps/server/tests/support`, `Database::open`) do the same
+per test: an embedded engine in a temporary directory, or, with
+`DATABASE_URL` set, a schema of their own in that database (every connection's
+`search_path` points at it), since a workstream's login may not create
+databases. A schema is dropped when its test closes the database, or by the
+next run once the process that made it is gone.
+
 At every start, before anything reads the database (`db::boot_database`),
 the server applies the schema: the tables, the migrations, then the indexes,
 from `crates/contracts/data/database` (`schema.sql`, `migrations.sql`, one

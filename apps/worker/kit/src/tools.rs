@@ -69,9 +69,29 @@ async fn toolchain_env(ctx: &AdapterContext) -> anyhow::Result<(PathBuf, String)
     for dir in &bins {
         tokio::fs::create_dir_all(dir).await?;
     }
+    if let Err(err) = write_bootstraps(&bins[0]).await {
+        ctx.log(&format!("could not write the gh bootstrap into {}: {err}", bins[0].display()));
+    }
     let base = toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir());
     let path = crate::paths::join_path_list(std::iter::once(base).chain(bins.iter().map(|dir| dir.display().to_string())));
     Ok((home, path))
+}
+
+/// The gh release the bootstrap installs; the toolchain home keeps each version in its own folder.
+pub const GH_BOOTSTRAP_VERSION: &str = "2.105.0";
+
+/// Toolchain bins sit after the machine's PATH, so an installed gh wins; one already in the toolchain home is never replaced.
+async fn write_bootstraps(bin: &Path) -> anyhow::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    let gh = bin.join("gh");
+    if tokio::fs::symlink_metadata(&gh).await.is_ok() {
+        return Ok(());
+    }
+    tokio::fs::write(&gh, include_str!("tools/gh-bootstrap.sh").replace("@GH_VERSION@", GH_BOOTSTRAP_VERSION)).await?;
+    set_mode(&gh, 0o755).await;
+    Ok(())
 }
 
 const TOOL_DIR_ENV: &str = "AUTOPILOT_TOOL_DIR";
@@ -894,6 +914,22 @@ fn urlencode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_toolchain_home_gets_a_gh_bootstrap_but_keeps_its_own_gh() {
+        let dir = tempfile::tempdir().unwrap();
+        write_bootstraps(dir.path()).await.unwrap();
+        let script = std::fs::read_to_string(dir.path().join("gh")).unwrap();
+        assert!(script.starts_with("#!/bin/sh") && script.contains(&format!("version='{GH_BOOTSTRAP_VERSION}'")), "{script}");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.path().join("gh")).unwrap().permissions().mode() & 0o111, 0o111);
+
+        let own = tempfile::tempdir().unwrap();
+        std::fs::write(own.path().join("gh"), "real gh").unwrap();
+        write_bootstraps(own.path()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(own.path().join("gh")).unwrap(), "real gh");
+    }
 
     #[tokio::test]
     async fn every_run_is_marked_as_one() {
