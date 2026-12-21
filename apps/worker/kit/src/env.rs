@@ -4,27 +4,22 @@ pub type Env = BTreeMap<String, String>;
 
 pub const INSIDE_RUN_ENV: &str = "AUTOPILOT_INSIDE_RUN";
 
-/// Nothing else passes from the worker; names compare case-insensitively (Windows spells `Path`, `SystemRoot`).
-const BASE: &[&str] = &[
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP",
-    "LANG", "LANGUAGE", "TZ", "TERM", "COLORTERM", "NO_COLOR",
-    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
-    "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "GOROOT", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT",
-    "NVM_DIR", "N_PREFIX", "PNPM_HOME", "BUN_INSTALL", "DENO_INSTALL", "VOLTA_HOME",
-    "PYENV_ROOT", "RBENV_ROOT", "ASDF_DIR", "ASDF_DATA_DIR",
-    "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY",
-    "__CF_USER_TEXT_ENCODING", "DEVELOPER_DIR",
-    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "OS", "USERNAME", "USERDOMAIN", "COMPUTERNAME",
-    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
-    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
-];
+/// The worker's own configuration and secrets; everything else in its environment reaches the harness.
+const WORKER_ONLY: &[&str] = &["RUNTIME_ID", "RUNTIME_NAME", "RUNTIME_TOKEN", "RUNTIME_TOKEN_FILE", "CONTROL_URL", "DATA_DIR", "PORT"];
+
+const WORKER_PREFIX: &str = "AUTOPILOT_";
+
+/// A harness's sign-in variable is chosen per run from its profile or billing, never inherited by another harness.
+fn harness_credential(upper: &str) -> bool {
+    autopilot_contracts::harnesses::harness_definitions()
+        .iter()
+        .flat_map(|definition| definition.credentials().iter().filter_map(|method| method.env_var.clone()).collect::<Vec<_>>())
+        .any(|name| name.eq_ignore_ascii_case(upper))
+}
 
 pub fn inherited(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
-    upper.starts_with("LC_") || BASE.contains(&upper.as_str())
+    !upper.starts_with(WORKER_PREFIX) && !WORKER_ONLY.contains(&upper.as_str()) && !harness_credential(&upper)
 }
 
 pub fn process_env() -> Env {
@@ -59,17 +54,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_child_gets_the_declared_base_and_nothing_else() {
+    fn a_child_gets_the_users_environment_without_the_workers_own() {
         std::env::set_var("AUTOPILOT_API_TOKEN", "operator-secret");
         std::env::set_var("RUNTIME_ID", "rt_test");
         std::env::set_var("PORT", "3001");
-        std::env::set_var("ANTHROPIC_API_KEY", "worker-wide-key");
-        std::env::set_var("SOME_LAUNCHER_SECRET", "leaked");
+        std::env::set_var("AWS_PROFILE", "dev");
+        std::env::set_var("KUBECONFIG", "/home/me/.kube/config");
         std::env::set_var("LC_TIME", "nl_NL.UTF-8");
         let env = process_env();
-        for leaked in ["AUTOPILOT_API_TOKEN", "RUNTIME_ID", "PORT", "ANTHROPIC_API_KEY", "SOME_LAUNCHER_SECRET"] {
-            assert!(!env.contains_key(leaked), "{leaked} reached the child");
+        for kept in ["AUTOPILOT_API_TOKEN", "RUNTIME_ID", "PORT"] {
+            assert!(!env.contains_key(kept), "{kept} reached the child");
         }
+        assert_eq!(env.get("AWS_PROFILE").map(String::as_str), Some("dev"));
+        assert_eq!(env.get("KUBECONFIG").map(String::as_str), Some("/home/me/.kube/config"));
         assert!(env.contains_key("PATH"));
         assert_eq!(env.get("LC_TIME").map(String::as_str), Some("nl_NL.UTF-8"));
     }
@@ -78,7 +75,7 @@ mod tests {
     fn names_compare_like_windows_does() {
         assert!(inherited("Path"));
         assert!(inherited("SystemRoot"));
-        assert!(inherited("ProgramFiles(x86)"));
-        assert!(!inherited("AUTOPILOT_TOOL_TOKEN"), "a run adds its own tool access");
+        assert!(!inherited("autopilot_tool_token"), "a run adds its own tool access");
+        assert!(!inherited("Runtime_Token"));
     }
 }

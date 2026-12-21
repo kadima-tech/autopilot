@@ -9,11 +9,11 @@ use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::broker::mint_access_token;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
-use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
+use autopilot_worker_kit::homes::{harness_home, link_into, remove_path, Link};
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
-use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, run_harness, setting, subscription_billing, vault_credential, HarnessRun};
+use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, harness_model, run_harness, setting, subscription_billing, vault_credential, HarnessRun};
 use autopilot_worker_kit::sandbox::sandbox_mode;
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult};
@@ -23,6 +23,8 @@ use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::TOOLCHAIN_HOME_ENV;
 
 use crate::app_server::{codex_tool_item, run_codex_app_server, AppServerEvent, AppServerOptions, CodexToolItem, Mint};
+
+const SIGN_IN_FILE: &str = "auth.json";
 
 /// `workspace-write` blocks the network by default, but every run tool reaches the control plane over HTTP.
 pub fn sandbox_config(sandbox: &str, writable_roots: &[String]) -> Vec<String> {
@@ -107,14 +109,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         Some(source) if source.exists() => source,
         _ => ambient,
     };
-    let credentials: Vec<Link> = if using_vault || using_broker {
-        Vec::new()
-    } else if ctx.profile.is_some() {
-        vec![Link::file(credential_source.join("auth.json"))]
-    } else {
-        vec![Link::file(credential_source.join("auth.json")), Link::file(credential_source.join("config.toml"))]
-    };
-    let (home, _) = isolated_home(ctx, "codex-home", &credentials).await?;
     let profile_env = match ctx.profile.as_ref() {
         Some(profile) => apply_profile(&ctx.worktree, profile, ctx.is_scratch()).await?,
         None => Default::default(),
@@ -136,18 +130,24 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         extra: &extra,
         prompt: &prompt,
     });
-    let codex_home = profile_env.get("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
-    let linked = if using_vault || using_broker { Vec::new() } else { link_into(&codex_home, &credentials).await? };
-    if !linked.is_empty() {
-        ctx.progress(format!("Codex credentials linked: {}", linked.join(", ")));
-    }
+    let codex_home = match profile_env.get("CODEX_HOME").map(PathBuf::from) {
+        Some(codex_home) => {
+            let credentials = if using_vault || using_broker { Vec::new() } else { vec![Link::file(credential_source.join(SIGN_IN_FILE))] };
+            let linked = link_into(&codex_home, &credentials).await?;
+            if !linked.is_empty() {
+                ctx.progress(format!("Codex credentials linked: {}", linked.join(", ")));
+            }
+            codex_home
+        }
+        None => harness_home(ctx, "codex-home", &credential_source, &[SIGN_IN_FILE], using_vault || using_broker).await?,
+    };
     if using_vault {
         if let Some(credential) = ctx.credential.as_ref() {
             ctx.progress(format!("Using the profile credential {}; no local Codex auth.json is read.", credential.env_var));
         }
     }
     if using_broker {
-        remove_path(&codex_home.join("auth.json")).await;
+        remove_path(&codex_home.join(SIGN_IN_FILE)).await;
         let label = ctx.billing.as_ref().map(|billing| billing.label.clone()).unwrap_or_default();
         ctx.progress(format!("Billing: {label}. Codex runs through the app-server chatgptAuthTokens mode; no local auth.json is read."));
     }
@@ -155,7 +155,6 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let mut env = merged(merged(merged(process_env(), profile_env), tool_env), if using_broker { Default::default() } else { credential_env(ctx, "codex") });
     env.extend(ctx.mcp.as_ref().map(|mcp| mcp.codex_env()).unwrap_or_default());
     env.insert("CODEX_HOME".into(), codex_home.display().to_string());
-    env.insert("XDG_CACHE_HOME".into(), cache_home(&home));
     env.insert("NO_COLOR".into(), "1".into());
     if using_broker {
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {

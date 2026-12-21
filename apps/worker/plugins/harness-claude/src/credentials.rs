@@ -51,8 +51,11 @@ fn secure_storage(dir: &Path) -> String {
     }
 }
 
-/// `CLAUDE_CONFIG_DIR` is the per-run snapshot whose settings apply, `CLAUDE_SECURESTORAGE_CONFIG_DIR` the account whose sign-in the run uses.
+/// `CLAUDE_CONFIG_DIR` is the config whose settings apply, `CLAUDE_SECURESTORAGE_CONFIG_DIR` the account whose sign-in the run uses; the user's default config needs neither.
 pub fn claude_run_config_env(config_dir: &Path, credential_source: &Path) -> Env {
+    if is_default(config_dir) && is_default(credential_source) {
+        return Env::new();
+    }
     Env::from([
         ("CLAUDE_CONFIG_DIR".to_owned(), config_dir.display().to_string()),
         ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_owned(), secure_storage(credential_source)),
@@ -226,5 +229,6 @@ mod tests {
         assert_eq!(env["CLAUDE_SECURESTORAGE_CONFIG_DIR"], "/Users/me/.claude-work");
         let pinned = claude_run_config_env(Path::new("/run/home"), &default_config_dir());
         assert_eq!(pinned["CLAUDE_SECURESTORAGE_CONFIG_DIR"], "");
+        assert!(claude_run_config_env(&default_config_dir(), &default_config_dir()).is_empty(), "the user's own config is left as Claude finds it");
     }
 }

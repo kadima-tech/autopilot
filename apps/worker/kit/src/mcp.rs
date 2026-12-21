@@ -135,13 +135,13 @@ impl RunMcp {
             tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).await?;
         }
         tokio::io::AsyncWriteExt::write_all(&mut handle, self.claude_config().to_string().as_bytes()).await?;
-        Ok(vec!["--mcp-config".into(), file.display().to_string(), "--strict-mcp-config".into()])
+        Ok(vec!["--mcp-config".into(), file.display().to_string()])
     }
 
     pub fn codex_args(&self) -> Vec<String> {
         let toml = |value: &str| serde_json::to_string(value).unwrap_or_default();
         let list = |values: &[String]| format!("[{}]", values.iter().map(|value| toml(value)).collect::<Vec<_>>().join(","));
-        let mut args = vec!["-c".to_owned(), "mcp_servers={}".to_owned()];
+        let mut args = Vec::new();
         for server in &self.servers {
             let at = format!("mcp_servers.{}", server.key);
             match server.transport {
@@ -278,11 +278,11 @@ mod tests {
     }
 
     #[test]
-    fn codex_replaces_its_servers_and_keeps_values_off_the_command_line() {
+    fn codex_adds_the_project_servers_to_the_users_own_and_keeps_values_off_the_command_line() {
         let (secret, public) = keys(7);
         let run = RunMcp::open(&lease(Some(sealed(&public))), &secret);
         let args = run.codex_args();
-        assert_eq!(&args[..2], ["-c", "mcp_servers={}"]);
+        assert!(!args.contains(&"mcp_servers={}".to_owned()), "the user's servers stay");
         assert!(args.contains(&"mcp_servers.github.env_vars=[\"GITHUB_TOKEN\"]".to_owned()));
         assert!(args.contains(&"mcp_servers.docs-search.url=\"https://docs.example/mcp\"".to_owned()));
         assert!(!args.iter().any(|arg| arg.contains("ghp_secret")));
