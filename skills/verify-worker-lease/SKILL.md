@@ -1,17 +1,18 @@
 ---
 name: verify-worker-lease
-description: "Check a change to workstream run leasing (the worker's lease.rs and control.rs, the server's lease_fence.rs, workstream_grant.rs, worker_hub.rs lease handling, run_completion.rs) against the TLA+ model in verification/leases. Use when a change touches who holds a run, epochs, heartbeats, expiry, adoption after a reconnect, restart recovery, or how a run's completion is taken. Hand-run only; never a merge gate."
+description: "Check a change to workstream run leasing (the worker's lease.rs and control.rs, the server's lease_fence.rs, workstream_grant.rs, worker_hub.rs lease handling, run_completion.rs) against the TLA+ model in verification/leases. Use when a change touches who holds a run, epochs, heartbeats, expiry, adoption after a reconnect, restart recovery, interruption, or how a run's completion is taken. CI runs the model's checks; this skill is for keeping the model in step with the code."
 ---
 
 # Verify the worker lease
 
 `verification/leases/WorkerLease.tla` models one run's lease between the
-control plane and the workers, and TLC checks six rules over every order of
+control plane and the workers, and TLC checks its rules over every order of
 steps within small bounds. Its README holds the rules in plain words, the
 coverage table (model action to code) and the sync commit. Read it first.
 
-A result here is advice. A failed or stale check never blocks a ticket or a
-merge, and nothing in CI runs it.
+CI (`Formal models`) runs every check on each pull request, so a model edit
+that breaks one fails the build. CI cannot tell whether the model still
+describes the code; that is what this skill is for.
 
 ## Does your change touch it?
 
@@ -33,17 +34,17 @@ modelled; a change there needs no recheck. Changes to the order of push and
 
 ## Run it
 
-Install Java and `tla2tools.jar` outside the checkout as the README says,
-then:
+Install Java and the pinned `tla2tools.jar` (`verification/install-tools.sh`,
+see `verification/README.md`), then:
 
 ```sh
 verification/leases/check.sh
 ```
 
-Compare every line with the "Pilot result" column of the README's table.
-The `fixed` check must pass and every mutation must still break its rule.
-The `finding-*` checks break until the findings are fixed in the code (see
-`docs/research/worker-lease-tla-pilot.md`).
+Every line must start with `ok`: the `fixed` check passes and every mutation
+and finding still breaks its rule. The `finding-*` checks describe the code
+before a fix (or today's code, before a proposed fix); see the README's
+findings.
 
 Read a broken rule with the pstack `/statechart` skill if it is available:
 it tells each counterexample as its shortest path in plain words. Without
