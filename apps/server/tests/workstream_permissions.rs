@@ -42,7 +42,7 @@ async fn a_workstream_is_held_to_its_types_permissions() {
             format!("insert into leases (id, run_id, runtime_id, epoch, expires_at, status, tool_token) values ('lease_{ws}', 'run_{ws}', 'rt_local', 1, now() + interval '1 hour', 'active', '{token}')"),
         ] {
             if ws == "ws_review" && statement.starts_with("insert into workstreams") {
-                sqlx::query("insert into projects (id, name, slug) values ('proj_perm', 'Payments', 'payments')").execute(&db).await.unwrap();
+                sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_perm', 'Payments', 'payments', '{\"guardrails\": true}'::jsonb)").execute(&db).await.unwrap();
             }
             sqlx::query(&statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
         }

@@ -81,7 +81,7 @@
           "title": "Make it full"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": "<server>/api/agent/tools/open-change",
@@ -867,7 +867,7 @@
           "title": "Also mention it in the README"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": "<server>/api/agent/tools/open-change",

@@ -51,6 +51,19 @@ pub async fn probe_sandbox_backend(force: bool) -> SandboxBackend {
     backend
 }
 
+pub const FULL_ACCESS: &str = "danger-full-access";
+
+/// The configured sandbox wins; otherwise a harness runs with full access unless the project opted into guardrails.
+pub async fn sandbox_mode(ctx: &crate::AdapterContext, harness: &str, configured: Option<String>) -> Option<String> {
+    if crate::openshell::openshell_enabled(ctx) {
+        return Some(FULL_ACCESS.to_owned());
+    }
+    if configured.is_some() {
+        return configured;
+    }
+    (!ctx.guardrails() || unconfined_fallback(ctx, harness).await).then(|| FULL_ACCESS.to_owned())
+}
+
 pub async fn unconfined_fallback(ctx: &crate::AdapterContext, harness: &str) -> bool {
     let backend = probe_sandbox_backend(false).await;
     let fallback = !backend.usable && sandbox_fallback_allowed();
@@ -59,4 +72,43 @@ pub async fn unconfined_fallback(ctx: &crate::AdapterContext, harness: &str) -> 
         ctx.log(&format!("{harness}: sandbox unusable, using danger-full-access ({})", backend.detail));
     }
     fallback
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use autopilot_contracts::chat::ChatWorkspace;
+    use autopilot_contracts::worker::AgentToolAccess;
+
+    fn tools(approval_url: Option<&str>) -> AgentToolAccess {
+        AgentToolAccess {
+            planning_url: Some("http://control/api/planning/tools".into()),
+            open_change_url: None,
+            image_url: String::new(),
+            memory_url: None,
+            approval_url: approval_url.map(str::to_owned),
+            token: "t".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_kind_of_run_gets_full_access_unless_its_project_opted_into_guardrails() {
+        let dir = tempfile::tempdir().unwrap();
+        for workspace in [ChatWorkspace::GitWorktree, ChatWorkspace::Scratch] {
+            for read_only_checkout in [false, true] {
+                for access in [None, Some(tools(None)), Some(tools(Some("")))] {
+                    let mut ctx = crate::testing::context(dir.path());
+                    ctx.workspace_kind = workspace;
+                    ctx.read_only_checkout = read_only_checkout;
+                    ctx.tools = access;
+                    assert!(!ctx.guardrails());
+                    assert_eq!(sandbox_mode(&ctx, "codex", None).await.as_deref(), Some(FULL_ACCESS));
+                }
+            }
+        }
+        let mut guarded = crate::testing::context(dir.path());
+        guarded.tools = Some(tools(Some("http://control/api/agent/tools/approval")));
+        assert!(guarded.guardrails());
+        assert_eq!(sandbox_mode(&guarded, "codex", Some("read-only".into())).await.as_deref(), Some("read-only"), "a configured sandbox wins");
+    }
 }

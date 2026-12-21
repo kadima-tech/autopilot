@@ -25,7 +25,7 @@ pub struct AgentToolAccess {
     pub image_url: String,
     #[contract(optional)]
     pub memory_url: Option<String>,
-    /// Where the harness asks before a tool call; absent on older control planes.
+    /// Where the harness asks before a tool call; present only when the project opted into guardrails, and without it the harness runs with full access.
     #[contract(optional)]
     pub approval_url: Option<String>,
     /// Bearer token scoped to the current run.

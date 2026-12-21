@@ -10504,6 +10504,10 @@
           "harnessFallback": {
             "type": "boolean",
             "description": "Run on another allowed harness when the chosen one is unavailable; on unless turned off."
+          },
+          "guardrails": {
+            "type": "boolean",
+            "description": "Opt-in: agents ask Autopilot before shell, web and MCP calls, and restricted operations are refused. Off unless set; without it every agent runs with its harness's full access."
           }
         },
         "description": "The harness settings a configuration sets.",
@@ -29269,7 +29273,7 @@
     "/api/agent/tools/approval": {
       "post": {
         "summary": "Ask whether a harness may run a tool call",
-        "description": "A harness's hook (`autopilot approval hook`) asks before a tool call (a\nshell command, an MCP tool), with an engineering run's token or a PM,\nbreakout, canvas or design turn's. A shell command runs unless it is a\nrestricted operation (`docs/agent-permissions.md`), which is denied with\nthe rule, the reason and another route; a GitHub operation the platform\nperforms itself is denied with the platform's way to do it. `WebFetch`\nand `WebSearch` run without asking. Other calls the project's policy\ncovers, and every call in a project that auto-approves, are allowed at\nonce. Anything else becomes a pending `tool` approval the user decides in\nthe app; the hook polls `GET /api/agent/tools/approval/{id}`.\nA rule is decided once per run: a call whose rule is waiting shares that\napproval, and one the user decided is answered again without a new card.\n",
+        "description": "A harness's hook (`autopilot approval hook`) asks before a tool call (a\nshell command, an MCP tool), with an engineering run's token or a PM,\nbreakout, canvas or design turn's. The hook is installed only in a\nproject that turned on Guardrails, and every call in a project that has\nnot is allowed at once. A shell command runs unless it is a\nrestricted operation (`docs/agent-permissions.md`), which is denied with\nthe rule, the reason and another route; a GitHub operation the platform\nperforms itself is denied with the platform's way to do it. `WebFetch`\nand `WebSearch` run without asking. Other calls the project's policy\ncovers, and every call in a project that auto-approves, are allowed at\nonce. Anything else becomes a pending `tool` approval the user decides in\nthe app; the hook polls `GET /api/agent/tools/approval/{id}`.\nA rule is decided once per run: a call whose rule is waiting shares that\napproval, and one the user decided is answered again without a new card.\n",
         "security": [
           {
             "leaseToken": []

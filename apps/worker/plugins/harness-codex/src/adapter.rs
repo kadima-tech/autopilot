@@ -11,11 +11,10 @@ use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
 use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
 use autopilot_worker_kit::json::str_of;
-use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::profile::apply_profile;
 use autopilot_worker_kit::run::{cache_home, credential_env, extra_args, harness_exit, harness_model, run_harness, setting, subscription_billing, vault_credential, HarnessRun};
-use autopilot_worker_kit::sandbox::unconfined_fallback;
+use autopilot_worker_kit::sandbox::sandbox_mode;
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::{AdapterContext, AdapterResult};
 use serde_json::{json, Value};
@@ -91,12 +90,7 @@ pub fn codex_args(options: &CodexArgs<'_>) -> Vec<String> {
 pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("codex", "codex");
     let prompt = ctx.prompt.combined.clone();
-    let sandbox = match (openshell_enabled(ctx), setting(ctx, "sandbox")) {
-        (true, _) => "danger-full-access".to_owned(),
-        (false, Some(sandbox)) => sandbox,
-        (false, None) if unconfined_fallback(ctx, "codex").await => "danger-full-access".to_owned(),
-        (false, None) => "workspace-write".to_owned(),
-    };
+    let sandbox = sandbox_mode(ctx, "codex", setting(ctx, "sandbox")).await.unwrap_or_else(|| "workspace-write".to_owned());
     let approval = setting(ctx, "approvalPolicy").unwrap_or_else(|| "never".into());
     if approval != "never" {
         ctx.log(&format!("codex: ignoring configured approval policy \"{approval}\"; approvals are decided by Autopilot"));

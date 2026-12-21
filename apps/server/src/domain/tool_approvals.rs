@@ -6,7 +6,7 @@ use autopilot_contracts::github_access::{
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::restricted_operations::{restriction_message, restriction_note, shell_restriction, unattended_refusal, RunRole, RunScope};
-use autopilot_contracts::tool_approval::{is_shell, tool_approval_allowed, tool_approval_reach, tool_approval_subject, tool_denial_message, UNASKED_TOOLS};
+use autopilot_contracts::tool_approval::{is_shell, project_guardrails, tool_approval_allowed, tool_approval_reach, tool_approval_subject, tool_denial_message, UNASKED_TOOLS};
 use autopilot_contracts::views::WorkstreamKind;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
@@ -144,6 +144,11 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
     };
+    let stored: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&requester.project_id).fetch_optional(db).await?.flatten();
+    let configuration = Value::Object(effective_configuration(db, &stored.unwrap_or(Value::Null)).await?);
+    if !project_guardrails(&configuration) {
+        return Ok(Ok(decision("allow")));
+    }
     let subject = tool_approval_subject(&tool, &tool_input);
 
     let command = tool_input.get("command").and_then(Value::as_str).unwrap_or_default();
@@ -186,8 +191,6 @@ pub async fn request_tool_approval(db: &PgPool, token: &str, tool: Option<&Value
         return Ok(Ok(decision("allow")));
     }
 
-    let stored: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&requester.project_id).fetch_optional(db).await?.flatten();
-    let configuration = Value::Object(effective_configuration(db, &stored.unwrap_or(Value::Null)).await?);
     let policy = tool_approval_policy(db, &requester.project_id, &configuration).await?;
     if tool_approval_allowed(&subject, &policy.rules) {
         return Ok(Ok(decision("allow")));

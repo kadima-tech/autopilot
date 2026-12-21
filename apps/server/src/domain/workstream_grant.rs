@@ -45,7 +45,7 @@ use crate::domain::run_context_snapshot::{capture_run_context_snapshot, RunConte
 use crate::domain::run_task_snapshot::{capture_run_task_snapshot, ticket_brief_prompt};
 use crate::domain::store::append_workstream;
 use crate::domain::agent_threads::QUESTION_RUN_MODE;
-use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, TOOL_APPROVAL_PATH};
+use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, tool_approval_url};
 use crate::domain::workstream_transcript::{workstream_transcript, TRANSCRIPT_CHARS};
 use crate::domain::virtual_desktop::desktop_prompt;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
@@ -630,8 +630,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
     let image_url = format!("{base}/api/agent/tools/attach-image");
     let memory_url = format!("{base}/api/agent/tools/memory-candidate");
-    let approval_url = format!("{base}{TOOL_APPROVAL_PATH}");
     let configuration = project_configuration(db, &ws_id).await?;
+    let approval_url = tool_approval_url(base, &configuration);
     let virtual_desktop = project_virtual_desktop(&configuration);
     let project_repo_list = match &project_id {
         Some(project_id) => project_repos(db, project_id).await?,

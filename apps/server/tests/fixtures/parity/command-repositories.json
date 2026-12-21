@@ -85,6 +85,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "default",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -194,6 +195,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "default",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -320,6 +322,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "default",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -435,6 +438,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "default",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -538,6 +542,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "default",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"
@@ -641,6 +646,7 @@
             "autoRouteModels": "default",
             "billingMode": "default",
             "defaultHarness": "default",
+            "guardrails": "default",
             "harnessAccounts": "default",
             "harnessFallback": "default",
             "harnessModels": "default"

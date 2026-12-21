@@ -17,7 +17,7 @@ use autopilot_worker_kit::models::{ok_catalog, parse_provider_models, ModelProbe
 use autopilot_worker_kit::openshell::openshell_enabled;
 use autopilot_worker_kit::paths::home_dir;
 use autopilot_worker_kit::run::{credential_env, extra_args, harness_exit, run_harness, setting, vault_credential, HarnessRun};
-use autopilot_worker_kit::sandbox::unconfined_fallback;
+use autopilot_worker_kit::sandbox::sandbox_mode;
 use autopilot_worker_kit::tool_calls::{ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::tools::agent_tool_env;
 use autopilot_worker_kit::usage::{array_of, bool_of, empty_usage, fetch_usage_json, unavailable, usage_failure};
@@ -221,12 +221,7 @@ impl Stream {
 async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let binary = harness_binary("dsh", "dsh");
     let profile = setting(ctx, "profile").unwrap_or_else(|| "headless".into());
-    // A host that cannot start a sandbox backend makes DSH refuse every shell command.
-    let permission_mode = match (openshell_enabled(ctx), setting(ctx, "permissionMode")) {
-        (true, _) => Some("danger-full-access".to_owned()),
-        (false, Some(mode)) => Some(mode),
-        (false, None) => unconfined_fallback(ctx, "dsh").await.then(|| "danger-full-access".to_owned()),
-    };
+    let permission_mode = sandbox_mode(ctx, "dsh", setting(ctx, "permissionMode")).await;
     if let Some(policy) = setting(ctx, "approvalPolicy").filter(|policy| policy != "never") {
         ctx.log(&format!("dsh: ignoring configured approval policy \"{policy}\"; approvals are decided by Autopilot"));
     }

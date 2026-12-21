@@ -104,7 +104,7 @@
           "title": "Add the tests"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -1043,7 +1043,7 @@
           "title": "Stop and fix the build"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -1485,7 +1485,7 @@
           "title": "Also the docs"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -2502,7 +2502,7 @@
           "title": "One more thing"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -6142,7 +6142,7 @@
           "title": "Again"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -7611,7 +7611,7 @@
           "title": "Right away"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,

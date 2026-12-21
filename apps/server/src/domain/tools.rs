@@ -468,6 +468,16 @@ pub const PLUGIN_TOOL_PATH: &str = "/api/agent/tools/call";
 
 pub const TOOL_APPROVAL_PATH: &str = "/api/agent/tools/approval";
 
+pub fn tool_approval_url(public_url: &str, configuration: &Value) -> Option<String> {
+    autopilot_contracts::tool_approval::project_guardrails(configuration).then(|| format!("{public_url}{TOOL_APPROVAL_PATH}"))
+}
+
+pub async fn project_tool_approval_url(db: &PgPool, public_url: &str, project_id: Option<&str>) -> Result<Option<String>> {
+    let Some(project_id) = project_id.filter(|id| !id.is_empty()) else { return Ok(None) };
+    let configuration = crate::domain::routing::project_configuration(db, project_id).await?.unwrap_or(Value::Null);
+    Ok(tool_approval_url(public_url, &configuration))
+}
+
 #[derive(Clone, Debug)]
 pub struct PluginLeaseTool {
     pub usage: Option<String>,

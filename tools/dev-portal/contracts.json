@@ -1995,7 +1995,7 @@
         },
         "approvalUrl": {
           "type": "string",
-          "description": "Where the harness asks before a tool call; absent on older control planes."
+          "description": "Where the harness asks before a tool call; present only when the project opted into guardrails, and without it the harness runs with full access."
         },
         "token": {
           "type": "string",
@@ -12243,7 +12243,8 @@
         "autoRouteModels",
         "billingMode",
         "autoApproveTools",
-        "harnessFallback"
+        "harnessFallback",
+        "guardrails"
       ]
     },
     "HarnessSettingSource": {
@@ -12294,6 +12295,10 @@
         "harnessFallback": {
           "type": "boolean",
           "description": "Run on another allowed harness when the chosen one is unavailable; on unless turned off."
+        },
+        "guardrails": {
+          "type": "boolean",
+          "description": "Opt-in: agents ask Autopilot before shell, web and MCP calls, and restricted operations are refused. Off unless set; without it every agent runs with its harness's full access."
         }
       },
       "description": "The harness settings a configuration sets."

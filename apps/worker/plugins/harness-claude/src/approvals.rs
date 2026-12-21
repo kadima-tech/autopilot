@@ -80,6 +80,19 @@ mod tests {
     }
 
     #[test]
+    fn claude_runs_with_full_access_unless_the_project_opted_into_guardrails() {
+        use crate::adapter::default_permission_mode;
+        let mut ctx = context(std::path::Path::new("/tmp"));
+        for access in [None, Some(tools(None)), Some(tools(Some("")))] {
+            ctx.tools = access;
+            assert_eq!(default_permission_mode(&ctx), "bypassPermissions");
+            assert!(claude_run_settings(&ctx).get("hooks").is_none(), "no approval hook without guardrails");
+        }
+        ctx.tools = Some(tools(Some("http://control/api/agent/tools/approval")));
+        assert_eq!(default_permission_mode(&ctx), "acceptEdits");
+    }
+
+    #[test]
     fn a_run_can_open_what_it_wrote_to_the_scratch_directory() {
         let dirs = scratch_directories();
         assert!(dirs.contains(&"/tmp".to_owned()), "{dirs:?}");

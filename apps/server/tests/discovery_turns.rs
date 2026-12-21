@@ -193,11 +193,30 @@ async fn next_discovery_lease(worker: &mut Worker) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_discovery_turn_reads_github_and_the_control_plane_and_writes_nothing() {
+async fn a_discovery_turn_runs_with_full_access_unless_the_project_opted_into_guardrails() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     seed(&db, &["app"]).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    queue(&db).await;
+    let lease = worker.until(Some("lease")).await;
+    assert!(lease["tools"]["approvalUrl"].is_null(), "no approval hook by default: {}", lease["tools"]);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn under_guardrails_a_discovery_turn_reads_github_and_the_control_plane_and_writes_nothing() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed(&db, &["app"]).await;
+    sqlx::query("update projects set configuration = configuration || '{\"guardrails\":true}'::jsonb where id = 'proj_dt'").execute(&db).await.unwrap();
     sqlx::query("update projects set configuration = configuration || '{\"playbook\":{\"test\":\"cargo test --workspace\"}}'::jsonb where id = 'proj_dt'").execute(&db).await.unwrap();
     sqlx::query("update project_tasks set discovery = '{\"status\":\"blocked\",\"summary\":\"Needed CI.\",\"couldNotInspect\":[\"CI on main\"]}'::jsonb where id = 'ptask_dt'").execute(&db).await.unwrap();
     let mut worker = Worker::connect(&server).await;

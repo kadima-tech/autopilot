@@ -23,7 +23,7 @@ use crate::domain::ids::new_id;
 use crate::domain::lease_fence::Fence;
 use crate::domain::project_playbook::{playbook_prompt, project_playbook};
 use crate::domain::store::append_chat;
-use crate::domain::tools::TOOL_APPROVAL_PATH;
+use crate::domain::tools::tool_approval_url;
 use crate::domain::turn_store::{self, claim_turn, fence_turn, finish_turn, note_waiting, Finish, TurnRow};
 use crate::domain::worker_hub::WorkerHub;
 use crate::stream::{publish, publish_hint};
@@ -233,7 +233,7 @@ async fn grant(
     lease["tools"] = json!({
         "openChangeUrl": null,
         "imageUrl": "",
-        "approvalUrl": format!("{}{TOOL_APPROVAL_PATH}", context.public_url),
+        "approvalUrl": tool_approval_url(context.public_url, configuration),
         "token": token,
     });
     lease["task"] = json!({

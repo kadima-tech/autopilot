@@ -396,7 +396,7 @@ async fn tool_approvals(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     let mut check = Check::new(server, "tool-approvals");
     run(db, &[
         "insert into projects (id, name, slug, configuration) values ('proj_approve', 'Approve', 'approve',
-           '{\"playbook\": {\"test\": \"pnpm test --run\", \"build\": \"bazel build //...\", \"recorded\": {\"build\": {\"by\": \"agent\", \"runId\": \"run_x\", \"at\": \"2026-01-01T00:00:00.000Z\"}}}}'::jsonb)",
+           '{\"guardrails\": true, \"playbook\": {\"test\": \"pnpm test --run\", \"build\": \"bazel build //...\", \"recorded\": {\"build\": {\"by\": \"agent\", \"runId\": \"run_x\", \"at\": \"2026-01-01T00:00:00.000Z\"}}}}'::jsonb)",
         "insert into tool_approval_rules (project_id, rule) values ('proj_approve', 'bash:make')",
         "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_approve', 'proj_approve', 'app', '/tmp/app.git', 'git@github.com:acme/app.git')",
         "insert into workstreams (id, project_id, title, branch) values ('ws_approve', 'proj_approve', 'Approve', 'approve')",

@@ -353,7 +353,7 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -560,7 +560,7 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -716,7 +716,7 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -913,7 +913,7 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
@@ -1308,7 +1308,7 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "<server>/api/agent/tools/approval",
+          "approvalUrl": null,
           "imageUrl": "<server>/api/agent/tools/attach-image",
           "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
