@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use anyhow::Result;
 use autopilot_contracts::domain::{MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE};
 use autopilot_contracts::js;
-use autopilot_contracts::mcp::mcp_tools;
+use autopilot_contracts::mcp::mcp_tools_for;
 use autopilot_contracts::note_text::project_note_title;
 use autopilot_contracts::stream::{hint, StreamHintKind};
 use autopilot_contracts::views::ProjectNoteSummary;
@@ -20,7 +20,7 @@ use crate::domain::note_routing::ProjectFacts;
 use crate::domain::planning_actions::{self, ExternalWork, Planning};
 use crate::domain::project_notes::{self, NoteFilter};
 use crate::domain::tool_input::Fields;
-use crate::domain::{board_start, project_tasks, project_vault, views};
+use crate::domain::{board_start, project_tasks, project_vault, toolbelt, views};
 
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-03-26", "2024-11-05"];
 const INSTRUCTIONS: &str = "Autopilot exposes project-scoped tools to authenticated clients. Reading projects and tickets, creating notes, proposing eligible work and creating projects are separate permissions. Work proposals obey the project's existing autonomy: Delegate may start through the normal gate; Review and Board leave a human approval. This server is not a database and not the GitHub integration.";
@@ -138,10 +138,7 @@ async fn run_method(p: &Planning<'_>, client: &McpClient, method: &str, params: 
         "ping" => json!({}),
         "notifications/initialized" | "notifications/cancelled" => Value::Null,
         "tools/list" => {
-            let tools: Vec<Value> = mcp_tools()
-                .as_array()
-                .into_iter()
-                .flatten()
+            let tools: Vec<Value> = mcp_tools_for(client.holder_kind())
                 .map(|tool| {
                     json!({
                         "name": tool["name"], "title": tool["title"], "description": tool["description"],
@@ -210,7 +207,7 @@ fn audit_detail(name: &str, result: &Value) -> Value {
 
 async fn call(p: &Planning<'_>, client: &McpClient, name: &str, input: &Value) -> Result<Value> {
     let db = p.db();
-    let known = mcp_tools().as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name));
+    let known = mcp_tools_for(client.holder_kind()).any(|tool| tool["name"] == name);
     if !known {
         mcp_access::record_mcp_call(db, client, None, "unknown", None, "refused", json!({ "error": "Unknown tool." })).await;
         return Err(refusal("Unknown tool."));
@@ -266,7 +263,7 @@ async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &Valu
         }
         "list_tickets" => {
             let (project, status, limit) = args(name, input, |f| (f.text("projectId", true, 1, 120, false).unwrap_or_default(), f.text("status", true, 0, 40, true), limit(f, 200)))?;
-            mcp_access::require_mcp_scope(p.db(), &client.id, &project, "ticket:read").await?;
+            mcp_access::require_mcp_scope(p.db(), client, &project, "ticket:read").await?;
             let tickets = project_tasks::list_project_task_views(p.db(), std::slice::from_ref(&project)).await?;
             let tickets: Vec<Value> = tickets
                 .iter()
@@ -279,7 +276,7 @@ async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &Valu
         "read_ticket" => {
             let task_id = args(name, input, |f| f.text("taskId", true, 1, 120, false).unwrap_or_default())?;
             let task = project_tasks::get_project_task_view(p.db(), &task_id).await?.ok_or_else(|| refusal("Unknown ticket."))?;
-            mcp_access::require_mcp_scope(p.db(), &client.id, task["projectId"].as_str().unwrap_or_default(), "ticket:read").await?;
+            mcp_access::require_mcp_scope(p.db(), client, task["projectId"].as_str().unwrap_or_default(), "ticket:read").await?;
             Ok(json!({ "task": task }))
         }
         "list_notes" => {
@@ -322,7 +319,7 @@ async fn dispatch(p: &Planning<'_>, client: &McpClient, name: &str, input: &Valu
             propose_work(p, client, &task, objective.as_deref(), risk, &reason, &key).await
         }
         "create_project" => create_project(p, client, input).await,
-        _ => Err(refusal("Unknown tool.")),
+        _ => toolbelt::dispatch(p, client, name, input).await,
     }
 }
 
@@ -337,14 +334,20 @@ fn ticket_summary(task: &Value) -> Value {
 }
 
 async fn list_projects(p: &Planning<'_>, client: &McpClient) -> Result<Value> {
-    let rows: Vec<ProjectFacts> = sqlx::query_as(
-        "select p.id, p.name, p.slug, p.description, p.stage from mcp_grants g join projects p on p.id = g.project_id
-          where g.client_id = $1 and g.revoked_at is null and g.scopes ? 'project:read'
-          order by p.sort_order asc, p.created_at asc, p.id asc",
-    )
-    .bind(&client.id)
-    .fetch_all(p.db())
-    .await?;
+    let rows: Vec<ProjectFacts> = match mcp_access::holder_projects(p.db(), client).await? {
+        Some(ids) => sqlx::query_as("select id, name, slug, description, stage from projects where id = any($1) order by sort_order asc, created_at asc, id asc")
+            .bind(&ids)
+            .fetch_all(p.db())
+            .await?,
+        None => sqlx::query_as(
+            "select p.id, p.name, p.slug, p.description, p.stage from mcp_grants g join projects p on p.id = g.project_id
+              where g.client_id = $1 and g.revoked_at is null and g.scopes ? 'project:read'
+              order by p.sort_order asc, p.created_at asc, p.id asc",
+        )
+        .bind(&client.id)
+        .fetch_all(p.db())
+        .await?,
+    };
     let projects: Vec<Value> = rows
         .into_iter()
         .map(|(id, name, slug, description, stage)| {
@@ -356,7 +359,7 @@ async fn list_projects(p: &Planning<'_>, client: &McpClient) -> Result<Value> {
 
 async fn read_project(p: &Planning<'_>, client: &McpClient, project_id: &str) -> Result<Value> {
     let db = p.db();
-    mcp_access::require_mcp_scope(db, &client.id, project_id, "project:read").await?;
+    mcp_access::require_mcp_scope(db, client, project_id, "project:read").await?;
     let project = views::load_project_view(db, project_id).await?.ok_or_else(|| refusal("Unknown project."))?;
     let project = serde_json::to_value(project)?;
     let tasks = project_tasks::list_project_task_views(db, &[project_id.to_string()]).await?;
@@ -465,7 +468,7 @@ fn note_summary(note: &ProjectNoteSummary) -> Map<String, Value> {
 
 async fn list_notes(p: &Planning<'_>, client: &McpClient, project_id: &str, limit: i64, flags: NoteFlags) -> Result<Value> {
     let db = p.db();
-    mcp_access::require_mcp_scope(db, &client.id, project_id, "note:read").await?;
+    mcp_access::require_mcp_scope(db, client, project_id, "note:read").await?;
     if !crate::domain::projects::exists(db, project_id).await? {
         return Err(refusal("Unknown project."));
     }
@@ -476,7 +479,7 @@ async fn list_notes(p: &Planning<'_>, client: &McpClient, project_id: &str, limi
 
 async fn read_note(p: &Planning<'_>, client: &McpClient, project_id: &str, note_id: &str, flags: NoteFlags) -> Result<Value> {
     let db = p.db();
-    mcp_access::require_mcp_scope(db, &client.id, project_id, "note:read").await?;
+    mcp_access::require_mcp_scope(db, client, project_id, "note:read").await?;
     let note = project_notes::detail(db, project_id, note_id).await?.ok_or_else(|| refusal("Unknown note."))?;
     if !note_visible(&note.summary, flags) {
         return Err(refusal(match note_group(&note.summary) {
@@ -494,7 +497,7 @@ async fn read_note(p: &Planning<'_>, client: &McpClient, project_id: &str, note_
 
 async fn create_note(p: &Planning<'_>, client: &McpClient, project_id: &str, title: &str, body: &str, request_key: &str) -> Result<Value> {
     let db = p.db();
-    mcp_access::require_mcp_scope(db, &client.id, project_id, "note:create").await?;
+    mcp_access::require_mcp_scope(db, client, project_id, "note:create").await?;
     if js::trim(title).is_empty() && js::trim(body).is_empty() {
         return Err(refusal("Add a title or some text before saving a note."));
     }
@@ -536,7 +539,7 @@ async fn propose_work(p: &Planning<'_>, client: &McpClient, task_id: &str, objec
     let db = p.db();
     let task = project_tasks::get_project_task_view(db, task_id).await?.ok_or_else(|| refusal("Unknown ticket."))?;
     let project_id = task["projectId"].as_str().unwrap_or_default().to_string();
-    mcp_access::require_mcp_scope(db, &client.id, &project_id, "work:propose").await?;
+    mcp_access::require_mcp_scope(db, client, &project_id, "work:propose").await?;
     let objective = match objective {
         Some(objective) => objective.to_string(),
         None => task["objective"].as_str().unwrap_or_default().to_string(),

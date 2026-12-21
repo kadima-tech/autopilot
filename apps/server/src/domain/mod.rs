@@ -132,6 +132,7 @@ pub mod ticket_history;
 pub mod tool_approval_policy;
 pub mod tool_input;
 pub mod tool_approvals;
+pub mod toolbelt;
 pub mod tools;
 pub mod turn_store;
 pub mod usage;

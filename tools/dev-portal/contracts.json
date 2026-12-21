@@ -1067,6 +1067,279 @@
         },
         "requiredScopes": [
           "project:create"
+        ],
+        "holders": [
+          "client"
+        ]
+      },
+      {
+        "name": "workstream_status",
+        "title": "Read a run's workstream",
+        "description": "The state of the workstream a run belongs to: its objective, branch, change request, checks and recent events, as lines and as structured state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "open_pull_request",
+        "title": "Open a run's pull request",
+        "description": "Ask the platform to open or update the pull request for a run's branch, with this title and body. The platform commits, pushes and opens it when the run finishes; asking again updates the same request.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "title": {
+              "type": "string",
+              "description": "Pull request title."
+            },
+            "body": {
+              "type": "string",
+              "description": "Pull request description in Markdown."
+            },
+            "draft": {
+              "type": "boolean",
+              "description": "Open it as a draft."
+            },
+            "reproduced": {
+              "type": "string",
+              "description": "Output that shows the problem before the change, when the work fixes one."
+            },
+            "followUps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Work left for later, one item each."
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "add_image",
+        "title": "Publish an image for a run",
+        "description": "Publish a screenshot or other image on a run's workstream, where the user sees it. Send the image base64-encoded.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string",
+              "description": "The run to act on. A run token acts on its own run and may omit it; a device token names one of the runs this worker process holds."
+            },
+            "name": {
+              "type": "string",
+              "description": "File name."
+            },
+            "mimeType": {
+              "type": "string",
+              "description": "For example image/png."
+            },
+            "data": {
+              "type": "string",
+              "description": "The image, base64-encoded."
+            },
+            "caption": {
+              "type": "string",
+              "description": "What the image shows."
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "delegate",
+        "title": "Delegate work to another agent",
+        "description": "Start a new workstream in the project for another agent to carry out, with its own branch and run. The project's approval setting decides whether it starts at once or waits for the user. Returns the new workstream and run ids.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "description": "Project id. May be omitted when the token reaches exactly one project."
+            },
+            "title": {
+              "type": "string",
+              "description": "Short title for the work."
+            },
+            "objective": {
+              "type": "string",
+              "description": "What the other agent should do and how to know it is done."
+            },
+            "repoId": {
+              "type": "string",
+              "description": "Repository to work in; defaults to the project's first."
+            },
+            "adapter": {
+              "type": "string",
+              "description": "Harness to run it with; defaults to the project's."
+            },
+            "model": {
+              "type": "string",
+              "description": "Model to run it with; defaults to the project's."
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "work:propose"
+        ],
+        "holders": [
+          "run",
+          "device"
+        ]
+      },
+      {
+        "name": "read_playbook",
+        "title": "Read the project's playbook",
+        "description": "The commands the project's playbook records for setting up, running, building, testing and capturing the app, as verified by earlier runs.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "description": "Project id. May be omitted when the token reaches exactly one project."
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ]
+      },
+      {
+        "name": "list_vault_files",
+        "title": "List the project's vault files",
+        "description": "The files the project keeps in its vault (path, repository, size, checksum and when they changed). Contents are not included.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "description": "Project id. May be omitted when the token reaches exactly one project."
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ]
+      },
+      {
+        "name": "read_vault_file",
+        "title": "Read a vault file",
+        "description": "One vault file, still encrypted, with the vault key sealed to the computer that holds the token, so only that computer can decrypt it. The ap command decrypts it for you.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "description": "Project id. May be omitted when the token reaches exactly one project."
+            },
+            "path": {
+              "type": "string",
+              "description": "The file's path in its repository."
+            },
+            "repoId": {
+              "type": "string",
+              "description": "Repository the file belongs to, when two repositories hold the same path."
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "requiredScopes": [
+          "project:read"
+        ],
+        "holders": [
+          "run",
+          "device"
         ]
       }
     ],
@@ -12950,6 +13223,9 @@
             "$ref": "#/components/schemas/BrokerUsageProfile"
           },
           "description": "Configured accounts whose subscription the broker holds; their allowance is read with a minted token."
+        },
+        "toolbelt": {
+          "$ref": "#/components/schemas/Toolbelt"
         }
       },
       "required": [
@@ -29963,6 +30239,22 @@
         "secretRef",
         "createdAt"
       ]
+    },
+    "Toolbelt": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "token"
+      ],
+      "description": "Where the `ap` command reaches the platform outside a run; the token dies at this worker process's next hello."
     },
     "TrackerInEffect": {
       "type": "object",

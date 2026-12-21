@@ -360,6 +360,15 @@ pub struct HelloOk {
     pub approval: Option<HelloApproval>,
     #[contract(flatten)]
     pub vault: VaultDelivery,
+    #[contract(optional)]
+    pub toolbelt: Option<Toolbelt>,
+}
+
+/// Where the `ap` command reaches the platform outside a run; the token dies at this worker process's next hello.
+#[view]
+pub struct Toolbelt {
+    pub url: String,
+    pub token: String,
 }
 
 #[view]

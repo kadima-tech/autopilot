@@ -1,0 +1,393 @@
+//! Platform verbs over Autopilot's MCP endpoint, with whichever token this shell holds: the run's, this computer's device token, or a user's MCP client token.
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use autopilot_contracts::harness_credentials::{open_sealed_vault_key, CredentialCiphertext, SealedBoxEnvelope};
+use autopilot_contracts::project_vault::{decrypt_project_vault_file, ProjectVaultFileRef};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use super::{set_mode, take_value, wrapper, Auth, ToolOutcome, POST_TIMEOUT};
+
+pub const DEVICE_FILE: &str = "ap.json";
+pub const USER_TOKEN_ENV: &str = "AP_TOKEN";
+pub const URL_ENV: &str = "AP_URL";
+const MCP_PATH: &str = "/api/mcp";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceConfig {
+    pub url: String,
+    pub token: String,
+}
+
+static RUNTIME_SECRET: OnceLock<fn(&str) -> anyhow::Result<String>> = OnceLock::new();
+
+/// The worker binary knows where a runtime keeps its identity; the kit only asks for it.
+pub fn use_runtime_secret(loader: fn(&str) -> anyhow::Result<String>) {
+    let _ = RUNTIME_SECRET.set(loader);
+}
+
+pub async fn write_device_toolbelt(dir: &Path, config: &DeviceConfig) -> anyhow::Result<PathBuf> {
+    tokio::fs::create_dir_all(dir).await?;
+    let file = dir.join(DEVICE_FILE);
+    tokio::fs::write(&file, serde_json::to_vec_pretty(config)?).await?;
+    set_mode(&file, 0o600).await;
+    let command = dir.join("ap");
+    tokio::fs::write(&command, wrapper(&std::env::current_exe()?)).await?;
+    set_mode(&command, 0o755).await;
+    if cfg!(windows) {
+        tokio::fs::write(dir.join("ap.cmd"), super::cmd_wrapper(&std::env::current_exe()?)).await?;
+    }
+    Ok(command)
+}
+
+pub(super) struct Platform {
+    url: String,
+    auth: Auth,
+}
+
+pub(super) fn api_base(url: &str) -> &str {
+    url.split("/api/").next().unwrap_or_default()
+}
+
+pub(super) fn platform(dir: Option<&Path>, run_url: &str, run_token: &str) -> Option<Platform> {
+    let auth = |token: String| Auth { token, timeout: POST_TIMEOUT };
+    if !run_token.is_empty() && !run_url.is_empty() {
+        return Some(Platform { url: run_url.to_owned(), auth: auth(run_token.to_owned()) });
+    }
+    let device: DeviceConfig = dir.and_then(|dir| std::fs::read(dir.join(DEVICE_FILE)).ok()).and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+    let url = crate::env::var(URL_ENV).unwrap_or(device.url);
+    let token = crate::env::var(USER_TOKEN_ENV).unwrap_or(device.token);
+    (!url.is_empty() && !token.is_empty()).then(|| Platform { url, auth: auth(token) })
+}
+
+pub(super) async fn call(platform: &Platform, tool: &str, arguments: Value) -> Result<Value, String> {
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
+    let answer = rpc(platform, &request.to_string()).await?.unwrap_or(Value::Null);
+    if let Some(error) = answer.pointer("/error/message").and_then(Value::as_str) {
+        return Err(error.to_owned());
+    }
+    let result = answer.get("result").cloned().unwrap_or(Value::Null);
+    if result.get("isError") == Some(&Value::Bool(true)) {
+        let error = result.pointer("/structuredContent/error").or_else(|| result.pointer("/content/0/text"));
+        return Err(error.and_then(Value::as_str).unwrap_or("Autopilot refused the call").to_owned());
+    }
+    Ok(result.get("structuredContent").cloned().unwrap_or(Value::Null))
+}
+
+async fn rpc(platform: &Platform, body: &str) -> Result<Option<Value>, String> {
+    let response = crate::http::client()
+        .post(format!("{}{MCP_PATH}", platform.url.trim_end_matches('/')))
+        .bearer_auth(&platform.auth.token)
+        .header("content-type", "application/json")
+        .body(body.to_owned())
+        .timeout(platform.auth.timeout)
+        .send()
+        .await
+        .map_err(|err| format!("could not reach Autopilot at {}: {err}", platform.url))?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("Autopilot refused this token: it is invalid, revoked, or this worker process has been replaced.".into());
+    }
+    let text = response.text().await.map_err(|err| format!("could not read Autopilot's answer: {err}"))?;
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&text).map(Some).map_err(|_| "invalid response from Autopilot".to_owned())
+}
+
+pub(super) const USAGE: &str = "  ap projects
+  ap tickets [--project ID] [--status STATUS]
+  ap ticket <ticketId>
+  ap delegate --title \"...\" [--objective \"...\" | --objective-file FILE] [--repo ID] [--project ID]
+  ap playbook show [--project ID]
+  ap test | ap app run | ap app capture   [--project ID]
+  ap vault list [--project ID]
+  ap vault read <path> [--repo ID] [--project ID] [--out FILE]
+  ap status|pr open|image add … --run <runId>   (with a device or user token)
+  ap mcp";
+
+pub(super) fn is_platform_verb(words: &[&str]) -> bool {
+    matches!(words, ["projects", ..] | ["tickets", ..] | ["ticket", ..] | ["delegate", ..] | ["playbook", "show", ..] | ["test", ..] | ["app", ..] | ["vault", ..] | ["mcp", ..])
+}
+
+struct Flags {
+    positional: Vec<String>,
+    values: Vec<(String, String)>,
+    json: bool,
+}
+
+impl Flags {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.values.iter().find(|(flag, _)| flag == name).map(|(_, value)| value.as_str())
+    }
+}
+
+fn flags(args: &[String], known: &[&str]) -> Result<Flags, ToolOutcome> {
+    let mut parsed = Flags { positional: Vec::new(), values: Vec::new(), json: false };
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--json" {
+            parsed.json = true;
+        } else if known.contains(&arg) {
+            parsed.values.push((arg.to_owned(), take_value(args, i, arg)?));
+            i += 1;
+        } else if arg.starts_with("--") {
+            return Err(ToolOutcome::usage(&format!("unknown option {arg}")));
+        } else {
+            parsed.positional.push(arg.to_owned());
+        }
+        i += 1;
+    }
+    Ok(parsed)
+}
+
+fn with_project(mut arguments: Value, flags: &Flags) -> Value {
+    if let Some(project) = flags.get("--project") {
+        arguments["projectId"] = json!(project);
+    }
+    arguments
+}
+
+fn pretty(value: &Value) -> ToolOutcome {
+    ToolOutcome::print(vec![serde_json::to_string_pretty(value).unwrap_or_default()])
+}
+
+fn rows(value: &Value, key: &str, columns: &[&str]) -> ToolOutcome {
+    let lines = value[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| columns.iter().map(|column| super::json_text(row, column)).collect::<Vec<_>>().join("  "))
+        .collect();
+    ToolOutcome::print(lines)
+}
+
+pub(super) async fn run(words: &[String], platform: Option<Platform>, stdin: &mut dyn std::io::Read) -> ToolOutcome {
+    let Some(platform) = platform else {
+        return ToolOutcome::usage(&format!(
+            "no Autopilot token here: run inside an Autopilot run, use the ap next to a connected worker, or set {USER_TOKEN_ENV} (and {URL_ENV}) to an MCP client token"
+        ));
+    };
+    let verb: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
+    let (rest, known): (&[String], &[&str]) = match verb.as_slice() {
+        ["mcp", ..] => return bridge(&platform, &mut std::io::BufReader::new(stdin), &mut std::io::stdout()).await,
+        ["playbook", "show"] | ["app", _] | ["vault", _] => (&words[2..], &["--project", "--repo", "--out"]),
+        _ => (&words[1..], &["--project", "--status", "--title", "--objective", "--objective-file", "--repo"]),
+    };
+    let flags = match flags(rest, known) {
+        Ok(flags) => flags,
+        Err(outcome) => return outcome,
+    };
+    let called = |tool: &'static str, arguments: Value| {
+        let platform = &platform;
+        async move { call(platform, tool, arguments).await }
+    };
+    let answer = match verb.as_slice() {
+        ["projects", ..] => called("list_projects", json!({})).await.map(|value| if flags.json { pretty(&value) } else { rows(&value, "projects", &["id", "name"]) }),
+        ["tickets", ..] => {
+            let mut arguments = with_project(json!({}), &flags);
+            if let Some(status) = flags.get("--status") {
+                arguments["status"] = json!(status);
+            }
+            match project_argument(&platform, arguments).await {
+                Ok(arguments) => called("list_tickets", arguments).await.map(|value| if flags.json { pretty(&value) } else { rows(&value, "tickets", &["id", "status", "title"]) }),
+                Err(error) => Err(error),
+            }
+        }
+        ["ticket", ..] => match flags.positional.first() {
+            Some(id) => called("read_ticket", json!({ "taskId": id })).await.map(|value| pretty(&value)),
+            None => return ToolOutcome::usage("ticket needs the ticket's id"),
+        },
+        ["delegate", ..] => {
+            let objective = match (flags.get("--objective"), flags.get("--objective-file")) {
+                (_, Some(file)) => match super::read_text_arg(file, stdin) {
+                    Ok(text) => text,
+                    Err(outcome) => return outcome,
+                },
+                (Some(objective), None) => objective.to_owned(),
+                (None, None) => String::new(),
+            };
+            let Some(title) = flags.get("--title") else { return ToolOutcome::usage("delegate needs --title") };
+            let mut arguments = with_project(json!({ "title": title, "objective": objective }), &flags);
+            if let Some(repo) = flags.get("--repo") {
+                arguments["repoId"] = json!(repo);
+            }
+            called("delegate", arguments).await.map(|value| {
+                if flags.json {
+                    return pretty(&value);
+                }
+                ToolOutcome::print(vec![format!("Delegated as workstream {} (run {}).", super::json_text(&value, "workstreamId"), super::json_text(&value, "runId"))])
+            })
+        }
+        ["playbook", "show"] => called("read_playbook", with_project(json!({}), &flags)).await.map(|value| pretty(&value["playbook"])),
+        ["test", ..] => return run_playbook(&platform, "test", &flags).await,
+        ["app", "run"] => return run_playbook(&platform, "run", &flags).await,
+        ["app", "capture"] => return run_playbook(&platform, "capture", &flags).await,
+        ["vault", "list"] => called("list_vault_files", with_project(json!({}), &flags)).await.map(|value| if flags.json { pretty(&value) } else { rows(&value, "files", &["path", "repoName", "updatedAt"]) }),
+        ["vault", "read"] => return read_vault_file(&platform, &flags).await,
+        _ => return ToolOutcome::usage("unknown command"),
+    };
+    answer.unwrap_or_else(ToolOutcome::fail)
+}
+
+async fn project_argument(platform: &Platform, mut arguments: Value) -> Result<Value, String> {
+    if arguments.get("projectId").is_some() {
+        return Ok(arguments);
+    }
+    let projects = call(platform, "list_projects", json!({})).await?;
+    match projects["projects"].as_array().map(Vec::as_slice) {
+        Some([only]) => {
+            arguments["projectId"] = only["id"].clone();
+            Ok(arguments)
+        }
+        _ => Err("this token reaches more than one project: name one with --project".into()),
+    }
+}
+
+async fn run_playbook(platform: &Platform, entry: &str, flags: &Flags) -> ToolOutcome {
+    let playbook = match call(platform, "read_playbook", with_project(json!({}), flags)).await {
+        Ok(value) => value,
+        Err(error) => return ToolOutcome::fail(error),
+    };
+    let Some(command) = playbook.pointer(&format!("/playbook/{entry}")).and_then(Value::as_str).filter(|command| !command.trim().is_empty()) else {
+        return ToolOutcome::fail(format!("the project's playbook has no {entry} command yet; record the one you verified with: ap playbook set {entry} --command \"...\""));
+    };
+    let mut shell = if cfg!(windows) { tokio::process::Command::new("cmd") } else { tokio::process::Command::new("sh") };
+    shell.arg(if cfg!(windows) { "/C" } else { "-c" }).arg(command);
+    match shell.status().await {
+        Ok(status) => ToolOutcome { code: status.code().unwrap_or(1), ..ToolOutcome::default() },
+        Err(err) => ToolOutcome::fail(format!("could not start the playbook's {entry} command: {err}")),
+    }
+}
+
+async fn read_vault_file(platform: &Platform, flags: &Flags) -> ToolOutcome {
+    let Some(path) = flags.positional.first() else { return ToolOutcome::usage("vault read needs the file's path") };
+    let mut arguments = with_project(json!({ "path": path }), flags);
+    if let Some(repo) = flags.get("--repo") {
+        arguments["repoId"] = json!(repo);
+    }
+    let file = match call(platform, "read_vault_file", arguments).await {
+        Ok(file) => file,
+        Err(error) => return ToolOutcome::fail(error),
+    };
+    let bytes = match decrypt(&file) {
+        Ok(bytes) => bytes,
+        Err(error) => return ToolOutcome::fail(error),
+    };
+    match flags.get("--out") {
+        Some(out) => match std::fs::write(out, &bytes) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o600));
+                }
+                ToolOutcome::print(vec![format!("Wrote {path} to {out}.")])
+            }
+            Err(err) => ToolOutcome::fail(format!("could not write {out}: {err}")),
+        },
+        None => {
+            let mut stdout = std::io::stdout();
+            let _ = stdout.write_all(&bytes).and_then(|()| stdout.flush());
+            ToolOutcome::default()
+        }
+    }
+}
+
+fn decrypt(file: &Value) -> Result<Vec<u8>, String> {
+    let text = |key: &str| super::json_text(file, key);
+    let loader = RUNTIME_SECRET.get().ok_or("this command cannot read the runtime's key")?;
+    let secret = loader(&text("runtimeId")).map_err(|err| format!("could not read this computer's runtime key: {err}"))?;
+    let envelope: SealedBoxEnvelope = serde_json::from_value(file["vaultKey"].clone()).map_err(|_| "Autopilot sent no vault key for this computer")?;
+    let ciphertext: CredentialCiphertext = serde_json::from_value(file["ciphertext"].clone()).map_err(|_| "Autopilot sent an unreadable vault file")?;
+    let vault_key = open_sealed_vault_key(&envelope, &secret).map_err(|_| "this computer could not unwrap the vault key; approve it again and rewrap the vault")?;
+    let (project_id, repo_id, path) = (text("projectId"), text("repoId"), text("path"));
+    let reference = ProjectVaultFileRef { project_id: &project_id, repo_id: &repo_id, path: &path };
+    let bytes = decrypt_project_vault_file(&vault_key, &ciphertext, reference).map_err(|_| format!("{path} could not be decrypted on this computer"))?;
+    let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    if digest != text("sha256") {
+        return Err(format!("{path} does not match what the vault recorded"));
+    }
+    Ok(bytes)
+}
+
+async fn bridge(platform: &Platform, input: &mut dyn BufRead, output: &mut dyn Write) -> ToolOutcome {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match input.read_line(&mut line) {
+            Ok(0) => return ToolOutcome::default(),
+            Ok(_) if line.trim().is_empty() => continue,
+            Ok(_) => {}
+            Err(err) => return ToolOutcome::fail(format!("could not read the MCP client: {err}")),
+        }
+        let answer = match rpc(platform, line.trim()).await {
+            Ok(Some(answer)) => answer,
+            Ok(None) => continue,
+            Err(error) => {
+                let id = serde_json::from_str::<Value>(line.trim()).ok().and_then(|request| request.get("id").cloned()).unwrap_or(Value::Null);
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": error } })
+            }
+        };
+        if writeln!(output, "{answer}").and_then(|()| output.flush()).is_err() {
+            return ToolOutcome::default();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::serving;
+    use super::*;
+
+    fn platform_at(url: &str) -> Platform {
+        Platform { url: url.to_owned(), auth: Auth { token: "apdev_test".into(), timeout: POST_TIMEOUT } }
+    }
+
+    #[test]
+    fn a_run_token_wins_and_a_device_file_serves_the_shell_outside_a_run() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(platform(Some(dir.path()), "", "").is_none());
+        std::fs::write(dir.path().join(DEVICE_FILE), r#"{"url":"http://autopilot.test","token":"apdev_x"}"#).unwrap();
+        let device = platform(Some(dir.path()), "", "").unwrap();
+        assert_eq!((device.url.as_str(), device.auth.token.as_str()), ("http://autopilot.test", "apdev_x"));
+        let run = platform(Some(dir.path()), "http://run.test", "run-token").unwrap();
+        assert_eq!((run.url.as_str(), run.auth.token.as_str()), ("http://run.test", "run-token"));
+    }
+
+    #[test]
+    fn the_api_base_is_the_url_before_its_api_path() {
+        assert_eq!(api_base("http://127.0.0.1:3000/api/agent/tools/image"), "http://127.0.0.1:3000");
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_returns_its_structured_content_and_a_refusal_its_error() {
+        let (url, server) = serving("", vec![
+            json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "projects": [{ "id": "proj_a", "name": "A" }] }, "isError": false } }).to_string(),
+            json!({ "jsonrpc": "2.0", "id": 1, "result": { "structuredContent": { "ok": false, "error": "no access" }, "isError": true } }).to_string(),
+        ]);
+        let platform = platform_at(&url);
+        assert_eq!(call(&platform, "list_projects", json!({})).await.unwrap()["projects"][0]["id"], "proj_a");
+        assert_eq!(call(&platform, "list_tickets", json!({})).await.unwrap_err(), "no access");
+        let requests = server.join().unwrap();
+        assert!(requests[0].contains("POST /api/mcp"), "{}", requests[0]);
+        assert!(requests[0].to_lowercase().contains("authorization: bearer apdev_test"), "{}", requests[0]);
+        assert!(requests[1].contains(r#""name":"list_tickets""#), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn the_mcp_bridge_relays_each_request_line_and_its_answer() {
+        let (url, server) = serving("", vec![r#"{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}"#.to_owned()]);
+        let platform = platform_at(&url);
+        let mut input = std::io::Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}\n\n".to_vec());
+        let mut output = Vec::new();
+        assert_eq!(bridge(&platform, &mut input, &mut output).await.code, 0);
+        assert_eq!(String::from_utf8(output).unwrap().trim(), r#"{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}"#);
+        assert!(server.join().unwrap()[0].contains(r#""method":"tools/list""#));
+    }
+}

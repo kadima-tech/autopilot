@@ -17,6 +17,7 @@ export interface McpToolDefinition {
   inputSchema: JsonSchema;
   annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
   requiredScopes: string[];
+  holders?: string[];
 }
 
 export interface Contracts {

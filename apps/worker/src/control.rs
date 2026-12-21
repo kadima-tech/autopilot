@@ -317,6 +317,14 @@ fn text_field(message: &Value, key: &str) -> String {
     autopilot_contracts::js::to_string(message.get(key)).unwrap_or_default()
 }
 
+async fn install_toolbelt(shared: Arc<Shared>, toolbelt: autopilot_contracts::worker::Toolbelt) {
+    let config = autopilot_worker_kit::tools::ap::DeviceConfig { url: toolbelt.url, token: toolbelt.token };
+    match autopilot_worker_kit::tools::ap::write_device_toolbelt(&shared.config.data_dir.join("bin"), &config).await {
+        Ok(command) => shared.log(&format!("ap is ready at {}; put its folder on PATH to use it outside runs", command.display())),
+        Err(err) => shared.log(&format!("could not write the ap command: {err}")),
+    }
+}
+
 fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
     let Ok(message) = serde_json::from_str::<Value>(raw) else { return };
     let kind = message.get("type").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -346,6 +354,9 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 tokio::spawn(answer_workspace_probe(shared.clone(), session.clone(), probe));
             }
             install_vault_key(shared, &ok.vault);
+            if let Some(toolbelt) = ok.toolbelt {
+                tokio::spawn(install_toolbelt(shared.clone(), toolbelt));
+            }
         }
         "broker.token.result" => {
             if let Some(result) = parse::<autopilot_contracts::worker::BrokerTokenResult>(shared, &kind, message) {

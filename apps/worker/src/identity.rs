@@ -76,6 +76,13 @@ fn decode_stored(runtime_id: &str, secret: &str, store: &str) -> anyhow::Result<
     identity_from_raw(raw, store).map_err(|_| corrupt())
 }
 
+pub fn load_runtime_secret(runtime_id: &str) -> anyhow::Result<String> {
+    let store = runtime_secret_store()?;
+    let stored = store.read(&format!("runtime-identity:{runtime_id}")).map_err(|_| anyhow!("could not read the runtime identity from {}", store.detail()))?;
+    let stored = stored.ok_or_else(|| anyhow!("this computer has no identity for runtime {runtime_id}"))?;
+    Ok(decode_stored(runtime_id, &stored, &store.detail())?.secret_key)
+}
+
 pub fn load_or_create_runtime_identity(runtime_id: &str, store: &dyn SecretStore) -> anyhow::Result<RuntimeIdentity> {
     let account = format!("runtime-identity:{runtime_id}");
     let stored = store.read(&account).map_err(|_| anyhow!("could not read the runtime identity from {}", store.detail()))?;

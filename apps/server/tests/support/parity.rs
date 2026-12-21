@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use super::Server;
 
 pub fn is_generated(text: &str) -> bool {
-    if text.starts_with("apmcp_") {
+    if text.starts_with("apmcp_") || text.starts_with("apdev_") {
         return true;
     }
     let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_", "prof_", "bracct_", "pmcp_", "cfg_", "pconv_", "int_", "ptask_", "dsel_", "dver_", "dgate_", "dreview_", "designrun_", "cred_", "pvf_", "init_", "item_", "ievt_", "pnt_", "apv_", "gnt_", "att_", "memcand_", "ws_", "task_", "run_", "repo_", "proj_"].iter().any(|prefix| {

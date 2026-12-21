@@ -30,10 +30,14 @@ pub fn hash_mcp_token(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub fn create_mcp_token() -> String {
+fn random_token(prefix: &str) -> String {
     let mut bytes = [0u8; TOKEN_BYTES];
     getrandom::getrandom(&mut bytes).expect("the OS random source is available");
-    format!("{TOKEN_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+    format!("{prefix}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub fn create_mcp_token() -> String {
+    random_token(TOKEN_PREFIX)
 }
 
 fn token_hint(token: &str) -> String {
@@ -272,9 +276,28 @@ pub async fn list_mcp_calls(
         })
         .collect())
 }
+pub const DEVICE_TOKEN_PREFIX: &str = "apdev_";
+
+pub enum Holder {
+    Client,
+    Run { project_id: String, run_id: String, token: String },
+    Device { runtime_id: String, incarnation: Option<String> },
+}
+
 pub struct McpClient {
     pub id: String,
     pub name: String,
+    pub holder: Holder,
+}
+
+impl McpClient {
+    pub fn holder_kind(&self) -> &'static str {
+        match self.holder {
+            Holder::Client => "client",
+            Holder::Run { .. } => "run",
+            Holder::Device { .. } => "device",
+        }
+    }
 }
 
 pub async fn authenticate_mcp_token(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
@@ -282,16 +305,97 @@ pub async fn authenticate_mcp_token(db: &PgPool, token: &str) -> Result<Option<M
     if raw.is_empty() || raw.len() > 512 {
         return Ok(None);
     }
+    if raw.starts_with(DEVICE_TOKEN_PREFIX) {
+        return authenticate_device(db, raw).await;
+    }
+    if !raw.starts_with(TOKEN_PREFIX) {
+        return authenticate_run(db, raw).await;
+    }
     let row: Option<(String, String)> =
         sqlx::query_as("select id, name from mcp_clients where token_hash = $1 and revoked_at is null").bind(hash_mcp_token(raw)).fetch_optional(db).await?;
     let Some((id, name)) = row else { return Ok(None) };
     let _ = sqlx::query("update mcp_clients set last_used_at = now() where id = $1").bind(&id).execute(db).await;
-    Ok(Some(McpClient { id, name }))
+    Ok(Some(McpClient { id, name, holder: Holder::Client }))
 }
 
-pub async fn require_mcp_scope(db: &PgPool, client_id: &str, project_id: &str, scope: &str) -> Result<()> {
+async fn authenticate_run(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
+    let Ok(run) = crate::domain::agent_tools::active_run_for_token(db, token, "The run has already finished").await? else { return Ok(None) };
+    let holder = Holder::Run { project_id: run.project_id, run_id: run.run_id.clone(), token: token.to_string() };
+    Ok(Some(McpClient { id: format!("run:{}", run.run_id), name: format!("Run {}", run.run_id), holder }))
+}
+
+async fn authenticate_device(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
+    let row: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "select d.runtime_id, d.incarnation, r.name from device_tokens d left join runtimes r on r.id = d.runtime_id
+          where d.token_hash = $1 and d.revoked_at is null",
+    )
+    .bind(hash_mcp_token(token))
+    .fetch_optional(db)
+    .await?;
+    let Some((runtime_id, incarnation, name)) = row else { return Ok(None) };
+    let name = name.filter(|name| !name.is_empty()).unwrap_or_else(|| runtime_id.clone());
+    Ok(Some(McpClient { id: format!("device:{runtime_id}"), name, holder: Holder::Device { runtime_id, incarnation } }))
+}
+
+pub async fn mint_device_token(db: &PgPool, runtime_id: &str, incarnation: Option<&str>) -> sqlx::Result<String> {
+    let token = random_token(DEVICE_TOKEN_PREFIX);
+    let mut tx = db.begin().await?;
+    sqlx::query("update device_tokens set revoked_at = now() where runtime_id = $1 and revoked_at is null").bind(runtime_id).execute(&mut *tx).await?;
+    sqlx::query("insert into device_tokens (token_hash, runtime_id, incarnation) values ($1, $2, $3)")
+        .bind(hash_mcp_token(&token))
+        .bind(runtime_id)
+        .bind(incarnation)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(token)
+}
+
+const DEVICE_LEASES: &str = "from leases l join runs r on r.id = l.run_id join workstreams w on w.id = r.workstream_id
+     where l.runtime_id = $1 and l.status = 'active' and l.expires_at > now() and r.status in ('leased','running')
+       and (l.runtime_incarnation is null or $2::text is null or l.runtime_incarnation = $2)";
+
+async fn device_projects(db: &PgPool, runtime_id: &str, incarnation: Option<&str>) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(&format!("select distinct w.project_id {DEVICE_LEASES}")).bind(runtime_id).bind(incarnation).fetch_all(db).await
+}
+
+pub async fn holder_projects(db: &PgPool, client: &McpClient) -> Result<Option<Vec<String>>> {
+    Ok(match &client.holder {
+        Holder::Client => None,
+        Holder::Run { project_id, .. } => Some(vec![project_id.clone()]),
+        Holder::Device { runtime_id, incarnation } => Some(device_projects(db, runtime_id, incarnation.as_deref()).await?),
+    })
+}
+
+pub async fn holder_run_token(db: &PgPool, client: &McpClient, run_id: Option<&str>) -> Result<String> {
+    match &client.holder {
+        Holder::Client => bail!(McpRefusal("This tool acts on a run: call it with a run token or this computer's device token.".into())),
+        Holder::Run { run_id: own, token, .. } => match run_id {
+            Some(other) if other != own => bail!(McpRefusal("A run token acts only on its own run.".into())),
+            _ => Ok(token.clone()),
+        },
+        Holder::Device { runtime_id, incarnation } => {
+            let Some(run_id) = run_id else { bail!(McpRefusal("Name the run with runId: a device token can act on any run this worker holds.".into())) };
+            let token: Option<Option<String>> = sqlx::query_scalar(&format!("select l.tool_token {DEVICE_LEASES} and l.run_id = $3"))
+                .bind(runtime_id)
+                .bind(incarnation.as_deref())
+                .bind(run_id)
+                .fetch_optional(db)
+                .await?;
+            token.flatten().filter(|token| !token.is_empty()).ok_or_else(|| McpRefusal("This worker process does not hold that run.".into()).into())
+        }
+    }
+}
+
+pub async fn require_mcp_scope(db: &PgPool, client: &McpClient, project_id: &str, scope: &str) -> Result<()> {
+    if let Some(projects) = holder_projects(db, client).await? {
+        if !projects.iter().any(|project| project == project_id) {
+            bail!(McpRefusal("This token has no access to that project: it reaches only the projects of the runs it holds.".into()));
+        }
+        return Ok(());
+    }
     let scopes: Option<Value> = sqlx::query_scalar("select scopes from mcp_grants where client_id = $1 and project_id = $2 and revoked_at is null")
-        .bind(client_id)
+        .bind(&client.id)
         .bind(project_id)
         .fetch_optional(db)
         .await?;
