@@ -119,7 +119,7 @@ After your outcome the platform reads the tracked deployment status again and ad
 
 Access: use only what this project has granted. That is the forge credential this run carries and the project's environment grants, reached with `autopilot investigate request --kind system --grant <environment>`. Never use the user's own logins, tokens or keys found on this computer. If a runbook step needs access the project has not granted, that blocks the release: report it as blocked and name the access it needs.
 
-Do not commit to this branch or open a pull request: a release changes nothing in the repository except what the runbook itself does (a tag, say)."#,
+A release changes nothing in the repository except what the runbook itself does (a tag, say), so the platform opens no pull request for it."#,
         name = environment.name,
         statuses = statuses.join("\n"),
         tool = REPORT_TOOL,

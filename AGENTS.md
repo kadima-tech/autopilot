@@ -140,10 +140,9 @@ Follow [`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md). The short
 version:
 
 - Your workstream branch is yours: use standard git on it (commit, merge the
-  latest base in, rebase, reset, resolve conflicts). The platform keeps only
-  what must go through it: do not push, do not change main or other branches,
-  and do not open a pull request with `gh`/`glab`. The platform commits what
-  you leave, pushes the branch and opens the PR.
+  latest base in, rebase, reset, resolve conflicts). When the run ends the
+  platform commits what you leave, pushes the branch and opens or updates the
+  PR; give it the title and body with `autopilot pr open`.
 - Start from the latest base. The platform creates each workstream from a fresh
   `origin/<base>` fetch; never start from a stale checkout or the primary
   repository.

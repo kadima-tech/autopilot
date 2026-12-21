@@ -257,7 +257,7 @@ pub fn fix_brief(input: &BriefInput<'_>) -> (String, String) {
         (
             format!("Fix {} CI ({})", input.branch, short(input.sha)),
             format!("The default branch of {} (`{}`) is failing at `{sha}`.", input.repository, input.branch),
-            "Fix the failure and open a pull request against the default branch. Do not force-push and do not bypass checks. The project's workflow carries the pull request on from there.",
+            "Fix the failure with a pull request against the default branch; the project's workflow carries the pull request on from there.",
         )
     };
     let (runs, logs) = failure_sections(input.runs);

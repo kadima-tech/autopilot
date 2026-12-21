@@ -401,7 +401,7 @@ async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, r
         return Ok(None);
     }
     let note = format!(
-        "Working directory: a checkout of {url} on the branch {branch} under review (base {base}), the same checkout the engineer worked in. You have read access only: read and run what you need to check the change, such as the code, the tests and the CI results through the forge's command line when it is installed, but never edit, commit, push or merge. The platform posts your comments and merges."
+        "Working directory: a checkout of {url} on the branch {branch} under review (base {base}), the same checkout the engineer worked in. Read and run what you need to check the change, such as the code, the tests and the CI results through the forge's command line when it is installed. The platform posts your comments and merges."
     );
     let git = json!({
         "mode": "forge", "repoId": repo_id, "branch": branch, "baseBranch": base, "expectedHead": head.filter(|head| !head.is_empty()),
@@ -430,7 +430,7 @@ async fn discovery_repositories(db: &PgPool, host: &PluginHost, runtime_id: &str
         repositories.push(json!({ "name": folder, "branch": branch, "forge": { "url": url, "access": access } }));
     }
     let note = format!(
-        "Working directory: the project's repositories are already checked out here at their default branch, read only, in these folders. Read the code from them; do not clone or fetch.\n{}",
+        "Working directory: the project's repositories are already checked out here at their default branch, in these folders, and are current: read the code from them.\n{}",
         lines.join("\n")
     );
     Ok(Ok((repositories, note)))
