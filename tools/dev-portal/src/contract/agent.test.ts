@@ -140,7 +140,7 @@ test("agent endpoints answer as documented", async (t) => {
     tokenEndpoint,
   } });
 
-  await api.run("project.update", { projectId: "proj_notes", configuration: { virtualDesktop: { enabled: true } } });
+  await api.run("project.update", { projectId: "proj_notes", configuration: { guardrails: true, virtualDesktop: { enabled: true } } });
   const ticket = await api.run("projectTask.create", { projectId: "proj_notes", title: "Add note tags" });
   const ticketId: string = ticket.taskId;
   const started = await api.run("task.create", { projectId: "proj_notes", title: "Add note tags", adapter: "scripted", projectTaskId: ticketId });
@@ -248,7 +248,7 @@ test("agent endpoints answer as documented", async (t) => {
 
   const check = { input: { kind: "check", name: "Tests", state: "passed", detail: "12 passed" } };
   assert.equal((await api.call("post", "/api/agent/tools/release", { token, body: check })).status, 400, "an engineering run holds no release tool");
-  await api.run("project.update", { projectId: "proj_notes", configuration: { virtualDesktop: { enabled: true }, playbook: { release: "1. Tag the version.\n2. Push the tag." } } });
+  await api.run("project.update", { projectId: "proj_notes", configuration: { guardrails: true, virtualDesktop: { enabled: true }, playbook: { release: "1. Tag the version.\n2. Push the tag." } } });
   const release = await api.run("release.start", { projectId: "proj_notes" });
   const releaseRun = await worker.lease((lease) => lease.workstreamId === release.release.workstreamId, "the release lease");
   const releaseToken = releaseRun.tools!.token;
