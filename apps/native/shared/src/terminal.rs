@@ -341,10 +341,6 @@ impl Screen {
         self.parser.screen().bracketed_paste()
     }
 
-    pub fn alternate(&self) -> bool {
-        self.parser.screen().alternate_screen()
-    }
-
     pub fn frame(&self) -> Frame {
         let screen = self.parser.screen();
         let (rows, cols) = screen.size();

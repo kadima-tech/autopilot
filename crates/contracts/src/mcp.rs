@@ -109,10 +109,6 @@ pub struct McpCallView {
     pub created_at: String,
 }
 
-pub fn is_mcp_scope(value: &str) -> bool {
-    McpScope::from_wire(value).is_some()
-}
-
 pub fn normalize_mcp_scopes(values: &[String]) -> Vec<McpScope> {
     McpScope::ALL.iter().copied().filter(|scope| values.iter().any(|value| value == scope.as_str())).collect()
 }

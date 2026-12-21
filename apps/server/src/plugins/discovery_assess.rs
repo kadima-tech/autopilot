@@ -8,7 +8,6 @@ use autopilot_contracts::js;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-pub const DISCOVERY_CAPABILITY: &str = "discovery";
 pub const DISCOVERY_AGENT: &str = "autopilot.discovery/agent";
 
 pub const DISCOVERY_INSTRUCTIONS: &str = r#"## Discovery

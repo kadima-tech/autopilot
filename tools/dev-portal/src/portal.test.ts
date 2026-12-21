@@ -30,10 +30,9 @@ test("every problem belongs to a check that is tested", () => {
 });
 
 test("the route reader finds the server's routes, the plugins' and the worker socket", () => {
-  const { routes } = readRoutes();
+  const routes = readRoutes();
   const find = (method: string, path: string) => routes.find((route) => route.method === method && route.path === path);
   assert.ok(find("POST", "/api/commands")?.rust, "POST /api/commands is served by Rust");
-  assert.equal(find("POST", "/api/commands")?.typescript, null, "and by nothing in TypeScript");
   assert.equal(find("GET", "/api/worker")?.kind, "websocket");
   assert.ok(find("POST", "/api/agent/tools/call/:key"), "the plugin tool route is found");
   assert.ok(find("GET", "/api/canvas/:project_id")?.rust, "a native plugin's route is the server's own");

@@ -1,23 +1,11 @@
-import ts from "typescript";
-import { isTestFile, read, walk } from "./repo";
-
-export const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
-
-const ROUTER_NAMES = new Set(["app", "scope", "fastify", "instance", "server"]);
+import { read, walk } from "./repo";
 
 export interface RouteFact {
   method: string;
   path: string;
   kind: "http" | "websocket";
-  typescript: string | null;
-  rust: string | null;
+  rust: string;
   operator: boolean;
-}
-
-export interface RouteProblem {
-  file: string;
-  line: number;
-  message: string;
 }
 
 export function routeShape(path: string): string {
@@ -31,105 +19,11 @@ export function routeKey(method: string, path: string): string {
   return `${method.toUpperCase()} ${path}`;
 }
 
-function typescriptSources(): string[] {
-  const isSource = (file: string) => /\.(ts|mts)$/.test(file) && !file.endsWith(".d.ts") && !isTestFile(file);
-  return walk("plugins", isSource);
-}
-
-function stringConstants(files: Map<string, ts.SourceFile>): Map<string, string> {
-  const constants = new Map<string, string>();
-  for (const source of files.values()) {
-    const visit = (node: ts.Node) => {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-        if (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer)) {
-          constants.set(node.name.text, node.initializer.text);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  return constants;
-}
-
-function resolvePath(node: ts.Expression, constants: Map<string, string>): string | null {
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isIdentifier(node)) return constants.get(node.text) ?? null;
-  if (ts.isTemplateExpression(node)) {
-    let text = node.head.text;
-    for (const span of node.templateSpans) {
-      const value = resolvePath(span.expression, constants);
-      if (value === null) return null;
-      text += value + span.literal.text;
-    }
-    return text;
-  }
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = resolvePath(node.left, constants);
-    const right = resolvePath(node.right, constants);
-    return left === null || right === null ? null : left + right;
-  }
-  return null;
-}
-
 interface Registration {
   method: string;
   path: string;
   kind: "http" | "websocket";
   file: string;
-}
-
-function typescriptRegistrations(problems: RouteProblem[]): Registration[] {
-  const files = new Map<string, ts.SourceFile>();
-  for (const file of typescriptSources()) {
-    files.set(file, ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true));
-  }
-  const constants = stringConstants(files);
-  const found: Registration[] = [];
-  for (const [file, source] of files) {
-    const line = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const receiver = node.expression.expression;
-        const method = node.expression.name.text;
-        const onRouter = ts.isIdentifier(receiver) && ROUTER_NAMES.has(receiver.text);
-        if (onRouter && method === "route") {
-          problems.push({
-            file,
-            line: line(node),
-            message: `\`${receiver.getText()}.route({...})\` is not read by tools/dev-portal/src/routes.ts; register with ${receiver.getText()}.get/post/... or teach the reader this form.`,
-          });
-        }
-        if (onRouter && (HTTP_METHODS as readonly string[]).includes(method) && node.arguments.length >= 2) {
-          const first = node.arguments[0]!;
-          const resolved = resolvePath(first, constants);
-          if (resolved === null) {
-            problems.push({
-              file,
-              line: line(node),
-              message: `Cannot work out the path of this route (${first.getText()}). Use a string literal or a string constant.`,
-            });
-          } else if (resolved.startsWith("/")) {
-            found.push({ method: method.toUpperCase(), path: resolved, kind: "http", file });
-          }
-        }
-      }
-      if (ts.isNewExpression(node) && node.expression.getText() === "WebSocketServer") {
-        const options = node.arguments?.[0];
-        if (options && ts.isObjectLiteralExpression(options)) {
-          for (const property of options.properties) {
-            if (ts.isPropertyAssignment(property) && property.name.getText() === "path") {
-              const resolved = resolvePath(property.initializer, constants);
-              if (resolved) found.push({ method: "GET", path: resolved, kind: "websocket", file });
-            }
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  return found;
 }
 
 const AUTH_SOURCE = "apps/server/src/auth.rs";
@@ -185,36 +79,20 @@ function rustRegistrations(): Registration[] {
   return found;
 }
 
-export interface RouteTable {
-  routes: RouteFact[];
-  problems: RouteProblem[];
-}
-
-export function readRoutes(): RouteTable {
-  const problems: RouteProblem[] = [];
+export function readRoutes(): RouteFact[] {
   const byShape = new Map<string, RouteFact>();
   const order = (method: string) => ["GET", "POST", "PUT", "PATCH", "DELETE"].indexOf(method);
   const rules = publicRules();
-  const add = (registration: Registration, side: "typescript" | "rust") => {
+  for (const registration of rustRegistrations()) {
     const shape = routeKey(registration.method, routeShape(registration.path));
-    const existing = byShape.get(shape);
-    if (existing) {
-      existing[side] ??= registration.file;
-      return;
-    }
+    if (byShape.has(shape)) continue;
     byShape.set(shape, {
       method: registration.method,
       path: registration.path,
       kind: registration.kind,
-      typescript: side === "typescript" ? registration.file : null,
-      rust: side === "rust" ? registration.file : null,
+      rust: registration.file,
       operator: !isPublicRoute(registration.method, registration.path, rules),
     });
-  };
-  for (const registration of typescriptRegistrations(problems)) add(registration, "typescript");
-  for (const registration of rustRegistrations()) add(registration, "rust");
-  const routes = [...byShape.values()].sort(
-    (a, b) => a.path.localeCompare(b.path) || order(a.method) - order(b.method),
-  );
-  return { routes, problems };
+  }
+  return [...byShape.values()].sort((a, b) => a.path.localeCompare(b.path) || order(a.method) - order(b.method));
 }

@@ -1237,18 +1237,6 @@ impl ApiClient {
         }
     }
 
-    pub fn is_cache_only(&self) -> bool {
-        self.cache_only
-    }
-
-    pub fn clear_cache(&self) {
-        self.cache.clear();
-    }
-
-    pub fn flush_cache(&self) {
-        self.cache.persist(true);
-    }
-
     pub fn get_json_within<T: DeserializeOwned>(
         &self,
         path: &str,

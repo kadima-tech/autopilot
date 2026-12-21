@@ -11,7 +11,6 @@ pub const NOTICE_SECS: u64 = 12;
 pub const TITLE: &str = "Capture a note";
 pub const PLACEHOLDER: &str = "What's on your mind?";
 pub const HINT: &str = "Return captures · Shift+Return adds a line · #project routes explicitly";
-pub const TRIGGER_TITLE: &str = "Capture a note from any screen (⌘⇧M)";
 pub const RESOLVE_TITLE: &str = "Where should this note go?";
 pub const RESOLVE_HINT: &str =
     "Autopilot saved the note but couldn't choose a project. Picking one files it.";
