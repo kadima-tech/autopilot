@@ -304,8 +304,23 @@ impl GitLab<'_> {
         }
     }
 
+    async fn open_merge_request_for(&self, slug: &str, head: &str) -> Option<Value> {
+        let path = format!("/projects/{}/merge_requests?state=opened&source_branch={}", encode_uri_component(slug), encode_uri_component(head));
+        let reply = self.send("GET", self.api(&path), None).await.ok()?;
+        let merge_request = reply.ok().then(|| reply.json())?.as_array()?.first()?.clone();
+        Some(json!({
+            "number": js::number_value(js::to_number(merge_request.get("iid"))),
+            "url": js::to_string(merge_request.get("web_url")).unwrap_or_default(),
+            "state": js::to_string(merge_request.get("state")).unwrap_or_else(|| "opened".into()),
+            "provider": "gitlab",
+        }))
+    }
+
     async fn create_change_request(&self, input: &Value) -> Result<Value, String> {
         let slug = repo_slug(&input["repo"]);
+        if let Some(open) = self.open_merge_request_for(&slug, input["head"].as_str().unwrap_or_default()).await {
+            return Ok(open);
+        }
         let title = js::to_string(input.get("title")).unwrap_or_default();
         // GitLab has no draft boolean on create; the title prefix is the API.
         let title = if js::truthy(input.get("draft")) { format!("Draft: {title}") } else { title };

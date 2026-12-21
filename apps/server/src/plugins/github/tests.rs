@@ -1149,3 +1149,22 @@ fn the_release_repository_defaults_to_autopilots_own_and_can_be_overridden() {
     assert_eq!(repository_from_env(None), "kadima-tech/autopilot");
     assert_eq!(repository_from_env(Some(" me/fork ")), "me/fork");
 }
+
+#[tokio::test]
+async fn a_pull_request_already_open_on_the_branch_is_adopted_not_duplicated() {
+    let open = FakeGitHub::new(|sent| match sent.method.as_str() {
+        "GET" => (200, json!([{ "number": 9, "html_url": "https://github.com/acme/app/pull/9", "state": "open" }])),
+        _ => (201, json!({ "number": 10, "html_url": "https://github.com/acme/app/pull/10", "state": "open" })),
+    });
+    let request = json!([{ "repo": { "slug": "acme/app" }, "head": "ws/notes", "base": "main", "title": "Notes" }]);
+    let adopted = call(&open, "createChangeRequest", request.clone()).await.unwrap();
+    assert_eq!(adopted, json!({ "number": 9, "url": "https://github.com/acme/app/pull/9", "state": "open", "provider": "github" }));
+    assert_eq!(open.urls(), ["https://api.github.com/repos/acme/app/pulls?state=open&head=acme%3Aws%2Fnotes"]);
+
+    let none = FakeGitHub::new(|sent| match sent.method.as_str() {
+        "GET" => (200, json!([])),
+        _ => (201, json!({ "number": 10, "html_url": "https://github.com/acme/app/pull/10", "state": "open" })),
+    });
+    assert_eq!(call(&none, "createChangeRequest", request).await.unwrap()["number"], 10);
+    assert_eq!(none.sent().iter().map(|sent| sent.method.as_str()).collect::<Vec<_>>(), ["GET", "POST"]);
+}

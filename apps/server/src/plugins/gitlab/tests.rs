@@ -217,7 +217,7 @@ async fn a_change_request_opens_as_a_draft_by_its_title_and_reads_back_its_state
     let repo = json!({ "slug": "acme/app", "remoteUrl": "https://gitlab.com/acme/app.git" });
     let created = api.call("createChangeRequest", &[json!({ "repo": repo, "head": "ws/notes", "base": "main", "title": "Notes", "body": "Why", "draft": true })]).await.unwrap();
     assert_eq!(created, json!({ "number": 12, "url": "https://gitlab.com/acme/app/-/merge_requests/12", "state": "opened", "provider": "gitlab" }));
-    assert_eq!(gitlab.sent()[0].2, json!({ "source_branch": "ws/notes", "target_branch": "main", "title": "Draft: Notes", "description": "Why", "remove_source_branch": false }));
+    assert_eq!(gitlab.sent()[1].2, json!({ "source_branch": "ws/notes", "target_branch": "main", "title": "Draft: Notes", "description": "Why", "remove_source_branch": false }));
 
     let status = api.call("getChangeRequest", &[repo, json!(12)]).await.unwrap();
     assert_eq!(
@@ -371,4 +371,19 @@ async fn a_missing_token_is_named_as_no_connection() {
     let api = GitLab { base: CI.into(), token: None, http: &gitlab, now_ms: 0.0 };
     let error = api.call("ci.runs", &[json!("a/b"), json!("main"), Value::Null]).await.unwrap_err();
     assert_eq!((error.name.as_deref(), error.state.as_deref()), (Some("CiError"), Some("no_connection")));
+}
+
+#[tokio::test]
+async fn a_merge_request_already_open_on_the_branch_is_adopted_not_duplicated() {
+    let gitlab = FakeGitLab::new(|path| {
+        if path.contains("source_branch=ws%2Fnotes") {
+            (200, json!([{ "iid": 4, "web_url": "https://gitlab.com/acme/app/-/merge_requests/4", "state": "opened" }]))
+        } else {
+            (201, json!({ "iid": 5, "web_url": "https://gitlab.com/acme/app/-/merge_requests/5", "state": "opened" }))
+        }
+    });
+    let repo = json!({ "slug": "acme/app", "remoteUrl": "https://gitlab.com/acme/app.git" });
+    let adopted = gitlab.api(GITLAB).call("createChangeRequest", &[json!({ "repo": repo, "head": "ws/notes", "base": "main", "title": "Notes" })]).await.unwrap();
+    assert_eq!(adopted, json!({ "number": 4, "url": "https://gitlab.com/acme/app/-/merge_requests/4", "state": "opened", "provider": "gitlab" }));
+    assert_eq!(gitlab.sent().len(), 1, "nothing was created");
 }
