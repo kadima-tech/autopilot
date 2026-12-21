@@ -10,8 +10,10 @@
 (*                               activeLeases), the stale-epoch `error`    *)
 (*   apps/server/src/domain/lease_fence.rs   fence_lease,                  *)
 (*                               fence_lease_ending, expire, recover,      *)
-(*                               adopt, interrupt_lease                    *)
-(*   apps/server/src/domain/workstream_grant.rs  the lease insert (epoch)  *)
+(*                               adopt, interrupt_lease, interrupt_run,    *)
+(*                               open_lease (the insert: epoch, and none   *)
+(*                               while the run has an active lease)        *)
+(*   apps/server/src/domain/workstream_grant.rs  claim_candidate, grant    *)
 (*   apps/server/src/domain/worker_hub.rs    fenced, run_message,          *)
 (*                               complete_run (a task of its own)          *)
 (*   apps/server/src/domain/run_completion.rs  the run row and its end     *)
@@ -34,7 +36,8 @@ CONSTANTS
     Mutation,           \* "none" or a past bug put back (see README.md)
     FixKeyByLease,      \* TRUE: the worker keys its turns by lease (today's code, #931); FALSE: by run, as before
     FixRecoverFinished, \* TRUE: recover finishes a run whose completion was taken (today's code, #930)
-    FixInterruptOnce    \* TRUE: only the caller that moved the lease out of active interrupts the run (proposed fix)
+    FixInterruptOnce,   \* TRUE: only the caller that moved the lease out of active interrupts the run (today's code, #1044)
+    FixGrantNeedsNoLease \* TRUE: no lease is granted while the run has an active one (today's code, #1044)
 
 Mutations == {"none",
               "M1_disconnect_expires",   \* 64c55b9f: a dropped socket stalled its runs
@@ -45,7 +48,7 @@ Mutations == {"none",
               "S_fence_ignores_epoch"}   \* sanity: the fence does not compare the epoch
 
 ASSUME Mutation \in Mutations
-ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN /\ FixInterruptOnce \in BOOLEAN
+ASSUME FixKeyByLease \in BOOLEAN /\ FixRecoverFinished \in BOOLEAN /\ FixInterruptOnce \in BOOLEAN /\ FixGrantNeedsNoLease \in BOOLEAN
 
 Epochs == 1..(MaxRecoveries + 1)
 NoEpoch == 0
@@ -144,8 +147,11 @@ Goto(i, pc) == intr' = [intr EXCEPT ![i] = IF pc = "idle" THEN Idle ELSE [@ EXCE
 (* dispatch + workstream_grant::claim_candidate / grant: a free slot (one   *)
 (* per computer here; a slot counts the runtime's active leases) gets the   *)
 (* queued or recovering run, with epoch = max(epoch) + 1.                   *)
+(* FixGrantNeedsNoLease: lease_fence::open_lease inserts nothing while the  *)
+(* run has an active lease, and the claim leaves the run as it is.          *)
 Grant(w) ==
     /\ run \in {"queued", "recovering"}
+    /\ FixGrantNeedsNoLease => ActiveLeases = {}
     /\ conn[w] = "up"
     /\ ~stopping[w]
     /\ ~\E e \in ActiveLeases : lease[e].rt = w
@@ -240,9 +246,11 @@ Expire(e) ==
           ELSE UNCHANGED intr
     /\ UNCHANGED <<run, recoveries, finishing, worker, net, bounds, ghosts>>
 
-(* interrupt_lease, one committed statement per step:                      *)
-(*   expire_leases  update leases set status = 'expired' (every active     *)
-(*                  lease of the run, not only the one the caller saw)     *)
+(* interrupt_lease / interrupt_run, one committed statement per step:      *)
+(*   expire_leases  FixInterruptOnce: adopt's interrupt_lease expires the  *)
+(*                  lease it saw by id and stops when no row changed.      *)
+(*                  Before: every active lease of the run was expired and  *)
+(*                  the interruption went on regardless.                   *)
 (*   checkpoint     record_run_interruption; recoverable is read here      *)
 (*   note_*         append run.interrupted: the projector sets the run     *)
 (*                  to recovering, whatever its status                     *)
